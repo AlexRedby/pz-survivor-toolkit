@@ -12,7 +12,9 @@
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
 
-# Next queue deliveries
+- [ ] Run `mod-tool-restoration` with `repair_pending_edits` on the full selected pack in SP and menu Host. Verify pending edits, payment and depletion, interruption after pickup, explicit transfer and independent follow-up work. Require matching inventory and authority evidence before closing the repair check.
+
+# World rendering CPU cost
 
 - [ ] Reproduce a pending inventory Wear or hand selection before VRO heater repair and VSO salvage. Reuse the shared preparation checks only for confirmed duplicate pickup and equip paths. Preserve the player's exact selection, ordinary work gear cleanup, payment, earlier removal, cancellation and reset.
 - [ ] Check the actual producers with the editor on and off, then validate the selected-pack SP and menu Host effects with unrelated work and interrupted controls. Recheck the component release against main.
