@@ -230,6 +230,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverPoseTest'] = 'CART_OBSERV
 CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverRenderTest'] = 'CART_OBSERVER_RENDER_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.CartCapabilityChecks'] = 'CART_CAPABILITY_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.DamnLibraryAnimationChecks'] = 'DAMN_LIBRARY_ANIMATION_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.CutawaySouthEdgeChecks'] = 'CUTAWAY_SOUTH_EDGE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.HostLoaderChecks'] = 'HOST_LOADER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleStepPoseTest'] = 'VEHICLE_STEP_POSE_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionRenderTest'] = 'VEHICLE_TRANSITION_RENDER_PASS'

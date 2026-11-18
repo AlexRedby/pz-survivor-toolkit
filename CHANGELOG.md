@@ -585,7 +585,7 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.8
 
-- **Fix:** When Host confirms that an interrupted restoration failed, the queue updates the existing item-return notice with the confirmed outcome.
+- Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
 
 ### 0.2.7
 
