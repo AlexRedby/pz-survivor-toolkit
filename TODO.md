@@ -16,9 +16,9 @@
 
 # Automatic restoration migration
 
-- [ ] Extend Toolkit restoration to the remaining supported actions in a test pack without P4. Verify each borrowed item returns once and refresh the relevant Keep, full or unavailable origin and later equipment cases when extending coverage. Keep the existing ownership guard in the shipped pack until cutover.
-- [ ] Complete the behavior/options migration for the selected pack: remaining equipment effects, including remaining world-drop transformations, worn or attached items and activation state, original containers and floor placement, exact consumed/replacement/recipe outputs and applicable special equipment. Preserve independent auto-restoration when queue editing is disabled, user settings and unknown/failed-debt visibility. Qualify native behavior and Toolkit restoration without P4 in batched macOS SP/menu-Host runs covering edits, cancellation, shared use, unavailable or full sources and explicit Keep; do not infer outputs from whole-inventory differences.
-- [ ] After required functionality and checks are complete, remove P4 Tidy Up Meister from the selected pack and retire its replaced compatibility hooks/source guards/restore filtering and obsolete tests. Preserve generic Settlement/native transfer/outcome logic and unrelated mod fixes. Verify removal from a fully stopped game with no in-flight work and migrate relevant settings; update shipped versions, changelog and installation instructions at cutover.
+- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R04 (native book returns and wringing boundaries) on 42.22.2 without P4 and map the selected pack's operation policies and generic pickup/use paths to the acceptance rows (R10).
+- [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
+- [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries
 
