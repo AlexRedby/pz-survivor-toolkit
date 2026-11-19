@@ -96,7 +96,7 @@ end
 function ISBaseTimedAction:forceStop()self:stop();q.queue={};q.current=nil;self.nativeStarted=false end
 function ISBaseTimedAction:perform()end;function ISBaseTimedAction:stop()end
 ISBuildingObject={derive=ISBaseTimedAction.derive,init=function()end,setSprite=function()end,setNorthSprite=function()end}
-for _,name in ipairs({'ClimbOverFenceState','ClimbOverWallState','ClimbSheetRopeState','ClimbDownSheetRopeState','ClimbThroughWindowState'})do
+for _,name in ipairs({'ClimbOverFenceState','ClimbOverWallState','ClimbState','ClimbDownState','ClimbThroughWindowState'})do
  _G[name]={instance=function()return name end}
 end
 DebugType={Action='action'};function log()end
@@ -120,7 +120,7 @@ function initializeProvenance()
  package.preload['PZSurvivorToolkit/SourceProof']=function()return{
   matches=function(path,pin,mod,adler)
    if mod~=nil or adler~=true then return false end
-   return path=='media/lua/server/BuildingObjects/ISWalkToCursor.lua'and pin==2852789671 and not changedCursorSource
+   return path=='media/lua/server/BuildingObjects/ISWalkToCursor.lua'and pin==2727614089 and not changedCursorSource
     or path=='media/lua/client/TimedActions/WalkToTimedAction.lua'and pin==2037641019 and not changedWalkSource
   end,
   closure=function(callback,filename)return sources[callback]==filename end}end
@@ -142,7 +142,7 @@ class FitnessNegativeFixtureTests(unittest.TestCase):
             lua = Path(game) / 'media/lua'
             cursor = (lua / 'server/BuildingObjects/ISWalkToCursor.lua').read_text()
             walk = (lua / 'client/TimedActions/WalkToTimedAction.lua').read_text()
-            self.assertEqual(zlib.adler32(cursor.encode()), 2852789671)
+            self.assertEqual(zlib.adler32(cursor.encode()), 2727614089)
             self.assertEqual(zlib.adler32(walk.encode()), 2037641019)
             source += NATIVE_HARNESS + '\n' + walk + '\n' + cursor + '\ninitializeProvenance()\n'
         source += '\nN=dofile(' + json.dumps(str(MODULE)) + ')\nprepareNegative()\n' + body
@@ -251,6 +251,16 @@ q.queue={body}
 refuses(function()N.walk(state,tail)end,'original independent reader already started or finished')
 assert(clears==0 and walks==0 and not state.negativeWalk and state.player.readPages['Base.BookFirstAid1']==9)
 ''', native=True)
+
+    def test_native_cursor_preserves_queue_while_climbing(self):
+        self.check(r"""
+for _,blocked in ipairs({ClimbState.instance(), ClimbDownState.instance()}) do
+ state.player.getCurrentState=function()return blocked end
+ local cursor=ISWalkToCursor:new('','',state.player)
+ assert(cursor:create(14,20,0,false,nil)==false)
+ assert(clears==0 and walks==0 and q.current==body and q:indexOf(tail)==2)
+end
+""", native=True)
 
     def test_blocked_unloaded_or_rejected_native_path_never_claims_valid_walk(self):
         self.check(r'''

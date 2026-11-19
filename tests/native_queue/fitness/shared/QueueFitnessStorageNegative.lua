@@ -81,7 +81,7 @@ function N.walk(state,tail)
  assert(pages<total and q:indexOf(tail)~=-1,'original independent reader already started or finished')
  local destination=target(p,spec);local before=N.position(p)
  local proof=require 'PZSurvivorToolkit/SourceProof'
- assert(proof.matches('media/lua/server/BuildingObjects/ISWalkToCursor.lua',2852789671,nil,true)
+ assert(proof.matches('media/lua/server/BuildingObjects/ISWalkToCursor.lua',2727614089,nil,true)
   and proof.matches('media/lua/client/TimedActions/WalkToTimedAction.lua',2037641019,nil,true)
   and proof.closure(ISWalkToCursor.new,'ISWalkToCursor.lua')and proof.closure(ISWalkToCursor.create,'ISWalkToCursor.lua')
   and proof.closure(ISWalkToCursor.locateTargetSquare,'ISWalkToCursor.lua')and proof.closure(ISWalkToTimedAction.new,'WalkToTimedAction.lua'),'native walk producer changed')

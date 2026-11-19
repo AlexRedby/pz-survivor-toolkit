@@ -875,8 +875,10 @@ print('PASS discarded native constructed workout clears only its unstarted exerc
 local coreSource=read(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueue.lua')
 local coreFrom=assert(coreSource:find('function Queue.cancelOperation',1,true))
 local coreTo=assert(coreSource:find('function Queue.move',coreFrom,true))
-local coreChunk=coreSource:sub(coreFrom,coreTo-1):gsub('local completed = ISTimedActionQueue.onCompleted',
-    'local completed = function(queue,action) queue:removeFromQueue(action);queue.current=queue.queue[1] end',1)
+-- The extracted branches reference a callback captured before coreFrom.
+-- Bind deterministic fixture advancement explicitly inside each loaded chunk.
+local coreChunk='local completed = function(queue,action) queue:removeFromQueue(action);queue.current=queue.queue[1] end\n'
+    ..coreSource:sub(coreFrom,coreTo-1)
 local nativeCompleted=ISTimedActionQueue.onCompleted
 local core=assert(loadstring('local Queue,Toolkit,Policy,Operations,Settlement = ...\n'..
     'local craft,live,stoppable=Policy.isCraftAction,Policy.live,Policy.stoppable\n'..

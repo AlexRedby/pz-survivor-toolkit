@@ -1108,6 +1108,10 @@ class FitnessAdapterTests(unittest.TestCase):
         lua=LuaRuntime()
         lua.execute("""
             package.preload['TimedActions/ISQueueActionsAction']=function()return {}end
+            -- These observer-only harnesses register no transfer-aggregation listener.
+            package.preload['PZSurvivorToolkit/ActionQueueTransfers']=function()
+             return {dispatch=function()return false end}
+            end
             package.preload['PZSurvivorToolkit/ActionQueueOperations']=function()
              operationsDependencyLoads=(operationsDependencyLoads or 0)+1
              local operations={expandCommand=function()error('observer must not expand commands')end,
@@ -2027,6 +2031,10 @@ class FitnessAdapterTests(unittest.TestCase):
             package.preload['QueueFitnessObservation']=function()return observer end
             package.preload['QueueTestSelection']=function()return selection end
             package.preload['TimedActions/ISQueueActionsAction']=function()return {}end
+            -- These observer-only harnesses register no transfer-aggregation listener.
+            package.preload['PZSurvivorToolkit/ActionQueueTransfers']=function()
+             return {dispatch=function()return false end}
+            end
             package.preload['PZSurvivorToolkit/ActionQueueOperations']=function()
              operationsDependencyLoads=(operationsDependencyLoads or 0)+1
              local operations={expandCommand=function()error('observer must not expand commands')end,
