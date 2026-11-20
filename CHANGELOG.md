@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.34
+
+- Recipe outputs can return to the original nearby crate or shelf. If that storage becomes inaccessible, the remaining items stay with the character. When unpacking several items, cancelling one waiting return keeps that item with the character while its siblings finish.
+
 ### 0.2.33
 
 - In single-player, choosing half or a quarter when opening canned food now consumes the selected portion.

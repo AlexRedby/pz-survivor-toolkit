@@ -118,6 +118,22 @@ local function selectedInputs(action)
     end
     return #selected>0 and selected or nil
 end
+-- The loot window checks canReachTo and safehouse permission in addition
+-- to adjacency. A floor projection or a bag inside a crate is not a fixed source.
+local function fixedSource(source, actor)
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    if not adapters or not Proof.closure(adapters.worldContainer, 'ActionQueueItemEditAdapters.lua') then return end
+    local chain = adapters.worldContainer(source, actor)
+    if not chain or #chain ~= 1 or chain[1] ~= source then return end
+    local square = source:getSourceGrid()
+    local here = actor:getCurrentSquare()
+    if getCell():getGridSquare(square:getX(), square:getY(), square:getZ()) ~= square
+        or not here or here ~= square and not here:canReachTo(square)
+        or not actor:canAccessContainer(source)
+        or isClient() and not SafeHouse.isSafehouseAllowLoot(square, actor) then return end
+    return source:getParent(), square
+end
+
 local function capture(action)
     local actor=action.character
     if not actor or not (enabled('opening',actor) or enabled('dismantle',actor)) then return end
@@ -143,12 +159,17 @@ local function capture(action)
     for _,item in ipairs(selected) do
         local location,id=item:getContainer(),item:getID()
         if type(id)~='number' or id%1~=0 or ids[id] or not location or location==root
-            or not policy.isCarriedContainer(location,actor) or source and source~=location then status(action,'capture-rejected','source-identity-or-mixed');return end
+            or source and source~=location or location:getItemWithID(id)~=item then status(action,'capture-rejected','source-identity-or-mixed');return end
         source=location;ids[id]=item:getFullType()
+    end
+    local parent, square
+    if not policy.isCarriedContainer(source, actor) then
+        parent, square = fixedSource(source, actor)
+        if not parent then status(action, 'capture-rejected', 'source-unavailable'); return end
     end
     local queue=ISTimedActionQueue.getTimedActionQueue(actor)
     action[capturedKey]={action=action,actor=actor,queue=queue,generation=queue.toolkitOperationGeneration or 0,
-        root=root,source=source,kind=kind,ids=ids,recipe=action.craftRecipe:getScriptObjectFullType()}
+        root=root,source=source,worldParent=parent,worldSquare=square,kind=kind,ids=ids,recipe=action.craftRecipe:getScriptObjectFullType()}
     status(action,'captured')
 end
 -- Unstarted captures live only on their own action; a removed pending row can
@@ -236,6 +257,143 @@ Events.OnServerCommand.Add(function(module,command,args)
     local actor=getPlayerByOnlineID(args.onlineID)
     if actor and getSpecificPlayer(actor:getPlayerNum())==actor then pcall(accept,nil,args,actor) end
 end)
+local function sourceAvailable(record)
+    if not record.worldParent then
+        return Toolkit.ActionQueuePolicy.isCarriedContainer(record.source, record.actor)
+    end
+    local parent, square = fixedSource(record.source, record.actor)
+    return parent == record.worldParent and square == record.worldSquare
+end
+
+-- Keep every native transfer visible in the same cancellable group. Validate
+-- at the MP transaction boundary and again at the local SP inventory write.
+local waitingKey, waitingChallenge, waitingProof = {}, {}, {}
+local waitingClass, waitingBase = ISInventoryTransferAction, ISBaseTimedAction
+local waitingForceCancel = waitingBase and waitingBase.forceCancel
+local waitingFilename, waitingLine, waitingMeta = getFilenameOfClosure, getFirstLineOfClosure, toolkitLuaMetatableMatches
+local waitingDefinitions, waitingNativeSource, waitingSnapshot
+local waitingMethods = {"new", "isValid", "isValidStart", "waitToStart", "start", "update", "stop", "perform", "complete",
+    "getDuration", "serverStart", "serverStop", "animEvent", "forceStop", "forceCancel", "transferItem"}
+local function waitingReceipt(action, binding)
+    return function(challenge)
+        if challenge == waitingChallenge then return waitingProof, action, binding end
+    end
+end
+local waitingSample = waitingReceipt()
+local function waitingBinding(action)
+    if type(action) ~= 'table' then return end
+    local receipt = Proof.own(action, waitingKey)
+    if type(receipt) ~= 'function' then return end
+    if type(action) ~= 'table' or ISInventoryTransferAction ~= waitingClass or ISBaseTimedAction ~= waitingBase
+        or type(waitingMeta) ~= 'function' or toolkitLuaMetatableMatches ~= waitingMeta
+        or not waitingMeta(action, waitingClass) or action.Type ~= 'ISInventoryTransferAction'
+        or action.action ~= nil or action.started or action._isAddingActions or action.retriggerLastAction
+        or action.onStartFunc or action.onCancelFunc or action.onFailFunc or action.additionalTest
+        or waitingBase.forceCancel ~= waitingForceCancel or action.forceCancel ~= waitingForceCancel
+        or getFilenameOfClosure ~= waitingFilename or getFirstLineOfClosure ~= waitingLine then return end
+    if not Proof.closure(waitingSample, 'ActionQueueRecipeOutputs.lua')
+        or waitingFilename(receipt) ~= waitingFilename(waitingSample)
+        or waitingLine(receipt) ~= waitingLine(waitingSample) then return end
+    local proof, owner, binding = receipt(waitingChallenge)
+    if proof ~= waitingProof or owner ~= action or type(binding) ~= 'table'
+        or action.character ~= binding.actor or action.item ~= binding.item
+        or action.srcContainer ~= binding.root or action.destContainer ~= binding.destination
+        or binding.item:getID() ~= binding.id or binding.item:getFullType() ~= binding.fullType
+        or action.onCompleteFunc ~= binding.complete or action.toolkitQueueSafeOnComplete ~= binding.complete
+        or Toolkit.BulkActions ~= binding.bulk or binding.bulk.transferBinding ~= binding.factory then return end
+    for _, name in ipairs(waitingMethods) do
+        if not waitingSnapshot or waitingClass[name] ~= waitingSnapshot[name] then return end
+        local expected = name == 'start' and binding.start or name == 'transferItem' and binding.commit
+            or name == 'stop' and binding.stop or waitingSnapshot[name]
+        if action[name] ~= expected then return end
+    end
+    -- Bulk's source lease is deliberately one-use: acquire it in this query,
+    -- after all action/owner reads, instead of retaining a spent lease.
+    local lease, description = binding.factory(action, binding.originalStop)
+    if type(lease) ~= 'function' or type(description) ~= 'table'
+        or description.onComplete ~= binding.complete or not lease() then return end
+    return binding
+end
+local function registerWaitingReturns()
+    local definitions = Toolkit.ActionQueueDefinitions
+    if waitingDefinitions == definitions and definitions then return true end
+    if type(definitions) ~= 'table' or type(definitions.registerBehavior) ~= 'function'
+        or type(Proof.own) ~= 'function' or type(waitingFilename) ~= 'function' or type(waitingLine) ~= 'function'
+        or type(waitingMeta) ~= 'function' or not waitingBase
+        or not Proof.closure(waitingForceCancel, 'ISBaseTimedAction.lua') then return false end
+    if waitingNativeSource == nil then
+        waitingNativeSource = Proof.matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua', 3104185167, nil, true)
+    end
+    if not waitingNativeSource then return false end
+    definitions.registerBehavior('toolkit.recipe-output-return', {
+        types = {'ISInventoryTransferAction'},
+        -- Kahlua rawget can see an inherited marker. It only filters candidates;
+        -- inspect still proves an own receipt and rejects inherited/copied slots.
+        matches = function(action) return type(action) == 'table' and rawget(action, waitingKey) ~= nil end,
+        inspect = function(action)
+            local binding = waitingBinding(action)
+            if not binding then return end
+            -- Empty native forceCancel can discard this optional, unstarted
+            -- output return. No edit projection, native transfer credit or stop
+            -- privilege follows from the private wrapper/receipt association.
+            return {items = {[binding.id] = true}, itemTypes = {[binding.fullType] = true},
+                targets = {[binding.destination] = true}, knownInputs = false, unknownOutputs = true,
+                cancelWaiting = true, cancelWaitingRow = true, callbacksSafe = true, interrupt = 'finish-step',
+                optionalReturnID = binding.id, optionalReturnRoot = binding.root, optionalReturnDestination = binding.destination}
+        end,
+    })
+    waitingDefinitions = definitions
+    return true
+end
+local function bindWaitingReturn(transfer, record, item, wrappers)
+    if not wrappers or not registerWaitingReturns() or getmetatable(transfer) ~= waitingClass
+        or transfer.forceCancel ~= waitingForceCancel or transfer.onStartFunc or transfer.onCancelFunc
+        or transfer.onFailFunc or transfer.additionalTest or transfer.retriggerLastAction then return end
+    local bulk = Toolkit.BulkActions
+    if not bulk or not Proof.closure(bulk.transferBinding, 'BulkActions.lua') then return end
+    local lease, description = bulk.transferBinding(transfer, waitingClass.stop)
+    if type(lease) ~= 'function' or type(description) ~= 'table' or not description.onComplete
+        or description.onComplete ~= transfer.onCompleteFunc or not lease() then return end
+    local binding = {actor = record.actor, item = item, root = record.root, destination = record.source,
+        id = item:getID(), fullType = item:getFullType(), start = wrappers.start, commit = wrappers.commit,
+        stop = transfer.stop, complete = description.onComplete, bulk = bulk, factory = bulk.transferBinding,
+        originalStop = waitingClass.stop}
+    if not waitingSnapshot then
+        waitingSnapshot = {}
+        for _, name in ipairs(waitingMethods) do waitingSnapshot[name] = waitingClass[name] end
+    else
+        for _, name in ipairs(waitingMethods) do if waitingClass[name] ~= waitingSnapshot[name] then return end end
+    end
+    transfer[waitingKey] = waitingReceipt(transfer, binding)
+end
+
+local function guardFixedTransfer(transfer, record, item)
+    local start, commit = transfer.start, transfer.transferItem
+    local declined = false
+    local function allowed(self)
+        return self == transfer and self.character == record.actor and self.item == item
+            and self.srcContainer == record.root and self.destContainer == record.source
+            and item:getContainer() == record.root and record.root:getItemWithID(item:getID()) == item
+            and not item:isFavorite() and not record.actor:isEquipped(item) and sourceAvailable(record)
+            and record.source:hasRoomFor(record.actor, item) and record.source:isItemAllowed(item)
+            and record.root:isRemoveItemAllowed(item)
+    end
+    transfer.start = function(self, ...)
+        local ok, admitted = pcall(allowed, self)
+        if not ok or not admitted then
+            declined = true
+            self.dontAdd = true -- native start finishes without creating a transaction
+        end
+        return start(self, ...)
+    end
+    transfer.transferItem = function(self, candidate, ...)
+        if declined or candidate ~= item then return end
+        local ok, admitted = pcall(allowed, self)
+        if ok and admitted then return commit(self, candidate, ...) end
+    end
+    return {start = transfer.start, commit = transfer.transferItem}
+end
+
 local function place(record)
     local actor,root,queue=record.actor,record.root,record.queue
     if not record.receipt then
@@ -247,8 +405,8 @@ local function place(record)
     local bulk=Toolkit.BulkFood
     -- Toolkit's open-then-eat command holds the result for the explicit meal.
     if bulk and bulk.isOpening(record.action) then retire(record.action,'explicit-meal');return end
-    local policy,actions,operations=Toolkit.ActionQueuePolicy,Toolkit.BulkActions,Toolkit.ActionQueueOperations
-    if not policy.isCarriedContainer(record.source,actor) then retire(record.action,'source-unavailable');return end
+    local actions,operations=Toolkit.BulkActions,Toolkit.ActionQueueOperations
+    if not sourceAvailable(record) then retire(record.action,'source-unavailable');return end
     for id in pairs(record.ids) do if root:getItemById(id) then retire(record.action,'input-not-consumed');return end end
     local pending,missing={},false
     for _,entry in ipairs(record.receipt) do
@@ -265,9 +423,12 @@ local function place(record)
     operations.run(function()
         for _,item in ipairs(pending) do
             if item:getContainer()==root and root:getItemWithID(item:getID())==item
-                and policy.isCarriedContainer(record.source,actor) and record.source:hasRoomFor(actor,item) then
+                and sourceAvailable(record) and record.source:hasRoomFor(actor,item) then
                 local transfer=ISInventoryTransferAction:new(actor,item,root,record.source)
+                local wrappers
+                if record.worldParent then wrappers = guardFixedTransfer(transfer, record, item) end
                 actions.guardTransfer(transfer)
+                if wrappers then bindWaitingReturn(transfer, record, item, wrappers) end
                 ISTimedActionQueue.add(transfer)
             end
         end

@@ -18,25 +18,48 @@ def item(ident,kind,container='root',favorite=False,**extra):
 
 def evidence(case):
     contract=check.spec(case)
-    inputs=[item(10,contract['inputType'],'bag')]
+    inputs=[item(10,contract['inputType'],'world' if contract.get('world') else 'bag')]
     if contract['mixed']:inputs.append(item(11,contract['inputType']))
     baseline=[*inputs,item(12,'Base.Screwdriver','root' if case=='dismantle-tools-separate' else 'bag'),
               item(13,'Base.JarLid' if contract['jar'] else contract['outputType'],favorite=True),
               item(14,'Base.Nails',favorite=True),item(15,'Base.BookCarpentry1',pages=99,totalPages=100)]
     seed=dict(contract,case=case,bagId=1,inputIds=[v['id']for v in inputs],toolId=12,decoyId=13,
               unrelatedId=14,tailId=15,baseline=dict(case=case,bagId=1,worn=True,items=baseline))
+    if contract.get('world'):
+        seed['worldSource']=dict(x=11,y=20,z=0,objectIndex=1,containerIndex=0,sprite='carpentry_01_16',containerType='crate',ownerToken=case+':10')
+        seed['baseline']['world']=dict(source=copy.deepcopy(seed['worldSource']),live=True,reachable=True,actor=dict(x=10,y=20,z=0),count=1)
+        if contract['lostReach']:seed['escape']=dict(x=7,y=20,z=0)
     injected=item(20,'Base.JarLid' if contract['jar'] else contract['outputType'],favorite=True)
-    destination='bag' if contract['option']and not contract['eat']and not contract['mixed'] else 'root'
+    destination=('root' if contract['lostReach'] else 'world') if contract.get('world') else ('bag' if contract['option']and not contract['eat']and not contract['mixed'] else 'root')
     output=[item(30+n,contract['outputType'],destination,**(dict(hunger=-.07)if contract['eat']else{}))for n in range(contract['outputCount'])]
     if contract['jar']:output.append(dict(item(30+contract['outputCount'],'Base.JarLid',destination),condition=4))
     remaining=copy.deepcopy(baseline[len(inputs):]);remaining[-1]['pages']=100
     result=dict(case=case,bagId=1,worn=True,items=remaining+[injected]+output,outputs=output,injected=injected,authority=True)
+    if contract.get('world'):
+        result['world']=copy.deepcopy(seed['baseline']['world']);result['world']['count']=contract['outputCount']-int(contract.get('cancelOne',False))
+        if contract['lostReach']:result['world'].update(reachable=False,actor=seed['escape'],count=0)
+    if contract.get('cancelOne'):
+        result['cancelledId']=output[1]['id'];output[1]['container']='root'
     after={k:copy.deepcopy(v)for k,v in result.items()if k!='authority'}
     row=dict(case=case,status='passed',failureReason=False,recipe=seed['recipe'],producer='ISInventoryPaneContextMenu.OnNewCraft',option=seed['option'],
              editor=True,before=copy.deepcopy(seed['baseline']),inputIds=seed['inputIds'],bodyInputIds=seed['inputIds']+[12],
              bodyProgress=True,bodyDuration=100,tailProgress=True,nativeDurations=True,injectProgress=.25,injected=injected,
              actions=[dict(type='ISHandcraftAction',duration=100)],transfers={'pickup':dict(id=10,**{'from':'bag','to':'root'},progress=True,duration=50)},
              after=after,authority=copy.deepcopy(result))
+    if contract.get('world'):
+        row['transfers']['pickup']['from']='world'
+        row.update(worldSource=copy.deepcopy(seed['worldSource']),worldAtDispatch=copy.deepcopy(seed['baseline']['world']),
+                   worldAtIdle=copy.deepcopy(result['world']),worldAccessAtDispatch=dict(canAccess=True,safeHouseAllowed=True))
+        if not contract['lostReach']:row['transfers']['return']=dict(id=30,**{'from':'root','to':'world'},progress=True,duration=50)
+        if contract['lostReach']:row['walk']=dict(producer='ISWalkToTimedAction:new',target=seed['escape'],started=True,completed=True,duration=-1,final=seed['escape'])
+    if contract.get('cancelOne'):
+        all_ids=[v['id']for v in output];target=all_ids[1]
+        row['cancelled']=dict(producer='ActionQueue.cancel',id=target,unstarted=True,accepted=True,reason=False,removed=True,
+                              sharedVisibleGroup=True,groupPreserved=True,activeSiblingId=all_ids[0],activeSiblingStarted=True,
+                              followingSiblingId=all_ids[2],followingUnstarted=True,followingPreserved=True,
+                              queueOrderBefore=all_ids,queueOrderAfter=[i for i in all_ids if i!=target],
+                              nativeCreatedIds=all_ids,queuedBefore=all_ids,queuedAfter=[i for i in all_ids if i!=target])
+        for ident in [i for i in all_ids if i!=target]:row['transfers']['return'+str(ident)]=dict(id=ident,**{'from':'root','to':'world'},progress=True,duration=50)
     row['openingOption']=seed['option'] if seed['kind']=='opening' else not seed['option']
     row['dismantleOption']=not row['openingOption']
     if contract['eat']:row.update(producer='ISInventoryPaneContextMenu.onEatItems',eatProgress=True,eatItemId=30,eatDuration=50,
@@ -149,7 +172,9 @@ class RecipeOutputRestorationTests(unittest.TestCase):
             elif mutation=='changed-decoy':result['items'][1]['condition']=0
             elif mutation=='foreign-output':result['items'].append(item(100,'Base.UnknownFixtureItem'))
             elif mutation=='missing-output':result['items'].remove(result['outputs'][0])
-            lua=LuaRuntime();lua.execute('require=function()return{}end;isClient=function()return false end')
+            lua=LuaRuntime()
+            lua.globals()['WorldFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputWorld.lua').read_text())
+            lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule end;return{}end;isClient=function()return false end")
             fixture=lua.execute(source)
             def convert(value):
                 if isinstance(value,dict):return lua.table_from({k:convert(v)for k,v in value.items()})
@@ -164,8 +189,49 @@ class RecipeOutputRestorationTests(unittest.TestCase):
                 self.assertEqual(state['disposable'] is True,mutation=='settled-wrong-destination')
                 self.assertIsNone(state['verified'])
 
+    def test_fixed_world_source_and_native_reach_loss_cannot_be_substituted(self):
+        for case in ('world-open-reachable','world-open-lost-reach'):
+            for mutation in ('wrong-owner','wrong-index','source-contents','fake-reach','wrong-actor','wrong-pickup','return','access','safehouse','walk'):
+                seed,injected,result,row=evidence(case)
+                if mutation=='wrong-owner':seed['worldSource']['ownerToken']='foreign'
+                elif mutation=='wrong-index':result['world']['source']['objectIndex']=99
+                elif mutation=='source-contents':result['world']['count']+=1
+                elif mutation=='fake-reach':result['world']['reachable']=not result['world']['reachable']
+                elif mutation=='wrong-actor':result['world']['actor']=dict(x=10,y=20,z=1)
+                elif mutation=='wrong-pickup':row['transfers']['pickup']['from']='bag'
+                elif mutation=='return':
+                    if case=='world-open-reachable':row['transfers'].pop('return')
+                    else:row['transfers']['return']=dict(id=30,**{'from':'root','to':'world'},progress=True,duration=50)
+                elif mutation=='access':row['worldAccessAtDispatch']['canAccess']=False
+                elif mutation=='safehouse':row['worldAccessAtDispatch']['safeHouseAllowed']=False
+                elif case=='world-open-lost-reach':row['walk']['started']=False
+                else:row['walk']=dict(started=True)
+                failures=check.seed_errors(seed)+check.result_errors(seed,injected,result,True)+check.evidence_errors(seed,injected,row,dict(options={}))
+                with self.subTest(case=case,mutation=mutation):self.assertTrue(failures)
+
+    def test_one_pending_world_return_cancellation_preserves_exact_siblings(self):
+        for mutation in ('producer','started','denied','whole-group','foreign-id','lost-sibling','fake-created','moved-target','no-sibling-progress','following-lost'):
+            seed,injected,result,row=evidence('world-unpack-cancel-one')
+            if mutation=='producer':row['cancelled']['producer']='direct queue removal'
+            elif mutation=='started':row['cancelled']['unstarted']=False
+            elif mutation=='denied':row['cancelled']['accepted']=False
+            elif mutation=='whole-group':row['cancelled']['groupPreserved']=False
+            elif mutation=='foreign-id':row['cancelled']['id']=13
+            elif mutation=='lost-sibling':row['cancelled']['queuedAfter']=row['cancelled']['queuedAfter'][1:]
+            elif mutation=='fake-created':row['cancelled']['nativeCreatedIds']=[999]
+            elif mutation=='moved-target':result['outputs'][1]['container']='world'
+            elif mutation=='following-lost':row['cancelled']['followingPreserved']=False
+            else:
+                row['transfers'].pop('return32')
+            errors=check.result_errors(seed,injected,result,True)+check.evidence_errors(seed,injected,row,dict(options={}))
+            with self.subTest(mutation=mutation):self.assertTrue(errors)
+        selection=dict(cases=['world-unpack-cancel-one'],kind='mp',mode='toolkit',clients=1,languages=['EN'],mods=adapter.MODS,options=dict(mp_host=True))
+        with self.assertRaises(ValueError):adapter.validate(selection)
+        selection.update(kind='sp',options=dict(queue_editor_enabled=False))
+        with self.assertRaises(ValueError):adapter.validate(selection)
+
     def test_selection_retains_order_pack_and_real_menu_host_gate(self):
-        selection=dict(cases=adapter.CASES,kind='mp',mode='toolkit',clients=1,languages=['EN'],mods=list(adapter.MODS),options=dict(mp_host=True))
+        selection=dict(cases=[c for c in adapter.CASES if c!='world-unpack-cancel-one'],kind='mp',mode='toolkit',clients=1,languages=['EN'],mods=list(adapter.MODS),options=dict(mp_host=True))
         adapter.validate(selection)
         for changes in [dict(cases=list(reversed(adapter.CASES))),dict(mods=adapter.MODS+['P4TidyUpMeister']),dict(options={}),dict(options=dict(mp_host=True,queue_editor_enabled=0))]:
             invalid=dict(selection,**changes)

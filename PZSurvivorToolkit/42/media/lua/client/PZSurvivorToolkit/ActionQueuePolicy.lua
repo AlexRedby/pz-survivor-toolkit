@@ -190,6 +190,31 @@ local function appliance(action)
     return world and world.isApplianceAction and world.isApplianceAction(action)
 end
 
+-- This owner proves an empty native forceCancel, not an executable transfer.
+-- A singleton keep can therefore preserve an already paying sibling's token.
+-- Limit the surviving suffix to distinct owned returns to the same destination;
+-- no foreign consumer or hypothetical freed root capacity is assumed safe.
+local function optionalOutputCancellation(queue, action, contract, context)
+    local index = queue:indexOf(action)
+    local id, root, destination = contract.optionalReturnID, contract.optionalReturnRoot, contract.optionalReturnDestination
+    if index < 2 or action == queue.current or action.action or action.started then return "active" end
+    if action.character ~= queue.character or root ~= queue.character:getInventory() or not destination or destination == root
+        or type(id) ~= "number" or id ~= id or id % 1 ~= 0 or id == -1 then return "dependent" end
+    local seen = {[id] = true}
+    for position = index + 1, #queue.queue do
+        local following = queue.queue[position]
+        local other, source = inspect(following, context)
+        local otherID = other and other.optionalReturnID
+        if source ~= "toolkit.recipe-output-return" or not other or other.cancelWaitingRow ~= true
+            or following.character ~= queue.character or following.action or following.started
+            or other.optionalReturnRoot ~= root or other.optionalReturnDestination ~= destination
+            or type(otherID) ~= "number" or otherID ~= otherID or otherID % 1 ~= 0 or otherID == -1 or seen[otherID] then
+            return "operation_dependent"
+        end
+        seen[otherID] = true
+    end
+end
+
 function Policy.cancelReason(queue, action, context)
     context = context or {contracts = {}, items = {}}
     clearDenial(context)
@@ -198,7 +223,7 @@ function Policy.cancelReason(queue, action, context)
     if queue.toolkitCancel or queue.toolkitGroupCancel then return "stopping" end
     if craft(action) then return Policy.cancelOperationReason(queue, action, context) end
     if appliance(action) then return Policy.cancelOperationReason(queue, action, context) end
-    local contract = inspect and inspect(action, context)
+    local contract, source = inspect(action, context)
     if contract and contract.cancelOperation == false then return protectedDenial(context, "dependent", action) end
     if pendingReturnTarget(queue, action) then return pendingReturnReason(queue, action, context) end
     if action.Type == "ISQueueActionsAction" then
@@ -211,6 +236,9 @@ function Policy.cancelReason(queue, action, context)
         or action.retriggerLastAction or action.toolkitQueueLinked then
         if action._isAddingActions or not action.toolkitQueueLinked then return unknownDenial(context, "dependent", action) end
         return "dependent"
+    end
+    if source == "toolkit.recipe-output-return" and contract and contract.cancelWaitingRow == true then
+        return optionalOutputCancellation(queue, action, contract, context)
     end
     if not stoppable(action, context) and contract and contract.cancelWaiting then return Policy.cancelOperationReason(queue, action, context) end
     if not stoppable(action, context) and not independentBulk(action, context) then

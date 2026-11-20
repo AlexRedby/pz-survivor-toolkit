@@ -142,4 +142,5 @@ function F.recordFailure(s)
  s.disposable=true;s.final=value;return value
 end
 
+require('QueueRecipeOutputWorld').install(F)
 return F

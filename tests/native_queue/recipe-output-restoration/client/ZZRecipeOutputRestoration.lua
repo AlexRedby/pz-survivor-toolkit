@@ -1,5 +1,6 @@
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'ISUI/ISInventoryPaneContextMenu'
+require 'TimedActions/ISWalkToTimedAction'
 local F=require 'QueueRecipeOutputRestoration'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
@@ -8,7 +9,7 @@ local T=PZSurvivorToolkit
 local index,phase,started,ready,done=1,'prepare',false,false,false
 local ids,state,authority,previous,receipt,placing,placement,proof,quiet,evidence,body
 local since=getTimestampMs()
-local receiptSince,lastDiagnostic
+local receiptSince,lastDiagnostic,walk
 local sourceKinds={}
 local function raw(name,row)print('[RECIPE_OUTPUT_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
@@ -58,7 +59,7 @@ local function sourceDiagnostics(recipe)
   for _,item in ipairs(selected)do
    if input:containsItem(item:getScriptItem())then
     row.candidates[#row.candidates+1]={id=item:getID(),fullType=item:getFullType(),currentUses=item:getCurrentUses(),
-     originalSource=item:getContainer()==state.bag:getItemContainer()and'bag'or item:getContainer()==root and'root'or'other',
+     originalSource=F.location(state,item:getContainer()),
      relativeScale=input:getRelativeScale(item:getFullType())}
    end
   end
@@ -76,6 +77,13 @@ local function produce()
  local player=getPlayer();local input=assert(F.find(player,ids.inputIds[1]));local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  local available=false;for _,entry in ipairs(pane.backpacks)do if entry.inventory==state.bag:getItemContainer()then available=true end end
  if not available then return end
+ if ids.world then
+  getPlayerLoot(player:getPlayerNum()):refreshBackpacks()
+  local containers=ISInventoryPaneContextMenu.getContainers(player);local source=F.worldSource(ids);local exposed=false
+  for n=0,containers:size()-1 do if containers:get(n)==source then exposed=true end end
+  if not exposed then return end
+  assert(F.worldState(state).reachable,'original fixed source must begin reachable')
+ end
  settings()
  local recipe=assert(getScriptManager():getCraftRecipe(ids.recipe),'native recipe missing '..ids.recipe)
  player:getStats():set(CharacterStat.HUNGER,.8);player:getBodyDamage():setHealthFromFoodTimer(0);player:getMoodles():Update()
@@ -85,6 +93,10 @@ local function produce()
   option=ids.option,openingOption=T.Settings.restoreOpeningOutputs(),dismantleOption=T.Settings.restoreDismantleOutputs(),
   editor=T.Settings.actionQueue(),before=F.snapshot(state),bodyProgress=false,eatProgress=false,tailProgress=false,
   inputIds=ids.inputIds,actions={},transfers={},nativeDurations=true}
+ if ids.world then
+  evidence.worldSource=ids.worldSource;evidence.worldAtDispatch=F.worldState(state);evidence.worldAccessAtDispatch=F.worldAccess(state)
+  assert(evidence.worldAccessAtDispatch.canAccess and evidence.worldAccessAtDispatch.safeHouseAllowed,'native fixed source access required')
+ end
  if ids.eat then
   local lines=recipe:getScriptLines()
   for i=0,lines:size()-1 do
@@ -110,15 +122,105 @@ local function produce()
   source.nativeSelected={};for n=0,body.items:size()-1 do
    local item=body.items:get(n)
    source.nativeSelected[#source.nativeSelected+1]={id=item:getID(),fullType=item:getFullType(),currentUses=item:getCurrentUses(),
-    originalSource=item:getContainer()==state.bag:getItemContainer()and'bag'or item:getContainer()==player:getInventory()and'root'or'other'}
+    originalSource=F.location(state,item:getContainer())}
   end
   source.nativeSelectedCount=body.items:size();raw('SOURCE',source);sourceKinds[ids.recipe]=true
+ end
+ if ids.world then
+  if ids.lostReach then
+   local at=ids.escape;local square=assert(getCell():getGridSquare(at.x,at.y,at.z))
+   walk=ISWalkToTimedAction:new(player,square);assert(walk.maxTime==-1,'native world escape must retain path-based duration')
+   evidence.walk={producer='ISWalkToTimedAction:new',target=at,started=false,completed=false,duration=walk.maxTime}
+   ISTimedActionQueue.add(walk)
+  end
  end
  local book=assert(F.find(player,ids.tailId))
  player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  book:setAlreadyReadPages(book:getNumberOfPages()-1)
  ISTimedActionQueue.add(ISReadABook:new(player,book))
  phase='running';since=getTimestampMs();quiet=nil;raw('PRODUCER',evidence)
+end
+local function contractSummary(contract,source)
+ return{present=type(contract)=='table',source=source or false,
+  cancelWaiting=contract and contract.cancelWaiting==true or false,callbacksSafe=contract and contract.callbacksSafe==true or false,
+  cancelOperation=contract and contract.cancelOperation or false,knownInputs=contract and contract.knownInputs or false,
+  unknownOutputs=contract and contract.unknownOutputs==true or false}
+end
+local function cancelReadOnly(queue,target)
+ local definitions=T.ActionQueueDefinitions;local candidates={}
+ for _,id in ipairs(definitions.behaviorTypes[target.Type]or{})do
+  local entry=definitions.entries[id];local ok,result=pcall(entry.behavior.matches,target)
+  candidates[#candidates+1]={id=id,ok=ok,matched=ok and result==true or false,error=not ok and tostring(result)or false}
+ end
+ local contract,source=definitions.inspect(target)
+ local policyContract,policySource=T.ActionQueuePolicy.inspect(target)
+ local preview=T.ActionQueuePolicy.previewCancel(queue,target,false)
+ local methods={}
+ for _,name in ipairs({'start','stop','transferItem','forceCancel','onCompleteFunc','toolkitQueueSafeOnComplete'})do
+  local callback=target[name];local row={kind=type(callback)}
+  if type(callback)=='function'then
+   local ok,file=pcall(getFilenameOfClosure,callback);row.source=ok and file or false
+   local lineOk,line=pcall(getFirstLineOfClosure,callback);row.line=lineOk and line or false
+  end
+  methods[name]=row
+ end
+ local continuation=false
+ if type(T.ActionQueueOperations.isContinuationPending)=='function'then continuation=T.ActionQueueOperations.isContinuationPending(target.toolkitQueueOperation)==true end
+ local nativeMeta=false
+ if type(toolkitLuaMetatableMatches)=='function'then nativeMeta=toolkitLuaMetatableMatches(target,ISInventoryTransferAction)==true end
+ return{index=queue:indexOf(target),isCurrent=target==queue.current,nativeAbsent=target.action==nil,started=target.started or false,
+  onStart=target.onStartFunc~=nil,onComplete=target.onCompleteFunc~=nil,onCancel=target.onCancelFunc~=nil,
+  onFail=target.onFailFunc~=nil,additionalTest=target.additionalTest~=nil,adding=target._isAddingActions or false,
+  linked=target.toolkitQueueLinked or false,retrigger=target.retriggerLastAction or false,continuationPending=continuation,
+  rawMetatable=getmetatable(target)==ISInventoryTransferAction,nativeMetatable=nativeMeta,
+  forceCancelNative=target.forceCancel==ISBaseTimedAction.forceCancel,candidates=candidates,
+  definitions=contractSummary(contract,source),policy=contractSummary(policyContract,policySource),
+  preview={reason=preview.reason or false,blocker=preview.blocker and preview.blocker.Type or false},methods=methods}
+end
+local function cancelWorldReturn()
+ if not ids.cancelOne or evidence.cancelled then return end
+ assert(not isClient(),'pending world return gesture is an SP-only case')
+ local queue=q();local source=assert(F.worldSource(ids));local current=queue.current
+ if not current or current.Type~='ISInventoryTransferAction'or current.srcContainer~=getPlayer():getInventory()
+  or current.destContainer~=source or not current.action or not current:isStarted()then return end
+ local candidates,target,token={},nil,current.toolkitQueueOperation
+ local before={};local grouped=token~=nil
+ for _,action in ipairs(queue.queue)do
+  if action.Type=='ISInventoryTransferAction'and action.srcContainer==getPlayer():getInventory()and action.destContainer==source then
+   before[#before+1]=action.item:getID();candidates[#candidates+1]=action
+   grouped=grouped and action.toolkitQueueOperation==token
+   if not target and action~=current and not action.action and not action:isStarted()then target=action end
+  end
+ end
+ if not target then return end
+ local created=body.logic:getRecipeData():getAllCreatedItems();local allIds={}
+ for n=0,created:size()-1 do
+  local item=created:get(n);assert(item:getFullType()==ids.outputType,'foreign native recipe output in cancellation case')
+  allIds[#allIds+1]=item:getID()
+ end
+ assert(#allIds==ids.outputCount and grouped,'native created receipts or visible world-return group differs')
+ local targetIndex=queue:indexOf(target);local following=queue.queue[targetIndex+1]
+ assert(following and following.Type=='ISInventoryTransferAction'and following.srcContainer==getPlayer():getInventory()and following.destContainer==source
+  and not following.action and not following:isStarted(),'first waiting world row needs a following pending sibling')
+ local orderBefore={};for i,id in ipairs(before)do orderBefore[i]=id end
+ local targetId=target.item:getID();local followingId=following.item:getID();local prestarted=target.action==nil and not target:isStarted()
+ local accepted,reason,decision=T.ActionQueue.cancel(queue,target)
+ local after={};for _,action in ipairs(queue.queue)do
+  if action.Type=='ISInventoryTransferAction'and action.srcContainer==getPlayer():getInventory()and action.destContainer==source then after[#after+1]=action.item:getID()end
+ end
+ local orderAfter={};for i,id in ipairs(after)do orderAfter[i]=id end
+ local readOnly=not accepted and cancelReadOnly(queue,target)or false
+ table.sort(allIds);table.sort(before);table.sort(after)
+ evidence.cancelled={producer='ActionQueue.cancel',id=targetId,unstarted=prestarted,accepted=accepted==true,reason=reason or false,
+  activeSiblingId=current.item:getID(),activeSiblingStarted=true,followingSiblingId=followingId,followingUnstarted=true,
+  followingPreserved=queue:indexOf(following)~=-1,queueOrderBefore=orderBefore,queueOrderAfter=orderAfter,
+  decision=decision and{allowed=decision.allowed,reason=decision.reason,mode=decision.mode,blocker=decision.blocker and decision.blocker.Type or false}or false,
+  readOnly=readOnly,nativeCreatedIds=allIds,queuedBefore=before,queuedAfter=after,removed=queue:indexOf(target)==-1,
+  sharedVisibleGroup=grouped,groupPreserved=token and token.toolkitCancelled~=true or false}
+ raw('CANCEL',{case=ids.case,control=evidence.cancelled})
+ assert(accepted and evidence.cancelled.removed and evidence.cancelled.groupPreserved and evidence.cancelled.followingPreserved and #after==#before-1,
+  'real controller did not cancel exactly one waiting world return: '..tostring(reason))
+ state.cancelledId=targetId;authority.cancelledId=targetId
 end
 local function finishCase(final,status,reason)
  final.authority=nil
@@ -128,7 +230,7 @@ local function finishCase(final,status,reason)
  index=index+1
  if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
  ids,state,authority,receipt,placing,placement,proof,quiet,evidence,body=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
- phase='prepare';since=getTimestampMs()
+ walk=nil;phase='prepare';since=getTimestampMs()
 end
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
 Events.OnTick.Add(function()
@@ -150,7 +252,9 @@ Events.OnTick.Add(function()
    phase='prepared';request('Prepare')
   elseif phase=='prepared'and ids then state=state or F.resolve(player,ids);if state then produce()end
   elseif phase=='running'then
+   cancelWorldReturn()
    local action=q().current
+   if walk and action==walk and walk.action and walk:isStarted()then evidence.walk.started=true end
    if action and action:isStarted()and action:getJobDelta()>0 then
     if action==body then
      evidence.bodyProgress=true;evidence.bodyDuration=action.maxTime
@@ -161,15 +265,23 @@ Events.OnTick.Add(function()
     if action.Type=='ISInventoryTransferAction'and action.item then
      local key=tostring(action);local record=evidence.transfers[key]
      if not record then
-      record={id=action.item:getID(),from=action.srcContainer==state.bag:getItemContainer()and'bag'or action.srcContainer==player:getInventory()and'root'or'other',
-       to=action.destContainer==state.bag:getItemContainer()and'bag'or action.destContainer==player:getInventory()and'root'or'other',duration=action.maxTime,progress=true}
+      record={id=action.item:getID(),from=F.location(state,action.srcContainer),
+       to=F.location(state,action.destContainer),duration=action.maxTime,progress=true}
       evidence.transfers[key]=record
      end
     end
    end
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
-   assert(evidence.bodyProgress and evidence.tailProgress and evidence.injected and(not ids.eat or evidence.eatProgress),'native recipe, concurrent decoy, eat or independent tail did not progress')
+   assert(evidence.bodyProgress and evidence.tailProgress and evidence.injected and(not ids.eat or evidence.eatProgress)and(not ids.cancelOne or evidence.cancelled and evidence.cancelled.accepted),'native recipe, concurrent decoy, eat or independent tail did not progress')
+   if ids.world then
+    evidence.worldAtIdle=F.worldState(state)
+    if walk then
+     evidence.walk.completed=walk.result==BehaviorResult.Succeeded
+     evidence.walk.final=evidence.worldAtIdle.actor
+     assert(evidence.walk.started and evidence.walk.completed,'ordinary native world escape did not complete')
+    end
+   end
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'recipe output blocked return debt')
    raw('IDLE',{case=ids.case,diagnostics=diagnostics()})
    phase='receipt';since=getTimestampMs();receiptSince=since;lastDiagnostic=nil;request('Verify')

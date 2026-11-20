@@ -56,6 +56,7 @@ function item(id,fullType,location)
  function result:getContainer() return self.location end
  function result:getScriptItem() return self.script end
  function result:getCurrentUses() return 1 end
+ function result:isFavorite() return self.favorite==true end
  location.entries[id]=result
  return result
 end
@@ -254,6 +255,52 @@ local owned,data=makeAction(recipe('DismantlePowerBar'),{item(4,'Base.Input',bag
 PZSurvivorToolkit.ActionQueueRecipeOutputs.capture(owned);runAction(owned)
 local foreign=container(false);move(data.created:get(0),foreign)
 tick();advance(31000);tick();assert(#transfers==0 and data.created:get(0):getContainer()==foreign)
+''')
+
+    def test_fixed_storage_rechecks_access_before_network_start_and_local_write(self):
+        for change in ('here.reachable=false', 'actor.unlocked=false', 'box.room=false',
+                       'box.parent={}', 'cellSquare={}', 'box.allowed=false',
+                       'setRole(true,false);safehouseAllowed=false'):
+            with self.subTest(change=change):
+                self.setUp()
+                self.run_lua('''
+local box=container(false)
+local square={getX=function() return 1 end,getY=function() return 0 end,getZ=function() return 0 end}
+local here={reachable=true,canReachTo=function(self,other) return self.reachable and other==square end}
+local cellSquare=square
+getCell=function() return {getGridSquare=function() return cellSquare end} end
+actor.unlocked=true
+function actor:getCurrentSquare() return here end
+function actor:canAccessContainer(container) return self.unlocked and container==box end
+local safehouseAllowed=true
+SafeHouse={isSafehouseAllowLoot=function() return safehouseAllowed end}
+box.parent={};box.allowed=true
+function box:getParent() return self.parent end
+function box:getSourceGrid() return square end
+function box:isItemAllowed() return self.allowed end
+function root:isRemoveItemAllowed() return true end
+PZSurvivorToolkit.ActionQueueItemEditAdapters={worldContainer=function(c) if c==box then return {c} end end}
+local action,data=makeAction(recipe('UnpackBoxOfAdhesiveBandages',true),{item(1,'Base.Input',box)})
+action.outputCount=2
+local constructor=ISInventoryTransferAction.new
+ISInventoryTransferAction.new=function(...)
+    local transfer=constructor(...)
+    function transfer:start() self.submitted=not self.dontAdd end
+    function transfer:transferItem(value) move(value,self.destContainer) end
+    return transfer
+end
+local outputs=PZSurvivorToolkit.ActionQueueRecipeOutputs
+outputs.capture(action)
+runAction(action);tick()
+assert(#transfers==2 and transfers[1].item==data.created:get(0))
+transfers[1]:start()
+assert(transfers[1].submitted)
+''' + change + '''
+transfers[1]:transferItem(data.created:get(0))
+transfers[2]:start()
+assert(not transfers[2].submitted)
+assert(data.created:get(0):getContainer()==root and data.created:get(1):getContainer()==root)
+tick();assert(#transfers==2, 'skipped transfers cannot reappear')
 ''')
 
     def test_replica_wait_and_ambiguous_host_receipts(self):

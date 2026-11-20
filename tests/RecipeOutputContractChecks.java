@@ -41,6 +41,20 @@ public final class RecipeOutputContractChecks {
             try (var stream = Files.newInputStream(game.resolve("stdlib.lbc"))) {
                 thread.call(Prototype.loadByteCode(stream, environment), new Object[0]);
             }
+            environment.rawset("NativeReadText", (JavaFunction)(frame, count) -> {
+                try { return frame.push(Files.readString(Path.of((String)frame.get(0)))); }
+                catch (Exception error) { throw new RuntimeException(error); }
+            });
+            environment.rawset("NativeFileExists", (JavaFunction)(frame, count) ->
+                frame.push(Files.isRegularFile(Path.of((String)frame.get(0)))));
+            environment.rawset("NativeMetatableMatches", (JavaFunction)(frame, count) ->
+                frame.push(frame.get(0) instanceof KahluaTable table && table.getMetatable() == frame.get(1)));
+            environment.rawset("dofile", (JavaFunction)(frame, count) -> {
+                try {
+                    String filename = (String)frame.get(0);
+                    return frame.push(frame.getThread().call(compile(Files.readString(Path.of(filename)), filename, environment), new Object[0]));
+                } catch (Exception error) { throw new RuntimeException(error); }
+            });
             environment.rawset("NativeFirstLineOfClosure", (JavaFunction)(frame, count) ->
                 frame.push((double)LuaManager.GlobalObject.getFirstLineOfClosure((LuaClosure)frame.get(0))));
             environment.rawset("NativeFilenameOfClosure", (JavaFunction)(frame, count) ->
