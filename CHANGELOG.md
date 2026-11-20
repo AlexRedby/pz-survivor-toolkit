@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.37
+
+- A queued dismantle request rechecks the original world object before walking or equipping tools. It skips an object that can no longer be dismantled or that the menu would resolve to a different target.
+
 ### 0.2.36
 
 - Return the actual contents of water ration cans, unlabeled cans and dented cans after opening. Knife recipes keep their native effects on the tool and character. Returned unlabeled and dented cans retain their inventory icons in Host.

@@ -70,8 +70,16 @@ local function defer(character, callback, snapshot)
     return enqueue(character, callback, snapshot, "dismantle", snapshot.moveProps.name)
 end
 
+local function canStartScrap(character, target)
+    if not target.square:getObjects():contains(target.object) then return false end
+    local result = target.moveProps:canScrapObject(character)
+    -- Vanilla returns a status table even for an occupied or barricaded target.
+    if type(result) == "table" then return result.canScrap end
+    return result
+end
+
 local function scrapFromCursor(character, target)
-    if not target.square:getObjects():contains(target.object) or not target.moveProps:canScrapObject(character) then return end
+    if not canStartScrap(character, target) then return end
     if not ISMoveableDefinitions.cheat and not target.moveProps:walkToAndEquip(character, target.square, "scrap", target.origSpriteName) then return end
     if target.object:getProperties():has(IsoFlagType.solidfloor) then
         local adjacent = AdjacentFreeTileFinder.Find(target.square, character)
@@ -364,11 +372,18 @@ local function install()
         return enqueue(character, buildFromSnapshot, snapshot, "build", cursor.name)
     end
     local disassemble, create = ISDisassembleMenu.disassemble, ISMoveableCursor.create
+    local function scrapFromMenu(character, target)
+        if not canStartScrap(character, target) then return end
+        -- The menu resolves its object again by sprite. A new matching sprite
+        -- on this square must not redirect the saved command to its neighbour.
+        if target.moveProps:findOnSquare(target.square, target.moveProps.spriteName) ~= target.object then return end
+        return disassemble(character, target)
+    end
     local newMoveable = ISMoveablesAction.new
     ISMoveablesAction.new = function(self, character, square, mode, origSpriteName, object, direction, item, moveCursor)
         local action = newMoveable(self, character, square, mode, origSpriteName, object, direction, item, moveCursor)
         if Toolkit.Settings.actionQueue() and mode == "scrap" and action.moveProps then
-            action.toolkitWorldResume = {marker = resumeMarker, owner = action, callback = moveCursor and scrapFromCursor or disassemble,
+            action.toolkitWorldResume = {marker = resumeMarker, owner = action, callback = moveCursor and scrapFromCursor or scrapFromMenu,
                 snapshot = {moveProps = action.moveProps, square = square, object = object,
                     origSpriteName = origSpriteName, direction = direction, cursor = moveCursor}}
         end
@@ -384,7 +399,7 @@ local function install()
         end
         -- Native deferred expansion rechecks tools and movement after the preceding operation.
         local snapshot = {moveProps = target.moveProps, square = target.square, object = target.object}
-        return defer(character, disassemble, snapshot)
+        return defer(character, scrapFromMenu, snapshot)
     end
 
     local moveableCreate = function(cursor, x, y, z, north, sprite)

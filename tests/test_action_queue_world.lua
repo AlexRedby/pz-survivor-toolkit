@@ -117,10 +117,13 @@ local function target(name)
     square.getObjects = function() return {contains = function(_, value) return square.exists ~= false and value == object end} end
     local props = setmetatable({object = object, name = name, spriteName = name,
         sprite = {getName = function() return name end}}, {__index = ISMoveableSpriteProps})
-    function props:canScrapObject() self.checked = (self.checked or 0) + 1; return true end
+    function props:canScrapObject()
+        self.checked = (self.checked or 0) + 1
+        return {canScrap = not self.occupied and mask}
+    end
     function props:hasScrapTool(_, second) if self.missingTool then return false end; return second and mask or torch end
     function props:getFaceDirectionFromSpriteName() return 'N' end
-    function props:findOnSquare() return object end
+    function props:findOnSquare() return self.matchingNeighbour or object end
     object.moveProps = props
     return {object = object, square = square, moveProps = props}
 end
@@ -196,6 +199,28 @@ expand(deferred)
 local scrap = q.queue[#q.queue]
 assert(scrap.Type == 'ISMoveablesAction' and scrap.object == door.object and scrap.mode == 'scrap'
     and scrap.origSpriteName == 'original attached sprite' and scrap.moveCursor == cursor and stopped == 0)
+-- Native canScrapObject keeps returning a table after eligibility is lost.
+-- Reject before any walking, tool pickup, mask equip or target mutation.
+for _, source in ipairs({'menu', 'cursor', 'menu-same-sprite'}) do
+    reset(); seed()
+    local saved = target(source)
+    player.square = {}
+    if source == 'cursor' then
+        ISMoveableCursor.mode[0] = 'scrap'
+        cursor.currentMoveProps, cursor.currentSquare, cursor.origSpriteName = saved.moveProps, saved.square, saved.moveProps.spriteName
+        ISMoveableCursor.create(cursor, 1, 2, 0, true, 'sprite')
+    else
+        ISDisassembleMenu.disassemble(player, saved)
+    end
+    local request = q.queue[2]
+    assert(request.toolkitWorldTarget == saved.object)
+    local following = action('LaterOperation'); ISTimedActionQueue.add(following)
+    if source == 'menu-same-sprite' then saved.moveProps.matchingNeighbour = {}
+    else saved.moveProps.occupied = true end
+    expand(request)
+    assert(#q.queue == 2 and q.queue[1] == request and q.queue[2] == following and stopped == 0,
+        'ineligible deferred scrap must preserve the following action without preparation: ' .. source)
+end
 print('World queue native contracts: deferred doors, future movement/tools, operation tokens, target snapshots, native cancellation and validation passed.')
 
 -- Native entity building also implements stock wood/sheet-metal/metal-bar barricade placement.

@@ -1,0 +1,25 @@
+if not isServer()then return end
+local F=require 'QueueWorldScrap';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local c=require 'QueueTestSelection'
+local index,state,previous,pending=1,nil,nil,nil
+local function raw(n,v)print('[WORLD_SCRAP] '..n..' '..J.encode(v))end
+local function fail(p,e)print('[QUEUE_TEST] FAIL world-scrap server '..tostring(e));sendServerCommand(p,'WorldScrapTest','Failed',{error=tostring(e)});pending=nil end
+Events.OnClientCommand.Add(function(m,command,p,args)
+ if m~='WorldScrapTest'then return end
+ local ok,e=pcall(function()
+  assert(p:getUsername()=='client1'and args.case==c.cases[index]and not pending,'actor/order differs')
+  assert(command=='Prepare'or command=='Verify','foreign request')
+  pending={command=command,player=p,args=args,since=getTimestampMs()}
+  if command=='Prepare'then pending.arrival=P.observeCentered(p,args.placement)end
+ end);if not ok then fail(p,e)end
+end)
+Events.OnTick.Add(function()
+ if not pending then return end;local p=pending.player
+ local ok,e=pcall(function()
+  assert(getTimestampMs()-pending.since<25000,'authority timeout '..pending.command)
+  if pending.command=='Prepare'then local proof=P.poll(pending.arrival);if not proof then return end
+   state=F.prepare(p,pending.args.case,pending.args.placement,proof,previous);previous=nil;raw('PREPARED',state.ids);sendServerCommand(p,'WorldScrapTest','Prepared',state.ids);pending=nil
+  else local final=F.verify(state);if not final then return end
+   raw('AUTHORITY',final);sendServerCommand(p,'WorldScrapTest','Verified',final);previous=state;state=nil;pending=nil;index=index+1
+  end
+ end);if not ok then fail(p,e)end
+end)
