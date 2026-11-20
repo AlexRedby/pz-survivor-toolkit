@@ -135,6 +135,49 @@ class WaterCookTests(unittest.TestCase):
             self.assertTrue(craft_ui_water.verify(dict(kind='mp',mode=mode),row,prep,receipt))
             row['baseTransferTrace']['nativeDuration']=0
             self.assertTrue(craft_ui_water.verify(dict(kind='sp',mode=mode),row,prep,receipt))
+    def test_explicit_native_effects_qualification_preserves_exact_accounting(self):
+        for mode in ('native','toolkit'):
+            for kind in ('sp','mp'):
+                selection=dict(mode=mode,kind=kind,options=dict(cook_native_effects_only=True))
+                row,prep,receipt=self.evidence(level=5,enabled=mode=='toolkit')
+                row.update(nativeEffectsOnly=True,sourceVerified=False,tokensGrouped=False)
+                self.assertEqual(craft_ui_water.verify(selection,row,prep,receipt),[])
+                self.assertTrue(craft_ui_water.verify(dict(mode=mode,kind=kind),row,prep,receipt))
+                for field,value in [('hunger',-.12+.24*(1-.03*5)),('totalCount',2)]:
+                    altered=copy.deepcopy(receipt);altered['ingredient'][field]=value
+                    altered_row=copy.deepcopy(row);altered_row['ingredient']=copy.deepcopy(altered['ingredient'])
+                    self.assertTrue(craft_ui_water.verify(selection,altered_row,prep,altered))
+                retained=copy.deepcopy(receipt);retained['base']['totalCount']=1
+                retained_row=copy.deepcopy(row);retained_row['base']=copy.deepcopy(retained['base'])
+                self.assertTrue(craft_ui_water.verify(selection,retained_row,prep,retained))
+                row.pop('nativeEffectsOnly')
+                self.assertTrue(craft_ui_water.verify(selection,row,prep,receipt))
+
+    def test_effects_only_option_is_narrow_and_cannot_replace_default_contract(self):
+        h=base.CraftUIAdapterTests();h.setUp();self.addCleanup(h.doCleanups)
+        h.selection.update(cases=['cook-water-soup'],options=dict(cook_native_effects_only=True))
+        craft_ui.validate(h.selection)
+        for cases,value in [(['cook-evolved-return'],True),(['cook-water-stew-floor-plus'],True),
+                            (['cook-water-soup'],1),(['cook-water-soup'],'true')]:
+            h.selection.update(cases=cases,options=dict(cook_native_effects_only=value))
+            with self.assertRaises(ValueError):craft_ui.validate(h.selection)
+        row,prep,receipt=self.evidence()
+        row['sourceVerified']=False;row['tokensGrouped']=False
+        self.assertTrue(craft_ui_water.verify(dict(mode='toolkit'),row,prep,receipt))
+
+    def test_shared_runner_accepts_only_explicit_native_effects_qualification(self):
+        h=base.CraftUIAdapterTests();h.setUp();self.addCleanup(h.doCleanups)
+        h.selection.update(cases=['cook-water-stew'],options=dict(cook_native_effects_only=True))
+        row,prep,receipt=self.evidence()
+        row.update(nativeEffectsOnly=True,sourceVerified=False,tokensGrouped=False)
+        context=dict(suite='craft-ui',kind=h.selection['kind'],mode='toolkit',actor='client1')
+        rows=[dict(event='setup',cases=h.selection['cases'],expected=1,queueEnabled=True,nativeDurations=True),row,
+              dict(event='complete',cases=h.selection['cases'],expected=1,performed=1,failed=0,skipped=0)]
+        rows=[dict(r,**context)for r in rows];raw=[('PREPARED',prep),('VERIFIED',receipt)]
+        self.assertEqual(h.verify((rows,raw))['issues'],[])
+        h.selection['options']={}
+        self.assertTrue(h.verify((rows,raw))['issues'])
+
     def test_source_manifest_includes_water_verifier(self):
         self.assertIn('craft_ui_water.py',[p.name for p in craft_ui.sources(craft_ui.Path('.'),{})])
 

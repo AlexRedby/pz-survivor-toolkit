@@ -31,7 +31,7 @@ FAILURE_OBSERVATIONS = {'interrupted', 'interruptionProgress', 'outcomeTrace', '
 
 EVOLVED_RECEIPT_KEYS = {'bags', 'base', 'ingredient', 'spice', 'dishes', 'outputIds', 'outputs', 'bookId', 'tailRead'}
 EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds', 'nativeDurations', 'cookingLevel',
-                        'sourceMethodsUnchanged', 'callbackClass', 'sourceDeferred', 'sourceVerified', 'tokensGrouped',
+                        'sourceMethodsUnchanged', 'callbackClass', 'sourceDeferred', 'sourceVerified', 'tokensGrouped', 'nativeEffectsOnly',
                         'tailIndependent', 'tailProgress', 'returnsBeforeRead', 'selectedDishId',
                         'fluidCapacity', 'waterAmount', 'recipeUse', 'dispatchMethod', 'inputObservations', 'slotGeometry', 'basePickupNative', 'originalBaseSource', 'ingredientTransfers', 'originalIngredientSource', 'baseTransferTrace', 'originalBaseWorld', 'plusButtonNative', 'cookButtonNative', 'preCookRequests', 'floorObservations', 'plusCook'}
 
@@ -171,6 +171,9 @@ def validate(selection):
             or not set(MODS) <= set(selection.get('mods', [])) or type(options) is not dict
             or options.get('world_template')):
         raise ValueError('Craft UI requires ordered registered cases, fresh SP/MP, one EN client and all craft UI mods')
+    if 'cook_native_effects_only' in options and (type(options['cook_native_effects_only']) is not bool
+            or options['cook_native_effects_only'] and not set(cases) <= {'cook-water-soup', 'cook-water-stew'}):
+        raise ValueError('Native cooking effect qualification requires only root water-pot cases')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'
                 or selection.get('clients') != 2 or selection.get('languages') != ['EN', 'RU']

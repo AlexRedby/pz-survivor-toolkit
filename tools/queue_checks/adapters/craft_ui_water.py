@@ -90,11 +90,19 @@ def floor_flow(row, prep, selection):
 def verify(selection,row,prep,receipt):
     if not prepared(prep):return ['Craft UI water preparation or native fluid differs']
     issues=[];enabled=selection['mode']=='toolkit';level=prep['cookingLevel'];output=RESULTS[prep['case']]
+    effects_only=selection.get('options',{}).get('cook_native_effects_only')is True
     beans=prep['case']in BEAN_CASES;recipe_use=10 if beans else 12;source_items=1 if beans else 0
     def fail(message):issues.append('Craft UI water '+message+': '+prep['case'])
+    if effects_only:
+        if (prep['case']not in {'cook-water-soup','cook-water-stew'} or row.get('nativeEffectsOnly')is not True
+                or type(row.get('sourceVerified'))is not bool or type(row.get('tokensGrouped'))is not bool):
+            fail('native effects-only qualification marker or actual adapter diagnostics differ')
+    elif row.get('nativeEffectsOnly')is True:
+        fail('effects-only evidence cannot qualify the source-verified editing contract')
+    binding={} if effects_only else dict(sourceVerified=True,tokensGrouped=enabled)
     if (not craft._matches(row,dict(status='passed',reason=None,requested=1,actions=1,actionInputIds=[prep['ingredient']['id']],
             progressIds=[1],cookingLevel=level,sourceMethodsUnchanged=True,
-            callbackClass='PJCK_EvoPanel',sourceVerified=True,tokensGrouped=enabled,tailIndependent=True,
+            callbackClass='PJCK_EvoPanel',tailIndependent=True,**binding,
             tailProgress=True,returnsBeforeRead=True,dispatchMethod=('PJCK_ItemSlot.onAddButton+PJCK_BaseItem.onCook'if prep['case']==FLOOR_CASE else 'PJCK_ItemSlot.onMouseDoubleClick'),recipeUse=recipe_use,
             fluidCapacity=prep['base']['fluidCapacity'],waterAmount=prep['base']['waterAmount']))):
         fail('native first slot, action, duration or reader differs')

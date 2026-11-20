@@ -198,7 +198,7 @@ local function enqueue(player)
   return sandwichRun.dispatched==true
  end
  if evolved()then
-  evolvedRun=evolvedRun or Evolved.start(player,state,ids,enabled)
+  evolvedRun=evolvedRun or Evolved.start(player,state,ids,enabled,config.options and config.options.cook_native_effects_only==true)
   if not evolvedRun.dispatched then Evolved.continueStart(evolvedRun)end
   return evolvedRun.dispatched==true
  end

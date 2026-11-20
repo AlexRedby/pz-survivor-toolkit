@@ -256,8 +256,11 @@ function Evolved.dispatchPlusCook(input,info,panel,run)
  assert(#panel:getPreCookItems()==0,'real Cook did not consume its logical selection')
  return geometry
 end
-function Evolved.start(player,state,ids,enabled)
- local run={player=player,state=state,ids=ids,enabled=enabled,actions={},seen={},progress={},durations={},snapshots={}}
+function Evolved.start(player,state,ids,enabled,nativeEffectsOnly)
+ assert(not nativeEffectsOnly or ids.case=='cook-water-soup'or ids.case=='cook-water-stew',
+  'native cooking effect qualification requires a root water-pot case')
+ local run={player=player,state=state,ids=ids,enabled=enabled,nativeEffectsOnly=nativeEffectsOnly==true,
+  tokensGrouped=enabled,actions={},seen={},progress={},durations={},snapshots={}}
  run.floor=ids.case=='cook-water-stew-floor-plus'
  run.buttons=run.floor
  run.water=waterCase(ids.case);run.beans=ids.case=='cook-water-stew-beans'or run.buttons
@@ -281,7 +284,8 @@ function Evolved.start(player,state,ids,enabled)
  run.window:switchToPanel('evolved')
  local panel=assert(run.window.EvoPanel,'Project Cook real EvoPanel missing');run.panel=panel
  assert(getmetatable(panel)==PJCK_EvoPanel,'evolved panel replaced')
- assert(PZSurvivorToolkit.ActionQueueCompat.isInstalled('Project_Cook'),'evolved source adapter is not verified')
+ run.sourceVerified=PZSurvivorToolkit.ActionQueueCompat.isInstalled('Project_Cook')==true
+ assert(run.nativeEffectsOnly or run.sourceVerified,'evolved source adapter is not verified')
  panel:setContainers(state.containers)
  local base=assert(state.base or state.root:getItemById(ids.base.id));run.originalBase=base
  if run.world then
@@ -411,7 +415,7 @@ function Evolved.continueStart(run)
  run.tail=ISReadABook:new(player,state.book)
  assert(run.tail.minutesPerPage==2.0 and run.tail.maxTime>1,'evolved reader duration changed')
  ISTimedActionQueue.add(run.tail)
- if enabled then assert(run.command.toolkitQueueOperation and run.tail.toolkitQueueOperation~=run.command.toolkitQueueOperation,
+ if enabled and not run.nativeEffectsOnly then assert(run.command.toolkitQueueOperation and run.tail.toolkitQueueOperation~=run.command.toolkitQueueOperation,
   'evolved reader operation not independent')end
  run.dispatched=true
  return run
@@ -498,7 +502,9 @@ function Evolved.observe(run)
    run.durations[#run.durations+1]=duration
    local snapshot={};for _,name in ipairs(methods)do snapshot[name]=action[name]end
    run.snapshots[action]=snapshot
-   if run.enabled then
+   run.tokensGrouped=run.tokensGrouped and run.command.toolkitQueueOperation~=nil
+    and action.toolkitQueueOperation==run.command.toolkitQueueOperation
+   if run.enabled and not run.nativeEffectsOnly then
     assert(action.toolkitQueueOperation==run.command.toolkitQueueOperation and PZSurvivorToolkit.ActionQueueDefinitions.inspect(action),
      'expanded native recipe action lost source grouping or contract')
    end
@@ -557,9 +563,10 @@ function Evolved.finish(run,authority)
  local value={event='case',id=run.ids.case,status=reason and 'failed'or 'passed',reason=reason,
   requested=run.water and 1 or 2,actions=#run.actions,actionInputIds=inputs,progressIds=progress,nativeDurations=values(run.durations),
   cookingLevel=run.player:getPerkLevel(Perks.Cooking),sourceMethodsUnchanged=unchanged,
-  callbackClass='PJCK_EvoPanel',sourceDeferred=run.sourceDeferred,sourceVerified=true,tokensGrouped=run.enabled,
+  callbackClass='PJCK_EvoPanel',sourceDeferred=run.sourceDeferred,sourceVerified=run.sourceVerified,tokensGrouped=run.tokensGrouped,
   tailIndependent=not run.enabled or run.tail.toolkitQueueOperation~=run.command.toolkitQueueOperation,
   tailProgress=run.tailProgress==true,returnsBeforeRead=run.returnsBeforeRead==true,selectedDishId=selected and selected:getID()or -1}
+ if run.nativeEffectsOnly then value.nativeEffectsOnly=true end
  if run.water then
   value.dispatchMethod=run.dispatchMethod;value.inputObservations=run.inputObservations
   value.slotGeometry=run.slotGeometry
