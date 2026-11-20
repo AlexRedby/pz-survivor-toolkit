@@ -115,9 +115,11 @@ function data:getRecipe() return self.recipe end
 function data:getAllConsumedItems() return list(self.consumed) end
 function data:getAllCreatedItems() return list(self.created) end
 function data:getFirstInputItemWithFlag(flag) assert(flag == "Prop2"); return self.prop2 end
+local nativeCallback
 local nativeOriginal = function(actual, player)
     assert(actual == data and player == character)
     originalCalls = originalCalls + 1
+    if nativeCallback then nativeCallback(actual, player) end
     return "native", nil, 9
 end
 RecipeCodeOnCreate = {openAndEat = nativeOriginal}
@@ -195,6 +197,37 @@ assert(#sent == 1 and sent[1].character == character and sent[1].module == "PZSu
     and sent[1].args.outputID == 202, "server emits only its authoritative native callback receipt")
 rejects(function() character.class = "IsoGameCharacter" end, function() character.class = "IsoPlayer" end)
 server = false
+-- Native SP passes zero for a partial can. Repair only its exact successor.
+ISEatFoodAction = {getDuration = function(self) return self.percentage * 400 end}
+ISEatFoodAction.__index = ISEatFoodAction
+local function meal(item, portion)
+    return setmetatable({character = character, item = item, percentage = portion, maxTime = 460}, ISEatFoodAction)
+end
+local actual, other
+local nativeQueue = {queue = {}}
+ISTimedActionQueue = {queues = {[character] = nativeQueue}}
+nativeCallback = function(actualData)
+    actual = meal(actualData:getAllCreatedItems():get(0), 0)
+    table.insert(nativeQueue.queue, 1, actual)
+end
+for _, percent in ipairs({25, 50}) do
+    data.eatPercentage = percent
+    other = meal(sealed, 0)
+    nativeQueue.queue = {other}
+    wrapped(data, character)
+    assert(actual.percentage == percent / 100 and actual.maxTime == percent * 4)
+    assert(other.percentage == 0 and other.maxTime == 460)
+end
+wrapped(data, character)
+assert(actual.percentage == 0, "pre-existing intent on the exact output prevents correction")
+nativeQueue.queue = {}
+server = true
+wrapped(data, character)
+assert(actual.percentage == 0, "Host supplies its own native fraction")
+server = false
+nativeCallback = function() error("native failure") end
+assert(not pcall(wrapped, data, character))
+nativeCallback, data.eatPercentage = nil, 0
 api.onOpened = function() error("observer failure") end
 local nativeBefore = originalCalls
 assert(pcall(wrapped, data, character) and originalCalls == nativeBefore + 1, "observer errors cannot fail native craft")

@@ -89,6 +89,13 @@ options:addTitle(getText("UI_options_PZSurvivorToolkit_inventory_title"))
 local queueOption = options:addTickBox("ActionQueue",
     getText("UI_options_PZSurvivorToolkit_queue"), true,
     getText("UI_options_PZSurvivorToolkit_queue_tooltip"))
+local openingOutputs, dismantleOutputs
+if not getActivatedMods():contains("P4TidyUpMeister") then
+    openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
+        getText("UI_PZST_ReturnOpeningOutputsTooltip"))
+    dismantleOutputs = options:addTickBox("RestoreDismantleOutputs", getText("UI_PZST_ReturnDismantleOutputs"), false,
+        getText("UI_PZST_ReturnDismantleOutputsTooltip"))
+end
 local craftChainsOption = options:addTickBox("CraftChains",
     getText("UI_PZST_CraftChainOption"), true, getText("UI_PZST_CraftChainOptionTooltip"))
 local inventoryFilterOption = options:addTickBox(
@@ -238,6 +245,14 @@ end
 
 function Settings.actionQueue()
     return queueOption:getValue() == true
+end
+
+function Settings.restoreOpeningOutputs()
+    return openingOutputs ~= nil and openingOutputs:getValue() == true
+end
+
+function Settings.restoreDismantleOutputs()
+    return dismantleOutputs ~= nil and dismantleOutputs:getValue() == true
 end
 
 function Settings.uninstallToGround()

@@ -1,0 +1,21 @@
+module Base
+{
+    /* Test-only mixed consumed origins through native HandcraftLogic/RecipeData.
+       Vanilla dismantle recipes consume a single item plus kept tools. */
+    craftRecipe DismantleR08MixedPowerBars
+    {
+        timedAction = DismantleElectrical,
+        time = 100,
+        Tags = InHandCraft;CanBeDoneInDark,
+        category = Electrical,
+        inputs
+        {
+            item 1 tags[base:screwdriver] mode:keep,
+            item 2 [Base.PowerBar] mode:destroy,
+        }
+        outputs
+        {
+            item 1 Base.ElectricWire,
+        }
+    }
+}

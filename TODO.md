@@ -12,13 +12,17 @@
 
 # Build checks
 
+- [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
+
 - [ ] Diagnose the existing B42.22.2 failure in `test_action_queue_wring` for removal of worn clothing. The native Unequip row no longer satisfies the asserted edit contract. Verify the expected contract before changing the test.
 
 - [ ] Replace deprecated `Unsafe.objectFieldOffset`/`putObject` in `EquipEventDispatchChecks`' counterfeit enum fixture while retaining the same-name/different-identity negative control. Focused native builds currently emit Kotlin deprecation warnings for that fixture; verify a warning-free supported construction without weakening enum identity checks.
 
 # Automatic restoration migration
 
-- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R08 output placement for opening, unpacking and dismantling, and verify exact ingredient use when cooking. Use the sources and placement options listed in that row.
+- [ ] Finish R08 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md).
+  - Check native opening callbacks for water, unlabeled/dented cans and the knife variant before counting those recipes as migrated. The ordinary canned-food receipt only qualifies `openAndEat`.
+  - Qualify output placement from a reachable fixed world container and original ground placement before retiring P4. The carried-bag recipe checks do not cover either source. Map world-object scrap separately under R10.
 - [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 

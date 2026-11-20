@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.33
+
+- In single-player, choosing half or a quarter when opening canned food now consumes the selected portion.
+- Without P4, opening and dismantling have independent settings for returning crafted items to the carried bag that supplied their materials. Both are off by default. Mixed sources leave the results with the character.
+
 ### 0.2.32
 
 - Without P4, return an emptied vessel to its carried bag. When collecting compost with a borrowed empty sack, return the filled sack produced by that action to the same bag.
@@ -1869,6 +1874,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.6
+
+- Expose the exact lid added by the game's jar-opening recipe so Toolkit can return it with the contents.
 
 ### 0.2.5
 

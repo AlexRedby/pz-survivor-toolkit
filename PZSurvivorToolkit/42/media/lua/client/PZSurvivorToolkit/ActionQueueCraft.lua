@@ -6,6 +6,11 @@ require "Entity/ISUI/CraftRecipe/ISWidgetHandCraftControl"
 
 local Craft = {}
 PZSurvivorToolkit.ActionQueueCraft = Craft
+local RecipeOutputs = require "PZSurvivorToolkit/ActionQueueRecipeOutputs"
+local recipeMethodMatches = RecipeOutputs and RecipeOutputs.matchesMethod
+local function methodMatches(action, name, expected)
+    return action[name] == expected or recipeMethodMatches and recipeMethodMatches(action, name, expected) == true
+end
 local nativeHandcraftNew = ISHandcraftAction.new
 -- NetTimedAction serializes this constructor by its exact parameter names.
 function ISHandcraftAction:new(character, craftRecipe, containers, isoObject, craftBench, manualInputs, items, recipeItem, variableInputRatio, eatPercentage)
@@ -13,6 +18,7 @@ function ISHandcraftAction:new(character, craftRecipe, containers, isoObject, cr
         manualInputs, items, recipeItem, variableInputRatio, eatPercentage)
     -- Java queued-item accounting accepts an absent selection, but casts a false sentinel to a table.
     if getmetatable(action) == ISHandcraftAction and action.manualInputs == false then action.manualInputs = nil end
+    if RecipeOutputs and RecipeOutputs.capture then RecipeOutputs.capture(action) end
     return action
 end
 local contextComplete = ISInventoryPaneContextMenu and ISInventoryPaneContextMenu.OnNewCraftComplete
@@ -139,21 +145,33 @@ function Craft.isLegacyAll(action)
         and legacyComplete ~= nil and Craft.callbacksSafe(action)
 end
 
-function Craft.supports(action)
+local function supports(action, placement)
     if type(action) ~= "table" then return false end
     local class = getmetatable(action)
     local methods = classes[class]
     if not methods or action.Type ~= class.Type then return false end
     for _, name in ipairs(lifecycle) do
-        if action[name] ~= methods[name] then return false end
+        if action[name] ~= methods[name] and not (placement and methodMatches(action, name, methods[name])) then return false end
     end
-    for name, method in pairs(methods) do if action[name] ~= method then return false end end
+    for name, method in pairs(methods) do
+        if action[name] ~= method and not (placement and methodMatches(action, name, method)) then return false end
+    end
     if class == ISHandcraftAction then
         if not action.craftRecipe or not instanceof(action.craftRecipe, "CraftRecipe") then return false end
     elseif not action.item or not instanceof(action.item, "InventoryItem") then
         if class ~= ISCraftAction or not Craft.isLegacyAll(action) or action.item ~= nil then return false end
     end
     return Craft.callbacksSafe(action)
+end
+
+function Craft.supports(action)
+    return supports(action, false)
+end
+
+-- Placement observes the exact native result. This narrower forwarding proof
+-- grants no move/cancel/edit permission to recipes whose class changed later.
+function Craft.supportsRecipeOutputPlacement(action)
+    return supports(action, true)
 end
 
 function Craft.cancelWaiting(action)

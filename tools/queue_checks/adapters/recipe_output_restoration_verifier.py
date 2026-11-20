@@ -1,0 +1,184 @@
+"""Independent exact item accounting for native R08 recipe output placement."""
+from pathlib import Path
+import math
+from .. import receipts
+
+PREFIX = '[RECIPE_OUTPUT_RESTORATION] '
+
+
+def spec(case):
+    kind = 'dismantle' if 'dismantle' in case else 'opening'
+    jar, unpack, mixed = 'jar' in case, 'unpack' in case, case == 'mixed-dismantle'
+    return dict(kind=kind, option=not case.endswith('off'), eat=case == 'open-eat', jar=jar, mixed=mixed,
+                recipe='Base.OpenJarOfFood' if jar else 'Base.UnpackBoxOfAdhesiveBandages' if unpack
+                else 'Base.DismantleR08MixedPowerBars' if mixed else 'Base.DismantlePowerBar'
+                if kind == 'dismantle' else 'Base.OpenCannedFood2',
+                inputType='Base.CannedCarrots' if jar else 'Base.AdhesiveBandageBox' if unpack
+                else 'Base.PowerBar' if kind == 'dismantle' else 'Base.CannedSardines',
+                outputType='Base.CannedCarrots_Open' if jar else 'Base.Bandaid' if unpack
+                else 'Base.ElectricWire' if kind == 'dismantle' else 'Base.CannedSardinesOpen',
+                outputCount=24 if unpack else 1)
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def rows(snapshot):
+    values = snapshot['items']
+    if (type(values) is not list or any(type(row) is not dict or type(row.get('id')) is not int for row in values)
+            or len({row['id'] for row in values}) != len(values)):
+        raise ValueError('Duplicate or malformed physical identities')
+    return {row['id']: row for row in values}
+
+
+def seed_errors(ids):
+    try:
+        expected = spec(ids['case'])
+        base = ids['baseline']; before = rows(base)
+        owned = [ids[name] for name in ('bagId', 'toolId', 'decoyId', 'unrelatedId', 'tailId')] + ids['inputIds']
+        if (any(type(ident) is not int for ident in owned) or len(set(owned)) != len(owned)
+                or len(ids['inputIds']) != (2 if expected['mixed'] else 1)
+                or any(ids.get(key) != value or type(ids.get(key)) is not type(value) for key, value in expected.items())
+                or base['case'] != ids['case'] or base['bagId'] != ids['bagId'] or base['worn'] is not True):
+            return ['Recipe seed contract, original identities or worn source differs']
+        for index, ident in enumerate(ids['inputIds']):
+            row = before[ident]
+            if (row['type'] != expected['inputType'] or row['container'] != ('root' if index else 'bag')
+                    or row['favorite'] is not False):
+                return ['Exact original consumed input or source differs']
+        for key, kind, location in [('toolId', 'Base.Screwdriver', 'root' if ids['case'] == 'dismantle-tools-separate' else 'bag'),
+                                    ('decoyId', 'Base.JarLid' if expected['jar'] else expected['outputType'], 'root'),
+                                    ('unrelatedId', 'Base.Nails', 'root'), ('tailId', 'Base.BookCarpentry1', 'root')]:
+            if before[ids[key]]['type'] != kind or before[ids[key]]['container'] != location:
+                return ['Recipe seed tool, decoy, unrelated item or tail differs']
+        if before[ids['tailId']]['pages'] != before[ids['tailId']]['totalPages'] - 1:
+            return ['Native independent reader seed differs']
+        return []
+    except (KeyError, TypeError, ValueError):
+        return ['Malformed recipe seed receipt']
+
+
+def result_errors(ids, injected, result, authority):
+    errors = []
+    try:
+        before, after = rows(ids['baseline']), rows(result)
+        wanted = spec(ids['case'])
+        if (result.get('authority') is not authority or result['case'] != ids['case']
+                or result['bagId'] != ids['bagId'] or result['worn'] is not True
+                or type(injected.get('id')) is not int or injected['id'] in before
+                or injected['type'] != ('Base.JarLid' if wanted['jar'] else wanted['outputType'])
+                or injected['container'] != 'root' or injected['favorite'] is not True
+                or result['injected'] != injected or after.get(injected['id']) != injected):
+            errors.append('Concurrent decoy ownership or final actor/source differs')
+        if set(ids['inputIds']) & after.keys(): errors.append('Consumed original input survived or reappeared')
+        for key in ('decoyId', 'unrelatedId'):
+            if after.get(ids[key]) != before[ids[key]]: errors.append('Unrelated exact item or original decoy changed')
+        tool = after[ids['toolId']]
+        if any(tool.get(key) != before[ids['toolId']][key] for key in ('id', 'type', 'condition', 'favorite', 'weight')):
+            errors.append('Kept native tool changed')
+        tail = after[ids['tailId']]
+        if (tail['pages'] != tail['totalPages'] or tail['container'] != 'root'
+                or any(tail.get(key) != before[ids['tailId']][key] for key in ('id', 'type', 'condition', 'favorite', 'weight', 'totalPages'))):
+            errors.append('Independent native reading did not complete unchanged')
+        new = [row for ident, row in after.items() if ident not in before and ident != injected['id']]
+        if result['outputs'] != new: errors.append('Created output identity list differs from final items')
+        destination = 'bag' if wanted['option'] and not wanted['mixed'] and not wanted['eat'] else 'root'
+        output = [row for row in new if row['type'] == wanted['outputType']]
+        lids = [row for row in new if row['type'] == 'Base.JarLid'] if wanted['jar'] else []
+        if (len(output) != wanted['outputCount'] or len(lids) != int(wanted['jar'])
+                or len(new) != wanted['outputCount'] + int(wanted['jar'])
+                or any(row['container'] != destination for row in new)
+                or any(not number(row.get('weight')) or row['weight'] <= 0 for row in new)):
+            errors.append('Exact native output quantity, type or destination differs')
+        if wanted['jar'] and any(row['condition'] != 4 for row in lids):
+            errors.append('Exact original lid condition did not survive native opening')
+        if wanted['eat'] and (len(output) != 1 or not number(output[0].get('hunger')) or abs(output[0]['hunger'] + .07) > .0001):
+            errors.append('Native half-eaten Sardines remainder differs')
+        if len(after) != len(before) - len(ids['inputIds']) + len(new) + 1:
+            errors.append('Whole operation item conservation differs')
+    except (KeyError, TypeError, ValueError) as error:
+        errors.append('Malformed recipe physical result: ' + str(error))
+    return errors
+
+
+def evidence_errors(ids, injected, row, selection):
+    errors = []
+    try:
+        duration = row.get('bodyDuration')
+        opening = ids['option'] if ids['kind'] == 'opening' else not ids['option']
+        if (row.get('case') != ids['case'] or row.get('recipe') != ids['recipe']
+                or row.get('producer') != ('ISInventoryPaneContextMenu.onEatItems' if ids['eat'] else 'ISInventoryPaneContextMenu.OnNewCraft')
+                or row.get('option') is not ids['option'] or row.get('openingOption') is not opening
+                or row.get('dismantleOption') is not (not opening) or row.get('editor') is not selection.get('options', {}).get('queue_editor_enabled', True)
+                or row.get('before') != ids['baseline'] or row.get('inputIds') != ids['inputIds']
+                or row.get('bodyProgress') is not True or row.get('tailProgress') is not True
+                or not number(duration) or duration <= 1 or row.get('nativeDurations') is not True
+                or row.get('injected') != injected or not number(row.get('injectProgress')) or not 0 < row['injectProgress'] < 1
+                or not row.get('actions') or not set(ids['inputIds']) <= set(row.get('bodyInputIds', []))):
+            errors.append('Actual native producer, paid body, input selection, decoy timing or tail differs')
+        if ids['eat']:
+            output_ids = [item['id'] for item in row['after']['outputs'] if item['type'] == ids['outputType']]
+            if (row.get('eatCallback') != 'RecipeCodeOnCreate.openAndEat'
+                    or type(row.get('eatRequestedPercentage')) is not int or row['eatRequestedPercentage'] != 50
+                    or not number(row.get('eatActionPercentage')) or row['eatActionPercentage'] != 50
+                    or not number(row.get('eatActualPercentage')) or abs(row['eatActualPercentage']-.5) > .00001
+                    or row.get('eatProgress') is not True or output_ids != [row.get('eatItemId')]
+                    or not number(row.get('eatDuration')) or row['eatDuration'] <= 1):
+                errors.append('Actual native eating did not use the exact newly opened item')
+        trace = list(row['transfers'].values())
+        if not any(item.get('id') == ids['inputIds'][0] and item.get('from') == 'bag'
+                   and item.get('to') == 'root' and item.get('progress') is True
+                   and number(item.get('duration')) and item['duration'] > 1 for item in trace):
+            errors.append('Native exact source pickup with real duration missing')
+    except (KeyError, TypeError, ValueError):
+        errors.append('Malformed native recipe producer evidence')
+    return errors
+
+
+def complete(selection, role, text):
+    return role == 'client1' and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
+
+
+def verify(root, selection, catalog):
+    global_errors = []
+    per_case = {case: [] for case in selection['cases']}
+    try:
+        root = Path(root)
+        owner = (root / 'client1-launch.log').read_text(errors='replace')
+        authority = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else owner
+        seeds = receipts.records(authority, PREFIX, 'PREPARED')
+        results = receipts.records(authority, PREFIX, 'AUTHORITY')
+        injected = receipts.records(authority, PREFIX, 'INJECTED')
+        evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
+        if not complete(selection, 'client1', owner): global_errors.append('Native completion missing or duplicated')
+        for values in (seeds, results, injected, evidence):
+            if [row.get('case') for row in values] != selection['cases']:
+                global_errors.append('Recipe cases missing, duplicated or reordered')
+        for ids, result, decoy, row in zip(seeds, results, injected, evidence):
+            if ids.get('case') not in per_case:
+                global_errors.append('Unexpected recipe case')
+                continue
+            errors = per_case[ids['case']]
+            errors.extend(seed_errors(ids))
+            errors.extend(result_errors(ids, decoy['item'], result, True))
+            errors.extend(evidence_errors(ids, decoy['item'], row, selection))
+            errors.extend(result_errors(ids, decoy['item'], dict(row['after'], authority=False), False))
+            if row.get('status') != 'passed':
+                errors.append('Native case retained failure: ' + str(row.get('failureReason', 'missing case status')))
+            if (row['authority'] != result
+                    or row['after'] != {key: value for key, value in result.items() if key != 'authority'}):
+                errors.append('Client and authority exact physical results disagree')
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        global_errors.append('Invalid recipe output evidence: ' + str(error))
+    issues = list(global_errors)
+    issues.extend(case + ': ' + error for case, errors in per_case.items() for error in errors)
+    outcomes = []
+    for case in selection['cases']:
+        errors = global_errors + per_case[case]
+        outcomes.append(dict(actor='client1', case=case, status='failed' if errors else 'passed', reason='; '.join(errors)))
+    return dict(issues=issues, outcomes=outcomes,
+        evidence=dict(case_outcomes=outcomes, limits=['Native context producer callbacks and real durations; physical mouse input is outside this gate.',
+            'Mixed-dismantle uses an explicit test-only two-input recipe through the native crafting engine; the ordinary representatives use shipped recipes.',
+            'A stable physical mismatch can continue only in SP after native queue and private restoration retirement plus exact authority-owned cleanup; failed cases remain failed.',
+            'One-client SP/menu Host, carried source and exact concurrent root decoy; WAN, world-container sources and inventory races are separate gates.']))

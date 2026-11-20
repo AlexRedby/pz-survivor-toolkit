@@ -73,11 +73,51 @@ local function opened(data, character)
     end
 end
 
+-- In B42.22 the SP callback divides integer percentages by 100. It still
+-- queues the right food. Repair that new, unstarted row before the craft yields.
+local function partialSelection(data, character)
+    if not character or isClient() or isServer() then return end
+    local percent = data:getEatPercentage()
+    if percent ~= 25 and percent ~= 50 then return end
+    if not Food.supports(data:getRecipe()) then return end
+    local created = data:getAllCreatedItems()
+    if created:size() ~= 1 then return end
+    local item = created:get(0)
+    local queue = ISTimedActionQueue.queues[character]
+    if not queue or not instanceof(item, "Food") then return end
+    -- A prior intent for the same physical output makes ownership ambiguous.
+    for _, action in ipairs(queue.queue) do
+        if action.item == item then return end
+    end
+    return {queue = queue, count = #queue.queue, item = item, fraction = percent / 100}
+end
+
+local function correctNativePortion(meal, character)
+    local queue = ISTimedActionQueue.queues[character]
+    if queue ~= meal.queue or #queue.queue ~= meal.count + 1 then return end
+    for _, action in ipairs(queue.queue) do
+        if action.item == meal.item and action.character == character
+            and getmetatable(action) == ISEatFoodAction and not action.action
+            and action.percentage == 0 and action.getDuration == ISEatFoodAction.getDuration then
+            action.percentage = meal.fraction
+            local ok, duration = pcall(action.getDuration, action)
+            if ok and type(duration) == "number" and duration > 0 then
+                action.maxTime = duration
+            else
+                action.percentage = 0
+            end
+            return
+        end
+    end
+end
+
 local originalClass = original and getClassSimpleName and getClassSimpleName(original)
 if originalClass == "LuaJavaInvoker" or originalClass == "MultiLuaJavaInvoker" then
     local function pack(...) return {n = select("#", ...), ...} end
     observer = function(data, character)
+        local ok, meal = pcall(partialSelection, data, character)
         local result = pack(original(data, character))
+        if ok and meal then pcall(correctNativePortion, meal, character) end
         -- A receipt observer must never interrupt the native crafting transaction.
         pcall(opened, data, character)
         return unpack(result, 1, result.n)

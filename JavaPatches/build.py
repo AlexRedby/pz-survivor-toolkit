@@ -445,7 +445,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.5',
+    'version': '0.2.6',
     'author': 'AlexRedby',
     'versionMin': '42.22',
     'versionMax': '42.22',
