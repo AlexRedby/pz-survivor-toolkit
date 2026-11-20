@@ -15,6 +15,7 @@ if P4TidyUpMeister~=nil or getActivatedMods():contains('P4TidyUpMeister') then
 end
 local Floor = require 'PZSurvivorToolkit/RecipeFloorAuthority'
 local Packaged = require 'PZSurvivorToolkit/PackagedFood'
+local Can = require 'PZSurvivorToolkit/CanOpeningOutputs'
 local watches,watchSerial={},0
 local function empty(value)
     for _ in pairs(value) do return false end
@@ -214,7 +215,7 @@ function Receipts.kind(recipe)
     if not kind then return end
     -- Arbitrary OnCreate callbacks can manufacture outputs outside the native
     -- result list. OpenJarOfFood's separate lid needs its own native receipt.
-    local known=Packaged.supports(recipe)
+    local known=Packaged.supports(recipe) or Can and Can.supports(recipe)
     local jar=name=='OpenJarOfFood' and stockJar(recipe) and type(toolkitBeginJarLidReceipt)=='function'
         and type(toolkitFinishJarLidReceipt)=='function'
         and type(toolkitRecipeOnCreate)=='function' and toolkitRecipeOnCreate(recipe)=='RecipeCodeOnCreate.applyLidCondition'
@@ -229,6 +230,11 @@ function Receipts.kind(recipe)
     return kind
 end
 
+-- This is a placement source gate, independent of smart-eating support.
+function Receipts.supportsFoodSource(recipe)
+    return Packaged.supports(recipe) or Can and Can.supports(recipe) or false
+end
+
 function Receipts.matchesMethod(action,name,expected)
     if name~='start' and name~='serverStart' and name~='performRecipe' or getmetatable(action)~=class
         or not unmarked(action) or not Receipts.kind(action.craftRecipe) or not live() then return false end
@@ -237,11 +243,14 @@ function Receipts.matchesMethod(action,name,expected)
     return expected==own and action[name]==current and current~=own and cookMethod(current,name,own)
 end
 
-local function receipt(action,data,lid)
+local function receipt(action,data,lid,canOutput)
     if not live() or not data or action.logic:getRecipeData()~=data or data:getRecipe()~=action.craftRecipe
         or not Receipts.kind(action.craftRecipe) or (action.eatPercentage or 0)>0 then return end
     local consumed,created=data:getAllConsumedItems(),data:getAllCreatedItems()
-    if consumed:size()==0 or consumed:size()>64 or created:size()==0 or created:size()>256 then return end
+    if consumed:size()==0 or consumed:size()>64 or created:size()>256 then return end
+    local canCallback=Can and Can.callback(action.craftRecipe)
+    if canCallback and (created:size()~=0 or not canOutput or not instanceof(canOutput,'InventoryItem')) then return end
+    if created:size()==0 and not canCallback then return end
     local jar=action.craftRecipe:getName()=='OpenJarOfFood'
     if jar and (not lid or not instanceof(lid,'InventoryItem') or lid:getFullType()~='Base.JarLid') then return end
     local args={recipe=action.craftRecipe:getScriptObjectFullType(),consumed={},outputs={}}
@@ -262,6 +271,13 @@ local function receipt(action,data,lid)
         seen[id]=true
         args.outputs[#args.outputs+1]={id=id,fullType=item:getFullType()}
     end
+    if canCallback then
+        local id=canOutput:getID()
+        if not integer(id) or seen[id] or canOutput:getContainer()~=action.character:getInventory()
+            or action.character:getInventory():getItemWithID(id)~=canOutput then return end
+        seen[id]=true
+        args.outputs[#args.outputs+1]={id=id,fullType=canOutput:getFullType()}
+    end
     if jar then
         local id=lid:getID()
         if not integer(id) or seen[id] then return end
@@ -279,13 +295,22 @@ wrapper=function(action,...)
     local observe=not isClient() and live() and data and data:getAllCreatedItems():size()==0
         and getmetatable(action)==class and action.character and instanceof(action.character,'IsoPlayer')
     action[traceKey].detail=observe and 'empty-native-output-list' or 'native-observation-unavailable'
-    local handle
+    local handle,canHandle
+    local canCallback=observe and Can and Can.callback(action.craftRecipe)
+    if canCallback then
+        local ok,value=pcall(toolkitBeginCanOpeningReceipt,data,action.character,canCallback)
+        if ok then canHandle=value end
+    end
     if observe and action.craftRecipe:getName()=='OpenJarOfFood' and type(toolkitBeginJarLidReceipt)=='function' then
         local ok,value=pcall(toolkitBeginJarLidReceipt,data,action.character)
         if ok then handle=value end
     end
     local result=pack(pcall(native,action,...))
-    local lid
+    local lid,canOutput
+    if canHandle then
+        local ok,value=pcall(toolkitFinishCanOpeningReceipt,canHandle)
+        if ok and result[1] then canOutput=value end
+    end
     if handle then
         local ok,value=pcall(toolkitFinishJarLidReceipt,handle)
         if ok and result[1] then lid=value end
@@ -293,14 +318,14 @@ wrapper=function(action,...)
     if not result[1] then action[traceKey]={phase='native-error',detail=tostring(result[2])};error(result[2],0) end
     action[traceKey].phase='native-complete'
     if observe then
-        local ok,args=pcall(receipt,action,data,lid)
+        local ok,args=pcall(receipt,action,data,lid,canOutput)
         action[traceKey].detail=ok and (args and 'receipt-built' or 'receipt-rejected') or tostring(args)
         if ok and args then
             if isServer() then
                 local watched, floor = watchedReceipt(action.character, args)
                 if watched then
                     if floor then
-                        local issued, ticket = pcall(Floor.paid, action.character, floor, data, lid)
+                        local issued, ticket = pcall(Floor.paid, action.character, floor, data, lid or canOutput)
                         if issued then args.floorWatch = ticket end
                     end
                     args.onlineID=action.character:getOnlineID()

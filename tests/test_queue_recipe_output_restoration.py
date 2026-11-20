@@ -10,6 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from queue_checks.adapters import recipe_output_restoration as adapter
 from queue_checks.adapters import recipe_output_restoration_verifier as check
+LEGACY_CASES=[case for case in adapter.CASES if not case.startswith('can-')]
 
 
 def item(ident,kind,container='root',favorite=False,**extra):
@@ -95,7 +96,7 @@ def evidence(case,kind='sp'):
 
 class RecipeOutputRestorationTests(unittest.TestCase):
     def test_native_counts_destinations_lid_condition_and_mixed_origins(self):
-        for case in adapter.CASES:
+        for case in LEGACY_CASES:
             seed,injected,result,row=evidence(case)
             with self.subTest(case=case):
                 self.assertEqual(check.seed_errors(seed),[])
@@ -103,7 +104,7 @@ class RecipeOutputRestorationTests(unittest.TestCase):
                 self.assertEqual(check.evidence_errors(seed,injected,row,dict(options={})),[])
 
     def test_exact_decoy_and_input_ids_cannot_be_used_as_output_authority(self):
-        for case in adapter.CASES:
+        for case in LEGACY_CASES:
             for mutation in ('retained-input','missing-output','duplicate-output','stolen-decoy','moved-decoy','wrong-option','changed-unrelated','wrong-quantity'):
                 seed,injected,result,row=evidence(case)
                 if mutation=='retained-input':result['items'].append(copy.deepcopy(seed['baseline']['items'][0]))
@@ -143,7 +144,7 @@ class RecipeOutputRestorationTests(unittest.TestCase):
         self.assertTrue(check.result_errors(seed,injected,result,True))
 
     def test_swapped_or_coupled_output_settings_cannot_pass(self):
-        for case in adapter.CASES:
+        for case in LEGACY_CASES:
             for mutation in ('swapped','coupled'):
                 seed,injected,result,row=evidence(case)
                 if mutation=='swapped':row['openingOption'],row['dismantleOption']=row['dismantleOption'],row['openingOption']
@@ -200,8 +201,9 @@ class RecipeOutputRestorationTests(unittest.TestCase):
             elif mutation=='missing-output':result['items'].remove(result['outputs'][0])
             lua=LuaRuntime()
             lua.globals()['WorldFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputWorld.lua').read_text())
+            lua.globals()['CanFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputCans.lua').read_text())
             lua.globals()['FloorFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputFloor.lua').read_text())
-            lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule end;return{}end;isClient=function()return false end")
+            lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule elseif name=='QueueRecipeOutputCans'then return CanFixtureModule end;return{}end;isClient=function()return false end")
             fixture=lua.execute(source)
             def convert(value):
                 if isinstance(value,dict):return lua.table_from({k:convert(v)for k,v in value.items()})
@@ -291,8 +293,9 @@ class RecipeOutputRestorationTests(unittest.TestCase):
                 elif mutation=='wrong-destination':result['outputs'][0]['container']='floor'if seed['lostReach']else 'root'
                 lua=LuaRuntime()
                 lua.globals()['WorldFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputWorld.lua').read_text())
+                lua.globals()['CanFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputCans.lua').read_text())
                 lua.globals()['FloorFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputFloor.lua').read_text())
-                lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule end;return{}end;isClient=function()return false end")
+                lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule elseif name=='QueueRecipeOutputCans'then return CanFixtureModule end;return{}end;isClient=function()return false end")
                 fixture=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputRestoration.lua').read_text())
                 def convert(value):
                     if isinstance(value,dict):return lua.table_from({k:convert(v)for k,v in value.items()})
@@ -326,7 +329,7 @@ class RecipeOutputRestorationTests(unittest.TestCase):
         with self.assertRaises(ValueError):adapter.validate(selection)
 
     def test_selection_retains_order_pack_and_real_menu_host_gate(self):
-        selection=dict(cases=[c for c in adapter.CASES if c!='world-unpack-cancel-one'],kind='mp',mode='toolkit',clients=1,languages=['EN'],mods=list(adapter.MODS),options=dict(mp_host=True))
+        selection=dict(cases=[c for c in adapter.CASES if c not in ('world-unpack-cancel-one','can-mystery-knife')],kind='mp',mode='toolkit',clients=1,languages=['EN'],mods=list(adapter.MODS),options=dict(mp_host=True))
         adapter.validate(selection)
         for changes in [dict(cases=list(reversed(adapter.CASES))),dict(mods=adapter.MODS+['P4TidyUpMeister']),dict(options={}),dict(options=dict(mp_host=True,queue_editor_enabled=0))]:
             invalid=dict(selection,**changes)

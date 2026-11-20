@@ -22,9 +22,7 @@
 
 # Automatic restoration migration
 
-- [ ] Finish R08 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md).
-  - Check native opening callbacks for water, unlabeled/dented cans and the knife variant before counting those recipes as migrated. The ordinary canned-food receipt only qualifies `openAndEat`.
-- [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Map world-object scrap under R10. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
+- [ ] Finish the remaining item, equipment, output, concurrency and settings rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Map world-object scrap under R10. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

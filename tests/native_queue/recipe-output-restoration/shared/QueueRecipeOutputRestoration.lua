@@ -144,4 +144,5 @@ end
 
 require('QueueRecipeOutputWorld').install(F)
 require('QueueRecipeOutputFloor').install(F)
+require('QueueRecipeOutputCans').install(F)
 return F

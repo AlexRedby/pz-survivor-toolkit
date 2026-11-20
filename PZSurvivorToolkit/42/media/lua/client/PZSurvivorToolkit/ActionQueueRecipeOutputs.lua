@@ -2,6 +2,7 @@
 -- difference. Capturing a source does not authorize moving a similarly typed item.
 local Toolkit=PZSurvivorToolkit
 local Receipts=require 'PZSurvivorToolkit/RecipeOutputReceipts'
+local Can=require 'PZSurvivorToolkit/CanOpeningOutputs'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Floor=require 'PZSurvivorToolkit/RecipeFloorAuthority'
 local FloorPlacement=require 'PZSurvivorToolkit/RecipeOutputFloorPlacement'
@@ -15,6 +16,7 @@ local records,count,pending={},0,{}
 local observerInstalled,watchSerial=nil,0
 local MAX_RECORDS=64
 local capturedKey,diagnosticKey={},{}
+local textureKey={}
 local floorPickupKey,floorScope={},nil
 local observeLifecycle
 local function status(action,stage,reason)
@@ -59,6 +61,42 @@ local function valid(record)
     return true
 end
 
+local function restoreTexture(texture,item,id,fullType)
+    if Can and type(Can.restoreTexture)=='function' then pcall(Can.restoreTexture,texture,item,id,fullType) end
+end
+local function textureBegin(action,phase)
+    local binding=action[textureKey]
+    if not binding or phase~='perform' then return false end
+    binding.paid=nil
+    if action.character~=binding.actor or action.srcContainer~=binding.root or action.destContainer~=binding.destination
+        or action.Type~='ISInventoryTransferAction' or not action.item or action.item:getID()~=binding.id
+        or action.item:getFullType()~=binding.fullType or not isClient()
+        or type(action.transactionId)~='number' or action.transactionId==0
+        or not isItemTransactionDone(action.transactionId) or isItemTransactionRejected(action.transactionId) then return false end
+    binding.paid=true
+    return true
+end
+local function textureFinish(action,phase,succeeded,settled)
+    local binding=action[textureKey]
+    if not binding then return end
+    if phase~='perform' then
+        if phase=='stop' or succeeded==false then action[textureKey]=nil end
+        return
+    end
+    if succeeded~=true or not binding.paid or action.character~=binding.actor
+        or action.srcContainer~=binding.root or action.destContainer~=binding.destination then action[textureKey]=nil;return end
+    binding.finished=true
+    local item=binding.destination:getItemWithID(binding.id)
+    if item and item:getContainer()==binding.destination and item:getFullType()==binding.fullType then
+        action[textureKey]=nil
+        restoreTexture(binding.texture,item,binding.id,binding.fullType)
+    elseif item or settled then action[textureKey]=nil end
+end
+local function bindTextureReturn(action,record,item)
+    if not record.texture then return end
+    action[textureKey]={actor=record.actor,root=record.root,destination=record.source,
+        texture=record.texture,id=item:getID(),fullType=item:getFullType()}
+end
 local function wake(record)
     local bucket=pending[record.actor]
     if not bucket then bucket={};pending[record.actor]=bucket end
@@ -69,7 +107,12 @@ observeLifecycle=function()
     local lifecycle=Toolkit.ActionQueueLifecycle
     if not lifecycle or not Proof.closure(lifecycle.registerObserver,'ActionQueueLifecycle.lua') then return false end
     observerInstalled=lifecycle.registerObserver('toolkit.recipe-outputs',{
+        settled=function(action)
+            local binding=action[textureKey]
+            if binding and binding.finished then textureFinish(action,'perform',true,true) end
+        end,
         begin=function(action,phase)
+            if textureBegin(action,phase) then return true end
             local floor=action[floorPickupKey]
             if floor and phase=='perform' then
                 local pickup,world,pose=floor.pickup,floor.world,floor.pose
@@ -91,6 +134,7 @@ observeLifecycle=function()
             return records[action]~=nil or action[capturedKey]~=nil
         end,
         finish=function(action,phase,succeeded)
+            textureFinish(action,phase,succeeded)
             local floor=action[floorPickupKey]
             if floor then
                 if phase=='stop' or succeeded==false then floor.invalid=true end
@@ -196,7 +240,7 @@ local function selectedInputs(action)
                 if not script or not wholeItem or input:getRelativeScale(item:getFullType())~=1
                     or script:isItemType(ItemType.DRAINABLE) or script:isItemType(ItemType.CONTAINER)
                     or script:getReplaceOnUse() or script:getReplaceOnDeplete() or script:getOnBreak()
-                    or script:isItemType(ItemType.FOOD) and not Toolkit.PackagedFood.supports(recipe) and recipe:getName()~='OpenJarOfFood' then return end
+                    or script:isItemType(ItemType.FOOD) and not Receipts.supportsFoodSource(recipe) and recipe:getName()~='OpenJarOfFood' then return end
                 selected[#selected+1]=item
             end
         end
@@ -314,8 +358,15 @@ local function accept(action,args,actor)
         if found.floor and isClient() and args.floorWatch~=found.floorWatch then
             retire(found.action,'floor-authority-unavailable');return
         end
+        found.texture=Can and type(Can.texture)=='function' and Can.texture(found.action.craftRecipe) or nil
         local copy={}
-        for _,entry in ipairs(args.outputs) do copy[#copy+1]={id=entry.id,fullType=entry.fullType} end
+        for _,entry in ipairs(args.outputs) do
+            copy[#copy+1]={id=entry.id,fullType=entry.fullType}
+            if found.texture then
+                local item=found.root:getItemWithID(entry.id)
+                if item and item:getContainer()==found.root then restoreTexture(found.texture,item,entry.id,entry.fullType) end
+            end
+        end
         found.receipt=copy;found.replicaDeadline=getTimestampMs()+30000;wake(found);status(found.action,'receipt-accepted')
     end
 end
@@ -539,6 +590,7 @@ local function place(record)
     local pending,missing={},false
     for _,entry in ipairs(record.receipt) do
         local item=root:getItemWithID(entry.id)
+        if record.texture and item and item:getContainer()==root then restoreTexture(record.texture,item,entry.id,entry.fullType) end
         if item and item:getContainer()==root and item:getFullType()==entry.fullType
             and not actor:isEquipped(item) and (record.floor or record.source:hasRoomFor(actor,item)) then pending[#pending+1]=item
         elseif not item then missing=true end
@@ -565,6 +617,7 @@ local function place(record)
                 local wrappers
                 if record.worldParent then wrappers = guardFixedTransfer(transfer, record, item) end
                 actions.guardTransfer(transfer)
+                bindTextureReturn(transfer,record,item)
                 if wrappers then bindWaitingReturn(transfer, record, item, wrappers) end
                 ISTimedActionQueue.add(transfer)
                 end

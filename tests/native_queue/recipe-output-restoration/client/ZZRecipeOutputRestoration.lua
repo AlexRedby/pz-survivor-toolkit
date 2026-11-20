@@ -66,6 +66,10 @@ Events.OnServerCommand.Add(function(module,command,args)
  table.sort(row.consumed,function(a,b)return a.id<b.id end);table.sort(row.outputs,function(a,b)return a.id<b.id end)
  evidence.serverCreated[#evidence.serverCreated+1]=row;raw('NATIVE_CREATED',{case=ids.case,receipt=row})
 end)
+local CanObservation=require 'QueueRecipeCanObservation'
+for _,case in ipairs(config.cases)do if case:sub(1,4)=='can-'then
+ CanObservation.install(F,function()return phase,ids,state,evidence,body end,raw);break
+end end
 local function request(command)
  local args={case=config.cases[index],placement=placement,proof=proof}
  if isClient()then sendClientCommand('RecipeOutputRestorationTest',command,args)
@@ -137,6 +141,7 @@ local function produce()
   evidence.worldSource=ids.worldSource;evidence.worldAtDispatch=F.worldState(state);evidence.worldAccessAtDispatch=F.worldAccess(state)
   assert(evidence.worldAccessAtDispatch.canAccess and evidence.worldAccessAtDispatch.safeHouseAllowed,'native fixed source access required')
  end
+ if ids.can then CanObservation.begin(evidence,ids)end
  if ids.floor then
   floorActions={};evidence.floorReturns={};evidence.serverCreated={};evidence.actorOnlineID=player:getOnlineID()
   evidence.floorSource=ids.floorSource;evidence.floorAtDispatch=F.floorState(state)
@@ -159,6 +164,7 @@ local function produce()
   if action.Type=='ISHandcraftAction'then assert(not body,'multiple initial recipe actions');body=action end
  end
  assert(body and body.craftRecipe==recipe,'native producer failed to queue exact handcraft')
+ if ids.can then CanObservation.afterProduce(evidence,body,ids)end
  if ids.eat then evidence.eatActionPercentage=body.eatPercentage;assert(body.eatPercentage==50,'native meal requested wrong percentage')end
  evidence.bodyInputIds={};for n=0,body.items:size()-1 do local item=body.items:get(n);evidence.bodyInputIds[#evidence.bodyInputIds+1]=item:getID()end
  table.sort(evidence.bodyInputIds)
@@ -297,6 +303,7 @@ Events.OnTick.Add(function()
   elseif phase=='prepared'and ids then state=state or F.resolve(player,ids);if state then produce()end
   elseif phase=='running'then
    cancelWorldReturn()
+   if ids.can then CanObservation.poll(evidence,ids,state)end
    local action=q().current
    if walk and action==walk and walk.action and walk:isStarted()then evidence.walk.started=true end
    if action and action:isStarted()and action:getJobDelta()>0 then
@@ -322,6 +329,7 @@ Events.OnTick.Add(function()
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
    assert(evidence.bodyProgress and evidence.tailProgress and evidence.injected and(not ids.eat or evidence.eatProgress)and(not ids.cancelOne or evidence.cancelled and evidence.cancelled.accepted),'native recipe, concurrent decoy, eat or independent tail did not progress')
+   if ids.can then CanObservation.finish(evidence,body)end
    if ids.floor then
     evidence.nativeCreatedIds={}
     if isClient()then

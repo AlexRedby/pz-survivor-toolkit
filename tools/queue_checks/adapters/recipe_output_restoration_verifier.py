@@ -2,11 +2,14 @@
 from pathlib import Path
 import math
 from .. import receipts
+from . import recipe_can_openings_verifier as cans
 
 PREFIX = '[RECIPE_OUTPUT_RESTORATION] '
 
 
 def spec(case):
+    can=cans.spec(case)
+    if can:return can
     kind = 'dismantle' if 'dismantle' in case else 'opening'
     jar, unpack, mixed = 'jar' in case, 'unpack' in case, case == 'mixed-dismantle'
     value = dict(kind=kind, option=not case.endswith('off'), eat=case == 'open-eat', jar=jar, mixed=mixed,
@@ -85,6 +88,7 @@ def floor_errors(ids,state,initial=False):
 
 
 def seed_errors(ids):
+    if ids.get('can'):return cans.seed_errors(ids)
     try:
         expected = spec(ids['case'])
         base = ids['baseline']; before = rows(base)
@@ -125,6 +129,7 @@ def seed_errors(ids):
 
 
 def result_errors(ids, injected, result, authority):
+    if ids.get('can'):return cans.result_errors(ids,injected,result,authority)
     errors = []
     try:
         before, after = rows(ids['baseline']), rows(result)
@@ -182,6 +187,7 @@ def result_errors(ids, injected, result, authority):
 
 
 def evidence_errors(ids, injected, row, selection):
+    if ids.get('can'):return cans.evidence_errors(ids,injected,row,selection)
     errors = []
     try:
         duration = row.get('bodyDuration')

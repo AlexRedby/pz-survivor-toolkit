@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.36
+
+- Return the actual contents of water ration cans, unlabeled cans and dented cans after opening. Knife recipes keep their native effects on the tool and character. Returned unlabeled and dented cans retain their inventory icons in Host.
+
 ### 0.2.35
 
 - Recipe outputs can return to the spot on the floor where the character picked up the input. If the spot is out of reach, the outputs stay in inventory.
@@ -1882,6 +1886,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.7
+
+- Expose the item created by the native water, mystery and dented can callbacks to automatic recipe-output placement.
 
 ### 0.2.6
 

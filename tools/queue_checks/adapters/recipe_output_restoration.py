@@ -7,17 +7,22 @@ from .razor_restoration import MODS, audit_bridge
 SUITE = 'recipe-output-restoration'
 PREFIX = '[RECIPE_OUTPUT_RESTORATION] '
 CASES = ['open-on', 'open-off', 'jar-on', 'jar-off', 'unpack-on', 'unpack-off',
-         'dismantle-on', 'dismantle-off', 'dismantle-tools-separate', 'mixed-dismantle', 'open-eat', 'world-open-reachable', 'world-open-lost-reach', 'world-unpack-cancel-one', 'floor-open-reachable', 'floor-unpack-reachable', 'floor-open-lost-reach']
+         'dismantle-on', 'dismantle-off', 'dismantle-tools-separate', 'mixed-dismantle', 'open-eat', 'world-open-reachable', 'world-open-lost-reach', 'world-unpack-cancel-one', 'floor-open-reachable', 'floor-unpack-reachable', 'floor-open-lost-reach', 'can-water-opener', 'can-mystery-opener', 'can-dented-opener',
+         'can-water-knife', 'can-dented-knife', 'can-labeled-knife', 'can-mystery-knife', 'can-mystery-off']
 
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
-        dict(id=case, kinds=['sp'] if case=='world-unpack-cancel-one' else ['sp', 'mp'], languages=['EN'], modes=['toolkit'],
+        dict(id=case, kinds=['sp'] if case in ('world-unpack-cancel-one','can-mystery-knife') else ['mp']if case=='can-mystery-off'else ['sp', 'mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in CASES])}
 
 
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
+    if type(cases)is list and 'can-mystery-off'in cases and selection.get('kind')!='mp':
+        raise ValueError('The native mystery no-return control is scoped to menu Host')
+    if type(cases)is list and 'can-mystery-knife'in cases and selection.get('kind')!='sp':
+        raise ValueError('The additional stock mystery-knife recipe regression is scoped to SP')
     if (type(cases) is list and 'world-unpack-cancel-one' in cases
             and (selection.get('kind')!='sp' or options.get('queue_editor_enabled',True) is not True)):
         raise ValueError('One pending world return cancellation requires SP and the enabled editor')
@@ -65,7 +70,8 @@ def complete(selection, role, text):
 
 def verifier_sources(project, selection):
     return [Path(__file__).with_name('recipe_output_restoration_verifier.py'), Path(receipts.__file__),
-            Path(project) / 'tests/test_queue_recipe_output_restoration.py']
+            Path(project) / 'tests/test_queue_recipe_output_restoration.py',
+            Path(__file__).with_name('recipe_can_openings_verifier.py'),Path(project) / 'tests/test_queue_recipe_can_openings.py']
 
 
 def verify(root, selection, catalog):
