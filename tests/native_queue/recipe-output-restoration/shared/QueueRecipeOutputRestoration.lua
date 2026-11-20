@@ -143,4 +143,5 @@ function F.recordFailure(s)
 end
 
 require('QueueRecipeOutputWorld').install(F)
+require('QueueRecipeOutputFloor').install(F)
 return F

@@ -21,6 +21,8 @@ def spec(case):
     if case in ('world-open-reachable','world-open-lost-reach','world-unpack-cancel-one'):
         value.update(world=True,lostReach=case=='world-open-lost-reach')
     if case=='world-unpack-cancel-one':value['cancelOne']=True
+    if case in ('floor-open-reachable','floor-unpack-reachable','floor-open-lost-reach'):
+        value.update(floor=True,lostReach=case=='floor-open-lost-reach')
     return value
 
 
@@ -59,11 +61,37 @@ def world_errors(ids, state, initial=False):
         return ['Malformed fixed world source evidence']
 
 
+def floor_errors(ids,state,initial=False):
+    try:
+        source=ids['floorSource'];actor=state['actor'];pose=ids['floorPose']
+        pose_fields={'x','y','z','offX','offY','offZ','rx','ry','rz','extended','ignoreRemove'}
+        if (set(source)!={'x','y','z'} or any(type(source[k])is not int for k in source)
+                or set(actor)!=set(source) or any(type(actor[k])is not int for k in actor)
+                or state['source']!=source or set(pose)!=pose_fields
+                or any(pose[k]!=source[k] for k in source)
+                or any(not number(pose[k])for k in ('offX','offY','offZ','rx','ry','rz'))
+                or not 0<=pose['offX']<1 or not 0<=pose['offY']<1 or pose['offZ']!=0
+                or pose['offX']!=0 or pose['rx']!=23 or pose['ry']!=17 or pose['rz']!=37
+                or pose['extended']is not True or pose['ignoreRemove']is not False):
+            return ['Exact original floor coordinates or physical pose differs']
+        expected=True if initial else not ids['lostReach']
+        distance=max(abs(actor['x']-source['x']),abs(actor['y']-source['y']))
+        if (state['reachable']is not expected or actor['z']!=source['z'] or (distance<=1)!=expected
+                or not initial and ids['lostReach'] and actor!=ids['escape']):
+            return ['Actual floor reach or ordinary walk endpoint differs']
+        return []
+    except (KeyError,TypeError,ValueError):
+        return ['Malformed exact floor source evidence']
+
+
 def seed_errors(ids):
     try:
         expected = spec(ids['case'])
         base = ids['baseline']; before = rows(base)
         owned = [ids[name] for name in ('bagId', 'toolId', 'decoyId', 'unrelatedId', 'tailId')] + ids['inputIds']
+        if expected.get('floor'):
+            owned.append(ids['floorDecoyId'])
+            if type(ids.get('actorOnlineID'))is not int:return ['Exact floor actor identity missing']
         if (any(type(ident) is not int for ident in owned) or len(set(owned)) != len(owned)
                 or len(ids['inputIds']) != (2 if expected['mixed'] else 1)
                 or any(ids.get(key) != value or type(ids.get(key)) is not type(value) for key, value in expected.items())
@@ -71,7 +99,7 @@ def seed_errors(ids):
             return ['Recipe seed contract, original identities or worn source differs']
         for index, ident in enumerate(ids['inputIds']):
             row = before[ident]
-            if (row['type'] != expected['inputType'] or row['container'] != ('root' if index else 'world' if expected.get('world') else 'bag')
+            if (row['type'] != expected['inputType'] or row['container'] != ('root' if index else 'world' if expected.get('world') else 'floor' if expected.get('floor') else 'bag')
                     or row['favorite'] is not False):
                 return ['Exact original consumed input or source differs']
         for key, kind, location in [('toolId', 'Base.Screwdriver', 'root' if ids['case'] == 'dismantle-tools-separate' else 'bag'),
@@ -81,6 +109,14 @@ def seed_errors(ids):
                 return ['Recipe seed tool, decoy, unrelated item or tail differs']
         if before[ids['tailId']]['pages'] != before[ids['tailId']]['totalPages'] - 1:
             return ['Native independent reader seed differs']
+        if expected.get('floor'):
+            ground=before[ids['floorDecoyId']];original=before[ids['inputIds'][0]]
+            if (type(original.get('count'))is not int or original.get('count')!=1 or original.get('pose')!=ids['floorPose'] or ground['type']!=ids['outputType']
+                    or ground['container']!='floor' or ground['favorite']is not True
+                    or type(ground.get('pose'))is not dict or ground['pose']==ids['floorPose']
+                    or any(ground['pose'][k]!=ids['floorSource'][k]for k in ('x','y','z'))):
+                return ['Original floor identity, pose or independent floor decoy differs']
+            return floor_errors(ids,base['floor'],initial=True)
         if expected.get('world'):
             return world_errors(ids,base['world'],initial=True)
         return []
@@ -101,7 +137,7 @@ def result_errors(ids, injected, result, authority):
                 or result['injected'] != injected or after.get(injected['id']) != injected):
             errors.append('Concurrent decoy ownership or final actor/source differs')
         if set(ids['inputIds']) & after.keys(): errors.append('Consumed original input survived or reappeared')
-        for key in ('decoyId', 'unrelatedId'):
+        for key in (('decoyId','unrelatedId','floorDecoyId')if wanted.get('floor')else ('decoyId','unrelatedId')):
             if after.get(ids[key]) != before[ids[key]]: errors.append('Unrelated exact item or original decoy changed')
         tool = after[ids['toolId']]
         if any(tool.get(key) != before[ids['toolId']][key] for key in ('id', 'type', 'condition', 'favorite', 'weight')):
@@ -112,8 +148,18 @@ def result_errors(ids, injected, result, authority):
             errors.append('Independent native reading did not complete unchanged')
         new = [row for ident, row in after.items() if ident not in before and ident != injected['id']]
         if result['outputs'] != new: errors.append('Created output identity list differs from final items')
-        destination = ('root' if wanted['lostReach'] else 'world') if wanted.get('world') else ('bag' if wanted['option'] and not wanted['mixed'] and not wanted['eat'] else 'root')
+        destination = ('root' if wanted['lostReach'] else 'world') if wanted.get('world') else ('root' if wanted['lostReach']else 'floor')if wanted.get('floor')else ('bag' if wanted['option'] and not wanted['mixed'] and not wanted['eat'] else 'root')
         if wanted.get('world'):errors.extend(world_errors(ids,result['world']))
+        if wanted.get('floor'):
+            errors.extend(floor_errors(ids,result['floor']))
+            def output_pose_valid(row):
+                pose=row.get('pose')
+                if type(row.get('count'))is not int or row['count']!=1:return False
+                if wanted['lostReach']:return pose is False
+                return (type(pose)is dict and pose.get('extended')is False and pose.get('ignoreRemove')is True
+                        and pose==dict(ids['floorPose'],extended=False,ignoreRemove=True))
+            if any(not output_pose_valid(row)for row in new):
+                errors.append('Exact created floor output pose or retained root location differs')
         output = [row for row in new if row['type'] == wanted['outputType']]
         lids = [row for row in new if row['type'] == 'Base.JarLid'] if wanted['jar'] else []
         cancelled=result.get('cancelledId') if ids.get('cancelOne') else None
@@ -160,10 +206,60 @@ def evidence_errors(ids, injected, row, selection):
                     or not number(row.get('eatDuration')) or row['eatDuration'] <= 1):
                 errors.append('Actual native eating did not use the exact newly opened item')
         trace = list(row['transfers'].values())
-        if not any(item.get('id') == ids['inputIds'][0] and item.get('from') == ('world' if ids.get('world') else 'bag')
+        if not any(item.get('id') == ids['inputIds'][0] and item.get('from') == ('world' if ids.get('world') else 'floor'if ids.get('floor')else 'bag')
                    and item.get('to') == 'root' and item.get('progress') is True
                    and number(item.get('duration')) and item['duration'] > 1 for item in trace):
             errors.append('Native exact source pickup with real duration missing')
+        if ids.get('floor'):
+            if not any(item.get('id')==ids['inputIds'][0]and item.get('from')=='floor'and item.get('sourceCanonical')is True for item in trace):
+                errors.append('Native pickup did not use the canonical player floor projection')
+            if (row.get('floorSource')!=ids['floorSource'] or row.get('floorAtDispatch')!=ids['baseline']['floor']
+                    or row.get('floorAtIdle')!=row['after']['floor'] or row.get('actorOnlineID')!=ids.get('actorOnlineID')):
+                errors.append('Actual floor source dispatch or idle square differs')
+            created={item['id']for item in row['after']['outputs']}
+            host=selection.get('kind','sp')=='mp'
+            expected_source='PZSurvivorToolkitRecipes/Created'if host else 'RecipeData'
+            if row.get('nativeCreatedIds')!=sorted(created)or row.get('nativeCreatedSource')!=expected_source:
+                errors.append('Exact native recipe-created floor output identities differ')
+            commands=row.get('serverCreated')
+            if host:
+                if type(commands)is not list or len(commands)!=1:
+                    errors.append('Actual native server Created command missing or duplicated')
+                else:
+                    native=commands[0]
+                    if (native.get('module')!='PZSurvivorToolkitRecipes'or native.get('command')!='Created'
+                            or native.get('recipe')!=ids['recipe']or native.get('onlineID')!=ids['actorOnlineID']
+                            or any(type(native.get(k))is not int or native[k]<=0 for k in ('watchID','floorWatch'))
+                            or native.get('consumed')!=[dict(id=i,fullType=ids['inputType'])for i in sorted(ids['inputIds'])]
+                            or native.get('outputs')!=[dict(id=i,fullType=ids['outputType'])for i in sorted(created)]):
+                        errors.append('Actual native server paid input/output identity receipt differs')
+            elif commands!=[]:
+                errors.append('SP floor output substituted a Host command for direct native RecipeData')
+            returns=row.get('floorReturns')
+            returned=[item for item in trace if item.get('id')in created and item.get('to')=='floor']
+            if ids['lostReach']:
+                walk=row.get('walk',{})
+                if (returned or returns!=[]or walk.get('producer')!='ISWalkToTimedAction:new'or walk.get('target')!=ids['escape']
+                        or walk.get('started')is not True or walk.get('completed')is not True
+                        or walk.get('duration')!=-1 or walk.get('final')!=ids['escape']):
+                    errors.append('Lost-reach floor output moved or ordinary native walk differs')
+            else:
+                if row.get('walk')not in (None,False)or type(returns)is not list or len(returns)!=len(created)or {item.get('id')for item in returns}!=created:
+                    errors.append('Exact created output lacks a native floor placement lifecycle witness')
+                else:
+                    for action in returns:
+                        events=action.get('events',[]);phases=('perform',)if host else ('perform','complete')
+                        paired=all([event.get('boundary')for event in events if event.get('phase')==phase]==['begin','finish']
+                                   and all(event.get('succeeded')is True for event in events if event.get('phase')==phase and event.get('boundary')=='finish')
+                                   for phase in phases)
+                        if (action.get('type')!='PZSurvivorToolkitReturnRecipeOutput'
+                                or any(action.get(k)is not True for k in ('allocated','started','rootBefore','worldAbsentBefore'))
+                                or not number(action.get('duration'))or action['duration']<=0
+                                or not number(action.get('stockDuration'))or action['stockDuration']<=0
+                                or abs(action['duration']-action['stockDuration'])>.000001 or not paired
+                                or any(event.get('phase')not in ('perform','complete')or event.get('boundary')=='finish'and event.get('succeeded')is not True for event in events)):
+                            errors.append('Native floor placement did not retain its stock duration and successful callback boundaries')
+                            break
         if ids.get('world'):
             if (row.get('worldSource')!=ids['worldSource'] or row.get('worldAtDispatch')!=ids['baseline']['world']
                     or row.get('worldAtIdle')!=row['after']['world']

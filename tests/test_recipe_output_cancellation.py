@@ -21,7 +21,7 @@ local root=f.player.inventory
 for key,value in pairs(storage('none',f.player))do root[key]=value end
 local destination=storage('crate',{class='IsoObject'})
 local bulk=f.project('BulkActions')
-local guardFixedTransfer,bindWaitingReturn=assert(loadstring(OwnedReturnFunctions,'@'..OwnedReturnFilename))()
+local guardFixedTransfer,bindWaitingReturn,bindWaitingFloor=assert(loadstring(OwnedReturnFunctions,'@'..OwnedReturnFilename))()
 f.project('ActionQueueLabels')
 local controller=f.project('ActionQueue')
 local function book(kind)return f.action(ISReadABook,{item=f.item(kind or 'Base.BookCarpentry1')})end
@@ -79,7 +79,7 @@ class RecipeOutputCancellationTests(unittest.TestCase):
         end = source.index('\nlocal function place(record)', start)
         self.functions = ("local Toolkit=PZSurvivorToolkit;local Proof=require 'PZSurvivorToolkit/SourceProof'\n"
                           "local function sourceAvailable() error('cancellation queried reach or ran a transfer') end\n"
-                          + source[start:end] + '\nreturn guardFixedTransfer,bindWaitingReturn\n')
+                          + source[start:end] + '\nreturn guardFixedTransfer,bindWaitingReturn,bindWaitingFloor\n')
         self.filename = str(runtime)
 
     def execute(self, body):
@@ -104,6 +104,36 @@ assert(not row.started and not row.action)
 
     def test_single_waiting_return_preserves_started_same_token_and_remaining_sibling(self):
         self.execute(ACTIVE_SINGLE_CASE)
+
+    def test_floor_output_keep_preserves_neighbors_and_rechecks_ownership(self):
+        self.execute(r'''
+f.native('shared/TimedActions/ISDropWorldItemAction.lua')
+local shared=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/'
+local bookClass=dofile(shared..'FloorBookPlacement.lua')
+local previous=require
+require=function(name)
+ if name=='PZSurvivorToolkit/FloorBookPlacement' then return bookClass end
+ return previous(name)
+end
+local floorClass=dofile(shared..'RecipeOutputFloorPlacement.lua')
+require=previous
+local token={toolkitStarted=true}
+local function floorRow()
+ local item=f.item('Base.Bandaid')
+ local action=f.action(floorClass,{item=item,sq=destination,toolkitQueueOperation=token,floorWatch=1})
+ bindWaitingFloor(action,{actor=f.player,root=root},item)
+ return action
+end
+local current,row,later=floorRow(),floorRow(),floorRow()
+current.started=true;current.action={}
+local queue=f.queue(current,row,later)
+contract(row)
+row.floorWatch=2
+assert(not policy.inspect(row),'changed floor grant still owns the row')
+row.floorWatch=1
+assert(controller.cancel(queue,row))
+assert(#queue.queue==2 and queue.queue[1]==current and queue.queue[2]==later and not token.toolkitCancelled)
+''')
 
     def test_single_waiting_cancellation_rejects_unproved_surviving_suffix(self):
         suffixes = (

@@ -7,7 +7,7 @@ from .razor_restoration import MODS, audit_bridge
 SUITE = 'recipe-output-restoration'
 PREFIX = '[RECIPE_OUTPUT_RESTORATION] '
 CASES = ['open-on', 'open-off', 'jar-on', 'jar-off', 'unpack-on', 'unpack-off',
-         'dismantle-on', 'dismantle-off', 'dismantle-tools-separate', 'mixed-dismantle', 'open-eat', 'world-open-reachable', 'world-open-lost-reach', 'world-unpack-cancel-one']
+         'dismantle-on', 'dismantle-off', 'dismantle-tools-separate', 'mixed-dismantle', 'open-eat', 'world-open-reachable', 'world-open-lost-reach', 'world-unpack-cancel-one', 'floor-open-reachable', 'floor-unpack-reachable', 'floor-open-lost-reach']
 
 
 def definitions():

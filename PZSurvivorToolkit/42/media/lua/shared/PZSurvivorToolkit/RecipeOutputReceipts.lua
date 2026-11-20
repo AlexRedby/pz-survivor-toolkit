@@ -13,6 +13,7 @@ if P4TidyUpMeister~=nil or getActivatedMods():contains('P4TidyUpMeister') then
     Receipts.supported=function() return false end
     return Receipts
 end
+local Floor = require 'PZSurvivorToolkit/RecipeFloorAuthority'
 local Packaged = require 'PZSurvivorToolkit/PackagedFood'
 local watches,watchSerial={},0
 local function empty(value)
@@ -84,7 +85,8 @@ if isServer() then
             if count>=64 then bucket[oldest]=nil end
         end
         watchSerial=watchSerial+1
-        bucket[args.watchID]={recipe=args.recipe,consumed=copy,serial=watchSerial}
+        local floor = args.floorWatch and Floor.bind(actor, args.floorWatch, copy)
+        bucket[args.watchID]={recipe=args.recipe,consumed=copy,serial=watchSerial,floor=floor}
     end)
 end
 local function wanted(action)
@@ -108,7 +110,11 @@ local function watchedReceipt(actor,args)
             found=id
         end
     end
-    if found then forgetWatch(actor,found);args.watchID=found;return true end
+    if found then
+        local floor = bucket[found].floor
+        forgetWatch(actor,found);args.watchID=found
+        return true, floor
+    end
 end
 
 local function nativeMethod(callback,line)
@@ -290,11 +296,18 @@ wrapper=function(action,...)
         local ok,args=pcall(receipt,action,data,lid)
         action[traceKey].detail=ok and (args and 'receipt-built' or 'receipt-rejected') or tostring(args)
         if ok and args then
-            if isServer() and watchedReceipt(action.character,args) then
-                args.onlineID=action.character:getOnlineID()
-                action[traceKey].phase='emitted'
-                pcall(sendServerCommand,action.character,'PZSurvivorToolkitRecipes','Created',args)
-            elseif not isServer() and type(Receipts.onCreated)=='function' then action[traceKey].phase='emitted';pcall(Receipts.onCreated,action,args) end
+            if isServer() then
+                local watched, floor = watchedReceipt(action.character, args)
+                if watched then
+                    if floor then
+                        local issued, ticket = pcall(Floor.paid, action.character, floor, data, lid)
+                        if issued then args.floorWatch = ticket end
+                    end
+                    args.onlineID=action.character:getOnlineID()
+                    action[traceKey].phase='emitted'
+                    pcall(sendServerCommand,action.character,'PZSurvivorToolkitRecipes','Created',args)
+                end
+            elseif type(Receipts.onCreated)=='function' then action[traceKey].phase='emitted';pcall(Receipts.onCreated,action,args) end
         end
     end
     return unpack(result,2,result.n)

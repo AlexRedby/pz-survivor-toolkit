@@ -27,6 +27,45 @@ local function diagnostics()
   snapshot=state and F.snapshot(state)or false,bookPlayerPages=book and getPlayer():getAlreadyReadPages(book:getFullType())or false,
   authorityReceived=receipt~=nil}
 end
+-- Observe the common native boundaries, including sub-tick lightweight drops.
+-- No action methods or item state are changed by this observer.
+local floorActions={}
+local function floorAction(action)
+ if phase~='running'or not ids or not ids.floor or action.character~=getPlayer()
+  or action.Type~='PZSurvivorToolkitReturnRecipeOutput'or not evidence then return end
+ local row=floorActions[action]
+ if not row then
+  row={id=action.item:getID(),type=action.Type,duration=action.maxTime,
+   stockDuration=ISDropWorldItemAction.getDuration(action),allocated=false,started=false,rootBefore=false,worldAbsentBefore=false,events={}}
+  floorActions[action]=row;evidence.floorReturns[#evidence.floorReturns+1]=row
+ end
+ row.allocated=row.allocated or action.action~=nil
+ row.started=row.started or action:isStarted()==true
+ local held=action.item:getContainer()==getPlayer():getInventory()and getPlayer():getInventory():getItemWithID(row.id)==action.item
+ row.rootBefore=row.rootBefore or held
+ row.worldAbsentBefore=row.worldAbsentBefore or held and not action.item:getWorldItem()
+ return row
+end
+assert(T.ActionQueueLifecycle.registerObserver('fixture-recipe-floor-output',{
+ started=function(action)local row=floorAction(action);if row then row.admitted=true end end,
+ begin=function(action,boundary)
+  local row=floorAction(action);if not row then return end
+  row.events[#row.events+1]={boundary='begin',phase=boundary,allocated=action.action~=nil,started=action:isStarted()==true}
+  return true
+ end,
+ finish=function(action,boundary,succeeded)
+  local row=floorAction(action);if not row then return end
+  row.events[#row.events+1]={boundary='finish',phase=boundary,succeeded=succeeded==true}
+ end,
+}))
+Events.OnServerCommand.Add(function(module,command,args)
+ if module~='PZSurvivorToolkitRecipes'or command~='Created'or not ids or not ids.floor or not evidence then return end
+ local row={module=module,command=command,recipe=args.recipe,onlineID=args.onlineID,watchID=args.watchID,floorWatch=args.floorWatch,consumed={},outputs={}}
+ for _,entry in ipairs(args.consumed or{})do row.consumed[#row.consumed+1]={id=entry.id,fullType=entry.fullType}end
+ for _,entry in ipairs(args.outputs or{})do row.outputs[#row.outputs+1]={id=entry.id,fullType=entry.fullType}end
+ table.sort(row.consumed,function(a,b)return a.id<b.id end);table.sort(row.outputs,function(a,b)return a.id<b.id end)
+ evidence.serverCreated[#evidence.serverCreated+1]=row;raw('NATIVE_CREATED',{case=ids.case,receipt=row})
+end)
 local function request(command)
  local args={case=config.cases[index],placement=placement,proof=proof}
  if isClient()then sendClientCommand('RecipeOutputRestorationTest',command,args)
@@ -77,12 +116,13 @@ local function produce()
  local player=getPlayer();local input=assert(F.find(player,ids.inputIds[1]));local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  local available=false;for _,entry in ipairs(pane.backpacks)do if entry.inventory==state.bag:getItemContainer()then available=true end end
  if not available then return end
- if ids.world then
+ if ids.world or ids.floor then
   getPlayerLoot(player:getPlayerNum()):refreshBackpacks()
-  local containers=ISInventoryPaneContextMenu.getContainers(player);local source=F.worldSource(ids);local exposed=false
+  local containers=ISInventoryPaneContextMenu.getContainers(player);local source=ids.floor and ISInventoryPage.GetFloorContainer(player:getPlayerNum())or F.worldSource(ids);local exposed=false
   for n=0,containers:size()-1 do if containers:get(n)==source then exposed=true end end
   if not exposed then return end
-  assert(F.worldState(state).reachable,'original fixed source must begin reachable')
+  assert((ids.floor and F.floorState(state)or F.worldState(state)).reachable,'original native source must begin reachable')
+  if ids.floor then assert(input:getContainer()==source and source:contains(input)and input:getWorldItem(),'native exact floor association missing')end
  end
  settings()
  local recipe=assert(getScriptManager():getCraftRecipe(ids.recipe),'native recipe missing '..ids.recipe)
@@ -96,6 +136,10 @@ local function produce()
  if ids.world then
   evidence.worldSource=ids.worldSource;evidence.worldAtDispatch=F.worldState(state);evidence.worldAccessAtDispatch=F.worldAccess(state)
   assert(evidence.worldAccessAtDispatch.canAccess and evidence.worldAccessAtDispatch.safeHouseAllowed,'native fixed source access required')
+ end
+ if ids.floor then
+  floorActions={};evidence.floorReturns={};evidence.serverCreated={};evidence.actorOnlineID=player:getOnlineID()
+  evidence.floorSource=ids.floorSource;evidence.floorAtDispatch=F.floorState(state)
  end
  if ids.eat then
   local lines=recipe:getScriptLines()
@@ -126,7 +170,7 @@ local function produce()
   end
   source.nativeSelectedCount=body.items:size();raw('SOURCE',source);sourceKinds[ids.recipe]=true
  end
- if ids.world then
+ if ids.world or ids.floor then
   if ids.lostReach then
    local at=ids.escape;local square=assert(getCell():getGridSquare(at.x,at.y,at.z))
    walk=ISWalkToTimedAction:new(player,square);assert(walk.maxTime==-1,'native world escape must retain path-based duration')
@@ -262,11 +306,15 @@ Events.OnTick.Add(function()
      if not evidence.injectRequested then evidence.injectRequested=true;evidence.injectProgress=action:getJobDelta();request('Inject')end
     elseif action.Type=='ISEatFoodAction'then evidence.eatProgress=true;evidence.eatItemId=action.item:getID();evidence.eatDuration=action.maxTime;evidence.eatActualPercentage=action.percentage
     elseif action.Type=='ISReadABook'and action.item and action.item:getID()==ids.tailId then evidence.tailProgress=true end
-    if action.Type=='ISInventoryTransferAction'and action.item then
+    if (action.Type=='ISInventoryTransferAction'or ids.floor and action.Type=='PZSurvivorToolkitReturnRecipeOutput')and action.item then
      local key=tostring(action);local record=evidence.transfers[key]
      if not record then
       record={id=action.item:getID(),from=F.location(state,action.srcContainer),
-       to=F.location(state,action.destContainer),duration=action.maxTime,progress=true}
+       to=action.Type=='PZSurvivorToolkitReturnRecipeOutput'and'floor'or F.location(state,action.destContainer),duration=action.maxTime,progress=true,type=action.Type}
+      if action.Type=='PZSurvivorToolkitReturnRecipeOutput'then
+       record.from='root';record.rootPresent=action.item:getContainer()==player:getInventory()and player:getInventory():getItemWithID(action.item:getID())==action.item
+       record.worldAbsent=not action.item:getWorldItem()
+      elseif ids.floor and record.from=='floor'then record.sourceCanonical=action.srcContainer==ISInventoryPage.GetFloorContainer(player:getPlayerNum())end
       evidence.transfers[key]=record
      end
     end
@@ -274,11 +322,25 @@ Events.OnTick.Add(function()
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
    assert(evidence.bodyProgress and evidence.tailProgress and evidence.injected and(not ids.eat or evidence.eatProgress)and(not ids.cancelOne or evidence.cancelled and evidence.cancelled.accepted),'native recipe, concurrent decoy, eat or independent tail did not progress')
-   if ids.world then
-    evidence.worldAtIdle=F.worldState(state)
+   if ids.floor then
+    evidence.nativeCreatedIds={}
+    if isClient()then
+     assert(#evidence.serverCreated==1,'exact native authority-created receipt missing or duplicated')
+     evidence.nativeCreatedSource='PZSurvivorToolkitRecipes/Created'
+     for _,entry in ipairs(evidence.serverCreated[1].outputs)do evidence.nativeCreatedIds[#evidence.nativeCreatedIds+1]=entry.id end
+    else
+     evidence.nativeCreatedSource='RecipeData'
+     local created=body.logic:getRecipeData():getAllCreatedItems()
+     for n=0,created:size()-1 do evidence.nativeCreatedIds[#evidence.nativeCreatedIds+1]=created:get(n):getID()end
+    end
+    table.sort(evidence.nativeCreatedIds)
+   end
+   if ids.world or ids.floor then
+    local finalSource=ids.floor and F.floorState(state)or F.worldState(state)
+    if ids.floor then evidence.floorAtIdle=finalSource else evidence.worldAtIdle=finalSource end
     if walk then
      evidence.walk.completed=walk.result==BehaviorResult.Succeeded
-     evidence.walk.final=evidence.worldAtIdle.actor
+     evidence.walk.final=finalSource.actor
      assert(evidence.walk.started and evidence.walk.completed,'ordinary native world escape did not complete')
     end
    end

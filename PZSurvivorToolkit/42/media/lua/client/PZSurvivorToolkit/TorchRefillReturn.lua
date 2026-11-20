@@ -77,6 +77,13 @@ function Return.install()
     if Return.wrapper then return ISInventoryPaneContextMenu.OnNewCraft == Return.wrapper end
     local native = ISInventoryPaneContextMenu.OnNewCraft
     Return.wrapper = function(selectedItem, recipe, playerNum, all, ...)
+        -- OnNewCraft has the selected world object here, before transferIfNeeded
+        -- can start its pickup. Other menu commands never arm a floor receipt.
+        local outputs = PZSurvivorToolkit.ActionQueueRecipeOutputs
+        if outputs and outputs.floorRecipeEntry and selectedItem and selectedItem:getWorldItem() then
+            local ok, floor = pcall(outputs.floorRecipeEntry, selectedItem, recipe, playerNum, all, ...)
+            if ok and floor then return outputs.runFloorRecipe(floor, native, selectedItem, recipe, playerNum, all, ...) end
+        end
         local player = getSpecificPlayer(playerNum)
         local source = selectedItem and selectedItem:getContainer()
         if all or not player or not source or source == player:getInventory()

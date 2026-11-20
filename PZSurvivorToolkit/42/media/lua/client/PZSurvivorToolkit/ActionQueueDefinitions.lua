@@ -307,6 +307,7 @@ local native = {
     ISDropCorpseAction = {key = "UI_PZSurvivorToolkit_queue_native_ISDropCorpseAction", family = "inventory", targets = {}},
     ISDropCorpseIntoContainer = {key = "UI_PZSurvivorToolkit_queue_native_ISDropCorpseIntoContainer", family = "inventory", targets = {}},
     PZSurvivorToolkitReturnFloorBook = {key = "IGUI_JobType_Dropping", family = "inventory", targets = {"item"}},
+    PZSurvivorToolkitReturnRecipeOutput = {key = "IGUI_JobType_Dropping", family = "inventory", targets = {"item"}},
     ISDropWorldItemAction = {key = "IGUI_JobType_Dropping", family = "inventory", targets = {"item"}},
     ISEquipHeavyItem = {role = "preparation", key = "UI_PZSurvivorToolkit_queue_native_ISEquipHeavyItem", family = "inventory", targets = {"item"}},
     ISGrabCorpseAction = {key = "ContextMenu_Grab", family = "inventory", targets = {"corpse"}},

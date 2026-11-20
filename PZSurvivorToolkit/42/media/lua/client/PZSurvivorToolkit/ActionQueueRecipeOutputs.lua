@@ -3,6 +3,8 @@
 local Toolkit=PZSurvivorToolkit
 local Receipts=require 'PZSurvivorToolkit/RecipeOutputReceipts'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Floor=require 'PZSurvivorToolkit/RecipeFloorAuthority'
+local FloorPlacement=require 'PZSurvivorToolkit/RecipeOutputFloorPlacement'
 local Outputs={}
 Toolkit.ActionQueueRecipeOutputs=Outputs
 local receiptMethodMatches=Receipts.matchesMethod
@@ -13,6 +15,8 @@ local records,count,pending={},0,{}
 local observerInstalled,watchSerial=nil,0
 local MAX_RECORDS=64
 local capturedKey,diagnosticKey={},{}
+local floorPickupKey,floorScope={},nil
+local observeLifecycle
 local function status(action,stage,reason)
     action[diagnosticKey]={stage=stage,reason=reason or false}
 end
@@ -60,13 +64,46 @@ local function wake(record)
     if not bucket then bucket={};pending[record.actor]=bucket end
     bucket[record.action]=record
 end
-local function observeLifecycle()
+observeLifecycle=function()
     if observerInstalled then return true end
     local lifecycle=Toolkit.ActionQueueLifecycle
     if not lifecycle or not Proof.closure(lifecycle.registerObserver,'ActionQueueLifecycle.lua') then return false end
     observerInstalled=lifecycle.registerObserver('toolkit.recipe-outputs',{
-        begin=function(action) return records[action]~=nil or action[capturedKey]~=nil end,
+        begin=function(action,phase)
+            local floor=action[floorPickupKey]
+            if floor and phase=='perform' then
+                local pickup,world,pose=floor.pickup,floor.world,floor.pose
+                local groups=pickup.queueList
+                local native=Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding
+                if floor.paid or not groups or #groups~=1 or #groups[1].items~=1
+                    or groups[1].items[1]:getID()~=floor.id or not native(pickup)
+                    or world:getSquare() and world:getSquare()~=pose.square
+                    or world:getOffX()~=pose.offX or world:getOffY()~=pose.offY or world:getOffZ()~=pose.offZ
+                    or floor.item:getWorldXRotation()~=pose.rx or floor.item:getWorldYRotation()~=pose.ry
+                    or floor.item:getWorldZRotation()~=pose.rz or not Floor.reachable(floor.actor,pose.square)
+                    or isClient() and (type(pickup.transactionId)~='number' or pickup.transactionId==0
+                        or not isItemTransactionDone(pickup.transactionId) or isItemTransactionRejected(pickup.transactionId)) then
+                    floor.invalid=true;return false
+                end
+                floor.effect=Toolkit.ActionQueueSettlement.captureEffect(pickup)
+                return floor.effect~=nil
+            end
+            return records[action]~=nil or action[capturedKey]~=nil
+        end,
         finish=function(action,phase,succeeded)
+            local floor=action[floorPickupKey]
+            if floor then
+                if phase=='stop' or succeeded==false then floor.invalid=true end
+                if phase=='perform' and floor.effect then
+                    local held=floor.actor:getInventory():getItemWithID(floor.id)
+                    floor.paid=succeeded==true and held and held:getContainer()==floor.actor:getInventory()
+                        and held:getFullType()==floor.fullType and (held==floor.item or isClient())
+                        and not floor.pose.square:getWorldObjects():contains(floor.world)
+                        and Toolkit.ActionQueueSettlement.confirmEffect(floor.effect,true)==true
+                    floor.effect=nil
+                end
+                return
+            end
             local record=records[action] or action[capturedKey]
             if not record then return end
             if phase=='stop' or succeeded==false then retire(action)
@@ -79,6 +116,54 @@ local function observeLifecycle()
     })==true
     return observerInstalled
 end
+-- The native context menu is the only arming point: ordinary and book
+-- pickups never allocate authority watches or acquire a recipe-floor binding.
+function Outputs.floorRecipeEntry(item,recipe,playerNum,all,eatPercentage)
+    local actor=getSpecificPlayer(playerNum)
+    if all or not actor or not item or (eatPercentage or 0)>0 or not recipe
+        or recipe:isCanBeDoneFromFloor() then return end
+    local kind=Receipts.kind(recipe)
+    if not kind or not enabled(kind,actor) or not Receipts.supported() or not observeLifecycle() then return end
+    local source,world=item:getContainer(),item:getWorldItem()
+    if not source or source:getType()~='floor'
+        or source~=ISInventoryPage.GetFloorContainer(playerNum) then return end
+    local pose=Floor.pose(actor,item,world)
+    if not pose then return end
+    return {actor=actor,item=item,id=item:getID(),fullType=item:getFullType(),recipe=recipe,
+        source=source,world=world,pose=pose}
+end
+function Outputs.runFloorRecipe(entry,callback,...)
+    local watched,ticket=pcall(Floor.watch,entry.actor,entry.item,entry.world)
+    if not watched or isClient() and not ticket then return callback(...) end
+    entry.floorWatch=ticket
+    local previous=floorScope
+    floorScope=entry
+    local function pack(...) return {n=select('#',...),...} end
+    local result=pack(pcall(Toolkit.ActionQueueOperations.run,function(...)
+        local queue=ISTimedActionQueue.getTimedActionQueue(entry.actor)
+        local owner=Toolkit.ActionQueue
+        if owner and owner.updateOperationState then owner.updateOperationState(queue) end
+        return callback(...)
+    end,...))
+    floorScope=previous
+    if not result[1] then error(result[2],0) end
+    return unpack(result,2,result.n)
+end
+function Outputs.observeFloorPickup(action)
+    local entry=floorScope
+    if not entry or entry.invalid or action.Type~='ISInventoryTransferAction' then return end
+    if action.character~=entry.actor or action.item~=entry.item or action.srcContainer~=entry.source
+        or action.destContainer~=entry.actor:getInventory() then return end
+    if entry.pickup then entry.invalid=true;return end
+    local policy=Toolkit.ActionQueuePolicy
+    local matcher=policy and policy.matchesCleanupPickupBinding
+    if type(matcher)~='function' then entry.invalid=true;return end
+    local ok, matched=pcall(matcher,action)
+    if not ok or not matched then entry.invalid=true;return end
+    entry.pickup=action
+    action[floorPickupKey]=entry
+end
+
 local function selectedInputs(action)
     local recipe,all,selected=action.craftRecipe,action.items,{}
     local inputs=recipe:getInputs()
@@ -154,6 +239,19 @@ local function capture(action)
     local selected=selectedInputs(action)
     if not selected then status(action,'capture-rejected','selected-input-contract');return end
     local root,source,ids=actor:getInventory(),nil,{}
+    local floor=floorScope
+    if floor and floor.actor==actor and floor.recipe==action.craftRecipe then
+        if floor.invalid or floor.craft or not floor.pickup or #selected~=1 or selected[1]:getID()~=floor.id
+            or selected[1]:getFullType()~=floor.fullType or isClient() and not floor.floorWatch then
+            status(action,'capture-rejected','floor-pickup-binding');return
+        end
+        floor.craft=action
+        local queue=ISTimedActionQueue.getTimedActionQueue(actor)
+        action[capturedKey]={action=action,actor=actor,queue=queue,generation=queue.toolkitOperationGeneration or 0,
+            root=root,source=floor.source,floor=floor,floorPose=floor.pose,floorWatch=floor.floorWatch,
+            kind=kind,ids={[floor.id]=floor.fullType},recipe=action.craftRecipe:getScriptObjectFullType()}
+        status(action,'captured','floor-source');return
+    end
     local policy=Toolkit.ActionQueuePolicy
     if not policy or not Proof.closure(policy.isCarriedContainer,'ActionQueuePolicy.lua') then status(action,'capture-rejected','carried-source-provider');return end
     for _,item in ipairs(selected) do
@@ -213,6 +311,9 @@ local function accept(action,args,actor)
         end
     end
     if found and found.prepared and not found.receipt then
+        if found.floor and isClient() and args.floorWatch~=found.floorWatch then
+            retire(found.action,'floor-authority-unavailable');return
+        end
         local copy={}
         for _,entry in ipairs(args.outputs) do copy[#copy+1]={id=entry.id,fullType=entry.fullType} end
         found.receipt=copy;found.replicaDeadline=getTimestampMs()+30000;wake(found);status(found.action,'receipt-accepted')
@@ -240,6 +341,10 @@ Receipts.onStarted=function(action)
         local item=record.root:getItemWithID(id)
         if not item or item:getContainer()~=record.root or item:getFullType()~=fullType then retire(action,'unpaid-input');return end
     end
+    -- Native perform may start its successor before the pickup observer closes.
+    -- Its exact paid effect must still settle before any output can be placed.
+    if record.floor and (not record.floor.paid and not record.floor.effect or record.floor.invalid
+        or not Floor.reachable(record.actor,record.floorPose.square)) then retire(action,'unpaid-floor-pickup');return end
     record.prepared=true;status(action,'prepared')
     if isClient() and type(sendClientCommand)=='function' then
         watchSerial=watchSerial+1
@@ -248,7 +353,7 @@ Receipts.onStarted=function(action)
         record.watchID=watchSerial
         for id,fullType in pairs(record.ids) do consumed[#consumed+1]={id=id,fullType=fullType} end
         sendClientCommand(record.actor,'PZSurvivorToolkitRecipes','Watch',
-            {watchID=record.watchID,recipe=record.recipe,consumed=consumed})
+            {watchID=record.watchID,recipe=record.recipe,consumed=consumed,floorWatch=record.floorWatch})
     end
 end
 Receipts.onCreated=function(action,args) accept(action,args) end
@@ -258,6 +363,7 @@ Events.OnServerCommand.Add(function(module,command,args)
     if actor and getSpecificPlayer(actor:getPlayerNum())==actor then pcall(accept,nil,args,actor) end
 end)
 local function sourceAvailable(record)
+    if record.floor then return record.floor.paid and not record.floor.invalid and Floor.reachable(record.actor,record.floorPose.square) end
     if not record.worldParent then
         return Toolkit.ActionQueuePolicy.isCarriedContainer(record.source, record.actor)
     end
@@ -271,7 +377,7 @@ local waitingKey, waitingChallenge, waitingProof = {}, {}, {}
 local waitingClass, waitingBase = ISInventoryTransferAction, ISBaseTimedAction
 local waitingForceCancel = waitingBase and waitingBase.forceCancel
 local waitingFilename, waitingLine, waitingMeta = getFilenameOfClosure, getFirstLineOfClosure, toolkitLuaMetatableMatches
-local waitingDefinitions, waitingNativeSource, waitingSnapshot
+local waitingDefinitions, waitingNativeSource, waitingSnapshot, floorSnapshot
 local waitingMethods = {"new", "isValid", "isValidStart", "waitToStart", "start", "update", "stop", "perform", "complete",
     "getDuration", "serverStart", "serverStop", "animEvent", "forceStop", "forceCancel", "transferItem"}
 local function waitingReceipt(action, binding)
@@ -284,9 +390,7 @@ local function waitingBinding(action)
     if type(action) ~= 'table' then return end
     local receipt = Proof.own(action, waitingKey)
     if type(receipt) ~= 'function' then return end
-    if type(action) ~= 'table' or ISInventoryTransferAction ~= waitingClass or ISBaseTimedAction ~= waitingBase
-        or type(waitingMeta) ~= 'function' or toolkitLuaMetatableMatches ~= waitingMeta
-        or not waitingMeta(action, waitingClass) or action.Type ~= 'ISInventoryTransferAction'
+    if ISBaseTimedAction ~= waitingBase or type(waitingMeta) ~= 'function' or toolkitLuaMetatableMatches ~= waitingMeta
         or action.action ~= nil or action.started or action._isAddingActions or action.retriggerLastAction
         or action.onStartFunc or action.onCancelFunc or action.onFailFunc or action.additionalTest
         or waitingBase.forceCancel ~= waitingForceCancel or action.forceCancel ~= waitingForceCancel
@@ -297,10 +401,21 @@ local function waitingBinding(action)
     local proof, owner, binding = receipt(waitingChallenge)
     if proof ~= waitingProof or owner ~= action or type(binding) ~= 'table'
         or action.character ~= binding.actor or action.item ~= binding.item
-        or action.srcContainer ~= binding.root or action.destContainer ~= binding.destination
         or binding.item:getID() ~= binding.id or binding.item:getFullType() ~= binding.fullType
-        or action.onCompleteFunc ~= binding.complete or action.toolkitQueueSafeOnComplete ~= binding.complete
-        or Toolkit.BulkActions ~= binding.bulk or binding.bulk.transferBinding ~= binding.factory then return end
+        or action.onCompleteFunc ~= binding.complete or action.toolkitQueueSafeOnComplete ~= binding.complete then return end
+    if binding.floorClass then
+        local class = binding.floorClass
+        if class ~= PZSurvivorToolkitReturnRecipeOutput or not waitingMeta(action, class)
+            or action.Type ~= 'PZSurvivorToolkitReturnRecipeOutput' or action.sq ~= binding.destination
+            or action.floorWatch ~= binding.ticket then return end
+        for _, name in ipairs(waitingMethods) do
+            if action[name] ~= floorSnapshot[name] or class[name] ~= floorSnapshot[name] then return end
+        end
+        return binding
+    end
+    if ISInventoryTransferAction ~= waitingClass or not waitingMeta(action, waitingClass)
+        or action.Type ~= 'ISInventoryTransferAction' or action.srcContainer ~= binding.root
+        or action.destContainer ~= binding.destination or Toolkit.BulkActions ~= binding.bulk or binding.bulk.transferBinding ~= binding.factory then return end
     for _, name in ipairs(waitingMethods) do
         if not waitingSnapshot or waitingClass[name] ~= waitingSnapshot[name] then return end
         local expected = name == 'start' and binding.start or name == 'transferItem' and binding.commit
@@ -326,7 +441,7 @@ local function registerWaitingReturns()
     end
     if not waitingNativeSource then return false end
     definitions.registerBehavior('toolkit.recipe-output-return', {
-        types = {'ISInventoryTransferAction'},
+        types = {'ISInventoryTransferAction', 'PZSurvivorToolkitReturnRecipeOutput'},
         -- Kahlua rawget can see an inherited marker. It only filters candidates;
         -- inspect still proves an own receipt and rejects inherited/copied slots.
         matches = function(action) return type(action) == 'table' and rawget(action, waitingKey) ~= nil end,
@@ -365,6 +480,19 @@ local function bindWaitingReturn(transfer, record, item, wrappers)
         for _, name in ipairs(waitingMethods) do if waitingClass[name] ~= waitingSnapshot[name] then return end end
     end
     transfer[waitingKey] = waitingReceipt(transfer, binding)
+end
+
+local function bindWaitingFloor(action, record, item)
+    local class = PZSurvivorToolkitReturnRecipeOutput
+    if not class or not registerWaitingReturns() or not waitingMeta(action, class)
+        or action.character ~= record.actor or action.item ~= item or action.forceCancel ~= waitingForceCancel
+        or action.onCompleteFunc or action.onCancelFunc or action.onStartFunc or action.onFailFunc then return end
+    if not floorSnapshot then
+        floorSnapshot = {}
+        for _, name in ipairs(waitingMethods) do floorSnapshot[name] = class[name] end
+    end
+    action[waitingKey] = waitingReceipt(action, {actor=record.actor, item=item, root=record.root,
+        destination=action.sq, floorClass=class, ticket=action.floorWatch, id=item:getID(), fullType=item:getFullType()})
 end
 
 local function guardFixedTransfer(transfer, record, item)
@@ -412,7 +540,7 @@ local function place(record)
     for _,entry in ipairs(record.receipt) do
         local item=root:getItemWithID(entry.id)
         if item and item:getContainer()==root and item:getFullType()==entry.fullType
-            and not actor:isEquipped(item) and record.source:hasRoomFor(actor,item) then pending[#pending+1]=item
+            and not actor:isEquipped(item) and (record.floor or record.source:hasRoomFor(actor,item)) then pending[#pending+1]=item
         elseif not item then missing=true end
     end
     if missing and getTimestampMs()<record.replicaDeadline then return end
@@ -423,13 +551,23 @@ local function place(record)
     operations.run(function()
         for _,item in ipairs(pending) do
             if item:getContainer()==root and root:getItemWithID(item:getID())==item
-                and sourceAvailable(record) and record.source:hasRoomFor(actor,item) then
+                and sourceAvailable(record) and (record.floor or record.source:hasRoomFor(actor,item)) then
+                if record.floor then
+                    local pose=record.floorPose
+                    local placement=FloorPlacement:new(actor,item,pose.square,pose.offX,pose.offY,pose.offZ,
+                        pose.rz,pose.rx,pose.ry,record.floorWatch)
+                    if placement:isValid() then
+                        bindWaitingFloor(placement,record,item)
+                        ISTimedActionQueue.add(placement)
+                    end
+                else
                 local transfer=ISInventoryTransferAction:new(actor,item,root,record.source)
                 local wrappers
                 if record.worldParent then wrappers = guardFixedTransfer(transfer, record, item) end
                 actions.guardTransfer(transfer)
                 if wrappers then bindWaitingReturn(transfer, record, item, wrappers) end
                 ISTimedActionQueue.add(transfer)
+                end
             end
         end
     end)

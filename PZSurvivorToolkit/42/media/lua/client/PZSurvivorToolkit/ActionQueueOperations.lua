@@ -472,6 +472,10 @@ ISTimedActionQueue.add = function(action)
         if floor then action = floor.menuAction(action, scope, producerScope.callback) or action end
     end
     stamp(action)
+    if scope and action.Type == "ISInventoryTransferAction" then
+        local outputs = PZSurvivorToolkit.ActionQueueRecipeOutputs
+        if outputs and outputs.observeFloorPickup then outputs.observeFloorPickup(action) end
+    end
     local lifecycle = PZSurvivorToolkit.ActionQueueLifecycle
     local nativeParent = lifecycle and lifecycle.current(action.character)
     local current = completionScope and completionScope.action or nativeParent

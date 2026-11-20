@@ -16,9 +16,9 @@ def item(ident,kind,container='root',favorite=False,**extra):
     return dict(id=ident,type=kind,container=container,condition=10,favorite=favorite,weight=.1,**extra)
 
 
-def evidence(case):
+def evidence(case,kind='sp'):
     contract=check.spec(case)
-    inputs=[item(10,contract['inputType'],'world' if contract.get('world') else 'bag')]
+    inputs=[item(10,contract['inputType'],'world' if contract.get('world') else 'floor'if contract.get('floor')else 'bag')]
     if contract['mixed']:inputs.append(item(11,contract['inputType']))
     baseline=[*inputs,item(12,'Base.Screwdriver','root' if case=='dismantle-tools-separate' else 'bag'),
               item(13,'Base.JarLid' if contract['jar'] else contract['outputType'],favorite=True),
@@ -29,15 +29,31 @@ def evidence(case):
         seed['worldSource']=dict(x=11,y=20,z=0,objectIndex=1,containerIndex=0,sprite='carpentry_01_16',containerType='crate',ownerToken=case+':10')
         seed['baseline']['world']=dict(source=copy.deepcopy(seed['worldSource']),live=True,reachable=True,actor=dict(x=10,y=20,z=0),count=1)
         if contract['lostReach']:seed['escape']=dict(x=7,y=20,z=0)
+    if contract.get('floor'):
+        seed['actorOnlineID']=22
+        seed['floorSource']=dict(x=10,y=20,z=0)
+        seed['floorPose']=dict(seed['floorSource'],offX=0,offY=.34,offZ=0,rx=23,ry=17,rz=37,extended=True,ignoreRemove=False)
+        for value in baseline:value.update(pose=False,count=1)
+        baseline[0]['pose']=copy.deepcopy(seed['floorPose'])
+        seed['floorDecoyId']=16
+        baseline.append(item(16,contract['outputType'],'floor',True,count=1,pose=dict(seed['floorPose'],offX=.76,offY=.68,rx=0,ry=0,rz=149,extended=False,ignoreRemove=False)))
+        seed['baseline']['floor']=dict(source=copy.deepcopy(seed['floorSource']),reachable=True,actor=dict(x=10,y=20,z=0))
+        if contract['lostReach']:seed['escape']=dict(x=14,y=20,z=0)
     injected=item(20,'Base.JarLid' if contract['jar'] else contract['outputType'],favorite=True)
-    destination=('root' if contract['lostReach'] else 'world') if contract.get('world') else ('bag' if contract['option']and not contract['eat']and not contract['mixed'] else 'root')
+    if contract.get('floor'):injected.update(pose=False,count=1)
+    destination=('root'if contract['lostReach']else 'floor')if contract.get('floor')else ('root' if contract['lostReach'] else 'world') if contract.get('world') else ('bag' if contract['option']and not contract['eat']and not contract['mixed'] else 'root')
     output=[item(30+n,contract['outputType'],destination,**(dict(hunger=-.07)if contract['eat']else{}))for n in range(contract['outputCount'])]
     if contract['jar']:output.append(dict(item(30+contract['outputCount'],'Base.JarLid',destination),condition=4))
-    remaining=copy.deepcopy(baseline[len(inputs):]);remaining[-1]['pages']=100
+    if contract.get('floor'):
+        for value in output:value['count']=1;value['pose']=False if contract['lostReach']else dict(seed['floorPose'],extended=False,ignoreRemove=True)
+    remaining=copy.deepcopy(baseline[len(inputs):]);next(v for v in remaining if v['id']==15)['pages']=100
     result=dict(case=case,bagId=1,worn=True,items=remaining+[injected]+output,outputs=output,injected=injected,authority=True)
     if contract.get('world'):
         result['world']=copy.deepcopy(seed['baseline']['world']);result['world']['count']=contract['outputCount']-int(contract.get('cancelOne',False))
         if contract['lostReach']:result['world'].update(reachable=False,actor=seed['escape'],count=0)
+    if contract.get('floor'):
+        result['floor']=copy.deepcopy(seed['baseline']['floor'])
+        if contract['lostReach']:result['floor'].update(reachable=False,actor=seed['escape'])
     if contract.get('cancelOne'):
         result['cancelledId']=output[1]['id'];output[1]['container']='root'
     after={k:copy.deepcopy(v)for k,v in result.items()if k!='authority'}
@@ -52,6 +68,16 @@ def evidence(case):
                    worldAtIdle=copy.deepcopy(result['world']),worldAccessAtDispatch=dict(canAccess=True,safeHouseAllowed=True))
         if not contract['lostReach']:row['transfers']['return']=dict(id=30,**{'from':'root','to':'world'},progress=True,duration=50)
         if contract['lostReach']:row['walk']=dict(producer='ISWalkToTimedAction:new',target=seed['escape'],started=True,completed=True,duration=-1,final=seed['escape'])
+    if contract.get('floor'):
+        row['transfers']['pickup'].update(**{'from':'floor'},sourceCanonical=True)
+        row.update(floorSource=copy.deepcopy(seed['floorSource']),floorAtDispatch=copy.deepcopy(seed['baseline']['floor']),floorAtIdle=copy.deepcopy(result['floor']),nativeCreatedIds=[v['id']for v in output],actorOnlineID=22,nativeCreatedSource='PZSurvivorToolkitRecipes/Created'if kind=='mp'else 'RecipeData',serverCreated=[],floorReturns=[])
+        if kind=='mp':row['serverCreated']=[dict(module='PZSurvivorToolkitRecipes',command='Created',recipe=seed['recipe'],onlineID=22,watchID=1,floorWatch=2,consumed=[dict(id=10,fullType=seed['inputType'])],outputs=[dict(id=v['id'],fullType=v['type'])for v in output])]
+        if contract['lostReach']:row['walk']=dict(producer='ISWalkToTimedAction:new',target=seed['escape'],started=True,completed=True,duration=-1,final=seed['escape'])
+        else:
+            for index,value in enumerate(output):
+                duration=.25 if 'unpack'in case else 1.5
+                row['floorReturns'].append(dict(id=value['id'],type='PZSurvivorToolkitReturnRecipeOutput',duration=duration,stockDuration=duration,allocated=True,started=True,rootBefore=True,worldAbsentBefore=True,events=[dict(boundary=boundary,phase=phase,**(dict(succeeded=True)if boundary=='finish'else{}))for phase in (('perform',)if kind=='mp'else ('complete','perform'))for boundary in ('begin','finish')]))
+                row['transfers']['return'if index==0 else 'return'+str(index)]=dict(id=value['id'],**{'from':'root','to':'floor'},type='PZSurvivorToolkitReturnRecipeOutput',progress=True,duration=50,rootPresent=True,worldAbsent=True)
     if contract.get('cancelOne'):
         all_ids=[v['id']for v in output];target=all_ids[1]
         row['cancelled']=dict(producer='ActionQueue.cancel',id=target,unstarted=True,accepted=True,reason=False,removed=True,
@@ -174,7 +200,8 @@ class RecipeOutputRestorationTests(unittest.TestCase):
             elif mutation=='missing-output':result['items'].remove(result['outputs'][0])
             lua=LuaRuntime()
             lua.globals()['WorldFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputWorld.lua').read_text())
-            lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule end;return{}end;isClient=function()return false end")
+            lua.globals()['FloorFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputFloor.lua').read_text())
+            lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule end;return{}end;isClient=function()return false end")
             fixture=lua.execute(source)
             def convert(value):
                 if isinstance(value,dict):return lua.table_from({k:convert(v)for k,v in value.items()})
@@ -208,6 +235,74 @@ class RecipeOutputRestorationTests(unittest.TestCase):
                 else:row['walk']=dict(started=True)
                 failures=check.seed_errors(seed)+check.result_errors(seed,injected,result,True)+check.evidence_errors(seed,injected,row,dict(options={}))
                 with self.subTest(case=case,mutation=mutation):self.assertTrue(failures)
+
+    def test_exact_floor_pose_paid_placement_and_lost_reach_are_independent(self):
+        for case in ('floor-open-reachable','floor-unpack-reachable','floor-open-lost-reach'):
+            for mutation in ('pose-offset','pose-rotation','pose-flags','ground-decoy','input-survived','native-ids','paid-return','source','walk','malformed-pose'):
+                seed,injected,result,row=evidence(case)
+                if mutation=='pose-offset':result['outputs'][0]['pose']=dict(seed['floorPose'],offX=.9)
+                elif mutation=='pose-rotation':result['outputs'][0]['pose']=dict(seed['floorPose'],rz=0)
+                elif mutation=='pose-flags':result['outputs'][0]['pose']=dict(seed['floorPose'],extended=True,ignoreRemove=True)
+                elif mutation=='ground-decoy':next(v for v in result['items']if v['id']==16)['pose']['offX']=.1
+                elif mutation=='input-survived':result['items'].append(copy.deepcopy(seed['baseline']['items'][0]))
+                elif mutation=='native-ids':row['nativeCreatedIds']=[16]
+                elif mutation=='paid-return':
+                    if case!='floor-open-lost-reach':row['floorReturns'][0]['events']=[]
+                    else:row['transfers']['return']=dict(id=30,**{'from':'root','to':'floor'},progress=True,duration=50)
+                elif mutation=='source':row['floorAtDispatch']['source']['z']=1
+                elif mutation=='malformed-pose':result['outputs'][0]['pose']=0 if seed['lostReach']else dict(seed['floorPose'],extended=0,ignoreRemove=1)
+                elif mutation=='walk':
+                    if case!='floor-open-lost-reach':row['walk']=dict(started=True)
+                    else:row['walk']['completed']=False
+                with self.subTest(case=case,mutation=mutation):
+                    self.assertTrue(check.result_errors(seed,injected,result,True)+check.evidence_errors(seed,injected,row,dict(options={})))
+
+    def test_native_floor_short_callbacks_and_host_created_receipts_are_required(self):
+        for kind in ('sp','mp'):
+            for mutation in ('valid','no-callback','duplicate-callback','failed-callback','zero-duration','changed-duration','missing-sibling','no-native','wrong-root','wrong-native-source','missing-created','wrong-consumed','wrong-created','wrong-actor'):
+                seed,injected,result,row=evidence('floor-unpack-reachable',kind)
+                if mutation=='no-callback':row['floorReturns'][0]['events']=[]
+                elif mutation=='duplicate-callback':row['floorReturns'][0]['events'].append(copy.deepcopy(row['floorReturns'][0]['events'][-1]))
+                elif mutation=='failed-callback':row['floorReturns'][0]['events'][-1]['succeeded']=False
+                elif mutation=='zero-duration':row['floorReturns'][0]['duration']=0
+                elif mutation=='changed-duration':row['floorReturns'][0]['stockDuration']=100
+                elif mutation=='missing-sibling':row['floorReturns'].pop()
+                elif mutation=='no-native':row['floorReturns'][0]['allocated']=False
+                elif mutation=='wrong-root':row['floorReturns'][0]['rootBefore']=False
+                elif mutation=='wrong-native-source':row['nativeCreatedSource']='fixture-output-scan'
+                elif mutation in ('missing-created','wrong-consumed','wrong-created','wrong-actor'):
+                    if kind=='sp':row['nativeCreatedIds']=[]
+                    elif mutation=='missing-created':row['serverCreated']=[]
+                    elif mutation=='wrong-consumed':row['serverCreated'][0]['consumed'][0]['id']=13
+                    elif mutation=='wrong-created':row['serverCreated'][0]['outputs'][0]['id']=16
+                    else:row['serverCreated'][0]['onlineID']=99
+                with self.subTest(kind=kind,mutation=mutation):
+                    errors=check.seed_errors(seed)+check.result_errors(seed,injected,result,True)+check.evidence_errors(seed,injected,row,dict(kind=kind,options={}))
+                    self.assertEqual(errors==[],mutation=='valid')
+
+    def test_floor_authority_accepts_only_conserved_exact_output_pose(self):
+        from lupa import LuaRuntime
+        for case in ('floor-open-reachable','floor-unpack-reachable','floor-open-lost-reach'):
+            for mutation in ('valid','wrong-flags','missing-sibling','ground-decoy','wrong-destination'):
+                seed,injected,result,row=evidence(case)
+                if mutation=='wrong-flags':result['outputs'][0]['pose']=dict(seed['floorPose'])
+                elif mutation=='missing-sibling':result['items'].remove(result['outputs'][-1])
+                elif mutation=='ground-decoy':next(v for v in result['items']if v['id']==16)['pose']['rz']=0
+                elif mutation=='wrong-destination':result['outputs'][0]['container']='floor'if seed['lostReach']else 'root'
+                lua=LuaRuntime()
+                lua.globals()['WorldFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputWorld.lua').read_text())
+                lua.globals()['FloorFixtureModule']=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputFloor.lua').read_text())
+                lua.execute("require=function(name)if name=='QueueRecipeOutputWorld'then return WorldFixtureModule elseif name=='QueueRecipeOutputFloor'then return FloorFixtureModule end;return{}end;isClient=function()return false end")
+                fixture=lua.execute((ROOT/'tests/native_queue/recipe-output-restoration/shared/QueueRecipeOutputRestoration.lua').read_text())
+                def convert(value):
+                    if isinstance(value,dict):return lua.table_from({k:convert(v)for k,v in value.items()})
+                    if isinstance(value,list):return lua.table_from([convert(v)for v in value])
+                    return value
+                state=convert(dict(ids=seed,injected=injected,before={v['id']:v for v in seed['baseline']['items']}))
+                snapshot=convert({k:v for k,v in result.items()if k not in ('outputs','injected','authority')})
+                apply=lua.eval('function(f,s,value)f.snapshot=function()return value end;return f.verify(s)end')
+                with self.subTest(case=case,mutation=mutation):
+                    self.assertEqual(apply(fixture,state,snapshot)is not None,mutation=='valid')
 
     def test_one_pending_world_return_cancellation_preserves_exact_siblings(self):
         for mutation in ('producer','started','denied','whole-group','foreign-id','lost-sibling','fake-created','moved-target','no-sibling-progress','following-lost'):
