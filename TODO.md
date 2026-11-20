@@ -16,7 +16,7 @@
 
 # Automatic restoration migration
 
-- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R06 for an ordinary floor item beside a same-type item and an origin that becomes unreachable. Review the existing two-client generator contention audit.
+- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R09. Queue two consumers of the same tool, cancel the first, and let the second finish. Make the source full or unavailable and check the retained item, visible reason, and independent tail in SP and menu Host.
 - [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 

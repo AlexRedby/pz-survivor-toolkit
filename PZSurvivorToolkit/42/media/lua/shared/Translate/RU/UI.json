@@ -949,6 +949,7 @@
   "UI_PZST_Manifest_Open": "Открыть склад",
   "UI_PZSurvivorToolkit_queue_return_forget": "Забыть: %1 (%2/%3)",
   "UI_PZSurvivorToolkit_queue_return_revoked": "Этот возврат больше не активен. Можно убрать уведомление, не перемещая предмет.",
+  "UI_PZSurvivorToolkit_queue_floor_retained": "Не удалось вернуть %1 на место. Предмет остался в инвентаре.",
   "UI_PZSurvivorToolkit_queue_return_keep": "Оставить предмет: %1 (%2/%3)",
   "UI_PZSurvivorToolkit_queue_return_item": "Предмет",
   "UI_PZSurvivorToolkit_queue_return_next": "Показать следующий невыполненный возврат.",

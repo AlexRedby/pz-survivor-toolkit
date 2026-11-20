@@ -11,6 +11,7 @@ Choose a suite with `python3 tools/check_action_queue.py matrix`, then read its 
 - [Radio settings](#radio-settings)
 - [P4-free book returns](#p4-free-book-returns)
 - [P4-free wringing returns](#p4-free-wringing-returns)
+- [P4-free floor book returns](#p4-free-floor-book-returns)
 - [P4-free clothing and Fitness equipment](#p4-free-clothing-and-fitness-equipment)
 - [Crafting and borrowed tools](#crafting-and-borrowed-tools)
 - [Craft UI callbacks](#craft-ui-callbacks)
@@ -103,6 +104,10 @@ The native producer supplies approach/fetch/wring. Toolkit inserts one optional 
 `worn-bag-cancel` cancels the progressed native body after its exact source pickup. The Toolkit case requires an earned required return before the independent tail; its queue-off control uses native stop and intentionally loses the unstarted tail. `worn-bag-cancel-toggle` disables the editor after accepting cancellation and requires that same cleanup to drain. `worn-bag-toggle-off` disables editing during native progress; `worn-bag-toggle` performs off/on/off/on on subsequent ticks while the same native body runs. Both settings cases preserve issued native work and the independent tail while revoking the old optional return. Their exact unpaid producer notice remains visible without Keep or automatic retry; a confirmed required return in the cancellation case clears only its corresponding notice. A disposable JVM stop probe observes the exact native stop episode without replacing the Lua callback or applying its effects. These cases require fresh SP/menu-Host queue-off/on evidence before their live gates close. For the current acceptance status of editor-disabled returns, worn slots and activation, see the [P4 migration plan](../../docs/design/P4_RESTORATION_MIGRATION.md). Source-backed composition checks cover the private admission/Keep/refusal machinery and explicit Host canonical replacement; they are not live transport evidence.
 
 If a later case fails setup or remains unfinished, `evidence.completedPrefix` retains the longest validated prefix of completed case DTOs, its queue-idle/authority boundaries and any required profile cleanup. The verifier checks whole-log ordering and duplicates, exact client/server receipts and loan samples before preserving a case. Uncompleted suffix outcomes have no positive effect/edit flags. The session remains failed; the common coverage matrix still requires successful session, source, execution and log acceptance. This metadata supports diagnosis and manual retry planning, not independent qualification or automatic omission of cases.
+
+## P4-free floor book returns
+
+Use `floor-book` with the selected pack minus P4, grouping `return-success` and `out-of-range` in SP and menu Host with each queue-editor setting. The inventory menu reads a specific book beside another copy on the floor. The success case requires its original cell, offsets, three rotations and placement flags before the next book starts. The out-of-range case inserts a native walk after reading and checks that the borrowed book stays in the actor's inventory. Both cases verify the independent reader, the untouched second copy and the authoritative item locations.
 
 ## P4-free clothing and Fitness equipment
 

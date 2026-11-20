@@ -466,6 +466,11 @@ local add = ISTimedActionQueue.add
 ISTimedActionQueue.add = function(action)
     if not nativeAdditionAllowed(action) then return end
     if continuationScope and not continuationValid(continuationScope) then return end
+    if producerScope and producerScope.owner == ISInventoryPaneContextMenu and producerScope.method == "readItem"
+        and producerScope.owner.readItem == producerScope.wrapper then
+        local floor = PZSurvivorToolkit.ActionQueueFloorReturn
+        if floor then action = floor.menuAction(action, scope, producerScope.callback) or action end
+    end
     stamp(action)
     local lifecycle = PZSurvivorToolkit.ActionQueueLifecycle
     local nativeParent = lifecycle and lifecycle.current(action.character)

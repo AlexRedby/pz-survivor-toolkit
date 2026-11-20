@@ -306,6 +306,7 @@ local native = {
     ISDetachItemHotbar = {key = "UI_PZSurvivorToolkit_queue_native_ISDetachItemHotbar", family = "inventory", targets = {"item"}},
     ISDropCorpseAction = {key = "UI_PZSurvivorToolkit_queue_native_ISDropCorpseAction", family = "inventory", targets = {}},
     ISDropCorpseIntoContainer = {key = "UI_PZSurvivorToolkit_queue_native_ISDropCorpseIntoContainer", family = "inventory", targets = {}},
+    PZSurvivorToolkitReturnFloorBook = {key = "IGUI_JobType_Dropping", family = "inventory", targets = {"item"}},
     ISDropWorldItemAction = {key = "IGUI_JobType_Dropping", family = "inventory", targets = {"item"}},
     ISEquipHeavyItem = {role = "preparation", key = "UI_PZSurvivorToolkit_queue_native_ISEquipHeavyItem", family = "inventory", targets = {"item"}},
     ISGrabCorpseAction = {key = "ContextMenu_Grab", family = "inventory", targets = {"corpse"}},
@@ -631,6 +632,8 @@ local function details(action)
 end
 
 function Definitions.describe(action)
+    local floor = PZSurvivorToolkit.ActionQueueFloorReturn
+    if floor and action and action.Type == "ISQueueActionsAction" then action = floor.originalReturn(action) or action end
     if PZSurvivorToolkit.ActionQueueFitness then
         local ok, result = pcall(PZSurvivorToolkit.ActionQueueFitness.describe, action)
         if ok and result then return result end

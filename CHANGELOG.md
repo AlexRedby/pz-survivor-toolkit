@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.30
+
+- When reading an ordinary book from the floor without P4, return it to its original spot and facing. If the spot is out of reach, keep the book in inventory and continue the queue.
+
 ### 0.2.29
 
 - After a workout, Fitness keeps the backpack the player most recently chose. If the player switches off their flashlight while fetching exercise equipment, returning it to their hand preserves that choice.

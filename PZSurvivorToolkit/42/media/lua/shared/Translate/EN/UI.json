@@ -949,6 +949,7 @@
   "UI_PZST_Manifest_Open": "Open warehouse",
   "UI_PZSurvivorToolkit_queue_return_forget": "Forget: %1 (%2/%3)",
   "UI_PZSurvivorToolkit_queue_return_revoked": "This return is no longer active. Forget this notice without moving the item.",
+  "UI_PZSurvivorToolkit_queue_floor_retained": "Could not return %1 to its spot. Kept in inventory.",
   "UI_PZSurvivorToolkit_queue_return_keep": "Keep item: %1 (%2/%3)",
   "UI_PZSurvivorToolkit_queue_return_item": "Item",
   "UI_PZSurvivorToolkit_queue_return_next": "Show the next failed return.",
