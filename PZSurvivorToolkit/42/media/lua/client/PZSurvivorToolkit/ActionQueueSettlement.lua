@@ -249,7 +249,9 @@ function Settlement.beginIndependentRestoration(episode, action)
     local wring = Toolkit.ActionQueueRestoration
     local wringPickup = wring and executionProof.closure(wring.ownsWringPreparation, "ActionQueueRestoration.lua")
         and wring.ownsWringPreparation(episode, action) == true
-    if not craftPickup and not wringPickup then
+    local fluidPickup = wring and executionProof.closure(wring.ownsFluidPreparation, "ActionQueueRestoration.lua")
+        and wring.ownsFluidPreparation(episode, action) == true
+    if not craftPickup and not wringPickup and not fluidPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
@@ -2381,6 +2383,14 @@ local function optionalItem(plan)
     return root == plan.root and sameMember(item, {id = plan.id, fullType = plan.fullType})
         and item:getContainer() == root and not item:getIsCraftingConsumed() and item or nil
 end
+local function optionalBodyItem(plan)
+    if not plan.itemResolver then return plan.body.item end
+    local restoration = Toolkit.ActionQueueRestoration
+    if not restoration or restoration.fluidItem ~= plan.itemResolver
+        or not executionProof.closure(plan.itemResolver,"ActionQueueRestoration.lua")
+        or getmetatable(plan.body) ~= ISFluidEmptyAction or plan.body.Type ~= "ISFluidEmptyAction" then return end
+    return plan.itemResolver(plan.body)
+end
 -- Inspection can only consume a live own producer's already-earned singleton
 -- plan. No public row flag or reconstructed queue history creates this proof.
 local optionalCancellationBusy
@@ -2388,14 +2398,14 @@ local function activeOptionalCancellation(plan, body, native)
     if plan.body ~= body or plan.state ~= "queued"
         or plan.bodySettled or not body.action or plan.queue.current ~= body or plan.list[1] ~= body
         or plan.list[2] ~= plan.action or plan.action.action or plan.action.started
-        or not optionalQueue(plan) or not optionalEarned(plan) or optionalItem(plan) ~= body.item then return false end
+        or not optionalQueue(plan) or not optionalEarned(plan) or optionalItem(plan) ~= optionalBodyItem(plan) then return false end
     -- Invoke the producer lease directly: optionalGuard's diagnostic writes do
     -- not belong in read-only inspection. Its Wring binding uses callback/shape
     -- proof only, so nested inspection is refused instead of recursing.
     local valid = plan.guard(plan.pickup, body, "cancel")
     return valid == true and optionalBodies[body] == plan and plan.state == "queued"
         and not plan.bodySettled and body.action == native and optionalQueue(plan) and optionalEarned(plan)
-        and optionalItem(plan) == body.item and plan.queue.current == body
+        and optionalItem(plan) == optionalBodyItem(plan) and plan.queue.current == body
         and plan.list[1] == body and plan.list[2] == plan.action
         and not plan.action.action and not plan.action.started
 end
@@ -2460,9 +2470,17 @@ local function optionalReady(plan, phase)
 end
 
 local optionalRegistrationBusy
-local function planOptionalReturn(body, guard, contract)
+local function planOptionalReturn(body, guard, contract, itemResolver)
     if type(body) ~= "table" or type(guard) ~= "function"
         or not executionProof.closure(guard, "ActionQueueRestoration.lua") then return false end
+    local item = body.item
+    if itemResolver ~= nil then
+        local restoration = Toolkit.ActionQueueRestoration
+        if not restoration or itemResolver ~= restoration.fluidItem or type(itemResolver) ~= "function"
+            or not executionProof.closure(itemResolver,"ActionQueueRestoration.lua")
+            or getmetatable(body) ~= ISFluidEmptyAction or body.Type ~= "ISFluidEmptyAction" then return false end
+        item = itemResolver(body)
+    end
     local record = operation(body.character, body.toolkitQueueOperation)
     local scope = record and record.preparationScope
     local bodyStep = record and record.actions[body]
@@ -2475,13 +2493,13 @@ local function planOptionalReturn(body, guard, contract)
         or not step.preparation or step.preparation.scope ~= scope or step.preparation.failed
         or candidate.owner ~= record.token or candidate.phase ~= "prepare" or candidate.ambiguous
         or candidate.returning or candidate.plannedReturn or not step.action
-        or body == step.action or body.item == nil or not sameMember(body.item, candidate)
+        or body == step.action or item == nil or not sameMember(item, candidate)
         or candidate.destination ~= record.character:getInventory() then return false end
     local plan = {record = record, scope = scope, binding = binding, candidate = candidate, step = step,
         actor = record.character, queue = record.queue, list = record.queue.queue, generation = record.generation,
         token = record.token, pickup = step.action, body = body, bodyStep = bodyStep, guard = guard,
         id = candidate.id, fullType = candidate.fullType, destination = candidate.source,
-        root = candidate.destination, item = body.item, title = candidate.fullType, state = "planned"}
+        root = candidate.destination, item = item, itemResolver = itemResolver, title = candidate.fullType, state = "planned"}
     if not optionalGuard(plan, "plan") or scope.optionalReturnPlan then return false end
     if contract == nil then contract = {knownInputs = true, items = {[candidate.id] = true}} end
     if type(contract) ~= "table" or getmetatable(contract) ~= nil or contract.knownInputs == false
@@ -2492,10 +2510,10 @@ local function planOptionalReturn(body, guard, contract)
     optionalPlans[plan.pickup], optionalBodies[body] = plan, plan
     return true
 end
-function Settlement.planOptionalReturn(body, guard, contract)
+function Settlement.planOptionalReturn(body, guard, contract, itemResolver)
     if optionalRegistrationBusy then return false end
     optionalRegistrationBusy = true
-    local ok, result = pcall(planOptionalReturn, body, guard, contract)
+    local ok, result = pcall(planOptionalReturn, body, guard, contract, itemResolver)
     optionalRegistrationBusy = nil
     return ok and result == true
 end

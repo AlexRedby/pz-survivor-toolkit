@@ -464,6 +464,7 @@ local native = {
     ISFertilizeAction = {key = "ContextMenu_Fertilize", family = "farming", targets = {"plant", "item"}},
     ISForageAction = {key = "UI_PZSurvivorToolkit_queue_native_ISForageAction", family = "farming", targets = {}},
     ISGetCompost = {key = "UI_PZSurvivorToolkit_queue_native_ISGetCompost", family = "farming", targets = {"item"}},
+    PZSurvivorToolkitCollectCompost = {key = "UI_PZSurvivorToolkit_queue_native_ISGetCompost", family = "farming", targets = {"item"}},
     ISHarvestPlantAction = {key = "UI_PZSurvivorToolkit_queue_native_ISHarvestPlantAction", family = "farming", targets = {"plant"}},
     ISPickAxeGroundCoverItem = {key = "UI_PZSurvivorToolkit_queue_native_ISPickAxeGroundCoverItem", family = "farming", targets = {"item"}},
     ISPlantInfoAction = {key = "UI_PZSurvivorToolkit_queue_native_ISPlantInfoAction", family = "farming", targets = {"plant"}},

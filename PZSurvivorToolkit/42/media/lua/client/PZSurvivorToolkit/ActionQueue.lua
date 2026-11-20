@@ -279,6 +279,8 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     if Settlement.advanceCleanupReturns and Settlement.advanceCleanupReturns(queue, action) ~= true then return end
     local equipment = Toolkit.FitnessEquipment
     if equipment then equipment.skipDisplacedWear(queue, action) end
+    local restoration = Toolkit.ActionQueueRestoration
+    if restoration and restoration.skipMissingNativeReturns then restoration.skipMissingNativeReturns(queue, action) end
     completed(queue, action)
     Toolkit.ActionQueueAcknowledgements.completeEditorNative(queue, action)
     if Execution then Execution.completed(action) end

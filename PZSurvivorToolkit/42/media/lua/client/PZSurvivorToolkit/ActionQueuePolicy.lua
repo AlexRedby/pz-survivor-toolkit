@@ -1303,7 +1303,7 @@ local function equipmentResources(action)
                 and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect
                 and type(equipOwner.inspect)=="function" then
                 if equipOwner.trusted==nil then equipOwner.trusted=Proof.closure(equipOwner.inspect,"ActionQueueEquip.lua")
-                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",3863755725,"PZSurvivorToolkit",true)end
+                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",3477683207,"PZSurvivorToolkit",true)end
                 if equipOwner.trusted and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect then
                     local contract
                     if nativeMode and activeDecision.nativePrepared then
@@ -1981,7 +1981,7 @@ local function clothingRemovalCapability(action,contract,source,context)
         or Proof.closure~=clothingOrigin or Proof.matches~=clothingMatches then return false end
     if clothingSourceTrusted==nil then
         clothingSourceTrusted=clothingOrigin(clothingInspect,"ActionQueueClothing.lua")
-            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",3117773721,"PZSurvivorToolkit",true)
+            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",2550232076,"PZSurvivorToolkit",true)
     end
     return clothingSourceTrusted==true
 end
@@ -2650,7 +2650,7 @@ Policy.operationItems = operationItems
 local MAX_RETURN_EXECUTION_MEMBERS = 32
 local returnFailureSuffix = {ISReadABook = true, ISWalkToTimedAction = true,
     ISWalkToTimedActionF = true, ISPathFindAction = true, ISEquipWeaponAction = true, ISUnequipAction = true,
-    ISRadioAction = true}
+    ISRadioAction = true, ISDrinkFluidAction = true}
 local returnApproachBinding
 local returnApproachClosure = Proof and Proof.closure
 function returnFailureSuffix.batchSibling(queue, action, other)
@@ -2731,6 +2731,16 @@ local function returnFailureIndependent(queue, action, scope)
                 end
             end
             local contract, source = inspect(other, context)
+            -- An independent clean-water drink already in root can follow a
+            -- rejected vessel return. Its complete native effect certificate
+            -- proves that it neither fetches nor replaces another inventory
+            -- item; shared item/target checks below still own dependencies.
+            if other.Type == "ISDrinkFluidAction" and (source ~= "native.ISDrinkFluidAction"
+                or not contract or not contract.edit or contract.edit.version ~= 1 or contract.edit.complete ~= true
+                or other.item:getContainer() ~= other.character:getInventory()
+                or not ItemEditAdapters or not ItemEditAdapters.fullnessNeutralDrink(other)) then
+                return false, "unsupported_tail_effects"
+            end
             -- Reuse the source-owned effect certificate. Merely naming a wring
             -- action or copying a nonincrease flag grants no failure-isolation right.
             if other.Type == "ISWringClothing" and (not wringCapacityNonIncreasing(other,contract,source,context)

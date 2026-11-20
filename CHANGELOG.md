@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.32
+
+- Without P4, return an emptied vessel to its carried bag. When collecting compost with a borrowed empty sack, return the filled sack produced by that action to the same bag.
+- In single-player with P4 absent and the queue editor disabled, finishing food from a bag now preserves the next queued action. A surviving portion still returns to its bag.
+
 ### 0.2.31
 
 - When another grooming action is queued with the tool already borrowed and held for the first, keep it in hand for the second action, even if the first is cancelled. Then restore the previous grip and return the tool to its source when available.

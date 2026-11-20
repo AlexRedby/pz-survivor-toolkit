@@ -347,6 +347,12 @@ return function(client,options)
     end
     native('client/TimedActions/ISDetachItemHotbar.lua')
     native('client/TimedActions/WalkToTimedAction.lua')
+    if options.fluids then
+        native('shared/Fluids/ISFluidContainer.lua')
+        native('shared/Fluids/ISFluidUtil.lua')
+        native('shared/Fluids/ISFluidEmptyAction.lua')
+        native('client/ISUI/ISFluidContainerMenu.lua')
+    end
     -- Keep real UI ancestry even for the native fallback. A one-function plain
     -- table would hide binding failures and incorrectly allow ancestry removal.
     env.getTextManager=function()return {getFontHeight=function()return 14 end}end
@@ -377,6 +383,11 @@ return function(client,options)
             'ISInventoryPaneContextMenu.equipWeapon = function('})do
             nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua',signature)
         end
+    end
+    if options.consumables then
+        native('shared/TimedActions/ISEatFoodAction.lua')
+        nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.eatItem = function(')
+        env.ISInventoryPaneContextMenu.getEatingMask=function()end
     end
     for _,signature in ipairs({'function ISCraftingUI.ReturnItemToOriginalContainer(', 'function ISCraftingUI.ReturnItemToContainer('})do
         nativeFunction('client/ISUI/ISCraftingUI.lua',signature)

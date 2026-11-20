@@ -71,6 +71,7 @@ end
 -- may plan a missing optional return through the shared private loan owner.
 local observeNative, nativeSources, nativeReadRole, nativeWringRole
 local independentWring, wringEpisodeMarker = nil, {}
+local independentFluid, fluidEpisodeMarker = nil, {}
 local beginIndependent = Settlement.beginIndependentRestoration
 local prepare = Settlement.observePreparation
 local remember = Settlement.rememberPreparation
@@ -256,6 +257,103 @@ function Restoration.prepareOwnHandIntent()
     return ownIntentInstalled == true and watch()
 end
 
+-- The pour action owns a FluidContainer wrapper, not an item field. Never
+-- invent a replacement or search for a similar vessel after native emptying.
+local fluidOwn = Proof.own
+local function fluidItem(body)
+    if Proof.own ~= fluidOwn or type(body) ~= "table" or getmetatable(body) ~= ISFluidEmptyAction
+        or body.Type ~= "ISFluidEmptyAction" then return end
+    local box = fluidOwn(body, "container")
+    if type(box) ~= "table" or getmetatable(box) ~= ISFluidContainer
+        or fluidOwn(box, "isFluidResource") ~= false or fluidOwn(box, "fluidResource") ~= nil
+        or fluidOwn(box, "isInventoryItem") ~= true or fluidOwn(box, "isoPanel") ~= false then return end
+    local fluid = fluidOwn(box, "fluidContainer")
+    if not instanceof(fluid, "FluidContainer") or fluidOwn(body, "containerObject") ~= fluid then return end
+    local item = fluid:getOwner()
+    if instanceof(item, "InventoryItem") and item:getFluidContainer() == fluid then return item end
+end
+Restoration.fluidItem = fluidItem
+local function ownsFluidPreparation(episode, action)
+    if not episode or episode ~= independentFluid or action ~= episode.pickup then return false end
+    local callback, owner, method = nativeProducer(action)
+    return callback == episode.callback and owner == ISFluidContainerMenu
+        and method == "emptyFluidContainer" and episode.watch()
+end
+Restoration.ownsFluidPreparation = ownsFluidPreparation
+
+local function observeFluid(action, callback)
+    local watch, saved = nativeLease()
+    if not watch or not origin(callback, "ISFluidContainerMenu.lua") or firstLine(callback) ~= 51
+        or not sourceMatches("media/lua/client/ISUI/ISFluidContainerMenu.lua",2426256310,nil,true) then return false end
+    local menu, resolve = ISFluidContainerMenu, fluidItem
+    local bodyWatch = capture({
+        {owner = _G, keys = {"ISFluidContainerMenu","ISFluidEmptyAction","ISFluidContainer"}},
+        {owner = menu, keys = {"emptyFluidContainer"}},
+        {owner = Proof, keys = {"own"}},
+        {owner = Restoration, keys = {"fluidItem","ownsFluidPreparation"}},
+    })
+    local function live()
+        if not watch() or not bodyWatch or not bodyWatch() or P4TidyUpMeister ~= nil then return false end
+        local ok, mods = pcall(activatedMods)
+        if not ok or not mods or type(mods.contains) ~= "function" then return false end
+        local checked, selected = pcall(mods.contains,mods,"P4TidyUpMeister")
+        return checked and selected == false and watch() and bodyWatch()
+    end
+    if not live() then return false end
+    local token, actor = action.toolkitQueueOperation, action.character
+    if type(token) ~= "table" or getmetatable(token) ~= nil then return false end
+    if action.Type == "ISFluidEmptyAction" then
+        local seal = rawget(token,fluidEpisodeMarker)
+        local episode = type(seal) == "function" and origin(seal,"ActionQueueRestoration.lua") and seal(token)
+        token[fluidEpisodeMarker] = nil
+        if not episode or episode.actor ~= actor or not live() then return false end
+        local item, pickup = resolve(action), episode.pickup
+        if not item or pickup.item ~= item or not saved.matches(action) then return false end
+        episode.body = action
+        local contract = saved.inspect(action)
+        if type(contract) ~= "table" or contract.knownInputs == false or not live() then return false end
+        local id, kind = item:getID(), item:getFullType()
+        local function lease(preparation, body)
+            if not live() or preparation ~= pickup or body ~= action or body.character ~= actor
+                or pickup.character ~= actor or pickup.toolkitQueueOperation ~= token or body.toolkitQueueOperation ~= token
+                or not saved.matches(body) then return false end
+            local current = resolve(body)
+            if not current or current:getID() ~= id or current:getFullType() ~= kind
+                or current ~= item and not isClient() or actor:isEquipped(current)
+                or not saved.carried(pickup.srcContainer,actor) then return false end
+            return live()
+        end
+        return planOptional(action,lease,contract,resolve) == true
+    end
+    local source, item = action.srcContainer, action.item
+    if action.Type ~= "ISInventoryTransferAction" or not saved.matches(action) or not saved.ordinary(action)
+        or not item or not instanceof(item,"InventoryItem") or not item:getFluidContainer()
+        or actor:isEquipped(item) or action.destContainer ~= actor:getInventory()
+        or not saved.carried(source,actor) or source == actor:getInventory() or not live() then return false end
+    if rawget(token,fluidEpisodeMarker) ~= nil then return false end
+    local episode = {actor=actor,pickup=action,callback=callback,watch=live}
+    -- Independent restoration must also work when queue editing was disabled
+    -- before loading the game. Settlement authenticates this synchronous owner.
+    if saved.enabled() ~= true then
+        independentFluid = episode
+        local opened, accepted = pcall(beginIndependent,episode,action)
+        independentFluid = nil
+        if not opened or accepted ~= true or not live() then return false end
+    end
+    local handle = prepare(action, {
+        guard = function(value)
+            return value == action and value.character == actor and value.srcContainer == source
+                and value.destContainer == actor:getInventory() and saved.matches(value) and saved.ordinary(value)
+                and saved.carried(source,actor) and live()
+        end,
+        capture = function() return {source=source} end,
+        observed = function() return false end,
+    })
+    if not handle or not live() then return false end
+    token[fluidEpisodeMarker] = function(candidate) if candidate == token then return episode end end
+    return true
+end
+
 observeNative = function(action)
     -- Existing P4 runs pay only this cheap check. Selection is checked separately
     -- below, so a selected mod with a delayed/missing global never enables us.
@@ -273,6 +371,7 @@ observeNative = function(action)
         nativeProducerVerified = true -- Immutable callback metadata only.
     end
     local callback, owner, method = nativeProducer(action)
+    if owner == ISFluidContainerMenu and method == "emptyFluidContainer" then return observeFluid(action,callback) end
     -- Unrelated enqueues do no source-file, mod-list or contract inspection.
     if owner ~= ISInventoryPaneContextMenu or (method ~= "readItem" and method ~= "onWringClothing") then return false end
     local watch, saved = nativeLease()
@@ -390,6 +489,96 @@ observeNative = function(action)
     return handle ~= nil and watch()
 end
 Restoration.observeNative = observeNative
+
+-- Native perform advances the Lua queue before complete consumes food. Keep
+-- that exact native episode until complete/removal even with the editor off;
+-- otherwise a newly missing zero-time return can reset the independent tail.
+local nativeReturn = nativeOperations and nativeOperations.isNativeReturn
+local nativeReturnCompletion, skipMissingNativeReturns
+local nativeFoodReturnMarker = {}
+local function returnSources()
+    local watch,saved = nativeLease()
+    if not watch or nativeOperations.isNativeReturn ~= nativeReturn
+        or not origin(nativeReturn,"ActionQueueOperations.lua")
+        or Restoration.nativeReturnCompletion ~= nativeReturnCompletion
+        or Restoration.skipMissingNativeReturns ~= skipMissingNativeReturns then return end
+    local ok,mods = pcall(activatedMods)
+    if not ok or not mods or type(mods.contains) ~= "function" then return end
+    local checked,selected = pcall(mods.contains,mods,"P4TidyUpMeister")
+    if checked and selected == false and watch() then return watch,saved end
+end
+local function singletonReturn(value,actor)
+    if type(value) ~= "table" or value.character ~= actor or value.action or value.started
+        or (value.transactionId or 0) ~= 0 or value.onCompleteFunc or value.toolkitTransferGuard
+        or not nativeReturn(value) then return false end
+    local groups = value.queueList
+    if type(groups) ~= "table" or getmetatable(groups) ~= nil or #groups ~= 1 then return false end
+    for key in pairs(groups) do if key ~= 1 then return false end end
+    local group = groups[1]
+    if type(group) ~= "table" or getmetatable(group) ~= nil then return false end
+    local items = group.items
+    if type(items) ~= "table" or getmetatable(items) ~= nil or #items ~= 1 or items[1] ~= value.item then return false end
+    for key in pairs(items) do if key ~= 1 then return false end end
+    return true
+end
+nativeReturnCompletion = function(action)
+    if isClient() or Toolkit.Settings.actionQueue() or not action
+        or action.Type ~= "ISEatFoodAction" or getmetatable(action) ~= ISEatFoodAction then return false end
+    local watch,saved = returnSources()
+    if not watch or not saved.matches(action) or not instanceof(action.item,"InventoryItem") then return false end
+    local actor,token = action.character,action.toolkitQueueOperation
+    local queue = ISTimedActionQueue.queues[actor]
+    if not queue or queue.current ~= action or queue.queue[1] ~= action or #queue.queue > 32 then return false end
+    local id,kind = action.item:getID(),action.item:getFullType()
+    for index=2,#queue.queue do
+        local member = queue.queue[index]
+        if member.character ~= actor or member.toolkitQueueOperation ~= token or member.action or member.started then return false end
+        if singletonReturn(member,actor) and member.item:getID() == id and member.item:getFullType() == kind then
+            if not watch() then return false end
+            local receipt = {body=action,native=action.action,actor=actor,token=token,queue=queue,list=queue.queue,
+                generation=queue.toolkitOperationGeneration or 0,root=actor:getInventory(),item=action.item,
+                id=id,kind=kind,returned=member,destination=member.destContainer}
+            action[nativeFoodReturnMarker] = function(body,key)
+                if body == action and key == nativeFoodReturnMarker then return receipt end
+            end
+            return true
+        end
+        if not saved.matches(member) then return false end
+    end
+    return false
+end
+skipMissingNativeReturns = function(queue,current)
+    if not current or current.Type ~= "ISEatFoodAction" or isClient() or Toolkit.Settings.actionQueue() then return end
+    local seal = fluidOwn(current,nativeFoodReturnMarker)
+    if type(seal) ~= "function" or not origin(seal,"ActionQueueRestoration.lua") then return end
+    local receipt = seal(current,nativeFoodReturnMarker)
+    current[nativeFoodReturnMarker] = nil -- One completed body consumes only its own captured return.
+    local watch = returnSources()
+    if not watch or type(receipt) ~= "table" or receipt.body ~= current or receipt.queue ~= queue
+        or not receipt.native or current.action ~= receipt.native or current.character ~= receipt.actor or current.toolkitQueueOperation ~= receipt.token
+        or queue.queue ~= receipt.list or (queue.toolkitOperationGeneration or 0) ~= receipt.generation
+        or queue.current ~= current or queue.queue[1] ~= current or #queue.queue > 32
+        or ISTimedActionQueue.queues[current.character] ~= queue or queue.toolkitCancel or queue.toolkitGroupCancel then return end
+    local root,pending = receipt.root,receipt.returned
+    local index = queue:indexOf(pending)
+    if not index or index <= 1 or current.character:getInventory() ~= root or current.item ~= receipt.item
+        or current.item:getID() ~= receipt.id or current.item:getFullType() ~= receipt.kind
+        or pending.toolkitQueueOperation ~= receipt.token or not singletonReturn(pending,current.character)
+        or pending.item:getID() ~= receipt.id or pending.item:getFullType() ~= receipt.kind
+        or pending.srcContainer ~= root or pending.destContainer ~= receipt.destination
+        or root:getItemById(receipt.id) ~= nil or root:containsID(receipt.id)
+        or current.character:getCharacterActions():contains(receipt.native) or not watch() then return end
+    for position=2,index do
+        local member=queue.queue[position]
+        if member.toolkitQueueOperation ~= receipt.token or member.character ~= receipt.actor or member.action or member.started then return end
+    end
+    -- Retire only the exact source-proven auto-return captured before this
+    -- food's native perform; its actual completed physical ID is now absent.
+    table.remove(queue.queue,index)
+    Toolkit.ActionQueueAcknowledgements.retireEditorMember(queue,pending)
+end
+Restoration.nativeReturnCompletion = nativeReturnCompletion
+Restoration.skipMissingNativeReturns = skipMissingNativeReturns
 
 Restoration.borrowedReturns = borrowedReturns
 return Restoration

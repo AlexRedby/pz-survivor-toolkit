@@ -19,6 +19,7 @@ MODULES = {'magazine-unload': 'magazine_unload', 'wring-clothing': 'wring_clothi
 MODULES['clothing-transform'] = 'clothing_transform'
 MODULES['claimed-return'] = 'claimed_return'
 MODULES['razor-restoration'] = 'razor_restoration'
+MODULES['consumable-restoration'] = 'consumable_restoration'
 MODULES['floor-book'] = 'floor_book'
 MODULES['generator-drop'] = 'generator_drop'
 MODULES['generator-recovery'] = 'generator_recovery'

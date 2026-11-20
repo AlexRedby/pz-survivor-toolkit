@@ -40,6 +40,8 @@ REQUIRED_INPUTS = {
     "test_action_queue_magazine.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_output_dependencies.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_wring.lua": ("native_action_root", "--game or --native-action-root"),
+    "test_action_queue_consumable_restoration.lua": ("native_action_root", "--game or --native-action-root"),
+    "test_action_queue_compost.lua": ("native_action_root", "--game or --native-action-root"),
     "test_device_action_target.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_device_integration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_device_admission.lua": ("native_action_root", "--game or --native-action-root"),
@@ -83,6 +85,8 @@ DEFAULT_NATIVE_ONLY = {
 # Completion receipts are separate from input availability. A supplied source
 # cannot prove that its conditional assertions actually ran.
 SOURCE_CHECKS = {'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
+ 'test_action_queue_consumable_restoration.lua': ('source-contract',),
+ 'test_action_queue_compost.lua': ('source-contract',),
  'test_action_queue_device_integration.lua': ('source-contract',),
  'test_action_queue_heavy_pickup.lua': ('native-heavy-transfer',),
  'test_action_queue_device_admission.lua': ('source-contract',),
@@ -251,7 +255,7 @@ def configure_test_sources(lua, name, args):
     inputs = mod_integrations.bind_sources(lua, name, args)
     lua.globals().ProjectRoot = str(ROOT)
     if name in ('test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
-                'test_action_queue_razor_restoration.lua') and (args.game or getattr(args, 'toolkit_source', None)
+                'test_action_queue_razor_restoration.lua', 'test_action_queue_consumable_restoration.lua') and (args.game or getattr(args, 'toolkit_source', None)
             or getattr(args, 'native_action_root', None)):
         toolkit = getattr(args, 'toolkit_source', None) or ROOT / 'PZSurvivorToolkit'
         layers = mod_integrations.mod_layers(toolkit.resolve(), mod_integrations.game_version(args.game))

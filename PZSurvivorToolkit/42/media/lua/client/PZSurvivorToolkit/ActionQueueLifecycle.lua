@@ -68,8 +68,8 @@ local function draining(action)
     return settlement and settlement.drainingAction(action)
 end
 local function restoring(action)
-    local settlement = Toolkit.ActionQueueSettlement
-    return settlement and settlement.restorationActive and settlement.restorationActive(action) == true
+    local settlement = Toolkit.ActionQueueSettlement; local restoration = Toolkit.ActionQueueRestoration
+    return settlement and settlement.restorationActive and settlement.restorationActive(action) == true or restoration and restoration.nativeReturnCompletion and restoration.nativeReturnCompletion(action) == true
 end
 local function generationMatches(queue, action, generation)
     local settlement = Toolkit.ActionQueueSettlement

@@ -726,6 +726,10 @@ local function singletonWring(items)
 end
 
 wrap(ISInventoryPaneContextMenu, "onWringClothing", true, singletonWring)
+-- Pouring fetches an inventory vessel but, unlike eating/drinking, the native
+-- producer does not enqueue its return. Keep its exact synchronous provenance.
+require "ISUI/ISFluidContainerMenu"
+wrap(ISFluidContainerMenu, "emptyFluidContainer", true)
 
 -- The native volume bar commits directly, or later from update() after a
 -- joypad/+/- change. Scope the real producer rather than the earlier UI click.

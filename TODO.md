@@ -12,11 +12,13 @@
 
 # Build checks
 
+- [ ] Diagnose the existing B42.22.2 failure in `test_action_queue_wring` for removal of worn clothing. The native Unequip row no longer satisfies the asserted edit contract. Verify the expected contract before changing the test.
+
 - [ ] Replace deprecated `Unsafe.objectFieldOffset`/`putObject` in `EquipEventDispatchChecks`' counterfeit enum fixture while retaining the same-name/different-identity negative control. Focused native builds currently emit Kotlin deprecation warnings for that fixture; verify a warning-free supported construction without weakening enum identity checks.
 
 # Automatic restoration migration
 
-- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R07 with a food portion, an emptied fluid container and a compost sack. Compare exact quantities, ownership and any replacement with a same-type neighbor in SP and menu Host.
+- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R08 output placement for opening, unpacking and dismantling, and verify exact ingredient use when cooking. Use the sources and placement options listed in that row.
 - [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
