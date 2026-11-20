@@ -9,6 +9,7 @@ local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local native=config.mode=='native'
 local T=PZSurvivorToolkit
+if config.options and config.options.fitness_competing_worn_choice then assert(require('QueueFitnessWornChoice').installClient())end
 local API,Ops=T.ActionQueue,T.ActionQueueOperations
 local state,authority,previous,ids,receipt,mutation,command,ui,front,tail,requests,seen,ack,progressSeen,menuGate
 local started,done,phase,index,failed,since,quiet,idle=false,false,'prepare',1,0,0,nil,0
@@ -75,6 +76,7 @@ end
 -- The shared native begin boundary runs before native actions allocate/start,
 -- including queue-disabled mode. Observation changes no callback or queue work.
 assert(T.ActionQueueLifecycle.registerObserver('fitness-independent-tail',{started=function(action)
+ if state and state.ids and state.ids.wornChoice then require('QueueFitnessWornChoice').start(state,action,command)end
  if state and state.ids.negativeStorage then negative().begin(state,action,'start')end
  if compState then require('QueueFitnessCompetition').begin(compState,action,'start')end
  observeDurationContinuation(action)
@@ -313,7 +315,7 @@ end
 local function request(name)
  if isClient()then sendClientCommand('FitnessQueueTest',name,{case=case(),clientQuiescent=empty(),failedCaseRecorded=state and state.failedCaseRecorded==true,items=state and state.ids.items or nil,isolationPhase=state and state.isolation and 'after'or 'before'});return end
  if name=='Prepare'then
-  authority=F.prepare(getPlayer(),case(),previous);previous=nil;ids=authority.ids;raw('PREPARED',ids)
+  authority=F.prepare(getPlayer(),case(),previous,config.options and config.options.fitness_restoration_provider=='native-returns',config.options and config.options.fitness_competing_worn_choice);previous=nil;ids=authority.ids;raw('PREPARED',ids)
  elseif name=='Mutate'then mutation=F.mutate(authority);raw('MUTATED',mutation)
  elseif name=='Verify'then receipt=F.receipt(authority);receipt.serverSettleMilliseconds=getTimestampMs()-quiet;raw('VERIFIED',receipt);authority.verified=true
  elseif name=='Next'then F.releaseEquipment(authority);previous=authority;authority=nil;phase='released'end
@@ -364,7 +366,12 @@ local function initialize()
  if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end
  ready=true;since=getTimestampMs()
  raw('IDENTITY_READY',{actor=actor,kind=config.kind,onlineID=config.kind=='mp'and player:getOnlineID()or -1})
- if actor=='client1'then emit({event='setup',cases=config.cases,expected=#config.cases,nativeDurations=true,queueEnabled=not native})end
+ local p4Absent
+ if config.options and config.options.fitness_restoration_provider=='native-returns'then
+  p4Absent=P4TidyUpMeister==nil and not getActivatedMods():contains('P4TidyUpMeister')
+  assert(p4Absent,'P4 active during Toolkit Fitness restoration')
+ end
+ if actor=='client1'then emit({event='setup',cases=config.cases,expected=#config.cases,nativeDurations=true,queueEnabled=not native,p4Absent=p4Absent})end
  if config.kind=='mp'then sendClientCommand('FitnessQueueTest','Ready',{actor=actor,onlineID=player:getOnlineID()})end
  return true
 end
@@ -461,6 +468,19 @@ local function dispatch()
  if id=='missing-dumbbell'or id=='exhaustion'then request('Mutate')end
  phase='running';since=getTimestampMs();quiet=nil
 end
+local function switchOffDuringPickup(player, pickup)
+ local torch=player:getPrimaryHandItem()
+ assert(torch and torch:getID()==state.ids.items.hammer and torch:isActivated(),'original lit torch no longer held')
+ local index=player:getPlayerNum()
+ local menu=assert(ISInventoryPaneContextMenu.createMenu(index,true,{torch},150,150,getPlayerInventory(index).inventoryPane))
+ local option=assert(menu:getOptionFromName(getText('ContextMenu_Turn_Off')),'inventory Turn Off option missing')
+ assert(not option.notAvailable and option.target==torch and option.onSelect==ISInventoryPaneContextMenu.onActivateItem
+  and option.param1==index,'unexpected inventory toggle owner')
+ option.onSelect(option.target,option.param1)
+ menu:hideAndChildren()
+ assert(not torch:isActivated() and player:getPrimaryHandItem()==torch,'held torch did not switch off')
+ command.switchOff={item=torch:getID(),pickup=pickup.item:getID(),progress=pickup:getJobDelta(),held=true,active=false}
+end
 local function observe()
  local player=getPlayer();local current=queue().queue[1]
  if editorToggle()then editorCleanup(current)end
@@ -472,6 +492,8 @@ local function observe()
   and current.destContainer==player:getInventory()and current:isStarted()and current:getJobDelta()>0 then
   command.borrowedTransferProgress=true;command.borrowedTool=state.ids.items.dumbbell
   command.borrowedSourceBag=state.ids.items.bag
+  if case()=='active-cancel-restore' and config.options and config.options.fitness_switch_off_during_pickup
+   and not command.switchOff then switchOffDuringPickup(player,current) end
   if case()=='pickup-cancel-restore'and not command.pickupCancelled then
    command.pickupCancelInventory=F.inventory(player);command.pickupCancelStorage=F.storage(player,state.ids.items.bag)
    command.pickupCancel={id=current.item:getID(),kind=current.item:getFullType(),source=state.ids.items.bag,
@@ -590,6 +612,7 @@ end
 local function finishCase()
  local localInventory=F.inventory(getPlayer())
  command.queueDrained=empty();command.clientInventory=localInventory
+ if state.ids.wornChoice then command.wornChoice=require('QueueFitnessWornChoice').receipt(state)end
  if F.borrowedCase(case())then command.clientActivation=F.activation(getPlayer());command.clientStorage=F.storage(getPlayer(),state.ids.items.bag)end
  if multiCase(case())then command.multiFinal=F.multiSnapshot(state)end
  if negativeCase(case())then command.negativeFinal=negative().snapshot(state.player,state.ids.negativeStorage)end

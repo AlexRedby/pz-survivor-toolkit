@@ -7,6 +7,36 @@ local Equipment = {}
 Toolkit.FitnessEquipment = Equipment
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local nativeRestoration
+local activationActors, activationReturns = {}, {}
+local nativeActivate, activationCallback, activationOwner
+local function activationLive(episode)
+    local player = episode.player
+    return activationActors[player] == episode and activationOwner and activationOwner() and activationCallback
+        and ISInventoryPaneContextMenu.onActivateItem == activationCallback
+        and not player:isDead() and getSpecificPlayer(player:getPlayerNum()) == player
+        and ISTimedActionQueue.queues[player] == episode.queue
+end
+
+-- One source-owned inventory callback observes native UI episodes as well as
+-- managed ones. This binding exports no item/equipment/queue permission.
+function Equipment.bindActivationCallback(original, wrapper)
+    if activationCallback or original ~= nativeActivate
+        or not Proof.closure(wrapper, 'ActionQueueFitness.lua')
+        or ISInventoryPaneContextMenu.onActivateItem ~= wrapper then return end
+    activationCallback = wrapper
+    return function(player, item)
+        local episode = activationActors[player]
+        if not episode or not activationLive(episode) then return end
+        for _, ref in ipairs(episode.activation or {}) do
+            if Equipment.root(player, ref) == item and player:isHandItem(item) then
+                return function()
+                    if activationActors[player] == episode and activationLive(episode)
+                        and Equipment.root(player, ref) == item then ref.active = item:isActivated() end
+                end
+            end
+        end
+    end
+end
 local loanObserver
 local panels, borrowed, episodes = {}, setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"})
 
@@ -79,6 +109,41 @@ end
 function Equipment.canWear(player, ref)
     return not ref.slot or not player:getWornItem(ref.slot)
         or matches(player:getWornItem(ref.slot), ref)
+end
+
+-- Keep the receipt on its action so queue clears release it without a global scan.
+local wearReceipt = {}
+
+function Equipment.rewear(player, item, ref)
+    if not ref.slot or not Equipment.canWear(player, ref) or player:getWornItems():contains(item) then return end
+    local wear = ISWearClothing:new(player, item)
+    wear[wearReceipt] = {action = wear, queue = ISTimedActionQueue.queues[player], item = item, ref = ref}
+    return wear
+end
+
+-- SP advances the Lua queue from perform before complete writes the worn slot.
+-- A paid Wear immediately ahead of our optional rewear already expresses a
+-- newer choice for that slot. Let native completion decide its outcome.
+local function choosingOtherBag(action, player, ref)
+    local item = action.item
+    return action.character == player and action.action and getmetatable(action) == ISWearClothing
+        and not rawget(action, wearReceipt) and item and item:getID() ~= ref.id
+        and instanceof(item, 'InventoryContainer') and item:canBeEquipped() == ref.slot
+        and item:getContainer() == player:getInventory()
+end
+
+function Equipment.skipDisplacedWear(queue, finished)
+    local list = queue.queue
+    while queue.current == finished and list == queue.queue and list[1] == finished do
+        local wear = list[2]
+        local owned = wear and rawget(wear, wearReceipt)
+        if not owned or owned.action ~= wear or owned.queue ~= queue or wear.character ~= queue.character or wear.item ~= owned.item
+            or wear.action or wear.started then return end
+        if Equipment.canWear(wear.character, owned.ref) and not choosingOtherBag(finished, wear.character, owned.ref) then return end
+        wear[wearReceipt] = nil
+        table.remove(list, 2)
+        wear:forceCancel()
+    end
 end
 
 function Equipment.canDrop(player, ref, square)
@@ -191,6 +256,9 @@ end
 local function retire(handle)
     local episode = episodes[handle]
     episodes[handle] = nil
+    if episode and not episode.activationPending and activationActors[episode.player] == episode then
+        activationActors[episode.player] = nil
+    end
     if episode and episode.loan then borrowed[episode.loan.action] = nil end
     return episode
 end
@@ -231,9 +299,8 @@ local function restore(player, handle)
     for _, ref in ipairs(refs) do
         local item = Equipment.root(player, ref)
         if item then
-            if ref.slot and Equipment.canWear(player, ref) and not player:getWornItems():contains(item) then
-                ISTimedActionQueue.add(ISWearClothing:new(player, item))
-            end
+            local wear = Equipment.rewear(player, item, ref)
+            if wear then ISTimedActionQueue.add(wear) end
             if ref.primary or ref.secondary then
                 ISTimedActionQueue.add(ISEquipWeaponAction:new(player, item, 50, ref.primary, ref.primary and ref.secondary))
             end
@@ -258,10 +325,96 @@ local function restore(player, handle)
     else retire(handle) end
 end
 
+local function releaseActivation(action, row)
+    activationReturns[action] = nil
+    local episode = row.episode
+    episode.activationPending = (episode.activationPending or 1) - 1
+    if episode.activationPending == 0 then
+        episode.activationPending = nil
+        if activationActors[episode.player] == episode then activationActors[episode.player] = nil end
+    end
+end
+local function activationGuard(action, row)
+    local episode, player, policy = row.episode, row.episode.player, Toolkit.ActionQueuePolicy
+    local item = Equipment.root(player, row.ref)
+    return activationLive(episode) and (episode.queue.toolkitOperationGeneration or 0) == row.generation
+        and policy == row.policy and policy.matchesNative == row.matches and row.matches(action)
+        and getmetatable(action) == ISEquipWeaponAction and action.character == player
+        and (action.item == item or isClient() and matches(action.item, row.ref))
+        and action.primary == row.primary and action.twoHands == row.twoHands
+        and not action.fromHotbar and not action.alwaysTurnOn
+        and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
+end
+local function settleActivation(action, row)
+    if not activationGuard(action, row) then releaseActivation(action, row); return end
+    if not row.finished or not row.proof then return end
+    local player, settlement = row.episode.player, Toolkit.ActionQueueSettlement
+    local item = Equipment.root(player, row.ref)
+    local held = item and (row.twoHands and player:getPrimaryHandItem() == item and player:getSecondaryHandItem() == item
+        or not row.twoHands and (row.primary and player:getPrimaryHandItem() == item
+            or not row.primary and player:getSecondaryHandItem() == item))
+    local state = settlement.effectState(row.proof, held == true)
+    if state == 'waiting' then return end
+    if state == 'completed' and held and item:isActivated() ~= row.ref.active then
+        -- The paid native Equip owns hand identity and its activation side effect.
+        -- Native inventory power/sound/sync corrects only this exact kept Torch.
+        nativeActivate(item, player:getPlayerNum())
+    end
+    releaseActivation(action, row)
+end
+
+local function restoreNativeHands(panel, episode, update)
+    if activationActors[panel.player] ~= episode then return update(panel) end
+    local before = {}; for _, action in ipairs(episode.queue.queue) do before[action] = true end
+    update(panel)
+    local policy = Toolkit.ActionQueuePolicy
+    for _, action in ipairs(episode.queue.queue) do
+        if not before[action] and getmetatable(action) == ISEquipWeaponAction
+            and action.character == panel.player and policy.matchesNative(action) then
+            for _, ref in ipairs(episode.activation or {}) do
+                if Equipment.root(panel.player, ref) == action.item and not action.fromHotbar and not action.alwaysTurnOn then
+                    local row = {episode = episode, ref = ref, primary = action.primary, twoHands = action.twoHands,
+                        generation = episode.cleanupGeneration, policy = policy, matches = policy.matchesNative}
+                    if activationGuard(action, row) then
+                        activationReturns[action] = row
+                        episode.activationPending = (episode.activationPending or 0) + 1
+                    end
+                end
+            end
+        end
+    end
+end
+
 function Equipment.install(ui)
     local equip, update = ui.equipItems, ui.update
     if not Proof.matches('media/lua/client/ISUI/ISFitnessUI.lua', 219506148)
         or not Proof.closure(equip, 'ISFitnessUI.lua') or not Proof.closure(update, 'ISFitnessUI.lua') then return false end
+    nativeActivate = ISInventoryPaneContextMenu.onActivateItem
+    if not Proof.closure(nativeActivate, 'ISInventoryPaneContextMenu.lua') then return false end
+    local lifecycle = Toolkit.ActionQueueLifecycle
+    if not lifecycle or not lifecycle.registerObserver('fitness-native-activation:' .. tostring(Equipment), {
+        begin = function(action, phase)
+            local row = activationReturns[action]
+            if not row then return false end
+            -- Queue-off SP has no generic pending completion scope. Opt this
+            -- exact paid return into complete observation too; otherwise Java
+            -- cannot publish its successful finish and power remains unearned.
+            if phase == 'complete' then return not isClient() and row.proof ~= nil and activationGuard(action, row) end
+            if phase ~= 'perform' then return false end
+            if row.proof or not activationGuard(action, row) or isClient() and (type(action.toolkitNativeTransaction) ~= 'number'
+                or action.toolkitNativeTransaction <= 0 or action.toolkitNativeKind ~= 'ISEquipWeaponAction') then releaseActivation(action, row); return false end
+            row.proof = Toolkit.ActionQueueSettlement.captureEffect(action)
+            return true
+        end,
+        finish = function(action, phase, succeeded)
+            local row = activationReturns[action]
+            if not row then return end
+            if not succeeded then releaseActivation(action, row); return end
+            if phase == (isClient() and 'perform' or 'complete') then row.finished = true; settleActivation(action, row) end
+        end,
+    }) then return false end
+    local updateHook
+
     local transfers, observe = Toolkit.ActionQueueTransfers, Toolkit.ActionQueueTransfers and Toolkit.ActionQueueTransfers.observeTransfers
     local observing
     local equipHook = function(panel)
@@ -281,8 +434,17 @@ function Equipment.install(ui)
         if isClient() and player:isLocalPlayer() and getSpecificPlayer(player:getPlayerNum()) == player
             and secondary ~= player:getSecondaryHandItem() then player:updateHandEquips() end
         do
-            local handle, episode = {}, {player = player, queue = queue, refs = refs}
+            local activation, seen = {}, {}
+            for _, item in ipairs({primary or false, secondary or false}) do
+                if item and not seen[item] and item:getFullType() == 'Base.Torch' and item:canBeActivated()
+                    and item:getContainer() == player:getInventory() then
+                    seen[item] = true
+                    activation[#activation + 1] = {id = item:getID(), kind = item:getFullType(), active = item:isActivated()}
+                end
+            end
+            local handle, episode = {}, {player = player, queue = queue, refs = refs, activation = activation}
             episodes[handle], panels[panel] = episode, handle
+            activationActors[player] = #activation > 0 and episode or nil
             if transfers and transfers == Toolkit.ActionQueueTransfers and transfers.observeTransfers == observe then
                 if observing == nil then observing = observeLoans(transfers) == true end
                 local selected
@@ -310,7 +472,7 @@ function Equipment.install(ui)
         end
         return true
     end
-    local updateHook = function(panel)
+    updateHook = function(panel)
         local handle = panels[panel]
         local episode = handle and episodes[handle]
         local refs = episode and episode.refs
@@ -325,7 +487,7 @@ function Equipment.install(ui)
             for key, item in pairs(panel.itemsToReequip) do
                 for _, ref in ipairs(refs) do if matches(item, ref) then panel.itemsToReequip[key] = nil; break end end
             end
-            update(panel)
+            restoreNativeHands(panel, episode, update)
             if #refs == 0 then retire(handle); return end
             if not panel.player:isDead() then
                 Equipment.pickups(panel.player, refs, function(action) ISTimedActionQueue.add(action) end)
@@ -375,8 +537,13 @@ function Equipment.install(ui)
         return cleanup, release, valid
     end
     ui.equipItems, ui.update = equipHook, updateHook
+    activationOwner = function() return ui.equipItems == equipHook and ui.update == updateHook end
     -- Native restoration normally depends on the window remaining open.
     Events.OnTick.Add(function()
+        for action, row in pairs(activationReturns) do
+            if not row.finished and not Toolkit.ActionQueueOperations.bounds(row.episode.queue, action) then releaseActivation(action, row)
+            else settleActivation(action, row) end
+        end
         for panel in pairs(panels) do
             if panel.player:isDead() or ui.update ~= updateHook or ui.equipItems ~= equipHook then retire(panels[panel]); panels[panel] = nil
             elseif panel.currentExercice then
@@ -386,7 +553,7 @@ function Equipment.install(ui)
             end
         end
     end)
-    if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(function() panels, borrowed, episodes = {}, setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"}) end) end
+    if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(function() panels, borrowed, episodes = {}, setmetatable({}, {__mode = "k"}), setmetatable({}, {__mode = "k"}); activationActors, activationReturns = {}, {} end) end
     return true
 end
 

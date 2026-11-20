@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.29
+
+- After a workout, Fitness keeps the backpack the player most recently chose. If the player switches off their flashlight while fetching exercise equipment, returning it to their hand preserves that choice.
+
 ### 0.2.28
 
 - Without P4, cancelling only a book's return to a nearby shelf keeps it in inventory and lets the character finish reading.

@@ -362,7 +362,7 @@ local function runCurrent(q)
     end
     action.action=nativeAction()
     lifecycle.started(action)
-    if client and fitnessQueue.isManaged(action) and action.Type~='ISInventoryTransferAction'
+    if client and (fitnessQueue.isManaged(action) or action.Type=='ISEquipWeaponAction') and action.Type~='ISInventoryTransferAction'
         and action.Type~='ISFitnessAction' and action.Type~='ISQueueActionsAction'then
         nextTransaction=nextTransaction+1
         action.toolkitNativeTransaction,action.toolkitNativeKind=nextTransaction,action.Type
@@ -406,9 +406,12 @@ local function runCurrent(q)
     elseif action.Type=='ISFitnessAction'then action:start();return action
     else
         lifecycle.begin(action,'perform')
-        if not client then lifecycle.finish(action,'perform',true);lifecycle.begin(action,'complete')end
+        local observesComplete
+        if not client then lifecycle.finish(action,'perform',true);observesComplete=lifecycle.begin(action,'complete')end
         assert(action:complete()~=nil,'native equipment completion did not run')
-        lifecycle.finish(action,client and 'perform' or 'complete',true)
+        -- ActionCompletion.begin creates no Java scope when Lua declines this
+        -- phase; the real bridge then cannot publish a matching finish.
+        if client or observesComplete then lifecycle.finish(action,client and 'perform' or 'complete',true)end
     end
     assert(settlement.completionState(q,action)=='ready','native preparation/return proof did not settle: '..action.Type..':'..tostring(settlement.completionState(q,action)))
     lifecycle.reset(q) -- The fixture advances only after the modeled native removal.
@@ -733,6 +736,26 @@ finish(q,workout)
 assert(player.worn.BACK==occupied and backpack:getWorldItem(),'cleanup displaced a newly worn bag from an occupied slot')
 print('PASS missing, distant and occupied-slot storage is left alone without same-type substitution')
 
+-- The bag is already back in root and its own Wear exists. A later choice
+-- before native admission must still win, even for the same type of bag.
+reset()
+backpack=item('Bag_BigHikingBag',nil,'BACK');player.worn.BACK=backpack
+pending,q=request('squats',10);expand(pending,q);workout=reachExercise(q)
+workout:forceStop();removeCurrent(q)
+while q.queue[1] and q.queue[1].Type~='ISWearClothing' do runCurrent(q) end
+local pendingWear=assert(q.queue[1],'no queued rewear after the original bag was picked up')
+assert(pendingWear.item==backpack and backpack:getContainer()==player.inventory and not player.worn.BACK)
+local chosen=item('Bag_BigHikingBag',nil,'BACK')
+local preceding=ISWearClothing:new(player,chosen);preceding.action={}
+table.insert(q.queue,1,preceding);q.current=preceding
+local manualWear=ISWearClothing:new(player,backpack);table.insert(q.queue,3,manualWear)
+-- Real SP enters onCompleted from perform, before native complete fills the slot.
+assert(not player.worn.BACK)
+PZSurvivorToolkit.FitnessEquipment.skipDisplacedWear(q,preceding)
+assert(q.queue[2]==manualWear and q:indexOf(pendingWear)==-1,'late slot choice dropped a manual wear or retained the automatic one')
+assert(not player.worn.BACK and backpack:getContainer()==player.inventory,'skipping optional rewear changed physical inventory')
+
+
 reset()
 backpack=item('Bag_BigHikingBag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner)
 player.worn.BACK=backpack
@@ -801,6 +824,54 @@ assert(not torch:isActivated(),'native preparation did not deactivate the initia
 finish(q,workout)
 assert(player.primary==torch and torch:isActivated(),'earned hand removal lost captured on-state restoration')
 print('PASS native started deactivation restores the captured on-state after earned unequip')
+
+-- Actual native inventory-menu callback: the original light is still held
+-- while the borrowed prop transfer waits before native unequip. The menu also
+-- exposes Turn Off after native cleanup has re-equipped a charged light.
+for _,mode in ipairs({'off-before-unequip','same-type-secondary','off-after-restore-equip','off-after-restore-equip-editor-disabled'}) do
+ reset()
+ torch=item('HandTorch');torch.canBeActivated=function()return true end
+ torch.active=true;player.primary=torch
+ local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
+ item('DumbBell',bag.inner)
+ local target=torch
+ if mode=='same-type-secondary' then
+  target=item('HandTorch');target.canBeActivated=function()return true end
+  target.active=true;player.secondary=target
+ end
+ pending,q=request('bicepscurl',10);expand(pending,q)
+ assert(q.queue[1].Type=='ISInventoryTransferAction' and player.primary==torch and torch:isActivated(),
+  'prop borrowing no longer exposes the real held-light menu before native unequip')
+ local toggles=0
+ target.playActivateDeactivateSound=function()toggles=toggles+1 end
+ if not mode:find('off%-after%-restore%-equip') then
+  assert(player:isHandItem(target),'test activation gesture lacks a held-item menu target')
+  ISInventoryPaneContextMenu.onActivateItem(target,player:getPlayerNum())
+  assert(not target:isActivated() and toggles==1,'held-light off gesture did not delegate native callback once')
+ end
+ workout=reachExercise(q)
+ if mode:find('off%-after%-restore%-equip') then
+  workout:forceStop();removeCurrent(q)
+  for _=1,20 do
+   assert(q.queue[1],'missing native restore equip')
+   local action=runCurrent(q)
+   if action.Type=='ISEquipWeaponAction' then break end
+  end
+  assert(player.primary==torch and torch:isActivated(),'native restore equip must autoactivate the charged item')
+  if mode=='off-after-restore-equip-editor-disabled' then enabled=false end
+  ISInventoryPaneContextMenu.onActivateItem(torch,player:getPlayerNum())
+  assert(not torch:isActivated() and toggles==1,'late off gesture did not delegate native callback once')
+  enabled=true -- Keep this test's ordinary remaining Wear/return assertions enabled.
+  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ else finish(q,workout) end
+ assert(player.primary==torch,'inventory power intent changed restoration of original hand identity')
+ assert(torch:isActivated()==(mode=='same-type-secondary'),
+  'native re-equip/correction overwrote exact-item inventory activation intent: '..mode)
+ if mode=='same-type-secondary' then
+  assert(player.secondary==target and not target:isActivated(),'same-type secondary off intent was lost or borrowed by the primary light')
+ end
+end
+print('PASS real held-light inventory Turn Off survives native cleanup with exact-item isolation')
 
 reset()
 local original=item('DumbBell')
@@ -1330,6 +1401,48 @@ assert(#q.queue==1 and currentExercise==nil and player.worn.BACK==backpack,
 enabled=true
 print('PASS native queue-disabled ground storage, closed-window restoration, distance guards and placement preflight')
 
+-- Native queue-off UI keeps its original action order. Power correction is
+-- earned only by the exact native original-light return and its effect receipt.
+for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','host-late-receipt','host-rejected-receipt'}) do
+ reset();enabled=false;client=mode:find('host')~=nil
+ torch=item('Torch');torch.canBeActivated=function()return true end
+ torch.active=mode~='sp-captured-off';player.primary=torch
+ local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
+ local prop=item('DumbBell',bag.inner)
+ q=f.queue(head());window=panel('bicepscurl',10)
+ assert(window:equipItems());window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl')
+ assert(player.primary==torch,'native borrowed prop producer hid the original held-light menu')
+ if mode~='sp-captured-off' then
+  ISInventoryPaneContextMenu.onActivateItem(torch,player:getPlayerNum())
+  assert(not torch:isActivated(),'native held-light Turn Off callback did not run')
+ end
+ removeCurrent(q)
+ for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ assert(player.primary==prop,'native exercise prop did not replace the original light')
+ q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil)
+ equipmentTick();removeCurrent(q)
+ local powerReturn
+ for _,action in ipairs(q.queue)do if action.Type=='ISEquipWeaponAction'and action.item==torch then powerReturn=action end end
+ assert(powerReturn,'native UI did not emit an exact original Torch restore')
+ if mode=='host-late-receipt' or mode=='host-rejected-receipt' then
+  while q.queue[1]~=powerReturn do runCurrent(q)end
+  powerReturn.action=nativeAction();q.current=powerReturn
+  nextTransaction=nextTransaction+1
+  powerReturn.toolkitNativeTransaction,powerReturn.toolkitNativeKind=nextTransaction,'ISEquipWeaponAction'
+  local powerReceipt={state=mode=='host-late-receipt'and 'started'or 'rejected',action=powerReturn}
+  preparationReceipts[powerReturn]=powerReceipt
+  lifecycle.begin(powerReturn,'perform');assert(powerReturn:complete());lifecycle.finish(powerReturn,'perform',true)
+  assert(player.primary==torch and torch:isActivated(),'unconfirmed/rejected native output changed captured power state')
+  removeCurrent(q)
+  if mode=='host-late-receipt'then powerReceipt.state='completed';equipmentTick();assert(not torch:isActivated(),'completed exact native return receipt did not release power correction')end
+ end
+ for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ assert(player.primary==torch and torch:isActivated()==(mode=='host-rejected-receipt'),
+  'native UI correction lost original Torch intent or bypassed the exact return receipt: '..mode)
+end
+enabled=true
+print('PASS native queue-off Torch correction requires exact original-hand return and completed Host receipt')
+
 -- The source-pinned native producer must restore only the exact prop it really
 -- fetched, even when Host replaces the placed carrier's Java replica.
 for _,mode in ipairs({'sp','host-replica','host-prop-replica','host-wrong-member','held-bag','empty-hands','rejected','no-effect','missing-bag','same-type-bag','moved-prop','generation','cleanup-generation','changed-callback','full-bag','tampered-snapshot','replayed-command','foreign-actor','copied-snapshot','dead-before-return'})do
@@ -1612,6 +1725,7 @@ if SaucedCartsSource then
  -- Later timer scenarios need fresh native owners and proofs, without the
  -- intentionally unapproved/preinstalled cart wrappers from the final case.
  native('shared/TimedActions/ISFitnessAction.lua');native('client/ISUI/ISFitnessUI.lua');ISFitnessUI.__index=ISFitnessUI
+ extract('client/ISUI/ISInventoryPaneContextMenu.lua','(ISInventoryPaneContextMenu.onActivateItem = function.-\nend)')
  native('shared/TimedActions/ISDropWorldItemAction.lua');native('shared/TimedActions/ISUnequipAction.lua')
  f.project('FitnessEquipment');f.project('ActionQueueDefinitions');f.project('ActionQueueClothing');policy=f.project('ActionQueuePolicy')
  fitnessQueue=f.project('ActionQueueFitness');installFoodWearContract()

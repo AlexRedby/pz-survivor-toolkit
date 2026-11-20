@@ -277,6 +277,8 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     -- a privately owned generated return before that callback can run.
     if advanceOptionalReturns and advanceOptionalReturns(queue, action) ~= true then return end
     if Settlement.advanceCleanupReturns and Settlement.advanceCleanupReturns(queue, action) ~= true then return end
+    local equipment = Toolkit.FitnessEquipment
+    if equipment then equipment.skipDisplacedWear(queue, action) end
     completed(queue, action)
     Toolkit.ActionQueueAcknowledgements.completeEditorNative(queue, action)
     if Execution then Execution.completed(action) end

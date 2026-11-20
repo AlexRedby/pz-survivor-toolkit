@@ -4,6 +4,7 @@ local function negative()return require 'QueueFitnessStorageNegative'end
 local O=require 'QueueFitnessObservation'
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
+if config.options and config.options.fitness_competing_worn_choice then assert(require('QueueFitnessWornChoice').installServer())end
 local index,state,previous,pending,peer,peerBook=1
 local readyReports,readySince,peersReady={},nil,false
 O.onRep=function(action,row)
@@ -94,7 +95,7 @@ Events.OnClientCommand.Add(function(module,name,player,args)
    peerBook=assert(peer:getInventory():AddItem('Base.BookMechanic1'))
    peer:setPerkLevelDebug(Perks.Mechanics,0);peerBook:setAlreadyReadPages(peerBook:getNumberOfPages()-1)
    peer:setAlreadyReadPages(peerBook:getFullType(),peerBook:getNumberOfPages()-1);sendAddItemToContainer(peer:getInventory(),peerBook)
-   state=F.prepare(player,args.case,previous);previous=nil
+   state=F.prepare(player,args.case,previous,config.options and config.options.fitness_restoration_provider=='native-returns',config.options and config.options.fitness_competing_worn_choice);previous=nil
    state.ids.peerBook=peerBook:getID();state.ids.peerOnlineID=peer:getOnlineID()
    if state.ids.negativeStorage then state.negativePeer=peer;O.negativePeer=peer end
    raw('PREPARED',state.ids);sendServerCommand(player,module,'Prepared',state.ids)

@@ -11,6 +11,7 @@ Choose a suite with `python3 tools/check_action_queue.py matrix`, then read its 
 - [Radio settings](#radio-settings)
 - [P4-free book returns](#p4-free-book-returns)
 - [P4-free wringing returns](#p4-free-wringing-returns)
+- [P4-free clothing and Fitness equipment](#p4-free-clothing-and-fitness-equipment)
 - [Crafting and borrowed tools](#crafting-and-borrowed-tools)
 - [Craft UI callbacks](#craft-ui-callbacks)
 - [Fire and fuel](#fire-and-fuel)
@@ -102,6 +103,12 @@ The native producer supplies approach/fetch/wring. Toolkit inserts one optional 
 `worn-bag-cancel` cancels the progressed native body after its exact source pickup. The Toolkit case requires an earned required return before the independent tail; its queue-off control uses native stop and intentionally loses the unstarted tail. `worn-bag-cancel-toggle` disables the editor after accepting cancellation and requires that same cleanup to drain. `worn-bag-toggle-off` disables editing during native progress; `worn-bag-toggle` performs off/on/off/on on subsequent ticks while the same native body runs. Both settings cases preserve issued native work and the independent tail while revoking the old optional return. Their exact unpaid producer notice remains visible without Keep or automatic retry; a confirmed required return in the cancellation case clears only its corresponding notice. A disposable JVM stop probe observes the exact native stop episode without replacing the Lua callback or applying its effects. These cases require fresh SP/menu-Host queue-off/on evidence before their live gates close. For the current acceptance status of editor-disabled returns, worn slots and activation, see the [P4 migration plan](../../docs/design/P4_RESTORATION_MIGRATION.md). Source-backed composition checks cover the private admission/Keep/refusal machinery and explicit Host canonical replacement; they are not live transport evidence.
 
 If a later case fails setup or remains unfinished, `evidence.completedPrefix` retains the longest validated prefix of completed case DTOs, its queue-idle/authority boundaries and any required profile cleanup. The verifier checks whole-log ordering and duplicates, exact client/server receipts and loan samples before preserving a case. Uncompleted suffix outcomes have no positive effect/edit flags. The session remains failed; the common coverage matrix still requires successful session, source, execution and log acceptance. This metadata supports diagnosis and manual retry planning, not independent qualification or automatic omission of cases.
+
+## P4-free clothing and Fitness equipment
+
+Run `clothing-transform` with the selected pack minus P4. The inventory Open command replaces a worn jacket. Both queue-editor settings must preserve the selected variant, the new worn slot and the other equipment. In menu Host the server independently identifies the replacement.
+
+For `fitness`, select `fitness_restoration_provider=native-returns` with the same pack. Group `active-cancel-restore` and `empty-restore` in each profile. With `fitness_switch_off_during_pickup=true` the actor switches off the original torch through its inventory menu during the dumbbell transfer. With `fitness_competing_worn_choice=true` the actor chooses another backpack while automatic rewear is pending. Check the final worn item, original bag and dumbbell, torch power and unrelated book. Repeat with queue editing on and off.
 
 ## Crafting and borrowed tools
 

@@ -116,7 +116,7 @@ function F.inventory(player)
  return {items=rows,primary=identity(player:getPrimaryHandItem()),secondary=identity(player:getSecondaryHandItem()),worn=worn}
 end
 local types={front='Base.BookCarpentry1',tail='Base.BookFirstAid1',bag='Base.Bag_Schoolbag',hammer='Base.Hammer',screwdriver='Base.Screwdriver',dumbbell='Base.DumbBell'}
-function F.prepare(player,id,previous)
+function F.prepare(player,id,previous,toolkitRestoration,competingWornChoice)
  assert(not player:getFitness():getCurrentExe(),'fitness not idle before prepare')
  if previous then
   assert(previous.verified,'unverified previous fitness fixture')
@@ -130,11 +130,13 @@ function F.prepare(player,id,previous)
   end
  end
  local state={case=id,player=player,items={},ids={case=id,items={}}};local multi=storage(id)
+ local litTorch=F.restorationCase(id) or toolkitRestoration and id=='empty-restore'
+ if litTorch then state.ids.litTorch=true end
  local order=(F.restorationCase(id)or F.negativeCase(id))and {'bag','front','tail','hammer','screwdriver','dumbbell'}or {'front','tail','bag','hammer','screwdriver','dumbbell'}
  for _,name in ipairs(order)do
   local destination=(F.borrowedCase(id)and name=='dumbbell'or (F.restorationCase(id)or F.negativeCase(id))and name=='front')and state.items.bag:getItemContainer()or player:getInventory()
   if multi and name=='dumbbell'then destination=multi.propContainer(state)end
-  local kind=F.restorationCase(id)and name=='hammer'and 'Base.Torch'or types[name]
+  local kind=litTorch and name=='hammer'and 'Base.Torch'or types[name]
   local item=assert(destination:AddItem(multi and multi.coreType(id,name,kind)or kind),'missing fitness fixture item '..name)
   state.items[name]=item;state.ids.items[name]=item:getID()
  end
@@ -148,13 +150,14 @@ function F.prepare(player,id,previous)
   player:setWornItem(state.items.bag:canBeEquipped(),state.items.bag)
   player:setPrimaryHandItem(state.items.hammer);player:setSecondaryHandItem(state.items.screwdriver)
  end
- if F.restorationCase(id)then
+ if litTorch then
   assert(state.items.hammer:canBeActivated(),'fitness activation fixture requires native Torch')
-  state.items.bag:setFavorite(true)
+  if F.restorationCase(id)then state.items.bag:setFavorite(true)end
   state.items.hammer:setCurrentUses(state.items.hammer:getMaxUses());state.items.hammer:setActivated(true)
  end
  if F.negativeCase(id)then require('QueueFitnessStorageNegative').prepare(state)end
  if multi then multi.prepare(state)end
+ if competingWornChoice then require('QueueFitnessWornChoice').prepare(state)end
  O.reset(player,id);O.negativeSpec=state.ids.negativeStorage;O.negativePeer=nil;O.multiSpec=state.ids.multiStorage;O.multiPlacements={};O.tailID=state.ids.items.tail;O.bagID=state.ids.items.bag;O.captureStorage=F.borrowedCase(id);state.ids.before=O.clinical(player);state.ids.inventory=F.inventory(player);state.ids.activation=F.activation(player);if F.borrowedCase(id)then state.ids.storage=F.storage(player,state.ids.items.bag)end
  if multi then state.ids.multiBefore=F.multiSnapshot(state)end
  if F.negativeCase(id)then state.ids.negativeBefore=require('QueueFitnessStorageNegative').snapshot(player,state.ids.negativeStorage)end
@@ -165,7 +168,7 @@ function F.prepare(player,id,previous)
    if item:getContainer()==player:getInventory()then sendAddItemToContainer(item:getContainer(),item)end
   end
   sendClothing(player,state.items.bag:canBeEquipped(),player:getWornItem(state.items.bag:canBeEquipped()));sendEquip(player)
-  if F.restorationCase(id)then syncItemActivated(player,state.items.hammer)end
+  if litTorch then syncItemActivated(player,state.items.hammer)end
  end
  return state
 end
@@ -174,7 +177,7 @@ function F.resolve(player,ids)
  for name in pairs(types)do
   local id=ids.items[name];if type(id)~='number'then return end
   local item=player:getInventory():getItemById(id);if not item or item:getID()~=id then return end
-  local kind=F.restorationCase(ids.case)and name=='hammer'and 'Base.Torch'or types[name]
+  local kind=ids.litTorch and name=='hammer'and 'Base.Torch'or types[name]
   if item:getFullType()~=(multi and multi.coreType(ids.case,name,kind)or kind)then error('fitness ID/type differs '..name)end
   state.items[name]=item
  end
@@ -183,9 +186,11 @@ end
 function F.prepareReady(state)
  if not state then return false end
  local player,items=state.player,state.items
+ if state.ids.wornChoice and not require('QueueFitnessWornChoice').ready(state)then return false end
  if F.negativeCase(state.case)then return require('QueueFitnessStorageNegative').ready(state)end
  if F.multiCase(state.case)then return storage(state.case).resolveReady(state)end
- if F.restorationCase(state.case)and (not items.hammer:isActivated()or not items.bag:isFavorite())then return false end
+ if state.ids.litTorch and not items.hammer:isActivated()then return false end
+ if F.restorationCase(state.case)and not items.bag:isFavorite()then return false end
  return not F.borrowedCase(state.case)or (player:getPrimaryHandItem()==items.hammer
   and player:getSecondaryHandItem()==items.screwdriver and player:getWornItem(items.bag:canBeEquipped())==items.bag)
 end
@@ -226,6 +231,7 @@ function F.receipt(state)
  state.strandedCurrent=player:getFitness():getCurrentExe()
  if F.multiCase(state.case)then result.multiStorage=F.multiSnapshot(state);result.multiPlacements=O.multiPlacements end
  if F.negativeCase(state.case)then result.negativeStorage=require('QueueFitnessStorageNegative').snapshot(player,state.ids.negativeStorage,state.negativePeer);result.peerPickup=state.peerPicked or false;result.peerGrant=state.peerGrant or false end
+ if state.ids.wornChoice then result.wornChoice=require('QueueFitnessWornChoice').receipt(state)end
  result.case=state.case;result.inventory=F.inventory(player);result.removed=state.removed or false
  result.tailRead=player:getAlreadyReadPages(state.items.tail:getFullType())==state.items.tail:getNumberOfPages()
  result.frontRead=player:getAlreadyReadPages(state.items.front:getFullType())==state.items.front:getNumberOfPages()
@@ -390,6 +396,7 @@ end
 function F.releaseEquipment(state)
  -- Fixture cleanup only after a recorded case and the real native queue has settled.
  local player=state.player
+ if state.ids.wornChoice then require('QueueFitnessWornChoice').release(state)end
  if F.multiCase(state.case)then storage(state.case).release(state);return end
  player:setPrimaryHandItem(nil);player:setSecondaryHandItem(nil)
  local bag=player:getInventory():getItemById(state.ids.items.bag)

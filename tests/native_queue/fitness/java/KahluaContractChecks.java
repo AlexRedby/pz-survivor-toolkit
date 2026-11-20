@@ -66,9 +66,12 @@ public final class KahluaContractChecks {
                 String filename = (String)frame.get(0);
                 String source = Files.readString(Path.of(filename));
                 if (oldPin && filename.endsWith("/ActionQueuePolicy.lua")) {
-                    String marker = "local fitnessEquipment={line=633,";
-                    if (!source.contains(marker)) throw new AssertionError("Review the old-line causal control after a role change");
-                    source = source.replace(marker, "local fitnessEquipment={line=632,");
+                    var producer = Path.of(filename).resolveSibling("ActionQueueFitness.lua");
+                    int declaration = Files.readAllLines(producer).indexOf("function Fitness.nativeEquipmentContract(action)") + 1;
+                    String prefix = "local fitnessEquipment={line=";
+                    String marker = prefix + (declaration + 1) + ",";
+                    if (declaration == 0 || !source.contains(marker)) throw new AssertionError("Review the old-line causal control after a role change");
+                    source = source.replace(marker, prefix + declaration + ",");
                 }
                 if (oldEnvironment && filename.endsWith("/ActionQueueFitness.lua")) {
                     for (String[] lookup : new String[][]{

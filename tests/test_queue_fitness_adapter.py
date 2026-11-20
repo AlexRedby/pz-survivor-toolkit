@@ -476,6 +476,16 @@ class FitnessAdapterTests(unittest.TestCase):
         evidence=self.evidence();evidence[0][1]['command']['settledLedgers']=[{}]
         self.assertTrue(self.verify(evidence)['issues'],'native controls cannot borrow Toolkit terminal proof')
 
+    def test_p4_free_storage_requires_exact_pack_and_runtime_absence(self):
+        pick = dict(self.selection, cases=['empty-restore'], options={'fitness_restoration_provider': 'native-returns'})
+        with self.assertRaises(ValueError):
+            fitness.validate(pick)
+        pick['mods'] = [mod for mod in fitness.MODS if mod != 'P4TidyUpMeister']
+        fitness.validate(pick)
+        for changes in (dict(mods=pick['mods'][1:]), dict(cases=['storage-peer-pickup'])):
+            with self.assertRaises(ValueError):
+                fitness.validate(dict(pick, **changes))
+
     def test_editor_toggle_selection_is_explicit_and_restricted(self):
         self.selection['cases']=list(fitness.RESTORATION_CASES)
         self.selection['options']['fitness_editor_toggles']={case:'off-after-cancel' for case in fitness.RESTORATION_CASES}
@@ -1619,6 +1629,19 @@ class FitnessAdapterTests(unittest.TestCase):
             with self.subTest(field=field,value=value):
                 self.assertTrue(self.verify(evidence)['issues'])
 
+    def test_host_cancel_within_one_calendar_tick_still_requires_elapsed_world_time(self):
+        self.selection.update(mode='toolkit', kind='mp', clients=2, languages=['EN','RU'],
+                              cases=['active-cancel-restore'])
+        events, authority, peers = self.evidence()
+        for row in [events[1]['receipt'], dict(authority)['VERIFIED']]:
+            record = row['records'][0]
+            record['lastRepMS'] = record['stopMS'] = record['startMS']
+        self.assertEqual(self.verify((events, authority, peers))['issues'], [])
+        for row in [events[1]['receipt'], dict(authority)['VERIFIED']]:
+            record = row['records'][0]
+            record['durationStopMS'] = record['durationStartMS']
+        self.assertTrue(self.verify((events, authority, peers))['issues'])
+
     def test_rejects_forged_inventory_and_lost_closed_ui_equipment(self):
         self.selection['cases']=['closed-ui-restore']
         for mutate in (
@@ -2432,7 +2455,7 @@ class FitnessAdapterTests(unittest.TestCase):
             CharacterStat={ENDURANCE='endurance',FATIGUE='fatigue'}
             local types={front='Base.BookCarpentry1',tail='Base.BookFirstAid1',bag='Base.Bag_Schoolbag',
              hammer='Base.Torch',screwdriver='Base.Screwdriver',dumbbell='Base.DumbBell'}
-            ids={case='pickup-cancel-restore',items={front=10,tail=11,bag=12,hammer=13,screwdriver=14,dumbbell=15}}
+            ids={case='pickup-cancel-restore',litTorch=true,items={front=10,tail=11,bag=12,hammer=13,screwdriver=14,dumbbell=15}}
             function replicas()
              local items={}
              for name,id in pairs(ids.items)do
@@ -2497,10 +2520,10 @@ class FitnessAdapterTests(unittest.TestCase):
              seedEvents[#seedEvents+1]='activation';syncCalls=syncCalls+1
             end
         """)
-        lua.execute('function seedServer(id)'+fixture_source[start:end]+'\nend')
+        lua.execute('function seedServer(litTorch)'+fixture_source[start:end]+'\nend')
         lua.execute("""
-            seedServer('pickup-cancel-restore');assert(syncCalls==1)
-            seedServer('closed-ui-restore');assert(syncCalls==1,'non-Torch fixture unexpectedly synced activation')
+            seedServer(true);assert(syncCalls==1)
+            seedServer(false);assert(syncCalls==1,'non-Torch fixture unexpectedly synced activation')
             assert(bookWrites==4 and clinicalWrites==2 and F.prepareReady(state))
         """)
 

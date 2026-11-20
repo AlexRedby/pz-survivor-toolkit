@@ -14,6 +14,7 @@ local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Equipment=require 'PZSurvivorToolkit/FitnessEquipment'
 Equipment.install(ISFitnessUI)
 local records,nativeRecords={},{}
+local activationEpisodes={}
 local nativePanelScope,naturalStopScope
 local Lifecycle=Toolkit.ActionQueueLifecycle
 local function pack(...) return {n=select("#",...),...} end
@@ -22,6 +23,7 @@ local class=ISFitnessAction
 local ui=ISFitnessUI
 local click=ui.onClick
 local activate=ISInventoryPaneContextMenu.onActivateItem
+local activationRequest, captureNativeActivation
 local continuationOwner=Toolkit.ActionQueueNativeContinuation
 local continuationCallback=continuationOwner and continuationOwner.isCallback
 local function approvedContinuation(name,callback)
@@ -162,7 +164,7 @@ local function unchanged()
    and not approvedDrop(name,ISDropWorldItemAction[name]) then return false end
  end
  if not trusted or ISFitnessAction~=class or ISFitnessUI~=ui or ui.onClick~=Fitness.onClick
-  or ISInventoryPaneContextMenu.onActivateItem~=activate then return false end
+  or ISInventoryPaneContextMenu.onActivateItem~=(activationRequest or activate) then return false end
  for kind,snapshot in pairs(classes) do
   if _G[kind]~=snapshot.owner then return false end
   for name,callback in pairs(snapshot.methods) do
@@ -223,6 +225,41 @@ local function validRecord(action)
  return record
 end
 function Fitness.isManaged(action) return validRecord(action)~=nil end
+-- The inventory menu toggles immediately, outside the timed-action queue. Only
+-- observe original hand items of a still-queued, source-owned Fitness episode;
+-- native unequip/equip, depletion and our correction do not express user intent.
+activationRequest=function(item,playerIndex,...)
+ local player=getSpecificPlayer(playerIndex)
+ local saved=player and activationEpisodes[player]
+ local nativeRequest=captureNativeActivation and captureNativeActivation(player,item)
+ local ref
+ if saved and saved.before then
+  -- Cheap no-episode / unrelated-item path. Native Kahlua does not collect weak
+  -- keys, so this actor slot has explicit cleanup/menu/queue-pruning retirement.
+  for _,candidate in pairs(saved.before.hands) do
+   if candidate and same(item,candidate) then ref=candidate;break end
+  end
+ end
+ if not ref and not nativeRequest then return activate(item,playerIndex,...) end
+ local function current()
+  local anchor=saved and saved.activationAnchor
+  local record=anchor and records[anchor]
+  local queue=player and ISTimedActionQueue.queues[player]
+  return activationEpisodes[player]==saved and ref and unchanged()
+   and root(player,ref)==item and item:canBeActivated() and record and record.saved==saved
+   and validRecord(anchor) and queue and Ops.bounds(queue,anchor)
+ end
+ local observe=ref and current()
+ local result=pack(activate(item,playerIndex,...))
+ if nativeRequest then nativeRequest() end
+ if observe and current() then
+  saved.activationRequests=saved.activationRequests or {}
+  saved.activationRequests[ref.id]=item:isActivated()
+ end
+ return unpack(result,1,result.n)
+end
+ISInventoryPaneContextMenu.onActivateItem=activationRequest
+captureNativeActivation=Equipment.bindActivationCallback(activate,activationRequest)
 local function tag(action,saved,stage)
  action.toolkitFitnessExercise,action.toolkitFitnessMinutes,action.toolkitFitnessStage=saved.exercise,saved.minutes,stage
  records[action]={saved=saved,stage=stage,item=action.item and identity(action.item)}
@@ -273,9 +310,13 @@ local function activation(player,saved)
   local item=root(player,ref)
   if item and not seen[item] and item:canBeActivated() then
    seen[item]=true
-   if item:isActivated()~=ref.active then activate(item,player:getPlayerNum()) end
+   local requested=saved.activationRequests and saved.activationRequests[ref.id]
+   local active=ref.active
+   if requested~=nil then active=requested end
+   if item:isActivated()~=active then activate(item,player:getPlayerNum()) end
   end
  end
+ if activationEpisodes[player]==saved then activationEpisodes[player]=nil end
 end
 -- A captured preparation is intent until its exact native effect earns the handle.
 local function preparation(action,saved,kind,storage)
@@ -363,10 +404,12 @@ local function restore(player,saved)
  if secondary and secondary~=primary then add(ISEquipWeaponAction:new(player,secondary,50,false,false),saved,'cleanup') end
  for _,ref in ipairs(bags) do
   local item=root(player,ref)
-  if item and Equipment.canWear(player,ref) and not player:getWornItems():contains(item) then add(ISWearClothing:new(player,item),saved,'cleanup') end
+  local wear=item and Equipment.rewear(player,item,ref)
+  if wear then add(wear,saved,'cleanup') end
  end
  -- Native re-equipping may autoactivate an originally off item.
- if primary or secondary then add(command(player,activation,saved,'cleanup'),saved,'cleanup') end
+ if primary or secondary then saved.activationAnchor=add(command(player,activation,saved,'cleanup'),saved,'cleanup')
+ elseif activationEpisodes[player]==saved then activationEpisodes[player]=nil end
  local borrowed={}
  for _,entry in ipairs(saved.preparations) do
   if entry.kind=='pickup' and Settlement.earned(entry.handle) then borrowed[#borrowed+1]=entry.handle end
@@ -407,6 +450,7 @@ local function prepare(player,saved)
  end
  if player:isSitting() then add(ISWaitWhileGettingUp:new(player),saved,'preparation') end
  saved.before={hands={primary=identity(primary),secondary=identity(secondary)},bags={}}
+ if primary and primary:canBeActivated() or secondary and secondary:canBeActivated() then activationEpisodes[player]=saved end
  saved.preparations,saved.handles={},{}
  if item and item:getContainer()~=player:getInventory() then
   -- Fetch the prop before removing its carrier's weight reduction or grounding it.
@@ -431,6 +475,7 @@ local function prepare(player,saved)
  end
  add(command(player,startExercise,saved,'preparation'),saved,'preparation')
  local restoration=add(command(player,cleanup,saved,'cleanup'),saved,'cleanup')
+ saved.activationAnchor=restoration
  Settlement.cleanupAfter(restoration,saved.handles)
 end
 function Fitness.onClick(panel,button,...)
@@ -733,8 +778,12 @@ Events.OnTick.Add(function()
    end
   end
  end
+ for player,saved in pairs(activationEpisodes) do
+  local record=saved.activationAnchor and records[saved.activationAnchor]
+  if not record or record.saved~=saved then activationEpisodes[player]=nil end
+ end
 end)
-if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(function() records,nativeRecords={},{} end) end
+if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(function() records,nativeRecords,activationEpisodes={},{},{} end) end
 equipmentProof.watch=Proof.captureBindings({
  {owner=_G,keys={'PZSurvivorToolkit','getSpecificPlayer','ISTimedActionQueue','type'}},
  {owner=Toolkit,keys={'ActionQueueFitness','ActionQueuePolicy','ActionQueueOperations'}},
