@@ -25,10 +25,10 @@ def control_sample(kind='sp', mode='toolkit', control='keep'):
         if mode == 'toolkit':
             row['prepared']['returns'][0].update(bodySettled=True, allowMissing=True)
         else:
-            row['prepared']['returns'] = []
-            for snapshot in (row['client'], row['server'], final):
-                for name in ('target', 'cancelled'):
-                    snapshot['items'][name]['counts'] = dict(actor=1, root=1, source=0)
+            row['prepared']['returns']=copy.deepcopy(reference[0]['prepared']['returns'])
+            for receipt in row['prepared']['returns']: receipt['duration']=-1
+            row['independent']=copy.deepcopy(reference[0]['independent'])
+            ids['independentRestoration']=row['ids']['independentRestoration']=True
     row, selection, ids, final = result
     case = 'worn-bag-' + control; enabled = mode == 'toolkit'
     selection['cases'] = [case]
@@ -38,26 +38,28 @@ def control_sample(kind='sp', mode='toolkit', control='keep'):
                      row['prepared']['before'], row['prepared']['after']):
         snapshot['case'] = case
     if kind == 'mp': row['authorityBaseline']['case'] = case
-    for snapshot in (row['client'], row['server'], final):
-        snapshot['items']['target']['counts'] = dict(actor=1, root=1, source=0)
+    if enabled or control!='keep':
+        for snapshot in (row['client'], row['server'], final):
+            snapshot['items']['target']['counts'] = dict(actor=1, root=1, source=0)
     samples = row['restoration']['samples']
     for sample in samples: sample['case'] = case
-    samples[-1].update(state='waived' if enabled else False, plannedTransfers=0)
-    row['prepared']['returns'] = []
+    samples[-1].update(state='waived' if enabled or control=='intent' else 'completed' if control=='keep' else 'active',plannedTransfers=1 if not enabled and control=='keep' else 0)
+    if enabled: row['prepared']['returns']=[]
+    elif control!='keep': row['prepared']['returns']=[receipt for receipt in row['prepared']['returns'] if receipt['actionRef']!='native-return']
     before = copy.deepcopy(row['input'])
     before['items']['target']['counts'] = dict(actor=1, root=1, source=0)
     before['items']['front'].update(wetness=10, wetWeight=.1025)
     if not enabled:
-        before['items']['cancelled'].update(wetness=10, wetWeight=.1025, counts=dict(actor=1, root=1, source=0))
+        before['items']['cancelled'].update(wetness=10, wetWeight=.1025, counts=dict(actor=1, root=0, source=1))
     value = dict(kind=control, enabled=enabled, bodyRef=row['prepared']['target']['body'],
-                 bodyNative='native-body-episode', generatedRef='native-return' if enabled else False,
+                 bodyNative='native-body-episode', generatedRef='native-return',
                  before=before, after=copy.deepcopy(before), accepted=enabled or control == 'full',
                  policyMode='pending-return' if enabled and control == 'keep' else False, bodyUnchanged=True)
     if control == 'full':
         spec = ids['items']['target']
         value.update(authority=dict(case=case, itemId=spec['id'], itemType=spec['type'], beforeCapacity=28,
                                     afterCapacity=0, roomBefore=True, roomAfter=False, root=True, authority=True, at=150),
-                     blocked=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission') if enabled else False,
+                     blocked=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission'),
                      kept=enabled)
     row['returnControl'] = value
     return result

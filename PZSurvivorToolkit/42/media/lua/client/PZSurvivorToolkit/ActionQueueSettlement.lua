@@ -94,6 +94,7 @@ local cleanupMarker = {}
 local cleanupAdmissionMarker = {}
 
 local operationMarker, stepMarker, restorationMarker = {}, {}, {}
+local optionalRestorationActive
 -- An accepted cancellation owns only its current native episode and earned
 -- cleanup. Editor invalidation still revokes all optional continuations.
 local cancellations = {}
@@ -245,7 +246,10 @@ function Settlement.beginIndependentRestoration(episode, action)
     local crafts = Toolkit.ActionQueueCraftLoans
     local craftPickup = crafts and crafts.ownsPickup and crafts.ownsPickup(episode, action)
         and executionProof.closure(crafts.ownsPickup, "ActionQueueCraftLoans.lua")
-    if not craftPickup then
+    local wring = Toolkit.ActionQueueRestoration
+    local wringPickup = wring and executionProof.closure(wring.ownsWringPreparation, "ActionQueueRestoration.lua")
+        and wring.ownsWringPreparation(episode, action) == true
+    if not craftPickup and not wringPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
@@ -273,6 +277,7 @@ function Settlement.restorationActive(action)
     local record = operation(action.character, token)
     local episode = record and record.restoration
     if not episode then return false end
+    if optionalRestorationActive and optionalRestorationActive(action, record) then return true end
     if record.craftPickups then return record.craftPickups[action] == true end
     local step = record.actions[action]
     return action == episode.pickup or action == episode.equip or action == episode.body
@@ -2324,6 +2329,43 @@ local function optionalGuard(plan, phase)
     local ok, valid, reason = pcall(plan.guard, plan.pickup, plan.body, phase)
     if not ok or valid ~= true then plan.guardDetail = type(reason)=="string" and reason or "unknown" end
     return ok and valid == true and optionalQueue(plan) and operationLive(plan.record)
+end
+optionalRestorationActive = function(action, record)
+    local plan = optionalPlan(action)
+    return plan and plan.record == record and plan.action == action
+        and (plan.state == "constructing" or plan.state == "queued" or plan.state == "executing") and optionalGuard(plan, "independent") or false
+end
+-- Failure-sensitive suffix proof only: a later exact own pickup/body pair
+-- consumes a different garment. Native live admission still owns both transfers;
+-- a refused preceding return has no effect on this pair's inputs or wetness.
+function Settlement.pendingWringReturnSuffix(queue, returned, index)
+    if not queue or #queue.queue > MAX_EXECUTION_MEMBERS or type(index) ~= "number"
+        or index % 1 ~= 0 or index < 1 then return false end
+    local pickup, body = queue.queue[index], queue.queue[index + 1]
+    local plan = pickup and optionalPlans[pickup]
+    local earlier = optionalPlan(returned)
+    if not plan or not earlier or plan == earlier or plan.body ~= body or plan.pickup ~= pickup
+        or plan.queue ~= queue or earlier.queue ~= queue or plan.actor ~= earlier.actor or plan.root ~= earlier.root
+        or plan.id == earlier.id or plan.fullType == nil or plan.state ~= "planned"
+        or plan.candidate.phase ~= "prepare" or plan.step.state ~= "pending" or plan.step.started
+        or plan.bodyStep.started or pickup.action or pickup.started or body.action or body.started
+        or pickup.Type ~= "ISInventoryTransferAction" or body.Type ~= "ISWringClothing"
+        or pickup.character ~= plan.actor or body.character ~= plan.actor
+        or pickup.toolkitQueueOperation ~= plan.token or body.toolkitQueueOperation ~= plan.token
+        or pickup.srcContainer ~= plan.destination or pickup.destContainer ~= plan.root
+        or not sameMember(pickup.item, plan.candidate) or pickup.item ~= body.item
+        or pickup.item:getContainer() ~= plan.destination then return false end
+    return optionalGuard(earlier, "suffix-owner") and optionalGuard(plan, "pending-suffix")
+        and preparationGuard(pickup) and optionalQueue(earlier) and optionalQueue(plan)
+        and queue.queue[index] == pickup and queue.queue[index + 1] == body
+        and (earlier.state == "queued" or earlier.state == "executing") and plan.state == "planned"
+        and plan.candidate.phase == "prepare" and plan.step.state == "pending" and not plan.step.started
+        and not plan.bodyStep.started and not pickup.action and not pickup.started and not body.action and not body.started
+        and pickup.character == plan.actor and body.character == plan.actor
+        and pickup.toolkitQueueOperation == plan.token and body.toolkitQueueOperation == plan.token
+        and pickup.srcContainer == plan.destination and pickup.destContainer == plan.root
+        and pickup.item == body.item and sameMember(pickup.item, plan.candidate)
+        and pickup.item:getContainer() == plan.destination
 end
 local function optionalEarned(plan)
     local candidate, proof = plan.candidate, plan.candidate.proof
@@ -5125,7 +5167,7 @@ local function nativePlanRows(state,cohort,groups)
     end
     return rows or true
 end
-local function nativePlanCommon(state,removed)
+local function nativePlanCommon(state,removed,observedEquipment)
     local api,queue=nativePlanReads,state.queue
     local registry=api.raw(api.globals,'ISTimedActionQueue')
     local queues=nativePlanOwn(registry,'queues')
@@ -5134,7 +5176,10 @@ local function nativePlanCommon(state,removed)
         or not api.equal(nativePlanOwn(queue,'queue'),state.list)or not api.equal(nativePlanOwn(queue,'current'),state.front)
         or not api.equal(api.raw(state.list,1),state.front)and not(removed and(state.front==nil or removed[state.front]))
         or(nativePlanOwn(queue,'toolkitOperationGeneration')or 0)~=state.generation or cancellations[queue]then return false end
-    for _,name in api.pairs(api.queueFields)do if nativePlanOwn(queue,name)then return false end end
+    for _,name in api.pairs(api.queueFields)do
+        local value=nativePlanOwn(queue,name)
+        if value and not(observedEquipment and name=='toolkitOperationsInvalid'and value==true)then return false end
+    end
     return true
 end
 local function nativePlanCapture(state,rows,groups)
@@ -5770,27 +5815,40 @@ local function retainExplicitEquipment(action,receipt)
     capture(Settlement,{'retainExplicitEquipment'})
     capture(executionProof,{'closure','matches'})
     local seal=api.raw(token,operationMarker)
-    if not operationSealTrusted(token,seal)or not unchanged()then return false end
-    local opened,record=api.call(seal,token)
-    if not opened or not nativePlanPlain(record)or not api.equal(record.token,token)or not api.equal(record.character,actor)
-        or not nativePlanPlain(record.actions)or not nativePlanPlain(record.borrowings)then return false end
-    local step=api.raw(record.actions,action)
-    if not nativePlanPlain(step)or not api.equal(step.operation,record)or not api.equal(step.action,action)then return false end
+    local record,step,state
     local borrowed=false
-    for _ in api.pairs(record.borrowings)do borrowed=true;break end
-    if not borrowed then
-        local bucket=api.raw(returnFailures,actor)
-        if not bucket or bucket.activeQueue~=record.queue or bucket.activeGeneration~=record.generation
-            or bucket.activeCount==0 then return unchanged()end
+    if seal~=nil then
+        if not operationSealTrusted(token,seal)or not unchanged()then return false end
+        local opened
+        opened,record=api.call(seal,token)
+        if not opened or not nativePlanPlain(record)or not api.equal(record.token,token)or not api.equal(record.character,actor)
+            or not nativePlanPlain(record.actions)or not nativePlanPlain(record.borrowings)then return false end
+        step=api.raw(record.actions,action)
+        if not nativePlanPlain(step)or not api.equal(step.operation,record)or not api.equal(step.action,action)then return false end
+        for _ in api.pairs(record.borrowings)do borrowed=true;break end
+        if not borrowed then
+            local bucket=api.raw(returnFailures,actor)
+            if not bucket or bucket.activeQueue~=record.queue or bucket.activeGeneration~=record.generation
+                or bucket.activeCount==0 then return unchanged()end
+        end
+        state=nativePlanContext(record.queue,action)
+        if not state or not api.equal(record.queue,state.queue)or record.generation~=state.generation
+            or record.settlement~=nil or record.preparationScope~=nil or not nativePlanCommon(state)
+            or step.phase~='body'or step.required or step.returning or step.preparation or step.prerequisites~=nil
+            or not nativePlanRecordCapture(record,capture)then return false end
+    else
+        -- The editor may never have tracked this later hand command. Do not
+        -- create an operation: only its existing confirmed native intent receipt
+        -- may retire the exact earlier optional plan captured before the effect.
+        local registry=api.raw(api.globals,'ISTimedActionQueue')
+        local queues=nativePlanOwn(registry,'queues')
+        state=nativePlanContext(nativePlanPlain(queues)and api.raw(queues,actor),action)
+        if not state or getmetatable(action)~=ISEquipWeaponAction or not nativePlanCommon(state,nil,true)then return false end
     end
-    local state=nativePlanContext(record.queue,action)
-    if not state or not api.equal(record.queue,state.queue)or record.generation~=state.generation
-        or record.settlement~=nil or record.preparationScope~=nil or not nativePlanCommon(state)
-        or step.phase~='body'or step.required or step.returning or step.preparation or step.prerequisites~=nil
-        or not nativePlanRecordCapture(record,capture)or not capture(state.queue)or not capture(state.list)then return false end
+    if not capture(state.queue)or not capture(state.list)then return false end
     local registry=api.raw(api.globals,'ISTimedActionQueue');local queues=nativePlanOwn(registry,'queues')
     capture(registry,{'queues'});capture(queues,{actor})
-    for _,binding in api.pairs(record.borrowings)do
+    for _,binding in api.pairs(record and record.borrowings or {})do
         if not nativePlanData(binding,capture)or not nativePlanData(binding.scope,capture)
             or not explicitPickupCapture(binding.candidate,capture)then return false end
     end

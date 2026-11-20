@@ -352,13 +352,21 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
         samples[1].update(bodyIndex=1, returnIndex=2 if enabled else False, tailIndex=3 if enabled else 2,
                           returnRef='native-return' if enabled else False)
         row['restoration'] = dict(provider='native-returns', samples=samples)
-        if enabled:
-            row['prepared']['returns'][0]['bodySettled'] = True
-            row['prepared']['returns'][0]['allowMissing'] = True
-        else:
-            row['prepared']['returns'] = []
-            for snapshot in (row['client'], row['server'], final):
-                for name in ('target', 'cancelled'): snapshot['items'][name]['counts'] = dict(actor=1, root=1, source=0)
+        for receipt in row['prepared']['returns']:
+            receipt.update(bodySettled=True,allowMissing=True)
+        if not enabled:
+            ids['independentRestoration']=row['ids']['independentRestoration']=True
+            row['independent']=dict(queueEnabledAtLoad=False,queueEnabledAtStart=False,queueEnabledAtFinal=False)
+            template=row['prepared']['returns'][0]
+            row['prepared']['returns']=[]
+            for name in ('cancelled','target'):
+                receipt=copy.deepcopy(template)
+                receipt.update(actionRef='native-return' if name=='target' else 'cancelled-return',items=[dict(id=ids['items'][name]['id'],type=ids['items'][name]['type'])])
+                for event in receipt['events']:event['nativeRef']=receipt['actionRef']+'-episode'
+                row['prepared']['returns'].append(receipt)
+            for sample,(state,planned) in zip(samples,(('prepare',0),('active',0),('completed',1))):
+                sample.update(state=state,candidates=1,observedPreparation=True,plannedTransfers=planned)
+            samples[1].update(returnIndex=2,tailIndex=3,returnRef='native-return')
         return result
 
     def test_profile_requires_exact_mods_and_case(self):
@@ -378,7 +386,7 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
             self.assertTrue(a.check_case(*changed))
         result = self.sample('native'); result[0]['prepared']['returns'] = [dict()]
         self.assertTrue(a.check_case(*result))
-        result = self.sample('native'); result[0]['client']['items']['target']['counts'] = dict(actor=1, root=0, source=1)
+        result = self.sample('native'); result[0]['client']['items']['target']['counts'] = dict(actor=1, root=1, source=0)
         self.assertTrue(a.check_case(*result))
         result = self.sample('toolkit'); result[0]['prepared']['returns'][0]['bodySettled'] = False
         self.assertTrue(a.check_case(*result))

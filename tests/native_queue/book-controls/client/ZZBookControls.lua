@@ -512,6 +512,9 @@ end
 -- isolated calls and panel update are diagnostics, not complete input/frame work.
 -- The optional monotonic clock improves resolution without changing that scope.
 local function performanceAtBoundary()
+ -- Restoration qualification observes only the real gesture and exact effects.
+ -- The independent timing bank retains its original synthetic-suffix contract.
+ if restorationProfile then return end
  local profileRequested=type(config.options)=='table'and config.options.profileCounts==true
  local liveProfile=profileRequested and PZSurvivorToolkitBookProfile or nil
  if profileRequested then

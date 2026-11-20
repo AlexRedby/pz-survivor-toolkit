@@ -120,6 +120,11 @@ def _stop_probe(project, output, game, jdk):
     return jar
 
 
+def mode_mod_options(selection):
+    if selection['mode'] == 'native' and selection.get('options', {}).get('wring_restoration_provider') == 'native-returns':
+        return 'tickbox|PZSurvivorToolkit|ActionQueue|false\n'
+
+
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     audit = audit_native(game, selection.get('options', {}).get('profile_capacity', False))

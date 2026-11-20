@@ -20,8 +20,9 @@ DEMOTE_DEVICE_ONLY_CASES = tuple(source + '.demote-reader-device-only' for sourc
 DEVICE_ONLY_CASES = PROMOTE_DEVICE_ONLY_CASES + DEMOTE_DEVICE_ONLY_CASES
 CASES += CAPACITY_CASES + FAVORITE_CASES
 DECLARED_CASES = CASES + DEVICE_ONLY_CASES
-RESTORATION_CASES = ('worn-bag.move-volume', 'worn-bag.return-child-cancel',
-                     'worn-bag.move-volume-capacity-lost')
+RESTORATION_CASES = tuple(case for case in CASES
+                          if case.split('.', 1)[0] in ('worn-bag', 'world')
+                          and case.split('.', 1)[1] in ('move-volume', 'return-child-cancel', 'move-volume-capacity-lost'))
 PREFIX = '[BOOK_CONTROLS] '
 ACTIVE_EDIT_CASES = tuple(source + '.header-cancel' for source in SOURCES)
 
@@ -79,7 +80,7 @@ def validate(selection):
         raise ValueError('active_edit_observation must be boolean')
     cases = selected_cases(selection)
     if provider == 'native-returns' and any(case not in RESTORATION_CASES for case in cases):
-        raise ValueError('native-returns requires the ordered carried-book restoration cases')
+        raise ValueError('native-returns requires the ordered carried/shelf-book restoration cases')
     mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
     if any(case in DEVICE_ONLY_CASES for case in cases) and not active:
         raise ValueError('device-only variants require active_edit_observation=true')

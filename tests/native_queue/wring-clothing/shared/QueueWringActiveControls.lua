@@ -23,7 +23,7 @@ function A.begin(profile,state,q,body,native,bodyRef)
  if profile.controlEvidence then return end
  assert(q.current==body and body.action and body:isStarted()and body:getJobDelta()>0,'active intervention missed native body progress')
  local pending=profile.pendingReturn
- assert(native and not pending or not native and pending and pending.body==body and not pending.action.action,'active original optional return ownership differs')
+ assert(pending and pending.body==body and not pending.action.action,'active original optional return ownership differs')
  local token,nativeAction=body.toolkitQueueOperation,body.action
  profile.activeControl={body=body,native=nativeAction,token=token,original=pending and pending.action,
   requestAt=getTimestampMs()}
@@ -63,7 +63,10 @@ end
 function A.started(profile,state,q,action)
  local active,e=profile.activeControl,profile.controlEvidence
  if not active then return end
- if action==active.original then e.originalReturn.allocated=true end
+ if action==active.original then
+  e.originalReturn.allocated=true
+  if not e.enabled and(e.kind=='toggle'or e.kind=='toggle-off')then return end
+ end
  if action.Type=='ISInventoryTransferAction'and action.srcContainer==state.player:getInventory()and action.destContainer==state.source then
   local members=F.returnMembers(action,{})
   if #members==1 and members[1].id==state.ids.items.target.id then
@@ -117,7 +120,9 @@ function A.ready(profile,state,q,native)
  if not active or active.reenable or #q.queue>0 or state.player:hasTimedActions()then return false end
  if active.original then
   e.originalReturn.allocated=e.originalReturn.allocated or active.original.action~=nil or active.original.started==true
-  assert(not e.originalReturn.allocated and #e.originalReturn.events==0,'revoked original optional return was executed')
+  if native and(e.kind=='toggle'or e.kind=='toggle-off')then
+   assert(e.originalReturn.allocated and #e.originalReturn.events>0,'unchanged editor-off return failed to execute')
+  else assert(not e.originalReturn.allocated and #e.originalReturn.events==0,'revoked original optional return was executed')end
  end
  if e.kind=='toggle'or e.kind=='toggle-off'then
   assert((e.kind=='toggle-off'or e.reenabledDuringBody)and not e.stopped,'editor toggle stopped native body')

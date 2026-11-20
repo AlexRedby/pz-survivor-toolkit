@@ -18,12 +18,12 @@ def unavailable_sample(kind='sp', mode='toolkit', detached_after=None):
     if kind == 'mp': row['authorityBaseline']['sourceDetached'] = False
     for snapshot in (row['client'], row['server'], final):
         snapshot['sourceDetached'] = True
-        if enabled: snapshot['items']['cancelled']['counts'] = dict(actor=0, root=0, source=1)
-    contents = [dict(id=cancelled['id'], type=cancelled['type'])] if enabled else []
+        snapshot['items']['cancelled']['counts'] = dict(actor=0, root=0, source=1)
+    contents = [dict(id=cancelled['id'], type=cancelled['type'])]
     value = row['returnControl']; value['before']['sourceDetached'] = False
     value['after'] = copy.deepcopy(value['before'])
     value['after']['sourceDetached'] = kind == 'sp' if detached_after is None else detached_after
-    if enabled and value['after']['sourceDetached']:
+    if value['after']['sourceDetached']:
         value['after']['items']['cancelled']['counts'] = dict(actor=0, root=0, source=1)
     value.update(accepted=True, policyMode=False, detachedConfirmed=True,
                  replica=dict(bagAbsentRoot=True, bagAbsentWorn=True, rootTarget=True, sourceRetained=True),
@@ -32,7 +32,7 @@ def unavailable_sample(kind='sp', mode='toolkit', detached_after=None):
                                 bagRootBefore=True, bagWornBefore=True, bagRootAfter=False, bagWornAfter=False,
                                 contentsBefore=contents, contentsAfter=copy.deepcopy(contents),
                                 root=True, authority=True, at=150, scope='detached-retained-fixture-bag'),
-                 blocked=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission') if enabled else False,
+                 blocked=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission'),
                  kept=enabled)
     return result
 

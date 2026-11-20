@@ -31,6 +31,16 @@ def sha256(path):
     return progress.hash_file(path)
 
 
+def mode_mod_options(selection):
+    """Adapter-selected startup option, checked before launch like options.ini."""
+    adapter = adapters.get(selection['suite'])
+    provider = getattr(adapter, 'mode_mod_options', None)
+    value = provider(selection) if provider else None
+    if value is None:
+        return {}
+    return {role + '/Lua/ModOptions.ini': value for role in adapters.roles(selection)}
+
+
 def hashes(root):
     paths = sorted(root.rglob("*"))
     for path in [root, *paths]:
@@ -564,7 +574,17 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     initial_settings = {path.relative_to(output).as_posix(): path.read_bytes().decode("utf-8")
                         for role in roles for path in [output / role / "options.ini", *sorted((output / role / "Server").glob("*"))]
                         if path.is_file()}
-    _json(output / "initial-settings.json", initial_settings)
+    # ModOptions rewrites its INI during play. Keep the exact startup bytes in
+    # the sealed manifest. Only options generated solely from the selected mode
+    # differ by design in the native/toolkit comparison.
+    mode_settings = mode_mod_options(selection)
+    for name, value in mode_settings.items():
+        path = output / name
+        if path.parent.is_symlink() or path.parent.parent.is_symlink():
+            raise ValueError('Mode options require an owned settings directory: ' + name)
+        with path.open('xb') as handle:
+            handle.write(value.encode('utf-8'))
+    _json(output / "initial-settings.json", {**initial_settings, **mode_settings})
     comparison = {"selection": {key: value for key, value in selection.items() if key != "mode"},
                   "mods": {row["id"]: row["files"] for row in manifest}, "sources": source_roles['runtime'],
                   "settings": initial_settings, "game_inputs": game_input_manifest}
@@ -593,6 +613,7 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     for role in roles:
         for directory in ("mods", "classes", "Lua"):
             frozen.update({role + "/" + directory + "/" + relative: digest
-                           for relative, digest in hashes(output / role / directory).items()})
+                           for relative, digest in hashes(output / role / directory).items()
+                           if role + "/" + directory + "/" + relative not in mode_settings})
     _json(output / "snapshot-hashes.json", frozen)
     return output

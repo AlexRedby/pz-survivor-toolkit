@@ -121,10 +121,11 @@ function C.begin(profile,state,queue,body,native,request,bodyRef)
  if Active.applies(state)then return Active.begin(profile,state,queue,body,native,bodyRef)end
  if not state.ids.returnControl or profile.controlEvidence then return end
  assert(queue.current==body and body.action and body:isStarted()and body:getJobDelta()>0,'control requires actual native body progress')
- local returned=generated(state,queue);assert(native and not returned or not native and returned and not returned.action,'control generated return ownership differs')
+ local restoring=not native or profile.independent
+ local returned=generated(state,queue);assert(not restoring and not returned or restoring and returned and not returned.action,'control generated return ownership differs')
  local pending=profile.pendingReturn
  assert(type(bodyRef)=='string'and bodyRef~='','control requires captured body reference')
- assert(native and not pending or not native and pending and pending.body==body and pending.action==returned
+ assert(not restoring and not pending or restoring and pending and pending.body==body and pending.action==returned
   and type(pending.ref)=='string'and pending.ref~='','control pending return capture differs')
  local nativeAction,token=body.action,body.toolkitQueueOperation
  local evidence={kind=state.ids.returnControl,enabled=not native,bodyRef=bodyRef,bodyNative=tostring(nativeAction),
@@ -196,14 +197,16 @@ function C.ready(profile,state,queue,native)
  end
  if(evidence.kind=='full'or evidence.kind=='unavailable')and evidence.kept==nil then
   evidence.blocked=false;evidence.kept=false
-  if not native then
+  if not native or profile.independent then
    local matches={};for _,failure in ipairs(PZSurvivorToolkit.ActionQueueExecution.blockedReturns(state.player))do
     if failure.itemId==state.ids.items.target.id then matches[#matches+1]=failure end
    end
    assert(#matches==1 and matches[1].state=='blocked','native source denial lost exact visible return debt')
    evidence.blocked=matches[1]
-   evidence.kept=PZSurvivorToolkit.ActionQueueExecution.keepReturn(state.player,matches[1].id)==true
-   assert(evidence.kept,'explicit Keep could not retire the rejected return')
+   if not native then
+    evidence.kept=PZSurvivorToolkit.ActionQueueExecution.keepReturn(state.player,matches[1].id)==true
+    assert(evidence.kept,'explicit Keep could not retire the rejected return')
+   end
   end
  end
  return true

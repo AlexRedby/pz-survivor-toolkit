@@ -1,7 +1,7 @@
 -- Actual native reading/transfer producers and Toolkit hooks, with offline
 -- Java/server delivery models. These checks do not establish live Host transport.
 local checks={'native-return','pending-keep','return-failure','provider-controls',
-    'wring-return','wring-keep','wring-refusal','wring-provider-controls'}
+    'wring-return','wring-keep','wring-refusal','wring-provider-controls','wring-editor-off'}
 if not NativeActionRoot or not ((P4TidySource and P4RestoreSource and P4RestoreFloorSource)or NativeP4TidySource)then
     for _,id in ipairs(checks)do
         if TestCoverage then TestCoverage(id,'skipped','Native Lua and selected P4 source inputs are required.')end
@@ -9,13 +9,14 @@ if not NativeActionRoot or not ((P4TidySource and P4RestoreSource and P4RestoreF
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function loan(client)
-    local f=create(client,{p4=false,carried=true})
+local function loan(client,shelf)
+    local f=create(client,{p4=false,carried=not shelf,anchored=shelf})
     local e=f.env;local toolkit=e.PZSurvivorToolkit
     assert(e.P4TidyUpMeister==nil and not e.getActivatedMods():contains('P4TidyUpMeister'),
         'own observation requires both actual P4 absence and an unselected provider')
-    assert(toolkit.ActionQueuePolicy.isCarriedContainer(f.source,f.player),
-        'fixture must use a native-shaped carried InventoryContainer owner')
+    assert(shelf and toolkit.ActionQueueItemEditAdapters.worldContainer(f.source,f.player)
+        or not shelf and toolkit.ActionQueuePolicy.isCarriedContainer(f.source,f.player),
+        'fixture must use a native-shaped carried bag or exact anchored shelf')
     local book=f.book(601)
     e.ISInventoryPaneContextMenu.readItem(book,0)
     local q=f.queue
@@ -49,8 +50,8 @@ local function loan(client)
     f.borrowed,f.reading,f.returned=book,reading,returned
     return f
 end
-local function nativeReturn(client)
-    local f=loan(client);local t=f.env.PZSurvivorToolkit;local q=f.queue
+local function nativeReturn(client,shelf)
+    local f=loan(client,shelf);local t=f.env.PZSurvivorToolkit;local q=f.queue
     f.dispatch(f.reading,'perform')
     assert(q.current==f.returned,'actual read completion must preserve its single native return')
     f.start(f.returned);f.deliver(f.returned);f.dispatch(f.returned,'perform')
@@ -60,8 +61,8 @@ local function nativeReturn(client)
         'native return must pay the earned loan once without a second restoration producer')
     if not client then assert(f.player.readCount==1,'offline SP native reading body must execute once')end
 end
-local function pendingKeep(client)
-    local f=loan(client);local t=f.env.PZSurvivorToolkit;local token=f.reading.toolkitQueueOperation
+local function pendingKeep(client,shelf)
+    local f=loan(client,shelf);local t=f.env.PZSurvivorToolkit;local token=f.reading.toolkitQueueOperation
     local kept,reason=t.ActionQueue.cancel(f.queue,f.returned)
     assert(kept,'ordinary pending Keep must remain available: '..tostring(reason))
     local state=assert(t.ActionQueueSettlement.operationState(f.reading))
@@ -74,8 +75,8 @@ local function pendingKeep(client)
         'kept loan was returned/replayed or prevented native reading completion')
     if not client then assert(f.player.readCount==1,'Keep cancelled the offline SP native reading body')end
 end
-local function returnFailure(client)
-    local f=loan(client);local e=f.env;local t=e.PZSurvivorToolkit;local q=f.queue
+local function returnFailure(client,shelf)
+    local f=loan(client,shelf);local e=f.env;local t=e.PZSurvivorToolkit;local q=f.queue
     local tailBook=f.book(602,f.inventory)
     e.ISInventoryPaneContextMenu.readItem(tailBook,0)
     local tail=q.queue[#q.queue]
@@ -97,7 +98,53 @@ local function returnFailure(client)
     assert(#q.queue==0 and f.borrowed.container==f.inventory and #f.effects==1,
         'independent tail replayed the failed return')
 end
+local function shelfControls(client)
+    for _,entry in ipairs({
+        {'unloaded',function(f)f.source.available=false end},
+        {'distant',function(f)f.player.square=f.origin end},
+        {'replaced container',function(f)f.world.container={}end},
+        {'unlinked object',function(f)f.world.fixtureObjects[1]={}end},
+        {'foreign object',function(f)f.world.class='IsoDeadBody'end},
+        {'missing adapter',function(f)f.env.PZSurvivorToolkit.ActionQueueItemEditAdapters=nil end},
+        {'foreign adapter',function(f)f.env.PZSurvivorToolkit.ActionQueueItemEditAdapters.worldContainer=function()return {f.source}end end},
+    })do
+        local f=create(client,{p4=false,anchored=true});entry[2](f)
+        local t=f.env.PZSurvivorToolkit
+        f.env.ISInventoryPaneContextMenu.readItem(f.book(608),0)
+        local pickup
+        for _,action in ipairs(f.queue.queue)do
+            if action.Type=='ISInventoryTransferAction'and action.destContainer==f.inventory then pickup=action;break end
+        end
+        assert(pickup,'invalid-shelf control lost its actual native fetch: '..entry[1])
+        local state=assert(t.ActionQueueSettlement.operationState(pickup))
+        assert(#state.borrowings==0,'invalid shelf enrolled an own loan: '..entry[1])
+        for _,step in ipairs(state.steps)do
+            assert(not step.observedPreparation,'invalid shelf acquired preparation authority: '..entry[1])
+        end
+    end
+    for _,replace in ipairs({function(t)t.ActionQueueItemEditAdapters=nil end,
+        function(t)t.ActionQueueItemEditAdapters.worldContainer=function()error('carried path invoked shelf adapter')end end})do
+        local f=create(client,{p4=false,carried=true});local t=f.env.PZSurvivorToolkit
+        replace(t);f.env.ISInventoryPaneContextMenu.readItem(f.book(609),0)
+        local state=assert(t.ActionQueueSettlement.operationState(f.queue.queue[2]))
+        assert(#state.borrowings==1 and state.borrowings[1].state=='prepare',
+            'unavailable shelf adapter disabled an unrelated carried-book preparation')
+    end
+    for _,options in ipairs({{p4=true,anchored=true},{p4=false,p4Selected=true,anchored=true},
+        {p4=false,anchored=true,queue=false}})do
+        local f=create(client,options);local t=f.env.PZSurvivorToolkit
+        f.env.ISInventoryPaneContextMenu.readItem(f.book(610),0)
+        for _,action in ipairs(f.queue.queue)do
+            local state=t.ActionQueueSettlement.operationState(action)or{steps={},borrowings={}}
+            for _,step in ipairs(state.steps)do
+                assert(not step.observedPreparation,'shelf acquired own preparation with P4 or editor disabled')
+            end
+            if options.p4==false then assert(#state.borrowings==0,'disabled own provider enrolled a shelf loan')end
+        end
+    end
+end
 local function controls(client)
+    shelfControls(client)
     do
         local f=create(client,{p4=false,carried=true})
         local e=f.env;local t=e.PZSurvivorToolkit
@@ -221,26 +268,29 @@ end
 -- The native wring producer has no return. This exercises the shared own
 -- producer and pre-native admission through real queue/lifecycle/ledger modules.
 local WringScenario=dofile(ProjectRoot..'/tests/native_queue/wring-clothing/shared/QueueWringScenario.lua')
-local function wringLoan(client,foreignRole,cleanUISelector,cleanUIContext,compiledSelector)
-    local f=create(client,{p4=false,carried=true,canonicalBodyReplacement=client,
+local function wringLoan(client,foreignRole,cleanUISelector,cleanUIContext,compiledSelector,disabled)
+    local f=create(client,{p4=false,carried=true,canonicalBodyReplacement=client,queue=not disabled,
         primaryProducer=foreignRole and 'OnSecondWeapon'or nil,
         cleanUISelectorSource=cleanUISelector and CleanUIInventoryPaneSource or nil,
         cleanUISelectorCompiledSource=compiledSelector and CleanUIInventoryPaneCompiledSource or nil,
         cleanUIContextSource=cleanUIContext and CleanUIInventoryContextMenuSource or nil})
     local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+    assert(t.Settings.actionQueue()==not disabled,'wring fixture did not start with requested editor setting')
     if cleanUISelector then
         local count=0;for _ in pairs(e.ISInventoryPane)do count=count+1 end
         assert(count>128 and getmetatable(e.ISInventoryPane)==e.ISPanel,
             'selected source fixture lost its real large derived pane class: '..tostring(count))
     end
+    if disabled then assert(t.ActionQueueRestoration.prepareOwnHandIntent(),'independent own hand intent unavailable')end
     local item=f.garment(701)
     e.ISInventoryPaneContextMenu.onWringClothing({item},0)
     if cleanUISelector then
         local installed,reason=t.ActionQueueTidyIntent.status()
         assert(installed,'selected derived UI did not install own intent: '..tostring(reason))
     end
-    WringScenario.checkProducer(q.queue,'toolkit','target')
+    WringScenario.checkProducer(q.queue,disabled and 'native'or'toolkit','target')
     local approach,pickup,body=unpack(q.queue)
+    if disabled then pickup,body,approach=approach,pickup,nil end
     assert(body.Type=='ISWringClothing'and body.item==item)
     local before=assert(t.ActionQueueSettlement.operationState(body))
     assert(#before.borrowings==1 and before.borrowings[1].state=='prepare',
@@ -249,20 +299,34 @@ local function wringLoan(client,foreignRole,cleanUISelector,cleanUIContext,compi
     e.ISInventoryPaneContextMenu.onWringClothing({f.garment(702,f.inventory)},0)
     local tail=q.queue[#q.queue]
     WringScenario.checkProducer({tail},'toolkit','tail')
-    f.start(approach);f.dispatch(approach,'perform')
+    if approach then f.start(approach);f.dispatch(approach,'perform')end
     f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
     item=assert(f.inventory:getItemById(item:getID()))
     local returned=q.queue[2]
     assert(q.current==body and returned and returned.Type=='ISInventoryTransferAction'
         and returned.item==item and returned.srcContainer==f.inventory and returned.destContainer==f.source
         and returned.allowMissingItems==true and q.queue[3]==tail and #q.queue==3,
-        'earned pickup must insert one exact optional return after its body and before the independent tail: '..tostring(t.ActionQueueSettlement.operationState(body).optionalReturnState))
+        'earned pickup must insert one exact optional return after its body and before the independent tail: '..tostring(t.ActionQueueSettlement.operationState(body).optionalReturnState)..':'..tostring(t.ActionQueueSettlement.operationState(body).optionalReturnDetail))
     assert(not body.toolkitQueueLinked and not returned.toolkitQueueLinked
         and not t.ActionQueueSettlement.requiredStep(returned)and not t.ActionQueueSettlement.isCleanup(returned),
         'optional restoration acquired linked or required-cleanup authority')
     local active=assert(t.ActionQueueSettlement.operationState(body))
     assert(active.borrowings[1].state=='active')
     for _,step in ipairs(active.steps)do assert(not step.plannedTransfer,'created optional return bypassed pending Keep')end
+    if disabled then
+        assert(t.Settings.actionQueue()==false and t.ActionQueueSettlement.restorationActive(returned),
+            'private independent restoration required enabling the editor')
+        assert(not t.ActionQueueOperations.isNativeReturn(returned),
+            'disabled return guard escaped the private optional insertion boundary')
+        local fake=e.ISInventoryTransferUtil.newInventoryTransferAction(f.player,item,f.inventory,f.source)
+        t.BulkActions.guardTransfer(fake);fake:setAllowMissingItems(true)
+        fake.toolkitQueueOperation=body.toolkitQueueOperation
+        assert(not t.ActionQueueSettlement.restorationActive(fake) and not t.ActionQueueExecution.inspect(fake)
+            and not t.ActionQueueOperations.isNativeReturn(fake),
+            'copied public token/transfer fields acquired independent restoration authority')
+        assert(not t.ActionQueueSettlement.beginIndependentRestoration({actor=f.player,pickup=pickup},pickup),
+            'post-producer public call reconstructed an independent borrowing episode')
+    end
     f.borrowed,f.wringBody,f.returned,f.tail=item,body,returned,tail
     return f
 end
@@ -287,8 +351,8 @@ local function wringComplete(f,client)
     f.dispatch(f.wringBody,'perform')
     assert(f.borrowed:getWetness()==10,'native wring lost its exact wetness effect')
 end
-local function wringReturn(client)
-    local f=wringLoan(client);local t=f.env.PZSurvivorToolkit
+local function wringReturn(client,disabled)
+    local f=wringLoan(client,nil,nil,nil,nil,disabled);local t=f.env.PZSurvivorToolkit
     wringComplete(f,client)
     assert(f.queue.current==f.returned,'native advancement lost the qualified generated return')
     f.start(f.returned);f.deliver(f.returned);f.dispatch(f.returned,'perform')
@@ -296,6 +360,45 @@ local function wringReturn(client)
         and t.ActionQueueSettlement.operationState(f.wringBody).borrowings[1].state=='completed',
         'generated return did not pay its exact loan once')
     f.dispatch(f.tail,'perform');assert(#f.queue.queue==0)
+end
+local function wringIndependentPair(client,disabled)
+    local f=create(client,{p4=false,carried=true,queue=not disabled,canonicalBodyReplacement=client})
+    local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+    local items={f.garment(710,f.inventory),f.garment(711),f.garment(712),f.garment(713,f.inventory)}
+    for _,item in ipairs(items)do e.ISInventoryPaneContextMenu.onWringClothing({item},0)end
+    local front=q.queue[1];local shift=disabled and 0 or 1
+    local firstPickup,firstBody=q.queue[2+shift],q.queue[3+shift]
+    local secondPickup,secondBody=q.queue[4+2*shift],q.queue[5+2*shift]
+    local tail=q.queue[#q.queue]
+    assert(front and firstPickup and firstBody and secondPickup and secondBody and tail and #q.queue==6+2*shift)
+    f.start(front);f.dispatch(front,'perform')
+    for _,pair in ipairs({{firstPickup,firstBody,items[2]},{secondPickup,secondBody,items[3]}})do
+        local pickup,body,item=unpack(pair)
+        if q.current.Type=='ISQueueActionsAction'then local approach=q.current;f.start(approach);f.dispatch(approach,'perform')end
+        assert(q.current==pickup)
+        f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
+        item=assert(f.inventory:getItemById(item:getID()))
+        local ledger=t.ActionQueueSettlement.operationState(body)
+        local returned=q.queue[2]
+        assert(returned and returned.Type=='ISInventoryTransferAction'and returned.destContainer==f.source,
+            'ordered independent sibling lost its own optional return: '..tostring(ledger and ledger.optionalReturnState)..':'..tostring(ledger and ledger.optionalReturnDetail))
+        if body==firstBody then
+            assert(t.ActionQueuePolicy.returnFailureIndependent(q,returned),'exact own pending suffix pair denied')
+            local saved=secondBody.item;secondBody.item=item
+            assert(not t.ActionQueuePolicy.returnFailureIndependent(q,returned),'same-item suffix acquired failure isolation')
+            secondBody.item=saved
+            local secondIndex=q:indexOf(secondBody);local savedBody=q.queue[secondIndex];q.queue[secondIndex]={Type='ISWringClothing',character=f.player,item=saved,toolkitQueueOperation=secondBody.toolkitQueueOperation}
+            assert(not t.ActionQueuePolicy.returnFailureIndependent(q,returned),'replacement body copied a private pair certificate')
+            q.queue[secondIndex]=savedBody
+        end
+        f.borrowed,f.wringBody,f.returned,f.tail=item,body,returned,tail
+        wringComplete(f,client)
+        local after=t.ActionQueueSettlement.operationState(body)
+        assert(q.current==returned and returned.action,'ordered return did not start: '..tostring(after and after.optionalReturnState)..':'..tostring(after and after.optionalReturnDetail))
+        f.start(returned);f.deliver(returned);f.dispatch(returned,'perform')
+        assert(item:getContainer()==f.source and t.ActionQueueSettlement.operationState(body).borrowings[1].state=='completed')
+    end
+    assert(q.current==tail);f.start(tail);f.dispatch(tail,'perform');assert(#q.queue==0)
 end
 local function wringKeep(client)
     local f=wringLoan(client);local t=f.env.PZSurvivorToolkit
@@ -407,6 +510,8 @@ local function unsettledCancellationDebt(client)
         local returned=q.queue[2]
         f.wringBody,f.borrowed=body,assert(f.inventory:getItemById(item:getID()))
         wringComplete(f,client)
+        local after=t.ActionQueueSettlement.operationState(body)
+        assert(q.current==returned and returned.action,'ordered return did not start: '..tostring(after and after.optionalReturnState)..':'..tostring(after and after.optionalReturnDetail))
         f.start(returned);f.deliver(returned);f.dispatch(returned,'perform')
         assert(#q.queue==0 and item.container==f.source)
         retained()
@@ -580,9 +685,9 @@ local function editorBridgeControls()
             'late paid receipt lost observation or acquired old-body completion rights')
     end
 end
-local function laterEquipment(client,mode)
+local function laterEquipment(client,mode,disabled)
     local selectedContext=mode:find('^cleanui%-')~=nil
-    local f=wringLoan(client,mode=='source-role',mode=='cleanui'or selectedContext,selectedContext,mode=='cleanui-compiled')
+    local f=wringLoan(client,mode=='source-role',mode=='cleanui'or selectedContext,selectedContext,mode=='cleanui-compiled',disabled)
     local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
     f.start(f.wringBody)
     f.wringBody.action.getJobDelta=function()return .5 end -- Java progress model.
@@ -743,7 +848,7 @@ local function equipmentBeforeReborrow(mode)
     local approach,pickup,body=unpack(q.queue)
     e.ISInventoryPaneContextMenu.onWringClothing({f.garment(712,f.inventory)},0)
     local tail=q.queue[#q.queue]
-    f.start(approach);f.dispatch(approach,'perform')
+    if approach then f.start(approach);f.dispatch(approach,'perform')end
     f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
     local returned=q.queue[2]
     t.ActionQueueOperations.run(e.ISInventoryPaneContextMenu.OnPrimaryWeapon,{item},0)
@@ -843,6 +948,8 @@ local function wringRefusal(client)
     end
 end
 local function wringControls(client)
+    for _,mode in ipairs({'success','unrelated','cancelled','failed'})do laterEquipment(client,mode,true)end
+    if client then laterEquipment(client,'late-ack',true)end
     do
         local f=create(client,{p4=false,carried=true});local item=f.garment(706)
         f.env.ISInventoryPaneContextMenu.onWringClothing({{items={item,item}}},0)
@@ -858,8 +965,7 @@ local function wringControls(client)
         local state=assert(f.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(body))
         assert(#state.borrowings==0,'unsupported bulk producer partially enrolled optional loans')
     end
-    for _,options in ipairs({{p4=true,carried=true},{p4=false,p4Selected=true,carried=true},
-        {p4=false,carried=true,queue=false}})do
+    for _,options in ipairs({{p4=true,carried=true},{p4=false,p4Selected=true,carried=true}})do
         local f=create(client,options);local e,t=f.env,f.env.PZSurvivorToolkit
         e.ISInventoryPaneContextMenu.onWringClothing({f.garment(703)},0)
         local pickup,body
@@ -876,8 +982,12 @@ end
 for _,entry in ipairs({{'native-return',nativeReturn},{'pending-keep',pendingKeep},
     {'return-failure',returnFailure},{'provider-controls',controls},
     {'wring-return',wringReturn},{'wring-keep',wringKeep},{'wring-refusal',wringRefusal},
-    {'wring-provider-controls',wringControls}})do
-    for _,client in ipairs({false,true})do entry[2](client)end
+    {'wring-provider-controls',wringControls},
+    {'wring-editor-off',function(client)wringReturn(client,true);wringIndependentPair(client,true);wringIndependentPair(client,false)end}})do
+    for _,client in ipairs({false,true})do
+        entry[2](client)
+        if entry[1]=='native-return'or entry[1]=='pending-keep'or entry[1]=='return-failure'then entry[2](client,true)end
+    end
     if TestCoverage then TestCoverage(entry[1],'passed')end
 end
 print('PASS restoration composition: native reading/wringing, earned optional returns, Keep, blocked debt and provider controls in offline SP/Host models')

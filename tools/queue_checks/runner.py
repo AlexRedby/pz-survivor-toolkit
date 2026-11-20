@@ -9,7 +9,7 @@ import time
 
 from .report import events, execution_issues, read_json, verify_manifest, write_json
 from . import adapters, admission, pack, worlds, coop, desktop, glfw, provenance, setup_diagnostics, progress
-from .native import font_preload
+from .native import font_preload, mode_mod_options
 from .fixture_errors import FixtureLoadMonitor, check_fixture_loading
 from .preflight import ClientPreflight, fail as setup_failure
 from .case_stages import CaseStages
@@ -93,8 +93,12 @@ def _verify_initial_settings(root, selection, runtime):
         required.update('server/Server/' + name + suffix for suffix in ('.ini', '_SandboxVars.lua'))
         if coop.enabled(selection):
             required.update('client1/Server/' + name + suffix for suffix in ('.ini', '_SandboxVars.lua'))
+    mode_settings = mode_mod_options(selection)
+    required.update(mode_settings)
     if not isinstance(expected, dict) or not required <= expected.keys():
         raise ValueError('Prepared initial settings are missing or invalid')
+    if any(expected[name] != text for name, text in mode_settings.items()):
+        raise ValueError('Prepared mod options differ from the selected mode')
     for name, text in expected.items():
         if not isinstance(name, str) or not isinstance(text, str):
             raise ValueError('Invalid prepared initial settings entry')

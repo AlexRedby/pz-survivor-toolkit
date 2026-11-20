@@ -152,8 +152,10 @@ executionMatches=Execution.matches
 function Execution.inspect(action)
     -- Private earned-loan eligibility rejects ordinary/ineligible returns before
     -- endpoint and native source proofs; no preview can create that eligibility.
-    if not returnShape(action)or not enabled()or not guarded(action)
-        or not accepted(dependencies.methods.returnExecutionSupported,action,Execution.matches)
+    if not returnShape(action)or not ready()or not guarded(action) then return end
+    local active = dependencies.settlement.restorationActive
+    if not dependencies.enabled() and not (owned(active, 'ActionQueueSettlement.lua') and active(action)) then return end
+    if not accepted(dependencies.methods.returnExecutionSupported,action,Execution.matches)
         or not Execution.matches(action)then return end
     local actor=action.character
     local queue=ISTimedActionQueue.queues[actor]

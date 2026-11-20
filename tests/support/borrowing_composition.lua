@@ -301,6 +301,16 @@ return function(client,options)
     local inventory=container('none',player);player.inventory=inventory
     local world={class='IsoObject',getSquare=function()return target end,getObjectIndex=function()return 0 end,getOverlaySprite=function()end}
     local source=container(options.carried and 'bag'or 'shelves',world)
+    if options.anchored then
+        player.square=adjacent
+        local objects={world}
+        target.getObjects=function()return list(objects)end
+        world.getContainerCount=function()return 1 end
+        world.getContainerByIndex=function(_,index)if index==0 then return world.container end end
+        world.container=source
+        source.getSourceGrid=function()return target end
+        world.fixtureObjects=objects
+    end
     if options.carried then source.parent=nil end
     local bag
     if options.carried then
@@ -588,7 +598,7 @@ return function(client,options)
     end
     return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
-        effects=effects,engineTrace=engineTrace,bag=bag,hotbar=hotbar,acknowledge=acknowledge,
+        effects=effects,engineTrace=engineTrace,bag=bag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         setQueueEnabled=function(value)options.queue=value end,
         advance=function(milliseconds)
             assert(type(milliseconds)=='number'and milliseconds>=0,'clock advance must be nonnegative')

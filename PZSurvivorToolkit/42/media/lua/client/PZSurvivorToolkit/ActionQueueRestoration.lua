@@ -70,6 +70,8 @@ end
 -- Native readItem retains its existing optional return. Source-proven wringing
 -- may plan a missing optional return through the shared private loan owner.
 local observeNative, nativeSources, nativeReadRole, nativeWringRole
+local independentWring, wringEpisodeMarker = nil, {}
+local beginIndependent = Settlement.beginIndependentRestoration
 local prepare = Settlement.observePreparation
 local remember = Settlement.rememberPreparation
 local planOptional = Settlement.planOptionalReturn
@@ -80,8 +82,16 @@ local sourceMatches = Proof.matches
 local nativeOperations = Toolkit.ActionQueueOperations
 local nativeProducer = nativeOperations and nativeOperations.producer
 local nativeProducerVerified
+-- This pointer is live only during our authenticated synchronous native pickup.
+local function ownsWringPreparation(episode, action)
+    if episode ~= independentWring or not episode or action ~= episode.pickup then return false end
+    local callback, owner, method = nativeProducer(action)
+    return callback == episode.callback and owner == ISInventoryPaneContextMenu
+        and method == "onWringClothing" and episode.watch()
+end
 local ownIntentInstalled, independentHandIntent
 local selectorOwn,selectorMeta,selectorRaw,selectorEqual=Proof.own,toolkitLuaMetatableMatches,rawget,rawequal
+Restoration.ownsWringPreparation = ownsWringPreparation
 local function installOwnIntent(saved)
     if ownIntentInstalled then return end
     local intent, menu = Toolkit.ActionQueueTidyIntent, ISInventoryPaneContextMenu
@@ -191,9 +201,10 @@ local function nativeDependencies()
 end
 local function nativeLease()
     if P4TidyUpMeister ~= nil or PZSurvivorToolkit ~= Toolkit or Toolkit.ActionQueueRestoration ~= Restoration
-        or Restoration.observeNative ~= observeNative or Toolkit.ActionQueueSettlement ~= Settlement
+        or Restoration.observeNative ~= observeNative or Restoration.ownsWringPreparation ~= ownsWringPreparation
+        or Toolkit.ActionQueueSettlement ~= Settlement
         or Settlement.observePreparation ~= prepare or Settlement.rememberPreparation ~= remember
-        or Settlement.planOptionalReturn ~= planOptional
+        or Settlement.planOptionalReturn ~= planOptional or Settlement.beginIndependentRestoration ~= beginIndependent
         or Proof.captureBindings ~= capture or Proof.closure ~= origin or Proof.matches ~= sourceMatches
         or getActivatedMods ~= activatedMods or type(activatedMods) ~= "function"
         or getFirstLineOfClosure ~= firstLine or type(firstLine) ~= "function"
@@ -203,8 +214,8 @@ local function nativeLease()
     local watch = capture({
         {owner = _G, keys = {"PZSurvivorToolkit", "P4TidyUpMeister", "getActivatedMods", "getFirstLineOfClosure", "getFilenameOfClosure", "ISInventoryPaneContextMenu"}},
         {owner = Toolkit, keys = {"ActionQueueRestoration", "ActionQueueSettlement", "ActionQueuePolicy", "ActionQueueDefinitions", "ActionQueueOperations", "Settings"}},
-        {owner = Restoration, keys = {"observeNative"}},
-        {owner = Settlement, keys = {"observePreparation", "rememberPreparation", "planOptionalReturn"}},
+        {owner = Restoration, keys = {"observeNative", "ownsWringPreparation"}},
+        {owner = Settlement, keys = {"observePreparation", "rememberPreparation", "planOptionalReturn", "beginIndependentRestoration"}},
         {owner = Proof, keys = {"captureBindings", "closure", "matches"}},
         {owner = saved.policy, keys = {"matchesNative", "isOrdinaryTransfer", "isCarriedContainer"}},
         {owner = saved.definitions, keys = {"inspect"}},
@@ -273,7 +284,7 @@ observeNative = function(action)
     local ok, mods = pcall(activatedMods)
     if not ok or not mods or type(mods.contains) ~= "function" then return false end
     local selected, present = pcall(mods.contains, mods, "P4TidyUpMeister")
-    if not selected or present ~= false or saved.enabled() ~= true or not watch() then return false end
+    if not selected or present ~= false or method == "readItem" and saved.enabled() ~= true or not watch() then return false end
     -- Cache immutable source qualification only, after the cheap provider and
     -- setting gates. Unsupported source is not reread for every book click.
     if not selectMenuRoles(watch) then return false end
@@ -281,6 +292,15 @@ observeNative = function(action)
     installOwnIntent(saved)
     if method ~= "onWringClothing" or action.Type ~= "ISWringClothing" then remember(action, saved.inspect) end
     if method == "onWringClothing" and action.Type == "ISWringClothing" then
+        local token = action.toolkitQueueOperation
+        local seal = type(token) == "table" and getmetatable(token) == nil and rawget(token, wringEpisodeMarker)
+        local independent = type(seal) == "function" and origin(seal, "ActionQueueRestoration.lua") and seal(token) or nil
+        if independent then
+            token[wringEpisodeMarker] = nil
+            if independent.actor ~= action.character or independent.pickup.item ~= action.item then return false end
+            independent.body = action
+        end
+        if saved.enabled() ~= true and not independent then return false end
         local wring, item, actor = Toolkit.ActionQueueWring, action.item, action.character
         if type(wring) ~= "table" or getmetatable(wring) ~= nil or not item
             or not instanceof(item, "Clothing") or actor:isEquipped(item)
@@ -305,7 +325,7 @@ observeNative = function(action)
             local checked, selected = pcall(currentMods.contains, currentMods, "P4TidyUpMeister")
             if not checked or selected ~= false or not watch() or not bodyWatch() then return false,"provider" end
             if not body or binding(body) ~= true then return false,"body-binding" end
-            if body ~= action or saved.enabled() ~= true then return false,"body-owner" end
+            if body ~= action or saved.enabled() ~= true and not independent then return false,"body-owner" end
             if item ~= body.item then
                 local canonical = body.item
                 if not isClient() or not canonical or canonical:getID() ~= item:getID()
@@ -322,14 +342,47 @@ observeNative = function(action)
         end
         return planOptional(action, lease, contract) == true
     end
+    local source, actor = action.srcContainer, action.character
+    local shelfWatch, worldContainer
+    local function eligibleSource()
+        if saved.carried(source, actor) then return true end
+        if method ~= "readItem" then return false end
+        if not shelfWatch then
+            local adapters = Toolkit.ActionQueueItemEditAdapters
+            if type(adapters) ~= "table" or getmetatable(adapters) ~= nil
+                or type(adapters.worldContainer) ~= "function" then return false end
+            local member = adapters.worldContainer
+            local lease = capture({{owner = Toolkit, keys = {"ActionQueueItemEditAdapters"}},
+                {owner = adapters, keys = {"worldContainer"}}})
+            if not lease or not origin(member, "ActionQueueItemEditAdapters.lua") or not lease() or not watch() then return false end
+            shelfWatch, worldContainer = lease, member
+        end
+        if not shelfWatch() then return false end
+        -- Only the exact fixed world container is eligible. Nested world bags,
+        -- unloaded/replaced storage and a shelf outside current reach stay closed.
+        local chain = worldContainer(source, actor)
+        return type(chain) == "table" and #chain == 1 and chain[1] == source and shelfWatch()
+    end
     if not watch() or action.Type ~= "ISInventoryTransferAction" or not saved.matches(action)
         or not saved.ordinary(action) or not action.item
         or action.destContainer ~= action.character:getInventory()
-        or not saved.carried(action.srcContainer, action.character) or not watch() then return false end
+        or not eligibleSource() or not watch() then return false end
     if method == "onWringClothing" and (not instanceof(action.item, "Clothing")
         or action.character:isEquipped(action.item)) then return false end
+    if method == "onWringClothing" and saved.enabled() ~= true then
+        local token = action.toolkitQueueOperation
+        if type(token) ~= "table" or getmetatable(token) ~= nil or rawget(token, wringEpisodeMarker) ~= nil then return false end
+        local episode = {actor = action.character, pickup = action, callback = callback, watch = watch}
+        local previous = independentWring
+        independentWring = episode
+        local opened, accepted = pcall(beginIndependent, episode, action)
+        independentWring = previous
+        if not opened or accepted ~= true or not watch() then return false end
+        token[wringEpisodeMarker] = function(candidate) if candidate == token then return episode end end
+    end
     local function guard(value)
-        return value == action and watch() and saved.matches(value) and saved.ordinary(value) and watch()
+        return value == action and watch() and value.character == actor and value.srcContainer == source
+            and saved.matches(value) and saved.ordinary(value) and eligibleSource() and watch()
     end
     local handle = prepare(action, {guard = guard,
         capture = function(value) return {source = value.srcContainer} end,

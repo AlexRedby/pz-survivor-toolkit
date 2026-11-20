@@ -12,6 +12,9 @@ local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local native=config.mode=='native'
 profile.restoration=config.options and config.options.wring_restoration_provider=='native-returns'
+profile.independent=native and profile.restoration
+profile.settledBodies={}
+profile.editorAtLoad=PZSurvivorToolkit.Settings.actionQueue()
 local callbacks={};for _,name in ipairs({'isValid','update','start','stopSound','stop','perform','complete','getDuration','new'})do callbacks[name]=ISWringClothing[name]end
 local phase,index='prepare',1
 local started,ready,done=false,false,false
@@ -89,7 +92,7 @@ local function fail(e)if done then return end;done=true;diagnostic(tostring(e),t
 local function request(command)
  local args={case=config.cases[index]};if command=='Prepare'then args.placement=placement;args.clientPlacement=proof end
  if isClient()then sendClientCommand('WringClothingTest',command,args);return end
- if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,previous,config.options and config.options.profile_capacity,config.options and config.options.wring_restoration_provider=='native-returns');previous=nil;ids=authority.ids;raw('PREPARED',ids)
+ if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,previous,config.options and config.options.profile_capacity,config.options and config.options.wring_restoration_provider=='native-returns',profile.independent);previous=nil;ids=authority.ids;raw('PREPARED',ids)
  elseif command=='SourceLost'then
   local value=F.sourceLost(authority);raw('SOURCE_LOST',value);profile.controls.sourceAccepted(profile,state,value)
  elseif command=='CapacityLost'then
@@ -222,7 +225,9 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('prepared-carried
   if not ids or not state or not ids.preparedGroups or action.Type~='ISInventoryTransferAction'or action.srcContainer~=getPlayer():getInventory()or action.destContainer~=state.source then return end
   local members=F.returnMembers(action,{})
   local row={actionRef=profile.controls.returnRef(profile,action),type=action.Type,from='root',toBag=ids.source.bag,duration=action.maxTime,allowMissing=action.allowMissingItems==true,items=members,events={}}
-  if profile.restoration then row.bodySettled=profile.bodySettled==true end
+  if profile.restoration then
+   row.bodySettled=true;for _,member in ipairs(members)do if not profile.settledBodies[member.id]then row.bodySettled=false end end
+  end
   if profile.controls.active.applies(state)then
    row.bodyStopped=profile.controlEvidence and profile.controlEvidence.stopped==true
    row.tailStarted=profile.activeTailRow and profile.activeTailRow.nativeStarted==true or false
@@ -241,6 +246,7 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('prepared-carried
   row.events[#row.events+1]={boundary='begin',phase=phase,nativeRef=action.action and tostring(action.action)or false};return true
  end,
  settled=function(action)
+  if action.Type=='ISWringClothing'and action.item then profile.settledBodies[action.item:getID()]=true end
   if profile.restoration and groups.target and action==groups.target[#groups.target]then profile.bodySettled=true end
  end,
  finish=function(action,phase,succeeded)
@@ -372,6 +378,7 @@ require('QueuePreflight').onTick(Events,function()
   local p=getPlayer();if not isIngameState()or not p or not p:getSquare()then return end
   if not ready then
    if isClient()~=(config.kind=='mp')or isClient()and(p:getOnlineID()<0 or p:getUsername()~='client1')then return end
+   if profile.independent then assert(profile.editorAtLoad==false and PZSurvivorToolkit.Settings.actionQueue()==false,'editor was not disabled from startup')end
    PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(not native)
    assert(PZSurvivorToolkit.Settings.actionQueue()==not native and not p:isTimedActionInstant())
    local adapter=assert(PZSurvivorToolkit.ActionQueueWring,'wring adapter missing')
@@ -386,6 +393,7 @@ require('QueuePreflight').onTick(Events,function()
     profile.loanModule=assert(PZSurvivorToolkit.ActionQueueSettlement);profile.loanReader=assert(profile.loanModule.operationState)
     profile.restorationEvidence={provider='native-returns',samples={}}
    end
+   profile.editorAtStart=PZSurvivorToolkit.Settings.actionQueue()
    ready=true;since=now();Witness.setup();emit({event='setup',cases=config.cases,queueEnabled=not native,nativeDurations=true,adapterInstalled=installed})
   end
   assert(now()-since<120000,'wring fixture timeout '..phase);observe();Witness.poll()
@@ -556,10 +564,12 @@ require('QueuePreflight').onTick(Events,function()
     local ok,value=pcall(profile.module.cleanupProof,state);if not ok then diagnostic('profile local cleanup sync pending');return end
     cleanupClient=value
    end
+   assert(PZSurvivorToolkit.Settings.actionQueue()==not native,'wring editor setting changed before final proof')
    profile.sample('final')
    local row={event='case',id=config.cases[index],status='passed',ids=ids,clientPlacement=proof,input=state.input,client=client,server=receipt,
     commands=commands,edit=edits,queueIdle=true,settleMilliseconds=now()-quiet}
    if profile.restoration then row.restoration=profile.restorationEvidence end
+   if profile.independent then row.independent={queueEnabledAtLoad=profile.editorAtLoad,queueEnabledAtStart=profile.editorAtStart,queueEnabledAtFinal=PZSurvivorToolkit.Settings.actionQueue()}end
    if ids.returnControl then row.returnControl=assert(profile.controlEvidence)end
    if ids.capacityProfile then row.capacityProfile={measurement=profile.evidence,cleanupClient=cleanupClient,cleanupServer=profile.cleanupReceipt}end
    if ids.nativeWearSetup then row.wearSetup=wearSetup;row.authorityBaseline=wearReceipt end
@@ -571,6 +581,7 @@ require('QueuePreflight').onTick(Events,function()
    index=index+1
    if not case()then emit({event='complete',cases=config.cases,performed=index-1,failed=0,skipped=0});raw('COMPLETE',{cases=config.cases});done=true;return end
    state,authority,ids,receipt,placement,placementState,proof,quiet=nil,nil,nil,nil,nil,nil,nil,nil
+   profile.settledBodies={}
    profile.observation,profile.controlEvidence,profile.drainedDiagnostic,profile.bodySettled,profile.pendingReturn=nil,nil,nil,nil,nil
    profile.controlBody,profile.intentAction,profile.intentCallbacks=nil,nil,nil
    profile.activeControl,profile.activeRequired,profile.controlTailRef,profile.activeBodyRow,profile.activeTailRow=nil,nil,nil,nil,nil

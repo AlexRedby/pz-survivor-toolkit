@@ -31,7 +31,7 @@ PZSurvivorToolkit.ActionQueueExecution.blockedReturns=function()
  if own and profile and profile.controlEvidence and(state.ids.returnControl=='toggle'or state.ids.returnControl=='toggle-off')then return{fixtureDebt}end
  return{}
 end
-profile={pendingReturn=not select(2,...)and{body=body,action=returned,ref='original-optional'}or nil,
+profile={pendingReturn={body=body,action=returned,ref='original-optional'},
  controlTailRef='saved-tail',activeBodyRow={},activeTailRow={started=false,progress=false}}
 stopDetails=function(returned)return{source='disposable-jvm-stop',probeClass='net.alexredby.wringstopprobe.Main',
  nativeClass='zombie.characters.CharacterTimedActions.LuaTimedActionNew',callbackObserved=returned,callbackSucceeded=returned,callbackUnchanged=true}end
@@ -87,7 +87,7 @@ local e=profile.controlEvidence
 assert(e.accepted and e.policyMode==false and not e.stopped and body.action.stopRequested and queue.current==body)
 deliverNativeStop()
 assert(e.stopped and #e.stopEvents==2)
-assert(e.originalReturn==false and e.generatedRef==false)
+assert(e.originalReturn.actionRef=='original-optional'and not e.originalReturn.allocated and e.generatedRef=='original-optional')
 assert(C.ready(profile,state,queue,true)and not e.requiredRef and not e.tailPreserved)
 ''')
 

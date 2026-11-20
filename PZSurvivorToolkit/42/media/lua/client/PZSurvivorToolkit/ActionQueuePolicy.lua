@@ -2668,6 +2668,18 @@ local function returnFailureApproach(action)
     if not returnApproachBinding then returnApproachBinding = {owner = owner, checker = checker} end
     return owner == returnApproachBinding.owner and checker == returnApproachBinding.checker and checker(action) == true
 end
+function returnFailureSuffix.wringPair(queue, action, index)
+    local owner = Toolkit.ActionQueueSettlement
+    local checker = owner and owner.pendingWringReturnSuffix
+    if type(checker) ~= "function" or not Proof or Proof.closure ~= returnApproachClosure
+        or type(returnApproachClosure) ~= "function" or not returnApproachClosure(checker, "ActionQueueSettlement.lua") then return false end
+    local binding = returnFailureSuffix.wringBinding
+    if not binding then binding = {owner=owner, checker=checker}; returnFailureSuffix.wringBinding = binding end
+    if owner ~= binding.owner or checker ~= binding.checker then return false end
+    local allowed = checker(queue, action, index) == true
+    return allowed and Toolkit.ActionQueueSettlement == owner and owner.pendingWringReturnSuffix == checker
+        and Proof.closure == returnApproachClosure
+end
 local function returnFailureIndependent(queue, action, scope)
     -- Unsupported is a closed result, never permission on budget exhaustion.
     -- The first slice intentionally has no large-queue or recipe-input forecast.
@@ -2684,45 +2696,52 @@ local function returnFailureIndependent(queue, action, scope)
     context.failureOverrides = {}
     -- Transfer reachability is a position prerequisite, not a position effect.
     -- A later walk remains independent of its terminal no-effect rejection.
-    for i = index + 1, #queue.queue do
-        local other = queue.queue[i]
-        local approach = other.Type == "ISQueueActionsAction" and returnFailureApproach(other)
-        local sibling = other.Type == "ISInventoryTransferAction" and returnFailureSuffix.batchSibling(queue, action, other)
-        if not returnFailureSuffix[other.Type] and not approach and not sibling and other.Type ~= "ISWringClothing"
-            or other.Type == "ISRadioAction" and not deviceSetterModes[other.mode] then
-            return false, "unsupported_tail_kind"
-        end
-        if other._isAddingActions or other.action then return false end
-        local snapshot = snapshots[getmetatable(other)]
-        local wringing = other.Type == "ISWringClothing"
-        -- Wring owns its exact native class/callback proof in its registered
-        -- effect contract; it is not a legacy snapshot registration.
-        if not approach and not wringing and (not snapshot or not nativeMatches(other, snapshot)) then return false, "unsupported_tail_binding" end
-        if scope and not approach and not wringing then scope.native[other] = snapshot end
-        if other.Type == "ISRadioAction" and radioProjectionIndependent and not context.contracts[other] then
-            local behavior, source = Definitions.behavior(other)
-            if behavior and source == "native.ISRadioAction" and behavior.inspect == radioResources then
-                -- Tail-only override: never publish a partial device edit into
-                -- the outer decision's full planner contract cache.
-                context.failureOverrides[other] = {radioResources(other, true), source, behavior}
+    local i, usedWringPair = index + 1, false
+    while i <= #queue.queue do
+        if queue.queue[i].Type == "ISInventoryTransferAction" and returnFailureSuffix.wringPair(queue, action, i) then
+            usedWringPair = true
+            i = i + 2
+        else
+            local other = queue.queue[i]
+            local approach = other.Type == "ISQueueActionsAction" and returnFailureApproach(other)
+            local sibling = other.Type == "ISInventoryTransferAction" and returnFailureSuffix.batchSibling(queue, action, other)
+            if not returnFailureSuffix[other.Type] and not approach and not sibling and other.Type ~= "ISWringClothing"
+                or other.Type == "ISRadioAction" and not deviceSetterModes[other.mode] then
+                return false, "unsupported_tail_kind"
             end
+            if other._isAddingActions or other.action then return false end
+            local snapshot = snapshots[getmetatable(other)]
+            local wringing = other.Type == "ISWringClothing"
+            -- Wring owns its exact native class/callback proof in its registered
+            -- effect contract; it is not a legacy snapshot registration.
+            if not approach and not wringing and (not snapshot or not nativeMatches(other, snapshot)) then return false, "unsupported_tail_binding" end
+            if scope and not approach and not wringing then scope.native[other] = snapshot end
+            if other.Type == "ISRadioAction" and radioProjectionIndependent and not context.contracts[other] then
+                local behavior, source = Definitions.behavior(other)
+                if behavior and source == "native.ISRadioAction" and behavior.inspect == radioResources then
+                    -- Tail-only override: never publish a partial device edit into
+                    -- the outer decision's full planner contract cache.
+                    context.failureOverrides[other] = {radioResources(other, true), source, behavior}
+                end
+            end
+            local contract, source = inspect(other, context)
+            -- Reuse the source-owned effect certificate. Merely naming a wring
+            -- action or copying a nonincrease flag grants no failure-isolation right.
+            if other.Type == "ISWringClothing" and (not wringCapacityNonIncreasing(other,contract,source,context)
+                or contract.moveRequiresProjection or not contract.edit or contract.edit.version ~= 1
+                or contract.edit.complete ~= true) then return false, "unsupported_tail_effects" end
+            if approach and (source ~= "toolkit.approach" or not contract or not contract.deferred
+                or not contract.preparation or contract.capacityNonIncreasing ~= true) then
+                return false, "unsupported_tail_binding"
+            end
+            if not contract or contract.knownInputs == false or contract.unknownOutputs
+                or sharedItem(action, other, context) or sharedWorldTarget(action, other, context)
+                or dynamicConflict(action, other, context) or dynamicConflict(other, action, context) then return false end
+            if sibling and not returnFailureSuffix.batchSibling(queue, action, other) then return false end
+            i = i + 1
         end
-        local contract, source = inspect(other, context)
-        -- Reuse the source-owned effect certificate. Merely naming a wring
-        -- action or copying a nonincrease flag grants no failure-isolation right.
-        if other.Type == "ISWringClothing" and (not wringCapacityNonIncreasing(other,contract,source,context)
-            or contract.moveRequiresProjection or not contract.edit or contract.edit.version ~= 1
-            or contract.edit.complete ~= true) then return false, "unsupported_tail_effects" end
-        if approach and (source ~= "toolkit.approach" or not contract or not contract.deferred
-            or not contract.preparation or contract.capacityNonIncreasing ~= true) then
-            return false, "unsupported_tail_binding"
-        end
-        if not contract or contract.knownInputs == false or contract.unknownOutputs
-            or sharedItem(action, other, context) or sharedWorldTarget(action, other, context)
-            or dynamicConflict(action, other, context) or dynamicConflict(other, action, context) then return false end
-        if sibling and not returnFailureSuffix.batchSibling(queue, action, other) then return false end
     end
-    return true
+    return true, nil, usedWringPair
 end
 
 function Policy.returnFailureIndependent(queue, action)
@@ -2734,11 +2753,14 @@ function Policy.returnFailureIndependent(queue, action)
         -- decision, admission, rejection or click always starts with fresh facts.
         local cached = scope.failures[action]
         if cached then return cached[1], cached[2] end
-        local result, reason = returnFailureIndependent(queue, action, scope)
-        scope.failures[action] = {result, reason}
+        local result, reason, mutablePair = returnFailureIndependent(queue, action, scope)
+        -- Private queued pair identity stays live. Recheck it even inside one
+        -- decision instead of caching success across a callback replacement.
+        if not mutablePair then scope.failures[action] = {result, reason} end
         return result, reason
     end
-    return returnFailureIndependent(queue, action)
+    local result, reason = returnFailureIndependent(queue, action)
+    return result, reason
 end
 
 function Policy.replaceStop(previous, replacement)

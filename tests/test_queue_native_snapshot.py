@@ -334,6 +334,32 @@ class NativeSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed before launch'):
             runner._verify_initial_settings(root, selected, runtime)
 
+    def test_mode_mod_options_are_checked_at_launch_and_can_be_saved_by_the_game(self):
+        from queue_checks.adapters import wring_clothing
+        seed = wring_clothing.mode_mod_options({'mode': 'native', 'options': {'wring_restoration_provider': 'native-returns'}})
+        self.assertEqual(seed, 'tickbox|PZSurvivorToolkit|ActionQueue|false\n')
+        key = 'client1/Lua/ModOptions.ini'
+        with patch.object(native, 'mode_mod_options', side_effect=lambda s: {key: seed} if s['mode'] == 'native' else {}):
+            control = self.prepare('disabled-mod-options', mode='native')
+            enabled = self.prepare('enabled-mod-options', mode='toolkit')
+        self.assertEqual(report.read_json(control / 'settings-fingerprint.json')['sha256'],
+                         report.read_json(enabled / 'settings-fingerprint.json')['sha256'])
+        expected = report.read_json(control / 'initial-settings.json')
+        self.assertEqual(expected[key], seed)
+        selected = report.read_json(control / 'selection.json')
+        runtime = report.read_json(control / 'runtime.json')
+        with patch.object(runner, 'mode_mod_options', return_value={key: seed}):
+            runner._verify_initial_settings(control, selected, runtime)
+            (control / key).write_text(seed + 'other saved options\n')
+            with self.assertRaisesRegex(ValueError, 'changed before launch'):
+                runner._verify_initial_settings(control, selected, runtime)
+            self.assertEqual(report.verify_manifest(control, 'snapshot-hashes.json'), [])
+            expected[key] += 'forged setting\n'
+            native._json(control / 'initial-settings.json', expected)
+            self.assertTrue(report.verify_manifest(control, 'snapshot-hashes.json'))
+            with self.assertRaisesRegex(ValueError, 'differ from the selected mode'):
+                runner._verify_initial_settings(control, selected, runtime)
+
     def test_host_saved_template_restores_authority_and_authentication_in_original_owned_cache(self):
         shutil.copytree(ROOT / 'tests/native_queue/startup', self.project / 'tests/native_queue/startup')
         seed = self.prepare('host-seed', suite='startup', kind='mp', clients=1, cases=['loaded'], options={'mp_host': True})

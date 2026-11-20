@@ -30,7 +30,7 @@ def active_sample(kind='sp', mode='toolkit', control='cancel'):
     body['lifecycleEvents'] = events
     value.update(accepted=True, policyMode='active' if enabled and stopping else False,
                  stopped=stopping, stopEvents=stops,
-                 originalReturn=dict(actionRef=generated, allocated=False, events=[]) if enabled else False,
+                 originalReturn=dict(actionRef=generated, allocated=False, events=[]),
                  requiredRef='required-return' if enabled and stopping else False,
                  tailPreserved=enabled or not stopping, tailRef=tail['actionRef'],
                  lifecycleEvents=copy.deepcopy(events), settings=[], blocked=False, kept=False)
@@ -64,13 +64,22 @@ def active_sample(kind='sp', mode='toolkit', control='cancel'):
                            duration=-1 if kind == 'mp' else 50)
             row['prepared']['returns'] = [receipt]
         else:
+            row['prepared']['returns']=[receipt for receipt in row['prepared']['returns'] if receipt['actionRef']!='native-return']
             tail.update(started=False, progress=False)
             tail.pop('startedAt', None); tail.pop('rootAtStart', None)
     last = row['restoration']['samples'][-1]
     if enabled and control == 'cancel':
         last.update(state='completed', plannedTransfers=0)
-    elif control in ('toggle-off', 'toggle', 'cancel-toggle'):
-        last.update(state=False, candidates=0, observedPreparation=False, plannedTransfers=0)
+    elif control in ('toggle-off', 'toggle', 'cancel-toggle','cancel'):
+        if not enabled and not stopping:
+            from tests import test_queue_wring_clothing as fixtures
+            base=fixtures.WringClothingRestorationProfileTests().sample('native')
+            target_return=copy.deepcopy(base[0]['prepared']['returns'][-1]);target_return['duration']=-1 if kind=='mp' else 50
+            row['prepared']['returns'].append(target_return)
+            value['originalReturn'].update(allocated=True,events=[dict(boundary=event['boundary'],phase=event['phase'],succeeded=event['boundary']=='finish')for event in target_return['events']])
+            for snapshot in (row['client'],row['server'],final):snapshot['items']['target']['counts']=dict(actor=1,root=0,source=1)
+            last.update(state='completed',candidates=1,observedPreparation=True,plannedTransfers=1)
+        else: last.update(state=False,candidates=0,observedPreparation=False,plannedTransfers=0)
     return result
 
 

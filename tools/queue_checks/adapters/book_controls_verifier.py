@@ -608,7 +608,12 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
         errors.extend(native_request_errors(row, case, selection, ids))
         errors.extend(native_transfer_stop_errors(row, case, selection, ids))
         errors.extend(restoration_errors(row, case, selection, admissions))
-        errors.extend(performance_errors(row.get('performance'), case, enabled, precise=selection.get('options', {}).get('precise_timing') is True))
+        restoration_profile = selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
+        if restoration_profile:
+            if row.get('performance') is not False:
+                errors.append('Restoration profile must not claim the separate synthetic performance bank')
+        else:
+            errors.extend(performance_errors(row.get('performance'), case, enabled, precise=selection.get('options', {}).get('precise_timing') is True))
         errors.extend(handler_timing_errors(boundary.get('ui'), selection.get('options', {}).get('precise_timing') is True, enabled))
         if isinstance(row.get('performance'), dict) and row['performance'].get('queueCount') != len(boundary.get('queue', [])):
             errors.append('Timing queue shape differs from the real edit boundary')
@@ -1464,7 +1469,7 @@ def verify(root, selection, catalog):
         if [r.get('case') for r in stop_rows] != expected_stops:
             issues.append('Native stop return receipts missing, duplicated or reordered')
         timing_rows = raw(text, 'PERFORMANCE')
-        if [r.get('case') for r in timing_rows] != cases: issues.append('Timing evidence missing, duplicated or reordered')
+        if [r.get('case') for r in timing_rows] != ([] if restoration else cases): issues.append('Timing evidence missing, duplicated or reordered')
         debts, failure_uis = raw(text, 'BLOCKED_RETURN'), raw(text, 'FAILURE_UI')
         expected_failures = [case for case in cases if case in CAPACITY_CASES or selection['kind'] == 'sp' and case in FAVORITE_CASES] if selection['mode'] == 'toolkit' else []
         if [r.get('case') for r in debts] != expected_failures or [r.get('case') for r in failure_uis] != expected_failures:
@@ -1503,7 +1508,7 @@ def verify(root, selection, catalog):
             expected_open = [dict({k:v for k,v in gap.items() if k not in ('resolved', 'resolvedAt')}, emitted=True) for gap in expected_gaps]
             if gap_rows != expected_open or converged != expected_gaps:
                 errors.append('Raw exact replica gap/convergence receipts differ from final observed episodes')
-            if [r for r in timing_rows if r.get('case') == case] != [row.get('performance')]:
+            if [r for r in timing_rows if r.get('case') == case] != ([] if restoration else [row.get('performance')]):
                 errors.append('Raw performance evidence differs from the qualified case')
             if case in expected_failures:
                 debt_rows = [r for r in debts if r.get('case') == case]

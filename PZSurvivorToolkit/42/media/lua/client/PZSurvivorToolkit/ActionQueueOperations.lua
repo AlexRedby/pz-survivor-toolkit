@@ -40,7 +40,7 @@ local bulkBinding = Bulk and Bulk.transferBinding
 local bulkGuard, bulkGuarded = Bulk and Bulk.guardTransfer, Bulk and Bulk.isGuardedTransfer
 local returnGlobals, returnToolkit = _G, PZSurvivorToolkit
 local returnSettings = returnToolkit.Settings
-local returnEnabled = returnSettings and returnSettings.actionQueue
+local returnEnabled = returnSettings and returnSettings.actionQueue; local independentGuardedReturn
 local returnType, returnMeta, returnPairs, returnCall = type, getmetatable, pairs, pcall
 local function returnOwn(action, wanted)
     for key, value in returnPairs(action) do if key == wanted then return value end end
@@ -53,7 +53,7 @@ local function guardedReturn(action)
         or returnToolkit.BulkActions ~= Bulk or returnSettings.actionQueue ~= returnEnabled
         or returnType(returnEnabled) ~= "function" or returnType(bulkBinding) ~= "function"
         or Bulk.transferBinding ~= bulkBinding or Bulk.guardTransfer ~= bulkGuard or Bulk.isGuardedTransfer ~= bulkGuarded
-        or returnEnabled() ~= true then return end
+        or returnEnabled() ~= true and not (returnType(independentGuardedReturn) == "function" and independentGuardedReturn(action)) then return end
     local ok, lease, layer = returnCall(bulkBinding, action, returnMethods.stop)
     if not ok or returnType(lease) ~= "function" or returnType(layer) ~= "table" or returnMeta(layer)
         or layer.stop ~= returnMethods.stop or layer.wrappedStop ~= returnOwn(action, "stop")
@@ -548,7 +548,7 @@ end
 -- Own optional returns are ordered behind a proved pending body, not linked
 -- user actions. The public addAfter wrapper intentionally links its endpoints;
 -- use the captured native insertion only for a fresh private Settlement lease.
-local optionalQueueClass = ISTimedActionQueue
+local optionalQueueClass = ISTimedActionQueue; local optionalInsertionScope
 local optionalInsertionProof, optionalInsertionTrusted
 function Operations.insertOptionalReturn(body, action, lease)
     if type(lease) ~= "function" or type(body) ~= "table" or type(action) ~= "table"
@@ -569,8 +569,12 @@ function Operations.insertOptionalReturn(body, action, lease)
     local queue = optionalQueueClass.queues[body.character]
     local current, list = queue and queue.current, queue and queue.queue
     local index = queue and queue:indexOf(body)
+    local previousInsertion = optionalInsertionScope
+    optionalInsertionScope = action
+    local nativeOk, nativeAllowed = pcall(nativeReturn, action)
+    optionalInsertionScope = previousInsertion
     if not current or list[1] ~= current or not index or index <= 1
-        or queue:indexOf(action) ~= -1 or not nativeReturn(action) or not nativeAdditionAllowed(action)
+        or queue:indexOf(action) ~= -1 or not nativeOk or nativeAllowed ~= true or not nativeAdditionAllowed(action)
         or lease() ~= true then return end
     local function unchanged()
         return ISTimedActionQueue == optionalQueueClass and optionalQueueClass.queues[body.character] == queue
@@ -786,4 +790,17 @@ end
 -- Shared observation belongs to queue intake, independently of family modules.
 require "PZSurvivorToolkit/ActionQueueRestoration"
 
+-- Editor-disabled singleton guards retain their exact Bulk receipt, but only
+-- an existing private restoration episode may use it for native execution.
+independentGuardedReturn = function(action)
+    if optionalInsertionScope ~= action then return false end
+    local settlement = returnToolkit.ActionQueueSettlement
+    local active = settlement and settlement.restorationActive
+    local proof = require "PZSurvivorToolkit/SourceProof"
+    if returnType(settlement) ~= "table" or returnMeta(settlement) ~= nil
+        or returnType(active) ~= "function" or not proof.closure(active, "ActionQueueSettlement.lua") then return false end
+    local watch = proof.captureBindings({{owner=returnToolkit,keys={"ActionQueueSettlement"}},
+        {owner=settlement,keys={"restorationActive"}}})
+    return watch and watch() and active(action) == true and watch() or false
+end
 return Operations

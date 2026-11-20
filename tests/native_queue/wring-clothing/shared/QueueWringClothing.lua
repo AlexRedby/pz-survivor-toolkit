@@ -165,7 +165,7 @@ function F.assertPreparedSlots(player,items,catalog)
   end
  end
 end
-function F.prepare(player,case,mode,placement,proof,previous,profile,restoration)
+function F.prepare(player,case,mode,placement,proof,previous,profile,restoration,independent)
  local scenario=require 'QueueWringScenario';local selectedCase=case;case=scenario.baseCase(case)
  assert(profile==nil or type(profile)=='boolean','invalid capacity profile selection')
  profile=profile==true and case=='worn-bag'
@@ -185,6 +185,7 @@ function F.prepare(player,case,mode,placement,proof,previous,profile,restoration
   source=assert(shelf:getContainer());source:setType('shelf');source:setCapacity(100);source:setExplored(true)
  end
  local ids={case=selectedCase,mode=mode,restoration=restoration==true,origin=placement,placementProof=proof,items={},source={kind=case,bag=bag and bag:getID()or false,world=shelf and identity(shelf)or false}}
+ if independent then ids.independentRestoration=true end
  ids.returnControl=scenario.control(selectedCase)
  if case=='wear-swap'then ids.wearSwap=true;ids.nativeWearSetup=true;ids.initialEquipment=F.equipment(player)end
  local state={player=player,ids=ids,source=source,bag=bag,shelf=shelf,items={}}
@@ -303,12 +304,12 @@ function F.verify(s)
  for _,name in ipairs(F.namesFor(s.ids))do
   local item=value.items[name];local cap=s.ids.items[name].cap
   local restored=(name=='target'or s.ids.source.kind=='worn-bag'and name=='cancelled')and(s.ids.source.kind=='worn-bag'or s.ids.source.kind=='world')
-  if s.ids.restoration and s.ids.mode=='native'then restored=false end
+  if s.ids.restoration and s.ids.mode=='native'and not s.ids.independentRestoration then restored=false end
   local stopped=s.ids.returnControl=='cancel'or s.ids.returnControl=='cancel-toggle'
-  if s.ids.returnControl and name=='target'then restored=stopped and s.ids.mode=='toolkit'end
+  if s.ids.returnControl and name=='target'then restored=stopped and s.ids.mode=='toolkit'or s.ids.independentRestoration and(s.ids.returnControl=='keep'or s.ids.returnControl=='toggle'or s.ids.returnControl=='toggle-off')end
   local expectedRoot=restored and 0 or 1
   local expectedActor=restored and s.ids.source.kind=='world'and 0 or 1
-  if s.detachedSource and name=='cancelled'and s.ids.mode=='toolkit'then expectedActor=0 end
+  if s.detachedSource and name=='cancelled'and(s.ids.mode=='toolkit'or s.ids.independentRestoration)then expectedActor=0 end
   local expectedSource=(s.ids.source.kind=='root'or s.ids.source.kind=='worn'or s.ids.source.kind=='worn-prepared'or restored)and 1 or 0
   local expectedWorn=s.ids.wornPrepared and name=='cancelled'and s.ids.mode=='toolkit'or false
   if s.ids.wearSwap then expectedRoot=1;expectedActor=1;expectedSource=1;expectedWorn=name=='incoming'end

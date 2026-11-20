@@ -31,8 +31,8 @@ def intent_sample(kind='sp', mode='toolkit', late_ack=False, complete=False):
                                            duration=50, itemId=spec['id'], itemType=spec['type'], primary=True, twoHands=False,
                                            callbacksUntouched=True, started=True, progress=True,
                                            startedAt=row['commands'][-1]['startedAt'] + 1000, nativeRef=native, events=events,
-                                           beforeEffect=dict(loanState='active' if enabled else False,
-                                                             debt=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission') if enabled else False,
+                                           beforeEffect=dict(loanState='active',
+                                                             debt=dict(id=7, itemId=spec['id'], itemType=spec['type'], state='blocked', reason='admission'),
                                                              canonicalRoot=True, primary=copy.deepcopy(baseline['primary']))))
     return result
 
@@ -95,7 +95,7 @@ class WringExplicitIntentTests(unittest.TestCase):
             if field == 'beforeEffect': del intent[field]
             else: del intent['beforeEffect'][field]
             self.assertTrue(a.check_case(*result), field)
-        for field, value in [('loanState', 'active'), ('debt', dict(id=7))]:
+        for field, value in [('loanState', False), ('debt', dict(id=7))]:
             result = intent_sample(mode='native'); result[0]['returnControl']['intent']['beforeEffect'][field] = value
             self.assertTrue(a.check_case(*result), field)
 

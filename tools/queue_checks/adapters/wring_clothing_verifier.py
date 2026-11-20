@@ -121,35 +121,37 @@ def _prepared(row, selection):
                 or not _number(start['wetWeight']) or not spec['weight'] <= start['wetWeight'] <= spec['wetWeight'] + .01
                 or start['worn'] is not False or not _number(start['wetness']) or not 10 < start['wetness'] <= 100):
                 raise ValueError('real body start lacked exact root item after native fetch')
-    wanted = {ids['items'][name]['id']: ids['items'][name]['type'] for name in (('target',) if editing else ('target', 'cancelled'))}
-    returned = set(); returns = value['returns']
     native_returns = selection.get('options', {}).get('wring_restoration_provider') == 'native-returns'
+    independent = native_returns and not editing
     control = row['ids'].get('returnControl')
-    if control in ('unavailable', 'intent', 'toggle-off', 'toggle'):
-        if returns != []: raise ValueError('fenced unallocated return unexpectedly executed')
+    wanted = {ids['items'][name]['id']: ids['items'][name]['type'] for name in (('target',) if editing else ('target', 'cancelled'))}
+    returns = value['returns']
+    if type(returns) is not list: raise ValueError('native return observation missing')
+    target_id = ids['items']['target']['id']
+    target_returns = [receipt for receipt in returns if any(item.get('id')==target_id for item in receipt.get('items',[]))]
+    if control in ('unavailable','intent') or control in ('toggle-off','toggle','keep') and editing or independent and control in ('cancel','cancel-toggle'):
+        if target_returns: raise ValueError('fenced unallocated return unexpectedly executed')
+        wanted.pop(target_id,None)
+    elif control == 'full':
+        if len(target_returns)>1: raise ValueError('full-source duplicate generated returns')
+        for receipt in target_returns: _refused_return(receipt,row,selection)
+        returns = [receipt for receipt in returns if receipt not in target_returns]
+        wanted.pop(target_id,None)
+    if not independent and not wanted:
+        if returns: raise ValueError('unrequested return observation')
         return
-    if control == 'keep' and editing:
-        if returns != []: raise ValueError('kept pending return unexpectedly executed')
-        return
-    if control == 'full' and editing:
-        if type(returns) is not list or len(returns) > 1: raise ValueError('full-source duplicate generated returns')
-        for receipt in returns:
-            _refused_return(receipt, row, selection)
-        return
-    if native_returns and not editing:
-        if returns != []: raise ValueError('queue-off P4-free control unexpectedly returned clothing')
-        return
-    if type(returns) is not list or not returns: raise ValueError('native return observation missing')
-    if native_returns and len(returns) != 1: raise ValueError('native restoration requires exactly one generated return')
+    if native_returns and len(returns)!=len(wanted): raise ValueError('native restoration requires one generated return per exact loan')
+    if wanted and not returns: raise ValueError('native return observation missing')
+    returned=set()
     for receipt in returns:
         if native_returns:
-            if _stopping(row):
+            if _stopping(row) and any(member['id']==target_id for member in receipt['items']):
                 if (receipt.get('bodyStopped') is not True or receipt.get('bodySettled', False) is not False
                     or receipt.get('tailStarted') is not False or receipt.get('tailRef') != commands[-1]['actionRef']):
                     raise ValueError('required return started without exact native body stop')
             elif receipt.get('bodySettled') is not True:
                 raise ValueError('generated return started before exact wring body settled')
-        if control in ('cancel', 'cancel-toggle') and receipt.get('actionRef') != row['returnControl']['requiredRef']:
+        if control in ('cancel', 'cancel-toggle') and not independent and receipt.get('actionRef') != row['returnControl']['requiredRef']:
             raise ValueError('required cancellation return identity differs')
         if (type(receipt['actionRef']) is not str or not receipt['actionRef'] or receipt['type'] != 'ISInventoryTransferAction'
             or receipt['from'] != 'root' or receipt['toBag'] != value['sourceBag'] or receipt['allowMissing'] is not native_returns
@@ -159,6 +161,8 @@ def _prepared(row, selection):
         if (type(members) is not list or not members or len({item['id'] for item in members}) != len(members)
             or any(type(item['id']) is not int or wanted.get(item['id']) != item['type'] for item in members)):
             raise ValueError('P4 return retargeted an unearned/wrong item')
+        if independent and (len(members)!=1 or any(member['id'] in returned for member in members)):
+            raise ValueError('independent singleton return replayed or merged another loan')
         returned.update(item['id'] for item in members)
         events = receipt['events']
         if type(events) is not list or not events: raise ValueError('native P4 return callbacks missing')
@@ -174,7 +178,7 @@ def _prepared(row, selection):
                 finished = finished or event['phase'] == 'perform'
             else: raise ValueError('unsuccessful/unpaired native P4 return callback')
         if opened or not finished: raise ValueError('native P4 return perform did not finish')
-        if control in ('cancel', 'cancel-toggle'):
+        if control in ('cancel', 'cancel-toggle') and not independent:
             _required_callbacks(receipt['events'])
     if returned != set(wanted): raise ValueError('native P4 return omitted exact borrowed identity')
 
@@ -204,35 +208,39 @@ def _restoration(row, selection):
     if not enabled:
         if 'restoration' in row: raise ValueError('unrequested restoration receipt')
         return
-    spec = row['ids']['items']['target']; toolkit = selection['mode'] == 'toolkit'
+    spec = row['ids']['items']['target']; independent = selection['mode']=='native' and selection.get('options', {}).get('wring_restoration_provider')=='native-returns'
+    toolkit = selection['mode'] == 'toolkit' or independent
+    if independent and (row.get('independent') != dict(queueEnabledAtLoad=False,queueEnabledAtStart=False,queueEnabledAtFinal=False)
+                        or any(value is not False for value in row['independent'].values())):
+        raise ValueError('independent restoration changed the actual editor setting')
     samples = row.get('restoration', {}).get('samples', [])
     if len(samples) != 3: raise ValueError('missing P4-free loan transitions')
     returned = row['prepared']['returns']; control = row['ids'].get('returnControl')
     for sample, (point, state, planned) in zip(samples, (('queued', 'prepare', 0), ('body', 'active', 0), ('final', 'completed', 1))):
         if point == 'final' and control and control not in ACTIVE_CONTROLS:
-            state = 'waived'
-            planned = sample.get('plannedTransfers') if control == 'full' else 0
+            state = 'completed' if independent and control=='keep' else 'active' if independent and control in ('full','unavailable') else 'waived'
+            planned = sample.get('plannedTransfers') if control == 'full' else 1 if independent and control=='keep' else 0
             if toolkit and (type(planned) is not int or planned not in (0, 1)):
                 raise ValueError('controlled final planned transfer count')
-        if point == 'final' and control in ('toggle-off', 'toggle', 'cancel-toggle'):
+        if point == 'final' and (control in ('toggle-off','toggle','cancel-toggle') and not independent or independent and control in ('cancel','cancel-toggle')):
             state, planned = False, 0
-        if point == 'final' and control == 'cancel':
+        if point == 'final' and control == 'cancel' and not independent:
             # Required cleanup owns a fresh token/record. This sample reads
             # the original body's steps, whose optional return never ran.
             planned = 0
         wanted = dict(case=row['ids']['case'], point=point, loaded=False, selected=False, itemId=spec['id'], itemType=spec['type'],
                       state=state if toolkit else False, candidates=1 if toolkit else 0,
                       observedPreparation=toolkit, plannedTransfers=planned if toolkit else 0)
-        if point == 'final' and control in ('toggle-off', 'toggle', 'cancel-toggle'):
+        if point == 'final' and (control in ('toggle-off','toggle','cancel-toggle') and not independent or independent and control in ('cancel','cancel-toggle')):
             wanted.update(candidates=0, observedPreparation=False)
         if point == 'body':
             if toolkit:
                 body_index, return_index, tail_index = (sample.get(k) for k in ('bodyIndex', 'returnIndex', 'tailIndex'))
                 if (not all(_positive(v) for v in (body_index, return_index, tail_index))
-                        or not body_index < return_index < tail_index or not control and len(returned) != 1):
+                        or not body_index < return_index < tail_index or not control and len(returned) != (2 if independent else 1)):
                     raise ValueError('generated return missing between exact body and tail')
                 wanted.update(bodyIndex=body_index, returnIndex=return_index, tailIndex=tail_index,
-                              returnRef=row['returnControl']['generatedRef'] if control else returned[0]['actionRef'])
+                              returnRef=row['returnControl']['generatedRef'] if control else next((receipt['actionRef'] for receipt in returned if any(member['id']==spec['id'] for member in receipt['items'])),False))
             else:
                 wanted.update(bodyIndex=sample.get('bodyIndex'), tailIndex=sample.get('tailIndex'), returnIndex=False, returnRef=False)
                 if not _positive(wanted['bodyIndex']) or not _positive(wanted['tailIndex']) or wanted['bodyIndex'] >= wanted['tailIndex']:
@@ -291,15 +299,15 @@ def _return_control(row, selection):
         or value['accepted'] is not (enabled or kind in ('full', 'unavailable', 'intent'))
         or value['policyMode'] != ('pending-return' if enabled and kind == 'keep' else False)
         or type(value['policyMode']) is not (str if enabled and kind == 'keep' else bool)
-        or (type(generated) is not str or not generated if enabled else generated is not False)
-        or enabled and generated in {command['actionRef'] for command in row['commands']}):
+        or type(generated) is not str or not generated
+        or generated in {command['actionRef'] for command in row['commands']}):
         raise ValueError('exact pending return/body/Keep intervention')
     snapshot = value['before']
     if snapshot['case'] != case or snapshot['source'] != ids['source'] or set(snapshot['items']) != set(NAMES):
         raise ValueError('return control snapshot identity')
     for name, item in snapshot['items'].items():
         item_spec = ids['items'][name]
-        counts = dict(actor=1, root=0, source=1) if enabled and name == 'cancelled' else dict(actor=1, root=1, source=0)
+        counts = dict(actor=1, root=0, source=1) if name == 'cancelled' else dict(actor=1, root=1, source=0)
         if (item['id'] != item_spec['id'] or item['type'] != item_spec['type'] or item['counts'] != counts
             or item['native'] != {key: item_spec[key] for key in ('bodyLocation', 'bodyLocationClass', 'nativeShoe', 'cap')}
             or item['worn'] is not False or not _number(item['weight']) or not 0 < item['weight'] <= item_spec['weight'] + .01
@@ -324,14 +332,11 @@ def _return_control(row, selection):
         or any(authority[key] is not True for key in ('roomBefore', 'root', 'authority'))
         or authority['roomAfter'] is not False or not _number(authority['at']) or authority['at'] < 0):
         raise ValueError('real full-source authority/room refusal')
-    if enabled:
-        blocked = value['blocked']
-        if (not _positive(blocked['id']) or blocked['itemId'] != spec['id'] or blocked['itemType'] != spec['type']
-            or blocked['state'] != 'blocked' or type(blocked['reason']) is not str or not blocked['reason']
-            or value['kept'] is not True):
-            raise ValueError('exact blocked optional return and explicit footer Keep')
-    elif value['blocked'] is not False or value['kept'] is not False:
-        raise ValueError('queue-off full-source control fabricated debt or Keep')
+    blocked = value['blocked']
+    if (not _positive(blocked['id']) or blocked['itemId'] != spec['id'] or blocked['itemType'] != spec['type']
+        or blocked['state'] != 'blocked' or type(blocked['reason']) is not str or not blocked['reason']
+        or value['kept'] is not enabled):
+        raise ValueError('exact blocked optional return and editor-scoped footer Keep')
 
 
 def _active_control(row, selection):
@@ -365,13 +370,11 @@ def _active_control(row, selection):
     elif value['blocked'] is not False:
         raise ValueError('native stop or paid cancellation fabricated unresolved return debt')
     refs = {command['actionRef'] for command in commands}
-    if enabled:
-        if (type(generated) is not str or not generated or generated in refs
-            or value['originalReturn'] != dict(actionRef=generated, allocated=False, events=[])
-            or value['originalReturn']['allocated'] is not False):
-            raise ValueError('original optional return allocated, ran or changed identity')
-    elif generated is not False or value['originalReturn'] is not False:
-        raise ValueError('queue-off control fabricated optional return')
+    if (type(generated) is not str or not generated or generated in refs
+        or value['originalReturn']['actionRef'] != generated
+        or value['originalReturn']['allocated'] is not (not enabled and not stopping)
+        or (value['originalReturn']['events'] != [] if enabled or stopping else not value['originalReturn']['events'])):
+        raise ValueError('original optional return allocated, ran or changed identity')
     if enabled and stopping:
         if type(required) is not str or not required or required in refs or required == generated:
             raise ValueError('cancellation lacked a fresh exact required return')
@@ -385,7 +388,7 @@ def _active_control(row, selection):
         raise ValueError('active control physical source identity')
     for name, item in snapshot['items'].items():
         spec = ids['items'][name]
-        counts = dict(actor=1, root=0, source=1) if enabled and name == 'cancelled' else dict(actor=1, root=1, source=0)
+        counts = dict(actor=1, root=0, source=1) if name == 'cancelled' else dict(actor=1, root=1, source=0)
         if (item['id'] != spec['id'] or item['type'] != spec['type'] or item['counts'] != counts
             or item['native'] != {key: spec[key] for key in ('bodyLocation', 'bodyLocationClass', 'nativeShoe', 'cap')}
             or item['worn'] is not False or item['weight'] != spec['weight']
@@ -457,7 +460,7 @@ def _active_control(row, selection):
 def _unavailable_source(row, selection):
     ids = row['ids']; value = row['returnControl']; enabled = selection['mode'] == 'toolkit'
     spec = ids['items']['target']; cancelled = ids['items']['cancelled']; authority = value['authority']
-    contents = [dict(id=cancelled['id'], type=cancelled['type'])] if enabled else []
+    contents = [dict(id=cancelled['id'], type=cancelled['type'])]
     if (authority['case'] != ids['case'] or authority['itemId'] != spec['id'] or authority['itemType'] != spec['type']
         or authority['bagId'] != ids['source']['bag'] or authority['bagType'] != 'Base.Bag_Military'
         or any(authority[key] is not True for key in ('bagRootBefore', 'bagWornBefore', 'root', 'authority'))
@@ -477,7 +480,7 @@ def _unavailable_source(row, selection):
         raise ValueError('SP source detachment was not synchronous')
     expected = copy.deepcopy(before)
     expected['sourceDetached'] = after['sourceDetached']
-    if enabled and after['sourceDetached']:
+    if after['sourceDetached']:
         expected['items']['cancelled']['counts'] = dict(actor=0, root=0, source=1)
     if after != expected:
         raise ValueError('detachment changed exact garment or unrelated physical state')
@@ -535,17 +538,14 @@ def _explicit_intent(row, selection):
         raise ValueError('later exact native primary intent/progress without manual Keep')
     before = intent['beforeEffect']
     _equipment(dict(worn=[], primary=before['primary'], secondary=False))
-    if (before['loanState'] != ('active' if enabled else False)
-        or type(before['loanState']) is not (str if enabled else bool)
+    if (before['loanState'] != 'active'
+        or type(before['loanState']) is not str
         or before['canonicalRoot'] is not True or before['primary'] != baseline['primary']):
         raise ValueError('later native intent must retain active loan before hand effect')
     debt = before['debt']
-    if enabled:
-        if (not _positive(debt['id']) or debt['itemId'] != spec['id'] or debt['itemType'] != spec['type']
-            or debt['state'] != 'blocked' or type(debt['reason']) is not str or not debt['reason']):
-            raise ValueError('later intent lost exact blocked debt before native effect')
-    elif debt is not False:
-        raise ValueError('queue-off intent fabricated optional return debt')
+    if (not _positive(debt['id']) or debt['itemId'] != spec['id'] or debt['itemType'] != spec['type']
+        or debt['state'] != 'blocked' or type(debt['reason']) is not str or not debt['reason']):
+        raise ValueError('later intent lost exact blocked debt before native effect')
     events = intent['events']
     if type(events) is not list: raise ValueError('native primary intent lifecycle')
     # The engine dispatches the native phases independently. Require complete
@@ -978,6 +978,8 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
             or type(selection.get('options', {})) is not dict):
             raise ValueError('fixture/selection schema')
         case = ids['case']
+        if ids.get('independentRestoration',False) is not (selection['mode']=='native' and selection.get('options',{}).get('wring_restoration_provider')=='native-returns'):
+            raise ValueError('independent restoration expectation differs from authority')
         if ids != prepared or case not in (*CASES, *CONTROL_CASES) or ids['mode'] != selection['mode'] or row['server'] != verified:
             raise ValueError('authority or selected identity')
         if case=='wear-swap':
@@ -1049,12 +1051,9 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
                 spec = specs[name]
                 expected_native = {key: spec[key] for key in ('bodyLocation', 'bodyLocationClass', 'nativeShoe', 'cap')}
                 expected_counts = _counts(case, name, final)
-                if final and ids.get('returnControl') == 'unavailable' and group_editing and name == 'cancelled':
+                if final and ids.get('returnControl') == 'unavailable' and name == 'cancelled':
                     expected_counts = dict(actor=0, root=0, source=1)
-                if final and ids.get('returnControl') and name == 'target' and not (_stopping(row) and group_editing):
-                    expected_counts = dict(actor=1, root=1, source=0)
-                if (final and case == 'worn-bag' and name in ('target', 'cancelled') and selection['mode'] == 'native'
-                        and selection.get('options', {}).get('wring_restoration_provider') == 'native-returns'):
+                if final and ids.get('returnControl') and name == 'target' and not (_stopping(row) and group_editing) and not(ids.get('independentRestoration') and ids.get('returnControl') in ('keep','toggle','toggle-off')):
                     expected_counts = dict(actor=1, root=1, source=0)
                 if (item['id'] != spec['id'] or item['type'] != spec['type'] or item['counts'] != expected_counts
                     or item['native'] != expected_native

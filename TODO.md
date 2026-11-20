@@ -16,7 +16,7 @@
 
 # Automatic restoration migration
 
-- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R04 (native book returns and wringing boundaries) on 42.22.2 without P4 and map the selected pack's operation policies and generic pickup/use paths to the acceptance rows (R10).
+- [ ] Follow the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Next qualify R05 for displaced worn slots, a selected-pack clothing transformation and a lit flashlight. Preserve later explicit equipment and activation choices, and reuse the accepted belt-tool evidence.
 - [ ] Finish the remaining item, equipment, output, concurrency and settings rows in that plan. Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
@@ -43,6 +43,10 @@ Implementation and migration are conditional on the performance gate in [the des
 - [ ] Retire the legacy queue-capacity algorithm only after all applicable consumers have verified contracts, matching queue-off/on SP/Host controls and performance qualification. Recheck shipped component versions against main and record delivered behavior before release; do not install into the user's game automatically.
 
 # Queue edit and performance qualification
+
+- [ ] Reconcile the pending Equip integration fixture on B42.22.2. In `test_action_queue_equip.lua` the Policy case receives the fallback `cancelTailOnly` contract after loading the queue modules and fails its complete-owner assertion on the unchanged baseline. Establish whether the fixture or the source gate is stale before extending pending equip edit coverage.
+
+- [ ] Reconcile the separate shelf-book decision benchmark on B42.22.2: with P4 absent, the real `world.move-volume` gesture succeeded but the synthetic 32-member panel sample reported `Toolkit32 intended edit denied`. Check the specific rejected decision and whether its fixture meets the current capacity contract before using that sample for timing. The book restoration profile verifies gameplay separately.
 
 - [ ] Reconcile `test_action_queue_resource_comparisons.lua` eager spatial-read scenarios with the native action-lookup contract. Replacing an action metatable with function `__index` is already rejected as unavailable on unchanged main before the intended callback/read-order checks; preserve that safety boundary and exercise the source comparisons through a valid fixture.
 

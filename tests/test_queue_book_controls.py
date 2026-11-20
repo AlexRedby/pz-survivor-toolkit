@@ -1107,6 +1107,7 @@ os.exit(0)
         if enabled and lost: points.append(('blocked', 'active'))
         kept = lost or a.base_control(ids['control']) == 'return-child-cancel'
         points.append(('final', 'waived' if kept else 'completed'))
+        row['performance'] = False
         row['restoration'] = dict(provider='native-returns', samples=[
             dict(case=row['id'], point=point, loaded=False, selected=False, itemId=ids['front']['id'],
                  itemType=ids['front']['type'], state=state if enabled else False,
@@ -1124,6 +1125,22 @@ os.exit(0)
         selection['options']['book_restoration_provider'] = 'native-returns'
         return selection
 
+    def test_restoration_profile_excludes_synthetic_timing_receipts(self):
+        selection, client, server = self.log_bank(cases=['world.return-child-cancel'], restoration=True)
+        self.assertNotIn(adapter.PREFIX + 'PERFORMANCE ', client)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'client1-launch.log').write_text(client)
+            (root / 'server-launch.log').write_text(server)
+            self.assertEqual(a.verify(root, selection, {})['issues'], [])
+            forged = adapter.PREFIX + 'PERFORMANCE ' + json.dumps(dict(case='world.return-child-cancel'))
+            (root / 'client1-launch.log').write_text(client + '\n' + forged)
+            self.assertTrue(a.verify(root, selection, {})['issues'])
+        evidence = self.add_restoration(self.evidence('world.return-child-cancel'))
+        evidence[0]['performance'] = self.evidence('world.return-child-cancel')[0]['performance']
+        errors = a.check_case(evidence[0], 'world.return-child-cancel', selection, *evidence[1:])
+        self.assertTrue(any('synthetic performance bank' in error for error in errors))
+
     def test_restoration_selection_removes_only_p4_and_keeps_case_and_provider_gates(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
@@ -1140,7 +1157,7 @@ os.exit(0)
                 ('mods', self.restoration_selection()['mods'][:-1]),
                 ('mods', list(reversed(self.restoration_selection()['mods']))),
                 ('cases', list(reversed(adapter.RESTORATION_CASES))),
-                ('cases', ['world.move-volume']), ('cases', ['worn-bag.header-cancel']), ('cases', [])):
+                ('cases', ['root.move-volume']), ('cases', ['worn-bag.header-cancel']), ('cases', [])):
             selection = self.restoration_selection(); selection[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError): adapter.validate(selection)
         selection = self.selection(); selection['options']['book_restoration_provider'] = 'selected'
@@ -2527,7 +2544,7 @@ os.exit(0)
                 for marker,field in [('TRANSFER_STOP_ENTRY','nativeStopEntry'),('TRANSFER_STOP_RETURNED','nativeStopReturned')]:
                     if field in record: client.append(raw(marker,record[field]))
                 for sample in record.get('requestStates',[]):client.append(raw('NATIVE_REQUEST',sample))
-            client.append(raw('PERFORMANCE',row['performance']))
+            if not restoration: client.append(raw('PERFORMANCE',row['performance']))
             if active and case in adapter.ACTIVE_EDIT_CASES + adapter.DEVICE_ONLY_CASES:
                 row['activeEditObservation']=self.active_edit_receipt(row)
                 client.append(raw('ACTIVE_EDIT_OBSERVATION',row['activeEditObservation']))

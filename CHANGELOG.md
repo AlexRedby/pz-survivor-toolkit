@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.28
+
+- Without P4, cancelling only a book's return to a nearby shelf keeps it in inventory and lets the character finish reading.
+- Without P4, garments borrowed from a worn bag for wringing return after use even with the queue editor disabled. Two different garments queued in succession can each return. Explicitly equipping a wrung garment keeps it in hand and clears its pending return notice once the equip completes.
+
 ### 0.2.27
 
 - Without P4, running during tool collection for a pinned recipe returns tools already picked up to their original bags. In Host, a tool whose transfer was interrupted can also return once the server confirms the pickup and the tool arrives in inventory.

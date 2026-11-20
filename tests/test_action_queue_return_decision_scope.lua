@@ -21,7 +21,7 @@ loadfile=function(path)
         local source=text(path)
         source=instrument(source,'local function nativeMatches(action, snapshot, observingCleanup)','nativeMatches')
         source=instrument(source,'    local result = {Definitions.inspect(action, context)}','contracts')
-        source=instrument(source,'    for i = index + 1, #queue.queue do','tailMembers')
+        source=instrument(source,'    while i <= #queue.queue do','tailVisits')
         source=instrument(source,'    if not targetCheckersUnchanged() then return false, "unsupported_target_checker" end','tailSweeps')
         local export='\nreturn Policy'
         local first=assert(source:find(export,1,true))
@@ -189,7 +189,7 @@ approach.isAction=checker
 
 for _,size in ipairs({33,200})do
  sized(size);Counters={};assert(not policy.evaluateMove(queue,equip,reader).allowed)
- assert(not Counters.tailSweeps and not Counters.tailMembers,'unsupported size inspected the suffix')
+ assert(not Counters.tailSweeps and not Counters.tailVisits,'unsupported size inspected the suffix')
 end
 sized(32)
 -- A throwing decision must release its private scope before later raw checks.
@@ -295,7 +295,7 @@ local foreignOutput=setmetatable({},{__index=function()error('foreign output get
 assert(policy.evaluateMove(queue,equip,reader,false,foreignOutput).allowed,
     'foreign output table affected private authoritative analysis')
 local largest=ProfileResults[#ProfileResults].counters
-assert(largest.support==2 and largest.tailSweeps==1 and largest.tailMembers==30,
+assert(largest.support==2 and largest.tailSweeps==1 and largest.tailVisits==30,
     'one decision repeated its isolated-return suffix proof')
 assert(largest.contracts==5 and largest.nativeMatches==32,
     'tail-only setters rebuilt full planner contracts/native proofs')

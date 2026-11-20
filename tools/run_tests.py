@@ -93,7 +93,7 @@ SOURCE_CHECKS = {'test_device_action_target.lua': ('source-contract',), 'test_ac
  'test_action_queue.lua': ('source-contract',),
  'test_action_queue_borrowing_composition.lua': ('plain', 'singleton-guarded', 'merge-preserving', 'return-failure'),
  'test_action_queue_restoration_composition.lua': ('native-return', 'pending-keep', 'return-failure', 'provider-controls',
-                                                     'wring-return', 'wring-keep', 'wring-refusal', 'wring-provider-controls'),
+                                                     'wring-return', 'wring-keep', 'wring-refusal', 'wring-provider-controls', 'wring-editor-off'),
  'test_bulk_transfer_binding.lua': ('source-contract',),
  'test_action_queue_deferred_sources.lua': ('source-contract',),
  'test_action_queue_cart_transfer_binding.lua': ('native-branch-contract',),
