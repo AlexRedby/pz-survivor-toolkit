@@ -33,7 +33,7 @@ def control_observation(case):
     if case in v.HEAVY_CASES:
         ids['placement'] = dict(x=10, y=10, z=0); ids['heavyActor'] = 4
         ids['baseline']['heavy'] = v.heavy_physical(ids, 'root')
-    if case == 'cut-hair-scissors':
+    if case == 'cut-hair-scissors' or case in v.SHARED_CASES:
         ids.update(initialHair='Fabian', targetHair='Bald')
         ids['baseline']['appearance'].update(hair='Fabian', nonAttached=False)
     if case in v.BELT_CASES:
@@ -86,6 +86,33 @@ class RazorRestorationTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in a.definitions()['razor-restoration']['cases']], list(a.CASES))
         for kind in ('sp', 'mp'):
             a.validate(selection(kind))
+
+    def test_shared_editor_off_controls_complete_both_native_consumers(self):
+        from queue_checks.adapters import razor_shared_verifier
+        for kind in ('sp', 'mp'):
+            for case in ('shared-complete-full-origin', 'shared-complete-unavailable-origin'):
+                value = selection(kind); value['cases'] = [case]
+                value['options']['queue_editor_enabled'] = False
+                a.validate(value)
+                ids, _, _ = control_observation(case)
+                ids.update(initialHair='Fabian', targetHair='Bald')
+                ids['baseline']['appearance'].update(hair='Fabian', nonAttached=False)
+                result = v.expected(ids, True)
+                self.assertEqual(result['appearance']['beard'], ids['targetBeard'])
+                self.assertEqual(result['appearance']['hair'], ids['targetHair'])
+                self.assertEqual(result['origin']['sourceCount'], 0)
+                self.assertEqual(razor_shared_verifier.check_case({}, value, {}, {}),
+                                 ["Malformed shared razor evidence: 'ids'"])
+            for case in ('shared-full-origin', 'shared-unavailable-origin'):
+                value = selection(kind); value['cases'] = [case]
+                value['options']['queue_editor_enabled'] = False
+                with self.assertRaises(ValueError): a.validate(value)
+                ids, _, _ = control_observation(case)
+                ids.update(initialHair='Fabian', targetHair='Bald')
+                result = v.expected(ids, True)
+                self.assertEqual(result['appearance']['beard'], ids['initialBeard'])
+                self.assertEqual(result['appearance']['hair'], ids['targetHair'])
+                self.assertEqual(v.item_types(case)['razor'], 'Base.Scissors')
 
     def test_belt_receipts_require_exact_root_tool_and_native_newer_slot_request(self):
         # Receipt sub-schema only; never a fabricated successful native run.
@@ -154,7 +181,7 @@ class RazorRestorationTests(unittest.TestCase):
                                   'one-handed-axe', 'one-handed-axe-new-primary-intent',
                                   'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent',
                                   'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable',
-                                  'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'))
+                                  'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin'))
         for kind in ('sp', 'mp'):
             for cases in (list(a.CASES[:2]), *([case] for case in a.CASES), list(a.CASES[2:])):
                 value = selection(kind); value['cases'] = cases
@@ -215,6 +242,25 @@ class RazorRestorationTests(unittest.TestCase):
                 self.assertTrue(v.editor_errors(changed, value))
         self.assertEqual(v.editor_errors({}, selection()), [])
         self.assertTrue(v.editor_errors(ev, selection()))
+
+    def test_shared_editor_observer_accepts_admitted_unstarted_denial_only(self):
+        # Admission receipt sub-schema, never a fabricated native gameplay pass.
+        value = selection('sp'); value['cases'] = ['shared-complete-full-origin']
+        value['options']['queue_editor_enabled'] = False
+        action = dict(role='returned', actionRef='return', admittedAt=2, started=False, progress=False, events=[])
+        ev = dict(shared={'sameItem': True}, actions=[action],
+                  blocked=dict(returnAttempt=dict(actionRef='return', started=False)), editor=[
+                      dict(boundary='before-producer', at=1, ticks=0, actionRef=False, option=False, setting=False),
+                      dict(boundary='native-admission', at=2, ticks=1, actionRef='return', option=False, setting=False),
+                      dict(boundary='after-completion', at=3, ticks=2, actionRef=False, option=False, setting=False)])
+        self.assertEqual(v.editor_errors(ev, value), [])
+        for mutate in (lambda e: e['blocked']['returnAttempt'].update(actionRef='foreign'),
+                       lambda e: e['actions'][0].update(started=True),
+                       lambda e: e['actions'][0].update(progress=True),
+                       lambda e: e.pop('shared'),
+                       lambda e: e['actions'][0].update(role='second')):
+            changed=copy.deepcopy(ev);mutate(changed)
+            self.assertTrue(v.editor_errors(changed,value))
 
     def test_active_cancel_requires_native_stop_and_exact_canceled_host_ack(self):
         # Lifecycle sub-schema only: no fabricated successful native case/run.

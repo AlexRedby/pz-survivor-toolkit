@@ -4019,7 +4019,12 @@ function returnBatch.blockContinuation(entry)
     end
     return published
 end
+local sharedTool = require 'PZSurvivorToolkit/ActionQueueSharedTool'
+local advanceSharedTool = sharedTool and sharedTool.beforeAdvance
 function Settlement.advanceCleanupReturns(queue, current)
+    if advanceSharedTool and queue and queue.queue[3] and queue.queue[2].Type == 'ISQueueActionsAction' then
+        advanceSharedTool(queue, current)
+    end
     if not cleanupContinuationsIssued then return true end
     if not queue or queue.current ~= current or queue.queue[1] ~= current then return false end
     if current and retainedBindingSource.raw(current, cleanupWatchMarker) == true then

@@ -33,7 +33,7 @@ local evidence,actions,tracks,order={},{},{},{}
 local menu,cutMenu,primaryMenu,nativeMethods
 local originReceipt,originRequestedAt,heavyReceipt,heavyRequestedAt
 local observeCancelStop
-local function originCase()return ids.case=='full-origin'or ids.case=='unavailable-origin'or ids.case=='keep-return'end
+local function originCase()return F.sharedCase(ids.case)or ids.case=='full-origin'or ids.case=='unavailable-origin'or ids.case=='keep-return'end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.encode(row))end
@@ -63,6 +63,7 @@ local function exactApproach(action)
  return isContainerApproach(action,bag:getItemContainer(),getPlayer())==true
 end
 local function role(action)
+ if F.sharedCase(ids.case)and action.Type=='ISCutHair'then return 'second'end
  if action.Type==(ids.case=='cut-hair-scissors'and'ISCutHair'or'ISTrimBeard')then return 'trim'end
  if action.Type=='ISReadABook'then return 'tail'end
  if F.beltCase(ids.case)and action.Type=='ISDetachItemHotbar'then return 'slotDetach'end
@@ -86,7 +87,7 @@ local function track(action)
   if row.operation~=action.toolkitQueueOperation then
    local original=actions.trim and actions.trim.toolkitQueueOperation;local token=action.toolkitQueueOperation
    assert(F.cancelCase(ids.case)and evidence.control and row.role=='command'and not row.operationTransition
-    and row.actionRef==evidence.producerQueue[#evidence.producerQueue]and row.operation==original
+    and (F.sharedCase(ids.case)or row.actionRef==evidence.producerQueue[#evidence.producerQueue])and row.operation==original
     and token and token~=original and token~=actions.tail.toolkitQueueOperation and not action.action and not row.native,
     'operation changed outside exact preallocated canceled razor cleanup command')
    row.originalOperationRef=row.operationRef
@@ -363,6 +364,7 @@ local function produce()
   assert(list[position]and tracks[list[position]].actionRef==entry.actionRef and entry.sameToken and entry.actorSame
    and entry.queueEntrySame and q()==queue and queue.queue==list,'producer receipt escaped exact queue array/token/actor')
  end
+ if F.sharedCase(ids.case)then return end
  ISInventoryPaneContextMenu.readItem(assert(F.find(getPlayer(),ids.items.tail.id)),getPlayer():getPlayerNum())
  for _,action in ipairs(q().queue)do track(action)end
  assert(actions.tail and actions.tail.toolkitQueueOperation~=actions.trim.toolkitQueueOperation,'native independent reader tail missing')
@@ -427,11 +429,15 @@ local function keepBlocked()
  if not evidence.blocked then
   local tail=tracks[actions.tail]
   evidence.blocked={at=getTimestampMs(),debts=debts,snapshot=F.snapshot(state),tailRef=tail.actionRef,tailStarted=tail.started,tailProgress=tail.progress}
-  local panel=ownedPanel();local selected=panel.returnEntries and panel.returnEntries[panel.returnIndex or 1]
-  evidence.blocked.ui={source='ActionQueuePanel.KeepReturn',visible=panel:getIsVisible()and panel.keepReturnButton and panel.keepReturnButton:getIsVisible()or false,
-   id=selected and selected.id or false,itemId=selected and selected.itemId or false}
-  assert(evidence.blocked.ui.visible and evidence.blocked.ui.id==debts[1].id and evidence.blocked.ui.itemId==ids.items.razor.id,'exact blocked razor debt is absent from real footer')
-  panel:removeFromUIManager()
+  if editorOff then
+   evidence.blocked.ui={source='disabled-editor',visible=false,id=false,itemId=false,reason=false,tooltip=false}
+  else
+   local panel=ownedPanel();local selected=panel.returnEntries and panel.returnEntries[panel.returnIndex or 1]
+   evidence.blocked.ui={tooltip=panel.keepReturnButton and panel.keepReturnButton.tooltip or false,reason=selected and selected.reason or false,source='ActionQueuePanel.KeepReturn',visible=panel:getIsVisible()and panel.keepReturnButton and panel.keepReturnButton:getIsVisible()or false,
+    id=selected and selected.id or false,itemId=selected and selected.itemId or false}
+   assert(evidence.blocked.ui.visible and evidence.blocked.ui.id==debts[1].id and evidence.blocked.ui.itemId==ids.items.razor.id,'exact blocked razor debt is absent from real footer')
+   panel:removeFromUIManager()
+  end
   if actions.returned then
    local action=actions.returned;local attempt=tracks[action];local queued=false
    for _,candidate in ipairs(q().queue)do if candidate==action then queued=true end end
@@ -490,32 +496,55 @@ local function observe()
   if F.unavailableHeavy(ids.case)and not heavyRequestedAt then
    heavyRequestedAt=getTimestampMs();request('ChangeHeavy')
   end
+  if F.sharedCase(ids.case)and not evidence.shared then
+   local before=F.snapshot(state);local existing={};for _,action in ipairs(q().queue)do existing[action]=true end
+   ISCharacterScreen.onCutHair(getPlayer(),ids.targetHair,300)
+   for _,action in ipairs(q().queue)do track(action)end
+   local second=assert(actions.second,'actual second native consumer missing')
+   assert(second.item==trim.item and second.item:getID()==ids.items.razor.id and not second.action,'second consumer did not bind exact paid tool')
+   evidence.shared={at=getTimestampMs(),firstRef=row.actionRef,secondRef=tracks[second].actionRef,itemId=second.item:getID(),sameItem=second.item==trim.item,
+    firstOperation=tostring(trim.toolkitQueueOperation),secondOperation=tostring(second.toolkitQueueOperation),before=before,after=F.snapshot(state),producer='ISCharacterScreen.onCutHair',added={}}
+   for _,action in ipairs(q().queue)do if not existing[action]then evidence.shared.added[#evidence.shared.added+1]=tracks[action].actionRef end end
+   assert(F.same(before,evidence.shared.after)and second.toolkitQueueOperation~=trim.toolkitQueueOperation,'second producer changed physical state or shared consumer token')
+   ISInventoryPaneContextMenu.readItem(assert(F.find(getPlayer(),ids.items.tail.id)),getPlayer():getPlayerNum())
+   for _,action in ipairs(q().queue)do track(action)end
+   raw('SHARED',{case=ids.case,observation=evidence.shared})
+  end
   if F.cancelCase(ids.case)and not evidence.control then cancelActive(trim,row)end
-  if originCase()and not originRequestedAt then
+  if originCase()and not F.sharedCase(ids.case)and not originRequestedAt then
    originRequestedAt=getTimestampMs()
    evidence.control={source='authority.ChangeOrigin',input='authority-command',at=originRequestedAt,requestedAt=originRequestedAt,
     trimRef=row.actionRef,trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),before=F.snapshot(state),accepted=false}
    request('ChangeOrigin')
   end
  end
+ if F.sharedCase(ids.case)and actions.second then
+  local second=actions.second;local secondRow=tracks[second]
+  if secondRow.progress and q().current==second and(not isClient()or secondRow.receipt and T.ActionQueueAcknowledgements.state(second,secondRow.receipt)=='started')and not originRequestedAt then
+   assert(not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after,'second consumer preceded confirmed first cancel')
+   originRequestedAt=getTimestampMs();evidence.secondBoundary={at=originRequestedAt,actionRef=secondRow.actionRef,nativeRef=tostring(second.action),snapshot=F.snapshot(state),delta=second:getJobDelta()}
+   raw('SECOND_BOUNDARY',{case=ids.case,observation=evidence.secondBoundary});request('ChangeOrigin')
+  end
+ end
  if heavyReceipt and not evidence.heavyRemoval then
   evidence.heavyRemoval=heavyReceipt;raw('HEAVY_REMOVAL_CLIENT',heavyReceipt)
  end
  if originReceipt and not evidence.origin then
-  evidence.origin=originReceipt;evidence.control.accepted=true;evidence.control.acceptedAt=originReceipt.at
+  evidence.origin=originReceipt;if not F.sharedCase(ids.case)then evidence.control.accepted=true;evidence.control.acceptedAt=originReceipt.at end
   if isClient()and originReceipt.kind=='full'then
    local bag=assert(F.find(getPlayer(),ids.bag.id));local source=bag:getItemContainer();local razor=assert(F.find(getPlayer(),ids.items.razor.id))
-   assert(q().current==trim and trim:isStarted()and trim:getJobDelta()>0 and trim:getJobDelta()<1 and bag:getFullType()==ids.bag.type
+   local active=F.sharedCase(ids.case)and actions.second or trim
+   assert(q().current==active and active:isStarted()and active:getJobDelta()>0 and active:getJobDelta()<1 and bag:getFullType()==ids.bag.type
     and razor:getContainer()==getPlayer():getInventory()and getPlayer():getPrimaryHandItem()==razor,'capacity replica confirmation missed actual active trim')
    local replica={source='authority-confirmed-capacity',case=ids.case,at=getTimestampMs(),authorityAt=originReceipt.at,requestedAt=originRequestedAt,bagId=bag:getID(),itemId=razor:getID(),
-    capacityBefore=source:getCapacity(),roomBefore=source:hasRoomFor(getPlayer(),razor),trimRef=row.actionRef,trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),before=F.snapshot(state)}
+    capacityBefore=source:getCapacity(),roomBefore=source:hasRoomFor(getPlayer(),razor),trimRef=tracks[active].actionRef,trimNative=tostring(active.action),trimDelta=active:getJobDelta(),before=F.snapshot(state)}
    assert(originReceipt.authority==true and originReceipt.capacityAfter==0 and originReceipt.roomAfter==false and replica.capacityBefore>0 and replica.roomBefore,'capacity authority/replica intervention mismatch')
    -- ItemContainer capacity is fixture-local data; mirror only the exact authoritative intervention, as the native wring fixture does.
    source:setCapacity(0);replica.capacityAfter=source:getCapacity();replica.roomAfter=source:hasRoomFor(getPlayer(),razor);replica.after=F.snapshot(state)
    replica.unchanged=F.same(replica.before,replica.after);assert(replica.capacityAfter==0 and not replica.roomAfter and replica.unchanged,'full origin replica did not preserve exact native inventory')
    evidence.originReplica=replica;raw('ORIGIN_REPLICA',replica)
   end
-  raw('CONTROL',{case=ids.case,observation=evidence.control});raw('ORIGIN_CLIENT',originReceipt)
+  if not F.sharedCase(ids.case)then raw('CONTROL',{case=ids.case,observation=evidence.control})end;raw('ORIGIN_CLIENT',originReceipt)
  end
  if originCase()then keepBlocked()end
  if ids.case=='belt-scissors-replace'and row.progress and q().current==trim and not evidence.replacement then
@@ -593,7 +622,11 @@ require('QueuePreflight').onTick(Events,function()
    assert(actions.trim and tracks[actions.trim].started and tracks[actions.trim].progress,'real native trim did not progress')
    assert(actions.tail and tracks[actions.tail].started and tracks[actions.tail].progress,'independent native reader did not progress')
    local debts=T.ActionQueueSettlement.blockedReturns(player)
-   if F.beltCase(ids.case)then
+   if F.sharedCase(ids.case)then
+    assert(evidence.shared and evidence.secondBoundary and tracks[actions.second].started and tracks[actions.second].progress,'shared exact second consumer did not complete')
+    assert((not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after)and evidence.origin and evidence.blocked,'shared cancel/origin/visible debt evidence missing')
+    assert(#debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked','shared retained tool debt differs')
+   elseif F.beltCase(ids.case)then
     assert(not actions.pickup and not actions.returned and #debts==0,'belt tool created inventory loan/debt')
     if ids.case=='belt-scissors-replace'then assert(evidence.replacement and actions.slotAttach and actions.slotDetach ,'newer native slot intent lost native actions')
     else assert(actions.restore,'belt grooming hand restoration missing')end

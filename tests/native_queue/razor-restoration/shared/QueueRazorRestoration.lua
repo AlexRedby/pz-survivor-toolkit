@@ -1,7 +1,9 @@
 -- Authority-only seeds/interventions; native queue work is never synthesized.
 local F={}
+function F.sharedCase(case)return case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='shared-complete-full-origin'or case=='shared-complete-unavailable-origin'end
+function F.unavailableOrigin(case)return case=='unavailable-origin'or case=='shared-unavailable-origin'or case=='shared-complete-unavailable-origin'end
 function F.beltCase(case)return case=='belt-scissors'or case=='belt-scissors-cancel'or case=='belt-scissors-replace'end
-function F.cancelCase(case)return case=='cancel-active'or case=='belt-scissors-cancel'end
+function F.cancelCase(case)return case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
 function F.beltSnapshot(s)
  if not F.beltCase(s.ids.case)then return end
  local p=s.player;local tool=assert(F.find(p,s.ids.items.razor.id));local replacement=assert(F.find(p,s.ids.items.replacement.id))
@@ -137,6 +139,15 @@ function F.transferSnapshot(s,role)
   bagCanonical=root:getItemById(s.ids.bag.id)==bag and bag:getContainer()==root and s.player:getWornItems():contains(bag)}
 end
 function F.observeTransferAuthority(s)
+ if s and F.sharedCase(s.ids.case)then
+  local physical=F.transferSnapshot(s,'pickup')
+  assert(physical.sourceCount+physical.destinationCount==1 and physical.canonical,'shared authoritative exact tool count/identity changed')
+  local location=physical.destinationCount==1 and'root'or'bag'
+  local previous=s.sharedTransferLast or'bag';s.sharedTransferLast=location
+  if location==previous then return end
+  local role=location=='root'and'pickup'or'returned';local row=F.transferSnapshot(s,role)
+  s.transfers=s.transfers or{};s.transfers[#s.transfers+1]=row;return row
+ end
  if not s or s.returnObserved or F.beltCase(s.ids.case)then return end
  local role=s.pickupObserved and'returned'or'pickup'
  if role=='returned'and(s.ids.handAckDelay or not F.returnedCase(s.ids.case))then return end
@@ -165,7 +176,7 @@ end
 function F.prepare(player,case,target,proof,previous)
  assert(not isClient()and P.atCentered(player,target),'authority must be at the prepared square')
  assert(not player:isFemale(),'native male character creation required for beard trimming')
- assert((F.beltCase(case)or F.heavyCase(case)or F.mandatoryCase(case)or({['restore-success']=true,['one-handed-axe']=true,['one-handed-axe-new-primary-intent']=true,['two-handed-axe']=true,['two-handed-axe-new-primary-intent']=true,['empty-primary']=true,['new-primary-intent']=true,['cancel-active']=true,['full-origin']=true,['unavailable-origin']=true,['keep-return']=true,['trim-scissors']=true,['cut-hair-scissors']=true})[case]),'unknown razor case')
+ assert((F.sharedCase(case)or F.beltCase(case)or F.heavyCase(case)or F.mandatoryCase(case)or({['restore-success']=true,['one-handed-axe']=true,['one-handed-axe-new-primary-intent']=true,['two-handed-axe']=true,['two-handed-axe-new-primary-intent']=true,['empty-primary']=true,['new-primary-intent']=true,['cancel-active']=true,['full-origin']=true,['unavailable-origin']=true,['keep-return']=true,['trim-scissors']=true,['cut-hair-scissors']=true})[case]),'unknown razor case')
  if previous then F.dispose(previous)end
  assert(not player:getPrimaryHandItem()and not player:getSecondaryHandItem(),'authority seed requires empty initial hands')
  local root=player:getInventory();local bag=assert(root:AddItem('Base.Bag_Military'));local source=bag:getItemContainer();source:setExplored(true)
@@ -173,7 +184,7 @@ function F.prepare(player,case,target,proof,previous)
  local ids={case=case,placement=P.target(target),placementProof=proof,bag={id=bag:getID(),type=bag:getFullType()},items={},initialBeard='LongScruffy',targetBeard='Moustache'}
  local config=require 'QueueTestSelection'
  if config.options and config.options.razor_hand_ack_delay_ms~=nil then ids.handAckDelay=true end
- local cut=case=='cut-hair-scissors'
+ local cut=case=='cut-hair-scissors'or F.sharedCase(case)
  if cut then ids.initialHair='Fabian';ids.targetHair='Bald' end
  local s={player=player,ids=ids,bag=bag}
  local types={razor=(F.beltCase(case)or case=='trim-scissors'or cut)and'Base.Scissors'or'Base.Razor',previous=F.heavyCase(case)and'Base.StoneAnvil'or F.mandatoryType(case)or F.axeCase(case)and'Base.Axe'or'Base.Hammer',replacement='Base.Screwdriver',tail='Base.BookCarpentry1'}
@@ -250,7 +261,8 @@ end
 function F.expected(ids,authorityWire)
  local function clone(value)if type(value)~='table'then return value end;local copy={};for k,v in pairs(value)do copy[k]=clone(v)end;return copy end
  local row=clone(ids.baseline)
- if ids.case=='cut-hair-scissors'then row.appearance.hair=ids.targetHair;row.appearance.nonAttached=false
+ if ids.case=='cut-hair-scissors'or F.sharedCase(ids.case)then row.appearance.hair=ids.targetHair;row.appearance.nonAttached=false
+  if F.sharedCase(ids.case)then row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  else row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  if ids.case=='empty-primary'then row.primary=false
  else row.primary=ids.items[ids.handAckDelay and'razor'or F.intentCase(ids.case)and'replacement'or'previous'].id end
@@ -274,7 +286,7 @@ function F.expected(ids,authorityWire)
   row.origin.sourceCount=0
   for _,item in ipairs(row.items)do if item.id==ids.items.razor.id then item.container='root'end end
  end
- if ids.case=='unavailable-origin'then
+ if F.unavailableOrigin(ids.case)then
   row.origin.container='unavailable';row.origin.worn=false
   for _,item in ipairs(row.items)do if item.id==ids.bag.id then item.container='unavailable'end end
   for i=#row.worn,1,-1 do if row.worn[i].id==ids.bag.id then table.remove(row.worn,i)end end
@@ -285,9 +297,9 @@ end
 function F.changeOrigin(s,requestedAt)
  assert(not isClient()and not s.originChanged,'origin intervention requires fresh authority')
  local player,bag=s.player,s.bag;local root=player:getInventory();local razor=assert(F.find(player,s.ids.items.razor.id))
- assert(razor:getContainer()==root and player:getPrimaryHandItem()==razor and player:getHumanVisual():getBeardModel()==s.ids.initialBeard,'origin intervention missed active borrowed razor')
+ assert(razor:getContainer()==root and player:getPrimaryHandItem()==razor and player:getHumanVisual():getBeardModel()==(F.sharedCase(s.ids.case)and not F.cancelCase(s.ids.case)and s.ids.targetBeard or s.ids.initialBeard),'origin intervention missed active borrowed razor')
  local source=bag:getItemContainer();local room=source:hasRoomFor(player,razor)
- local receipt={case=s.ids.case,kind=s.ids.case=='unavailable-origin'and'unavailable'or'full',authority=true,requestedAt=requestedAt,at=getTimestampMs(),
+ local receipt={case=s.ids.case,kind=F.unavailableOrigin(s.ids.case)and'unavailable'or'full',authority=true,requestedAt=requestedAt,at=getTimestampMs(),
   bagId=bag:getID(),itemId=razor:getID(),itemType=razor:getFullType(),capacityBefore=source:getCapacity(),roomBefore=room,
   before=F.snapshot(s)}
  assert(room and bag:getContainer()==root and player:getWornItems():contains(bag),'origin was not initially available')

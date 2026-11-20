@@ -125,6 +125,13 @@ local function observeAction(action)
  episode.seen[action]=true
  local root=episode.actor:getInventory()
  if episode.stage==1 then
+  if not episode.approach and action.Type==episode.profile.body and action.item
+   and action.item==episode.actor:getPrimaryHandItem() and action.maxTime==300
+   and action[episode.profile.styleField]==episode.style then
+   episode.tool,episode.body,episode.currentAction=action.item,action,action
+   episode.sharedUse,episode.stage=true,4
+   return
+  end
   if action.Type=='ISEquipWeaponAction'and not episode.approach then
    local belt=Belt.capture(episode.actor,action.item)
    if not belt or action.primary~=true or action.twoHands~=nil and action.twoHands~=false

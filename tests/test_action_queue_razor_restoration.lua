@@ -49,6 +49,75 @@ local function prepared(editorEnabled,kind)
  f.start(body)
  return f,previous,razor,body,cleanup,secondary
 end
+-- A second native menu command uses the scissors already in the player's hand.
+-- Keep its token independent, and return the paid loan only after its last use.
+for _, variant in ipairs({{editor=true, room=false}, {editor=false, room=false}, {editor=true, room=true}}) do
+    local editor = variant.editor
+    local run, previous, scissors, first, cleanup = prepared(editor, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
+    local q, api = run.queue, run.env.PZSurvivorToolkit
+    run.env.ISCharacterScreen.onCutHair(run.player, 'Bald', 300)
+    local second = q.queue[#q.queue]
+    assert(second.Type == 'ISCutHair' and second.item == scissors and second.toolkitQueueOperation ~= first.toolkitQueueOperation)
+    run.env.ISInventoryPaneContextMenu.readItem(run.book(812,run.inventory), 0)
+    local tail = q.queue[#q.queue]
+    if editor then
+        local ok, reason = api.ActionQueue.cancelOperation(q, first)
+        assert(ok, 'shared scissors cancellation: '..tostring(reason))
+        run.stop(first, true)
+    else
+        run.dispatch(first,'perform')
+    end
+    assert(q.current == second and q.queue[2] == cleanup and run.player.primary == scissors, 'premature return of shared scissors')
+    run.start(second)
+    run.source.room=variant.room
+    run.dispatch(second,'perform')
+    assert(run.player:getHumanVisual().hair=='Bald' and (run.player:getHumanVisual().beard=='Moustache')~=editor)
+    assert(q.current==cleanup)
+    run.start(cleanup);run.dispatch(cleanup,'perform')
+    local hand=q.current
+    assert(hand.Type=='ISEquipWeaponAction' and hand.item==previous)
+    run.start(hand);run.dispatch(hand,'perform')
+    local continuation=q.current
+    run.start(continuation);run.dispatch(continuation,'perform')
+    local transfer=q.current
+    assert(transfer.Type=='ISInventoryTransferAction' and transfer.item==scissors)
+    if variant.room then
+        assert(transfer:isValid())
+        run.start(transfer);run.dispatch(transfer,'perform')
+    else
+        assert(not transfer:isValid())
+        run.remove(transfer);q:tick()
+    end
+    assert(q.current==tail and scissors.container==(variant.room and run.source or run.inventory) and run.player.primary==previous)
+    local debts=api.ActionQueueExecution.blockedReturns(run.player)
+    assert(variant.room and #debts==0 or not variant.room and #debts==1 and debts[1].itemId==scissors:getID() and debts[1].state=='blocked')
+    run.dispatch(tail,'perform')
+    assert(#run.effects==(variant.room and 2 or 1) and #q.queue==0, 'shared loan produced duplicate transfers')
+end
+-- Similar items and lookalike actions cannot claim this private loan. Recheck
+-- a real enrolment if the native action changes before the first one completes.
+for _, change in ipairs({'other-scissors', 'foreign-body', 'changed-style', 'intervening-action'}) do
+    local run, _, scissors, first, cleanup = prepared(true, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
+    local env, q = run.env, run.queue
+    if change == 'intervening-action' then
+        local book=run.book(812,run.inventory)
+        book.isBroken=function()return false end
+        book.hasTag=function()return false end
+        env.ISInventoryPaneContextMenu.readItem(book,0)
+    end
+    if change == 'foreign-body' then
+        env.ISTimedActionQueue.add(env.ISCutHair:new(run.player,'Bald',scissors,300))
+    else
+        env.ISCharacterScreen.onCutHair(run.player,'Bald',300)
+    end
+    local second = q.queue[#q.queue]
+    if change == 'other-scissors' then second.item = run.tool(990,'Base.Scissors',run.inventory) end
+    if change == 'changed-style' then second.hairStyle = 'GreasedBack' end
+    local shared = env.require('PZSurvivorToolkit/ActionQueueSharedTool')
+    assert(not shared.survivesCancel(q,first,cleanup,second), change..': unrelated action claimed a paid loan')
+    run.dispatch(first,'perform')
+    assert(q.current==cleanup,change..': moved cleanup past unrelated or changed work')
+end
 for _,kind in ipairs({
  {tool='Base.Razor',body='ISTrimBeard',style='Moustache',axeGrip='both'},
  {tool='Base.Razor',body='ISTrimBeard',style='Moustache',required=true},

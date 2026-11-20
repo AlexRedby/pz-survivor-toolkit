@@ -95,6 +95,8 @@ local transferItemGuard
 local inspect
 -- Private, synchronous decision lifetime; never stored on an action or descriptor.
 local activeDecision
+local sharedTool = require 'PZSurvivorToolkit/ActionQueueSharedTool'
+local survivesToolCancel = sharedTool and sharedTool.survivesCancel
 local ordinaryTransfer
 -- Record evidence only at an existing rejecting gate. Raw reason APIs and their
 -- tuple layout stay compatible; public decisions can explain the same denial.
@@ -2413,8 +2415,12 @@ function Policy.cancelOperationReason(queue, action, context)
     local capacityCheck = {first = first, last = last}
     local comparisons = cancellationComparisons(queue, first, last, context)
     local groupItems = plainGroupItems(queue, first, last, context)
+    local sharedEnd = last
     for i, other in ipairs(queue.queue) do
-        if i > last or (i < first and not pendingRemovalOnly) then
+        if active and last == 2 and i == sharedEnd + 1 and survivesToolCancel
+            and survivesToolCancel(queue, queue.queue[1], queue.queue[2], other) then
+            sharedEnd = i
+        elseif i > last or (i < first and not pendingRemovalOnly) then
             local comparison = cancellationComparison(other, comparisons)
             if other._isAddingActions or not knownCraftInputs(other, comparison) then
                 return unknownDenial(context, "operation_dependent", other), nil, nil, other

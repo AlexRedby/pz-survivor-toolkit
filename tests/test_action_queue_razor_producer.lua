@@ -118,7 +118,9 @@ local function fixture(change)
  end
  consumer.finish=function(episode)
   assert(producer.owns(episode)and episode.source());finished[#finished+1]=episode
-  if belt then
+  if episode.sharedUse then
+   assert(episode.pickup==nil and episode.equip==nil and episode.body.item==tool)
+  elseif belt then
    assert(episode.pickup==nil and episode.equip==seen[1]and episode.body==seen[2])
   else
    assert(episode.pickup==seen[1]and episode.equip==seen[2]and episode.body==seen[3])
@@ -167,7 +169,10 @@ assert(beltTools.current(actor,tool).detached and not beltTools.capture(actor,to
  'native cleared wire strings must release hands without acquiring an attachment')
 tool.getAttachedToModel=function()return 'Belt Left Screwdriver' end
 assert(not beltTools.current(actor,tool),'a stale slot model must not qualify as detached')
-for _,case in ipairs({'disabled','p4-selected','p4-global','root','held','helper','source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
+local _,heldUses,heldPreparations,heldNative=fixture('held')
+assert(#heldUses==1 and heldUses[1].sharedUse and heldUses[1].body==heldNative[1] and #heldPreparations==0,
+ 'using a held tool creates no new pickup or equipment observation')
+for _,case in ipairs({'disabled','p4-selected','p4-global','root','helper','source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
  local _,done,_,native=fixture(case)
  assert(#done==0,'unsupported producer earned finish: '..case)
  assert(#native>=1,'fallback lost native work: '..case)

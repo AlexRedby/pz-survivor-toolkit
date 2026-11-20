@@ -11,8 +11,10 @@ TYPES = {'razor': 'Base.Razor', 'previous': 'Base.Hammer', 'replacement': 'Base.
 ACTION_TYPES = {'heavyPickup': 'ISInventoryTransferAction', 'pickup': 'ISInventoryTransferAction', 'preparationEquip': 'ISEquipWeaponAction', 'trim': 'ISTrimBeard',
                 'restore': 'ISEquipWeaponAction', 'returned': 'ISInventoryTransferAction', 'tail': 'ISReadABook',
                 'explicitEquip': 'ISEquipWeaponAction', 'command': 'ISQueueActionsAction', 'approach': 'ISQueueActionsAction'}
+SHARED_CANCEL_CASES = {'shared-full-origin', 'shared-unavailable-origin'}
+SHARED_CASES = SHARED_CANCEL_CASES | {'shared-complete-full-origin', 'shared-complete-unavailable-origin'}
 BELT_CASES = {'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'}
-CANCEL_CASES = {'cancel-active', 'belt-scissors-cancel'}
+CANCEL_CASES = {'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
 ACTION_FIELDS = ('fromHotbar', 'role', 'type', 'actionRef', 'itemId', 'constructorDuration', 'hairStyle', 'equipPrimary', 'equipTwoHands')
 RETURNED_CASES = {'heavy-stone-anvil', 'restore-success', 'empty-primary', 'cancel-active', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'one-handed-axe', 'mandatory-both-stone-wheel'}
 TWO_HANDED_AXE_CASES = {'two-handed-axe', 'two-handed-axe-new-primary-intent'}
@@ -28,7 +30,7 @@ EQUIPMENT_CASES = AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 PREPARATION_BOUNDARY_CASES = ONE_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 INTENT_CASES = {'heavy-stone-anvil-new-primary-intent', 'new-primary-intent', 'two-handed-axe-new-primary-intent', 'one-handed-axe-new-primary-intent', 'mandatory-both-wood-axe-new-primary-intent'}
 RESTORE_BOUNDARY_CASES = {'empty-primary'} | (EQUIPMENT_CASES - INTENT_CASES - {UNAVAILABLE_HEAVY})
-SCISSORS_CASES = {'trim-scissors', 'cut-hair-scissors'}
+SCISSORS_CASES = {'trim-scissors', 'cut-hair-scissors'} | SHARED_CASES
 
 
 def item_types(case):
@@ -102,8 +104,9 @@ def action_key(value):
 
 def expected(ids, authority, authority_wire=False):
     row = copy.deepcopy(ids['baseline'])
-    if ids['case'] == 'cut-hair-scissors':
+    if ids['case'] == 'cut-hair-scissors' or ids['case'] in SHARED_CASES:
         row['appearance'].update(hair=ids['targetHair'], nonAttached=False)
+        if ids['case'] in SHARED_CASES: row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in SHARED_CANCEL_CASES else ids['targetBeard']
     else:
         row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in CANCEL_CASES else ids['targetBeard']
     row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
@@ -125,7 +128,7 @@ def expected(ids, authority, authority_wire=False):
         for item in row['items']:
             if item['id'] == ids['items']['razor']['id']:
                 item['container'] = 'root'
-    if ids['case'] == 'unavailable-origin':
+    if ids['case'] in ('unavailable-origin', 'shared-unavailable-origin', 'shared-complete-unavailable-origin'):
         row['origin'].update(container='unavailable', worn=False)
         for item in row['items']:
             if item['id'] == ids['bag']['id']: item['container'] = 'unavailable'
@@ -181,7 +184,7 @@ def validate_prepared(ids, selection):
         raise ValueError('prepared exact heavy actor identity differs')
     if baseline.get('heavy') != (heavy_physical(ids, 'root') if ids['case'] in HEAVY_CASES else None):
         raise ValueError('prepared exact heavy inventory/world topology differs')
-    if ids['case'] == 'cut-hair-scissors' and (ids.get('initialHair') != 'Fabian' or ids.get('targetHair') != 'Bald'
+    if (ids['case'] == 'cut-hair-scissors' or ids['case'] in SHARED_CASES) and (ids.get('initialHair') != 'Fabian' or ids.get('targetHair') != 'Bald'
             or baseline['appearance'].get('hair') != ids['initialHair'] or baseline['appearance'].get('nonAttached') is not False):
         raise ValueError('prepared plain haircut differs')
     specs = [bag, *owned.values()]
@@ -619,7 +622,9 @@ def editor_errors(ev, selection):
         admitted = {action_key(action['actionRef']): action for action in actions if 'admittedAt' in action}
         if len(admitted) != sum('admittedAt' in action for action in actions):
             raise ValueError('duplicate native action identity')
-        if any(action_key(action['actionRef']) not in admitted for action in actions if action['role'] not in ('command', 'approach')):
+        if any(action_key(action['actionRef']) not in admitted for action in actions
+               if action['role'] not in ('command', 'approach')
+               and not (ev.get('shared') and action['role'] == 'returned' and ev.get('blocked', {}).get('returnAttempt', {}).get('started') is False)):
             raise ValueError('native action admission missing')
         if type(samples) is not list or len(samples) != len(admitted) + 2:
             raise ValueError('editor boundaries missing/duplicated')
@@ -641,8 +646,12 @@ def editor_errors(ev, selection):
             raise ValueError('editor observation order differs')
         for sample in observed:
             action = admitted[action_key(sample['actionRef'])]
+            attempt = ev.get('blocked', {}).get('returnAttempt', {})
+            denied = (ev.get('shared') and action['role'] == 'returned' and attempt.get('started') is False
+                      and attempt.get('actionRef') == action['actionRef'] and action.get('started') is False
+                      and action.get('progress') is False and 'startedAt' not in action and action.get('events') == [])
             if (not number(action['admittedAt']) or not before['at'] <= action['admittedAt'] <= sample['at']
-                    or action['role'] not in ('command', 'approach') and not sample['at'] <= action['startedAt'] <= after['at']):
+                    or action['role'] not in ('command', 'approach') and not denied and not sample['at'] <= action['startedAt'] <= after['at']):
                 raise ValueError('editor observation escaped native admission/completion')
         if any(event['at'] > after['at'] for action in actions for event in action.get('events', [])):
             raise ValueError('editor completion preceded native lifecycle completion')
@@ -737,6 +746,9 @@ def intent_errors(ev, roles, ids):
 
 
 def check_case(row, selection, prepared, verified):
+    if row.get('id') in SHARED_CASES:
+        from .razor_shared_verifier import check_case
+        return check_case(row, selection, prepared, verified)
     if row.get('id') in BELT_CASES:
         return check_belt_case(row, selection, prepared, verified)
     errors = []
@@ -1039,7 +1051,7 @@ def verify(root, selection, catalog):
             issues.append('Raw exact native action records differ from published case actions')
         if [value for _, value in intent_rows] != [dict(case=row['id'], observation=row['evidence']['intent']) for _, row in rows if 'intent' in row['evidence']]:
             issues.append('Raw accepted primary intent records differ')
-        for marker, field in (('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement')):
+        for marker, field in (('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary')):
             values = records(client, PREFIX + marker + ' ')
             observations = [(row['id'], row['evidence'][field]) for _, row in rows if field in row['evidence']]
             if marker == 'ORIGIN_REPLICA':

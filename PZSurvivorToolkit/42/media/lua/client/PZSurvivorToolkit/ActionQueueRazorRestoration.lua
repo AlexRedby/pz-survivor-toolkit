@@ -6,6 +6,7 @@ local Generator = require 'PZSurvivorToolkit/ActionQueueGeneratorReturn'
 local Belt = require 'PZSurvivorToolkit/ActionQueueBeltTool'
 local Razor = {}
 Toolkit.ActionQueueRazorRestoration = Razor
+local Shared = require 'PZSurvivorToolkit/ActionQueueSharedTool'
 local installed = false
 local commandMarker = {}
 
@@ -264,6 +265,7 @@ local function restore(episode, parent)
 end
 
 function Razor.finish(episode)
+    if episode.sharedUse then Shared.trackUse(episode); return end
     if not Toolkit.ActionQueueRazorProducer.owns(episode) or not (episode.loan or episode.belt) or not episode.equipHandle then return end
     local body, actor = episode.body, episode.actor
     local token = body.toolkitQueueOperation
@@ -278,6 +280,7 @@ function Razor.finish(episode)
     if episode.belt then episode.cleanup = parent end
     if settlement.cleanup(parent, episode.loan or episode.equipHandle)
         and (not episode.loan or settlement.claimBorrowedReturn(parent, episode.loan)) then
+        Shared.trackReturn(episode, parent)
         ops.runWith(token, ISTimedActionQueue.add, parent)
     end
 end
