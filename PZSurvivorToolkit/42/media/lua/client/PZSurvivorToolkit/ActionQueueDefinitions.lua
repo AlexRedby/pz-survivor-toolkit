@@ -52,6 +52,7 @@ end
 function Definitions.resolve(action)
     local Food = PZSurvivorToolkit.BulkFood
     local kind = action and action.Type
+    if kind == "ISQueueActionsAction" and action.toolkitWorldOperation == "cutBush" then kind = "ISRemoveBush" end
     if action and Food and (Food.isCommand(action) or (Food.isOpening and Food.isOpening(action))
         or (Food.isOpeningWait and Food.isOpeningWait(action))) then kind = "ISEatFoodAction" end
     local approach=PZSurvivorToolkit.ActionQueueApproach

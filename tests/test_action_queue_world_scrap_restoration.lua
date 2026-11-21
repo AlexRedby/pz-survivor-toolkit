@@ -17,7 +17,7 @@ local torchEmptyWeight=assert(tonumber(torchBlock:match('WeightEmpty%s*=%s*([%d%
 local torchUseDelta=assert(tonumber(torchBlock:match('UseDelta%s*=%s*([%d%.]+)')))
 assert(torchBlock:find('ItemType = base:drainable',1,true)and torchBlock:find('KeepOnDeplete = true',1,true)
     and torchBlock:find('UseWhileEquipped = false',1,true),'native BlowTorch script contract changed')
-local function prep(editor,empty,client,metal,repairRoll)
+local function prep(editor,empty,client,metal,repairRoll,bush)
     local controls={enabled=true,force=false,moving=false}
     local f=create(client==true,{p4=false,carried=true,queue=editor,cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,beforeQueueLoad=function(e,native,nativeFunction)
         e.triggerEvent=function()end;e.sendEquip=function()end
@@ -26,6 +26,10 @@ local function prep(editor,empty,client,metal,repairRoll)
         nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
         nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
         if not CleanUIInventoryContextMenuSource then nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')end
+        if bush then
+            native('shared/TimedActions/ISRemoveBush.lua')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doRemovePlant = function(')
+        end
         e.ISMoveableSpriteProps={}
         nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
         nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:hasScrapTool(')
@@ -128,6 +132,32 @@ local function prep(editor,empty,client,metal,repairRoll)
     e.predicateBlowTorch=function(item)return item:getType()=='BlowTorch' and item:getCurrentUses()>=1 end
     f.inventory.getFirstEvalRecurse=function(_,predicate)if predicate(hammer)then return hammer end end
     local target={object=f.world,square=f.origin,moveProps=props}
+    if bush then
+        scrap.installPlants()
+        e.predicateCutPlant=function(item)return item==hammer and not item:isBroken()end
+        e.luautils.walkAdj=function()return true end
+        e.WeaponCategory={AXE='axe'}
+        e.addSound=function()end
+        e.ZombRand=function()return 0 end
+        hammer.getScriptItem=function()return {containsWeaponCategory=function()return true end}end
+        hammer.getCondition=function()return 10 end
+        local function plot(square)
+            local object={getProperties=function()return {has=function()return true end}end}
+            object.getSprite=function()return object end
+            square.plant=object
+            square.getObjects=function()return f.list({square.plant})end
+            square.transmitRemoveItemFromSquare=function(_,removed)
+                assert(removed==object and p.primary==hammer,'cut executed with the wrong item')
+                square.plant=nil
+            end
+            square.AddWorldInventoryItem=function()end
+            return square
+        end
+        local first,second=plot(f.origin),plot(f.adjacent)
+        local function cut(square)e.ISWorldObjectContextMenu.doRemovePlant(p,square,false)end
+        cut(first)
+        return f,primary,secondary,hammer,cut,first,second
+    end
     if repairRoll then
         local cursor={player=0,character=p,currentSquare=f.origin,currentMoveProps=props,origMoveProps=props,
             cannotCreate=function()return false end,clearCache=function()end}
@@ -196,6 +226,23 @@ local function drive(f,untilAction,allowRefused)
         end
     end
     error('world restore did not settle')
+end
+-- Click again before the first pickup and replace a queued target before
+-- execution. Native removal must see the cutter and never cut a replacement.
+for _,editor in ipairs({true,false}) do
+    for _,replace in ipairs({true,false}) do
+        local f,primary,secondary,tool,cut,first,second=prep(editor,false,false,false,nil,true)
+        cut(second)
+        local queued=f.queue.queue[#f.queue.queue]
+        assert(queued.toolkitWorldOperation=='cutBush' and f.env.PZSurvivorToolkit.ActionQueueDefinitions.describe(queued).signature
+            =='UI_PZSurvivorToolkit_queue_native_ISRemoveBush','pending cut lost its native presentation')
+        local replacement
+        if replace then replacement={getSprite=second.plant.getSprite};second.plant=replacement end
+        drive(f)
+        assert(not first.plant and second.plant==replacement,'lost cut or removed a replacement bush')
+        assert(tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
+            'the early second click lost the borrowed tool or original grips')
+    end
 end
 for _,editor in ipairs({true,false})do
 for _,empty in ipairs({true,false})do
@@ -384,4 +431,4 @@ for _,optOut in ipairs({true,false})do
 end
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS furniture repair and dismantling: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS bush series, furniture repair and dismantling: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')

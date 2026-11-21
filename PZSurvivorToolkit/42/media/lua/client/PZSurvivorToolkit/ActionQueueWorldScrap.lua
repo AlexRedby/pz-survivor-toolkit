@@ -5,6 +5,8 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
+local plantBinding
+local plantOperation = {}
 local memberMarker, bodyMarker = {}, {}
 local commandMarker,wearValidationMarker = {},{}
 local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
@@ -160,11 +162,13 @@ end
 local function prepare(actor,target,callback,mode)
     if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
         or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
-        or not target or not target.object or not target.square or not target.moveProps then return end
+        or not target or not target.object or not target.square or (mode~='bush' and not target.moveProps) then return end
     local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
     local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
     if not policy or not settlement or not props or not world or not menu or not util then return end
-    if not (Proof.closure(callback,'ISDisassembleMenu.lua') or Proof.closure(callback,'ISMoveableCursor.lua')
+    if mode=='bush' then
+        if not plantBinding or callback~=plantBinding.callback or not plantBinding.current() then return end
+    elseif not (Proof.closure(callback,'ISDisassembleMenu.lua') or Proof.closure(callback,'ISMoveableCursor.lua')
         or Proof.closure(callback,'ActionQueueWorld.lua')) then return end
     if not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua') then return end
@@ -205,7 +209,9 @@ local function prepare(actor,target,callback,mode)
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
         target=target,mode=mode,loans={},equipment={},handles={},seen={}}
-    episode.source=watch
+    if mode=='bush' then
+        episode.source=function() return plantBinding.current() and watch() end
+    else episode.source=watch end
     if live(episode) then return episode end
 end
 -- Settlement accepts this identity only during the actual owned synchronous
@@ -214,6 +220,15 @@ function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
 local function native(action,episode)
+    if action.Type=='ISRemoveBush' then
+        if episode.mode~='bush' or action.character~=episode.actor or action.square~=episode.target.square
+            or action.wallVine or getmetatable(action)~=ISRemoveBush or not plantBinding.current()
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+        for _,key in ipairs(plantBinding.methods) do
+            if action[key]~=ISRemoveBush[key] then return false end
+        end
+        return true
+    end
     local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
     return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and action[wearValidationMarker] or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
@@ -238,10 +253,11 @@ local function observe(action)
     local actor,settlement,policy=episode.actor,Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
     local kind=action.Type
     if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing'
-        and kind~='ISMoveablesAction' then return end
+        and kind~='ISMoveablesAction' and kind~='ISRemoveBush' then return end
     if not native(action,episode) then episode.invalid=true;return end
-    if kind=='ISMoveablesAction' then
-        if episode.body or action.mode~=episode.mode or action.object~=episode.target.object or action.square~=episode.target.square then episode.invalid=true;return end
+    if kind=='ISMoveablesAction' or kind=='ISRemoveBush' then
+        if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object))
+            or action.square~=episode.target.square then episode.invalid=true;return end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
         if not Toolkit.Settings.actionQueue() then
             episode.current=action
@@ -473,14 +489,74 @@ local function finish(episode)
     if episode.invalid or not episode.body or #episode.handles==0 or not live(episode) then return end
     local queue,body=episode.queue,episode.body
     episode.token=body.toolkitQueueOperation
-    if queue.queue[#queue.queue]~=body then return end
+    local last = #queue.queue
+    local head = queue.queue[1]
+    if head and head._isAddingActions and type(head._numAddedActions)=="number" then last = 1 + head._numAddedActions end
+    if queue.queue[last]~=body then return end
     local parent
     parent=command(episode,function() restore(episode,parent) end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
     ops.adopt(parent,episode.token)
     if settlement.cleanupAfter(parent,episode.handles) then
         ops.runWith(episode.token,ISTimedActionQueue.add,parent)
+        if episode.mode=='bush' and episode.token then episode.token[plantOperation]=true end
     end
+end
+-- The stock menu selects its cutter from the current hand or inventory. A
+-- queued cut behind an outstanding tool return must make that selection when
+-- it runs. Otherwise the pending body can start with the restored old grip.
+function Scrap.installPlants()
+    local menu, class = ISWorldObjectContextMenu, ISRemoveBush
+    if plantBinding or not menu or not class then return end
+    local callback = menu.doRemovePlant
+    if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/shared/TimedActions/ISRemoveBush.lua',1290504849,nil,true) then return end
+    local methods = {'new','isValid','waitToStart','update','start','stop','serverStart','animEvent',
+        'getBushObject','getWallVineObject','perform','complete','useEndurance','getDuration'}
+    for _,key in ipairs(methods) do
+        if not Proof.closure(class[key],'ISRemoveBush.lua') then return end
+    end
+    local function run(episode)
+        local actor, target = episode.actor, episode.target
+        if class:getBushObject(target.square)~=target.object then return end
+        active=episode
+        local results=pack(pcall(callback,actor,target.square,false))
+        if results[1] then episode.finalizing=true;pcall(finish,episode) end
+        active=nil
+        if not results[1] then error(results[2],0) end
+        return unpack(results,2,results.n)
+    end
+    local function selectPlant(actor,square,vine,...)
+        if active or vine or not actor or not enabled(actor) or not square or not plantBinding.current() then
+            return callback(actor,square,vine,...)
+        end
+        local target={square=square,object=class:getBushObject(square)}
+        local ok,episode=pcall(prepare,actor,target,callback,'bush')
+        if not ok or not episode then return callback(actor,square,vine,...) end
+        for _,action in ipairs(episode.queue.queue) do
+            local token=action.toolkitQueueOperation
+            if token and token[plantOperation] then
+                local ops=Toolkit.ActionQueueOperations
+                local deferred=ops.command(actor,function()
+                    -- Native execution still owns the click if the automatic
+                    -- restoration setting changes while the player waits.
+                    if not live(episode) then
+                        if class:getBushObject(square)==target.object then callback(actor,square,false) end
+                    else run(episode) end
+                end,{}, {fields={toolkitWorldOperation='cutBush'}})
+                ISTimedActionQueue.add(deferred)
+                if deferred.toolkitQueueOperation then deferred.toolkitQueueOperation[plantOperation]=true end
+                return
+            end
+        end
+        return Toolkit.ActionQueueOperations.run(run,episode)
+    end
+    menu.doRemovePlant=selectPlant
+    local current=Proof.captureBindings({{owner=_G,keys={'ISRemoveBush','ISWorldObjectContextMenu'}},
+        {owner=menu,keys={'doRemovePlant','equip','transferIfNeeded'}},{owner=class,keys=methods}})
+    if not current then menu.doRemovePlant=callback;return end
+    plantBinding={callback=callback,methods=methods,current=current}
 end
 function Scrap.dispatch(callback,actor,target,...)
     if active then return callback(actor,target,...) end
@@ -521,6 +597,10 @@ end
 -- admitted native body with its already-captured Started receipt may retain its
 -- queue until that terminal; missing objects alone grant no successful effect.
 local function removedTarget(episode,action)
+    if episode.mode=='bush' then
+        return action==episode.body and native(action,episode) and not action:getBushObject(action.square)
+            and (not action.weapon or action.weapon:getCondition()>0)
+    end
     return action==episode.body and action.Type=='ISMoveablesAction' and action.mode=='scrap'
         and action.object==episode.target.object and action.square==episode.target.square
         and action.moveProps==episode.bodyProps and native(action,episode) and not action:isValidObject()
