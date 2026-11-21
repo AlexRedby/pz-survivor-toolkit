@@ -5,7 +5,7 @@ from .. import receipts
 from .razor_restoration import MODS, audit_bridge
 SUITE='world-scrap'
 PREFIX='[WORLD_SCRAP] '
-CASES=['held-success','active-cancel','borrowed-success','manual-override','native-cancel','option-off-cancel','optout-cancel','borrowed-success-editor-off','native-cancel-editor-off','mask-success','mask-success-editor-off']
+CASES=['held-success','active-cancel','borrowed-success','manual-override','native-cancel','option-off-cancel','optout-cancel','borrowed-success-editor-off','native-cancel-editor-off','mask-success','mask-success-editor-off','repair-held','repair-borrowed','repair-borrowed-editor-off','repair-mask']
 def definitions():
     return {SUITE:dict(status='ready',clients=1,default_mods=list(MODS),cases=[dict(id=c,kinds=['sp','mp'],languages=['EN'],modes=['toolkit'],producer='fixture',capability='effect')for c in CASES])}
 def validate(s):

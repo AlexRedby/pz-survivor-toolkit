@@ -1,5 +1,5 @@
--- Exact native world-scrap preparation owns these optional returns. Outputs,
--- XP, fuel and the world object remain entirely in the native scrap action.
+-- Native dismantling and repair can borrow the same tools. The game owns
+-- materials, fuel, repair rolls and changes to the world object.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Scrap = {}
@@ -157,7 +157,7 @@ local function install()
     installed=true
     return true
 end
-local function prepare(actor,target,callback)
+local function prepare(actor,target,callback,mode)
     if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
         or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
         or not target or not target.object or not target.square or not target.moveProps then return end
@@ -168,6 +168,13 @@ local function prepare(actor,target,callback)
         or Proof.closure(callback,'ActionQueueWorld.lua')) then return end
     if not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua') then return end
+    if mode=='repair' then
+        local selected=target.moveProps
+        local walk=selected.walkToAndEquip
+        if not Proof.closure(callback,'ISMoveableCursor.lua') or selected.object~=target.object
+            or not Proof.closure(walk,'ISMoveableSpriteProps.lua')
+            or (walk~=props.walkToAndEquip and (not ISThumpableSpriteProps or walk~=ISThumpableSpriteProps.walkToAndEquip)) then return end
+    end
     if not qualified then
         for _,entry in ipairs({
             {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',1676857762},
@@ -188,7 +195,7 @@ local function prepare(actor,target,callback)
         {owner=Toolkit.ActionQueueAcknowledgements,keys={'capture','state','observe'}},
         {owner=Scrap,keys={'dispatch','cursor','observeNative','ownsPreparation','stopped'}},
         {owner=settings,keys={'automaticRestoration','forceReequip'}},
-        {owner=props,keys={'walkToAndEquip','hasScrapTool','scrapObjectViaCursor'}},
+        {owner=props,keys={'walkToAndEquip','hasScrapTool','scrapObjectViaCursor','hasRepairTool','repairObjectViaCursor'}},
         {owner=world,keys={'equip','transferIfNeeded'}},{owner=menu,keys={'wearItem','transferIfNeeded'}},
         {owner=util,keys={'newInventoryTransferAction'}},
         {owner=policy,keys={'matchesNative','isOrdinaryTransfer','isCarriedContainer'}},
@@ -197,7 +204,7 @@ local function prepare(actor,target,callback)
     })
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
-        target=target,loans={},equipment={},handles={},seen={}}
+        target=target,mode=mode,loans={},equipment={},handles={},seen={}}
     episode.source=watch
     if live(episode) then return episode end
 end
@@ -234,7 +241,7 @@ local function observe(action)
         and kind~='ISMoveablesAction' then return end
     if not native(action,episode) then episode.invalid=true;return end
     if kind=='ISMoveablesAction' then
-        if episode.body or action.mode~='scrap' or action.object~=episode.target.object or action.square~=episode.target.square then episode.invalid=true;return end
+        if episode.body or action.mode~=episode.mode or action.object~=episode.target.object or action.square~=episode.target.square then episode.invalid=true;return end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
         if not Toolkit.Settings.actionQueue() then
             episode.current=action
@@ -477,7 +484,7 @@ local function finish(episode)
 end
 function Scrap.dispatch(callback,actor,target,...)
     if active then return callback(actor,target,...) end
-    local ok,episode=pcall(prepare,actor,target,callback)
+    local ok,episode=pcall(prepare,actor,target,callback,'scrap')
     if not ok or not episode then return callback(actor,target,...) end
     active=episode
     local results=pack(pcall(callback,actor,target,...))
@@ -487,12 +494,21 @@ function Scrap.dispatch(callback,actor,target,...)
     return unpack(results,2,results.n)
 end
 function Scrap.cursor(callback,cursor,...)
-    if active or ISMoveableCursor.mode[cursor.player]~='scrap' then return callback(cursor,...) end
+    local mode=ISMoveableCursor.mode[cursor.player]
+    if active or (mode~='scrap' and mode~='repair') then return callback(cursor,...) end
     local props=cursor.currentMoveProps
-    local object=props and cursor.currentSquare and props:findOnSquare(cursor.currentSquare,props.spriteName)
+    if not props or not cursor.currentSquare then return callback(cursor,...) end
+    local object
+    if mode=='repair' then
+        -- The cursor already picked a damaged object. If native create later
+        -- resolves its sprite to a neighbour, that body cannot own this loan.
+        object=props.object
+    else
+        object=props:findOnSquare(cursor.currentSquare,props.spriteName)
+    end
     if not object then return callback(cursor,...) end
     local target={moveProps=props,square=cursor.currentSquare,object=object}
-    local ok,episode=pcall(prepare,cursor.character,target,callback)
+    local ok,episode=pcall(prepare,cursor.character,target,callback,mode)
     if not ok or not episode then return callback(cursor,...) end
     active=episode
     local results=pack(pcall(callback,cursor,...))

@@ -1,4 +1,5 @@
 require 'ISUI/ISDisassembleMenu'
+require 'BuildingObjects/ISMoveableCursor'
 require 'PZSurvivorToolkit/ActionQueuePanel'
 local F=require 'QueueWorldScrap';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection';local T=PZSurvivorToolkit
 local phase,index,started,done,ready='prepare',1,false,false,false
@@ -20,7 +21,14 @@ Events.OnServerCommand.Add(function(m,command,args)
  elseif command=='Seeded'then ids=args;seeding=true elseif command=='Prepared'then ids=args;seeding=false elseif command=='Verified'then receipt=args elseif command=='BaselineConfirmed'then assert(ids and args.case==ids.case);baselineConfirmed=true end
 end)
 local function dispatchMenu()
- local p=getPlayer();local object=assert(F.object(ids));local context=ISContextMenu.get(p:getPlayerNum(),40,40)
+ local p=getPlayer();local object=assert(F.object(ids))
+ phase='running';since=getTimestampMs()
+ if ids.repair then
+  local cursor=ISMoveableCursor:new(p);cursor:setMoveableMode('repair');local square=assert(F.square(ids))
+  assert(cursor:isValid(square)and cursor.canCreate and cursor.currentMoveProps.object==object,'stock repair cursor unavailable')
+  evidence.cursor=true;cursor:create(square:getX(),square:getY(),square:getZ(),false,ids.sprite);cursor:exitCursor()
+ else
+ local context=ISContextMenu.get(p:getPlayerNum(),40,40)
  ISDisassembleMenu.createMenu({object},context,p)
  local menu,option
  local function search(m)
@@ -32,7 +40,8 @@ local function dispatchMenu()
  evidence.menu=true
  phase='running';since=getTimestampMs()
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4);context:hideAndChildren()
- for _,a in ipairs(q().queue)do evidence.actions[#evidence.actions+1]={type=a.Type,duration=a.maxTime,itemId=a.item and a.item:getID()or false,native=T.ActionQueuePolicy.matchesNative(a)==true,wearBinding=a.Type=='ISWearClothing'and T.ActionQueueClothing.matchesWearBinding(a)==true or false,instanceValidity=a.Type=='ISWearClothing'and a.isValid~=ISWearClothing.isValid or false};if a.Type=='ISMoveablesAction'and a.mode=='scrap'then assert(not body);body=a end end
+ end
+ for _,a in ipairs(q().queue)do evidence.actions[#evidence.actions+1]={type=a.Type,duration=a.maxTime,itemId=a.item and a.item:getID()or false,native=T.ActionQueuePolicy.matchesNative(a)==true,wearBinding=a.Type=='ISWearClothing'and T.ActionQueueClothing.matchesWearBinding(a)==true or false,instanceValidity=a.Type=='ISWearClothing'and a.isValid~=ISWearClothing.isValid or false};if a.Type=='ISMoveablesAction'and a.mode==ids.mode then assert(not body);body=a end end
  if ids.case=='held-success'then
   local deferred;for _,a in ipairs(q().queue)do if T.ActionQueueWorld.isCommand(a)then assert(not deferred);deferred=a end end
   assert(deferred and not body,'held selection did not defer behind reader');evidence.deferred=true
@@ -43,7 +52,7 @@ local function dispatchMenu()
  evidence.independentTail=true;raw('PRODUCER',{case=ids.case,actions=evidence.actions})
 end
 local function produce()
- local actor=getPlayer();local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);options:getOption('ForceReequip'):setValue(ids.forceReequip);actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
+ local actor=getPlayer();if ids.repair then for _,perk in ipairs({Perks.Woodwork,Perks.MetalWelding})do actor:setPerkLevelDebug(perk,10);actor:getXp():setXPToLevel(perk,10)end end;local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);options:getOption('ForceReequip'):setValue(ids.forceReequip);actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
  for _,id in ipairs({ids.tailId,ids.leadId})do local book=assert(F.find(actor,id));actor:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1);book:setAlreadyReadPages(book:getNumberOfPages()-1)end
  evidence={case=ids.case,editor=T.Settings.actionQueue()==true,forceReequip=T.Settings.forceReequip()==true,optout=actor:getModData().P4TidyUpMeister.doNotReequip==true,menu=false,noP4=true,bodyProgress=false,tailProgress=false,canceled=false,complete=false,actions={},boundaries={}}
  if ids.case~='held-success'then dispatchMenu();return end
@@ -92,7 +101,7 @@ Events.OnTick.Add(function()
   elseif phase=='leading'then
    if q().current==lead and lead.action and lead:isStarted()and lead:getJobDelta()>0 then evidence.leadProgress=true;dispatchMenu()end
   elseif phase=='running'then
-   if not body then for _,a in ipairs(q().queue)do if a.Type=='ISMoveablesAction'and a.mode=='scrap'then body=a;assert(body.object==F.object(ids),'deferred target differs');evidence.expanded=true end end end
+   if not body then for _,a in ipairs(q().queue)do if a.Type=='ISMoveablesAction'and a.mode==ids.mode then body=a;assert(body.object==F.object(ids),'deferred target differs');evidence.expanded=true end end end
    if q().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
     evidence.bodyProgress=true;evidence.duration=body.maxTime
     if ids.metal then local mask=assert(F.find(p,ids.sawId));local oldHat=assert(F.find(p,ids.oldHatId));assert(p:isEquippedClothing(mask)and not p:isEquippedClothing(oldHat),'native mask did not replace conflicting old helmet');evidence.maskReplaced=true end

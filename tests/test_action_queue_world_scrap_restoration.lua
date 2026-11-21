@@ -17,7 +17,7 @@ local torchEmptyWeight=assert(tonumber(torchBlock:match('WeightEmpty%s*=%s*([%d%
 local torchUseDelta=assert(tonumber(torchBlock:match('UseDelta%s*=%s*([%d%.]+)')))
 assert(torchBlock:find('ItemType = base:drainable',1,true)and torchBlock:find('KeepOnDeplete = true',1,true)
     and torchBlock:find('UseWhileEquipped = false',1,true),'native BlowTorch script contract changed')
-local function prep(editor,empty,client,metal)
+local function prep(editor,empty,client,metal,repairRoll)
     local controls={enabled=true,force=false,moving=false}
     local f=create(client==true,{p4=false,carried=true,queue=editor,cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,beforeQueueLoad=function(e,native,nativeFunction)
         e.triggerEvent=function()end;e.sendEquip=function()end
@@ -29,6 +29,13 @@ local function prep(editor,empty,client,metal)
         e.ISMoveableSpriteProps={}
         nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
         nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:hasScrapTool(')
+        if repairRoll then
+            e.ISMoveableCursor={mode={[0]='repair'}}
+            nativeFunction('server/BuildingObjects/ISMoveableCursor.lua','function ISMoveableCursor:create(')
+            for _,name in ipairs({'hasRepairTool','repairObjectViaCursor','repairObject','repairObjectInternal','consumeRepairPart'}) do
+                nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:'..name..'(')
+            end
+        end
         native('shared/Moveables/ISMoveablesAction.lua')
         e.ISDisassembleMenu={}
         nativeFunction('client/ISUI/ISDisassembleMenu.lua','function ISDisassembleMenu.disassemble(')
@@ -45,7 +52,8 @@ local function prep(editor,empty,client,metal)
     p.pressedMovement=function()return controls.moving end
     p.isMovablesCheat=function()return false end
     p.hasEquippedTag=function()return false end
-    e.ISMoveableCursor={clearCacheForAllPlayers=function()end}
+    e.ISMoveableCursor=e.ISMoveableCursor or {}
+    e.ISMoveableCursor.clearCacheForAllPlayers=function()end
     e.ISInventoryPage.OnObjectHighlighted=function()end
     e.getCore=function()return {getBadHighlitedColor=function()return {}end}end
     f.world.setHighlightColor=function()end;f.world.setHighlighted=function()end;f.world.isFloor=function()return false end
@@ -120,7 +128,33 @@ local function prep(editor,empty,client,metal)
     e.predicateBlowTorch=function(item)return item:getType()=='BlowTorch' and item:getCurrentUses()>=1 end
     f.inventory.getFirstEvalRecurse=function(_,predicate)if predicate(hammer)then return hammer end end
     local target={object=f.world,square=f.origin,moveProps=props}
-    t.ActionQueueOperations.run(scrap.dispatch,e.ISDisassembleMenu.disassemble,p,target)
+    if repairRoll then
+        local cursor={player=0,character=p,currentSquare=f.origin,currentMoveProps=props,origMoveProps=props,
+            cannotCreate=function()return false end,clearCache=function()end}
+        e.showDebugInfoInChat=function()end
+        e.ISMoveableSpriteProps.fromObjectForRepair=function()return props end
+        e.ISMoveableDefinitions.getInstance=function()
+            return {getRepairDefinition=function()return {tools={'Base.Hammer'},tools2={'Base.Saw'}}end}
+        end
+        props.getRepairSound=function()end
+        props.getRepairActionTime=function()return 50 end
+        props.getRepairDamageFactor=function()return 0.5,1 end
+        props.getAdditionalObjects=function()return {}end
+        props.getAllRepairParts=function()return {{itemType='Base.Plank',amount=1,required=true}}end
+        props.canRepairObject=function()return {canRepair=true},50 end
+        props.repairHaloNoteCheck=function(_,_,success)f.didRepair=success end
+        f.parts=1
+        f.inventory.getItemCountRecurse=function(_,kind)assert(kind=='Base.Plank');return f.parts end
+        f.inventory.RemoveAll=function(_,kind,count)assert(kind=='Base.Plank' and count==1);f.parts=f.parts-count;return {}end
+        e.ScriptManager={instance={FindItem=function()return {}end}}
+        e.sendRemoveItemsFromContainer=function()end
+        e.ZombRand=function(limit)assert(limit==100 and f.parts==0,'repair rolled before paying');return repairRoll end
+        f.world.health=50;f.world.getMaxHealth=function()return 100 end
+        f.world.setHealth=function(self,h)self.health=h end;f.world.sync=function()end
+        t.ActionQueueOperations.run(scrap.cursor,e.ISMoveableCursor.create,cursor,0,0,0,false)
+    else
+        t.ActionQueueOperations.run(scrap.dispatch,e.ISDisassembleMenu.disassemble,p,target)
+    end
     local body,cleanup
     for _,a in ipairs(q.queue)do if a.Type=='ISMoveablesAction'then body=a end end
     assert(body,'native world body missing')
@@ -174,6 +208,31 @@ for _,empty in ipairs({true,false})do
     assert(f.player.primary==primary and f.player.secondary==secondary,'previous grips were not restored exactly')
     assert(hammer.container==f.source and saw.container==f.source,'exact borrowed tools did not return to origin')
 end
+end
+-- Repair pays before rolling. Both native outcomes release the same borrowed
+-- gear even though only one changes the health of the selected world object.
+for _,roll in ipairs({0,99}) do
+    local f,primary,secondary,hammer,saw,body=prep(true,false,false,false,roll)
+    drive(f,body)
+    assert(body.mode=='repair' and body.object==f.world and f.parts==1)
+    assert(f.player.primary==hammer and f.player.secondary==saw)
+    f.start(body);f.dispatch(body,'perform');drive(f)
+    assert(f.parts==0 and f.didRepair==(roll==0) and f.world.health==(roll==0 and 100 or 50))
+    assert(hammer.container==f.source and saw.container==f.source)
+    assert(f.player.primary==primary and f.player.secondary==secondary)
+end
+-- An interruption before native completion cannot spend a repair part or heal
+-- the object. With the option enabled only the prepared grips are restored.
+do
+    local f,primary,secondary,hammer,saw,body=prep(false,false,false,false,0)
+    f.controls.force=true
+    drive(f,body);f.start(body);f.phase(body,'stop');f.remove(body)
+    local ticks=f.events.OnTick
+    ticks[#ticks]()
+    drive(f)
+    assert(f.parts==1 and f.world.health==50 and f.didRepair==nil)
+    assert(f.player.primary==primary and f.player.secondary==secondary)
+    assert(hammer.container==f.inventory and saw.container==f.inventory)
 end
 -- Actual native Wear constructor/complete displaces the prior full-hat slot;
 -- world cleanup returns the exact mask and torch and rewears that original item.
@@ -325,4 +384,4 @@ for _,optOut in ipairs({true,false})do
 end
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS native world scrap exact returns, independent grips/editor, later intent, unresolved outcomes and guarded ForceReequip')
+print('PASS furniture repair and dismantling: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')

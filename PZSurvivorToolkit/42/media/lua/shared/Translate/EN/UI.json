@@ -197,7 +197,7 @@
   "UI_options_PZSurvivorToolkit_queue": "Show action queue",
   "UI_options_PZSurvivorToolkit_queue_tooltip": "Native action queue with icons. Click an operation header cross to cancel its waiting steps together. Drag operations with their preparation and item returns; drop above supported current work to interrupt and resume it afterwards.",
   "UI_PZST_ForceReequip": "Restore held items after cancelling",
-  "UI_PZST_ForceReequipTooltip": "When you cancel dismantling a world object, return the items you held before picking up its tools.",
+  "UI_PZST_ForceReequipTooltip": "When you cancel furniture repair or dismantling, restore the items you held before picking up the tools.",
   "UI_PZST_ReturnOpeningOutputs": "Return unpacked items",
   "UI_PZST_ReturnOpeningOutputsTooltip": "Return the contents to the original bag, crate, shelf or spot on the floor.",
   "UI_PZST_ReturnDismantleOutputs": "Return dismantled parts",
