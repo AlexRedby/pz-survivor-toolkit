@@ -493,6 +493,7 @@ return function(client,options)
             def={name=kind,type=kind,animset='belt',attachments={Screwdriver=model}}}},attachedItems={}}, {__index=env.ISHotbar})
         env.getPlayerData=function()return {playerHotbar=hotbar}end
     end
+    if options.beforeQueueLoad then options.beforeQueueLoad(env,native,nativeFunction) end
     if options.ackFirst then env.require('PZSurvivorToolkit/ActionQueueAcknowledgements')end
     env.require('PZSurvivorToolkit/ActionQueueOperations')
     env.require('PZSurvivorToolkit/ActionQueueDefinitions')

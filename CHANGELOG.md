@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.38
+
+- Without P4, dismantling furniture can return tools to the bag they came from, restore the previous grip and put displaced headwear back on after using a welding mask. Later equipment choices take priority. If the bag fills up, blocked returns keep the tools with the character and allow the next independent action to run. The new cancellation option restores hands only.
+
 ### 0.2.37
 
 - A queued dismantle request rechecks the original world object before walking or equipping tools. It skips an object that can no longer be dismantled or that the menu would resolve to a different target.

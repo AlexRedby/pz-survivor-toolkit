@@ -22,7 +22,6 @@
 
 # Automatic restoration migration
 
-- [ ] Connect world scrap's borrowed tools and welding mask to automatic restoration. On completion return the exact items and restore their previous grips/clothing without overriding a later manual choice. Check ordinary cancellation and the ForceReequip hands option separately. Use the existing world-scrap fixture and include the editor-off path.
 - [ ] Finish the remaining item, equipment, output, concurrency and settings rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Preserve independent auto-restoration when queue editing is off, explicit intent, native accounting and visible failed or unresolved returns.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 

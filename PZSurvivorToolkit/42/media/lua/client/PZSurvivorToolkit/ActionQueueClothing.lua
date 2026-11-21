@@ -209,7 +209,7 @@ adoptBase=function(name,previous,replacement)
   or ISBaseTimedAction~=base or base[name]~=replacement or baseMethods[name]~=nil and baseMethods[name]~=previous
   or inherited[name]~=nil and inherited[name]~=previous
   or not Proof.closure(previous,'ISBaseTimedAction.lua')or not Proof.closure(replacement,'ActionQueue.lua')then return false end
- if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',2596966113,'PZSurvivorToolkit',true)end
+ if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',423541267,'PZSurvivorToolkit',true)end
  if not queueSourceSafe then return false end
  if baseMethods[name]~=nil then baseMethods[name]=replacement end
  if inherited[name]~=nil then inherited[name]=replacement end
@@ -275,7 +275,7 @@ local function wearLookup(action)
   and kind(chain)=='function'and ISWearClothing==wear and ISBaseTimedAction==base
   and chain(object,base,wear,false)and kind(action)=='table'and actualMeta(action,wear)
 end
-local function wearSource(action)
+local function wearSource(action,validation)
  if not bindingsTrusted()or not wearInitial or not wearLookup(action)or not baseCallbacks(action,wearMethods)
   or not pendingBindings or not pendingBindings()or kind(wearLine)~='function'or getFirstLineOfClosure~=wearLine then return false end
  for name,value in pairs(globals)do if _G[name]~=value then return false end end
@@ -291,7 +291,7 @@ local function wearSource(action)
  if not nativeSources then return false end
  for name,line in pairs(wearRoles)do
   local callback=wearMethods[name]
-  if kind(callback)~='function'or Proof.own(wear,name)~=callback or action[name]~=callback
+  if kind(callback)~='function'or Proof.own(wear,name)~=callback or action[name]~=callback and not(name=='isValid'and validation~=nil and action.isValid==validation)
    or not Proof.closure(callback,'ISWearClothing.lua')or wearLine(callback)~=line then return false end
  end
  -- Every optional engine callback was absent in this native Wear class.
@@ -675,7 +675,7 @@ exported={ordinaryClothingItem=ordinaryClothingItem,ordinaryClothing=ordinaryClo
  clothingWornState=clothingWornState,nonnegativeFinite=nonnegativeFinite,displacedClothing=displacedClothing,
  ordinaryClothingWear=ordinaryClothingWear,clothingRemovalCapacity=clothingRemovalCapacity,
  ordinaryClothingRemoval=ordinaryClothingRemoval,lookupSafe=lookupSafe,inspect=inspect,
- removalWeight=removalWeight,bindingsTrusted=bindingsTrusted,adoptBase=adoptBase,bindNative=bindNative,
+ removalWeight=removalWeight,bindingsTrusted=bindingsTrusted,adoptBase=adoptBase,bindNative=bindNative,matchesWearBinding=wearSource,
  installObserver=installObserver,capacityFresh=capacityFresh,handReserve=handReserve}
 for name,callback in pairs(exported)do Clothing[name]=callback end
 return Clothing

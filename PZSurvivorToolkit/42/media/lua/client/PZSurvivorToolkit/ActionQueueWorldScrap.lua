@@ -1,0 +1,573 @@
+-- Exact native world-scrap preparation owns these optional returns. Outputs,
+-- XP, fuel and the world object remain entirely in the native scrap action.
+local Toolkit = PZSurvivorToolkit
+local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Scrap = {}
+Toolkit.ActionQueueWorldScrap = Scrap
+local active, installed, qualified
+local memberMarker, bodyMarker = {}, {}
+local commandMarker,wearValidationMarker = {},{}
+local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
+local firstLine=getFirstLineOfClosure
+local function pack(...) return {n=select('#',...),...} end
+local function enabled(actor)
+    local settings = Toolkit.Settings
+    return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(actor)==true
+end
+local function ref(item)
+    return item and {id=item:getID(), kind=item:getFullType(), item=item} or false
+end
+local function same(item, saved)
+    return (type(item)=='table' or type(item)=='userdata') and saved and item:getID()==saved.id
+        and item:getFullType()==saved.kind or not item and not saved
+end
+local function rootItem(episode, saved)
+    if not saved then return end
+    local item=episode.root:getItemById(saved.id)
+    if same(item,saved) and item:getContainer()==episode.root and (item==saved.item or isClient()) then return item end
+end
+local function hand(actor, primary)
+    if primary then return actor:getPrimaryHandItem() end
+    return actor:getSecondaryHandItem()
+end
+local function revision(actor, primary, both)
+    local intent=Toolkit.ActionQueueTidyIntent
+    if both then return intent.handRequestRevision(actor,true) end
+    if primary then return intent.handRequestRevision(actor,false) end
+    return intent.secondaryRequestRevision(actor)
+end
+local function worn(actor)
+    local result,list={},actor:getWornItems()
+    for index=0,list:size()-1 do
+        local entry=list:get(index)
+        result[entry:getLocation()]=ref(entry:getItem())
+    end
+    return result
+end
+local function sameWorn(actor,snapshot)
+    local current=worn(actor)
+    for slot,saved in pairs(snapshot) do if not same(current[slot] and current[slot].item,saved) then return false end end
+    for slot in pairs(current) do if not snapshot[slot] then return false end end
+    return true
+end
+local function live(episode)
+    local actor=episode.actor
+    return episode.source() and enabled(actor) and getSpecificPlayer(actor:getPlayerNum())==actor
+        and not actor:isDead() and not actor:isAsleep() and actor:getInventory()==episode.root
+        and ISTimedActionQueue.queues[actor]==episode.queue
+end
+local function command(episode,callback)
+    local function ready()
+        if not isClient() or episode.stopped or not episode.receipt then return true end
+        local ack=Toolkit.ActionQueueAcknowledgements
+        local state=episode.receipt and ack.observe(episode.body,episode.receipt)
+        if state and state~='started' then return true end
+        episode.deadline=episode.deadline or getTimestampMs()+30000
+        return getTimestampMs()>=episode.deadline
+    end
+    local action=Toolkit.ActionQueueOperations.command(episode.actor,callback,{}, {ready=ready})
+    action[commandMarker]=function(candidate) return candidate==action and action.addActionsFunction==callback end
+    return action
+end
+local function qualifyWear(action)
+    if action.Type~='ISWearClothing' or not wearScope or not wearClean or not wearWatch or not wearWatch()
+        or wearOwner.wearItem~=wearWrapper or action.character~=wearScope.actor or action.item~=wearScope.item
+        or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua') or firstLine(action.isValid)~=3315
+        or not Toolkit.ActionQueueClothing.matchesWearBinding(action,action.isValid) or not wearWatch() then return end
+    -- The exact selected wearItem synchronously read the verified native
+    -- constructor's prototype validator, then created this sole delegate.
+    -- This receipt grants only observation, never generic Wear editing.
+    action[wearValidationMarker]=action.isValid
+end
+local function installWear()
+    local menu=ISInventoryPaneContextMenu
+    local callback=menu and menu.wearItem
+    if not Proof.closure(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
+    local line=firstLine(callback)
+    local clean=line==3293 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',1708080922)
+    local vanilla=line==2863 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3980587789)
+    if not clean and not vanilla then return false end
+    wearOwner,wearCallback,wearClean=menu,callback,clean
+    wearWrapper=function(item,player,...)
+        local previous=wearScope
+        wearScope={actor=getSpecificPlayer(player),item=item}
+        local results=pack(pcall(callback,item,player,...))
+        wearScope=previous
+        if not results[1] then error(results[2],0) end
+        return unpack(results,2,results.n)
+    end
+    menu.wearItem=wearWrapper
+    wearWatch=Proof.captureBindings({{owner=menu,keys={'wearItem'}},{owner=Toolkit,keys={'ActionQueueClothing'}},
+        {owner=Toolkit.ActionQueueClothing,keys={'matchesWearBinding'}},
+        {owner=_G,keys={'ISInventoryPaneContextMenu','getFirstLineOfClosure'}}})
+    return wearWatch~=nil and wearWatch()
+end
+local function install()
+    if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
+    local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
+    local restoration=Toolkit.ActionQueueRestoration
+    if not definitions or not lifecycle or not restoration or not restoration.prepareOwnHandIntent()
+        or not Toolkit.ActionQueueTidyIntent.secondaryRequestRevision then return false end
+    local clothing=Toolkit.ActionQueueClothing
+    if not clothing or not Proof.closure(clothing.matchesWearBinding,'ActionQueueClothing.lua') or not installWear() then return false end
+    definitions.registerBehavior('toolkit.world-scrap-wear',{
+        types={'ISWearClothing'},
+        matches=function(action)
+            local episode=action[memberMarker]
+            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,action[wearValidationMarker])
+        end,
+        inspect=function(action)
+            return {knownInputs=false,items={[action.item:getID()]=true},targets={[action.character]=true},
+                hands=action.character,equipment=action.character,preparation=true,preparationFinish=true,
+                cancelWaiting=false,cancelOperation=false,unknownOutputs=true}
+        end,
+    })
+    definitions.registerBehavior('toolkit.world-scrap-restoration',{
+        types={'ISQueueActionsAction'},
+        matches=function(action)
+            local seal=rawget(action,commandMarker)
+            return type(seal)=='function' and seal(action) and Toolkit.ActionQueueOperations.isCommand(action)
+        end,
+        inspect=function(action)
+            return {knownInputs=false,items={},targets={[action.character]=true},hands=action.character,
+                equipment=action.character,deferred=true,cancelWaiting=true}
+        end,
+    })
+    lifecycle.registerObserver('world-scrap-restoration',{
+        begin=function(action) return action[bodyMarker]~=nil end,
+        finish=function(action,phase,succeeded)
+            local episode=action[bodyMarker]
+            if episode and phase=='complete' and succeeded==true and not isClient() then episode.completed=true end
+        end,
+    })
+    -- Acknowledgements receives first. Capture the authenticated Started
+    -- receipt while the exact row is still current; observe remains valid after
+    -- native Done advances the queue and the terminal packet follows it.
+    Events.OnServerCommand.Add(function(module,name,args)
+        if module~='PZSurvivorToolkitActions' or name~='State' or not isClient() or type(args)~='table' then return end
+        for actor,queue in pairs(ISTimedActionQueue.queues) do
+            local action=queue.current
+            local episode=action and action[bodyMarker]
+            if episode and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
+                local receipt=Toolkit.ActionQueueAcknowledgements.capture(action)
+                if receipt then episode.receipt=receipt end
+            end
+        end
+    end)
+    installed=true
+    return true
+end
+local function prepare(actor,target,callback)
+    if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
+        or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
+        or not target or not target.object or not target.square or not target.moveProps then return end
+    local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
+    local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
+    if not policy or not settlement or not props or not world or not menu or not util then return end
+    if not (Proof.closure(callback,'ISDisassembleMenu.lua') or Proof.closure(callback,'ISMoveableCursor.lua')
+        or Proof.closure(callback,'ActionQueueWorld.lua')) then return end
+    if not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
+        or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua') then return end
+    if not qualified then
+        for _,entry in ipairs({
+            {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',1676857762},
+            {'media/lua/client/ISUI/ISDisassembleMenu.lua',919274412},
+            {'media/lua/server/BuildingObjects/ISMoveableCursor.lua',2552706421},
+            {'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449},
+        }) do if not Proof.matches(entry[1],entry[2],nil,true) then return end end
+        qualified=true
+    end
+    if not install() then return end
+    local watch=Proof.captureBindings({
+        {owner=_G,keys={'PZSurvivorToolkit','P4TidyUpMeister','getActivatedMods','getSpecificPlayer','ISMoveableSpriteProps',
+            'ISWorldObjectContextMenu','ISInventoryPaneContextMenu','ISInventoryTransferUtil','ISTimedActionQueue','getClassSimpleName','ItemTag'}},
+        {owner=Toolkit,keys={'Settings','ActionQueueWorldScrap','ActionQueueWorld','ActionQueuePolicy','ActionQueueSettlement',
+            'ActionQueueOperations','ActionQueueRestoration','ActionQueueTidyIntent','ActionQueueClothing','ActionQueueLifecycle','ActionQueueAcknowledgements'}},
+        {owner=Toolkit.ActionQueueClothing,keys={'matchesWearBinding'}},
+        {owner=Toolkit.ActionQueueLifecycle,keys={'prepareStop'}},
+        {owner=Toolkit.ActionQueueAcknowledgements,keys={'capture','state','observe'}},
+        {owner=Scrap,keys={'dispatch','cursor','observeNative','ownsPreparation','stopped'}},
+        {owner=settings,keys={'automaticRestoration','forceReequip'}},
+        {owner=props,keys={'walkToAndEquip','hasScrapTool','scrapObjectViaCursor'}},
+        {owner=world,keys={'equip','transferIfNeeded'}},{owner=menu,keys={'wearItem','transferIfNeeded'}},
+        {owner=util,keys={'newInventoryTransferAction'}},
+        {owner=policy,keys={'matchesNative','isOrdinaryTransfer','isCarriedContainer'}},
+        {owner=settlement,keys={'observePreparation','rememberPreparation','beginIndependentRestoration','earned',
+            'cleanupAfter','inheritCleanup','observeCleanupEffect','enqueueBorrowedReturn','enqueueEarnedBorrowedReturns'}},
+    })
+    if not watch then return end
+    local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
+        target=target,loans={},equipment={},handles={},seen={}}
+    episode.source=watch
+    if live(episode) then return episode end
+end
+-- Settlement accepts this identity only during the actual owned synchronous
+-- enqueue. Neither copied public fields nor a queue scan can mint a loan.
+function Scrap.ownsPreparation(episode,action)
+    return active==episode and episode.current==action and episode.actor==action.character and live(episode)
+end
+local function native(action,episode)
+    local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
+    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and action[wearValidationMarker] or nil)
+        and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
+end
+-- The generic pending-equip projection intentionally excludes drainables.
+-- The exact stock scrap torch has no activation, clothing, attachment or heavy
+-- hand effects; only its native body owns fuel use. Read previous ordinary
+-- grips through the existing helper without widening generic edit permission.
+local function ordinaryTorch(episode,item)
+    return item:getFullType()=='Base.BlowTorch' and getClassSimpleName(item)=='DrainableComboItem'
+        and item:getContainer()==episode.root and item:getAttachedSlot()==-1
+        and item:isRequiresEquippedBothHands()==false and item:isForceDropHeavyItem()==false
+        and item:canBeActivated()==false and item:getWorldItem()==nil and item:getIsCraftingConsumed()==false
+        and item:hasTag(ItemTag.REPLACE_PRIMARY)==false and item:hasTag(ItemTag.WEARABLE)==false
+        and episode.actor:isEquippedClothing(item)==false
+end
+local function observe(action)
+    local episode=active
+    if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
+    episode.seen[action]=true
+    if not live(episode) or action.character~=episode.actor then episode.invalid=true;return end
+    local actor,settlement,policy=episode.actor,Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
+    local kind=action.Type
+    if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing'
+        and kind~='ISMoveablesAction' then return end
+    if not native(action,episode) then episode.invalid=true;return end
+    if kind=='ISMoveablesAction' then
+        if episode.body or action.mode~='scrap' or action.object~=episode.target.object or action.square~=episode.target.square then episode.invalid=true;return end
+        episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if not Toolkit.Settings.actionQueue() then
+            episode.current=action
+            if not settlement.beginIndependentRestoration(episode,action) then episode.invalid=true;return end
+        end
+        settlement.rememberPreparation(action,Toolkit.ActionQueueDefinitions.inspect)
+        return
+    end
+    episode.current=action
+    if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode,action) then episode.invalid=true;return end
+    if kind=='ISInventoryTransferAction' then
+        local item,source=action.item,action.srcContainer
+        if action.destContainer~=episode.root or source==episode.root or not item or item:getContainer()~=source
+            or not policy.isOrdinaryTransfer(action) or not policy.isCarriedContainer(source,actor) or actor:isEquipped(item) then return end
+        local saved=ref(item)
+        local handle=settlement.observePreparation(action,{
+            guard=function(value) return value==action and live(episode) and native(value,episode)
+                and value.srcContainer==source and value.destContainer==episode.root and policy.isOrdinaryTransfer(value)
+                and policy.isCarriedContainer(source,actor) end,
+            capture=function() return {source=source} end,observed=function() return false end,
+        })
+        if handle then
+            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action}
+            episode.handles[#episode.handles+1]=handle
+        end
+        return
+    end
+    local saved=ref(action.item)
+    local member={action=action,item=saved,primary=action.primary==true,kind=kind}
+    action[memberMarker]=episode
+    local function guard(value)
+        return value==action and live(episode) and native(value,episode) and same(value.item,saved)
+            and (kind~='ISEquipWeaponAction' or value.primary==member.primary and not value.twoHands and not value.fromHotbar)
+    end
+    settlement.rememberPreparation(action,Toolkit.ActionQueueDefinitions.inspect)
+    member.handle=settlement.observePreparation(action,{
+        guard=guard,
+        capture=function()
+            local item=rootItem(episode,saved)
+            if not item then return end
+            if kind=='ISWearClothing' then
+                if item:getFullType()~='Base.WeldingMask' or actor:isEquipped(item) then return end
+                member.before=worn(actor);return {worn=member.before}
+            end
+            local before
+            if ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
+            else before=Toolkit.ActionQueueEquip.restorationHands(actor,item,false) end
+            if not before then return end
+            local previous
+            if member.primary then previous=before.primary else previous=before.secondary end
+            member.before=ref(previous and previous.item)
+            member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
+            member.revision=revision(actor,member.primary,member.shared)
+            if member.revision==nil then return end
+            return {hands=before}
+        end,
+        observed=function()
+            local item=rootItem(episode,saved)
+            if not item or not live(episode) then return false end
+            if kind=='ISWearClothing' then
+                if not actor:getWornItems():contains(item) then return false end
+                member.after=worn(actor);return true
+            end
+            if hand(actor,member.primary)~=item then return false end
+            member.afterOther=ref(hand(actor,not member.primary));member.prepared=true;return true
+        end,
+    })
+    if member.handle then episode.equipment[#episode.equipment+1]=member;episode.handles[#episode.handles+1]=member.handle end
+end
+function Scrap.observeNative(action)
+    if wearScope then pcall(qualifyWear,action) end
+    if not active then return end
+    local ok=pcall(observe,action)
+    if not ok and active then active.invalid=true end
+end
+local function laterChoice(episode,member)
+    local found=false
+    for _,action in ipairs(episode.queue.queue) do
+        if action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
+            if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction'
+                and (action.twoHands or (action.primary==true)==member.primary or member.shared) then found=action.item end
+            if member.kind=='ISEquipWeaponAction' and action.Type=='ISUnequipAction'
+                and same(action.item,member.item) then found=true end
+            if member.kind=='ISWearClothing' and (action.Type=='ISWearClothing' or action.Type=='ISUnequipAction') then
+                local item=action.item
+                if item and (same(item,member.item) or item:IsClothing()
+                    and (member.before[item:getBodyLocation()] or member.after[item:getBodyLocation()])) then found=true end
+            end
+        end
+    end
+    return found
+end
+local function successful(episode)
+    if episode.stopped then return false end
+    if not isClient() then return episode.completed==true end
+    local ack=Toolkit.ActionQueueAcknowledgements
+    return ack~=nil and episode.receipt~=nil and ack.observe(episode.body,episode.receipt)=='completed'
+end
+local function ownedChild(episode,parent,action,guard,capture,observed,delay)
+    local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
+    if action.Type=='ISWearClothing' then action[memberMarker]=episode end
+    ops.adopt(action,parent.toolkitQueueOperation)
+    if not settlement.inheritCleanup(action,parent) then return end
+    local saved=ref(action.item)
+    local primary,twoHands,fromHotbar=action.primary,action.twoHands,action.fromHotbar
+    local function bound(value)
+        return value==action and live(episode) and native(value,episode) and same(value.item,saved)
+            and value.primary==primary and value.twoHands==twoHands and value.fromHotbar==fromHotbar
+    end
+    local effect=settlement.observeCleanupEffect(action,{guard=bound,sourceGuard=bound,admit=guard,capture=capture,observed=observed})
+    if effect and not delay then ISTimedActionQueue.add(action) end
+    return effect
+end
+local function equipmentReturn(episode,member,parent,action,guard,capture,observed,forceOnly)
+    local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
+    local effect=ownedChild(episode,parent,action,guard,capture,observed,true)
+    if not effect then return end
+    local loan
+    if not forceOnly then
+        for _,candidate in ipairs(episode.loans) do
+            if candidate.item.id==member.item.id and not candidate.returnPlanned then loan=candidate;break end
+        end
+    end
+    if not loan then ISTimedActionQueue.add(action);return effect end
+    local continuation
+    continuation=command(episode,function()
+        if live(episode) and successful(episode) and settlement.earned(effect) then loan.returnReady=true end
+    end)
+    ops.adopt(continuation,parent.toolkitQueueOperation)
+    if not settlement.inheritCleanup(continuation,parent)
+        or not settlement.requireBorrowedReturnSuccess(loan.handle,{effect},continuation) then return end
+    loan.returnPlanned=true
+    ISTimedActionQueue.add(action)
+    ISTimedActionQueue.add(continuation)
+    return effect
+end
+local function restoreMember(episode,member,parent,forceOnly)
+    local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
+    if not live(episode) or not settlement.earned(member.handle) then return end
+    local item=rootItem(episode,member.item)
+    if not item then return end
+    if member.kind=='ISWearClothing' then
+        if forceOnly or not member.after or laterChoice(episode,member) or not sameWorn(actor,member.after) then return end
+        local action=ISUnequipAction:new(actor,item,50)
+        local function guard(value) return value==action and live(episode) and native(value,episode)
+            and value.item==rootItem(episode,member.item) and sameWorn(actor,member.after) and not laterChoice(episode,member) end
+        local effect=equipmentReturn(episode,member,parent,action,guard,function() return worn(actor) end,
+            function() return not actor:getWornItems():contains(item) end,forceOnly)
+        if not effect then return end
+        local continuation
+        continuation=command(episode,function()
+            if not live(episode) or not settlement.earned(effect) or laterChoice(episode,member) then return end
+            for slot,saved in pairs(member.before) do
+                if not same(member.after[slot] and member.after[slot].item,saved) then
+                    local previous=rootItem(episode,saved)
+                    if previous and not actor:getWornItem(slot) then
+                        local wear=ISWearClothing:new(actor,previous,50)
+                        local function canWear(value) return value==wear and live(episode) and native(value,episode)
+                            and value.item==rootItem(episode,saved) and not actor:getWornItem(slot) and not laterChoice(episode,member) end
+                        ownedChild(episode,continuation,wear,canWear,function() return worn(actor) end,
+                            function() return same(actor:getWornItem(slot),saved) end)
+                    end
+                end
+            end
+        end)
+        Toolkit.ActionQueueOperations.adopt(continuation,parent.toolkitQueueOperation)
+        if settlement.inheritCleanup(continuation,parent) then ISTimedActionQueue.add(continuation) end
+        return
+    end
+    if not member.prepared or hand(actor,member.primary)~=item then return end
+    local choice=laterChoice(episode,member)
+    if choice and same(choice,member.item) then return end
+    local restorePrevious=not choice and revision(actor,member.primary,member.shared)==member.revision
+    local previous=restorePrevious and rootItem(episode,member.before)
+    if member.before and restorePrevious and not previous then return end
+    local other=hand(actor,not member.primary)
+    if member.shared and (not restorePrevious or not same(other,member.afterOther)) then return end
+    local action=previous and ISEquipWeaponAction:new(actor,previous,50,member.primary,member.shared)
+        or ISUnequipAction:new(actor,item,50)
+    local function guard(value)
+        if value~=action or not live(episode) or not native(value,episode) or hand(actor,member.primary)~=rootItem(episode,member.item) then return false end
+        if previous then return rootItem(episode,member.before)==previous and value.item==previous
+            and revision(actor,member.primary,member.shared)==member.revision and not laterChoice(episode,member)
+            and (not member.shared or same(hand(actor,not member.primary),member.afterOther)) end
+        return value.item==rootItem(episode,member.item) and not actor:getWornItems():contains(value.item)
+            and not same(hand(actor,not member.primary),member.item) and not same(laterChoice(episode,member),member.item)
+    end
+    return equipmentReturn(episode,member,parent,action,guard,function() return ref(hand(actor,member.primary)) end,
+        function() return same(hand(actor,member.primary),previous and member.before or false)
+            and (not member.shared or same(hand(actor,not member.primary),member.before)) end,forceOnly)
+end
+local function notEquipped(episode,loan)
+    local item=rootItem(episode,loan.item)
+    return item==nil or not episode.actor:isEquipped(item)
+end
+local function restore(episode,parent)
+    if not live(episode) then return end
+    local complete=successful(episode)
+    if not complete and (not episode.stopped or not Toolkit.Settings.forceReequip()) then return end
+    local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
+    -- Reverse only equipment effects which were actually observed and earned.
+    -- Each expansion runs after the previous native cleanup finished.
+    local cursor=#episode.equipment
+    local function step(owner)
+        if cursor<1 then
+            if complete and live(episode) then
+                local ready={}
+                for _,loan in ipairs(episode.loans) do
+                    if loan.returnReady and notEquipped(episode,loan) then ready[#ready+1]=loan.handle end
+                end
+                if #ready>1 then settlement.enqueueEarnedBorrowedReturns(ready)
+                elseif #ready==1 then settlement.enqueueBorrowedReturn(ready[1]) end
+                for _,loan in ipairs(episode.loans) do
+                    if not loan.returnPlanned and notEquipped(episode,loan) then settlement.enqueueBorrowedReturn(loan.handle) end
+                end
+            end
+            return
+        end
+        local member=episode.equipment[cursor];cursor=cursor-1
+        restoreMember(episode,member,owner,not complete)
+        local nextAction
+        nextAction=command(episode,function() step(nextAction) end)
+        ops.adopt(nextAction,owner.toolkitQueueOperation)
+        if settlement.inheritCleanup(nextAction,owner) then ISTimedActionQueue.add(nextAction) end
+    end
+    step(parent)
+end
+local function finish(episode)
+    if episode.invalid or not episode.body or #episode.handles==0 or not live(episode) then return end
+    local queue,body=episode.queue,episode.body
+    episode.token=body.toolkitQueueOperation
+    if queue.queue[#queue.queue]~=body then return end
+    local parent
+    parent=command(episode,function() restore(episode,parent) end)
+    local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
+    ops.adopt(parent,episode.token)
+    if settlement.cleanupAfter(parent,episode.handles) then
+        ops.runWith(episode.token,ISTimedActionQueue.add,parent)
+    end
+end
+function Scrap.dispatch(callback,actor,target,...)
+    if active then return callback(actor,target,...) end
+    local ok,episode=pcall(prepare,actor,target,callback)
+    if not ok or not episode then return callback(actor,target,...) end
+    active=episode
+    local results=pack(pcall(callback,actor,target,...))
+    if results[1] then episode.finalizing=true;pcall(finish,episode) end
+    active=nil
+    if not results[1] then error(results[2],0) end
+    return unpack(results,2,results.n)
+end
+function Scrap.cursor(callback,cursor,...)
+    if active or ISMoveableCursor.mode[cursor.player]~='scrap' then return callback(cursor,...) end
+    local props=cursor.currentMoveProps
+    local object=props and cursor.currentSquare and props:findOnSquare(cursor.currentSquare,props.spriteName)
+    if not object then return callback(cursor,...) end
+    local target={moveProps=props,square=cursor.currentSquare,object=object}
+    local ok,episode=pcall(prepare,cursor.character,target,callback)
+    if not ok or not episode then return callback(cursor,...) end
+    active=episode
+    local results=pack(pcall(callback,cursor,...))
+    if results[1] then episode.finalizing=true;pcall(finish,episode) end
+    active=nil
+    if not results[1] then error(results[2],0) end
+    return unpack(results,2,results.n)
+end
+-- Object replication can precede the standard Done packet. Only this exact
+-- admitted native body with its already-captured Started receipt may retain its
+-- queue until that terminal; missing objects alone grant no successful effect.
+local function removedTarget(episode,action)
+    return action==episode.body and action.Type=='ISMoveablesAction' and action.mode=='scrap'
+        and action.object==episode.target.object and action.square==episode.target.square
+        and action.moveProps==episode.bodyProps and native(action,episode) and not action:isValidObject()
+end
+local function preserveRemovedTarget(episode,action,queue)
+    local actor=episode.actor
+    if not isClient() or not removedTarget(episode,action) or not action.action
+        or action.action:getTable()~=action or actor:pressedCancelAction()
+        or actor:isPlayerMoving() or actor:pressedMovement(false)
+        or action.stopOnRun and (actor:isRunning() or actor:isSprinting())
+        or action.stopOnAim and actor:isAiming() or queue.toolkitGroupCancel or queue.toolkitResume then return false end
+    local ack,lifecycle=Toolkit.ActionQueueAcknowledgements,Toolkit.ActionQueueLifecycle
+    local receipt=episode.receipt
+    if not receipt or ack.capture(action)~=receipt then return false end
+    local state=ack.state(action,receipt)
+    if state~='started' and state~='completed' then return false end
+    if episode.removalWait then
+        return queue.toolkitCancel==action and queue.toolkitOutcomeWait==episode.removalWait
+            and queue.toolkitStopIntent==episode.removalIntent and episode.removalWait.acknowledgement==receipt
+    end
+    if queue.toolkitCancel or queue.toolkitStopIntent or queue.toolkitOutcomeWait
+        or not Proof.closure(lifecycle.prepareStop,'ActionQueueLifecycle.lua') then return false end
+    -- Called inside the existing native Base.stop bridge. This does not request
+    -- another stop, perform the body, or grant generic cancellation/edit rights.
+    if not lifecycle.prepareStop(queue,action,'scrap-target-completion','action') then return false end
+    episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
+    return episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
+end
+-- Native cancellation clears Java's action list after Base.stop returns. The
+-- optional hands-only continuation waits for that clear and never restores bags,
+-- clothing, outputs or the cancelled world action.
+function Scrap.stopped(action,queue)
+    local episode=action[bodyMarker] or action[memberMarker]
+    if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not live(episode) then return end
+    if preserveRemovedTarget(episode,action,queue) then return end
+    episode.stopped=true
+    if queue.toolkitGroupCancel or queue.toolkitCancel or not Toolkit.Settings.forceReequip() or episode.stopScheduled then return end
+    episode.stopScheduled=true
+    local list=queue.queue
+    local generation=(queue.toolkitOperationGeneration or 0)+1
+    local function tick()
+        if not live(episode) or ISTimedActionQueue.queues[episode.actor]~=queue or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation then Events.OnTick.Remove(tick);return end
+        if queue.current or list[1] or episode.actor:hasTimedActions() then return end
+        if episode.actor:isPlayerMoving() or episode.actor:pressedMovement(false) then return end
+        Events.OnTick.Remove(tick)
+        -- Only snapshots of paid equipment survive; a fresh native command owns
+        -- this post-stop attempt, never the cancelled operation's item returns.
+        for index=#episode.equipment,1,-1 do
+            local member=episode.equipment[index]
+            if member.kind=='ISEquipWeaponAction' and member.prepared
+                and revision(episode.actor,member.primary,member.shared)==member.revision then
+                local item,previous=rootItem(episode,member.item),rootItem(episode,member.before)
+                if (previous or not member.before) and hand(episode.actor,member.primary)==item and not laterChoice(episode,member)
+                    and (not member.shared or same(hand(episode.actor,not member.primary),member.afterOther)) then
+                    Toolkit.ActionQueueOperations.run(function()
+                        local restoreAction=previous and ISEquipWeaponAction:new(episode.actor,previous,50,member.primary,member.shared)
+                            or ISUnequipAction:new(episode.actor,item,50)
+                        ISTimedActionQueue.add(restoreAction)
+                    end)
+                end
+            end
+        end
+    end
+    Events.OnTick.Add(tick)
+end
+return Scrap

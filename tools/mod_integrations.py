@@ -102,11 +102,15 @@ INTEGRATIONS = {
         'path_inputs': (CLEAN_CONTEXT.variable,),
         # Native action-family contracts bind the selected CleanUI provider when
         # requested, without pulling their unrelated Workshop families into the inventory profile.
-        'explicit_tests': ('test_action_queue_fire.lua', 'test_action_queue_generators.lua', 'test_action_queue_health.lua'),
+        'explicit_tests': ('test_action_queue_fire.lua', 'test_action_queue_generators.lua', 'test_action_queue_health.lua',
+                           'test_action_queue_world_scrap_restoration.lua'),
         'tests': {
             'test_action_queue_fire.lua': (CLEAN_CONTEXT,),
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
+            'test_action_queue_world_scrap_restoration.lua': (
+                Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
+                Source('CleanUIInventoryContextMenuSource', 'ISUI/ISInventoryPaneContextMenu.lua', optional=True)),
             'test_action_queue_restoration_composition.lua': (
                 Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
                 Source('CleanUIInventoryContextMenuSource', 'ISUI/ISInventoryPaneContextMenu.lua', optional=True)),

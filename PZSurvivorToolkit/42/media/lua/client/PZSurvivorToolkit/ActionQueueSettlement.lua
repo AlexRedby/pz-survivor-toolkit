@@ -251,7 +251,10 @@ function Settlement.beginIndependentRestoration(episode, action)
         and wring.ownsWringPreparation(episode, action) == true
     local fluidPickup = wring and executionProof.closure(wring.ownsFluidPreparation, "ActionQueueRestoration.lua")
         and wring.ownsFluidPreparation(episode, action) == true
-    if not craftPickup and not wringPickup and not fluidPickup then
+    local world = Toolkit.ActionQueueWorldScrap
+    local worldPickup = world and executionProof.closure(world.ownsPreparation, "ActionQueueWorldScrap.lua")
+        and world.ownsPreparation(episode, action) == true
+    if not craftPickup and not wringPickup and not fluidPickup and not worldPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
@@ -269,6 +272,10 @@ function Settlement.beginIndependentRestoration(episode, action)
         record.craftPickups = record.craftPickups or {}
         record.craftPickups[action] = true
     end
+    if worldPickup then
+        record.worldPreparations = record.worldPreparations or {}
+        record.worldPreparations[action] = true
+    end
     token[restorationMarker] = true
     return true
 end
@@ -281,6 +288,7 @@ function Settlement.restorationActive(action)
     if not episode then return false end
     if optionalRestorationActive and optionalRestorationActive(action, record) then return true end
     if record.craftPickups then return record.craftPickups[action] == true end
+    if record.worldPreparations and record.worldPreparations[action] then return true end
     local step = record.actions[action]
     return action == episode.pickup or action == episode.equip or action == episode.body
         or step ~= nil and step.phase == "cleanup" and (episode.belt and action == episode.cleanup or step.returnClaim ~= nil or step.returnClaims ~= nil or step.required == true or step.returning ~= nil)
@@ -2062,7 +2070,8 @@ function Settlement.observePreparation(action, specification)
         else
             record.preparationScope = record.preparationScope or Settlement.deferred(action.character, record.token)
             scope = record.preparationScope
-            if record.restoration and (record.restoration.pickup == action or record.craftPickups and record.craftPickups[action]) then
+            if record.restoration and (record.restoration.pickup == action or record.craftPickups and record.craftPickups[action]
+                or record.worldPreparations and record.worldPreparations[action]) then
                 borrowing(scope).restoration = record
             end
             Settlement.remember(scope, action, {knownInputs = true, items = {[action.item:getID()] = true}})
@@ -4463,6 +4472,55 @@ function returnBatch.enqueueClaimedReturns(expansion, handles)
     return true, actions
 end
 
+-- Equipment producers may finish independent per-loan cleanup effects before
+-- issuing their location returns together. Reuse the exact native sibling
+-- no-effect fence; grouping never makes one loan depend on another's effect.
+function Settlement.enqueueEarnedBorrowedReturns(handles)
+    local loans=returnBatch.borrowedSteps(handles,2)
+    local record=loans and loans[1].operation
+    local queue=record and record.queue
+    local parent=queue and queue.current
+    local owner=parent and record.actions[parent]
+    if not owner or queue.queue[1]~=parent or parent.Type~='ISQueueActionsAction'
+        or not parent._isAddingActions or not parent.action or parent.action:getTable()~=parent
+        or not requiredCleanup(parent,true) or not operationLive(record) then return false end
+    local list,generation=queue.queue,queue.toolkitOperationGeneration or 0
+    local plans,watches={},{}
+    for index,loan in ipairs(loans) do
+        local binding=loan.borrowing
+        local candidate=binding and binding.candidate
+        local plan=candidate and candidate.returnSuccess
+        if not plan or plan.returnBatch or plan.loan~=loan or plan.record~=record
+            or plan.scope~=binding.scope or plan.candidate~=candidate or loan.state~='earned'
+            or candidate.phase~='active' or candidate.ambiguous or candidate.returning or candidate.plannedReturn
+            or returnSuccessState(plan)~='earned' then return false end
+        local authorized=false
+        for _,previous in ipairs(owner.prerequisites or {})do if previous==loan then authorized=true end end
+        if not authorized then return false end
+        watches[index]=executionProof.captureBindings({{owner=candidate,exact=true}})
+        if not watches[index] then return false end
+        plans[index]=plan
+    end
+    if ISTimedActionQueue.queues[record.character]~=queue or queue.character~=record.character
+        or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation
+        or queue.current~=parent or list[1]~=parent or record.actions[parent]~=owner
+        or parent.toolkitQueueOperation~=record.token or not requiredCleanup(parent,true)
+        or not operationLive(record) then return false end
+    for index,plan in ipairs(plans)do
+        if not watches[index]() or plan.candidate.returnSuccess~=plan or plan.returnBatch
+            or plan.loan.borrowing.candidate~=plan.candidate then return false end
+    end
+    local batch={record=record,queue=queue,list=list,generation=generation,members={},order={},actions={}}
+    for _,plan in ipairs(plans)do plan.returnBatch=batch end
+    local actions={}
+    for _,plan in ipairs(plans)do
+        local action=Settlement.enqueueBorrowedReturn(plan.loan.handle)
+        if action then actions[#actions+1]=action
+        elseif not returnSuccessBlocked(plan,'cleanup-return')then return false end
+    end
+    return true,actions
+end
+
 -- Only exact, individually admitted native returns from one issued location-only
 -- batch can cross a sibling's no-effect failure. This grants no capacity credit
 -- and does not admit, complete or retry either transfer.
@@ -5722,7 +5780,7 @@ function Settlement.discardUnstartedPickups(queue,token,members)
     return true
 end
 
-local explicitEquipmentRole={adler=658010903,line=176}
+local explicitEquipmentRole={adler=2938826591,line=176}
 local explicitEquipmentMatches=executionProof and executionProof.matches
 local retainingExplicitEquipment=false
 local function explicitPickupCapture(candidate,capture)

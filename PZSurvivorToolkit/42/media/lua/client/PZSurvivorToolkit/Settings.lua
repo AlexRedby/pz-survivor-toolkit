@@ -89,8 +89,11 @@ options:addTitle(getText("UI_options_PZSurvivorToolkit_inventory_title"))
 local queueOption = options:addTickBox("ActionQueue",
     getText("UI_options_PZSurvivorToolkit_queue"), true,
     getText("UI_options_PZSurvivorToolkit_queue_tooltip"))
-local openingOutputs, dismantleOutputs
-if not getActivatedMods():contains("P4TidyUpMeister") then
+local openingOutputs, dismantleOutputs, forceReequipOption
+local p4Selected = getActivatedMods():contains("P4TidyUpMeister")
+if not p4Selected then
+    forceReequipOption = options:addTickBox("ForceReequip", getText("UI_PZST_ForceReequip"), false,
+        getText("UI_PZST_ForceReequipTooltip"))
     openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
         getText("UI_PZST_ReturnOpeningOutputsTooltip"))
     dismantleOutputs = options:addTickBox("RestoreDismantleOutputs", getText("UI_PZST_ReturnDismantleOutputs"), false,
@@ -245,6 +248,17 @@ end
 
 function Settings.actionQueue()
     return queueOption:getValue() == true
+end
+
+-- P4 keeps the per-player opt-out in saved character data.
+function Settings.automaticRestoration(actor)
+    if not actor or p4Selected or P4TidyUpMeister ~= nil then return false end
+    local state = actor:getModData().P4TidyUpMeister
+    return state == nil or type(state) == "table" and state.doNotReequip ~= true
+end
+
+function Settings.forceReequip()
+    return forceReequipOption ~= nil and forceReequipOption:getValue() == true
 end
 
 function Settings.restoreOpeningOutputs()

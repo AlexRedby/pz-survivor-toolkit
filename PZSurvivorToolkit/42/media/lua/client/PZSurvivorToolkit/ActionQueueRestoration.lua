@@ -153,7 +153,7 @@ local function installOwnIntent(saved)
     end
     if not watch or not origin(install,"ActionQueueTidyIntent.lua") or not origin(poll,"ActionQueueTidyIntent.lua")
         or firstLine(install) ~= 584 or firstLine(poll) ~= 444
-        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",658010903,"PZSurvivorToolkit",true)
+        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",2938826591,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
         or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 1708080922 or 3980587789) then return end
     for name, entry in pairs(callbacks) do
@@ -355,6 +355,8 @@ local function observeFluid(action, callback)
 end
 
 observeNative = function(action)
+    local scrap = Toolkit.ActionQueueWorldScrap
+    if scrap and scrap.observeNative then scrap.observeNative(action) end
     -- Existing P4 runs pay only this cheap check. Selection is checked separately
     -- below, so a selected mod with a delayed/missing global never enables us.
     if P4TidyUpMeister ~= nil or PZSurvivorToolkit ~= Toolkit

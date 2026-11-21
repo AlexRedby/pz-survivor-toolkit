@@ -14,6 +14,15 @@ local World = {}
 Toolkit.ActionQueueWorld = World
 local commandMarker = {}
 local resumeMarker = {}
+local Scrap = require "PZSurvivorToolkit/ActionQueueWorldScrap"
+local function scrapDispatch(callback, ...)
+    if Scrap then return Scrap.dispatch(callback, ...) end
+    return callback(...)
+end
+local function scrapCursor(callback, ...)
+    if Scrap then return Scrap.cursor(callback, ...) end
+    return callback(...)
+end
 local nativeTryBuild
 local moveableCreateProof
 local buildTokens = {}
@@ -78,7 +87,7 @@ local function canStartScrap(character, target)
     return result
 end
 
-local function scrapFromCursor(character, target)
+local function nativeScrapFromCursor(character, target)
     if not canStartScrap(character, target) then return end
     if not ISMoveableDefinitions.cheat and not target.moveProps:walkToAndEquip(character, target.square, "scrap", target.origSpriteName) then return end
     if target.object:getProperties():has(IsoFlagType.solidfloor) then
@@ -87,6 +96,10 @@ local function scrapFromCursor(character, target)
     end
     ISTimedActionQueue.add(ISMoveablesAction:new(character, target.square, "scrap", target.origSpriteName,
         target.object, target.direction, nil, target.cursor))
+end
+
+local function scrapFromCursor(character, target)
+    return scrapDispatch(nativeScrapFromCursor, character, target)
 end
 
 -- shortcut: mod-specific cursor state needs its own adapter; only audited native placement types are deferred.
@@ -377,7 +390,7 @@ local function install()
         -- The menu resolves its object again by sprite. A new matching sprite
         -- on this square must not redirect the saved command to its neighbour.
         if target.moveProps:findOnSquare(target.square, target.moveProps.spriteName) ~= target.object then return end
-        return disassemble(character, target)
+        return scrapDispatch(disassemble, character, target)
     end
     local newMoveable = ISMoveablesAction.new
     ISMoveablesAction.new = function(self, character, square, mode, origSpriteName, object, direction, item, moveCursor)
@@ -395,7 +408,7 @@ local function install()
     ISDisassembleMenu.disassemble = function(character, target)
         if not pending(character)
             or not target or not target.moveProps or not target.square or not target.object then
-            return Toolkit.ActionQueueOperations.run(disassemble, character, target)
+            return Toolkit.ActionQueueOperations.run(scrapDispatch, disassemble, character, target)
         end
         -- Native deferred expansion rechecks tools and movement after the preceding operation.
         local snapshot = {moveProps = target.moveProps, square = target.square, object = target.object}
@@ -405,11 +418,11 @@ local function install()
     local moveableCreate = function(cursor, x, y, z, north, sprite)
         if ISMoveableCursor.mode[cursor.player] ~= "scrap" or not pending(cursor.character)
             or cursor:cannotCreate(x, y, z) then
-            return Toolkit.ActionQueueOperations.run(create, cursor, x, y, z, north, sprite)
+            return Toolkit.ActionQueueOperations.run(scrapCursor, create, cursor, x, y, z, north, sprite)
         end
         local props = cursor.currentMoveProps
         local object = props:findOnSquare(cursor.currentSquare, props.spriteName)
-        if not object then return Toolkit.ActionQueueOperations.run(create, cursor, x, y, z, north, sprite) end
+        if not object then return Toolkit.ActionQueueOperations.run(scrapCursor, create, cursor, x, y, z, north, sprite) end
         local target = {moveProps = props, square = cursor.currentSquare, object = object,
             origSpriteName = cursor.origSpriteName, direction = props:getFaceDirectionFromSpriteName(props.sprite:getName()), cursor = cursor}
         cursor.cursorFacing, cursor.joypadFacing, cursor.objectListCache = nil, nil, nil

@@ -4,6 +4,7 @@ local F=require 'QueueWorldScrap';local P=require 'QueueEnergyPlacement';local J
 local phase,index,started,done,ready='prepare',1,false,false,false
 local ids,state,authority,previous,receipt,placement,placing,proof,evidence,body,tail,quiet,lead
 local since=getTimestampMs()
+local seedWear,baselineConfirmed,diagnosticAt,seeding
 local function raw(n,v)print('[WORLD_SCRAP] '..n..' '..J.encode(v))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -16,7 +17,7 @@ end
 Events.OnServerCommand.Add(function(m,command,args)
  if m~='WorldScrapTest'or done then return end
  if command=='Failed'then print('[QUEUE_TEST] FAIL world-scrap '..tostring(args.error));done=true
- elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
+ elseif command=='Seeded'then ids=args;seeding=true elseif command=='Prepared'then ids=args;seeding=false elseif command=='Verified'then receipt=args elseif command=='BaselineConfirmed'then assert(ids and args.case==ids.case);baselineConfirmed=true end
 end)
 local function dispatchMenu()
  local p=getPlayer();local object=assert(F.object(ids));local context=ISContextMenu.get(p:getPlayerNum(),40,40)
@@ -31,7 +32,7 @@ local function dispatchMenu()
  evidence.menu=true
  phase='running';since=getTimestampMs()
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4);context:hideAndChildren()
- for _,a in ipairs(q().queue)do evidence.actions[#evidence.actions+1]={type=a.Type,duration=a.maxTime,itemId=a.item and a.item:getID()or false};if a.Type=='ISMoveablesAction'and a.mode=='scrap'then assert(not body);body=a end end
+ for _,a in ipairs(q().queue)do evidence.actions[#evidence.actions+1]={type=a.Type,duration=a.maxTime,itemId=a.item and a.item:getID()or false,native=T.ActionQueuePolicy.matchesNative(a)==true,wearBinding=a.Type=='ISWearClothing'and T.ActionQueueClothing.matchesWearBinding(a)==true or false,instanceValidity=a.Type=='ISWearClothing'and a.isValid~=ISWearClothing.isValid or false};if a.Type=='ISMoveablesAction'and a.mode=='scrap'then assert(not body);body=a end end
  if ids.case=='held-success'then
   local deferred;for _,a in ipairs(q().queue)do if T.ActionQueueWorld.isCommand(a)then assert(not deferred);deferred=a end end
   assert(deferred and not body,'held selection did not defer behind reader');evidence.deferred=true
@@ -42,8 +43,9 @@ local function dispatchMenu()
  evidence.independentTail=true;raw('PRODUCER',{case=ids.case,actions=evidence.actions})
 end
 local function produce()
- local actor=getPlayer();for _,id in ipairs({ids.tailId,ids.leadId})do local book=assert(F.find(actor,id));actor:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1);book:setAlreadyReadPages(book:getNumberOfPages()-1)end
- evidence={case=ids.case,menu=false,noP4=true,bodyProgress=false,tailProgress=false,canceled=false,complete=false,actions={},boundaries={}}
+ local actor=getPlayer();local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);options:getOption('ForceReequip'):setValue(ids.forceReequip);actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
+ for _,id in ipairs({ids.tailId,ids.leadId})do local book=assert(F.find(actor,id));actor:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1);book:setAlreadyReadPages(book:getNumberOfPages()-1)end
+ evidence={case=ids.case,editor=T.Settings.actionQueue()==true,forceReequip=T.Settings.forceReequip()==true,optout=actor:getModData().P4TidyUpMeister.doNotReequip==true,menu=false,noP4=true,bodyProgress=false,tailProgress=false,canceled=false,complete=false,actions={},boundaries={}}
  if ids.case~='held-success'then dispatchMenu();return end
  local p=getPlayer();ISInventoryPaneContextMenu.readItem(assert(F.find(p,ids.leadId)),p:getPlayerNum())
  for _,a in ipairs(q().queue)do if a.Type=='ISReadABook'and a.item:getID()==ids.leadId then lead=a end end
@@ -71,21 +73,44 @@ Events.OnTick.Add(function()
   if phase=='prepare'then
    assert(empty());placement=placement or P.choose(p);placing=placing or P.beginCentered(p,placement);proof=P.poll(placing);if not proof then return end
    phase='prepared';since=getTimestampMs();request('Prepare')
-  elseif phase=='prepared'and ids then state=state or F.resolve(p,ids);if state then produce()end
+  elseif phase=='prepared'and ids then
+   state=state or F.resolve(p,ids)
+   if not state then
+    if not diagnosticAt or getTimestampMs()-diagnosticAt>5000 then raw('BASELINE_WAIT',F.diagnose(p,ids));diagnosticAt=getTimestampMs()end
+
+    return
+   end
+   if isClient()and ids.metal and seeding then
+    local hat=assert(F.find(p,ids.oldHatId));assert(not p:isEquippedClothing(hat),'server seed helmet was already worn')
+    raw('SEED_WEAR',{case=ids.case,id=ids.oldHatId});ISInventoryPaneContextMenu.wearItem(hat,p:getPlayerNum());seedWear=true;phase='seed-wear';since=getTimestampMs()
+   else produce()end
+  elseif phase=='seed-wear'then
+   if not diagnosticAt or getTimestampMs()-diagnosticAt>5000 then raw('BASELINE_WAIT',F.diagnose(p,ids));diagnosticAt=getTimestampMs()end
+   local hat=F.find(p,ids.oldHatId);if not empty()or not hat or not p:isEquippedClothing(hat)then return end
+   phase='confirm';since=getTimestampMs();request('Confirm')
+  elseif phase=='confirm'and baselineConfirmed then state=assert(F.resolve(p,ids),'confirmed baseline changed');produce()
   elseif phase=='leading'then
    if q().current==lead and lead.action and lead:isStarted()and lead:getJobDelta()>0 then evidence.leadProgress=true;dispatchMenu()end
   elseif phase=='running'then
    if not body then for _,a in ipairs(q().queue)do if a.Type=='ISMoveablesAction'and a.mode=='scrap'then body=a;assert(body.object==F.object(ids),'deferred target differs');evidence.expanded=true end end end
    if q().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
     evidence.bodyProgress=true;evidence.duration=body.maxTime
-    if ids.case=='active-cancel'and not evidence.canceled then
+    if ids.metal then local mask=assert(F.find(p,ids.sawId));local oldHat=assert(F.find(p,ids.oldHatId));assert(p:isEquippedClothing(mask)and not p:isEquippedClothing(oldHat),'native mask did not replace conflicting old helmet');evidence.maskReplaced=true end
+    if ids.manual and not evidence.manualOverride then
+     local replacement=assert(F.find(p,ids.overrideId));ISInventoryPaneContextMenu.OnPrimaryWeapon({replacement},p:getPlayerNum());evidence.manualOverride=true
+    end
+    if ids.cancelled and not evidence.canceled then
      local delta=body:getJobDelta();assert(delta<1 and F.object(ids)==body.object,'cancel after commit')
-     local accepted,reason=T.ActionQueue.cancelOperation(q(),body);assert(accepted,'active cancel rejected '..tostring(reason));evidence.canceled=true;evidence.cancelDelta=delta
-     local found=false;for _,a in ipairs(q().queue)do if a==tail then found=true end end;assert(found,'cancel removed tail')
+     if ids.case=='active-cancel'then local accepted,reason=T.ActionQueue.cancelOperation(q(),body);assert(accepted,'active cancel rejected '..tostring(reason))else body:forceStop()end;evidence.canceled=true;evidence.cancelDelta=delta
+     if ids.case=='active-cancel'then local found=false;for _,a in ipairs(q().queue)do if a==tail then found=true end end;assert(found,'cancel removed tail')end
     end
    end
-   if q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then evidence.tailProgress=true end
+   if q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then evidence.tailProgress=true;if evidence.tailPrimary==nil then evidence.tailPrimary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false end end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
+   if ids.cancelled and ids.case~='active-cancel'and not evidence.nativeTailResumed then
+    ISInventoryPaneContextMenu.readItem(assert(F.find(p,ids.tailId)),p:getPlayerNum());for _,a in ipairs(q().queue)do if a.Type=='ISReadABook'and a.item:getID()==ids.tailId then tail=a end end
+    evidence.nativeTailResumed=true;quiet=nil;return
+   end
    assert(evidence.bodyProgress and evidence.tailProgress,'native body/tail progress missing')
    evidence.after=F.snapshot(state);raw('IDLE',{case=ids.case,snapshot=evidence.after,boundaries=evidence.boundaries})
    phase='receipt';since=getTimestampMs();request('Verify')
@@ -97,7 +122,8 @@ Events.OnTick.Add(function()
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence)
    if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
-   ids,state,authority,receipt,placement,placing,proof,evidence,body,tail,quiet,lead=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
+   ids,state,authority,receipt,placement,placing,proof,evidence,body,tail,quiet,lead=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
+   seedWear,baselineConfirmed,diagnosticAt,seeding=nil,nil,nil,nil
    phase='prepare';since=getTimestampMs()
   end
  end)

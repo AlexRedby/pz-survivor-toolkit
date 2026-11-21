@@ -558,11 +558,11 @@ local function wrap(owner,name,kind,hotbar)
                     local slot=record.player:getPlayerNum()
                     local request=handRequests[slot]
                     if not request or request.actor~=record.player then
-                        request={actor=record.player,primary=0}
+                        request={actor=record.player,primary=0,secondary=0}
                         handRequests[slot]=request
                     end
                     request.any=record.serial
-                    if action.primary or action.twoHands then request.primary=record.serial end
+                    if action.primary or action.twoHands then request.primary=record.serial end;if not action.primary or action.twoHands then request.secondary=record.serial end
                     local generator = PZSurvivorToolkit.ActionQueueGeneratorReturn
                     if generator then generator.handRequested(record.player) end
                 end
@@ -818,5 +818,10 @@ function Intent.handRequestRevision(player, bothHands)
 end
 function Intent.primaryRequestRevision(player)
     return Intent.handRequestRevision(player,false)
+end
+function Intent.secondaryRequestRevision(player)
+    if not ownProvider or not guard or not guard() then return end
+    local request=handRequests[player:getPlayerNum()]
+    return request and request.actor==player and request.secondary or 0
 end
 return Intent
