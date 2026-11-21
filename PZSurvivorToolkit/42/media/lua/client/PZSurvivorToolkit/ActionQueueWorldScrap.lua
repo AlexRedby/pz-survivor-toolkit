@@ -1,11 +1,11 @@
--- Native dismantling and repair can borrow the same tools. The game owns
+-- World actions borrow equipment through native menu callbacks. The game owns
 -- materials, fuel, repair rolls and changes to the world object.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
-local plantBinding
+local plantBinding, fuelSourcesVerified
 local plantOperation = {}
 local memberMarker, bodyMarker = {}, {}
 local commandMarker,wearValidationMarker = {},{}
@@ -162,16 +162,18 @@ end
 local function prepare(actor,target,callback,mode)
     if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
         or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
-        or not target or not target.object or not target.square or (mode~='bush' and not target.moveProps) then return end
+        or not target or not target.object or not target.square or ((mode=='scrap' or mode=='repair') and not target.moveProps) then return end
     local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
     local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
     if not policy or not settlement or not props or not world or not menu or not util then return end
-    if mode=='bush' then
+    if mode=='refuel' then
+        if not target.binding.current() or target.binding.callback~=callback then return end
+    elseif mode=='bush' then
         if not plantBinding or callback~=plantBinding.callback or not plantBinding.current() then return end
     elseif not (Proof.closure(callback,'ISDisassembleMenu.lua') or Proof.closure(callback,'ISMoveableCursor.lua')
         or Proof.closure(callback,'ActionQueueWorld.lua')) then return end
-    if not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
-        or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua') then return end
+    if mode~='refuel' and (not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
+        or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')) then return end
     if mode=='repair' then
         local selected=target.moveProps
         local walk=selected.walkToAndEquip
@@ -179,7 +181,7 @@ local function prepare(actor,target,callback,mode)
             or not Proof.closure(walk,'ISMoveableSpriteProps.lua')
             or (walk~=props.walkToAndEquip and (not ISThumpableSpriteProps or walk~=ISThumpableSpriteProps.walkToAndEquip)) then return end
     end
-    if not qualified then
+    if mode~='refuel' and not qualified then
         for _,entry in ipairs({
             {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',1676857762},
             {'media/lua/client/ISUI/ISDisassembleMenu.lua',919274412},
@@ -209,8 +211,8 @@ local function prepare(actor,target,callback,mode)
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
         target=target,mode=mode,loans={},equipment={},handles={},seen={}}
-    if mode=='bush' then
-        episode.source=function() return plantBinding.current() and watch() end
+    local binding=mode=='bush' and plantBinding or target.binding
+    if binding then episode.source=function() return binding.current() and watch() end
     else episode.source=watch end
     if live(episode) then return episode end
 end
@@ -220,6 +222,18 @@ function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
 local function native(action,episode)
+    if action.Type=='ISAddGasolineToVehicle' then
+        local target=episode.target
+        if episode.mode~='refuel' or action.character~=episode.actor or action.vehicle~=target.object
+            or action.part~=target.part or action.item~=episode.can or not action.item
+            or action.fluidCont~=action.item:getFluidContainer() or (action.otherItems and #action.otherItems>0)
+            or getmetatable(action)~=ISAddGasolineToVehicle or not target.binding.current()
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+        for _,key in ipairs(target.binding.methods) do
+            if action[key]~=ISAddGasolineToVehicle[key] then return false end
+        end
+        return true
+    end
     if action.Type=='ISRemoveBush' then
         if episode.mode~='bush' or action.character~=episode.actor or action.square~=episode.target.square
             or action.wallVine or getmetatable(action)~=ISRemoveBush or not plantBinding.current()
@@ -253,11 +267,32 @@ local function observe(action)
     local actor,settlement,policy=episode.actor,Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
     local kind=action.Type
     if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing'
-        and kind~='ISMoveablesAction' and kind~='ISRemoveBush' then return end
+        and kind~='ISMoveablesAction' and kind~='ISRemoveBush' and kind~='ISAddGasolineToVehicle' then return end
     if not native(action,episode) then episode.invalid=true;return end
-    if kind=='ISMoveablesAction' or kind=='ISRemoveBush' then
+    if episode.mode=='refuel' and kind=='ISWearClothing' then episode.invalid=true;return end
+    if episode.mode=='refuel' and (kind=='ISInventoryTransferAction' or kind=='ISEquipWeaponAction') then
+        local can=action.item
+        local canType=can and can:getFullType()
+        if (canType~='Base.PetrolCan' and canType~='Base.JerryCan') or not can:getFluidContainer()
+            or (episode.can and episode.can~=can) or (episode.target.item and episode.target.item~=can)
+            or kind=='ISEquipWeaponAction' and (not action.primary or action.twoHands or action.fromHotbar or action.alwaysTurnOn) then
+            episode.invalid=true;return
+        end
+        episode.can=can
+        -- Both stock fuel menus request a pickup, then equipWeapon requests the
+        -- same pickup again. Keep the first native action in its original place.
+        local first=episode.loans[1]
+        if kind=='ISInventoryTransferAction' and first and first.action~=action
+            and first.action.item==can and first.source==action.srcContainer and action.destContainer==episode.root
+            and first.action.toolkitQueueOperation==action.toolkitQueueOperation
+            and episode.queue:indexOf(first.action)>0 and policy.isOrdinaryTransfer(action) then
+            action.ignoreAction=true
+            return
+        end
+    end
+    if kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISAddGasolineToVehicle' then
         if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object))
-            or action.square~=episode.target.square then episode.invalid=true;return end
+            or (kind~='ISAddGasolineToVehicle' and action.square~=episode.target.square) then episode.invalid=true;return end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
         if not Toolkit.Settings.actionQueue() then
             episode.current=action
@@ -308,6 +343,11 @@ local function observe(action)
             if not before then return end
             local previous
             if member.primary then previous=before.primary else previous=before.secondary end
+            if episode.mode=='refuel' and previous and previous.item==item then return end
+            if episode.mode=='refuel' and before.secondary and before.secondary.item==item and member.primary then
+                member.fromSecondary=true
+                member.secondaryRevision=revision(actor,false,false)
+            end
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
@@ -326,6 +366,20 @@ local function observe(action)
         end,
     })
     if member.handle then episode.equipment[#episode.equipment+1]=member;episode.handles[#episode.handles+1]=member.handle end
+    if episode.mode=='refuel' and kind=='ISEquipWeaponAction' and actor:getPrimaryHandItem()==action.item
+        and actor:getSecondaryHandItem()~=action.item and action.item:getContainer()==episode.root then
+        -- Stock complete returns false for an already-satisfied equip. Check at
+        -- the actual queue position: another action may change hands en route.
+        local check=Toolkit.ActionQueueOperations.command(actor,function()
+            action.ignoreAction=false
+            local canonical=rootItem(episode,saved)
+            if not canonical or actor:getPrimaryHandItem()~=canonical or actor:getSecondaryHandItem()==canonical
+                or not native(action,episode) then ISTimedActionQueue.add(action) end
+        end,{})
+        Toolkit.ActionQueueOperations.adopt(check,action.toolkitQueueOperation)
+        ISTimedActionQueue.add(check)
+        action.ignoreAction=true
+    end
 end
 function Scrap.observeNative(action)
     if wearScope then pcall(qualifyWear,action) end
@@ -445,9 +499,27 @@ local function restoreMember(episode,member,parent,forceOnly)
         return value.item==rootItem(episode,member.item) and not actor:getWornItems():contains(value.item)
             and not same(hand(actor,not member.primary),member.item) and not same(laterChoice(episode,member),member.item)
     end
-    return equipmentReturn(episode,member,parent,action,guard,function() return ref(hand(actor,member.primary)) end,
+    local effect=equipmentReturn(episode,member,parent,action,guard,function() return ref(hand(actor,member.primary)) end,
         function() return same(hand(actor,member.primary),previous and member.before or false)
             and (not member.shared or same(hand(actor,not member.primary),member.before)) end,forceOnly)
+    if member.fromSecondary and effect and restorePrevious and not forceOnly then
+        local secondary={kind='ISEquipWeaponAction',primary=false,item=member.item,action=member.action}
+        local function canRestoreSecondary()
+            return live(episode) and settlement.earned(effect) and rootItem(episode,member.item)==item
+                and revision(actor,false,false)==member.secondaryRevision and not laterChoice(episode,secondary)
+                and not actor:getSecondaryHandItem() and same(actor:getPrimaryHandItem(),member.before)
+        end
+        local nextGrip
+        nextGrip=command(episode,function()
+            if not canRestoreSecondary() then return end
+            local equip=ISEquipWeaponAction:new(actor,item,50,false,false)
+            ownedChild(episode,nextGrip,equip,canRestoreSecondary,function() return {secondary=ref(actor:getSecondaryHandItem())} end,
+                function() return actor:getSecondaryHandItem()==item end)
+        end)
+        Toolkit.ActionQueueOperations.adopt(nextGrip,parent.toolkitQueueOperation)
+        if settlement.inheritCleanup(nextGrip,parent) then ISTimedActionQueue.add(nextGrip) end
+    end
+    return effect
 end
 local function notEquipped(episode,loan)
     local item=rootItem(episode,loan.item)
@@ -502,6 +574,14 @@ local function finish(episode)
         if episode.mode=='bush' and episode.token then episode.token[plantOperation]=true end
     end
 end
+local function runEpisode(episode,callback,...)
+    active=episode
+    local results=pack(pcall(callback,...))
+    if results[1] then episode.finalizing=true;pcall(finish,episode) end
+    active=nil
+    if not results[1] then error(results[2],0) end
+    return unpack(results,2,results.n)
+end
 -- The stock menu selects its cutter from the current hand or inventory. A
 -- queued cut behind an outstanding tool return must make that selection when
 -- it runs. Otherwise the pending body can start with the restored old grip.
@@ -520,12 +600,7 @@ function Scrap.installPlants()
     local function run(episode)
         local actor, target = episode.actor, episode.target
         if class:getBushObject(target.square)~=target.object then return end
-        active=episode
-        local results=pack(pcall(callback,actor,target.square,false))
-        if results[1] then episode.finalizing=true;pcall(finish,episode) end
-        active=nil
-        if not results[1] then error(results[2],0) end
-        return unpack(results,2,results.n)
+        return runEpisode(episode,callback,actor,target.square,false)
     end
     local function selectPlant(actor,square,vine,...)
         if active or vine or not actor or not enabled(actor) or not square or not plantBinding.current() then
@@ -558,16 +633,47 @@ function Scrap.installPlants()
     if not current then menu.doRemovePlant=callback;return end
     plantBinding={callback=callback,methods=methods,current=current}
 end
+-- Called once for each original menu entry before World installs its queue
+-- adapter. All/cascading bodies retain the native runAgain producer.
+function Scrap.bindRefuel(callback,context)
+    local menu,class=ISVehiclePartMenu,ISAddGasolineToVehicle
+    if not menu or not class or not Proof.closure(callback,'ISVehiclePartMenu.lua')
+        or callback~=menu[context and 'onAddFuelNew' or 'onAddGasoline']
+        or not Proof.closure(menu.toPlayerInventory,'ISVehiclePartMenu.lua') then return callback end
+    local methods={'new','isValid','waitToStart','update','animEvent','serverStart','start','stop','perform',
+        'runAgain','nextItem','complete','serverStop','getDuration'}
+    for _,name in ipairs(methods) do
+        if not Proof.closure(class[name],'ISAddGasolineToVehicle.lua') then return callback end
+    end
+    local current=Proof.captureBindings({{owner=_G,keys={'ISVehiclePartMenu','ISAddGasolineToVehicle','ISInventoryPaneContextMenu'}},
+        {owner=menu,keys={'toPlayerInventory','getGasCanNotEmpty'}},{owner=class,keys=methods},
+        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
+    if not current then return callback end
+    local binding={methods=methods,callback=callback,current=current}
+    return function(first,part,list,item,playerNum)
+        local actor=context and getSpecificPlayer(playerNum) or first
+        if active or not actor or not enabled(actor) or not part or actor:getVehicle()
+            or context and (not item or list and #list>0) then return callback(first,part,list,item,playerNum) end
+        if fuelSourcesVerified==nil then
+            fuelSourcesVerified=Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
+                and Proof.matches('media/lua/shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua',1714556416,nil,true)
+        end
+        if not fuelSourcesVerified then return callback(first,part,list,item,playerNum) end
+        local vehicle=part:getVehicle()
+        local target={object=vehicle,part=part,square=vehicle and vehicle:getSquare(),item=item,binding=binding}
+        local ok,episode=pcall(prepare,actor,target,callback,'refuel')
+        if not ok or not episode then return callback(first,part,list,item,playerNum) end
+        -- The context menu queues its path before the pickup. Retire the old
+        -- editor generation before that path acquires the new operation token.
+        if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,first,part,list,item,playerNum)
+    end
+end
 function Scrap.dispatch(callback,actor,target,...)
     if active then return callback(actor,target,...) end
     local ok,episode=pcall(prepare,actor,target,callback,'scrap')
     if not ok or not episode then return callback(actor,target,...) end
-    active=episode
-    local results=pack(pcall(callback,actor,target,...))
-    if results[1] then episode.finalizing=true;pcall(finish,episode) end
-    active=nil
-    if not results[1] then error(results[2],0) end
-    return unpack(results,2,results.n)
+    return runEpisode(episode,callback,actor,target,...)
 end
 function Scrap.cursor(callback,cursor,...)
     local mode=ISMoveableCursor.mode[cursor.player]
@@ -586,12 +692,7 @@ function Scrap.cursor(callback,cursor,...)
     local target={moveProps=props,square=cursor.currentSquare,object=object}
     local ok,episode=pcall(prepare,cursor.character,target,callback,mode)
     if not ok or not episode then return callback(cursor,...) end
-    active=episode
-    local results=pack(pcall(callback,cursor,...))
-    if results[1] then episode.finalizing=true;pcall(finish,episode) end
-    active=nil
-    if not results[1] then error(results[2],0) end
-    return unpack(results,2,results.n)
+    return runEpisode(episode,callback,cursor,...)
 end
 -- Object replication can precede the standard Done packet. Only this exact
 -- admitted native body with its already-captured Started receipt may retain its

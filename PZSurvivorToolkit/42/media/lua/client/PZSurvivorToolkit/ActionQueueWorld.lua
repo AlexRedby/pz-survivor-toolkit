@@ -505,6 +505,7 @@ installFuel = function()
     for _, entry in ipairs({{"onAddGasoline", false}, {"onTakeGasoline", true},
         {"onAddFuelNew", false, true}, {"onTakeFuelNew", true, true}}) do
         local callback, take, context = ISVehiclePartMenu[entry[1]], entry[2], entry[3]
+        if callback and not take and Scrap and Scrap.bindRefuel then callback=Scrap.bindRefuel(callback,context) end
         if callback then
             ISVehiclePartMenu[entry[1]] = function(a, part, list, item, playerNum)
                 if not Toolkit.Settings.actionQueue() then

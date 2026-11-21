@@ -209,6 +209,9 @@ local function drive(f,untilAction,allowRefused)
             assert(allowRefused,'unexpected native transfer refusal')
             f.remove(a);q:tick()
         else
+        if a.Type=='ISPathFindAction'then
+            a.action.setPathfinding=function()end;a.action.setAllowedWhileDraggingCorpses=function()end
+        end
         f.start(a)
         if f.client and (a.Type=='ISWearClothing'or a.Type=='ISUnequipAction')then
             f.specialTransaction=(f.specialTransaction or 10)+1
@@ -429,6 +432,176 @@ for _,optOut in ipairs({true,false})do
     else assert(f.player.primary==primary and f.player.secondary==secondary,'ordinary stop did not restore prior grips')end
     assert(hammer.container==f.inventory and saw.container==f.inventory,'ordinary cancellation returned borrowed tool locations')
 end
+-- R10 uses the unchanged stock selector, toPlayerInventory, equipWeapon and
+-- fuel body together. equipWeapon's transferIfNeeded runs while the can is
+-- still in the worn bag; the owned preparation must not submit that pickup twice.
+-- Only Java movement/path APIs are modeled; this is not a live Host check.
+local canScripts=nativeText(NativeActionRoot..'/../scripts/generated/items/normal.txt')
+local function refuel(editor,context,partial,kind,held,queued)
+    kind=kind or 'PetrolCan'
+    local script=assert(canScripts:match('item '..kind..'%s*(%b{})'))
+    local capacity=assert(tonumber(script:match('Capacity%s*=%s*([%d%.]+)')))
+    local f=create(false,{p4=false,carried=true,queue=editor,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            e.PZSurvivorToolkit.Settings.automaticRestoration=function()return true end
+            e.PZSurvivorToolkit.Settings.forceReequip=function()return false end
+            e.Fluid={Petrol='Petrol'}
+            native('client/Vehicles/TimedActions/ISPathFindAction.lua')
+            native('shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua')
+            native('client/Vehicles/ISUI/ISVehiclePartMenu.lua')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            e.ISMoveableSpriteProps={}
+            nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
+            if queued then
+                e.ISMoveableCursor={}
+                e.ISBuildingObject={tryBuild=function()end}
+                e.ISDisassembleMenu={}
+                e.ISBBQMenu={}
+                native('shared/Moveables/ISMoveablesAction.lua')
+                nativeFunction('client/ISUI/ISDisassembleMenu.lua','function ISDisassembleMenu.disassemble(')
+            end
+        end})
+    local e,p,q=f.env,f.player,f.queue
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local can=f.tool(981,'Base.'..kind,held and f.inventory or f.source)
+    local fluid={amount=capacity,getAmount=function(self)return self.amount end,getCapacity=function()return capacity end,
+        getFreeCapacity=function(self)return capacity-self.amount end,isEmpty=function(self)return self.amount==0 end,
+        contains=function(self,kind)return kind==e.Fluid.Petrol and self.amount>0 end,
+        adjustAmount=function(self,amount)self.amount=amount end}
+    can.getFluidContainer=function()return fluid end
+    can.hasTag=function(_,tag)return tag==e.ItemTag.PETROL end
+    can.syncItemFields=function(self)self.synced=true end
+    local primary=held=='primary' and can or f.tool(982,'Base.Pen',f.inventory)
+    local secondary=held=='secondary' and can or f.tool(983,'Base.Pencil',f.inventory)
+    primary.getFluidContainer=primary.getFluidContainer or function()end
+    p.primary,p.secondary=primary,secondary
+    p.isEquipped=function(self,item)return item==self.primary or item==self.secondary or item==f.bag end
+    p.isEquippedClothing=function(_,item)return item==f.bag end
+    p.getClothingItem_Back=function()return f.bag end
+    f.bag.isEquipped=function()return true end
+    f.bag.hasTag=function()return false end
+    p.getWornItems=function()
+        local values=f.list({{getLocation=function()return 'Back'end,getItem=function()return f.bag end}})
+        values.contains=function(_,item)return item==f.bag end
+        values.getItem=function(_,slot)if slot=='Back'then return f.bag end end
+        return values
+    end
+    p.stopOrTriggerSound=function()end
+    p.getPathFindBehavior2=function()return {pathToVehicleArea=function()end,cancel=function()end,reset=function()end}end
+    f.inventory.getAllEvalRecurse=function(_,predicate)return f.list(predicate(can)and{can}or{})end
+    f.inventory.containsEvalRecurse=function(_,predicate)return predicate(can)end
+    e.VehicleUtils={getItems=function()return {}end}
+    local second,secondFluid
+    if queued then
+        second=f.tool(985,'Base.PetrolCan',f.source)
+        secondFluid={amount=capacity}
+        for key,value in pairs(fluid)do if key~='amount'then secondFluid[key]=value end end
+        second.getFluidContainer=function()return secondFluid end
+        second.hasTag=can.hasTag;second.syncItemFields=can.syncItemFields
+        f.inventory.getAllEvalRecurse=function(_,predicate)
+            local values={}
+            for _,item in ipairs({can,second})do if predicate(item)then values[#values+1]=item end end
+            return f.list(values)
+        end
+        f.inventory.containsEvalRecurse=function(_,predicate)return predicate(can)or predicate(second)end
+    end
+    local vehicle={getSquare=function()return f.origin end,isEngineStarted=function()return false end,
+        transmitPartModData=function(self)self.transmits=(self.transmits or 0)+1 end}
+    local start=partial and 97 or 20
+    local part={amount=start,getVehicle=function()return vehicle end,getId=function()return 'GasTank'end,
+        getArea=function()return 'GasTank'end,getContainerCapacity=function()return 100 end,
+        getContainerContentAmount=function(self)return self.amount end,
+        setContainerContentAmount=function(self,amount)self.amount=amount end}
+    vehicle.getPartById=function(_,id)if id=='GasTank'then return part end end
+    if queued then
+        -- The shared boundary deliberately omits World by default. Load its
+        -- unchanged production module here, then run its actual startup hook.
+        local worldPath=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueWorld.lua'
+        local chunk=assert(loadfile(worldPath));setfenv(chunk,e);chunk()
+        for _,callback in ipairs(f.events.OnGameStart or {})do callback()end
+        assert(e.ISMoveableCursor.toolkitQueueInstalled,'actual World startup was not installed')
+        e.ISVehiclePartMenu.onAddGasoline(p,part)
+        e.ISVehiclePartMenu.onAddGasoline(p,part)
+        assert(#q.queue==2 and q.current.Type=='ISQueueActionsAction','fuel clicks expanded before deferred selection')
+        local book=f.book(984,f.inventory)
+        e.ISInventoryPaneContextMenu.readItem(book,0)
+        local tail=q.queue[#q.queue]
+        local starts,originalStart={},f.start
+        f.start=function(action)
+            if action.Type=='ISAddGasolineToVehicle'then
+                starts[#starts+1]={item=action.item,tankStart=action.tankStart,itemStart=action.itemStart}
+                assert(p.primary==action.item and action.item.container==f.inventory,'queued fuel body lost its paid preparation')
+            end
+            originalStart(action)
+        end
+        drive(f,tail)
+        assert(#starts==2 and starts[1].item==can and starts[2].item==second
+            and starts[1].tankStart==start and starts[2].tankStart==start+capacity
+            and starts[1].itemStart==capacity and starts[2].itemStart==capacity,
+            'actual deferred selector did not observe the first paid fuel completion')
+        assert(part.amount==start+capacity*2 and fluid.amount==0 and secondFluid.amount==0
+            and can.synced and second.synced and vehicle.transmits==2,'queued native bodies lost or replayed fuel')
+        assert(can.container==f.source and second.container==f.source and p.primary==primary and p.secondary==secondary,
+            'queued single-can restoration lost an origin or prior grip')
+        assert(q.current==tail and p:getWornItems():contains(f.bag),'queued fuel restoration lost the independent reader or worn bag')
+        drive(f)
+        assert(p.readItem==book and p.readCount==1,'queued fuel skipped or replayed independent reading')
+        return
+    end
+    local callback=context and e.ISVehiclePartMenu.onAddFuelNew or e.ISVehiclePartMenu.onAddGasoline
+    local wrapped=scrap.bindRefuel(callback,context)
+    assert(wrapped~=callback,'single-can native fuel binding was not qualified')
+    if context then wrapped(nil,part,nil,can,0)else wrapped(p,part)end
+    local body,pickups
+    pickups=0
+    for _,action in ipairs(q.queue)do
+        if action.Type=='ISAddGasolineToVehicle'then body=action end
+        if action.Type=='ISInventoryTransferAction'and action.item==can and action.destContainer==f.inventory then pickups=pickups+1 end
+    end
+    assert(body and body.item==can and body.part==part and body.tankStart==start,'native fuel body lost the selected can or paid baseline')
+    assert(pickups==(held and 0 or 1),'stock pickup/equip composition duplicated the same can transfer')
+    local book=f.book(984,f.inventory)
+    e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=q.queue[#q.queue]
+    for _=1,40 do
+        local action=q.current
+        if not action or action==body then break end
+        if action.Type=='ISPathFindAction'then
+            action.action.setPathfinding=function()end;action.action.setAllowedWhileDraggingCorpses=function()end
+        end
+        f.start(action)
+        if action.Type=='ISQueueActionsAction'then action:update();if action.action and action.action.forced then f.dispatch(action,'perform')end
+        else f.dispatch(action,'perform')end
+    end
+    assert(q.current==body and p.primary==can and can.container==f.inventory,'fuel began before the exact native pickup and equip')
+    assert(part.amount==start and fluid.amount==capacity,'preparation spent fuel before the native body')
+    f.start(body);f.dispatch(body,'perform')
+    drive(f,tail)
+    local paid=partial and 3 or capacity
+    assert(part.amount==start+paid and fluid.amount==capacity-paid and can.synced and vehicle.transmits==1,
+        'native single-can completion did not conserve the actual paid fuel')
+    assert(p.primary==primary and p.secondary==secondary,'fuel cleanup changed independent prior grips')
+    assert(can.container==(held and f.inventory or f.source),'earned fuel can did not return to its exact worn-bag origin')
+    assert(p:getWornItems():contains(f.bag)and q.current==tail,'fuel cleanup displaced the bag or lost independent reading')
+    drive(f)
+    assert(p.readItem==book and p.readCount==1,'independent reading was skipped or replayed')
+end
+for _,editor in ipairs({true,false})do
+    for _,context in ipairs({true,false})do
+        refuel(editor,context,false)
+        refuel(editor,context,true,'JerryCan')
+        refuel(editor,context,false,nil,'primary')
+        refuel(editor,context,false,nil,'secondary')
+    end
+end
+refuel(true,false,false,nil,nil,true)
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS bush series, furniture repair and dismantling: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS bush series, furniture repair/dismantling and single-can refuelling: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
