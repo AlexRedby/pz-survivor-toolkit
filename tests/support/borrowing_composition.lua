@@ -2,6 +2,7 @@
 -- policy, receipt, observer and begin/stop implementations are loaded unchanged.
 return function(client,options)
     options=options or {}
+    local external=options.externalSources or {}
     local p4Enabled=options.p4~=false
     local p4Selected=options.p4Selected
     if p4Selected==nil then p4Selected=p4Enabled end
@@ -57,6 +58,9 @@ return function(client,options)
         return reader(text(NativeActionRoot..'/'..path:gsub('^media/lua/','')))
     end
     env.getModFileReader=function(id,path)
+        for _,entry in pairs(external)do
+            if id==entry.mod and path==entry.path then return reader(entry.source)end
+        end
         if id=='P4TidyUpMeister'then
             for _,entry in pairs(p4)do if path=='media/lua/'..entry[2]then return reader(assert(entry[1]))end end
         elseif id=='PZSurvivorToolkit'then
@@ -76,17 +80,19 @@ return function(client,options)
         if unrelated[module:match('^PZSurvivorToolkit/(.*)$')]then return end
         local path=module:match('^PZSurvivorToolkit/')and toolkitPath(module)
         local selected=p4[module]
+        local upstream=external[module]
         if selected and not p4Enabled then error('fixture module unavailable: '..module,0)end
-        if not path and not selected and (module:match('^TimedActions/')or module:match('^Fluids/')or module=='RadioCom/ISRadioAction')then
+        if not path and not selected and not upstream and (module:match('^TimedActions/')or module:match('^Fluids/')or module=='RadioCom/ISRadioAction')then
             for _,branch in ipairs({'shared','client'})do
                 local candidate=NativeActionRoot..'/'..branch..'/'..module..'.lua'
                 if exists(candidate)then path=candidate;break end
             end
         end
-        if not path and not selected then return end -- Unrelated native UI is outside this fixture.
+        if not path and not selected and not upstream then return end -- Unrelated native UI is outside this fixture.
         loading[module]=true
         local result
-        if selected then
+        if upstream then result=execute(upstream.source,upstream.filename or upstream.path)
+        elseif selected then
             local ok,value=pcall(execute,assert(selected[1]),'media/lua/'..selected[2])
             if not ok then env.sourceFailure=tostring(value);error(value,0)end
             result=value
@@ -167,7 +173,7 @@ return function(client,options)
     env.isClient=function()return client==true end;env.isServer=function()return false end;env.isMultiplayer=env.isClient
     env.getActivatedMods=function()
         if options.modProbe then options.modProbe(env)end
-        return {contains=function(_,id)return p4Selected and id=='P4TidyUpMeister'end}
+        return {contains=function(_,id)return (p4Selected and id=='P4TidyUpMeister' or options.activeMods and options.activeMods[id]==true)and true or false end}
     end
     env.getGameVersion=function()return '42.21'end
     local timestamp=100

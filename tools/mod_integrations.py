@@ -47,6 +47,18 @@ COOK_BALANCE_SOURCES = (
 )
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
 INTEGRATIONS = {
+    'NewMusic': {
+        'owners': ['client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
+        'option': 'newmusic_source', 'root': '.',
+        'path_inputs': ('NewMusicBootstrapSource', 'NewMusicContextHelpersSource',
+                        'NewMusicDisassemblySource', 'NewMusicDisassemblyActionSource'),
+        'tests': {'test_action_queue_newmusic_restoration.lua': (
+            Source('NewMusicBootstrapSource', 'media/lua/client/ui/shared/NMContextMenusBootstrap.lua'),
+            Source('NewMusicContextHelpersSource', 'media/lua/client/ui/shared/NMContextMenusHelpers.lua'),
+            Source('NewMusicDisassemblySource', 'media/lua/shared/slot/NMDeviceDisassembly.lua'),
+            Source('NewMusicDisassemblyActionSource', 'media/lua/client/timedactions/NMDisassembleDeviceAction.lua'))},
+        'game_inputs': {'test_action_queue_newmusic_restoration.lua': ('native_action_root',)},
+    },
     'Project_Cook': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua'],
         'option': 'project_cook_source', 'root': 'media/lua',
@@ -112,6 +124,7 @@ INTEGRATIONS = {
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
             'test_action_queue_world_scrap_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_newmusic_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_clean_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_ground_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
@@ -302,9 +315,10 @@ def configure(args, project, requested):
     identifiers = native._metadata(project / 'SurvivorQoL-selected.ini')['Mods'].split(';')
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
     version = game_version(args.game)
-    if checks.intersection({'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua'}):
+    if checks.intersection({'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
+                            'test_action_queue_newmusic_restoration.lua'}):
         if 'PZSurvivorToolkit' not in locations:
-            raise ValueError('Borrowing composition requires PZSurvivorToolkit in the locked pack')
+            raise ValueError('Source-backed composition requires PZSurvivorToolkit in the locked pack')
         toolkit = Path(locations['PZSurvivorToolkit']).resolve()
         previous = getattr(args, 'toolkit_source', None)
         if previous is not None and previous.resolve() != toolkit:

@@ -373,6 +373,7 @@ local function install()
     if Scrap and Scrap.installCleaning then Scrap.installCleaning() end
     if Scrap and Scrap.installAshes then Scrap.installAshes() end
     if Scrap and Scrap.installGround then Scrap.installGround() end
+    if Scrap and Scrap.installMusicDisassembly then Scrap.installMusicDisassembly() end
     installAppliances()
     installFuel()
     installWrecks()

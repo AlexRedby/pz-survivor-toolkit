@@ -144,6 +144,34 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual('selected complete context', values['CleanUIInventoryContextMenuSource'])
         self.assertEqual(context, args.integration_sources[name]['CleanUIInventoryContextMenuSource'])
 
+    def test_newmusic_disassembly_locks_mixed_layers_and_toolkit_candidate(self):
+        self.select('NewMusic', 'NewMusic/common')
+        clean = self.cleanui(full=True)
+        self.select('PZSurvivorToolkit', 'Toolkit/42')
+        self.write(self.root / 'NewMusic/42/mod.info', 'id=NewMusic\n')
+        name = 'test_action_queue_newmusic_restoration.lua'
+        spec = mod_integrations.INTEGRATIONS['NewMusic']
+        for source in spec['tests'][name]:
+            self.write(self.root / 'NewMusic/common' / source.path, source.variable)
+        helper = spec['tests'][name][1]
+        override = self.write(self.root / 'NewMusic/42' / helper.path, 'selected helper')
+        self.lock_sources()
+        args, requested = self.configure(requested=[name])
+        self.assertEqual({name}, requested)
+        self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
+        self.assertEqual(self.game / 'media/lua', args.native_action_root)
+        self.assertEqual(override, args.integration_sources[name][helper.variable])
+        values = self.bound(args, name)
+        self.assertEqual('selected helper', values[helper.variable])
+        self.assertEqual('CleanUI pane', values['CleanUIInventoryPaneSource'])
+        self.assertEqual('CleanUI context', values['CleanUIInventoryContextMenuSource'])
+        self.assertEqual(str(override), values[helper.variable + 'Path'])
+        self.assertTrue(mod_integrations.has_required_input(name, 'newmusic_source', args))
+        del args.integration_sources[name]['NewMusicDisassemblySource']
+        self.assertFalse(mod_integrations.has_required_input(name, 'newmusic_source', args))
+        with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
+            self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
+
     def test_one_profile_selects_its_exact_checks_and_source_layer(self):
         self.write(self.root / 'Navigator/43/media/lua/client/NavigatorRadio/MonitorRender.lua', 'unsupported')
         self.write(self.root / 'Navigator/common/media/lua/client/NavigatorRadio/MonitorRender.lua', 'common')

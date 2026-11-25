@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.52
+
+- With Toolkit automatic restoration enabled, dismantling a New Music device returns the screwdriver borrowed from a carried bag. Choosing to equip the screwdriver afterwards keeps it in hand.
+
 ### 0.2.51
 
 - Drying with a bath towel or dish cloth borrowed from a carried bag returns it after use or cancellation. The remaining uses are preserved. When the game turns it into a wet towel, Toolkit Java Patches identifies the replacement for return to the same bag.
