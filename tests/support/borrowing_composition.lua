@@ -325,18 +325,23 @@ return function(client,options)
         world.fixtureObjects=objects
     end
     if options.carried then source.parent=nil end
-    local bag
-    if options.carried then
-        bag={class='InventoryContainer',item=true,id=9001,container=inventory}
+    local function carriedBag(id,storage)
+        storage=storage or container('bag',nil)
+        local bag={class='InventoryContainer',item=true,id=id,container=inventory}
         bag.getID=function(self)return self.id end;bag.getFullType=function()return 'Base.Bag_Schoolbag'end
-        bag.getContainer=function(self)return self.container end;bag.getInventory=function()return source end
+        bag.getContainer=function(self)return self.container end;bag.getInventory=function()return storage end
         bag.getItemContainer=bag.getInventory;bag.getWeight=function()return 1 end
         bag.getActualWeight=bag.getWeight;bag.getUnequippedWeight=bag.getWeight
         bag.getWeightReduction=function()return 0 end;bag.isEquipped=function()return false end
         bag.getName=function()return 'Carried test bag'end;bag.getDisplayName=bag.getName
         bag.getIsCraftingConsumed=function()return false end;bag.getWorldItem=function()end
-        source.owner=bag;allItems[#allItems+1]=bag
+        bag.IsInventoryContainer=function()return true end
+        bag.isBroken=function()return false end;bag.hasTag=function()return false end
+        storage.owner=bag;allItems[#allItems+1]=bag
+        return bag,storage
     end
+    local bag
+    if options.carried then bag=carriedBag(9001,source)end
     env.getCell=function()return {getGridSquare=function(_,x)if x==0 then return origin elseif x==4 then return target elseif x==3 then return adjacent end end}end
     env.AdjacentFreeTileFinder={Find=function()return adjacent end}
     env.getPlayerLoot=function()return {selectButtonForContainer=function()end,setForceSelectedContainer=function()end}end
@@ -574,7 +579,7 @@ return function(client,options)
     local function start(action,lateStarted)
         action.action.started=true
         if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself'
-            or options.health and action.Type=='ISDisinfect')then
+            or options.health and (action.Type=='ISDisinfect'or action.Type=='ISStitch'))then
             -- Model the Java acknowledgement bridge, without replacing the
             -- native equip callbacks or the actual Lua receipt consumer.
             nativeTransaction=nativeTransaction+1
@@ -624,7 +629,7 @@ return function(client,options)
     end
     return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
-        effects=effects,engineTrace=engineTrace,bag=bag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
+        effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         setQueueEnabled=function(value)options.queue=value end,
         advance=function(milliseconds)
             assert(type(milliseconds)=='number'and milliseconds>=0,'clock advance must be nonnegative')

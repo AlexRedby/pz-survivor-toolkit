@@ -305,5 +305,171 @@ for _,client in ipairs({false,true})do
     f.start(tail);if client then assert(tail:complete())end;f.dispatch(tail,'perform')
     assert(#f.queue.queue==0 and f.player.readCount==1,'group cancel did not release its original read tail')
 end
-print('PASS actual Mini Health menu: exact fluid/wipe residuals, consumed wipes/bandage, delayed Host receipt and quantity replication; both editor modes preserve native treatment, decoy and read tail')
+-- Actual MHP HStitch passes only Thread to the stock treatment when Needle
+-- and Thread are separate. Needle has no timed treatment or consumption.
+local threadScript=assert(drainables:match('item Thread%s*(%b{})'))
+local sutureScript=assert(normal:match('item SutureNeedle%s*(%b{})'))
+assert(threadScript:find('ItemType = base:drainable',1,true)and threadScript:find('UseDelta = 0.05',1,true)
+    and sutureScript:find('ItemType = base:normal',1,true),'native stitch supply identities changed')
+local function stitchSupply(f,id,kind,uses,location)
+    local item=supply(f,id,kind,uses)
+    item.container=location
+    item.class=kind=='Thread'and 'DrainableComboItem'or 'ComboItem'
+    item.IsDrainable=function()return kind=='Thread'end
+    item.getUseDelta=function()return .05 end
+    item.UseAndSync=function(self)
+        assert(kind~='Needle','stock treatment consumed its reusable sewing needle')
+        assert(self.container==f.inventory and self.uses>0)
+        self.useCalls=(self.useCalls or 0)+1;self.uses=self.uses-1
+        if self.uses==0 then f.inventory:DoRemoveItem(self)end
+    end
+    return item
+end
+local function stitchPrepared(editor,client,case)
+    local f=fixture(editor,client)
+    local e,q=f.env,f.queue
+    local body=wound(f)
+    body.deepWounded=function()return not body.sewn end;body.isDeepWounded=body.deepWounded
+    body.stitched=function()return body.sewn==true end
+    body.isGetStitchXp=function()return false end
+    body.setStitched=function(self,value)self.sewn=value end
+    body.setStitchTime=function(self,value)self.stitchTime=value end
+    body.setInfectedWound=function(self,value)self.infected=value end
+    e.ResourceLocation={of=function(value)return value end};e.ItemTag.get=function(value)return value end
+    e.Capability={CanMedicalCheat=1};f.player.getRole=function()return {hasCapability=function()return false end}end
+    e.ZombRandFloat=function(low)return low end;e.ZombRand=function()return 1 end
+    local bag2,source2=f.createCarriedBag(9010)
+    local backpacks=e.getPlayerInventory().inventoryPane.inventoryPage.backpacks
+    backpacks[#backpacks+1]={inventory=source2}
+    local needleSource=case.pocket and f.inventory or f.source
+    local combined=case.kind=='SutureNeedle'
+    local needle=stitchSupply(f,880,combined and 'SutureNeedle'or 'Needle',1,needleSource)
+    local thread=combined and needle or stitchSupply(f,881,'Thread',case.uses,source2)
+    local decoyNeedle=stitchSupply(f,882,combined and 'SutureNeedle'or 'Needle',1,needleSource)
+    local decoyThread=combined and decoyNeedle or stitchSupply(f,883,'Thread',5,source2)
+    local pending=request(f,body,'HStitch')
+    local book=f.book(884,f.inventory)
+    e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=q.queue[#q.queue]
+    if editor then assert(e.PZSurvivorToolkit.ActionQueueHealth.inspect(pending),'actual HStitch request was not captured')end
+    f.start(pending);f.dispatch(pending,'perform')
+    local pickups,child={},nil
+    for _,action in ipairs(q.queue)do
+        if action.Type=='ISStitch'then assert(not child,'MHP invented a second stitch treatment');child=action
+        elseif action.Type=='ISInventoryTransferAction'then pickups[#pickups+1]=action end
+    end
+    assert(child and child.item==thread and child.doIt and q.queue[#q.queue]==tail,
+        'actual HStitch lost its single stock treatment, selected thread or read tail')
+    assert(#pickups==(combined and (case.pocket and 0 or 1)or (case.pocket and 1 or 2)),
+        'actual HStitch pickup shape changed')
+    for index,action in ipairs(pickups)do
+        local expected=not combined and not case.pocket and index==1 and needle or thread
+        assert(action.item==expected and action.destContainer==f.inventory,
+            'HStitch used a same-type decoy or invented a preparation')
+    end
+    return {f=f,body=body,needle=needle,thread=thread,needleSource=needleSource,threadSource=combined and needleSource or source2,
+        decoyNeedle=decoyNeedle,decoyThread=decoyThread,child=child,tail=tail,pickups=pickups,bag2=bag2}
+end
+local function stitchPickup(s,action,client)
+    assert(s.f.queue.current==action)
+    s.f.start(action);if client then s.f.deliver(action)end;s.f.dispatch(action,'perform')
+end
+local function stitchCleanup(s,client)
+    local f=s.f
+    local returned={}
+    for _=1,12 do
+        finishGate(f,s.tail,'stitch')
+        local action=f.queue.current
+        if action==s.tail or not action then return returned end
+        assert(action.Type=='ISInventoryTransferAction','stitch cleanup replayed a treatment')
+        assert(not returned[action.item],'stitch cleanup returned an exact ID twice')
+        assert(action.item==s.needle or action.item==s.thread,'stitch cleanup returned a same-type decoy')
+        local source=action.item==s.needle and s.needleSource or s.threadSource
+        assert(action.srcContainer==f.inventory and action.destContainer==source,'stitch supply returned to the wrong bag')
+        returned[action.item]=true
+        stitchPickup(s,action,client)
+    end
+    error('stitch cleanup did not release its read tail')
+end
+local function stitchTail(s,client,editor)
+    local f=s.f
+    assert(f.queue.current==s.tail,'stitch lost its independent read tail: '..tostring(client)..'/'..tostring(editor)..'/'..tostring(f.queue.current and f.queue.current.Type))
+    f.start(s.tail);if client then assert(s.tail:complete())end;f.dispatch(s.tail,'perform')
+    assert(#f.queue.queue==0 and f.player.readCount==1,'stitch read tail did not finish exactly once')
+    assert(s.decoyNeedle.container==s.needleSource and s.decoyThread.container==s.threadSource
+        and s.decoyNeedle.uses==1 and s.decoyThread.uses==(s.thread==s.needle and 1 or 5),
+        'stitch moved or consumed an identical unselected supply')
+end
+for _,client in ipairs({false,true})do
+for _,editor in ipairs({true,false})do
+    for _,case in ipairs({{kind='Thread',uses=3},{kind='Thread',uses=1},
+                          {kind='Thread',uses=3,pocket=true},{kind='SutureNeedle',uses=1}})do
+        local s=stitchPrepared(editor,client,case)
+        local f=s.f
+        for _,pickup in ipairs(s.pickups)do stitchPickup(s,pickup,client)end
+        assert(f.queue.current==s.child and s.needle.container==f.inventory and s.thread.container==f.inventory)
+        f.start(s.child)
+        local residual,location
+        if client then
+            assert(s.child:complete())
+            if case.kind=='Thread'then
+                residual,location=s.thread.uses,s.thread.container
+                s.thread.uses=case.uses;s.thread.container=f.inventory
+            end
+        end
+        f.dispatch(s.child,'perform')
+        assert(s.body.sewn and s.body.stitchTime>0 and s.body.pain>0,'stock stitch body effect was lost')
+        if client and case.kind=='Thread'then
+            local cleanup=f.queue.current
+            assert(cleanup.Type=='ISQueueActionsAction'and cleanup:waitToStart()and cleanup:waitToStart(),
+                'Host stitch returned supplies before its terminal receipt')
+            f.acknowledge(s.child,'completed')
+            assert(cleanup:waitToStart(),'Host stitch invented residual quantity before replication')
+            s.thread.uses,s.thread.container=residual,location
+        end
+        local returned=stitchCleanup(s,client)
+        assert(s.thread.uses==(case.kind=='Thread'and case.uses-1 or 0)and s.thread.useCalls==1,
+            'stock stitch did not consume exactly one use of its selected item')
+        if case.kind=='Thread'then
+            assert(s.needle.uses==1 and not s.needle.useCalls and s.needle.container==s.needleSource
+                and returned[s.needle]==(not case.pocket or nil),'reusable needle was consumed, left borrowed or pocket item moved')
+            assert(s.thread.container==(case.uses>1 and s.threadSource or nil)
+                and returned[s.thread]==(case.uses>1 or nil),'thread residual was lost or depleted thread recreated')
+        else assert(not s.needle.container and not returned[s.needle],'consumed combined needle was recreated')end
+        stitchTail(s,client,editor)
+    end
+    -- Cancel after both pickups: no stock complete may consume the thread.
+    local s=stitchPrepared(editor,client,{kind='Thread',uses=3})
+    for _,pickup in ipairs(s.pickups)do stitchPickup(s,pickup,client)end
+    s.f.start(s.child)
+    if editor then
+        local ok,reason=s.f.env.PZSurvivorToolkit.ActionQueue.cancelOperation(s.f.queue,s.child)
+        assert(ok,'HStitch group cancel rejected: '..tostring(reason));s.f.stop(s.child,true)
+    else s.f.phase(s.child,'stop');s.f.remove(s.child);s.f.queue:tick()end
+    if client then s.f.acknowledge(s.child,'canceled');s.f.queue:tick()end
+    stitchCleanup(s,client)
+    assert(not s.body.sewn and s.thread.uses==3 and s.needle.uses==1 and not s.thread.useCalls
+        and not s.needle.useCalls,'canceled stitch applied treatment or consumed its supplies')
+    if editor or s.f.queue.current==s.tail then stitchTail(s,client,editor)
+    else assert(not s.f.queue.current and #s.f.queue.queue==0,'native Stop replayed canceled stitch')end
+end
+end
+-- Cancel during partially completed preparation lets the current native pickup
+-- finish, then drops the treatment while retaining the unrelated read.
+for _,client in ipairs({false,true})do
+    local s=stitchPrepared(true,client,{kind='Thread',uses=3})
+    stitchPickup(s,s.pickups[1],client)
+    local nextPickup=s.pickups[2]
+    s.f.start(nextPickup)
+    local ok,reason=s.f.env.PZSurvivorToolkit.ActionQueue.cancelOperation(s.f.queue,nextPickup)
+    assert(ok,'partial HStitch preparation cancel rejected: '..tostring(reason))
+    assert(not nextPickup.action.stopped,'in-flight preparation bypassed its native finish-step policy')
+    if client then s.f.deliver(nextPickup)end;s.f.dispatch(nextPickup,'perform')
+    stitchCleanup(s,client)
+    assert(not s.body.sewn and (s.thread.container==s.threadSource or s.thread.container==s.f.inventory)and s.thread.uses==3
+        and not s.thread.useCalls and s.needle.uses==1 and not s.needle.useCalls,
+        'partial HStitch preparation cancellation consumed or replayed a supply')
+    stitchTail(s,client,true)
+end
+print('PASS actual Mini Health menu: exact fluid/wipe residuals, consumed wipes/bandage, HStitch exact separate bags and native consumption, delayed Host receipt and quantity replication; both editor modes preserve native treatment, decoy and read tail')
 if TestCoverage then TestCoverage('source-contract','passed') end

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.54
+
+- After stitching with Mini Health Plus, automatic restoration returns the borrowed sewing needle and any remaining thread to their respective carried bags. The game still consumes a single-use suture needle.
+
 ### 0.2.53
 
 - After disinfection through Mini Health Plus, automatic restoration returns the remaining disinfectant or alcohol wipes to the carried bag they came from. On Host the return waits for the server result and the updated quantity.

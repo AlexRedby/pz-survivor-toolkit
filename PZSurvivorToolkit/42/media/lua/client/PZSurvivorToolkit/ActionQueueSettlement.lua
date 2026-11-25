@@ -277,9 +277,9 @@ function Settlement.beginIndependentRestoration(episode, action)
         record.craftPickups = record.craftPickups or {}
         record.craftPickups[action] = true
     end
-    if worldPickup then
-        record.worldPreparations = record.worldPreparations or {}
-        record.worldPreparations[action] = true
+    if worldPickup or healthPickup then
+        record.restorationPreparations = record.restorationPreparations or {}
+        record.restorationPreparations[action] = true
     end
     token[restorationMarker] = true
     return true
@@ -293,7 +293,7 @@ function Settlement.restorationActive(action)
     if not episode then return false end
     if optionalRestorationActive and optionalRestorationActive(action, record) then return true end
     if record.craftPickups then return record.craftPickups[action] == true end
-    if record.worldPreparations and record.worldPreparations[action] then return true end
+    if record.restorationPreparations and record.restorationPreparations[action] then return true end
     local step = record.actions[action]
     return action == episode.pickup or action == episode.equip or action == episode.body
         or step ~= nil and step.phase == "cleanup" and (episode.belt and action == episode.cleanup or step.returnClaim ~= nil or step.returnClaims ~= nil or step.required == true or step.returning ~= nil)
@@ -2082,7 +2082,7 @@ function Settlement.observePreparation(action, specification)
             record.preparationScope = record.preparationScope or Settlement.deferred(action.character, record.token)
             scope = record.preparationScope
             if record.restoration and (record.restoration.pickup == action or record.craftPickups and record.craftPickups[action]
-                or record.worldPreparations and record.worldPreparations[action]) then
+                or record.restorationPreparations and record.restorationPreparations[action]) then
                 borrowing(scope).restoration = record
             end
             Settlement.remember(scope, action, {knownInputs = true, items = {[action.item:getID()] = true}})
