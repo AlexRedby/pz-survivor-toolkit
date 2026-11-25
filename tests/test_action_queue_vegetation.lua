@@ -50,7 +50,7 @@ showDebugInfoInChat = noop
 DebugType = {Lua = {debugln = noop}}
 ISLogSystem = {logAction = noop}
 ISBuildMenu = {cheat = false}
-ItemTag = {CUT_PLANT = 'cut', HAND_SCYTHE = 'handScythe'}
+ItemTag = {CUT_PLANT = 'cut', HAND_SCYTHE = 'handScythe', CHOP_TREE = 'chopTree'}
 IsoFlagType = {canBeCut = 'cut', canBeRemoved = 'grass', solidfloor = 'floor', collideN = 'north', collideW = 'west', water = 'water'}
 IsoObjectType = {doorFrN = 'doorN', doorFrW = 'doorW', wall = 'wall'}
 Perks = {Woodwork = 'woodwork'}
@@ -171,6 +171,8 @@ native('client/TimedActions/WalkToTimedAction.lua')
 native('server/BuildingObjects/ISBuildingObject.lua')
 local nativeTryBuild = ISBuildingObject.tryBuild
 native('server/BuildingObjects/ISRemovePlantCursor.lua')
+native('server/BuildingObjects/ISChopTreeCursor.lua')
+native('shared/TimedActions/ISChopTreeAction.lua')
 native('server/BuildingObjects/ISSelectCursor.lua')
 native('server/BuildingObjects/ISPickCharacterCursor.lua')
 native('server/Animal/ISScytheGrassCursor.lua')
@@ -226,8 +228,9 @@ end}
 ISWorldObjectContextMenu.equip2 = function() end
 ISWorldObjectContextMenu.transferIfNeeded = noop
 local worldSource = read('client/ISUI/ISWorldObjectContextMenu.lua')
-local callbacks = {assert(worldSource:match('(local function predicateCutPlant.-\nend)'))}
-for _, name in ipairs({'onRemovePlant','doRemovePlant','onRemoveGrass','doRemoveGrass','onScytheGrass'}) do
+local callbacks = {assert(worldSource:match('(local function predicateCutPlant.-\nend)')),
+    assert(worldSource:match('(local function predicateChopTree.-\nend)'))}
+for _, name in ipairs({'onRemovePlant','doRemovePlant','onRemoveGrass','doRemoveGrass','onScytheGrass','doChopTree'}) do
     callbacks[#callbacks + 1] = assert(worldSource:match('(ISWorldObjectContextMenu%.' .. name .. ' = function.-\nend)'))
 end
 assert(loadstring(table.concat(callbacks, '\n'), '@' .. NativeActionRoot .. '/client/ISUI/ISWorldObjectContextMenu.lua'))()
@@ -560,6 +563,55 @@ end
 local function cursorAt(class, value)
     return setmetatable({Type = class.Type, character = player, player = 0, skipBuildAction = true,
         renderX = value.x, renderY = value.y, renderZ = value.z, sprite = 'fixture', nSprite = 1}, class)
+end
+
+-- Native tryBuild defers walking, then calls create synchronously. Capture the
+-- selected tree before that first walk so its whole click can be skipped if the
+-- tree is gone, moved or replaced while earlier work runs.
+for _, mode in ipairs({'unchanged', 'removed', 'moved', 'replaced'}) do
+    reset()
+    local value = square(280, 0)
+    local selected = {index = 0, square = value}
+    selected.getSquare = function(self) return self.square end
+    selected.getObjectIndex = function(self) return self.index end
+    value.tree = selected
+    value.getTree = function(self) return self.tree end
+    value.objects = {selected}
+    local axe = {isBroken = function() return false end,
+        hasTag = function(_, tag) return tag == ItemTag.CHOP_TREE end}
+    player.hand, inventory.tool = axe, axe
+    player.isEnduranceSufficientForAction = function() return true end
+    player.isSitting = function() return false end
+    local cursor = cursorAt(ISChopTreeCursor, value)
+    local predecessor = enqueueTail()
+    click(cursor, value)
+    local chopping = assert(findType('ISChopTreeAction'))
+    assert(chopping.tree == selected and q.queue[1] == predecessor,
+        'native chop create must immediately capture the selected tree behind earlier work')
+    assert(PZSurvivorToolkit.ActionQueueApproach.isAction(q.queue[2]),
+        'native chop cursor approach must actually defer')
+    local independent = enqueueTail()
+    if mode == 'removed' then
+        selected.index, value.tree, value.objects = -1, nil, {}
+    elseif mode == 'moved' then
+        selected.square = square(281, 0)
+        value.tree, value.objects = nil, {}
+    elseif mode == 'replaced' then
+        value.tree = {getSquare = function() return value end, getObjectIndex = function() return 0 end}
+        value.objects = {value.tree}
+    end
+    finish(predecessor); expandApproaches()
+    if mode == 'unchanged' then
+        assert(q.queue[1].Type == 'ISWalkToTimedAction' and q.queue[1].location == value,
+            'unchanged selected tree must retain native cursor routing')
+        finish(q.queue[1]); expandApproaches()
+        assert(q.queue[1] == chopping and chopping:isValid() and chopping.tree == selected,
+            'healthy chop cursor must reach its exact native body')
+    else
+        assert(q.queue[1] == independent and not findType('ISChopTreeAction'),
+            'changed selected tree must skip its click before walking and preserve the independent tail')
+    end
+    assert(q.queue[#q.queue] == independent and stopped == 0)
 end
 
 -- FishingNet's native tryBuild permits a valid water target even if walking

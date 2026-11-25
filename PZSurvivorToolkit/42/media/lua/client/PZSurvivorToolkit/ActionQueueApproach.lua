@@ -198,6 +198,11 @@ local function pathFailed(action)
     if record then record.failed=true end
 end
 local function selectedAvailable(request)
+    if request.cursorKind=='ISChopTreeCursor'then
+        local tree,square=request.selected,request.selectedSquare
+        return tree and squareExists(square)and tree:getSquare()==square
+            and tree:getObjectIndex()>=0 and square:getTree()==tree
+    end
     if not request.selected then return true end
     local receiver=request.args[1]
     for index,object in ipairs(receiver:getObjectList())do
@@ -509,7 +514,11 @@ local function bind(owner,name,spec)
         local guards=guardList(binding,args,kind,bridge)
         if not guards then return synchronous(callback,args)end
         local request={binding=binding,args=args,guards=guards,cursorKind=kind}
-        if kind=='ISDestroyCursor'then
+        if kind=='ISChopTreeCursor'then
+            request.selectedSquare=getCell():getGridSquare(args[2],args[3],args[4])
+            request.selected=request.selectedSquare and request.selectedSquare:getTree()
+            if not request.selected then return synchronous(callback,args)end
+        elseif kind=='ISDestroyCursor'then
             request.selected=args[1]:getObjectList()[args[1].objectIndex]
             if not request.selected then return synchronous(callback,args)end
         end

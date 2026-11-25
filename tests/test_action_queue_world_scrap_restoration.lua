@@ -259,12 +259,247 @@ local function drive(f,untilAction,allowRefused)
         else
             if f.client and a.Type=='ISInventoryTransferAction'then f.deliver(a)end
             if f.client and (a.Type=='ISEquipWeaponAction'or a.Type=='ISWearClothing'or a.Type=='ISUnequipAction')then local ok=a:complete();f.acknowledge(a,ok and 'completed'or'rejected')end
+            if a.Type=='ISChopTreeAction'and not f.client then
+                for swing=1,3 do
+                    if a.action.forced then break end
+                    a:animEvent('ChopTree',nil)
+                end
+                assert(a.action.forced,'native chopping did not reach its terminal swing')
+            end
             f.dispatch(a,'perform')
         end
         end
     end
     error('world restore did not settle')
 end
+-- Stock chopping pays during animation events, not complete(). Model only the
+-- Java tree hit/removal; execute the installed callback and body unchanged.
+local function prepChop(editor,emptySecondary,client,held)
+    local controls={force=false}
+    local f=create(client==true,{p4=false,carried=true,queue=editor,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            e.PZSurvivorToolkit.Settings.forceReequip=function()return controls.force end
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doChopTree = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            e.ISMoveableSpriteProps={}
+            nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
+            nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:hasScrapTool(')
+            native('shared/TimedActions/ISChopTreeAction.lua')
+        end})
+    local e,p=f.env,f.player
+    f.client=client==true
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local primary=f.tool(961,'Base.Pen',f.inventory)
+    local secondary=not emptySecondary and f.tool(962,'Base.Pencil',f.inventory)or nil
+    local axe=f.tool(963,'Base.Axe')
+    local lesser=f.tool(964,'Base.HandAxe',f.inventory)
+    local broken=f.tool(965,'Base.WoodAxe',f.inventory)
+    for index,item in ipairs({lesser,axe,broken})do
+        item.class='HandWeapon'
+        item.hasTag=function(_,tag)return tag==e.ItemTag.CHOP_TREE end
+        item.getTreeDamage=function()return index end
+        item.isTwoHandWeapon=function()return true end
+        item.isUseEndurance=function()return false end
+        item.getSwingAnim=function()return 'Swing'end
+        item.getCondition=function()return 10 end
+    end
+    broken.isBroken=function()return true end
+    if held then primary=axe;axe.container=f.inventory end
+    p.primary,p.secondary=primary,secondary
+    p.isEquipped=function(self,item)return item==self.primary or item==self.secondary end
+    p.isEnduranceSufficientForAction=function()return true end
+    p.faceThisObject=function(_,target)assert(target and target.class=='IsoTree')end
+    p.getDescriptor=function()return {isCharacterProfession=function()return false end}end
+    p.addCombatMuscleStrain=function(_,item,count,modifier)
+        assert(item==axe and count==1 and modifier==1);f.strain=(f.strain or 0)+1
+    end
+    e.CharacterProfession={LUMBERJACK='LUMBERJACK'}
+    e.CharacterActionAnims.Chop_tree='Chop_tree';e.Metabolics.ForestryAxe='ForestryAxe'
+    -- predicateChopTree is private to the full native menu source; its extracted
+    -- doChopTree body receives the same lexical predicate in this environment.
+    e.predicateChopTree=function(item)return not item:isBroken()and item:hasTag(e.ItemTag.CHOP_TREE)end
+    f.inventory.getAllEvalRecurse=function(_,predicate)
+        local selected={}
+        for _,item in ipairs({lesser,axe,broken})do if predicate(item)then selected[#selected+1]=item end end
+        return f.list(selected)
+    end
+    e.luautils.walkAdj=function(actor,square,adjacent)
+        assert(actor==p and (square==f.origin or square==f.adjacent)and adjacent==true);return true
+    end
+    local function newTree(square)
+        local tree={class='IsoTree',index=0,hits=0,health=2}
+        tree.getSquare=function()return square end
+        tree.getObjectIndex=function(self)return self.index end
+        tree.getHealth=function(self)return self.health end
+        tree.setHealth=function(self,value)self.health=value end
+        tree.WeaponHit=function(self,actor,item)
+            assert(actor==p and item==axe and item.container==f.inventory and p.primary==axe
+                and p.secondary==(emptySecondary and axe or secondary),'native chop hit preceded exact stock axe preparation')
+            self.hits=self.hits+1;self.health=self.health-1
+            if self.health==0 then self.index=-1 end
+        end
+        tree.WeaponHitEffects=function(self,actor,item)
+            assert(actor==p and item==axe);self.effects=(self.effects or 0)+1
+        end
+        square.tree=tree
+        square.getTree=function(self)return self.tree and self.tree.index>=0 and self.tree or nil end
+        square.getObjects=function(self)return f.list(self:getTree()and {self:getTree()}or{})end
+        return tree
+    end
+    local tree=newTree(f.origin)
+    f.tree,f.controls,f.newTree=tree,controls,newTree
+    scrap.installPlants()
+    e.ISWorldObjectContextMenu.doChopTree(p,tree)
+    local body,pickups
+    pickups=0
+    for _,action in ipairs(f.queue.queue)do
+        if action.Type=='ISChopTreeAction'then body=action end
+        if action.Type=='ISInventoryTransferAction'and action.item==axe and action.destContainer==f.inventory then pickups=pickups+1 end
+    end
+    assert(body and body.tree==tree and pickups==(held and 0 or 1),'chop producer changed its exact target or duplicated native axe selection/pickup')
+    return f,primary,secondary,axe,body
+end
+for _,editor in ipairs({true,false})do
+for _,emptySecondary in ipairs({false,true})do
+    local f,primary,secondary,axe,body=prepChop(editor,emptySecondary)
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    assert(body:isValid()and body.maxTime==-1 and f.tree.hits==0,'native chop did not wait for its first swing')
+    body:animEvent('ChopTree',nil)
+    assert(f.tree.hits==1 and f.tree.index==0 and not body.action.forced
+        and axe.container==f.inventory and f.player.primary==axe,'nonterminal chop swing earned premature cleanup')
+    body:animEvent('ChopTree',nil)
+    assert(f.tree.hits==2 and f.tree.index==-1 and body.action.forced and f.strain==2,
+        'native chop terminal swing lost tree removal, muscle strain or force-completion')
+    f.dispatch(body,'perform');drive(f,tail)
+    assert(axe.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
+        'terminal native chopping lost the borrowed axe, exact prior grips or independent reader')
+    local moves=0
+    for _,effect in ipairs(f.effects)do if effect.item==axe then moves=moves+1 end end
+    assert(moves==2,'native chopping replayed or omitted an owned axe transfer')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'native chopping skipped or replayed its independent reader')
+end
+end
+-- Native stop cancels the whole queue. Neither a surviving swing nor another
+-- actor removing the target earns a return; force-reequip restores prior grips.
+for _,editor in ipairs({true,false})do
+for _,removedElsewhere in ipairs({false,true})do
+    local f,primary,secondary,axe,body=prepChop(editor,false)
+    f.controls.force=true
+    drive(f,body);f.start(body);body:animEvent('ChopTree',nil)
+    if removedElsewhere then f.tree.index=-1 end
+    f.phase(body,'stop');f.remove(body);f.queue:tick()
+    local ticks=f.events.OnTick;ticks[#ticks]()
+    drive(f)
+    assert(f.tree.hits==1 and not body.action.forced and axe.container==f.inventory
+        and f.player.primary==primary and f.player.secondary==secondary and not f.queue.current,
+        'stopped chop earned a borrowed return from an unfinished or externally removed target')
+end
+end
+
+-- An early second click must resolve its exact queued tree after cleanup; a
+-- replacement on that square is never a new implicit chopping request.
+for _,editor in ipairs({true,false})do
+for _,replace in ipairs({false,true})do
+    local f,primary,secondary,axe=prepChop(editor,false)
+    local second=f.newTree(f.adjacent)
+    f.env.ISWorldObjectContextMenu.doChopTree(f.player,second)
+    local replacement=replace and f.newTree(f.adjacent)or nil
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    assert(f.tree.hits==2 and second.hits==(replace and 0 or 2)
+        and (not replacement or replacement.hits==0),
+        'early queued chopping lost the original tree or chopped its replacement')
+    assert(axe.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
+        'early queued chopping lost the owned axe return, original grips or independent reader')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'early queued chopping skipped or replayed its independent reader')
+end
+end
+-- Client animations pay effects only. A modeled authority removes the exact
+-- target, then the genuine Started/Completed consumer releases cleanup.
+do
+    local f,primary,secondary,axe,body=prepChop(false,false,true)
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=119,'ISChopTreeAction'
+    f.acknowledge(body,'started')
+    body:animEvent('ChopTree',nil)
+    assert(f.tree.effects==1 and f.tree.hits==0 and f.tree.index==0,'client chopping paid an authoritative tree effect')
+    f.tree.index=-1;f.tree.health=0
+    assert(body:complete())
+    f.dispatch(body,'perform')
+    local cleanup=f.queue.current
+    assert(cleanup and cleanup~=tail and cleanup.Type=='ISQueueActionsAction','Host chopping cleanup missing')
+    assert(cleanup:waitToStart()and cleanup:waitToStart()and not cleanup.action.forced
+        and axe.container==f.inventory and f.player.primary==axe,
+        'Host chopping returned the axe before its exact terminal receipt')
+    f.acknowledge(body,'completed');drive(f,tail)
+    assert(axe.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
+        'Host chopping terminal lost its borrowed axe return, exact grips or independent reader')
+    assert(tail:complete());drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'Host chopping skipped or replayed its independent reader')
+end
+
+-- Replicated removal can invalidate the body before native Done arrives. The
+-- exact Started receipt preserves the independent tail for the true terminal,
+-- including an axe already held before the native producer was called.
+for _,editor in ipairs({true,false})do
+for _,held in ipairs({false,true})do
+    local f,primary,secondary,axe,body=prepChop(editor,false,true,held)
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=121,'ISChopTreeAction'
+    f.acknowledge(body,'started');body:animEvent('ChopTree',nil)
+    f.tree.index=-1;f.tree.health=0
+    assert(not body:isValid(),'replicated tree removal left native chopping valid')
+    f.phase(body,'stop') -- Java dispatches Stop after the native validity failure.
+    assert(f.queue.current==body and f.queue.toolkitCancel==body,'native tree invalidation discarded its admitted queue')
+    f.remove(body);f.queue:tick()
+    assert(f.queue.current==body and axe.container==f.inventory and not f.player.readItem,
+        'tree removal inferred success before the exact terminal receipt')
+    f.acknowledge(body,'completed');f.queue:tick();drive(f,tail)
+    assert(axe.container==(held and f.inventory or f.source)and f.player.primary==primary
+        and f.player.secondary==secondary and f.queue.current==tail,
+        'completed removed-tree receipt lost its axe ownership, prior grips or independent tail')
+    assert(tail:complete());drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'completed removed-tree receipt skipped or replayed its reader')
+end
+end
+
+-- A canceled Host receipt cannot turn another actor's tree removal into this
+-- borrower's completed chop, even though the exact target is now absent.
+for _,force in ipairs({false,true})do
+    local f,primary,secondary,axe,body=prepChop(false,false,true)
+    f.controls.force=force
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=120,'ISChopTreeAction'
+    f.acknowledge(body,'started');body:animEvent('ChopTree',nil)
+    f.tree.index=-1
+    f.phase(body,'stop');f.remove(body);f.acknowledge(body,'canceled');f.queue:tick()
+    local ticks=f.events.OnTick;ticks[#ticks]()
+    drive(f)
+    assert(f.tree.hits==0 and f.tree.effects==1 and axe.container==f.inventory
+        and f.player.primary==(force and primary or axe)and f.player.secondary==secondary and not f.queue.current,
+        'canceled Host chopping earned a borrowed return from a foreign tree removal')
+end
+
 -- The cursor's unchanged stock producer uses inventory equipWeapon (including
 -- its transferIfNeeded), rather than the world-menu equip path used by bushes.
 -- Keep its real BuildingObject ancestry and execute native area completion.
@@ -1264,4 +1499,4 @@ refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
 refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS scything/bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS chopping/scything/bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.47
+
+- Chopping trees from the world menu returns a borrowed axe and restores the previous grip. Queued chops use the selected tree and skip it if it has been removed or replaced.
+
 ### 0.2.46
 
 - Mowing from the gardening menu returns a borrowed scythe to its bag and restores the previous hand items. With a hand scythe, an item held separately in the other hand stays there.
