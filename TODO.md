@@ -23,7 +23,7 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Map remaining stock and mod actions to their equipment, cancellation or ordinary borrowing paths. Verify each distinct effect and keep manual transfers independent before removing P4.
-  - Cover filling sacks with dirt, sand or gravel through `ISShovelGroundCursor`. Share one check for the borrowed shovel and previous grip. Verify both the native replacement of an empty sack and the top-up of a partially filled sack before authorizing returns.
+  - Include ground-material collection in the final SP/menu-Host batch without P4. Check the filled sack in the original bag on the Host client after the server replaces an empty sack.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

@@ -122,7 +122,7 @@ local function pending(action)
   and finite(action.maxTimeInit)and action.maxTimeInit>=1 and finite(action.maxTime)and action.maxTime>=1
   and(action.maxTime==1 or action.maxTime==action.maxTimeInit)
 end
-local function itemFacts(actor,root,item,attachedTool,cleaningTool)
+local function itemFacts(actor,root,item,attachedTool,cleaningTool,groundBag)
  if item==nil then return false end
  if not instanceof(item,'InventoryItem')then return end
  local javaClass=getClassSimpleName(item)
@@ -131,7 +131,10 @@ local function itemFacts(actor,root,item,attachedTool,cleaningTool)
  local cleaningCloth=item==cleaningTool and javaClass=='DrainableComboItem'
   and(item:getFullType()=='Base.DishCloth'or item:getFullType()=='Base.BathTowel')
   and item:hasTag(ItemTag.CLEAN_STAINS)==true and item:isBroken()==false
- if javaClass~='ComboItem'and javaClass~='HandWeapon'and not cleaningCloth then return end
+ local groundSack=item==groundBag and (javaClass=='InventoryContainer' and item:hasTag(ItemTag.HOLD_DIRT)
+  or javaClass=='DrainableComboItem' and (item:getFullType()=='Base.Dirtbag'
+   or item:getFullType()=='Base.Sandbag' or item:getFullType()=='Base.Gravelbag'))
+ if javaClass~='ComboItem'and javaClass~='HandWeapon'and not cleaningCloth and not groundSack then return end
  local id,fullType=item:getID(),item:getFullType()
  if not finite(id)or id%1~=0 or id==-1 or kind(fullType)~='string'or fullType==''
   or item:getContainer()~=root or root:getItemWithID(id)~=item
@@ -288,14 +291,14 @@ end
 -- Exact current ordinary hand state at a native tool boundary. A held item
 -- must still be the same root inventory object; equipment with extra native
 -- side effects is outside the automatic primary-hand restoration contract.
-function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool, scything, cleaningTool)
+function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool, scything, cleaningTool, groundBag)
  local function read()
   if not actor or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead() or actor:isAsleep() then return end
   local root,back=actor:getInventory(),actor:getClothingItem_Back()
   if back and back:hasTag(ItemTag.REPLACE_PRIMARY) then return end
   local function ordinary(item, sharedGrip)
    if not item then return false end
-   local valid,both,weapon,handgun=itemFacts(actor,root,item,attachedTool,cleaningTool)
+   local valid,both,weapon,handgun=itemFacts(actor,root,item,attachedTool,cleaningTool,groundBag)
    if not valid or handgun or both and not sharedGrip then return end
    -- The scything cursor explicitly equips ordinary full-size scythes in
    -- both hands. Stock equip honors that flag for a non-weapon ComboItem.

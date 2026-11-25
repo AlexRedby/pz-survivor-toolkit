@@ -4382,7 +4382,7 @@ function Settlement.cleanupFailureState(queue, action, native, reason)
     return status
 end
 
-local function enqueueBorrowedReturn(step)
+local function enqueueBorrowedReturn(step, groundTicket)
     local binding = step and step.borrowing
     if not binding or not operationLive(step.operation) then return end
     local scope, candidate = binding.scope, binding.candidate
@@ -4406,7 +4406,16 @@ local function enqueueBorrowedReturn(step)
         if not returnSuccessBlocked(dependency, "cleanup-unresolved") then return nil, "debt_unavailable" end
         return nil, "cleanup_dependency"
     end
-    local action = makeReturn(queue, candidate.id, {fullType = candidate.fullType, destination = candidate.source, borrowed = candidate},
+    local id, fullType = candidate.id, candidate.fullType
+    local results = Toolkit.GroundSackResults
+    if groundTicket then
+        if dependency or not results or not results.inputMatches(groundTicket, queue.character, id, parent.toolkitQueueOperation) then return end
+        local output = results.output(groundTicket)
+        if not output or queue.character:getPrimaryHandItem() == output or queue.character:getSecondaryHandItem() == output
+            or queue.character:isEquippedClothing(output) or output:getAttachedSlot() ~= -1 then return end
+        id, fullType = output:getID(), output:getFullType()
+    end
+    local action = makeReturn(queue, id, {fullType = fullType, destination = candidate.source, borrowed = candidate},
         ISInventoryPaneContextMenu.getContainers(queue.character))
     if not action or action.Type ~= "ISInventoryTransferAction" then
         if dependency and not returnSuccessBlocked(dependency, "cleanup-return") then return nil, "debt_unavailable" end
@@ -4414,11 +4423,20 @@ local function enqueueBorrowedReturn(step)
     end
     if dependency and (candidate.returnSuccess ~= dependency or returnSuccessState(dependency) ~= "earned"
         or queue.current ~= parent or queue.queue[1] ~= parent) then return end
+    if groundTicket and (results.output(groundTicket) ~= action.item
+        or not action.destContainer:hasRoomFor(queue.character, action.item)) then return end
     action.toolkitQueueOperation = parent.toolkitQueueOperation
     -- Bind before enqueue: even an immediate native start must see its owner.
     if not Settlement.inheritCleanup(action, parent) then return end
     if dependency and (candidate.returnSuccess ~= dependency or returnSuccessState(dependency) ~= "earned"
         or queue.current ~= parent or queue.queue[1] ~= parent) then return end
+    if groundTicket then
+        -- The original pickup has been consumed. A native transfer can return
+        -- its paid replacement once, without assigning the old ID to it.
+        if queue.current ~= parent or queue.queue[1] ~= parent or not results.claim(groundTicket) then return end
+        ISTimedActionQueue.add(action)
+        return action
+    end
     local planned = bindPlannedReturn(action, scope, candidate)
     -- A paid hand restore leaves only the location obligation. Let the
     -- ordinary execution guard isolate a native refusal for this exact return.
@@ -4433,6 +4451,10 @@ local function enqueueBorrowedReturn(step)
     end
     ISTimedActionQueue.add(action)
     return action
+end
+
+function Settlement.enqueueGroundSackReturn(handle, ticket)
+    if ticket then return enqueueBorrowedReturn(stepProof(handle), ticket) end
 end
 
 function Settlement.enqueueBorrowedReturn(handle)

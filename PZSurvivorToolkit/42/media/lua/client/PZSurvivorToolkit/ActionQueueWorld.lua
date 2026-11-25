@@ -72,6 +72,7 @@ end
 
 function World.nativeCursorCreate(callback)
     return World.nativeMoveableCreate(callback) or (Scrap and Scrap.nativeScytheCreate and Scrap.nativeScytheCreate(callback))
+        or (Scrap and Scrap.nativeGroundCreate and Scrap.nativeGroundCreate(callback))
 end
 
 local function pending(character)
@@ -371,6 +372,7 @@ local function install()
     if Scrap and Scrap.installPlants then Scrap.installPlants() end
     if Scrap and Scrap.installCleaning then Scrap.installCleaning() end
     if Scrap and Scrap.installAshes then Scrap.installAshes() end
+    if Scrap and Scrap.installGround then Scrap.installGround() end
     installAppliances()
     installFuel()
     installWrecks()

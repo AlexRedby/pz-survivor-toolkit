@@ -75,7 +75,9 @@ local function guardList(binding,args,kind,bridge)
             guards[#guards+1]={owner=receiver,name='create',callback=receiver.create}
             guards[#guards+1]={owner=bridge,name='nativeCursorCreate',callback=bridge.nativeCursorCreate}
         elseif not addGuard(guards,receiver,'create')then return end
-        if kind=='FishingNet'then
+        if kind=='ISShovelGroundCursor' then
+            if not addGuard(guards,receiver,'getDirtGravelSand') or not addGuard(guards,ISShovelGroundCursor,'GetDirtGravelSand') then return end
+        elseif kind=='FishingNet'then
             if not addGuard(guards,receiver,'isValid')then return end
         elseif kind=='ISDestroyCursor'then
             for _,name in ipairs({'getObjectList','canDestroy','_isWall','_isDoorFrame','_isDoorWallN','_isDoorWallW',
@@ -202,6 +204,12 @@ local function selectedAvailable(request)
         local tree,square=request.selected,request.selectedSquare
         return tree and squareExists(square)and tree:getSquare()==square
             and tree:getObjectIndex()>=0 and square:getTree()==tree
+    end
+    if request.cursorKind=='ISShovelGroundCursor' and request.selected then
+        local square=request.selectedSquare
+        if not squareExists(square) or request.selected:getSquare()~=square or request.selected:getObjectIndex()<0 then return false end
+        local material,object=request.args[1]:getDirtGravelSand(square)
+        return material==request.selectedMaterial and object==request.selected
     end
     if not request.selected then return true end
     if not request.cursorKind then
@@ -525,6 +533,12 @@ local function bind(owner,name,spec)
             request.selectedSquare=getCell():getGridSquare(args[2],args[3],args[4])
             request.selected=request.selectedSquare and request.selectedSquare:getTree()
             if not request.selected then return synchronous(callback,args)end
+        elseif kind=='ISShovelGroundCursor' and bridge then
+            local cursor=args[1]
+            request.selectedSquare=getCell():getGridSquare(args[2],args[3],args[4])
+            if not request.selectedSquare then return synchronous(callback,args)end
+            request.selectedMaterial,request.selected=cursor:getDirtGravelSand(request.selectedSquare)
+            if request.selectedMaterial~=cursor.groundType or not request.selected then return synchronous(callback,args)end
         elseif owner==luautils and name=='walkAdj' then
             local scrap=Toolkit.ActionQueueWorldScrap
             if scrap and scrap.selectedApproachObject then request.selected=scrap.selectedApproachObject(character,args[2]) end

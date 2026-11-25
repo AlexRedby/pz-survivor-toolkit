@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.50
+
+- Filling sacks with dirt, sand or gravel restores the previous grip and returns borrowed equipment. Toolkit Java Patches can identify the filled sack created from an empty one and return it to the original bag.
+
 ### 0.2.49
 
 - Clearing ashes returns borrowed tools and restores the previous grip. If the selected pile disappears before arrival, the queue skips it and continues with the next task.
@@ -1939,6 +1943,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.8
+
+- Report the exact sack created when the game fills an empty sack so Toolkit can return it after shovelling.
 
 ### 0.2.7
 

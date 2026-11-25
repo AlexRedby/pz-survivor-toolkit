@@ -57,6 +57,7 @@ function Definitions.resolve(action)
         elseif action.toolkitWorldOperation == "chopTree" then kind = "ISChopTreeAction"
         elseif action.toolkitWorldOperation == "cleanBlood" then kind = "ISCleanBlood"
         elseif action.toolkitWorldOperation == "cleanGraffiti" then kind = "ISCleanGraffiti"
+        elseif action.toolkitWorldOperation == "shovelGround" then kind = "ISShovelGround"
         elseif action.toolkitWorldOperation == "clearAshes" then kind = "ISClearAshes" end
     end
     if action and Food and (Food.isCommand(action) or (Food.isOpening and Food.isOpening(action))
@@ -480,7 +481,7 @@ local native = {
     ISScything = {key = "ContextMenu_ScytheGrass", family = "farming", targets = {"item"}},
     ISSeedActionNew = {key = "UI_PZSurvivorToolkit_queue_native_ISSeedActionNew", family = "farming", targets = {"plant"}},
     ISShovelAction = {key = "ContextMenu_Remove", family = "farming", targets = {"plant", "item"}},
-    ISShovelGround = {key = "UI_PZSurvivorToolkit_queue_native_ISShovelGround", family = "farming", targets = {"item"}},
+    ISShovelGround = {key = "UI_PZSurvivorToolkit_queue_native_ISShovelGround", family = "farming", targets = {"sandTile", "emptyBag"}},
     ISWaterPlantAction = {key = "ContextMenu_Water", family = "farming", targets = {"item"}},
     ISFitnessAction = {key = "UI_PZSurvivorToolkit_queue_native_ISFitnessAction", family = "leisure", targets = {}},
     ISGetOnBedAction = {key = "UI_PZSurvivorToolkit_queue_native_ISGetOnBedAction", family = "leisure", targets = {"bed"}},
