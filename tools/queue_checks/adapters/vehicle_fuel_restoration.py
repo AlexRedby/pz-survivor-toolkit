@@ -1,4 +1,4 @@
-"""Stock single-can vehicle refuelling, exact source and original grip."""
+"""Stock single-can vehicle refuelling/siphoning, exact sources and original grip."""
 from pathlib import Path
 import shutil
 from .. import receipts
@@ -6,7 +6,9 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'vehicle-fuel-restoration'
 PREFIX = '[VEHICLE_FUEL_RESTORATION] '
-CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag-editor-off', 'context-bag-editor-off']
+CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag-editor-off', 'context-bag-editor-off',
+         'siphon-radial-bag', 'siphon-context-bag', 'siphon-radial-held',
+         'siphon-radial-bag-editor-off', 'siphon-context-bag-editor-off']
 
 
 def definitions():

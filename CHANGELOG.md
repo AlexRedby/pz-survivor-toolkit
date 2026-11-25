@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.42
+
+- Siphoning petrol into a single can restores the previous grip and returns the can and any hose borrowed by the radial menu to their carried containers.
+
 ### 0.2.41
 
 - Refuelling a vehicle with a single borrowed petrol can returns it to the original carried bag and restores the previous grip after the fuel transfer.

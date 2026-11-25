@@ -51,15 +51,19 @@ end
 function F.prepare(p,case,layout,proof,previous)
  assert(not isClient()and P.atCentered(p,layout.placement),'authority fuel placement differs');if previous then F.dispose(previous)end
  local vehicle=assert(F.vehicle);local part=assert(vehicle:getPartById('GasTank'));assert(part:getInventoryItem()and part:getContainerCapacity()>7,'native fuel tank missing or too small')
- vehicle:shutOff();part:setContainerContentAmount(5);if isServer()then vehicle:transmitPartModData(part)end
+ local siphon=string.find(case,'siphon-',1,true)==1;local nativeCase=siphon and string.sub(case,8)or case
+ vehicle:shutOff();part:setContainerContentAmount(siphon and 2 or 5);if isServer()then vehicle:transmitPartModData(part)end
  local root=p:getInventory();local bag=assert(root:AddItem('Base.Bag_Military'));bag:getItemContainer():setExplored(true)
- local held=string.find(case,'held',1,true)~=nil;local holdSlot=case=='context-held'and'secondary'or held and'primary'or false;local context=string.find(case,'context-',1,true)==1
- local kind=case=='context-bag'and'Base.JerryCan'or'Base.PetrolCan';local can=assert((held and root or bag:getItemContainer()):AddItem(kind))
- local fluid=assert(can:getFluidContainer());fluid:Empty();fluid:addFluid(Fluid.Petrol,2);assert(fluid:getAmount()==2,'stock can fuel seed failed')
+ local held=string.find(case,'held',1,true)~=nil;local holdSlot=held and(siphon or nativeCase=='context-held')and'secondary'or held and'primary'or false;local context=string.find(nativeCase,'context-',1,true)==1
+ local kind=nativeCase=='context-bag'and'Base.JerryCan'or'Base.PetrolCan';local can=assert((held and root or bag:getItemContainer()):AddItem(kind))
+ local fluid=assert(can:getFluidContainer());fluid:Empty();if not siphon then fluid:addFluid(Fluid.Petrol,2)end;assert(fluid:getAmount()==(siphon and 0 or 2),'stock can fuel seed failed')
+ local hose=siphon and bag:getItemContainer():AddItem('Base.RubberHose')or nil
+ if siphon then assert(hose and hose:hasTag(ItemTag.SIPHON_GAS),'stock siphon hose missing native tag')end
  local primary=assert(root:AddItem('Base.Pen'));local secondary=assert(root:AddItem('Base.Pencil'));local book=assert(root:AddItem('Base.BookMechanic1'))
  book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  p:setWornItem(bag:canBeEquipped(),bag);p:setPrimaryHandItem(holdSlot=='primary'and can or primary);p:setSecondaryHandItem(holdSlot=='secondary'and can or secondary)
- local ids={case=case,menu=context and'context'or'radial',held=held,holdSlot=holdSlot,editor=not string.find(case,'editor-off',1,true),canType=kind,canId=can:getID(),bagId=bag:getID(),oldPrimaryId=primary:getID(),oldSecondaryId=secondary:getID(),bookId=book:getID(),itemIds={can:getID(),primary:getID(),secondary:getID(),book:getID()},vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),placement=layout.placement,placementProof=proof,inlet=layout.inlet}
+ local ids={case=case,menu=context and'context'or'radial',siphon=siphon,hoseId=hose and hose:getID()or false,held=held,holdSlot=holdSlot,editor=not string.find(case,'editor-off',1,true),canType=kind,canId=can:getID(),bagId=bag:getID(),oldPrimaryId=primary:getID(),oldSecondaryId=secondary:getID(),bookId=book:getID(),itemIds={can:getID(),primary:getID(),secondary:getID(),book:getID()},vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),placement=layout.placement,placementProof=proof,inlet=layout.inlet}
+ if hose then ids.itemIds[#ids.itemIds+1]=hose:getID()end
  local state={player=p,ids=ids};ids.baseline=assert(F.snapshot(state))
  if isServer()then sendAddItemToContainer(root,bag);for _,id in ipairs(ids.itemIds)do local item=assert(F.find(p,id));if item:getContainer()==root then sendAddItemToContainer(root,item)end end;sendClothing(p,bag:canBeEquipped(),bag);sendEquip(p)end
  return state
