@@ -369,6 +369,7 @@ local function install()
     if ISMoveableCursor.toolkitQueueInstalled then return end
     ISMoveableCursor.toolkitQueueInstalled = true
     if Scrap and Scrap.installPlants then Scrap.installPlants() end
+    if Scrap and Scrap.installCleaning then Scrap.installCleaning() end
     installAppliances()
     installFuel()
     installWrecks()

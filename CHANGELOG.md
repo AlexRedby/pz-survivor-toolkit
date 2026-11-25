@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.48
+
+- Cleaning stains or graffiti returns borrowed cleaning tools and fluid containers to their original bags and restores the previous grip. An empty bottle or can also goes back in its bag.
+
 ### 0.2.47
 
 - Chopping trees from the world menu returns a borrowed axe and restores the previous grip. Queued chops use the selected tree and skip it if it has been removed or replaced.

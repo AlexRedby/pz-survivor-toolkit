@@ -9,7 +9,8 @@ local cutBindings={}
 local scytheBinding
 local fuelSourcesVerified={}
 local bindFuelContinuation
-local plantOperation = {}
+local plantOperation, cleaningOperation = {}, {}
+local cleaningBindings = {}
 local memberMarker, bodyMarker = {}, {}
 local commandMarker,wearValidationMarker = {},{}
 local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
@@ -18,6 +19,18 @@ local function pack(...) return {n=select('#',...),...} end
 local function enabled(actor)
     local settings = Toolkit.Settings
     return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(actor)==true
+end
+local function cleaning(episode)
+    return episode.mode=='cleanBlood' or episode.mode=='cleanGraffiti'
+end
+local function cleanerReady(mode,item)
+    local fluid=item and item:getFluidContainer()
+    if not fluid then return false end
+    if mode=='cleanBlood' then
+        return fluid:getAmount()>=ZomboidGlobals.CleanBloodBleachAmount
+            and (fluid:contains(Fluid.Bleach) or fluid:contains(Fluid.CleaningLiquid))
+    end
+    return fluid:getAmount()>=ZomboidGlobals.CleanGraffitiPetrolAmount and fluid:contains(Fluid.Petrol)
 end
 local function ref(item)
     return item and {id=item:getID(), kind=item:getFullType(), item=item} or false
@@ -144,8 +157,34 @@ local function install()
                 equipment=action.character,deferred=true,cancelWaiting=true}
         end,
     })
+    local function observeCleaner(action)
+        local episode=action[bodyMarker]
+        if episode and cleaning(episode) then
+            -- Native isValid accepts any full bottle. Only the selected paid
+            -- bottle and exact selected tool can earn these cleanup effects.
+            local tool=episode.cleanTool and rootItem(episode,episode.cleanTool)
+            episode.cleanerFunded=episode.source() and tool~=nil
+                and same(action.cleaner,episode.cleaner) and cleanerReady(episode.mode,action.cleaner)
+                and action.cleaner:getContainer()==episode.root
+                and episode.actor:getPrimaryHandItem()==tool
+                and (not episode.cleanTwo or episode.actor:getSecondaryHandItem()==tool)
+            if episode.cleanerFunded then
+                episode.cleanerAmount=action.cleaner:getFluidContainer():getAmount()
+                episode.cleanTargetPresent=episode.mode=='cleanBlood' and action.square:haveStains()
+                    or episode.mode=='cleanGraffiti' and action.square:haveGraffiti()
+                        and action.square:getGraffitiObject()==episode.target.object
+            end
+        end
+    end
     lifecycle.registerObserver('world-scrap-restoration',{
-        begin=function(action) return action[bodyMarker]~=nil end,
+        started=observeCleaner,
+        begin=function(action,phase)
+            -- Host replication may already contain the paid amount by client
+            -- perform. Its start snapshot plus authenticated terminal owns the
+            -- result; SP also checks the dose immediately before native payment.
+            if not isClient() and phase=='complete' then observeCleaner(action) end
+            return action[bodyMarker]~=nil
+        end,
         finish=function(action,phase,succeeded)
             local episode=action[bodyMarker]
             if episode and phase=='complete' and succeeded==true and not isClient() then
@@ -234,6 +273,18 @@ function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
 local function native(action,episode,continuingFuel)
+    if action.Type=='ISCleanBlood' or action.Type=='ISCleanGraffiti' then
+        local target,binding=episode.target,episode.target.binding
+        if not cleaning(episode) or not binding or cleaningBindings[action.Type]~=binding
+            or action.character~=episode.actor or action.square~=target.square
+            or getmetatable(action)~=binding.class or not binding.current()
+            or not episode.cleaner or not same(action.cleaner,episode.cleaner)
+            or not isClient() and action.cleaner~=episode.cleaner.item
+            or action.Type=='ISCleanGraffiti' and action.object~=target.object
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+        for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
+        return true
+    end
     if action.Type=='ISAddGasolineToVehicle' or action.Type=='ISTakeGasolineFromVehicle' then
         local target=episode.target
         if episode.mode~='refuel' or action.character~=episode.actor or action.vehicle~=target.object
@@ -303,9 +354,41 @@ local function observe(action)
     local actor,settlement,policy=episode.actor,Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
     local kind=action.Type
     local fuelBody=kind=='ISAddGasolineToVehicle' or kind=='ISTakeGasolineFromVehicle'
-    local worldBody=fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
+    local cleanBody=kind=='ISCleanBlood' or kind=='ISCleanGraffiti'
+    local worldBody=cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
     if not worldBody and kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing' then return end
+    if cleanBody and cleaning(episode) and not episode.cleaner and cleanerReady(episode.mode,action.cleaner) then
+        episode.cleaner=ref(action.cleaner)
+    end
     if not native(action,episode) then episode.invalid=true;return end
+    if cleaning(episode) and not worldBody then
+        local item=action.item
+        if not item or kind=='ISWearClothing' then episode.invalid=true;return end
+        local tool=item:hasTag(ItemTag.CLEAN_STAINS) and not item:isBroken()
+        if tool then
+            if episode.cleanTool and not same(item,episode.cleanTool) then episode.invalid=true;return end
+            episode.cleanTool=ref(item)
+            if kind=='ISEquipWeaponAction' then episode.cleanTwo=action.twoHands==true end
+        elseif cleanerReady(episode.mode,item) then
+            if episode.cleaner and not same(item,episode.cleaner) then episode.invalid=true;return end
+            episode.cleaner=ref(item)
+        else episode.invalid=true;return end
+        if kind=='ISEquipWeaponAction' and ((action.primary==true)~=tool or action.fromHotbar or action.alwaysTurnOn
+            or action.twoHands==true and (not tool or not instanceof(item,'HandWeapon') or not item:isTwoHandWeapon())) then
+            episode.invalid=true;return
+        end
+        -- equipWeapon repeats transferIfNeeded before the first queued pickup
+        -- has run. Keep the original native transfer once per selected item.
+        if kind=='ISInventoryTransferAction' then
+            for _,loan in ipairs(episode.loans) do
+                if same(item,loan.item) and loan.source==action.srcContainer and action.destContainer==episode.root
+                    and loan.action.toolkitQueueOperation==action.toolkitQueueOperation
+                    and episode.queue:indexOf(loan.action)>0 and policy.isOrdinaryTransfer(action) then
+                    action.ignoreAction=true;return
+                end
+            end
+        end
+    end
     if episode.mode=='tree' and not worldBody then
         local item=action.item
         if not item or not item:hasTag(ItemTag.CHOP_TREE) or (episode.axe and episode.axe.item~=item)
@@ -355,6 +438,7 @@ local function observe(action)
             or action.square~=episode.target.square)) then episode.invalid=true;return end
         if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
         if episode.batch and #episode.batch.list>0 then
             episode.admittedCan,episode.admittedFluid=ref(action.item),action.fluidCont
             bindFuelContinuation(episode,action)
@@ -387,7 +471,7 @@ local function observe(action)
     end
     local saved=ref(action.item)
     local member={action=action,item=saved,primary=action.primary==true,kind=kind,
-        twoHands=(episode.mode=='scythe' or episode.mode=='tree') and action.twoHands==true}
+        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree') and action.twoHands==true}
     action[memberMarker]=episode
     local function guard(value)
         return value==action and live(episode) and native(value,episode) and same(value.item,saved)
@@ -405,13 +489,15 @@ local function observe(action)
             end
             local before
             if ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
+            elseif cleaning(episode) then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,nil,rootItem(episode,episode.cleanTool))
             elseif episode.mode=='scythe' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,true)
             else before=Toolkit.ActionQueueEquip.restorationHands(actor,item,false) end
             if not before then return end
             local previous,opposite=before.secondary,before.primary
             if member.primary then previous,opposite=before.primary,before.secondary end
-            if episode.mode=='refuel' and previous and previous.item==item then return end
-            if member.twoHands or (episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree') and opposite and opposite.item==item then
+            if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
+                and (not member.twoHands or opposite and opposite.item==item) then return end
+            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree') and opposite and opposite.item==item then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -436,7 +522,7 @@ local function observe(action)
     local function alreadyEquipped(item)
         return hand(actor,member.primary)==item and (hand(actor,not member.primary)==item)==member.twoHands
     end
-    if (episode.mode=='refuel' or episode.mode=='scythe') and kind=='ISEquipWeaponAction'
+    if (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe') and kind=='ISEquipWeaponAction'
         and alreadyEquipped(action.item) and action.item:getContainer()==episode.root then
         -- Stock complete returns false for an already-satisfied equip. Check at
         -- the actual queue position: another action may change hands en route.
@@ -490,7 +576,7 @@ local function previousOtherHand(episode,member)
     return rootItem(episode,member.beforeOther)
 end
 local function successful(episode)
-    if episode.stopped then return false end
+    if episode.stopped or episode.invalid or cleaning(episode) and episode.cleanerFunded~=true then return false end
     if not isClient() then return episode.completed==true end
     if episode.mode=='tree' and not usedSelectedAxe(episode,episode.body) then return false end
     local ack=Toolkit.ActionQueueAcknowledgements
@@ -669,6 +755,7 @@ local function finish(episode)
         if episode.previous then ISTimedActionQueue.addAfter(body,parent)
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
         if (episode.mode=='tree' or episode.mode=='bush') and episode.token then episode.token[plantOperation]=true end
+        if cleaning(episode) and episode.token then episode.token[cleaningOperation]=true end
     end
 end
 local function runEpisode(episode,callback,...)
@@ -744,6 +831,25 @@ local function installScythe()
     if not current then cursor.create=callback;return end
     scytheBinding={cursor=cursor,wrapper=create,callback=callback,current=current,methods=methods}
 end
+-- Take inventory and target decisions at the queued position when a preceding
+-- operation in this family may still change them.
+local function deferSelection(episode,marker,operation,makeCheck,callback,object,variant)
+    local actor=episode.actor
+    for _,action in ipairs(episode.queue.queue) do
+        local token=action.toolkitQueueOperation
+        if token and token[marker] then
+            local ready=makeCheck(episode.target)
+            local deferred=Toolkit.ActionQueueOperations.command(actor,function()
+                if not ready(actor) then return end
+                if live(episode) then runEpisode(episode,callback,actor,object,variant)
+                else callback(actor,object,variant) end
+            end,{}, {fields={toolkitWorldOperation=operation}})
+            ISTimedActionQueue.add(deferred)
+            if deferred.toolkitQueueOperation then deferred.toolkitQueueOperation[marker]=true end
+            return true
+        end
+    end
+end
 -- Bushes and trees choose an axe from the live inventory. Schedule that
 -- selection after a preceding cut's tool return and retain the clicked target.
 local function installCut(mode,operation,menuKey,className,checksum,methods,targetFor,deferredSelection)
@@ -765,22 +871,8 @@ local function installCut(mode,operation,menuKey,className,checksum,methods,targ
         target.binding=binding
         local ok,episode=pcall(prepare,actor,target,callback,mode)
         if not ok or not episode then return callback(actor,object,variant,...) end
-        local ops=Toolkit.ActionQueueOperations
-        for _,action in ipairs(episode.queue.queue) do
-            local token=action.toolkitQueueOperation
-            if token and token[plantOperation] then
-                local stillSelected=deferredSelection(target)
-                local deferred=ops.command(actor,function()
-                    if not stillSelected() then return end
-                    if live(episode) then runEpisode(episode,callback,actor,object,variant)
-                    else callback(actor,object,variant) end
-                end,{}, {fields={toolkitWorldOperation=operation}})
-                ISTimedActionQueue.add(deferred)
-                if deferred.toolkitQueueOperation then deferred.toolkitQueueOperation[plantOperation]=true end
-                return
-            end
-        end
-        return ops.run(runEpisode,episode,callback,actor,object,variant)
+        if deferSelection(episode,plantOperation,operation,deferredSelection,callback,object,variant) then return end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,object,variant)
     end
     menu[menuKey]=selectCut
     binding.current=Proof.captureBindings({{owner=_G,keys={className,'ISWorldObjectContextMenu'}},
@@ -839,6 +931,84 @@ function Scrap.installPlants()
     installCut('tree','chopTree','doChopTree','ISChopTreeAction',861735673,
         {'new','isValid','waitToStart','update','start','stop','serverStart','animEvent','perform',
             'complete','useEndurance','getDuration'},treeTarget,selectedTree)
+end
+-- Observe only the stock selected cleaning producer. Deferred clicks retain
+-- the target, then let native selection run after the preceding loan unwinds.
+local function installClean(mode,key,className,checksum,sources)
+    local menu,class=ISWorldObjectContextMenu,_G[className]
+    if cleaningBindings[className] or not menu or not class then return end
+    local callback,file=menu[key],className..'.lua'
+    local canKey=mode=='cleanBlood' and 'canCleanBlood' or 'canCleanGraffiti'
+    local canClean=menu[canKey]
+    if not Proof.closure(callback,'ISWorldObjectContextMenu.lua') or not Proof.closure(canClean,'ISWorldObjectContextMenu.lua')
+        or not sources.world
+        or not Proof.matches('media/lua/shared/TimedActions/'..file,checksum,nil,true) then return end
+    local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
+    for _,name in ipairs(methods) do if not Proof.closure(class[name],file) then return end end
+    local inventory=ISInventoryPaneContextMenu
+    if not inventory or not Proof.closure(inventory.equipWeapon,'ISInventoryPaneContextMenu.lua')
+        or not Proof.closure(inventory.transferIfNeeded,'ISInventoryPaneContextMenu.lua')
+        or not sources.inventory then return end
+    local fluids,globals=Fluid,ZomboidGlobals
+    if not fluids or not globals then return end
+    local bleach,liquid,petrol=fluids.Bleach,fluids.CleaningLiquid,fluids.Petrol
+    local bloodDose,graffitiDose=globals.CleanBloodBleachAmount,globals.CleanGraffitiPetrolAmount
+    if not bleach or not liquid or not petrol or type(bloodDose)~='number' or type(graffitiDose)~='number' then return end
+    local binding={callback=callback,class=class,methods=methods}
+    -- Match native selection order before authoring a deferred producer.
+    -- In particular graffiti canClean accepts a short petrol can.
+    local function selected(item)
+        if mode=='cleanBlood' then
+            return item and item:hasComponent(ComponentType.FluidContainer) and cleanerReady(mode,item)
+        end
+        local fluid=item and item:getFluidContainer()
+        return fluid and fluid:contains(petrol)
+    end
+    local function selectedCleanerReady(actor)
+        local item=actor:getSecondaryHandItem()
+        if not selected(item) then item=actor:getInventory():getFirstEvalRecurse(selected) end
+        return item~=nil and cleanerReady(mode,item)
+    end
+    local function deferredSelection(target)
+        return function(actor)
+            local square=target.square
+            if mode=='cleanGraffiti' and square:getGraffitiObject()~=target.object then return false end
+            return binding.current() and canClean(actor,square) and selectedCleanerReady(actor)
+        end
+    end
+    local function selectClean(actor,square,...)
+        if active or not actor or not square or not enabled(actor) or not binding.current() then
+            return callback(actor,square,...)
+        end
+        local object=mode=='cleanGraffiti' and square:getGraffitiObject() or square
+        local target={object=object,square=square,binding=binding}
+        local ok,episode=pcall(prepare,actor,target,callback,mode)
+        if not ok or not episode then return callback(actor,square,...) end
+        if deferSelection(episode,cleaningOperation,mode,deferredSelection,callback,square) then return end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,square,...)
+    end
+    menu[key]=selectClean
+    local watch=Proof.captureBindings({{owner=_G,keys={className,'ISWorldObjectContextMenu','ISInventoryPaneContextMenu',
+            'Fluid','ZomboidGlobals','ComponentType'}},
+        {owner=menu,keys={key,canKey,'transferIfNeeded'}},{owner=class,keys=methods},
+        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
+    if not watch then menu[key]=callback;return end
+    binding.current=function()
+        return watch() and Fluid==fluids and ZomboidGlobals==globals and Fluid.Bleach==bleach
+            and Fluid.CleaningLiquid==liquid and Fluid.Petrol==petrol
+            and ZomboidGlobals.CleanBloodBleachAmount==bloodDose and ZomboidGlobals.CleanGraffitiPetrolAmount==graffitiDose
+    end
+    cleaningBindings[className]=binding
+end
+function Scrap.installCleaning()
+    if cleaningBindings.ISCleanBlood and cleaningBindings.ISCleanGraffiti then return end
+    -- Qualify the shared producers once per installation attempt, outside UI
+    -- redraws and native action execution.
+    local sources={world=Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true),
+        inventory=Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',1708080922)
+            or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3980587789)}
+    installClean('cleanBlood','doCleanBlood','ISCleanBlood',3583094537,sources)
+    installClean('cleanGraffiti','doCleanGraffiti','ISCleanGraffiti',200950493,sources)
 end
 -- Called once for each original menu entry before World installs its queue
 -- adapter. The stock list and its native continuation own the fuel sequence.
@@ -922,6 +1092,27 @@ end
 -- admitted native body with its already-captured Started receipt may retain its
 -- queue until that terminal; missing objects alone grant no successful effect.
 local function removedTarget(episode,action)
+    if cleaning(episode) then
+        -- A last-dose ItemStats packet can precede both the cleaned square and
+        -- Done. Preserve only this started native action while its exact
+        -- selected bottle reflects the native debit; terminal authority alone
+        -- decides success. Other empty bottles and target changes grant none.
+        if action~=episode.body or not native(action,episode) or episode.cleanerFunded~=true
+            or not episode.cleanTargetPresent or not episode.cleanerAmount then return false end
+        local cleaner=rootItem(episode,episode.cleaner)
+        local tool=rootItem(episode,episode.cleanTool)
+        if not cleaner or not tool or episode.actor:getPrimaryHandItem()~=tool
+            or episode.cleanTwo and episode.actor:getSecondaryHandItem()~=tool or tool:isBroken() then return false end
+        local fluid=cleaner:getFluidContainer()
+        local dose=episode.mode=='cleanBlood' and ZomboidGlobals.CleanBloodBleachAmount or ZomboidGlobals.CleanGraffitiPetrolAmount
+        local amount=fluid and fluid:getAmount()
+        if not amount or amount>=dose or math.abs((episode.cleanerAmount-amount)-dose)>0.000001 then return false end
+        if episode.mode=='cleanGraffiti' and action.square:haveGraffiti()
+            and action.square:getGraffitiObject()~=episode.target.object then return false end
+        -- Native validity may still be satisfied by an unrelated full bottle;
+        -- that needs no protected stop and cannot authenticate this payment.
+        return not action:isValid()
+    end
     if episode.mode=='tree' then
         -- The last hit may also exhaust the actor or break the axe. Only the
         -- server terminal tells whether this chop completed or was cancelled.

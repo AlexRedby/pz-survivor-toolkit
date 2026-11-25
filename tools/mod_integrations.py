@@ -30,6 +30,9 @@ GAME_SOURCES = {
 
 CLEAN_PANE = Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua')
 CLEAN_CONTEXT = Source('NativeCleanUIInventoryContextSource', 'ISUI/ISInventoryPaneContextMenu.lua')
+CLEAN_RESTORATION_SOURCES = (
+    Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
+    Source('CleanUIInventoryContextMenuSource', 'ISUI/ISInventoryPaneContextMenu.lua', optional=True))
 CLEAN_PAGES = (
     Source('CleanUIInventoryPageSource', 'ISUI/ISInventoryPage.lua'),
     Source('CleanUIVanillaInventoryPageSource', 'CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPage.lua'),
@@ -103,17 +106,14 @@ INTEGRATIONS = {
         # Native action-family contracts bind the selected CleanUI provider when
         # requested, without pulling their unrelated Workshop families into the inventory profile.
         'explicit_tests': ('test_action_queue_fire.lua', 'test_action_queue_generators.lua', 'test_action_queue_health.lua',
-                           'test_action_queue_world_scrap_restoration.lua'),
+                           'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua'),
         'tests': {
             'test_action_queue_fire.lua': (CLEAN_CONTEXT,),
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
-            'test_action_queue_world_scrap_restoration.lua': (
-                Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
-                Source('CleanUIInventoryContextMenuSource', 'ISUI/ISInventoryPaneContextMenu.lua', optional=True)),
-            'test_action_queue_restoration_composition.lua': (
-                Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
-                Source('CleanUIInventoryContextMenuSource', 'ISUI/ISInventoryPaneContextMenu.lua', optional=True)),
+            'test_action_queue_world_scrap_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_clean_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
             'test_inventory_tags.lua': (CLEAN_PANE,),
             'test_inventory_filter.lua': (CLEAN_PANE, Source('CleanUIInventoryTransferHandlerSource',
                                                           'ISUI/ISInventoryPageTransferHandler.lua', optional=True)),
