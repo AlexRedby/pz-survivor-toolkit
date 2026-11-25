@@ -109,7 +109,7 @@ local function supply(f,id,kind,uses)
     item.isAlcoholic=function()return false end;item.isInfected=function()return false end
     return item
 end
-local function request(f,body,kind)
+local function request(f,body,kind,argument)
     local context={options={}}
     function context:addOption(name,target,callback,...)
         local option={name=name,target=target,onSelect=callback,args={...}}
@@ -119,7 +119,7 @@ local function request(f,body,kind)
     function context:addSubMenu()end
     f.env.TwisTonFire_MHP.MiniHealthTreatment:doBodyPartContextMenu(body,context)
     for _,option in ipairs(context.options)do
-        if option.target and option.target.Type==kind then
+        if option.target and option.target.Type==kind and (not argument or option.args[1]==argument)then
             option.onSelect(option.target,unpack(option.args))
             return assert(f.queue.current)
         end
@@ -471,5 +471,124 @@ for _,client in ipairs({false,true})do
         'partial HStitch preparation cancellation consumed or replayed a supply')
     stitchTail(s,client,true)
 end
-print('PASS actual Mini Health menu: exact fluid/wipe residuals, consumed wipes/bandage, HStitch exact separate bags and native consumption, delayed Host receipt and quantity replication; both editor modes preserve native treatment, decoy and read tail')
+-- Keep the actual menu/handler and stock native treatment callbacks. Only Java
+-- body, inventory, ReplaceOnUse and server delivery are modeled at their seams.
+local burnScript=assert(normal:match('item Bandage%s*(%b{})'))
+local dirtyKind=assert(burnScript:match('ReplaceOnUse%s*=%s*([%w_.]+)'))
+local tweezerScript=assert(normal:match('item Tweezers%s*(%b{})'))
+assert(burnScript:find('BandagePower = 4.0',1,true)and dirtyKind=='Base.BandageDirty'
+    and tweezerScript:find('ItemType = base:normal',1,true)
+    and tweezerScript:find('base:removebullet;base:removeglass',1,true),
+    'native burn material or extraction tool script changed')
+local medicalCases={
+    {handler='HCleanBurn',action='ISCleanBurn',kind='Bandage',pain=60,xp=10},
+    {handler='HRemoveGlass',action='ISRemoveGlass',kind='Tweezers',pain=30,xp=15},
+    {handler='HRemoveGlass',action='ISRemoveGlass',kind='Tweezers',hands=true,pain=60,xp=15},
+    {handler='HRemoveBullet',action='ISRemoveBullet',kind='Tweezers',pain=80,xp=20},
+}
+local function medicalPrepared(editor,client,case)
+    local f=fixture(editor,client)
+    local e,q=f.env,f.queue
+    e.Capability={CanMedicalCheat=1};f.player.getRole=function()return {hasCapability=function()return false end}end
+    e.addXp=function(actor,perk,amount)
+        assert(actor==f.player and perk==e.Perks.Doctor);actor.medicalXp=(actor.medicalXp or 0)+amount
+    end
+    local body=wound(f)
+    body.glass=case.handler=='HRemoveGlass';body.bullet=case.handler=='HRemoveBullet';body.burnWash=case.handler=='HCleanBurn'
+    body.haveGlass=function(self)return self.glass end;body.setHaveGlass=function(self,value)self.glass=value end
+    body.haveBullet=function(self)return self.bullet end
+    body.setHaveBullet=function(self,value,level)assert(level==0);self.bullet=value end
+    body.isNeedBurnWash=function(self)return self.burnWash end
+    body.setNeedBurnWash=function(self,value)self.burnWash=value end
+    local exact=supply(f,890,case.kind,1)
+    local decoy=supply(f,891,case.kind,1)
+    exact.UseAndSync=function(self)
+        assert(case.handler=='HCleanBurn','stock extraction treatment consumed its reusable tool')
+        assert(self.container==f.inventory and self.uses==1)
+        self.uses=0;self.useCalls=(self.useCalls or 0)+1
+        -- InventoryItem.UseAndSync uses ReplaceOnUse, producing a fresh dirty
+        -- bandage in the same pocket before removing the depleted clean one.
+        local dirty=f.tool(892,dirtyKind)
+        dirty.container=nil;f.inventory:AddItem(dirty);f.dirtyBandage=dirty
+        f.inventory:DoRemoveItem(self)
+    end
+    e.getScriptManager=function()return {FindItem=function(_,kind)return {
+        getReplaceOnUse=function()if kind=='Base.Bandage'then return dirtyKind end end,
+        getReplaceOnDeplete=function()end,getOnBreak=function()end}end}end
+    local pending=request(f,body,case.handler,case.hands and 'Hands'or 'Base.'..case.kind)
+    local book=f.book(893,f.inventory)
+    book.getBandagePower=function()return 0 end;book.hasComponent=function()return false end;book.IsDrainable=function()return false end
+    e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=q.queue[#q.queue]
+    if editor then assert(e.PZSurvivorToolkit.ActionQueueHealth.inspect(pending),'actual medical menu request was not captured')end
+    f.start(pending);f.dispatch(pending,'perform')
+    local child,pickup
+    for _,action in ipairs(q.queue)do
+        if action.Type==case.action then assert(not child,'Mini Health duplicated its stock treatment');child=action
+        elseif action.Type=='ISInventoryTransferAction'then assert(not pickup,'Mini Health invented an extra pickup');pickup=action end
+    end
+    assert(child and child.bodyPart==body and child.character==f.player and child.otherPlayer==f.player,
+        'Mini Health lost its selected treatment or patient')
+    if case.hands then
+        assert(not pickup and child.handPain==true and exact.container==f.source,
+            'bare glass removal borrowed a tool or lost its actual hand cost')
+    else
+        assert(pickup and q.current==pickup and pickup.item==exact and pickup.srcContainer==f.source
+            and pickup.destContainer==f.inventory,'actual medical pickup selected a same-type decoy')
+        f.start(pickup);if client then f.deliver(pickup)end;f.dispatch(pickup,'perform')
+        if case.handler=='HCleanBurn'then assert(child.bandage==exact,'burn treatment lost its exact material')
+        else assert(child.item==nil and child.handPain==nil,'extraction invented a native tool field or bare-hand penalty')end
+    end
+    return f,body,exact,decoy,child,tail
+end
+local function medicalRead(f,tail,client)
+    assert(f.queue.current==tail,'medical action lost its independent read tail')
+    f.start(tail);if client then assert(tail:complete())end;f.dispatch(tail,'perform')
+end
+for _,client in ipairs({false,true})do
+for _,editor in ipairs({true,false})do
+for _,case in ipairs(medicalCases)do
+    local f,body,exact,decoy,child,tail=medicalPrepared(editor,client,case)
+    -- MHP's bare-glass branch uses add(), while Toolkit's existing lifecycle
+    -- wrapper may place that same child ahead of the unrelated read.
+    if f.queue.current==tail then medicalRead(f,tail,client)end
+    assert(f.queue.current==child,'medical preparation lost its stock treatment')
+    f.start(child);if client then assert(child:complete())end;f.dispatch(child,'perform')
+    assert(body.pain==case.pain and f.player.medicalXp==case.xp,'native medical pain or XP cost changed')
+    assert(not body.glass and not body.bullet and not body.burnWash,'native treatment did not remove its wound condition')
+    local toolReturn=case.handler~='HCleanBurn'and not case.hands
+    if toolReturn then
+        assert(exact.uses==1 and not exact.useCalls,'extraction consumed its reusable tool')
+        local cleanup=f.queue.current
+        assert(cleanup and cleanup.Type=='ISQueueActionsAction','extraction lost its owned tool cleanup')
+        if client then
+            assert(cleanup:waitToStart()and cleanup:waitToStart()and exact.container==f.inventory,
+                'Host extraction returned its tool before a terminal receipt')
+            f.acknowledge(child,'completed')
+        end
+        finishGate(f,tail,'medical extraction')
+        local returned=f.queue.current
+        assert(returned and returned.Type=='ISInventoryTransferAction'and returned.item==exact
+            and returned.srcContainer==f.inventory and returned.destContainer==f.source,
+            'extraction failed to return its exact tool to its own bag')
+        f.start(returned);if client then f.deliver(returned)end;f.dispatch(returned,'perform')
+        assert(exact.container==f.source,'extraction tool return did not settle')
+    elseif case.handler=='HCleanBurn'then
+        assert(not exact.container and exact.uses==0 and exact.useCalls==1
+            and f.dirtyBandage and f.dirtyBandage~=exact and f.dirtyBandage:getID()~=exact:getID()
+            and f.dirtyBandage:getFullType()==dirtyKind and f.dirtyBandage.container==f.inventory,
+            'burn cleaning recreated a clean bandage or moved its native dirty replacement')
+        assert(f.queue.current==tail,'consumed burn material invented a restoration')
+    else
+        assert(exact.container==f.source and exact.uses==1 and not exact.useCalls,
+            'bare glass removal moved or consumed an available tool')
+    end
+    if f.queue.current==tail then medicalRead(f,tail,client)end
+    assert(not f.queue.current and #f.queue.queue==0 and f.player.readCount==1
+        and decoy.container==f.source and decoy.uses==1 and not decoy.useCalls,
+        'medical treatment duplicated, altered a decoy or lost the independent tail')
+end
+end
+end
+print('PASS actual Mini Health menu: exact fluid/wipe residuals, consumed wipes/bandage, stitch/burn/glass/bullet native effects and exact tool returns, delayed Host receipt and quantity replication; both editor modes preserve native treatment, decoy and read tail')
 if TestCoverage then TestCoverage('source-contract','passed') end

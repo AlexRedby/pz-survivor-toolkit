@@ -416,7 +416,7 @@ function Health.canPreserveStop(action)
 end
 
 -- Mini Health inserts the exact pickup and treatment after its panel action.
--- Disinfection and stitching can leave supplies in their original items.
+-- The native extraction actions omit the selected tool from their own fields.
 local loanEnrollment, enrollingPickup, loanObservers, cleanupMarker = nil, nil, false, {}
 function Health.ownsSupplyPickup(episode, action)
     return episode ~= nil and episode == loanEnrollment and action == enrollingPickup
@@ -425,6 +425,15 @@ end
 local function restoreSupplies(actor)
     local settings = Toolkit.Settings
     return settings and settings.automaticRestoration and settings.automaticRestoration(actor) == true
+end
+
+local function usesExtractionTool(kind, choice)
+    return kind == "HRemoveBullet" or (kind == "HRemoveGlass" and choice ~= "Hands")
+end
+
+local function canLeaveSupply(kind, first, second)
+    return kind == "HDisinfect" or (kind == "HStitch" and first ~= second)
+        or usesExtractionTool(kind, first)
 end
 
 local function medicalItem(loan)
@@ -546,7 +555,8 @@ local function planSupplyReturn(parent, queue, selected)
     for i = 2, index - 1 do
         local pickup = queue.queue[i]
         local fetch = records[pickup]
-        local reusable = treatment.kind == "HStitch" and fetch.item == selected[1] and selected[1] ~= selected[2]
+        local reusable = fetch.item == selected[1] and (usesExtractionTool(treatment.kind, parent.args[1])
+            or treatment.kind == "HStitch" and selected[1] ~= selected[2])
         local used = body.alcohol or body.item
         if not pickup.action and preparationMatches(pickup, fetch) and (reusable or fetch.item == used) then
             local loan = observeSupply(episode, pickup, fetch, reusable)
@@ -923,7 +933,7 @@ function Health.install()
         if handlerContract(action) and instanceof(character, "IsoPlayer") and instanceof(patientFor(handler), "IsoPlayer")
             and instanceof(handler.bodyPart, "BodyPart") then
             local patient = patientFor(handler)
-            if handler.panel == miniPanel and (handler.Type == "HDisinfect" or handler.Type == "HStitch" and arg1 ~= arg2)
+            if handler.panel == miniPanel and canLeaveSupply(handler.Type, arg1, arg2)
                 and restoreSupplies(character)
                 and not Toolkit.Settings.actionQueue() then
                 Toolkit.ActionQueue.updateOperationState(ISTimedActionQueue.getTimedActionQueue(character))
@@ -950,11 +960,9 @@ function Health.install()
                 local queue = ISTimedActionQueue.queues[current.character]
                 if queue then for _, member in ipairs(queue.queue) do before[member] = true end end
             end
-            -- Combined suture needles are single-use. Only the two-item menu
-            -- borrows a reusable needle and can leave a residual spool.
             local recover = false
             if selected and saved.panel == miniPanel and restoreSupplies(current.character)
-                and (saved.kind == "HDisinfect" or saved.kind == "HStitch" and selected[1] ~= selected[2]) then
+                and canLeaveSupply(saved.kind, current.args[1], current.args[2]) then
                 for _, item in ipairs(selected) do
                     local source = item:getContainer()
                     if source ~= current.character:getInventory() and Toolkit.ActionQueuePolicy.isCarriedContainer(source, current.character) then

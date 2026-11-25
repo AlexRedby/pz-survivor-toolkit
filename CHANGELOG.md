@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.55
+
+- After extracting glass or a bullet through Mini Health Plus, automatic restoration returns the selected tool to the carried bag it came from.
+
 ### 0.2.54
 
 - After stitching with Mini Health Plus, automatic restoration returns the borrowed sewing needle and any remaining thread to their respective carried bags. The game still consumes a single-use suture needle.
