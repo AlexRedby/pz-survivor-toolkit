@@ -12,6 +12,8 @@ def close(left, right):
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
+    if '-all-' in case:
+        return check_batch_case(seed, authority, evidence, kind)
     siphon = case.startswith('siphon-')
     native_case = case.removeprefix('siphon-')
     held = 'held' in native_case
@@ -101,6 +103,104 @@ def check_case(seed, authority, evidence, kind):
             issues.append('Siphon hose pickup differs from the actual menu contract')
         if menu == 'context' and hose_equips:
             issues.append('Context siphon introduced a non-native hose equip')
+    return issues
+
+
+def check_batch_case(seed, authority, evidence, kind):
+    issues = []
+    take = seed['case'].startswith('take-')
+    cans = [seed['canId'], seed['can2Id']]
+    before, after = seed['baseline'], evidence['after']
+    expected_types = {cans[0]: 'Base.PetrolCan', cans[1]: 'Base.PetrolCan',
+                      seed['oldPrimaryId']: 'Base.Pen', seed['oldSecondaryId']: 'Base.Pencil',
+                      seed['bookId']: 'Base.BookMechanic1'}
+    if take:
+        expected_types[seed['hoseId']] = 'Base.RubberHose'
+    if (seed['batch'] is not True or seed['siphon'] is not take or seed['menu'] != 'context'
+            or seed['held'] is not False or seed['holdSlot'] is not False
+            or seed['canIds'] != cans or evidence['submittedCanIds'] != cans
+            or seed['editor'] is not (not seed['case'].endswith('-editor-off'))):
+        issues.append('Declared native context batch input differs')
+    if (authority != {**after, 'authority': True} or evidence['authority'] != authority
+            or not all(evidence[key] for key in ('noP4', 'bodyProgress', 'tailProgress', 'independentTail'))
+            or evidence['editor'] is not seed['editor'] or evidence['menu'] != 'context'):
+        issues.append('Batch authority, actual progress, editor or independent reader differs')
+    tank_start, tank_target = (2, 0) if take else (5, 10)
+    item_starts, item_targets = ([9, 0], [10, 1]) if take else ([2, 3], [0, 0])
+    for snapshot in (before, after):
+        if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['script'] != 'Base.CarNormal'
+                or snapshot['part'] != 'GasTank' or snapshot['engine'] or not snapshot['bagWorn']
+                or snapshot['tankCapacity'] <= 10 or snapshot['tankCapacity'] != before['tankCapacity']
+                or snapshot['partCondition'] != before['partCondition']):
+            issues.append('Batch target/tank/condition or worn source bag changed')
+    if not close(before['tank'], tank_start) or not close(after['tank'], tank_target):
+        issues.append('Real batch tank payment differs')
+    initial = {row['id']: row for row in before['items']}
+    final = {row['id']: row for row in after['items']}
+    if (len(seed['itemIds']) != len(set(seed['itemIds'])) or set(seed['itemIds']) != set(expected_types)
+            or len(before['items']) != len(expected_types) or len(after['items']) != len(expected_types)
+            or set(initial) != set(expected_types) or set(final) != set(expected_types)):
+        issues.append('Batch exact can/grip/hose/reader identities differ')
+    else:
+        for item_id, item_type in expected_types.items():
+            origin = 'bag' if item_id in cans or take and item_id == seed['hoseId'] else 'root'
+            old, new = initial[item_id], final[item_id]
+            if (old['type'] != item_type or new['type'] != item_type or old['container'] != origin
+                    or new['container'] != origin or old['condition'] != new['condition']):
+                issues.append(f'Batch item identity, source or condition changed: {item_type}')
+        for n, can_id in enumerate(cans):
+            old, new = initial[can_id], final[can_id]
+            if (not close(old['amount'], item_starts[n]) or not close(new['amount'], item_targets[n])
+                    or old['capacity'] != 10 or new['capacity'] != 10
+                    or old['petrol'] is not (item_starts[n] > 0) or new['petrol'] is not (item_targets[n] > 0)):
+                issues.append('Batch exact stock can payment/capacity differs')
+        if not close(before['tank'] + sum(initial[c]['amount'] for c in cans),
+                     after['tank'] + sum(final[c]['amount'] for c in cans)):
+            issues.append('Batch petrol was not conserved')
+        book = final[seed['bookId']]
+        if book['pages'] != book['totalPages']:
+            issues.append('Independent batch reader did not finish')
+    bodies = evidence['bodies']
+    if len(bodies) != 2 or [body['itemId'] for body in bodies] != cans:
+        issues.append('Both ordered stock continuation bodies did not make actual progress')
+    else:
+        tank = tank_start
+        for n, body in enumerate(bodies):
+            paid = abs(item_targets[n] - item_starts[n])
+            target = tank - paid if take else tank + paid
+            if (body['type'] != ('ISTakeGasolineFromVehicle' if take else 'ISAddGasolineToVehicle')
+                    or body['vehicleId'] != seed['vehicleId'] or body['part'] != seed['part']
+                    or body['source'] != 'root' or body['duration'] <= 1
+                    or body['primary'] != (seed['oldPrimaryId'] if take else cans[n])
+                    or body['secondary'] != (cans[n] if take else seed['oldSecondaryId'])
+                    or not all(close(body[k], value) for k, value in
+                               dict(tankStart=tank, tankTarget=target, itemStart=item_starts[n], itemTarget=item_targets[n]).items())):
+                issues.append('Batch continuation body used stale baseline, wrong target, can or hands')
+            if take and (body['hoseId'] != seed['hoseId'] or body['hoseSource'] != 'bag' or body['hoseTagged'] is not True):
+                issues.append('Context Take All moved or replaced the native hose')
+            tank = target
+    grip = (seed['oldPrimaryId'], seed['oldSecondaryId'])
+    tail = evidence['tailStart']
+    if tail['nativeBodies'] != 2:
+        issues.append('Independent tail observed before the stock continuation')
+    for snapshot in (before, tail['snapshot'], after):
+        if (snapshot['primary'], snapshot['secondary']) != grip:
+            issues.append('Batch original grip not restored before independent tail')
+    tail_items = {row['id']: row for row in tail['snapshot']['items']}
+    for item_id in cans + ([seed['hoseId']] if take else []):
+        if item_id not in tail_items or tail_items[item_id]['container'] != 'bag':
+            issues.append('Batch source item was not returned before independent tail')
+    for can_id in cans:
+        pickups = [row for row in evidence['actions'] if row['type'] == 'ISInventoryTransferAction'
+                   and row['itemId'] == can_id and row['source'] == 'bag' and row['destination'] == 'root']
+        if len(pickups) != 1:
+            issues.append('Batch native can pickup missing or duplicated')
+        if kind == 'sp' and not any(row['phase'] == 'complete' and row['succeeded']
+                                    and row['itemId'] == can_id for row in evidence['boundaries']):
+            issues.append('Native SP batch can completion absent')
+    if take and any(row['itemId'] == seed['hoseId'] and row['type'] in ('ISInventoryTransferAction', 'ISEquipWeaponAction')
+                    for row in evidence['actions']):
+        issues.append('Context Take All introduced non-native hose preparation')
     return issues
 
 

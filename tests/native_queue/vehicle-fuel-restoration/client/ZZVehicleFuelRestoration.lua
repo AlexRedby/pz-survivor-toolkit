@@ -6,6 +6,7 @@ local F=require 'QueueVehicleFuelRestoration';local P=require 'QueueEnergyPlacem
 local phase,index,since,started,done='layout',1,getTimestampMs(),false,false
 local layout,ids,state,authority,previous,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic
 local seen={}
+local bodies,bodySlots={},{}
 local function raw(name,value)print('[VEHICLE_FUEL_RESTORATION] '..name..' '..J.encode(value))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -27,15 +28,22 @@ local function scan()
   if not seen[action]then
    seen[action]=true;evidence.actions[#evidence.actions+1]={type=action.Type,itemId=action.item and action.item:getID()or false,duration=action.maxTime,primary=action.primary==true,source=action.srcContainer==root and'root'or bag and action.srcContainer==bag:getItemContainer()and'bag'or false,destination=action.destContainer==root and'root'or bag and action.destContainer==bag:getItemContainer()and'bag'or false}
   end
-  if action.Type==(ids.siphon and'ISTakeGasolineFromVehicle'or'ISAddGasolineToVehicle')then assert(not body or body==action,'single-can producer created multiple fuel bodies');body=action;assert(action.item:getID()==ids.canId and action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native fuel body selected another can/target')end
+  if action.Type==(ids.siphon and'ISTakeGasolineFromVehicle'or'ISAddGasolineToVehicle')then
+   local id=action.item:getID();assert((id==ids.canId or ids.batch and id==ids.can2Id)and action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native fuel body selected another can/target')
+   if not bodySlots[action]then assert(ids.batch or #bodies==0,'single-can producer created multiple fuel bodies');bodies[#bodies+1]=action;bodySlots[action]=#bodies end
+   body=body or action
+  end
  end
 end
 local function produce()
  local p=getPlayer();PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(ids.editor)
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
- evidence={case=ids.case,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
+ evidence={case=ids.case,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodies={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
- if ids.siphon then
+ if ids.batch then
+  local cans={assert(F.find(p,ids.canId)),assert(F.find(p,ids.can2Id))};evidence.submittedCanIds={cans[1]:getID(),cans[2]:getID()}
+  if ids.siphon then ISVehiclePartMenu.onTakeFuelNew(nil,part,cans,nil,p:getPlayerNum())else ISVehiclePartMenu.onAddFuelNew(nil,part,cans,nil,p:getPlayerNum())end
+ elseif ids.siphon then
   if ids.menu=='radial'then ISVehiclePartMenu.onTakeGasoline(p,part)else ISVehiclePartMenu.onTakeFuelNew(nil,part,nil,assert(F.find(p,ids.canId)),p:getPlayerNum())end
  elseif ids.menu=='radial'then ISVehiclePartMenu.onAddGasoline(p,part)else ISVehiclePartMenu.onAddFuelNew(nil,part,nil,assert(F.find(p,ids.canId)),p:getPlayerNum())end
  scan();ISInventoryPaneContextMenu.readItem(book,p:getPlayerNum());for _,action in ipairs(q().queue)do if action.Type=='ISReadABook'and action.item:getID()==ids.bookId then tail=action end end
@@ -44,7 +52,7 @@ end
 assert(T.ActionQueueLifecycle.registerObserver('vehicle-fuel-restoration-test',{
  begin=function()return true end,
  finish=function(action,boundary,ok)
-  if phase=='running'and action==body then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true};if boundary=='complete'and ok then evidence.complete=true end end
+  if phase=='running'and bodySlots[action]then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true,itemId=action.item:getID()};if boundary=='complete'and ok then evidence.complete=true end end
  end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
@@ -70,12 +78,18 @@ Events.OnTick.Add(function()
    end;produce()
   elseif phase=='running'then
    scan()
-   if body and q().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
-    local item=assert(F.find(p,ids.canId));local bag=assert(F.find(p,ids.bagId));local hose=ids.hoseId and F.find(p,ids.hoseId);evidence.bodyProgress=true;evidence.duration=body.maxTime
-    evidence.body={type=body.Type,hoseId=hose and hose:getID()or false,hoseTagged=hose and hose:hasTag(ItemTag.SIPHON_GAS)or false,hoseSource=hose and(hose:getContainer()==p:getInventory()and'root'or hose:getContainer()==bag:getItemContainer()and'bag'or'other')or false,itemId=body.item:getID(),vehicleId=body.vehicle:getId(),part=body.part:getId(),tankStart=body.tankStart,tankTarget=body.tankTarget,itemStart=body.itemStart,itemTarget=body.itemTarget,source=item:getContainer()==p:getInventory()and'root'or item:getContainer()==bag:getItemContainer()and'bag'or'other',primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
+   for _,active in ipairs(bodies)do
+    if q().current==active and active.action and active:isStarted()and active:getJobDelta()>0 then
+     local item=assert(F.find(p,active.item:getID()));local bag=assert(F.find(p,ids.bagId));local hose=ids.hoseId and F.find(p,ids.hoseId);evidence.bodyProgress=true;evidence.duration=active.maxTime
+     local row={type=active.Type,duration=active.maxTime,hoseId=hose and hose:getID()or false,hoseTagged=hose and hose:hasTag(ItemTag.SIPHON_GAS)or false,hoseSource=hose and(hose:getContainer()==p:getInventory()and'root'or hose:getContainer()==bag:getItemContainer()and'bag'or'other')or false,itemId=active.item:getID(),vehicleId=active.vehicle:getId(),part=active.part:getId(),tankStart=active.tankStart,tankTarget=active.tankTarget,itemStart=active.itemStart,itemTarget=active.itemTarget,source=item:getContainer()==p:getInventory()and'root'or item:getContainer()==bag:getItemContainer()and'bag'or'other',primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
+     evidence.body=row;evidence.bodies[bodySlots[active]]=row
+    end
    end
-   if tail and q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then evidence.tailProgress=true end
+   if tail and q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then
+    evidence.tailProgress=true;if not evidence.tailStart then evidence.tailStart={snapshot=F.snapshot(state),nativeBodies=#bodies};raw('TAIL_START',{case=ids.case,observation=evidence.tailStart})end
+   end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
+   if ids.batch then assert(#bodies==2 and evidence.bodies[1]and evidence.bodies[2],'both stock continuation bodies must make real progress')end
    assert(evidence.bodyProgress and evidence.tailProgress,'actual fuel body/reader progress missing');raw('IDLE',{case=ids.case,snapshot=F.snapshot(state),evidence=evidence});phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'then
    if not isClient()and not receipt then request('Verify')end;if not receipt then return end;local final=F.verify(state);if not final then return end
@@ -83,7 +97,7 @@ Events.OnTick.Add(function()
    if not F.same(final,copy)then assert(getTimestampMs()-since<5000,'authority/client fuel snapshot differs');return end
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
-   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};phase='layout';since=getTimestampMs()
+   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};phase='layout';since=getTimestampMs()
   end
  end)
  if not ok then done=true;print('[QUEUE_TEST] FAIL vehicle-fuel-restoration '..tostring(error));raw('FAILED',{phase=phase,error=tostring(error),evidence=evidence or false,snapshot=state and F.snapshot(state)or false})end

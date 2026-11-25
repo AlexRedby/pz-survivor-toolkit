@@ -8,7 +8,8 @@ SUITE = 'vehicle-fuel-restoration'
 PREFIX = '[VEHICLE_FUEL_RESTORATION] '
 CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag-editor-off', 'context-bag-editor-off',
          'siphon-radial-bag', 'siphon-context-bag', 'siphon-radial-held',
-         'siphon-radial-bag-editor-off', 'siphon-context-bag-editor-off']
+         'siphon-radial-bag-editor-off', 'siphon-context-bag-editor-off',
+         'add-all-bag', 'take-all-bag', 'add-all-bag-editor-off', 'take-all-bag-editor-off']
 
 
 def definitions():

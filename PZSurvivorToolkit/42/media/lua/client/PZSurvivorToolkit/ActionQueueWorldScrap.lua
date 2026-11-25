@@ -7,6 +7,7 @@ Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
 local plantBinding
 local fuelSourcesVerified={}
+local bindFuelContinuation
 local plantOperation = {}
 local memberMarker, bodyMarker = {}, {}
 local commandMarker,wearValidationMarker = {},{}
@@ -222,17 +223,25 @@ end
 function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
-local function native(action,episode)
+local function native(action,episode,continuingFuel)
     if action.Type=='ISAddGasolineToVehicle' or action.Type=='ISTakeGasolineFromVehicle' then
         local target=episode.target
         if episode.mode~='refuel' or action.character~=episode.actor or action.vehicle~=target.object
-            or action.part~=target.part or action.item~=episode.can or not action.item
-            or action.fluidCont~=action.item:getFluidContainer() or (action.otherItems and #action.otherItems>0)
+            or action.part~=target.part or action.item~=episode.can or not action.item then return false end
+        local fluid=action.item:getFluidContainer()
+        -- Host can replace the paid InventoryItem in queued Lua values, leaving
+        -- the native constructor's FluidContainer on the completed action.
+        local rebound=continuingFuel and isClient() and episode.body==action and fluid
+            and same(action.item,episode.admittedCan) and action.fluidCont==episode.admittedFluid
+        if not fluid or (action.fluidCont~=fluid and not rebound)
+            or (episode.batch and action.otherItems~=episode.batch.list)
+            or (not episode.batch and action.otherItems and #action.otherItems>0)
             or getmetatable(action)~=target.binding.class or action.Type~=target.binding.class.Type
             or (target.binding.take and not target.binding.context and not episode.hose) or not target.binding.current()
             or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
         for _,key in ipairs(target.binding.methods) do
-            if action[key]~=target.binding.class[key] then return false end
+            local expected=key=='runAgain' and episode.body==action and episode.continuation or target.binding.class[key]
+            if action[key]~=expected then return false end
         end
         return true
     end
@@ -307,6 +316,10 @@ local function observe(action)
         if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object))
             or (not fuelBody and action.square~=episode.target.square) then episode.invalid=true;return end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if episode.batch and #episode.batch.list>0 then
+            episode.admittedCan,episode.admittedFluid=ref(action.item),action.fluidCont
+            bindFuelContinuation(episode,action)
+        end
         if not Toolkit.Settings.actionQueue() then
             episode.current=action
             if not settlement.beginIndependentRestoration(episode,action) then episode.invalid=true;return end
@@ -578,13 +591,16 @@ local function finish(episode)
     local last = #queue.queue
     local head = queue.queue[1]
     if head and head._isAddingActions and type(head._numAddedActions)=="number" then last = 1 + head._numAddedActions end
-    if queue.queue[last]~=body then return end
+    if episode.previous then
+        if queue.current~=episode.previous or queue.queue[1]~=episode.previous or queue:indexOf(body)<2 then return end
+    elseif queue.queue[last]~=body then return end
     local parent
     parent=command(episode,function() restore(episode,parent) end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
     ops.adopt(parent,episode.token)
     if settlement.cleanupAfter(parent,episode.handles) then
-        ops.runWith(episode.token,ISTimedActionQueue.add,parent)
+        if episode.previous then ISTimedActionQueue.addAfter(body,parent)
+        else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
         if episode.mode=='bush' and episode.token then episode.token[plantOperation]=true end
     end
 end
@@ -595,6 +611,29 @@ local function runEpisode(episode,callback,...)
     active=nil
     if not results[1] then error(results[2],0) end
     return unpack(results,2,results.n)
+end
+-- Stock perform selects the next usable can and inserts its children after the
+-- current body. Observe only that synchronous producer. Its new cleanup sits
+-- after the new body and before the previous cleanup, so grips unwind in order.
+bindFuelContinuation=function(episode,body)
+    local original=episode.target.binding.class.runAgain
+    local function continueFuel(self,item)
+        local batch,queue=episode.batch,episode.queue
+        local saved=item and batch.remaining[item:getID()]
+        if self~=body or active or not saved or not same(item,saved) or (not isClient() and item~=saved.item)
+            or episode.invalid or episode.stopped or not live(episode)
+            or queue.current~=body or queue.queue[1]~=body or not native(body,episode,true) then
+            return original(self,item)
+        end
+        batch.remaining[saved.id]=nil
+        local target={object=body.vehicle,part=body.part,square=episode.target.square,item=item,binding=episode.target.binding}
+        local child={actor=episode.actor,root=episode.root,queue=queue,target=target,source=episode.source,
+            mode='refuel',batch=batch,restorationOwner=episode.restorationOwner or episode,
+            previous=body,can=item,loans={},equipment={},handles={},seen={[body]=true}}
+        return runEpisode(child,original,self,item)
+    end
+    episode.continuation=continueFuel
+    body.runAgain=continueFuel
 end
 -- The stock menu selects its cutter from the current hand or inventory. A
 -- queued cut behind an outstanding tool return must make that selection when
@@ -648,7 +687,7 @@ function Scrap.installPlants()
     plantBinding={callback=callback,methods=methods,current=current}
 end
 -- Called once for each original menu entry before World installs its queue
--- adapter. All/cascading bodies retain the native runAgain producer.
+-- adapter. The stock list and its native continuation own the fuel sequence.
 function Scrap.bindRefuel(callback,context,take)
     local className=take and 'ISTakeGasolineFromVehicle' or 'ISAddGasolineToVehicle'
     local classFile=className..'.lua'
@@ -671,16 +710,29 @@ function Scrap.bindRefuel(callback,context,take)
     return function(first,part,list,item,playerNum)
         local actor=context and getSpecificPlayer(playerNum) or first
         if active or not actor or not enabled(actor) or not part or actor:getVehicle()
-            or context and (not item or list and #list>0) then return callback(first,part,list,item,playerNum) end
+            or context and not item and (not list or #list<2) then return callback(first,part,list,item,playerNum) end
         if fuelSourcesVerified[className]==nil then
             fuelSourcesVerified[className]=Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
                 and Proof.matches('media/lua/shared/Vehicles/TimedActions/'..classFile,take and 2244809750 or 1714556416,nil,true)
         end
         if not fuelSourcesVerified[className] then return callback(first,part,list,item,playerNum) end
         local vehicle=part:getVehicle()
-        local target={object=vehicle,part=part,square=vehicle and vehicle:getSquare(),item=item,binding=binding}
+        local selected=item or (context and list and list[1])
+        local target={object=vehicle,part=part,square=vehicle and vehicle:getSquare(),item=selected,binding=binding}
         local ok,episode=pcall(prepare,actor,target,callback,'refuel')
         if not ok or not episode then return callback(first,part,list,item,playerNum) end
+        if context and list and #list>0 then
+            local remaining={}
+            for _,can in ipairs(list) do
+                local saved=ref(can)
+                if remaining[saved.id] or (saved.kind~='Base.PetrolCan' and saved.kind~='Base.JerryCan') then
+                    return callback(first,part,list,item,playerNum)
+                end
+                remaining[saved.id]=saved
+            end
+            remaining[selected:getID()]=nil
+            episode.batch={list=list,remaining=remaining}
+        end
         -- The context menu queues its path before the pickup. Retire the old
         -- editor generation before that path acquires the new operation token.
         if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.43
+
+- Vehicle Add All and Fill All return borrowed petrol cans to their carried bags and restore the original grip after the batch.
+
 ### 0.2.42
 
 - Siphoning petrol into a single can restores the previous grip and returns the can and any hose borrowed by the radial menu to their carried containers.

@@ -265,7 +265,7 @@ function Settlement.beginIndependentRestoration(episode, action)
     local queue = ISTimedActionQueue.getTimedActionQueue(episode.actor)
     Toolkit.ActionQueue.updateOperationState(queue)
     if type(token) ~= "table" or token.toolkitCancelled then return false end
-    local owner = craftPickup and crafts or episode
+    local owner = craftPickup and crafts or worldPickup and episode.restorationOwner or episode
     local record = operation(episode.actor, token, true, owner)
     if not record or record.restoration ~= owner then return false end
     if craftPickup then

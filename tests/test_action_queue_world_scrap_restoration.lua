@@ -437,13 +437,13 @@ end
 -- still in the worn bag; the owned preparation must not submit that pickup twice.
 -- Only Java movement/path APIs are modeled; this is not a live Host check.
 local canScripts=nativeText(NativeActionRoot..'/../scripts/generated/items/normal.txt')
-local function refuel(editor,context,partial,kind,held,queued,siphon)
+local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     local take=siphon~=nil
     local bodyType=take and 'ISTakeGasolineFromVehicle' or 'ISAddGasolineToVehicle'
     kind=kind or 'PetrolCan'
     local script=assert(canScripts:match('item '..kind..'%s*(%b{})'))
     local capacity=assert(tonumber(script:match('Capacity%s*=%s*([%d%.]+)')))
-    local f=create(false,{p4=false,carried=true,queue=editor,
+    local f=create(batch and batch.hostRebind==true,{p4=false,carried=true,queue=editor,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -462,7 +462,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon)
             end
             e.ISMoveableSpriteProps={}
             nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
-            if queued then
+            if queued or batch then
                 e.ISMoveableCursor={}
                 e.ISBuildingObject={tryBuild=function()end}
                 e.ISDisassembleMenu={}
@@ -472,6 +472,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon)
             end
         end})
     local e,p,q=f.env,f.player,f.queue
+    f.client=batch and batch.hostRebind==true
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     local canInRoot=held or take and (siphon.canHand or siphon.canRoot)
@@ -521,11 +522,13 @@ local function refuel(editor,context,partial,kind,held,queued,siphon)
     f.inventory.getAllEvalRecurse=function(_,predicate)return f.list(predicate(can)and{can}or{})end
     f.inventory.containsEvalRecurse=function(_,predicate)return predicate(can)end
     f.inventory.getFirstEvalRecurse=function(_,predicate)if predicate(can)then return can end end
+    f.inventory.getFirstTagRecurse=function(_,tag)if hose and hose:hasTag(tag)then return hose end end
     e.VehicleUtils={getItems=function()return {},{[e.ItemTag.SIPHON_GAS]=hose and {hose}or nil}end}
-    local second,secondFluid
-    if queued then
-        second=f.tool(985,'Base.PetrolCan',f.source)
-        secondFluid={amount=capacity}
+    local second,secondFluid,third,thirdFluid,unavailable,unavailableFluid,alternateSource,foreignSource
+    if queued or batch then
+        local secondOrigin=batch and batch.secondHeld and f.inventory or f.source
+        second=f.tool(985,'Base.PetrolCan',secondOrigin)
+        secondFluid={amount=initial}
         for key,value in pairs(fluid)do if key~='amount'then secondFluid[key]=value end end
         second.getFluidContainer=function()return secondFluid end
         second.hasTag=can.hasTag;second.syncItemFields=can.syncItemFields
@@ -535,22 +538,204 @@ local function refuel(editor,context,partial,kind,held,queued,siphon)
             return f.list(values)
         end
         f.inventory.containsEvalRecurse=function(_,predicate)return predicate(can)or predicate(second)end
+        if batch then
+            f.inventory.contains=function(_,item,recursive)
+                return item.container==f.inventory or recursive==true and item.container
+                    and item.container:getOutermostContainer()==f.inventory
+            end
+            if batch.secondHeld then
+                if take then secondary=second;p.secondary=second else primary=second;p.primary=second end
+            end
+        end
+    end
+    if batch and batch.skipUnavailable then
+        alternateSource={}
+        for key,value in pairs(f.source)do alternateSource[key]=value end
+        local otherBag=f.tool(988,'Base.Bag_Schoolbag',f.inventory)
+        otherBag.class='InventoryContainer'
+        otherBag.IsInventoryContainer=function()return true end
+        otherBag.getInventory=function()return alternateSource end
+        otherBag.getItemContainer=otherBag.getInventory
+        otherBag.getWeightReduction=function()return 0 end
+        alternateSource.owner=otherBag
+        foreignSource={}
+        for key,value in pairs(f.source)do foreignSource[key]=value end
+        foreignSource.owner=nil;foreignSource.parent=f.world;foreignSource.kind='shelves'
+        local function extra(id,origin)
+            local item=f.tool(id,'Base.PetrolCan',origin)
+            local content={amount=initial}
+            for key,value in pairs(fluid)do if key~='amount'then content[key]=value end end
+            item.getFluidContainer=function()return content end
+            item.hasTag=can.hasTag;item.syncItemFields=can.syncItemFields
+            return item,content
+        end
+        third,thirdFluid=extra(987,alternateSource)
+        unavailable,unavailableFluid=extra(989,f.source)
+        f.inventory.getAllEvalRecurse=function(_,predicate)
+            local values={}
+            for _,item in ipairs({can,unavailable,second,third})do
+                if f.inventory:contains(item,true)and predicate(item)then values[#values+1]=item end
+            end
+            return f.list(values)
+        end
+        assert(f.inventory:contains(third,true)and not f.source:contains(third)
+            and alternateSource~=f.source and alternateSource:getContainingItem()==otherBag,
+            'alternate carried bag was collapsed into the first source')
     end
     local vehicle={getSquare=function()return f.origin end,isEngineStarted=function()return false end,
         transmitPartModData=function(self)self.transmits=(self.transmits or 0)+1 end}
     local start=take and (partial and 3 or 20)or (partial and 97 or 20)
+    if batch and partial then start=take and capacity+3 or 100-capacity-3 end
     local part={amount=start,getVehicle=function()return vehicle end,getId=function()return 'GasTank'end,
         getArea=function()return 'GasTank'end,getContainerCapacity=function()return 100 end,
         getContainerContentAmount=function(self)return self.amount end,
         setContainerContentAmount=function(self,amount)self.amount=amount end}
     vehicle.getPartById=function(_,id)if id=='GasTank'then return part end end
-    if queued then
+    if queued or batch then
         -- The shared boundary deliberately omits World by default. Load its
         -- unchanged production module here, then run its actual startup hook.
         local worldPath=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueWorld.lua'
         local chunk=assert(loadfile(worldPath));setfenv(chunk,e);chunk()
         for _,callback in ipairs(f.events.OnGameStart or {})do callback()end
         assert(e.ISMoveableCursor.toolkitQueueInstalled,'actual World startup was not installed')
+    end
+    if batch then
+        local selected=unavailable and {can,unavailable,second,third}or {can,second}
+        local callback=take and e.ISVehiclePartMenu.onTakeFuelNew or e.ISVehiclePartMenu.onAddFuelNew
+        callback(nil,part,selected,nil,0)
+        local book=f.book(984,f.inventory)
+        e.ISInventoryPaneContextMenu.readItem(book,0)
+        local tail=q.queue[#q.queue]
+        local starts,originalStart,nativeRemaining={},f.start
+        if batch.hostRebind then
+            local originalDispatch=f.dispatch
+            f.dispatch=function(action,phase)
+                local result=originalDispatch(action,phase)
+                if action.Type==bodyType and phase=='perform'then f.acknowledge(action,'completed')end
+                return result
+            end
+        end
+        local function replaceQueuedItem(old)
+            local content={}
+            for key,value in pairs(old:getFluidContainer())do content[key]=value end
+            local canonical=f.tool(old:getID(),old:getFullType(),old:getContainer())
+            canonical.getFluidContainer=function()return content end
+            canonical.hasTag=old.hasTag;canonical.syncItemFields=old.syncItemFields;canonical.synced=old.synced
+            old.container=nil
+            if p.primary==old then p.primary=canonical end
+            if p.secondary==old then p.secondary=canonical end
+            -- ActionManager.replaceObjectInQueuedActions recursively rewrites
+            -- table VALUES. Native Java userdata, functions and table keys are
+            -- opaque; a cached FluidContainer is not an InventoryItem match.
+            local seen={}
+            local function visit(owner)
+                if seen[owner]then return end
+                seen[owner]=true
+                for key,value in pairs(owner)do
+                    if value==old then owner[key]=canonical
+                    elseif type(value)=='table'and type(rawget(value,'class'))~='string' then visit(value)end
+                end
+            end
+            for _,action in ipairs(q.queue)do visit(action)end
+            local probe={current=old,[old]=true}
+            visit(probe)
+            assert(probe.current==canonical and probe[old]and not probe[canonical],
+                'modeled native value replacement unexpectedly rewrote userdata keys')
+            return canonical,content
+        end
+        p.faceThisObject=function()end
+        f.start=function(action)
+            if action.Type==bodyType then
+                starts[#starts+1]={item=action.item,tankStart=action.tankStart,itemStart=action.itemStart}
+                assert(action.item.container==f.inventory and (take and p.secondary==action.item or not take and p.primary==action.item),
+                    'native All body began before its exact pickup and equip')
+                originalStart(action)
+                if batch.hostRebind then
+                    action.toolkitNativeTransaction=30+#starts
+                    action.toolkitNativeKind=bodyType
+                    f.acknowledge(action,'started')
+                    assert(e.PZSurvivorToolkit.ActionQueueAcknowledgements.capture(action),'native Host fuel Started receipt was not admitted')
+                    -- Authoritative server mutation only; no client complete
+                    -- lifecycle is manufactured. The client then sees new
+                    -- canonical items before its native perform continuation.
+                    assert(action:complete())
+                    if #starts==1 then
+                        local oldCan,oldSecond=can,second
+                        local cached=action.fluidCont
+                        can,fluid=replaceQueuedItem(oldCan)
+                        second,secondFluid=replaceQueuedItem(oldSecond)
+                        assert(action.item==can and action.fluidCont==cached and cached~=can:getFluidContainer(),
+                            'native item rebind incorrectly refreshed the cached FluidContainer')
+                        assert(action.otherItems[1]==second and second~=oldSecond and second:getID()==oldSecond:getID(),
+                            'native queued value rebind lost the selected canonical item')
+                    end
+                end
+                if unavailable and #starts==1 then
+                    nativeRemaining=assert(action.otherItems)
+                    assert(nativeRemaining[1]==unavailable,'unavailable can was filtered before the native continuation')
+                    -- The player loses this later selected can only after the
+                    -- click-time IDs and native remaining list were captured.
+                    unavailable.container=foreignSource
+                end
+                -- Installed IsoGameCharacter updates a finishing SP action,
+                -- calls perform, then complete. Preserve that order: the real
+                -- final fuel update pays before runAgain creates its next body.
+                action.action.getJobDelta=function()return 1 end
+                action:update()
+            else
+                originalStart(action)
+                if batch.hostRebind and action.Type=='ISReadABook'then
+                    assert(action:complete()) -- Authoritative reader effect, no client complete lifecycle.
+                end
+            end
+        end
+        drive(f,tail)
+        local secondPaid=partial and 3 or capacity
+        local total=capacity+secondPaid+(third and capacity or 0)
+        local expected=third and {can,second,third}or {can,second}
+        assert(#starts==#expected,'native All did not skip exactly the unavailable selected can')
+        for index,item in ipairs(expected)do
+            assert((starts[index].item==item or batch.hostRebind and starts[index].item:getID()==item:getID()) and starts[index].itemStart==initial
+                and starts[index].tankStart==start+(take and -capacity or capacity)*(index-1),
+                'native All continuation lost exact IDs or the paid live baseline')
+        end
+        assert(part.amount==start+(take and -total or total)
+            and fluid.amount==initial+(take and capacity or -capacity)
+            and secondFluid.amount==initial+(take and secondPaid or -secondPaid),
+            'native All lost, duplicated or repaid fuel')
+        assert(can.container==canOrigin and second.container==(batch.secondHeld and f.inventory or f.source),
+            'native All failed to return a borrowed can or moved an unborrowed can: firstRoot='..tostring(can.container==f.inventory)
+                ..' secondRoot='..tostring(second.container==f.inventory)..' heldSecond='..tostring(p.primary==second or p.secondary==second)
+                ..' tailCurrent='..tostring(q.current==tail))
+        local canMoves,secondMoves=0,0
+        for _,effect in ipairs(f.effects)do
+            if effect.item==can or batch.hostRebind and effect.item:getID()==can:getID()then canMoves=canMoves+1
+            elseif effect.item==second or batch.hostRebind and effect.item:getID()==second:getID()then secondMoves=secondMoves+1 end
+        end
+        assert(canMoves==2 and secondMoves==(batch.secondHeld and 0 or 2),'native All replayed a pickup or return')
+        if third then
+            assert(third.container==alternateSource and thirdFluid.amount==0 and third.synced,
+                'recursive native continuation lost the third can or its distinct bag origin')
+            assert(#nativeRemaining==0,'native continuation left selected candidates unvisited')
+            assert(unavailable.container==foreignSource and unavailableFluid.amount==initial and not unavailable.synced,
+                'skipped unavailable can was consumed, returned or rebound')
+            local thirdMoves,unavailableMoves=0,0
+            for _,effect in ipairs(f.effects)do
+                if effect.item==third then thirdMoves=thirdMoves+1 elseif effect.item==unavailable then unavailableMoves=unavailableMoves+1 end
+            end
+            assert(thirdMoves==2 and unavailableMoves==0,'unearned skipped-can return or repeated third-can transfer')
+            assert(#e.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(p)==0,'skipped unavailable can minted a return debt')
+        end
+        assert(vehicle.transmits==((f.client or take)and #expected or #expected*2),'native All repeated its paid body or suppressed native fuel synchronization')
+        assert(p.primary==primary and p.secondary==secondary,'native All changed the exact original grips')
+        if take then assert(hose.container==hoseOrigin,'context Take All unexpectedly borrowed the hose')end
+        assert(q.current==tail and p:getWornItems():contains(f.bag),'native All lost the independent reader or worn bag')
+        assert((editor and #selected==(third and 4 or 2))or(not editor and #selected==0),'All selector changed its established list ownership')
+        drive(f)
+        assert(p.readItem==book and p.readCount==1,'native All skipped or replayed independent reading')
+        return
+    end
+    if queued then
         e.ISVehiclePartMenu.onAddGasoline(p,part)
         e.ISVehiclePartMenu.onAddGasoline(p,part)
         assert(#q.queue==2 and q.current.Type=='ISQueueActionsAction','fuel clicks expanded before deferred selection')
@@ -687,6 +872,21 @@ for _,editor in ipairs({true,false})do
         refuel(editor,context,false,nil,nil,nil,{name='full-can-origin-refused',refuseFullCan=true})
     end
 end
+-- All menus hand their ordered private list to unchanged native nextItem /
+-- runAgain. Include an originally held later can and a partial second payment.
+for _,editor in ipairs({true,false})do
+    for _,take in ipairs({false,true})do
+        local siphon=take and {name='all'}or nil
+        refuel(editor,true,false,nil,nil,nil,siphon,{})
+        refuel(editor,true,true,nil,nil,nil,siphon,{secondHeld=true})
+    end
+end
+-- Lose a selected later item after dispatch; the native recursive chain skips
+-- it and returns only paid cans, including one from another carried bag.
+refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
+-- Host packets replace current/selected item values but leave cached fluid
+-- references and userdata map keys intact before the native continuation.
+refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS bush series, furniture repair/dismantling and single-can fuel add/take: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
