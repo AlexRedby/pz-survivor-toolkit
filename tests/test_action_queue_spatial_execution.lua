@@ -184,6 +184,36 @@ for _,stage in ipairs({'before-route','after-route','replaced-square','unreachab
     assert(cleanup.toolkitQueueOperation~=body.toolkitQueueOperation and settlement.requiredStep(cleanup),
         'retained cleanup must acquire its independent required settlement ownership')
 end
+-- The native ash menu passes only a square to walkAdj. A producer may bind
+-- its selected object to that route; changing piles on a still-loaded square
+-- must discard only that operation, including after a successful path result.
+for _,when in ipairs({'intact','before-route','after-arrival','moved'}) do
+    local selected={square=target}
+    local occupants={selected}
+    selected.getSquare=function(self)return self.square end
+    selected.getObjectIndex=function(self)
+        for i,object in ipairs(occupants) do if object==self then return i-1 end end
+        return -1
+    end
+    local old=PZSurvivorToolkit.ActionQueueWorldScrap
+    PZSurvivorToolkit.ActionQueueWorldScrap={selectedApproachObject=function(actor,square)
+        assert(actor==player and square==target);return selected
+    end}
+    local queue,command,body,tail=pending(false)
+    PZSurvivorToolkit.ActionQueueWorldScrap=old
+    if when=='before-route' then occupants[1]={} end
+    expand(command)
+    if when~='before-route' then
+        local walk=queue.current
+        assert(getmetatable(walk)==ISWalkToTimedAction)
+        begin(walk);player.pathResult=BehaviorResult.Succeeded;player.square=target;walk:update()
+        if when=='after-arrival' then occupants[1]={}
+        elseif when=='moved' then selected.square=origin end
+        complete(walk)
+    end
+    if when=='intact' then assert(queue.current==body and contains(queue,tail))
+    else rejected(queue,body,tail) end
+end
 -- An admission observer can add stock walking's supported early-completion
 -- predicate. That custom child is outside the exact outcome contract, so keep
 -- its ordinary native continuation rather than canceling or granting a result.

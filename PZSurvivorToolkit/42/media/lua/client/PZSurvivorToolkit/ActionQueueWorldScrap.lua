@@ -11,6 +11,8 @@ local fuelSourcesVerified={}
 local bindFuelContinuation
 local plantOperation, cleaningOperation = {}, {}
 local cleaningBindings = {}
+local ashesBinding
+local ashesOperation = {}
 local memberMarker, bodyMarker = {}, {}
 local commandMarker,wearValidationMarker = {},{}
 local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
@@ -22,6 +24,14 @@ local function enabled(actor)
 end
 local function cleaning(episode)
     return episode.mode=='cleanBlood' or episode.mode=='cleanGraffiti'
+end
+local function usableAshTool(item)
+    return item and not item:isBroken() and item:hasTag(ItemTag.CLEAR_ASHES)
+end
+local function selectedAshes(target)
+    local square=target.square
+    return target.object:getSquare()==square and target.object:getObjectIndex()>=0
+        and getCell():getGridSquare(square:getX(),square:getY(),square:getZ())==square
 end
 local function cleanerReady(mode,item)
     local fluid=item and item:getFluidContainer()
@@ -191,6 +201,10 @@ local function install()
                 -- SP complete() returns true even for a standing tree. Record
                 -- the native result now, before the next queued cut can start.
                 episode.completed=episode.mode~='tree' or (usedSelectedAxe(episode,action) and action.tree:getObjectIndex()==-1)
+                if episode.mode=='ashes' then
+                    episode.completed=action==episode.body and action.ashes==episode.target.object
+                        and not episode.target.square:getObjects():contains(episode.target.object)
+                end
             end
         end,
     })
@@ -273,6 +287,15 @@ function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
 local function native(action,episode,continuingFuel)
+    if action.Type=='ISClearAshes' then
+        local binding=episode.target.binding
+        if episode.mode~='ashes' or binding~=ashesBinding or not binding.current()
+            or action.character~=episode.actor or action.ashes~=episode.target.object or action.weapon~=nil
+            or getmetatable(action)~=binding.class
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+        for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
+        return true
+    end
     if action.Type=='ISCleanBlood' or action.Type=='ISCleanGraffiti' then
         local target,binding=episode.target,episode.target.binding
         if not cleaning(episode) or not binding or cleaningBindings[action.Type]~=binding
@@ -355,7 +378,7 @@ local function observe(action)
     local kind=action.Type
     local fuelBody=kind=='ISAddGasolineToVehicle' or kind=='ISTakeGasolineFromVehicle'
     local cleanBody=kind=='ISCleanBlood' or kind=='ISCleanGraffiti'
-    local worldBody=cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
+    local worldBody=kind=='ISClearAshes' or cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
     if not worldBody and kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing' then return end
     if cleanBody and cleaning(episode) and not episode.cleaner and cleanerReady(episode.mode,action.cleaner) then
         episode.cleaner=ref(action.cleaner)
@@ -388,6 +411,15 @@ local function observe(action)
                 end
             end
         end
+    end
+    if episode.mode=='ashes' and not worldBody then
+        local item=action.item
+        if not item or not item:hasTag(ItemTag.CLEAR_ASHES) or item:isBroken() or kind=='ISWearClothing'
+            or episode.ashTool and not same(item,episode.ashTool)
+            or kind=='ISEquipWeaponAction' and (not action.primary or action.twoHands or action.fromHotbar or action.alwaysTurnOn) then
+            episode.invalid=true;return
+        end
+        episode.ashTool=ref(item)
     end
     if episode.mode=='tree' and not worldBody then
         local item=action.item
@@ -438,6 +470,32 @@ local function observe(action)
             or action.square~=episode.target.square)) then episode.invalid=true;return end
         if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if episode.mode=='ashes' then
+            if not episode.ashTool then
+                local item=actor:getPrimaryHandItem()
+                if usableAshTool(item) then episode.ashTool=ref(item) end
+            end
+            -- Native validity never checks the ashes. Keep its body untouched
+            -- and decide exact target identity after its native walk/preparation.
+            local gate
+            gate=Toolkit.ActionQueueOperations.command(actor,function()
+                if episode.queue.current~=gate or episode.queue.queue[1]~=gate or action.action
+                    or action.toolkitQueueOperation~=gate.toolkitQueueOperation then return end
+                if not owned(episode) or not native(action,episode) then return end
+                local tool=rootItem(episode,episode.ashTool)
+                if not selectedAshes(episode.target) or not tool or actor:getPrimaryHandItem()~=tool
+                    or not usableAshTool(tool) then
+                    episode.skipped=true;return
+                end
+                action.ignoreAction=false
+                ISTimedActionQueue.add(action)
+            end,{}, {fields={toolkitWorldOperation='clearAshes'}})
+            episode.bodyGate=gate
+            Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
+            ISTimedActionQueue.add(gate)
+            if action.toolkitQueueOperation then action.toolkitQueueOperation[ashesOperation]=true end
+            action.ignoreAction=true
+        end
         if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
         if episode.batch and #episode.batch.list>0 then
             episode.admittedCan,episode.admittedFluid=ref(action.item),action.fluidCont
@@ -497,7 +555,7 @@ local function observe(action)
             if member.primary then previous,opposite=before.primary,before.secondary end
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
-            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree') and opposite and opposite.item==item then
+            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes') and opposite and opposite.item==item then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -582,6 +640,10 @@ local function successful(episode)
     local ack=Toolkit.ActionQueueAcknowledgements
     return ack~=nil and episode.receipt~=nil and ack.observe(episode.body,episode.receipt)=='completed'
 end
+local function cleanupAllowed(episode)
+    return successful(episode) or episode.mode=='ashes' and episode.skipped==true
+        and not episode.stopped and not episode.invalid
+end
 local function ownedChild(episode,parent,action,guard,capture,observed,delay)
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     if action.Type=='ISWearClothing' then action[memberMarker]=episode end
@@ -610,7 +672,7 @@ local function equipmentReturn(episode,member,parent,action,guard,capture,observ
     if not loan then ISTimedActionQueue.add(action);return effect end
     local continuation
     continuation=command(episode,function()
-        if live(episode) and successful(episode) and settlement.earned(effect) then loan.returnReady=true end
+        if live(episode) and cleanupAllowed(episode) and settlement.earned(effect) then loan.returnReady=true end
     end)
     ops.adopt(continuation,parent.toolkitQueueOperation)
     if not settlement.inheritCleanup(continuation,parent)
@@ -701,7 +763,7 @@ local function notEquipped(episode,loan)
 end
 local function restore(episode,parent)
     if not live(episode) then return end
-    local complete=successful(episode)
+    local complete=cleanupAllowed(episode)
     if not complete then
         if not Toolkit.Settings.forceReequip() then return end
         -- A replicated removal can make the client stop first. Only its
@@ -746,7 +808,7 @@ local function finish(episode)
     if head and head._isAddingActions and type(head._numAddedActions)=="number" then last = 1 + head._numAddedActions end
     if episode.previous then
         if queue.current~=episode.previous or queue.queue[1]~=episode.previous or queue:indexOf(body)<2 then return end
-    elseif queue.queue[last]~=body then return end
+    elseif queue.queue[last]~=(episode.bodyGate or body) then return end
     local parent
     parent=command(episode,function() restore(episode,parent) end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
@@ -931,6 +993,52 @@ function Scrap.installPlants()
     installCut('tree','chopTree','doChopTree','ISChopTreeAction',861735673,
         {'new','isValid','waitToStart','update','start','stop','serverStart','animEvent','perform',
             'complete','useEndurance','getDuration'},treeTarget,selectedTree)
+end
+-- The native Java context menu binds onClearAshes. This scope exposes only
+-- its selected physical object to the common native walk dispatcher.
+function Scrap.selectedApproachObject(actor,square)
+    local episode=active
+    if episode and episode.mode=='ashes' and episode.actor==actor and episode.target.square==square
+        and episode.target.binding==ashesBinding and live(episode) then return episode.target.object end
+end
+function Scrap.installAshes()
+    local menu,class=ISWorldObjectContextMenu,ISClearAshes
+    if ashesBinding or not menu or not class then return end
+    local callback=menu.onClearAshes
+    if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
+        or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua')
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/shared/TimedActions/ISClearAshes.lua',2904558265,nil,true) then return end
+    local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
+    for _,name in ipairs(methods) do if not Proof.closure(class[name],'ISClearAshes.lua') then return end end
+    local binding={callback=callback,class=class,methods=methods}
+    local function selectAshes(worldobjects,player,ashes,...)
+        local actor=getSpecificPlayer(player)
+        if active or not actor or not ashes or not enabled(actor) or not binding.current() then
+            return callback(worldobjects,player,ashes,...)
+        end
+        local target={object=ashes,square=ashes:getSquare(),binding=binding}
+        if not target.square or not selectedAshes(target) then return end
+        local ok,episode=pcall(prepare,actor,target,callback,'ashes')
+        if not ok or not episode then return callback(worldobjects,player,ashes,...) end
+        local function nativeSelection() return callback(worldobjects,player,ashes) end
+        local function selected()
+            return function()
+                if not owned(episode) or not selectedAshes(target) then return false end
+                -- Opt-out retains the accepted click's stock producer, without
+                -- optional returns. Its UI tool check must still hold now.
+                return enabled(actor) or usableAshTool(actor:getPrimaryHandItem())
+                    or actor:getInventory():getFirstEvalRecurse(usableAshTool)~=nil
+            end
+        end
+        if deferSelection(episode,ashesOperation,'clearAshes',selected,nativeSelection) then return end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,worldobjects,player,ashes,...)
+    end
+    menu.onClearAshes=selectAshes
+    binding.current=Proof.captureBindings({{owner=_G,keys={'ISClearAshes','ISWorldObjectContextMenu','ItemTag','getCell'}},
+        {owner=menu,keys={'onClearAshes','equip','transferIfNeeded'}},{owner=class,keys=methods}})
+    if not binding.current then menu.onClearAshes=callback;return end
+    ashesBinding=binding
 end
 -- Observe only the stock selected cleaning producer. Deferred clicks retain
 -- the target, then let native selection run after the preceding loan unwinds.
@@ -1186,7 +1294,7 @@ function Scrap.stopped(action,queue)
                         local restoreAction=previous and ISEquipWeaponAction:new(episode.actor,previous,50,member.primary,member.shared)
                             or ISUnequipAction:new(episode.actor,item,50)
                         ISTimedActionQueue.add(restoreAction)
-                        if member.twoHands and member.beforeOther and not member.shared then
+                        if (member.twoHands or episode.mode=='ashes') and member.beforeOther and not member.shared then
                             local function restoreSecondary()
                                 if not live(episode) or not Toolkit.Settings.forceReequip()
                                     or revision(episode.actor,member.primary,false)~=member.revision

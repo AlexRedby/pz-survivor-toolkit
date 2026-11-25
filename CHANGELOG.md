@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.49
+
+- Clearing ashes returns borrowed tools and restores the previous grip. If the selected pile disappears before arrival, the queue skips it and continues with the next task.
+
 ### 0.2.48
 
 - Cleaning stains or graffiti returns borrowed cleaning tools and fluid containers to their original bags and restores the previous grip. An empty bottle or can also goes back in its bag.

@@ -204,6 +204,12 @@ local function selectedAvailable(request)
             and tree:getObjectIndex()>=0 and square:getTree()==tree
     end
     if not request.selected then return true end
+    if not request.cursorKind then
+        -- A world-menu producer may pass walkAdj just the square. Keep the
+        -- identity of the object it actually selected across the whole walk.
+        local object,square=request.selected,request.args[2]
+        return object:getSquare()==square and object:getObjectIndex()>=0
+    end
     local receiver=request.args[1]
     for index,object in ipairs(receiver:getObjectList())do
         if object==request.selected then receiver.objectIndex=index;return true end
@@ -355,7 +361,8 @@ end
 -- Fresh native near/reach facts only; never run the routing helper or isValid again.
 local function continuationAvailable(phase)
     local args=phase.request.args
-    if not phase.watch()or not live(phase.request)or not available(phase.request)then return false end
+    if not phase.watch()or not live(phase.request)or not available(phase.request)
+        or not selectedAvailable(phase.request)then return false end
     local here=phase.actor:getCurrentSquare()
     for _,excluded in ipairs(args[4]or{})do if excluded==here then return false end end
     local target=luautils.getCorrectSquareForWall(phase.actor,args[2])
@@ -518,6 +525,9 @@ local function bind(owner,name,spec)
             request.selectedSquare=getCell():getGridSquare(args[2],args[3],args[4])
             request.selected=request.selectedSquare and request.selectedSquare:getTree()
             if not request.selected then return synchronous(callback,args)end
+        elseif owner==luautils and name=='walkAdj' then
+            local scrap=Toolkit.ActionQueueWorldScrap
+            if scrap and scrap.selectedApproachObject then request.selected=scrap.selectedApproachObject(character,args[2]) end
         elseif kind=='ISDestroyCursor'then
             request.selected=args[1]:getObjectList()[args[1].objectIndex]
             if not request.selected then return synchronous(callback,args)end
@@ -625,7 +635,7 @@ local function requestCopy(request)
             local values={};for i,value in ipairs(args[index])do values[i]=value end;args[index]=values
         end
     end
-    return {binding=request.binding,args=args,guards=request.guards}
+    return {binding=request.binding,args=args,guards=request.guards,selected=request.selected}
 end
 function Approach.capture(action)
     if not constructionUnchanged()or not Approach.isAction(action)or action.action then return end
@@ -642,7 +652,7 @@ local function recoveryRequest(character,handle)
     local seal=rawget(handle,recoveryMarker)
     if type(seal)~='function'then return end
     local request,owner=seal(handle)
-    if owner~=character or not live(request)or not available(request)then return end
+    if owner~=character or not live(request)or not available(request)or not selectedAvailable(request)then return end
     return request
 end
 function Approach.validate(character,handle)

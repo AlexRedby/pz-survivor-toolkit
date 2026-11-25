@@ -1497,6 +1497,296 @@ refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
 -- Host packets replace current/selected item values but leave cached fluid
 -- references and userdata map keys intact before the native continuation.
 refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
+-- Stock ashes clearing borrows a live CLEAR_ASHES tool through world-menu
+-- equip. Execute that producer and ISClearAshes unchanged; only the Java world
+-- list/removal and Host delivery are modeled here, not a live multiplayer run.
+local function prepAshes(editor,client,grip,emptySecondary)
+    local controls={enabled=true,force=false}
+    local f=create(client,{p4=false,carried=true,queue=editor,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            e.ISMoveableSpriteProps={}
+            e.PZSurvivorToolkit.Settings.automaticRestoration=function()return controls.enabled end
+            e.PZSurvivorToolkit.Settings.forceReequip=function()return controls.force end
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.onClearAshes = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            native('shared/TimedActions/ISClearAshes.lua')
+        end})
+    local e,p=f.env,f.player
+    f.client=client;f.controls=controls
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local primary=f.tool(1881,'Base.Pen',f.inventory)
+    local secondary=not emptySecondary and f.tool(1882,'Base.Pencil',f.inventory)or nil
+    local tool=f.tool(1883,'Base.Broom',grip and f.inventory or f.source)
+    tool.hasTag=function(_,tag)return tag==e.ItemTag.CLEAR_ASHES end
+    tool.getCondition=function()return 10 end
+    if grip=='primary'then primary=tool elseif grip=='secondary'then secondary=tool end
+    p.primary,p.secondary=primary,secondary
+    p.isEquipped=function(self,item)return self.primary==item or self.secondary==item end
+    p.faceThisObject=function(_,object)assert(object and object.class=='IsoObject')end
+    p.SetVariable=function()end
+    e.BuildingHelper={getShovelAnim=function(item)assert(item==tool);return 'Shovel'end}
+    -- The stock full-menu predicate is local. The extracted unchanged callback
+    -- receives exactly that lexical predicate, as in the other world fixtures.
+    e.predicateClearAshes=function(item)return not item:isBroken()and item:hasTag(e.ItemTag.CLEAR_ASHES)end
+    f.inventory.getFirstEvalRecurse=function(_,predicate)
+        if (tool.container==f.inventory or tool.container==f.source)and predicate(tool)then return tool end
+    end
+    e.luautils.walkAdj=function(actor,square)assert(actor==p and (square==f.origin or square==f.adjacent));return true end
+    local function pile(square)
+        local object={class='IsoObject',square=square}
+        object.getSquare=function(self)return self.square end
+        object.getObjectIndex=function(self)return square.ashes==self and 0 or -1 end
+        object.getSprite=function()return {getName=function()return 'floors_burnt_01_1'end}end
+        square.ashes=object
+        square.getObjects=function()
+            local list=f.list(square.ashes and {square.ashes}or{})
+            list.remove=function(_,removed)
+                assert(removed==object,'native ashes completion removed a replacement pile')
+                if square.ashes==removed then square.ashes=nil;object.removals=(object.removals or 0)+1 end
+            end
+            return list
+        end
+        square.transmitRemoveItemFromSquare=function(_,removed)
+            assert(removed==object and p.primary==tool and tool.container==f.inventory,
+                'native ashes completion ran before its exact tool preparation')
+            object.transmits=(object.transmits or 0)+1
+        end
+        return object
+    end
+    f.newAshes=pile
+    local ashes=pile(f.origin)
+    local original=e.ISWorldObjectContextMenu.onClearAshes
+    scrap.installAshes()
+    assert(e.ISWorldObjectContextMenu.onClearAshes~=original,'reviewed native ashes producer was not bound')
+    -- Native ISWorldObjectContextMenuLogic registers addGetUpOption with the
+    -- worldobjects target and player/ashes arguments; onGetUpAndThen forwards
+    -- that same callback shape after its native get-up preparation.
+    e.ISWorldObjectContextMenu.onClearAshes({},0,ashes)
+    local body,pickups=nil,0
+    for _,action in ipairs(f.queue.queue)do
+        if action.toolkitWorldOperation=='clearAshes'then body=action end
+        if action.Type=='ISInventoryTransferAction'and action.item==tool and action.destContainer==f.inventory then pickups=pickups+1 end
+    end
+    assert(body and body.Type=='ISQueueActionsAction'and pickups==(grip and 0 or 1),
+        'native ashes selection lost its exact-target gate or duplicated tool pickup')
+    f.ashes,f.ashTool=ashes,tool
+    return f,primary,secondary,tool,body
+end
+local function beginAshBody(f,gate)
+    drive(f,gate);f.start(gate);gate:update()
+    assert(gate.action.forced,'native ashes target gate did not finish')
+    f.dispatch(gate,'perform')
+    local body=f.queue.current
+    assert(body and body.Type=='ISClearAshes'and body.ashes==f.ashes,
+        'native ashes target gate lost the selected body or exact pile')
+    return body
+end
+local function ashReader(f)
+    local book=f.book(1884,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    return book,f.queue.queue[#f.queue.queue]
+end
+local function checkAshReader(f,book,tail)
+    assert(f.queue.current==tail,'ashes cleanup discarded independent reading')
+    if f.client then assert(tail:complete())end
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'ashes skipped or replayed independent reading')
+end
+local function ashMoves(f,tool)
+    local count=0
+    for _,effect in ipairs(f.effects)do if effect.item==tool then count=count+1 end end
+    return count
+end
+for _,editor in ipairs({true,false})do
+for _,grip in ipairs({false,'primary','secondary'})do
+for _,emptySecondary in ipairs({false,true})do
+    local f,primary,secondary,tool,body=prepAshes(editor,false,grip,emptySecondary)
+    local book,tail=ashReader(f)
+    body=beginAshBody(f,body);f.start(body)
+    assert(body:isValid()and f.player.primary==tool and tool.container==f.inventory
+        and not f.ashes.transmits,'ashes body started without stock preparation or paid early')
+    f.dispatch(body,'perform');drive(f,tail)
+    assert(f.ashes.removals==1 and f.ashes.transmits==1 and not f.origin.ashes,
+        'native ashes completion omitted or replayed world removal')
+    assert(tool.container==(grip and f.inventory or f.source)and ashMoves(f,tool)==(grip and 0 or 2)
+        and f.player.primary==primary and f.player.secondary==secondary,
+        'ashes completion lost tool ownership or exact original grips')
+    checkAshReader(f,book,tail)
+end
+end
+end
+-- A queued second click must re-evaluate the exact saved object after cleanup.
+-- Clearing a different pile proceeds; the same or a replaced pile is skipped.
+for _,editor in ipairs({true,false})do
+for _,client in ipairs({false,true})do
+for _,selection in ipairs({'different','same','replaced'})do
+    local f,primary,secondary,tool,first=prepAshes(editor,client)
+    local second=selection=='same'and f.ashes or f.newAshes(f.adjacent)
+    f.env.ISWorldObjectContextMenu.onClearAshes({},0,second)
+    if selection=='replaced'then f.newAshes(f.adjacent)end
+    local replacement=f.adjacent.ashes
+    local book,tail=ashReader(f)
+    local bodies,originalStart={},f.start
+    f.start=function(action)
+        if action.Type=='ISClearAshes'then bodies[#bodies+1]=action.ashes end
+        originalStart(action)
+        if client and action.Type=='ISClearAshes'then
+            action.toolkitNativeTransaction,action.toolkitNativeKind=119+#bodies,'ISClearAshes'
+            f.acknowledge(action,'started');assert(action:complete())
+        end
+    end
+    if client then
+        local originalDispatch=f.dispatch
+        f.dispatch=function(action,phase)
+            local result=originalDispatch(action,phase)
+            if action.Type=='ISClearAshes'and phase=='perform'then f.acknowledge(action,'completed')end
+            return result
+        end
+    end
+    drive(f,tail)
+    assert(#bodies==(selection=='different'and 2 or 1)and bodies[1]==f.ashes
+        and f.ashes.removals==1 and (selection~='different'or second.removals==1),
+        'ashes series repeated a paid pile or lost a distinct saved target')
+    if selection=='replaced'then assert(f.adjacent.ashes==replacement and not replacement.transmits,
+        'deferred ashes selection removed a replacement pile')end
+    assert(tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary
+        and ashMoves(f,tool)==(selection=='different'and 4 or 2),'ashes series lost exact return/equipment ownership')
+    checkAshReader(f,book,tail)
+end
+end
+end
+-- A pile may be replaced while native pickup/equip is already paid. The
+-- target gate unwinds those preparations without running the stale body.
+for _,editor in ipairs({true,false})do
+    local f,primary,secondary,tool,gate=prepAshes(editor,false)
+    local book,tail=ashReader(f)
+    drive(f,gate)
+    assert(tool.container==f.inventory and f.player.primary==tool,'ash target gate ran before preparation')
+    local replacement=f.newAshes(f.origin)
+    drive(f,tail)
+    assert(not f.ashes.transmits and not replacement.transmits and f.origin.ashes==replacement
+        and tool.container==f.source and ashMoves(f,tool)==2
+        and f.player.primary==primary and f.player.secondary==secondary,
+        'stale ashes body removed a replacement or stranded earned preparation')
+    checkAshReader(f,book,tail)
+end
+-- Stock ISClearAshes never stores .weapon, so its native validator alone
+-- cannot detect losing or breaking the selected tool after paid preparation.
+for _,editor in ipairs({true,false})do
+for _,failure in ipairs({'lost','broken'})do
+    local f,_,_,tool,gate=prepAshes(editor,false)
+    local book,tail=ashReader(f)
+    drive(f,gate)
+    if failure=='lost'then
+        tool.container=nil;f.player.primary=nil
+    else
+        tool.isBroken=function()return true end
+        tool.getCondition=function()return 0 end
+    end
+    local bodies,originalStart=0,f.start
+    f.start=function(action)
+        if action.Type=='ISClearAshes'then bodies=bodies+1 end
+        originalStart(action)
+    end
+    drive(f,tail)
+    assert(bodies==0 and not f.ashes.transmits and not f.ashes.removals and f.origin.ashes==f.ashes,
+        'missing/broken prepared ash tool reached the unguarded native body')
+    if failure=='lost'then assert(tool.container==nil,'ashes cleanup resurrected a lost tool')
+    else assert(tool:isBroken()and tool:getCondition()==0,'ashes cleanup repaired a broken tool')end
+    checkAshReader(f,book,tail)
+end
+end
+-- Restoration opt-out retires optional cleanup, while a queued native click
+-- still executes for its saved pile and live tool. A lost tool cannot turn the
+-- same deferred selection into the native body's unguarded bare-hand fallback.
+for _,editor in ipairs({true,false})do
+for _,lost in ipairs({false,true})do
+    local f,primary,secondary,tool=prepAshes(editor,false)
+    local second=f.newAshes(f.adjacent)
+    f.env.ISWorldObjectContextMenu.onClearAshes({},0,second)
+    local selection=f.queue.queue[#f.queue.queue]
+    local book,tail=ashReader(f)
+    drive(f,selection)
+    assert(f.ashes.removals==1 and tool.container==f.source and f.player.primary==primary,
+        'first ash operation did not settle before later opt-out')
+    f.controls.enabled=false
+    if lost then tool.container=nil end
+    drive(f,tail)
+    assert(second.removals==(not lost and 1 or nil)and f.adjacent.ashes==(lost and second or nil),
+        'queued ashes opt-out lost the native click or accepted its missing tool')
+    assert(tool.container==(not lost and f.inventory or nil)and f.player.primary==(not lost and tool or primary)
+        and f.player.secondary==secondary and ashMoves(f,tool)==(lost and 2 or 3),
+        'opt-out minted an optional return or changed unrelated equipment')
+    checkAshReader(f,book,tail)
+end
+end
+-- Host world replication may arrive before Done and its authenticated terminal.
+-- Native isValid deliberately does not inspect the pile; disappearance alone
+-- cannot be treated as this action's completion or authorize an early return.
+for _,editor in ipairs({true,false})do
+for _,grip in ipairs({false,'primary','secondary'})do
+    local f,primary,secondary,tool,body=prepAshes(editor,true,grip)
+    local book,tail=ashReader(f)
+    body=beginAshBody(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=118,'ISClearAshes'
+    f.acknowledge(body,'started')
+    assert(body:complete()) -- authority effect, no local completion lifecycle
+    assert(body:isValid()and not f.origin.ashes,'native ashes validity/removal contract changed')
+    f.dispatch(body,'perform')
+    local cleanup=f.queue.current
+    if grip=='primary'then
+        assert(cleanup==tail and tool.container==f.inventory and ashMoves(f,tool)==0,
+            'already-held ash tool manufactured restoration effects')
+    else
+        assert(cleanup and cleanup~=tail and cleanup.Type=='ISQueueActionsAction'
+            and cleanup:waitToStart()and cleanup:waitToStart()and tool.container==f.inventory
+            and f.player.primary==tool and not f.player.readItem,
+            'replicated ashes removal earned cleanup before the exact terminal')
+    end
+    f.acknowledge(body,'completed');drive(f,tail)
+    assert(f.ashes.transmits==1 and f.ashes.removals==1 and tool.container==(grip and f.inventory or f.source)
+        and f.player.primary==primary and f.player.secondary==secondary,
+        'Host ashes terminal lost its paid removal, tool ownership or independent grips')
+    checkAshReader(f,book,tail)
+end
+end
+-- Native Stop and a canceled receipt never earn a return, including when
+-- somebody else has already removed the same pile. Force restores hands only.
+for _,client in ipairs({false,true})do
+for _,editor in ipairs({true,false})do
+for _,force in ipairs({false,true})do
+for _,grip in ipairs({false,'primary','secondary'})do
+    local f,primary,secondary,tool,body=prepAshes(editor,client,grip)
+    f.controls.force=force
+    ashReader(f)
+    body=beginAshBody(f,body);f.start(body)
+    if client then
+        body.toolkitNativeTransaction,body.toolkitNativeKind=119,'ISClearAshes'
+        f.acknowledge(body,'started')
+    end
+    f.origin.ashes=nil
+    f.phase(body,'stop');f.remove(body)
+    if client then f.acknowledge(body,'canceled')end
+    f.queue:tick()
+    local ticks=f.events.OnTick;ticks[#ticks]()
+    drive(f)
+    local expectedSecondary=secondary
+    if grip=='secondary'and not force then expectedSecondary=nil end
+    assert(not f.ashes.transmits and not f.ashes.removals and tool.container==f.inventory and ashMoves(f,tool)==(grip and 0 or 1)
+        and f.player.primary==(force and primary or tool)and f.player.secondary==expectedSecondary
+        and not f.player.readItem and not f.queue.current,
+        'canceled ashes manufactured payment, returned an unearned tool or lost force-grip policy')
+end
+end
+end
+end
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS chopping/scything/bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS ash clearing, chopping/scything/bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')

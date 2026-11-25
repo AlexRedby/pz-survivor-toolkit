@@ -56,7 +56,8 @@ function Definitions.resolve(action)
         if action.toolkitWorldOperation == "cutBush" then kind = "ISRemoveBush"
         elseif action.toolkitWorldOperation == "chopTree" then kind = "ISChopTreeAction"
         elseif action.toolkitWorldOperation == "cleanBlood" then kind = "ISCleanBlood"
-        elseif action.toolkitWorldOperation == "cleanGraffiti" then kind = "ISCleanGraffiti" end
+        elseif action.toolkitWorldOperation == "cleanGraffiti" then kind = "ISCleanGraffiti"
+        elseif action.toolkitWorldOperation == "clearAshes" then kind = "ISClearAshes" end
     end
     if action and Food and (Food.isCommand(action) or (Food.isOpening and Food.isOpening(action))
         or (Food.isOpeningWait and Food.isOpeningWait(action))) then kind = "ISEatFoodAction" end

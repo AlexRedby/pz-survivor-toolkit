@@ -370,6 +370,7 @@ local function install()
     ISMoveableCursor.toolkitQueueInstalled = true
     if Scrap and Scrap.installPlants then Scrap.installPlants() end
     if Scrap and Scrap.installCleaning then Scrap.installCleaning() end
+    if Scrap and Scrap.installAshes then Scrap.installAshes() end
     installAppliances()
     installFuel()
     installWrecks()
