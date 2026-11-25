@@ -7,6 +7,10 @@ Toolkit.ActionQueueCraftLoans = Loans
 local capture, origin, source = Proof.captureBindings, Proof.closure, Proof.matches
 local firstLine = getFirstLineOfClosure
 local pins
+local function restorationEnabled(player)
+    local settings=Toolkit.Settings
+    return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(player)==true
+end
 
 local movementMarker = {}
 local observingEpisode, observingAction
@@ -55,7 +59,7 @@ local function bindCancelledReturns(player, token, members)
     registerCleanup(definitions, operations)
     local expansion
     local function restore()
-        if settlement.enqueueClaimedReturns == issue then issue(expansion, handles) end
+        if restorationEnabled(player) and settlement.enqueueClaimedReturns == issue then issue(expansion, handles) end
     end
     expansion = operations.command(player, restore, {})
     expansion[cleanupMarker] = function(action) return action == expansion and action.addActionsFunction == restore end
@@ -89,6 +93,7 @@ local function returnAfterStop(player, queue, root, pending, interrupted, receip
             return issued ~= nil and list[1] == issued and queue.current == issued and #list == 1
         end
         if player:hasTimedActions() or player:isPlayerMoving() or player:pressedMovement(false) then return true end
+        if not restorationEnabled(player) then return false end
         if cursor <= #pending then
             if not live() then return false end
             while cursor <= #pending do

@@ -30,9 +30,7 @@ end
 local function enabled(kind,actor)
     local settings=Toolkit.Settings
     local option=settings and (kind=='opening' and settings.restoreOpeningOutputs or settings.restoreDismantleOutputs)
-    local state=actor:getModData().P4TidyUpMeister
-    return type(option)=='function' and option()==true and not (state and state.doNotReequip==true)
-        and P4TidyUpMeister==nil and getActivatedMods():contains('P4TidyUpMeister')==false
+    return type(option)=='function' and option()==true and settings.automaticRestoration(actor)
 end
 local function retire(action,reason)
     local record=records[action] or action[capturedKey]

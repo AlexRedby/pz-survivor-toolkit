@@ -1074,8 +1074,12 @@ bindTransferOutcomes = function()
             local candidate = value.borrowed
             if proof.direction ~= "pickup" and candidate and not candidate.ambiguous then
                 value.shared = value.shared or sharedBorrowing(proof.scope, candidate)
+                local firstArrival = candidate.phase ~= "completed"
                 candidate.phase = "completed"
                 if completedReturnDebt then completedReturnDebt(proof, value, candidate) end
+                if firstArrival and Toolkit.restorationFeedback then
+                    pcall(Toolkit.restorationFeedback, proof.character, "UI_PZST_RestorationReturned", candidate.fullType)
+                end
             end
         end)
         if type(readAuthority) == "function" and type(observe) == "function" then
@@ -2335,16 +2339,26 @@ local function optionalQueue(plan)
         and plan.candidate.step == plan.step and plan.candidate.owner == plan.token
 end
 local function optionalGuard(plan, phase)
+    plan.guardDetail=nil
     if not optionalQueue(plan) or not operationLive(plan.record) or not borrowingLive(plan.scope)
         or getSpecificPlayer(plan.actor:getPlayerNum()) ~= plan.actor then return false end
     local ok, valid, reason = pcall(plan.guard, plan.pickup, plan.body, phase)
-    if not ok or valid ~= true then plan.guardDetail = type(reason)=="string" and reason or "unknown" end
-    return ok and valid == true and optionalQueue(plan) and operationLive(plan.record)
+    -- Never retain an intentional preference reason across revoked ownership,
+    -- including actor/queue changes made by the producer callback itself.
+    if not optionalQueue(plan) or not operationLive(plan.record) or not borrowingLive(plan.scope)
+        or getSpecificPlayer(plan.actor:getPlayerNum()) ~= plan.actor or not optionalQueue(plan) then return false end
+    plan.guardDetail = (not ok or valid ~= true) and (type(reason)=="string" and reason or "unknown") or nil
+    return ok and valid == true
 end
 optionalRestorationActive = function(action, record)
     local plan = optionalPlan(action)
-    return plan and plan.record == record and plan.action == action
-        and (plan.state == "constructing" or plan.state == "queued" or plan.state == "executing") and optionalGuard(plan, "independent") or false
+    if not plan or plan.record ~= record or plan.action ~= action
+        or (plan.state ~= "constructing" and plan.state ~= "queued" and plan.state ~= "executing") then return false end
+    local step,native=record.actions[action],action.action
+    local executing=plan.state=="executing" and plan.queue.current==action and plan.list[1]==action
+        and step and step.started==true and native and type(native.getTable)=='function'
+        and type(native.isStarted)=='function' and native:getTable()==action and native:isStarted()
+    return optionalGuard(plan,executing and "executing" or "independent")
 end
 -- Failure-sensitive suffix proof only: a later exact own pickup/body pair
 -- consumes a different garment. Native live admission still owns both transfers;
@@ -2447,6 +2461,20 @@ local function optionalDebt(plan, reason, revoked)
     end
     if not revoked then bucket.activeCount = bucket.activeCount + 1 end
     bucket.count, bucket.revision = bucket.count + 1, bucket.revision + 1
+    if failure.state == "blocked" and Toolkit.restorationFeedback then
+        pcall(Toolkit.restorationFeedback, plan.actor, "UI_PZST_RestorationBlocked", failure.itemType)
+    end
+    return true
+end
+local function retireOptedOut(plan)
+    local action=plan.action
+    if plan.guardDetail~='opted-out' or plan.state~='queued' or plan.failure or not plan.bodySettled
+        or not action or action.action or action.started or not optionalQueue(plan)
+        or not optionalEarned(plan) or not optionalItem(plan) then return false end
+    if optionalGuard(plan,'opt-out') or plan.guardDetail~='opted-out'
+        or not optionalQueue(plan) or action.action or action.started or plan.failure then return false end
+    plan.candidate.phase,plan.candidate.waiverReason='waived','personal-restoration-opt-out'
+    plan.state='retired'
     return true
 end
 local function optionalExecution(plan)
@@ -2617,6 +2645,7 @@ function Settlement.advanceOptionalReturns(queue, current)
         end
         if queue.current ~= current or queue.queue ~= plan.list or queue.queue[1] ~= current
             or queue.queue[2] ~= action or action.action or action.started then return false end
+        retireOptedOut(plan)
         local terminal = plan.candidate.phase == "waived" or plan.candidate.phase == "completed"
         if not terminal and not optionalDebt(plan, "producer") then return false end
         -- No native forceCancel or user callback is needed for our unallocated row.
@@ -2633,11 +2662,13 @@ function Settlement.beginOptionalReturn(action)
     if not plan then return true, false end
     local queue = plan.queue
     if queue.current ~= action or queue.queue[1] ~= action or not optionalReady(plan, "begin") then
+        retireOptedOut(plan)
         optionalDebt(plan, "producer"); plan.held = true; return true, false
     end
     local ok, accepted = pcall(plan.begin, action)
     if not ok or accepted ~= true or queue.current ~= action or queue.queue[1] ~= action
         or queue.queue ~= plan.list or action.action or not optionalGuard(plan, "begin") then
+        retireOptedOut(plan)
         optionalDebt(plan, "producer"); plan.held = true; return true, false
     end
     plan.state = "executing"
@@ -3204,6 +3235,9 @@ function Settlement.rejectReturnExecution(action, reason, guard)
     bucket.activeCount = bucket.activeCount + 1
     bucket.count, bucket.revision = bucket.count + 1, bucket.revision + 1
     if requestMethods then requestMethods.clear(action) end
+    if failure.state == "blocked" and Toolkit.restorationFeedback then
+        pcall(Toolkit.restorationFeedback, action.character, "UI_PZST_RestorationBlocked", failure.itemType)
+    end
     return true
 end
 -- A source-reviewed restoration producer may ask whether its exact return
@@ -3924,6 +3958,9 @@ returnSuccessBlocked = function(plan, reason, terminal)
         bucket.activeCount = bucket.activeCount + 1
     end
     bucket.count, bucket.revision = bucket.count + 1, bucket.revision + 1
+    if failure.state == "blocked" and Toolkit.restorationFeedback then
+        pcall(Toolkit.restorationFeedback, plan.actor, "UI_PZST_RestorationBlocked", failure.itemType)
+    end
     return true
 end
 local function inspectReturnSuccess(plan)

@@ -110,6 +110,9 @@ def check_case(seed, authority, evidence, kind):
         return check_repair_case(seed, authority, evidence, kind)
     problems = []
     case = seed['case']
+    late_optout = case.startswith('optout-after-pickup')
+    if late_optout and evidence.get('contextOptout') is not True:
+        problems.append('World menu opt-out after both native tool pickups was not observed')
     cancelled = 'cancel' in case
     borrowed = case not in ('held-success', 'active-cancel')
     metal = case.startswith('mask-success')
@@ -161,7 +164,7 @@ def check_case(seed, authority, evidence, kind):
                 problems.append(f"Type or condition changed for {original['type']}")
             is_tool = item['id'] in tools
             initial = 'bag' if borrowed and is_tool else 'root'
-            final = 'root' if cancelled and borrowed and is_tool else initial
+            final = 'root' if (cancelled or late_optout) and borrowed and is_tool else initial
             if original['container'] != initial or item['container'] != final:
                 problems.append(f"Wrong exact container for {original['type']}")
             if metal and item['id'] == seed['hammerId'] and abs(item['uses'] - (original['uses'] - 0.1)) > 0.001:
@@ -173,7 +176,7 @@ def check_case(seed, authority, evidence, kind):
                 problems.append('Reader did not finish the selected book')
     if not borrowed:
         expected = (seed['hammerId'], seed['sawId'])
-    elif cancelled and (not seed['forceReequip'] or seed['optout']):
+    elif late_optout or cancelled and (not seed['forceReequip'] or seed['optout']):
         expected = (seed['hammerId'], seed['sawId'])
     else:
         expected = (seed['overrideId'] if seed['manual'] else seed['oldPrimaryId'], seed['oldSecondaryId'])

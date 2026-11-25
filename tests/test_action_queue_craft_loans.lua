@@ -44,7 +44,7 @@ local player={getPlayerNum=function() return 0 end,getInventory=function() retur
     hasTrait=function(self) return self.disorganized==true end,isEquipped=function() return false end}
 instanceof=function(value,kind) return value==player and kind=='IsoPlayer' end
 getSpecificPlayer=function() return player end
-local p4,enabled=false,true
+local p4,enabled,optOut=false,true,false
 getActivatedMods=function() return {contains=function(_,id) return id=='P4TidyUpMeister' and p4 end} end
 local recipe={isCanBeDoneFromFloor=function(self) return self.floor==true end}
 local body={character=player,craftRecipe=recipe}
@@ -62,7 +62,7 @@ local bulk={transfer=callback('BulkActions.lua',233)}
 ISCraftingUI={ReturnItemsToOriginalContainer=callback('ISCraftingUI.lua',4),ReturnItemToContainer=callback('ISCraftingUI.lua',15)}
 ISInventoryTransferUtil={newInventoryTransferAction=callback('ISInventoryTransferUtil.lua',15)}
 PZSurvivorToolkit={ActionQueueSettlement=settlement,ActionQueuePolicy=policy,ActionQueueCraft=craft,
-    ActionQueueDefinitions=definitions,BulkActions=bulk,Settings={actionQueue=function() return enabled end}}
+    ActionQueueDefinitions=definitions,BulkActions=bulk,Settings={actionQueue=function() return enabled end,automaticRestoration=function()return not optOut end}}
 require=function(name) assert(name=='PZSurvivorToolkit/SourceProof');return Proof end
 local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCraftLoans.lua'
 local source
@@ -171,6 +171,7 @@ end)
 local function movementFixture(options)
     options=options or {}
     enabled=options.enabled==true
+    optOut=false
     queue.queue={};queue.current=nil;queue.toolkitOperationGeneration=0
     queue.toolkitCancel=nil;queue.toolkitGroupCancel=nil
     player.moving=false;player.nativeActive=false;player.dead=false;player.running=false;player.sprinting=false
@@ -398,6 +399,24 @@ local function pickupFixture(options)
         isExpired=function()return state.expired end,release=function()state.releases=state.releases+1 end}
     pickupWatches[value.pickup]=state;value.watch=state
     return value
+end
+-- A new automatic post-stop return obeys the live personal preference.
+-- Already issued native work stays intact, but the later sibling is not issued.
+do
+    local run=movementFixture({multiple=true})
+    local before=#restored
+    optOut=true
+    Loans.movementStopped(run.body,queue);finishNativeStop()
+    assert(#restored==before,'personal opt-out issued a new post-stop craft return')
+    run=movementFixture({multiple=true});before=#restored
+    Loans.movementStopped(run.body,queue);finishNativeStop()
+    assert(#restored==before+1)
+    local issued=queue.current
+    optOut=true;tick()
+    assert(queue.current==issued and #restored==before+1,'opt-out replaced an already issued native craft return')
+    queue.queue[1]=nil;queue.current=nil;tick()
+    assert(#restored==before+1,'opt-out issued the next craft return after the committed one')
+    optOut=false
 end
 local function finishReturn()
     for i=#queue.queue,1,-1 do queue.queue[i]=nil end

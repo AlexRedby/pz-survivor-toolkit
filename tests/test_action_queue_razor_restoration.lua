@@ -287,6 +287,50 @@ for _, obstacle in ipairs({'unavailable', 'full', 'full-empty-hand'}) do
     assert(#queue.queue == 0 and #run.effects == 1 and tool.container == run.inventory)
 end
 
+-- Changing the personal preference after an earned borrow stops only future
+-- Toolkit cleanup. It must preserve the paid native grooming and independent read.
+for _,editor in ipairs({true,false})do
+    local f,previous,tool,body,cleanup,secondary=prepared(editor)
+    local book=f.book(890,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.dispatch(body,'perform')
+    f.start(cleanup);f.dispatch(cleanup,'perform')
+    assert(f.queue.current==tail and tool.container==f.inventory and f.player.primary==tool and f.player.secondary==secondary,
+        'late personal opt-out created new grooming restoration or discarded native work')
+    f.dispatch(tail,'perform')
+    assert(f.player.readItem==book and #f.effects==1 and f.player:getHumanVisual().beard=='Moustache',
+        'late personal opt-out replayed the borrow or lost a paid native effect')
+end
+-- Once the exact return transfer has started, opt-out cannot cancel or replay
+-- it. A later own grooming cleanup, already queued, still observes the opt-out.
+do
+    local f,previous,tool,body,cleanup=prepared(true)
+    local e,q=f.env,f.queue
+    local scissors=f.tool(891,'Base.Scissors')
+    e.ISCharacterScreen.onCutHair(f.player,'Bald',300)
+    local laterBody,laterCleanup=q.queue[#q.queue-1],q.queue[#q.queue]
+    assert(laterBody.Type=='ISCutHair'and laterBody.item==scissors and laterCleanup.Type=='ISQueueActionsAction')
+    f.dispatch(body,'perform')
+    f.start(cleanup);f.dispatch(cleanup,'perform')
+    local hand=q.current;f.start(hand);f.dispatch(hand,'perform')
+    local nextStep=q.current;f.start(nextStep);f.dispatch(nextStep,'perform')
+    local returned=q.current
+    assert(returned.Type=='ISInventoryTransferAction'and returned.item==tool)
+    f.start(returned)
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.dispatch(returned,'perform')
+    assert(tool.container==f.source and #f.effects==2,'personal opt-out interrupted an admitted native return')
+    while q.current and q.current~=laterBody do
+        local action=q.current;f.start(action);f.dispatch(action,'perform')
+    end
+    f.start(laterBody);f.dispatch(laterBody,'perform')
+    f.start(laterCleanup);f.dispatch(laterCleanup,'perform')
+    assert(not q.current and scissors.container==f.inventory and f.player.primary==scissors and tool.container==f.source,
+        'a new queued cleanup ignored opt-out after a preceding return settled')
+    assert(#f.effects==3 and f.player:getHumanVisual().hair=='Bald','active-return opt-out replayed payment or lost later native grooming')
+end
 string.contains=originalContains
 
 -- The shipped P4-free startup path must also restore an originally empty hand

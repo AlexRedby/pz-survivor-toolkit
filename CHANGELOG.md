@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.44
+
+- Without P4 Tidy Up Meister, Toolkit carries over restoration settings and lets each character enable or disable automatic item returns from the world context menu.
+- Turning off automatic returns during furniture dismantling in Host now preserves the next queued action when the server removes the object.
+
 ### 0.2.43
 
 - Vehicle Add All and Fill All return borrowed petrol cans to their carried bags and restore the original grip after the batch.

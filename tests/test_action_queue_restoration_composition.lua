@@ -990,4 +990,48 @@ for _,entry in ipairs({{'native-return',nativeReturn},{'pending-keep',pendingKee
     end
     if TestCoverage then TestCoverage(entry[1],'passed')end
 end
+-- The personal preference is checked after borrowing too. It suppresses an
+-- unallocated optional return, while paid native wringing and its tail continue.
+for _,disabled in ipairs({true,false})do
+    local f=wringLoan(false,nil,nil,nil,nil,disabled)
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    wringComplete(f,false)
+    assert(#f.env.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(f.player)==0,'intentional opt-out became a failed return notice')
+    assert(f.queue.current==f.tail and not f.returned.action and f.borrowed.container==f.inventory and #f.effects==1,
+        'late personal opt-out started a new optional wring return or dropped independent work')
+    f.start(f.tail);f.dispatch(f.tail,'perform')
+    assert(not f.queue.current and f.tail.item:getWetness()==10 and #f.effects==1,
+        'late personal opt-out changed paid native wringing')
+end
+-- An actual native refusal remains a failure after opting out; preference
+-- does not turn an earlier rejected return into an intentional Keep.
+do
+    local f=wringLoan(false)
+    f.source.room=false
+    wringComplete(f,false)
+    assert(not f.returned:isValid())
+    f.remove(f.returned);f.queue:tick()
+    local settlement=f.env.PZSurvivorToolkit.ActionQueueSettlement
+    local failed=settlement.blockedReturns(f.player)
+    assert(#failed==1 and failed[1].state=='blocked')
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.queue:tick()
+    local after=settlement.blockedReturns(f.player)
+    assert(#after==1 and after[1].id==failed[1].id and after[1].state=='blocked'and f.borrowed.container==f.inventory,
+        'personal opt-out waived a previously failed native return')
+end
+-- A submitted client transfer keeps its exact receipt even if future optional
+-- cleanup is disabled. No local complete callback supplies the transfer result.
+for _,disabled in ipairs({false,true})do
+    local f=wringLoan(true,nil,nil,nil,nil,disabled)
+    wringComplete(f,true)
+    local returned=f.returned
+    f.start(returned)
+    local transaction=assert(f.transactions[returned.transactionId])
+    assert(transaction.status=='pending','client return was not actually submitted')
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.deliver(returned);f.dispatch(returned,'perform')
+    assert(transaction.status=='done'and f.borrowed.container==f.source and f.queue.current==f.tail and #f.effects==2,
+        'personal opt-out interrupted or replayed an already submitted native return')
+end
 print('PASS restoration composition: native reading/wringing, earned optional returns, Keep, blocked debt and provider controls in offline SP/Host models')

@@ -36,7 +36,9 @@ local function ready(t)
 end
 
 local function restore(t)
-    if not sameQueue(t) then return end
+    local settings=Toolkit.Settings
+    if not sameQueue(t) or not settings or type(settings.automaticRestoration)~='function'
+        or settings.automaticRestoration(t.actor)~=true then return end
     t.used = true
     local actor, output = t.actor, canonical(t)
     if not output or not t.paid or byId(t.root, t.input) or output:isFavorite() then return end

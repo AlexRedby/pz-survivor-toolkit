@@ -117,7 +117,12 @@ return function(client,options)
         return setmetatable(class,{__index=self})
     end
     env.ISBaseObject={derive=derive}
-    env.PZSurvivorToolkit={Settings={actionQueue=function()return options.queue~=false end}}
+    env.PZSurvivorToolkit={Settings={actionQueue=function()return options.queue~=false end,
+        automaticRestoration=function(actor)
+            if not actor or p4Enabled or p4Selected then return false end
+            local state=actor:getModData().P4TidyUpMeister
+            return state==nil or type(state)=='table'and state.doNotReequip~=true
+        end}}
     loaded['PZSurvivorToolkit/Settings']=env.PZSurvivorToolkit.Settings
     env.toolkitLuaMetatableMatches=assert(loadfile(ProjectRoot..'/tests/support/source_binding.lua'))()
     local nativeFilename=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source:gsub('^@','')end
@@ -261,7 +266,8 @@ return function(client,options)
     player.removeWornItem=function(_,item)assert(not player:isEquippedClothing(item))end
     player.getWornItems=function()return {getItem=function()end,size=function()return 0 end}end
     player.getAttachedItems=function()return {getItem=function()end,size=function()return 0 end}end
-    player.getModData=function()return {P4TidyUpMeister={doNotReequip=false}}end
+    local playerModData={P4TidyUpMeister={doNotReequip=false}}
+    player.getModData=function()return playerModData end
     player.getMoodles=function()return {getMoodleLevel=function()return 0 end}end
     player.getBodyDamage=function()return {getBodyPart=function()return {getPain=function()return 0 end}end}end
     player.getTimedActionTimeModifier=function()return 1 end

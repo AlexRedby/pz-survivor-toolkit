@@ -115,7 +115,8 @@ end
 local wearReceipt = {}
 
 function Equipment.rewear(player, item, ref)
-    if not ref.slot or not Equipment.canWear(player, ref) or player:getWornItems():contains(item) then return end
+    if not Toolkit.Settings.personalRestoration(player) or not ref.slot
+        or not Equipment.canWear(player, ref) or player:getWornItems():contains(item) then return end
     local wear = ISWearClothing:new(player, item)
     wear[wearReceipt] = {action = wear, queue = ISTimedActionQueue.queues[player], item = item, ref = ref}
     return wear
@@ -139,7 +140,8 @@ function Equipment.skipDisplacedWear(queue, finished)
         local owned = wear and rawget(wear, wearReceipt)
         if not owned or owned.action ~= wear or owned.queue ~= queue or wear.character ~= queue.character or wear.item ~= owned.item
             or wear.action or wear.started then return end
-        if Equipment.canWear(wear.character, owned.ref) and not choosingOtherBag(finished, wear.character, owned.ref) then return end
+        if Toolkit.Settings.personalRestoration(wear.character) and Equipment.canWear(wear.character, owned.ref)
+            and not choosingOtherBag(finished, wear.character, owned.ref) then return end
         wear[wearReceipt] = nil
         table.remove(list, 2)
         wear:forceCancel()
@@ -171,7 +173,7 @@ function Equipment.drops(player, refs)
 end
 
 function Equipment.pickups(player, refs, add)
-    if #refs == 0 then return end
+    if #refs == 0 or not Toolkit.Settings.personalRestoration(player) then return end
     Equipment.refreshFloor(player)
     for _, ref in ipairs(refs) do
         local item = Equipment.canWear(player, ref) and Equipment.ground(player, ref)
@@ -278,6 +280,7 @@ local function returnLoan(player, handle)
     local episode = currentEpisode(player, handle)
     if not episode then return end
     retire(handle)
+    if not Toolkit.Settings.personalRestoration(player) then return end
     local loan = episode.loan
     if episode then episode.loan = nil end -- Each native borrowing episode has one cleanup opportunity.
     if not loan or loan.player ~= player or not loan.earned or ISTimedActionQueue.queues[player] ~= loan.queue
@@ -294,6 +297,7 @@ end
 local function restore(player, handle)
     local episode = currentEpisode(player, handle)
     if not episode or episode.restoring then return end
+    if not Toolkit.Settings.personalRestoration(player) then retire(handle); return end
     episode.restoring = true
     local refs = episode.refs
     for _, ref in ipairs(refs) do
@@ -355,7 +359,8 @@ local function settleActivation(action, row)
             or not row.primary and player:getSecondaryHandItem() == item))
     local state = settlement.effectState(row.proof, held == true)
     if state == 'waiting' then return end
-    if state == 'completed' and held and item:isActivated() ~= row.ref.active then
+    if state == 'completed' and held and Toolkit.Settings.personalRestoration(player)
+        and item:isActivated() ~= row.ref.active then
         -- The paid native Equip owns hand identity and its activation side effect.
         -- Native inventory power/sound/sync corrects only this exact kept Torch.
         nativeActivate(item, player:getPlayerNum())
@@ -488,6 +493,7 @@ function Equipment.install(ui)
                 for _, ref in ipairs(refs) do if matches(item, ref) then panel.itemsToReequip[key] = nil; break end end
             end
             restoreNativeHands(panel, episode, update)
+            if not Toolkit.Settings.personalRestoration(panel.player) then retire(handle); return end
             if #refs == 0 then retire(handle); return end
             if not panel.player:isDead() then
                 Equipment.pickups(panel.player, refs, function(action) ISTimedActionQueue.add(action) end)

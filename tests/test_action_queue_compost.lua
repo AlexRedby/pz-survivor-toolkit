@@ -16,7 +16,8 @@ local function item(kind)
     issued=issued+1
     return {id=issued, kind=kind, getID=function(s)return s.id end, getFullType=function(s)return s.kind end,
         getType=function(s)return s.kind:sub(6)end, getUseDelta=function()return .25 end,
-        setUsedDelta=function(s,n)s.used=n end}
+        setUsedDelta=function(s,n)s.used=n end,getContainer=function(s)return s.container end,
+        isFavorite=function()return false end}
 end
 env.instanceItem=item
 env.ScriptManager={instance={FindItem=function()return item(outputType)end}}
@@ -30,8 +31,8 @@ local collect=setfenv(assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/
 local root={}
 function root:getItemById(id)return self[id]end
 function root:contains(i)return self[i.id]==i end
-function root:AddItem(i)self[i.id]=i end
-function root:Remove(i)self[i.id]=nil end
+function root:AddItem(i)self[i.id]=i;i.container=self end
+function root:Remove(i)self[i.id]=nil;i.container=nil end
 local square={x=0, getX=function(s)return s.x end, getY=function()return 0 end,
     getZ=function()return 0 end, canReachTo=function(s)return not s.blocked end}
 local target=setmetatable({x=1}, {__index=square})
@@ -65,6 +66,41 @@ for _,host in ipairs({false,true}) do
     local receipt=receipts[#receipts]
     assert(receipt.input==input.id and receipt.output~=decoy.id and root:getItemById(receipt.output)==actor.primary and actor.primary.used==1)
     assert(not act:complete() and pile.amount==25 and #receipts==before+1)
+end
+-- Run the unchanged consumer restore path against the exact result receipt
+-- already earned above. Transfer scheduling is the modeled engine boundary.
+do
+    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompost.lua'
+    local file=assert(io.open(path));local source=file:read('*a');file:close()
+    local stop=assert(source:find('local function install()',1,true))
+    local personal={P4TidyUpMeister={doNotReequip=false}}
+    actor.getModData=function()return personal end
+    actor.getSecondaryHandItem=function()end
+    local q={queue={},toolkitOperationGeneration=1}
+    env.ISTimedActionQueue={queues={[actor]=q},add=function(action)q.queue[#q.queue+1]=action end}
+    local bagSource={isItemAllowed=function()return true end,hasRoomFor=function()return true end}
+    local bag={getInventory=function()return bagSource end}
+    env.PZSurvivorToolkit={Settings={automaticRestoration=function(player)
+        return player:getModData().P4TidyUpMeister.doNotReequip~=true
+    end},ActionQueueTidyIntent={handRequestRevision=function()return 1 end},
+        ActionQueuePolicy={isCarriedContainer=function(container)return container==bagSource end}}
+    env.ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,from,to)
+        return {character=player,item=item,srcContainer=from,destContainer=to,setAllowMissingItems=function()end}
+    end}
+    local restore=setfenv(assert(loadstring(source:sub(1,stop-1)..'return restore','@'..path)),env)()
+    local receipt=receipts[#receipts]
+    local function ticket()
+        return {actor=actor,root=root,input=receipt.input,output=receipt.output,paid=true,token={},queue=q,
+            generation=1,revision=1,source=bagSource,bag=bag}
+    end
+    restore(ticket())
+    assert(#q.queue==1 and q.queue[1].item==root:getItemById(receipt.output)and q.queue[1].destContainer==bagSource,
+        'paid exact compost output lost its eligible origin return')
+    q.queue={};personal.P4TidyUpMeister.doNotReequip=true
+    local paidCount,paidAmount=#receipts,pile.amount
+    restore(ticket())
+    assert(#q.queue==0 and root:getItemById(receipt.output)==actor.primary and #receipts==paidCount and pile.amount==paidAmount,
+        'late personal opt-out returned the new compost output or repaid its native conversion')
 end
 if TestCoverage then TestCoverage('source-contract','passed') end
 print('PASS native compost consumes one sack, identifies its exact filled result and never pays twice')

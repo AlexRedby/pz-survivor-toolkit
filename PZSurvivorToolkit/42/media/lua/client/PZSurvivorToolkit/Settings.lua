@@ -89,9 +89,16 @@ options:addTitle(getText("UI_options_PZSurvivorToolkit_inventory_title"))
 local queueOption = options:addTickBox("ActionQueue",
     getText("UI_options_PZSurvivorToolkit_queue"), true,
     getText("UI_options_PZSurvivorToolkit_queue_tooltip"))
-local openingOutputs, dismantleOutputs, forceReequipOption
+local openingOutputs, dismantleOutputs, forceReequipOption, restorationContextOption, restorationDebugOption
 local p4Selected = getActivatedMods():contains("P4TidyUpMeister")
 if not p4Selected then
+    restorationContextOption = options:addTickBox("RestorationContextMenu", getText("UI_PZST_RestorationContextMenu"), true,
+        getText("UI_PZST_RestorationContextMenuTooltip"))
+    restorationDebugOption = options:addComboBox("RestorationDebugOutput", getText("UI_PZST_RestorationDebugOutput"),
+        getText("UI_PZST_RestorationDebugOutputTooltip"))
+    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugOff"), true)
+    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugLog"), false)
+    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugHalo"), false)
     forceReequipOption = options:addTickBox("ForceReequip", getText("UI_PZST_ForceReequip"), false,
         getText("UI_PZST_ForceReequipTooltip"))
     openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
@@ -250,11 +257,25 @@ function Settings.actionQueue()
     return queueOption:getValue() == true
 end
 
--- P4 keeps the per-player opt-out in saved character data.
-function Settings.automaticRestoration(actor)
-    if not actor or p4Selected or P4TidyUpMeister ~= nil then return false end
+-- The saved character decision is independent of which mod owns general returns.
+function Settings.personalRestoration(actor)
+    if not actor then return false end
     local state = actor:getModData().P4TidyUpMeister
     return state == nil or type(state) == "table" and state.doNotReequip ~= true
+end
+
+function Settings.automaticRestoration(actor)
+    if p4Selected or P4TidyUpMeister ~= nil then return false end
+    return Settings.personalRestoration(actor)
+end
+
+function Settings.restorationContextMenu()
+    return restorationContextOption ~= nil and restorationContextOption:getValue() == true
+end
+
+function Settings.restorationDebugLevel()
+    local level = restorationDebugOption and restorationDebugOption:getValue()
+    return (level == 2 or level == 3) and level or 1
 end
 
 function Settings.forceReequip()
@@ -351,4 +372,8 @@ end
 
 function Settings.bulkRemoveAttachments()
     return bulkRemoveAttachmentsOption:getValue() == true
+end
+
+if not p4Selected and Events and Events.OnGameBoot then
+    require("PZSurvivorToolkit/RestorationSettingsMigration").install(options)
 end

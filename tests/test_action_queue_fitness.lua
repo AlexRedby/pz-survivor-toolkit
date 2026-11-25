@@ -70,6 +70,10 @@ createItemTransaction=function()error('fixture never requests native transaction
 removeItemTransaction=function()end
 isClient=function()return client end;isServer=function()return false end
 PZSurvivorToolkit.Settings.actionQueue=function()return enabled end
+local optedOut={}
+local p4GeneralOwned=false
+PZSurvivorToolkit.Settings.personalRestoration=function(actor)return actor~=nil and optedOut[actor]~=true end
+PZSurvivorToolkit.Settings.automaticRestoration=function(actor)return not p4GeneralOwned and PZSurvivorToolkit.Settings.personalRestoration(actor)end
 getTimestampMs=function()return now end
 getCore=function()return {isTutorial=function()return false end,getGameMode=function()return 'Sandbox' end}end
 local quantizedCalendar=false
@@ -441,7 +445,7 @@ end
 local function reset()
     for _,callback in ipairs(menuCallbacks)do callback()end
     player.primary,player.secondary=nil,nil;player.worn={};player.inventory=container();player.vars={}
-    enabled,client,receipt=true,false,nil
+    enabled,client,receipt=true,false,nil;optedOut[player]=nil;p4GeneralOwned=false;P4TidyUpMeister=nil
     currentExercise=nil
     preparationReceipts={}
     player.sitting=false
@@ -1403,7 +1407,7 @@ print('PASS native queue-disabled ground storage, closed-window restoration, dis
 
 -- Native queue-off UI keeps its original action order. Power correction is
 -- earned only by the exact native original-light return and its effect receipt.
-for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','host-late-receipt','host-rejected-receipt'}) do
+for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','host-late-receipt','host-rejected-receipt','sp-optout','host-optout-late-receipt'}) do
  reset();enabled=false;client=mode:find('host')~=nil
  torch=item('Torch');torch.canBeActivated=function()return true end
  torch.active=mode~='sp-captured-off';player.primary=torch
@@ -1420,24 +1424,26 @@ for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','h
  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
  assert(player.primary==prop,'native exercise prop did not replace the original light')
  q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil)
+ if mode=='sp-optout'then optedOut[player]=true end
  equipmentTick();removeCurrent(q)
  local powerReturn
  for _,action in ipairs(q.queue)do if action.Type=='ISEquipWeaponAction'and action.item==torch then powerReturn=action end end
  assert(powerReturn,'native UI did not emit an exact original Torch restore')
- if mode=='host-late-receipt' or mode=='host-rejected-receipt' then
+ if mode=='host-late-receipt' or mode=='host-rejected-receipt' or mode=='host-optout-late-receipt' then
   while q.queue[1]~=powerReturn do runCurrent(q)end
   powerReturn.action=nativeAction();q.current=powerReturn
   nextTransaction=nextTransaction+1
   powerReturn.toolkitNativeTransaction,powerReturn.toolkitNativeKind=nextTransaction,'ISEquipWeaponAction'
-  local powerReceipt={state=mode=='host-late-receipt'and 'started'or 'rejected',action=powerReturn}
+  local powerReceipt={state=mode~='host-rejected-receipt'and 'started'or 'rejected',action=powerReturn}
   preparationReceipts[powerReturn]=powerReceipt
   lifecycle.begin(powerReturn,'perform');assert(powerReturn:complete());lifecycle.finish(powerReturn,'perform',true)
   assert(player.primary==torch and torch:isActivated(),'unconfirmed/rejected native output changed captured power state')
   removeCurrent(q)
-  if mode=='host-late-receipt'then powerReceipt.state='completed';equipmentTick();assert(not torch:isActivated(),'completed exact native return receipt did not release power correction')end
+  if mode=='host-optout-late-receipt'then optedOut[player]=true;powerReceipt.state='completed';equipmentTick();assert(torch:isActivated(),'opt-out emitted late Toolkit power correction')
+  elseif mode=='host-late-receipt'then powerReceipt.state='completed';equipmentTick();assert(not torch:isActivated(),'completed exact native return receipt did not release power correction')end
  end
  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
- assert(player.primary==torch and torch:isActivated()==(mode=='host-rejected-receipt'),
+ assert(player.primary==torch and torch:isActivated()==(mode=='host-rejected-receipt'or mode=='sp-optout'or mode=='host-optout-late-receipt'),
   'native UI correction lost original Torch intent or bypassed the exact return receipt: '..mode)
 end
 enabled=true
@@ -1543,6 +1549,89 @@ for _,mode in ipairs({'sp','host-replica','host-prop-replica','host-wrong-member
 end
 enabled=true
 print('PASS native disabled Fitness observed pickup/Host hand sync, fresh carrier and failed/stale/missing-source guards')
+
+
+-- Personal opt-out applies to Toolkit additions, not the workout/native UI.
+for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
+ for _,when in ipairs({'before','after-pickup'})do
+  reset();enabled=kind=='managed';client=kind=='standalone-host'
+  local bag=item('Bag_Schoolbag',nil,'BACK');local prop=item('DumbBell',bag.inner)
+  local original=item('Hammer');local secondary=item('Screwdriver')
+  player.worn.BACK=bag;player.primary,player.secondary=original,secondary
+  if when=='before'then optedOut[player]=true end
+  local body
+  if enabled then
+   local requestAction;requestAction,q,window=request('bicepscurl',10);expand(requestAction,q);body=reachExercise(q)
+   assert(fitnessQueue.isManaged(body),'personal setting invalidated the native managed workout')
+  else
+   q=f.queue(head());window=panel('bicepscurl',10);assert(window:equipItems())
+   window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
+   for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+  end
+  assert(prop:getContainer()==player.inventory and bag:getWorldItem(),'opt-out changed real preparation')
+  optedOut[player]=true
+  if body then
+   assert(fitnessQueue.isManaged(body),'late personal opt-out invalidated running body authority')
+   finish(q,body)
+  else
+   q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil);equipmentTick();removeCurrent(q)
+   for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+  end
+  assert(bag:getWorldItem()and not player.worn.BACK and prop:getContainer()==player.inventory,
+   'personal opt-out issued Toolkit storage/prop restoration: '..kind..':'..when)
+  if body then assert(player.primary==prop,'opt-out emitted managed original-hand cleanup')
+  else assert(player.primary==original and player.secondary==secondary,'opt-out suppressed original native UI hand restoration')end
+ end
+end
+
+-- Fitness existed alongside P4: ownership suppression must not disable its
+-- own storage/hand cleanup when the character still wants restoration.
+for _,managed in ipairs({true,false})do
+ reset();enabled=managed;p4GeneralOwned=true;P4TidyUpMeister={}
+ assert(not PZSurvivorToolkit.Settings.automaticRestoration(player)and PZSurvivorToolkit.Settings.personalRestoration(player))
+ local bag=item('Bag_Schoolbag',nil,'BACK');local prop=item('DumbBell',bag.inner);local original=item('Hammer')
+ player.worn.BACK=bag;player.primary=original
+ if managed then
+  pending,q,window=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q);finish(q,workout)
+ else
+  q=f.queue(head());window=panel('bicepscurl',10);assert(window:equipItems())
+  window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
+  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+  q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil);equipmentTick();removeCurrent(q)
+  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ end
+ assert(player.primary==original and player.worn.BACK==bag and prop:getContainer()==bag.inner and not bag:getWorldItem(),
+  'P4 general ownership suppressed existing Fitness storage/hand/prop restoration')
+end
+
+-- Turning off after a storage return started must not revoke its native effect.
+reset()
+backpack=item('Bag_Schoolbag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner);player.worn.BACK=backpack
+pending,q=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q)
+workout:forceStop();removeCurrent(q);runCurrent(q)
+local paidPickup=assert(q.queue[1]);assert(paidPickup.Type=='ISInventoryTransferAction' and settlement.requiredStep(paidPickup))
+paidPickup.action=nativeAction();paidPickup.action.isStarted=function()return false end;optedOut[player]=true
+assert(not fitnessQueue.canSkip(paidPickup),'opt-out skipped an allocated native return before start')
+paidPickup.action.isStarted=function()return true end
+assert(fitnessQueue.isManaged(paidPickup) and not fitnessQueue.canSkip(paidPickup),
+ 'opt-out invalidated already-started native return authority')
+runCurrent(q)
+assert(backpack:getContainer()==player.inventory and not backpack:getWorldItem(),'already-started native storage pickup did not finish')
+for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+assert(not player.worn.BACK and player.primary==dumbbell and dumbbell:getContainer()==player.inventory,
+ 'opt-out emitted follow-up rewear/prop cleanup after the paid pickup')
+
+-- The existing optional-Wear consumer can discard only its own waiting return.
+reset();q=f.queue(head())
+backpack=item('Bag_Schoolbag',nil,'BACK')
+local optionalWear=PZSurvivorToolkit.FitnessEquipment.rewear(player,backpack,{id=backpack.id,kind=backpack:getFullType(),slot='BACK'})
+local manualWear=ISWearClothing:new(player,backpack)
+q.queue[2],q.queue[3]=optionalWear,manualWear;optedOut[player]=true
+PZSurvivorToolkit.FitnessEquipment.skipDisplacedWear(q,q.current)
+assert(q.queue[2]==manualWear and q:indexOf(optionalWear)==-1 and not player.worn.BACK,
+ 'opt-out retained an optional waiting rewear or consumed an ordinary native wear')
+reset()
+print('PASS personal Fitness opt-out suppresses Toolkit returns, preserves native UI hands and started native work')
 
 -- Execute the selected cart equipment/drop wrappers after Fitness captures native callbacks,
 -- exactly as the full mod pack's OnGameStart does. Source pins and the production

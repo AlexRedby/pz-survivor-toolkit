@@ -341,6 +341,23 @@ for _,metal in ipairs({true,false})do
     assert(f.player.primary==primary and f.player.secondary==secondary,'removed-target terminal did not restore previous grips')
     if metal then assert(f.player:getWornItems():contains(f.helmet),'removed-target terminal lost prior headwear')end
 end
+
+-- After an admitted Host body loses its target, an opt-out suppresses its
+-- optional cleanup while the original completion still owns its queue tail.
+do
+    local f,_,_,hammer,saw,body,_,props=prep(false,false,true)
+    f.env.ISInventoryPaneContextMenu.readItem(f.book(998,f.inventory),0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=117,'ISMoveablesAction'
+    f.acknowledge(body,'started')
+    f.controls.enabled=false
+    assert(body:complete());props.removed=true
+    assert(not body:isValid() and f.queue.toolkitCancel==body,'opt-out discarded the in-flight native body')
+    f.remove(body);f.acknowledge(body,'completed');f.queue:tick();drive(f,tail)
+    assert(f.queue.current==tail and hammer.container==f.inventory and saw.container==f.inventory,
+        'opt-out lost the independent tail or returned a borrowed tool')
+end
 -- Removal by somebody else can end this action without a successful terminal.
 -- It never earns world outputs/automatic equipment returns or replays scrap.
 do

@@ -51,6 +51,24 @@ local function dispatchMenu()
  assert(tail and(not body or tail.toolkitQueueOperation~=body.toolkitQueueOperation),'independent native tail missing')
  evidence.independentTail=true;raw('PRODUCER',{case=ids.case,actions=evidence.actions})
 end
+local function disableFromWorldMenu(actor)
+ local menu=assert(ISWorldObjectContextMenu.createMenu(actor:getPlayerNum(),{assert(F.object(ids))},40,40,false))
+ local label=getText('UI_PZST_DisableRestoration')
+ local function findOption(context)
+  for _,option in ipairs(context.options)do
+   if option.name==label and option.target==actor then return option end
+   if option.subOption then
+    local child=context:getSubMenu(option.subOption)
+    local nested=child and findOption(child)
+    if nested then return nested end
+   end
+  end
+ end
+ local option=assert(findOption(menu),'automatic return switch missing from world menu')
+ assert(T.Settings.automaticRestoration(actor)and not option.notAvailable)
+ option.onSelect(option.target,option.param1);menu:hideAndChildren()
+ assert(not T.Settings.automaticRestoration(actor),'world switch did not disable automatic returns')
+end
 local function produce()
  local actor=getPlayer();if ids.repair then for _,perk in ipairs({Perks.Woodwork,Perks.MetalWelding})do actor:setPerkLevelDebug(perk,10);actor:getXp():setXPToLevel(perk,10)end end;local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);options:getOption('ForceReequip'):setValue(ids.forceReequip);actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
  for _,id in ipairs({ids.tailId,ids.leadId})do local book=assert(F.find(actor,id));actor:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1);book:setAlreadyReadPages(book:getNumberOfPages()-1)end
@@ -104,6 +122,10 @@ Events.OnTick.Add(function()
    if not body then for _,a in ipairs(q().queue)do if a.Type=='ISMoveablesAction'and a.mode==ids.mode then body=a;assert(body.object==F.object(ids),'deferred target differs');evidence.expanded=true end end end
    if q().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
     evidence.bodyProgress=true;evidence.duration=body.maxTime
+    if string.find(ids.case,'optout-after-pickup',1,true)and not evidence.contextOptout then
+     assert(p:getPrimaryHandItem():getID()==ids.hammerId and p:getSecondaryHandItem():getID()==ids.sawId)
+     disableFromWorldMenu(p);evidence.contextOptout=true
+    end
     if ids.metal then local mask=assert(F.find(p,ids.sawId));local oldHat=assert(F.find(p,ids.oldHatId));assert(p:isEquippedClothing(mask)and not p:isEquippedClothing(oldHat),'native mask did not replace conflicting old helmet');evidence.maskReplaced=true end
     if ids.manual and not evidence.manualOverride then
      local replacement=assert(F.find(p,ids.overrideId));ISInventoryPaneContextMenu.OnPrimaryWeapon({replacement},p:getPlayerNum());evidence.manualOverride=true

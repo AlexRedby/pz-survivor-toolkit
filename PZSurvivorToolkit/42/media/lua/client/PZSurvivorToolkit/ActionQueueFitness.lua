@@ -303,8 +303,14 @@ local function startExercise(player,saved)
  add(action,saved,'exercise')
  records[action].fitnessState=action.fitness:getCurrentExe()
 end
+local function allowAutomaticCleanup(player,saved)
+ if Toolkit.Settings.personalRestoration(player) then return true end
+ if activationEpisodes[player]==saved then activationEpisodes[player]=nil end
+ return false
+end
 local function activation(player,saved)
  if not unchanged() then return end
+ if not allowAutomaticCleanup(player,saved) then return end
  local seen={}
  for _,ref in pairs(saved.restoreHands or {}) do
   local item=root(player,ref)
@@ -382,6 +388,7 @@ end
 local function restore(player,saved)
  if not saved.before or saved.restored or not unchanged() or player:isDead() then return end
  saved.restored=true
+ if not allowAutomaticCleanup(player,saved) then return end
  local hands,bags,prop={}, {}, false
  for _,entry in ipairs(saved.preparations) do
   if Settlement.earned(entry.handle) then
@@ -421,6 +428,7 @@ end
 local function cleanup(player,saved)
  if not saved.before or saved.cleanupQueued or not unchanged() or player:isDead() then return end
  saved.cleanupQueued=true
+ if not allowAutomaticCleanup(player,saved) then return end
  local storage={}
  for _,entry in ipairs(saved.preparations) do
   if entry.kind=='drop' and Settlement.earned(entry.handle) then storage[#storage+1]=entry.storage end
@@ -633,6 +641,9 @@ classes.ISFitnessAction.methods.update=class.update
 function Fitness.canSkip(action)
  local record=validRecord(action)
  if not record or record.started or (action.action and action:isStarted()) then return false end
+ if record.stage=='cleanup' and not Toolkit.Settings.personalRestoration(action.character) then
+  return not action.action and not action.started
+ end
  if record.storage then
   if action.Type=='ISDropWorldItemAction' then
    if not Equipment.canDrop(action.character,record.storage,action.sq) then record.saved.unavailable=true;return true end

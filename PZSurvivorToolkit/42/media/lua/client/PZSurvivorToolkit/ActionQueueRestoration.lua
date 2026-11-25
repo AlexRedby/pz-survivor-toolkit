@@ -7,6 +7,15 @@ Toolkit.ActionQueueRestoration = Restoration
 local enqueue = Settlement.enqueueBorrowedReturn
 local capture, origin = Proof.captureBindings, Proof.closure
 local borrowedReturns
+local function enabled(actor)
+    local settings=Toolkit.Settings
+    return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(actor)==true
+end
+-- Settlement alone identifies an exact already-executing optional return.
+-- This phase preserves its proof; every new admission still reads preference.
+local function optionalEnabled(actor,phase)
+    return phase=='executing' or enabled(actor)
+end
 
 -- Snapshot before any source checks, native constructors or family callbacks.
 -- Handles remain opaque: neither copied fields nor a producer flag earn a loan.
@@ -282,6 +291,7 @@ end
 Restoration.ownsFluidPreparation = ownsFluidPreparation
 
 local function observeFluid(action, callback)
+    if not enabled(action.character) then return false end
     local watch, saved = nativeLease()
     if not watch or not origin(callback, "ISFluidContainerMenu.lua") or firstLine(callback) ~= 51
         or not sourceMatches("media/lua/client/ISUI/ISFluidContainerMenu.lua",2426256310,nil,true) then return false end
@@ -313,7 +323,7 @@ local function observeFluid(action, callback)
         local contract = saved.inspect(action)
         if type(contract) ~= "table" or contract.knownInputs == false or not live() then return false end
         local id, kind = item:getID(), item:getFullType()
-        local function lease(preparation, body)
+        local function lease(preparation, body, phase)
             if not live() or preparation ~= pickup or body ~= action or body.character ~= actor
                 or pickup.character ~= actor or pickup.toolkitQueueOperation ~= token or body.toolkitQueueOperation ~= token
                 or not saved.matches(body) then return false end
@@ -321,6 +331,7 @@ local function observeFluid(action, callback)
             if not current or current:getID() ~= id or current:getFullType() ~= kind
                 or current ~= item and not isClient() or actor:isEquipped(current)
                 or not saved.carried(pickup.srcContainer,actor) then return false end
+            if not optionalEnabled(actor,phase) then return false,'opted-out' end
             return live()
         end
         return planOptional(action,lease,contract,resolve) == true
@@ -391,6 +402,7 @@ observeNative = function(action)
     if not selectMenuRoles(watch) then return false end
     if line ~= (method == "readItem" and nativeReadRole or nativeWringRole) or not watch() then return false end
     installOwnIntent(saved)
+    if method=="onWringClothing" and not enabled(action.character) then return false end
     if method ~= "onWringClothing" or action.Type ~= "ISWringClothing" then remember(action, saved.inspect) end
     if method == "onWringClothing" and action.Type == "ISWringClothing" then
         local token = action.toolkitQueueOperation
@@ -419,7 +431,7 @@ observeNative = function(action)
             or not matches(action) or not watch() or not bodyWatch() then return false end
         -- This lease survives the synchronous producer. No later completion can
         -- reconstruct producer authority from public action fields.
-        local function lease(pickup, body)
+        local function lease(pickup, body, phase)
             if not watch() or not bodyWatch() or P4TidyUpMeister ~= nil then return false,"source" end
             local listed, currentMods = pcall(activatedMods)
             if not listed or not currentMods or type(currentMods.contains) ~= "function" then return false,"mod-list" end
@@ -439,6 +451,7 @@ observeNative = function(action)
             if not (pickup.item == item or isClient() and pickup.item and pickup.item:getID() == item:getID()
                 and pickup.item:getFullType() == item:getFullType()) then return false,"pickup-item" end
             if pickup.character ~= actor or not matches(body) then return false,"callback" end
+            if not optionalEnabled(actor,phase) then return false,'opted-out' end
             return watch() and bodyWatch()
         end
         return planOptional(action, lease, contract) == true

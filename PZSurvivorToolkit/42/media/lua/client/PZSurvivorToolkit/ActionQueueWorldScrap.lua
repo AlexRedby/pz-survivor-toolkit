@@ -54,11 +54,14 @@ local function sameWorn(actor,snapshot)
     for slot in pairs(current) do if not snapshot[slot] then return false end end
     return true
 end
-local function live(episode)
+local function owned(episode)
     local actor=episode.actor
-    return episode.source() and enabled(actor) and getSpecificPlayer(actor:getPlayerNum())==actor
+    return episode.source() and getSpecificPlayer(actor:getPlayerNum())==actor
         and not actor:isDead() and not actor:isAsleep() and actor:getInventory()==episode.root
         and ISTimedActionQueue.queues[actor]==episode.queue
+end
+local function live(episode)
+    return enabled(episode.actor) and owned(episode)
 end
 local function command(episode,callback)
     local function ready()
@@ -805,8 +808,11 @@ end
 -- clothing, outputs or the cancelled world action.
 function Scrap.stopped(action,queue)
     local episode=action[bodyMarker] or action[memberMarker]
-    if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not live(episode) then return end
+    if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not owned(episode) then return end
+    -- The server may have removed the target before Done reaches this client.
+    -- The admitted body's receipt still protects later actions after opt-out.
     if preserveRemovedTarget(episode,action,queue) then return end
+    if not enabled(episode.actor) then return end
     episode.stopped=true
     if queue.toolkitGroupCancel or queue.toolkitCancel or not Toolkit.Settings.forceReequip() or episode.stopScheduled then return end
     episode.stopScheduled=true

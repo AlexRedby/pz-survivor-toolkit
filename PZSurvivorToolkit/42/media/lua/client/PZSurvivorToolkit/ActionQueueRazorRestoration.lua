@@ -10,8 +10,13 @@ local Shared = require 'PZSurvivorToolkit/ActionQueueSharedTool'
 local installed = false
 local commandMarker = {}
 
-function Razor.enabled()
-    return installed
+local function enabled(actor)
+    local settings=Toolkit.Settings
+    return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(actor)==true
+end
+
+function Razor.enabled(actor)
+    return installed and (actor==nil or enabled(actor))
 end
 
 local function command(actor, callback)
@@ -146,6 +151,7 @@ end
 local function restore(episode, parent)
     local settlement, ops = Toolkit.ActionQueueSettlement, Toolkit.ActionQueueOperations
     local actor, loan = episode.actor, episode.loan
+    if not enabled(actor) then return end
     local function report(stage, value)
         if episode.generator and Generator.trace then pcall(Generator.trace, episode.equip, stage, value) end
     end
@@ -157,7 +163,7 @@ local function restore(episode, parent)
     local function hands(_, incoming, bothHands) return episodeHands(episode, incoming, bothHands) end
     local revision = Toolkit.ActionQueueTidyIntent.handRequestRevision
     local function eligible()
-        return episode.source() and revision(actor, episode.bothHands) == episode.revision
+        return enabled(actor) and episode.source() and revision(actor, episode.bothHands) == episode.revision
     end
     if not eligible() then Generator.cancel(episode.generator); return end
     local proposal, plan = Hand.propose(episode.hand, hands(actor))
@@ -250,7 +256,7 @@ local function restore(episode, parent)
     if not effect then report('return', 'effect-unobserved'); return end
     if not loan then ISTimedActionQueue.add(action); return end
     local continuation = command(actor, function()
-        if settlement.earned(effect) then settlement.enqueueBorrowedReturn(loan) end
+        if enabled(actor) and settlement.earned(effect) then settlement.enqueueBorrowedReturn(loan) end
     end)
     ops.adopt(continuation, token)
     if settlement.inheritCleanup(continuation, parent)

@@ -116,7 +116,11 @@ local now=0
 function getTimestampMs() return now end
 openingOption=true;dismantleOption=true
 PZSurvivorToolkit.Settings={restoreOpeningOutputs=function() return openingOption end,
- restoreDismantleOutputs=function() return dismantleOption end}
+ restoreDismantleOutputs=function() return dismantleOption end,
+ automaticRestoration=function(player)
+    local state=player:getModData().P4TidyUpMeister
+    return not P4TidyUpMeister and (not state or not state.doNotReequip)
+ end}
 PZSurvivorToolkit.ActionQueuePolicy={isCarriedContainer=function(value) return value.carried end}
 PZSurvivorToolkit.ActionQueueCraft={supports=function() return true end,supportsRecipeOutputPlacement=function() return true end}
 local observer
@@ -328,7 +332,8 @@ tick();assert(#transfers==1)
 
     def test_meal_capacity_source_loss_and_unproved_pickup(self):
         for change in ('action.bulkMeal=true', 'bag.room=false', 'bag.carried=false',
-                       'openingOption=false', 'queue.toolkitOperationGeneration=1'):
+                       'openingOption=false', 'actor.modData.P4TidyUpMeister={doNotReequip=true}',
+                       'queue.toolkitOperationGeneration=1'):
             with self.subTest(change=change):
                 self.setUp()
                 self.run_lua("local action=makeAction(recipe('UnpackBoxOfAdhesiveBandages',true),{item(1,'Base.Input',bag)});PZSurvivorToolkit.ActionQueueRecipeOutputs.capture(action);runAction(action);" + change + ";tick();assert(#transfers==0)")

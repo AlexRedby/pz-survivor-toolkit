@@ -228,5 +228,29 @@ do
     assert(not t.ActionQueueSettlement.planOptionalReturn(f.body,function()return true end,{},function()calls=calls+1;return f.neighbor end)
         and calls==0,'foreign resolver must be rejected before invocation')
 end
+-- Personal opt-out retires an intentional still-queued empty-vessel return
+-- quietly. Native emptying remains paid and an independent drink stays queued.
+for _,disabled in ipairs({false,true})do
+    local f=loan(false,disabled,true)
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.start(f.body);f.dispatch(f.body,'perform')
+    assert(f.fluid.amount==0 and f.queue.current==f.tail and not f.returned.action
+        and f.item.container==f.inventory and #f.effects==1,
+        'personal opt-out started a new empty-vessel return or lost the paid native pour')
+    assert(#f.env.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(f.player)==0,
+        'intentional empty-vessel opt-out became a failed return notice')
+end
+for _,disabled in ipairs({false,true})do
+    local f=loan(true,disabled,true)
+    f.start(f.body);assert(f.body:complete());f.dispatch(f.body,'perform')
+    f.start(f.returned)
+    local transaction=assert(f.transactions[f.returned.transactionId])
+    assert(transaction.status=='pending','empty-vessel return did not submit its native transaction')
+    f.player:getModData().P4TidyUpMeister.doNotReequip=true
+    f.deliver(f.returned);f.dispatch(f.returned,'perform')
+    assert(transaction.status=='done'and f.item.container==f.source and f.fluid.amount==0
+        and f.queue.current==f.tail and #f.effects==2,
+        'personal opt-out interrupted or replayed an executing empty-vessel return')
+end
 if TestCoverage then TestCoverage('source-contract','passed')end
 print('PASS consumable restoration native food portions, no resurrection, empty vessel, exact neighbors and editor modes')
