@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.45
+
+- Cutting wall vines now returns a borrowed cutter and restores the previous grip. Queued bush and vine cuts can share the same cutter.
+
 ### 0.2.44
 
 - Without P4 Tidy Up Meister, Toolkit carries over restoration settings and lets each character enable or disable automatic item returns from the world context menu.

@@ -28,6 +28,7 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         if not CleanUIInventoryContextMenuSource then nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')end
         if bush then
             native('shared/TimedActions/ISRemoveBush.lua')
+            native('client/TimedActions/WalkToTimedAction.lua')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doRemovePlant = function(')
         end
         e.ISMoveableSpriteProps={}
@@ -136,25 +137,59 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         scrap.installPlants()
         e.predicateCutPlant=function(item)return item==hammer and not item:isBroken()end
         e.luautils.walkAdj=function()return true end
+        e.luautils.stringStarts=function(value,prefix)return value:sub(1,#prefix)==prefix end
+        e.getGameSpeed=function()return 1 end
+        p.getPathFindBehavior2=function()return {pathToLocation=function()end,cancel=function()end}end
+        local nativeCell=e.getCell
+        local tops={}
+        e.getCell=function()return {getGridSquare=function(_,x,y,z)
+            if z==1 then return tops[x]end
+            return nativeCell():getGridSquare(x,y,z)
+        end}end
         e.WeaponCategory={AXE='axe'}
         e.addSound=function()end
         e.ZombRand=function()return 0 end
         hammer.getScriptItem=function()return {containsWeaponCategory=function()return true end}end
         hammer.getCondition=function()return 10 end
-        local function plot(square)
-            local object={getProperties=function()return {has=function()return true end}end}
+        local function vineSprite()
+            local parent={getName=function()return 'f_wallvines_fixture'end}
+            return {parent=parent,getParentSprite=function(self)return self.parent end}
+        end
+        local function plot(square,vine)
+            local object={getProperties=function()return {has=function()return not vine end}end}
             object.getSprite=function()return object end
+            object.getSquare=function()return square end
+            object.getObjectIndex=function()return 0 end
             square.plant=object
+            square.attachment=vine and vineSprite()or nil
+            object.getAttachedAnimSprite=function()return f.list(square.attachment and {square.attachment}or{})end
+            object.RemoveAttachedAnim=function(_,index)
+                assert(index==0 and square.attachment and p.primary==hammer,'vine cut executed with the wrong item')
+                square.attachment=nil
+            end
+            object.transmitUpdatedSpriteToClients=function()end
             square.getObjects=function()return f.list({square.plant})end
             square.transmitRemoveItemFromSquare=function(_,removed)
                 assert(removed==object and p.primary==hammer,'cut executed with the wrong item')
                 square.plant=nil
             end
+            square.removeErosionObject=function(_,kind)assert(kind=='WallVines')end
             square.AddWorldInventoryItem=function()end
             return square
         end
-        local first,second=plot(f.origin),plot(f.adjacent)
-        local function cut(square)e.ISWorldObjectContextMenu.doRemovePlant(p,square,false)end
+        f.plotPlant=plot;f.vineSprite=vineSprite
+        f.plantTop=function(square)
+            local top={getX=square.getX,getY=square.getY,getZ=function()return 1 end}
+            tops[square:getX()]=plot(top,true)
+            return top
+        end
+        local vine=bush=='vine'
+        local first,second=plot(f.origin,vine),plot(f.adjacent,vine)
+        if vine then f.vineTop=f.plantTop(first)end
+        local function cut(square,wallVine)
+            if wallVine==nil then wallVine=vine end
+            e.ISWorldObjectContextMenu.doRemovePlant(p,square,wallVine)
+        end
         cut(first)
         return f,primary,secondary,hammer,cut,first,second
     end
@@ -209,7 +244,7 @@ local function drive(f,untilAction,allowRefused)
             assert(allowRefused,'unexpected native transfer refusal')
             f.remove(a);q:tick()
         else
-        if a.Type=='ISPathFindAction'then
+        if a.Type=='ISPathFindAction'or a.Type=='ISWalkToTimedAction'then
             a.action.setPathfinding=function()end;a.action.setAllowedWhileDraggingCorpses=function()end
         end
         f.start(a)
@@ -246,6 +281,94 @@ for _,editor in ipairs({true,false}) do
         assert(tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
             'the early second click lost the borrowed tool or original grips')
     end
+end
+-- The unchanged selector and native body remove lower/upper vine sprites,
+-- including early mixed clicks. Cleanup returns the actual cutter and original
+-- grips before the independent reader starts, with the queue editor disabled too.
+for _,editor in ipairs({true,false})do
+    for _,sequence in ipairs({'vine','bush-vine','vine-bush'})do
+        local startsVine=sequence~='bush-vine'
+        local endsVine=sequence~='vine-bush'
+        local f,primary,secondary,tool,cut,first,second=prep(editor,false,false,false,nil,startsVine and 'vine'or true)
+        f.plotPlant(second,endsVine)
+        cut(second,endsVine)
+        local deferred=f.queue.queue[#f.queue.queue]
+        assert(f.env.PZSurvivorToolkit.ActionQueueDefinitions.describe(deferred).signature
+            =='UI_PZSurvivorToolkit_queue_native_ISRemoveBush','deferred mixed cut lost its native presentation')
+        f.env.ISInventoryPaneContextMenu.readItem(f.book(998,f.inventory),0)
+        local tail=f.queue.queue[#f.queue.queue]
+        drive(f,tail)
+        assert(startsVine and first.plant and not first.attachment or not startsVine and not first.plant,
+            'first native plant cut did not complete')
+        assert(endsVine and second.plant and not second.attachment or not endsVine and not second.plant,
+            'deferred native plant cut did not complete')
+        if startsVine then assert(not f.vineTop.attachment,'native vine cut lost the upper sprite')end
+        assert(f.queue.current==tail and tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
+            'plant cleanup lost the borrowed cutter, original grips or independent tail')
+        drive(f)
+        assert(f.player.readItem,'plant cleanup discarded the independent reader')
+    end
+end
+-- A deferred click owns the exact lower and upper attachments. Stock pools
+-- sprite instances, so retaining an instance while replacing its parent sprite
+-- must refuse the click just like replacing the whole attachment.
+for _,editor in ipairs({true,false})do
+    for _,changed in ipairs({'lower-instance','lower-parent','upper-instance','upper-parent'})do
+        local f,primary,secondary,tool,cut,first,second=prep(editor,false,false,false,nil,'vine')
+        local upper=f.plantTop(second)
+        cut(second)
+        local selected=changed:find('upper',1,true)and upper or second
+        local originalWall,originalAttachment=selected.plant,selected.attachment
+        local originalParent=originalAttachment:getParentSprite()
+        if changed:find('parent',1,true)then selected.attachment.parent=f.vineSprite().parent
+        else selected.attachment=f.vineSprite()end
+        local replacement=selected.attachment
+        local replacementParent=replacement:getParentSprite()
+        assert(f.env.ISRemoveBush:getWallVineObject(selected)==originalWall,'replacement fixture changed the selected wall')
+        assert((replacement==originalAttachment)==(changed:find('parent',1,true)~=nil) and replacementParent~=originalParent,
+            'replacement fixture did not exercise the intended instance/parent identity change')
+        f.env.ISInventoryPaneContextMenu.readItem(f.book(998,f.inventory),0)
+        local tail=f.queue.queue[#f.queue.queue]
+        drive(f,tail)
+        assert(not first.attachment and second.attachment and upper.attachment and selected.plant==originalWall
+            and selected.attachment==replacement and selected.attachment:getParentSprite()==replacementParent,
+            'deferred vine cut removed an unselected lower/upper attachment')
+        assert(f.queue.current==tail and tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
+            'refused replacement cut lost cutter restoration or the independent tail')
+        drive(f)
+    end
+end
+-- Host replication removes vine attachments while the wall and an adjacent
+-- cuttable bush remain. Only the exact completed receipt earns the cutter
+-- return, and native removed-target cancellation must preserve the reader.
+for _,editor in ipairs({true,false})do
+    local f,primary,secondary,tool,_,first=prep(editor,false,true,false,nil,'vine')
+    local wall=first.plant
+    local bushSquare={getX=first.getX,getY=first.getY,getZ=first.getZ}
+    local bush=f.plotPlant(bushSquare,false).plant
+    bush.getSquare=function()return first end
+    first.getObjects=function()return f.list({wall,bush})end
+    local body
+    for _,action in ipairs(f.queue.queue)do if action.Type=='ISRemoveBush'then body=action end end
+    assert(body and body.wallVine,'native Host vine body missing')
+    f.env.ISInventoryPaneContextMenu.readItem(f.book(998,f.inventory),0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=117,'ISRemoveBush'
+    f.acknowledge(body,'started');assert(body:complete())
+    assert(not first.attachment and first.plant==wall and body:getBushObject(first)==bush,
+        'native vine completion removed the wall or adjacent bush')
+    assert(not body:isValid(),'native removed vine remained valid')
+    -- ISRemoveBush only returns false; Java then delivers stop. Unlike
+    -- ISMoveablesAction:isValid(), it does not call stop from its validator.
+    f.phase(body,'stop')
+    assert(f.queue.current==body and f.queue.toolkitCancel==body,'replicated vine removal discarded the admitted queue')
+    f.remove(body);f.queue:tick()
+    assert(f.queue.current==body and tool.container==f.inventory,'vine removal manufactured a successful terminal')
+    f.acknowledge(body,'completed');f.queue:tick();drive(f,tail)
+    assert(f.queue.current==tail and tool.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
+        'Host vine completion lost cutter restoration or independent reader')
+    drive(f)
 end
 for _,editor in ipairs({true,false})do
 for _,empty in ipairs({true,false})do

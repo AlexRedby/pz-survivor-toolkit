@@ -250,7 +250,7 @@ local function native(action,episode,continuingFuel)
     end
     if action.Type=='ISRemoveBush' then
         if episode.mode~='bush' or action.character~=episode.actor or action.square~=episode.target.square
-            or action.wallVine or getmetatable(action)~=ISRemoveBush or not plantBinding.current()
+            or action.wallVine~=episode.target.wallVine or getmetatable(action)~=ISRemoveBush or not plantBinding.current()
             or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
         for _,key in ipairs(plantBinding.methods) do
             if action[key]~=ISRemoveBush[key] then return false end
@@ -608,6 +608,9 @@ local function finish(episode)
     end
 end
 local function runEpisode(episode,callback,...)
+    -- The first queue-off dispatch retires old editor tokens. Do this before a
+    -- native approach joins the queue with the new preparation's shared token.
+    if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end
     active=episode
     local results=pack(pcall(callback,...))
     if results[1] then episode.finalizing=true;pcall(finish,episode) end
@@ -653,28 +656,52 @@ function Scrap.installPlants()
     for _,key in ipairs(methods) do
         if not Proof.closure(class[key],'ISRemoveBush.lua') then return end
     end
+    -- Stock removes one attachment here and one directly above. A wall stays
+    -- in place after cutting, and the engine can reuse the sprite instance.
+    local getVine,getBush=class.getWallVineObject,class.getBushObject
+    local function vineAt(square)
+        local wall,index=getVine(class,square)
+        if wall then
+            local sprite=wall:getAttachedAnimSprite():get(index)
+            return wall,sprite,sprite:getParentSprite()
+        end
+    end
+    local function sameVine(square,wall,sprite,parent)
+        local current,attachment,graphic=vineAt(square)
+        return current==wall and attachment==sprite and graphic==parent
+    end
+    local function deferredSelection(target)
+        local square=target.square
+        if not target.wallVine then return function() return getBush(class,square)==target.object end end
+        local function above() return getCell():getGridSquare(square:getX(),square:getY(),square:getZ()+1) end
+        local wall,sprite,parent=vineAt(square)
+        local upper,upperSprite,upperParent=vineAt(above())
+        return function()
+            return sameVine(square,wall,sprite,parent) and sameVine(above(),upper,upperSprite,upperParent)
+        end
+    end
     local function run(episode)
-        local actor, target = episode.actor, episode.target
-        if class:getBushObject(target.square)~=target.object then return end
-        return runEpisode(episode,callback,actor,target.square,false)
+        local target=episode.target
+        return runEpisode(episode,callback,episode.actor,target.square,target.wallVine)
     end
     local function selectPlant(actor,square,vine,...)
-        if active or vine or not actor or not enabled(actor) or not square or not plantBinding.current() then
+        if active or (vine~=nil and type(vine)~='boolean') or not actor or not enabled(actor) or not square or not plantBinding.current() then
             return callback(actor,square,vine,...)
         end
-        local target={square=square,object=class:getBushObject(square)}
+        local selector=vine and getVine or getBush
+        local target={square=square,object=selector(class,square),wallVine=vine}
         local ok,episode=pcall(prepare,actor,target,callback,'bush')
         if not ok or not episode then return callback(actor,square,vine,...) end
         for _,action in ipairs(episode.queue.queue) do
             local token=action.toolkitQueueOperation
             if token and token[plantOperation] then
                 local ops=Toolkit.ActionQueueOperations
+                local stillSelected=deferredSelection(target)
                 local deferred=ops.command(actor,function()
                     -- Native execution still owns the click if the automatic
                     -- restoration setting changes while the player waits.
-                    if not live(episode) then
-                        if class:getBushObject(square)==target.object then callback(actor,square,false) end
-                    else run(episode) end
+                    if not stillSelected() then return end
+                    if live(episode) then run(episode) else callback(actor,square,vine) end
                 end,{}, {fields={toolkitWorldOperation='cutBush'}})
                 ISTimedActionQueue.add(deferred)
                 if deferred.toolkitQueueOperation then deferred.toolkitQueueOperation[plantOperation]=true end
@@ -772,8 +799,10 @@ end
 -- queue until that terminal; missing objects alone grant no successful effect.
 local function removedTarget(episode,action)
     if episode.mode=='bush' then
-        return action==episode.body and native(action,episode) and not action:getBushObject(action.square)
-            and (not action.weapon or action.weapon:getCondition()>0)
+        if action~=episode.body or not native(action,episode)
+            or (action.weapon and action.weapon:getCondition()<=0) then return false end
+        if episode.target.wallVine then return not action:getWallVineObject(action.square) end
+        return not action:getBushObject(action.square)
     end
     return action==episode.body and action.Type=='ISMoveablesAction' and action.mode=='scrap'
         and action.object==episode.target.object and action.square==episode.target.square
