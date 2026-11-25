@@ -45,6 +45,7 @@ return function(client,options)
     local unrelated={ActionQueueCraft=true,ActionQueueGenerators=true,ActionQueueFire=true,ActionQueueWorld=true,
         ActionQueueHealth=true,ActionQueueFitness=true,ActionQueueAnimalStops=true,ActionQueueReading=true,
         ActionQueueMedia=true,ActionQueueRecovery=true}
+    if options.health then unrelated.ActionQueueHealth=nil end
     local p4={['P4TidyUpMeister']={P4TidySource,'client/P4TidyUpMeister.lua'},
         ['TimedActions/P4RestoreAction']={P4RestoreSource,'shared/TimedActions/P4RestoreAction.lua'},
         ['TimedActions/P4RestoreFloorAction']={P4RestoreFloorSource,'shared/TimedActions/P4RestoreFloorAction.lua'}}
@@ -572,7 +573,8 @@ return function(client,options)
     local nativeTransaction=90
     local function start(action,lateStarted)
         action.action.started=true
-        if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself')then
+        if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself'
+            or options.health and action.Type=='ISDisinfect')then
             -- Model the Java acknowledgement bridge, without replacing the
             -- native equip callbacks or the actual Lua receipt consumer.
             nativeTransaction=nativeTransaction+1

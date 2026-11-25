@@ -415,6 +415,143 @@ function Health.canPreserveStop(action)
     return childMatches(saved.kind, action)
 end
 
+-- Mini Health inserts the exact pickup and treatment after its panel action.
+-- Only disinfection can leave a dose in the original selected vessel here.
+local loanEnrollment, loanObservers, cleanupMarker = nil, false, {}
+function Health.ownsSupplyPickup(episode, action)
+    return episode ~= nil and episode == loanEnrollment and action == episode.pickup
+end
+
+local function restoreSupplies(actor)
+    local settings = Toolkit.Settings
+    return settings and settings.automaticRestoration and settings.automaticRestoration(actor) == true
+end
+
+local function medicalItem(loan)
+    local item = loan.root:getItemById(loan.id)
+    if item and (item == loan.item or isClient()) and item:getContainer() == loan.root
+        and item:getFullType() == loan.kind then return item end
+end
+
+local function medicalLoanObservers()
+    if loanObservers then return true end
+    local lifecycle, definitions = Toolkit.ActionQueueLifecycle, Toolkit.ActionQueueDefinitions
+    if not lifecycle or not definitions then return false end
+    loanObservers = lifecycle.registerObserver("health-supply-return", {
+        started = function(body)
+            local loan = records[body] and records[body].loan
+            if not loan then return end
+            local item = medicalItem(loan)
+            local alcohol = body.alcohol
+            if not item or not alcohol or not childMatches("HDisinfect", body) or not childMatchesRecord(body, records[body])
+                or (item ~= alcohol and (not isClient() or alcohol:getID() ~= loan.id or alcohol:getFullType() ~= loan.kind)) then return end
+            if item:hasComponent(ComponentType.FluidContainer) and item:getFluidContainer():getAmount() > 0.15 then
+                loan.fluid = true
+                loan.initial = item:getFluidContainer():getAmount()
+                loan.remaining = loan.initial - 0.15
+            elseif instanceof(item, "DrainableComboItem") then
+                loan.initial = item:getCurrentUses()
+                loan.remaining = math.max(0, loan.initial - 1)
+            end
+        end,
+        begin = function(body, phase)
+            local loan = records[body] and records[body].loan
+            if not loan then return false end
+            if isClient() and phase == "perform" then loan.receipt = Toolkit.ActionQueueAcknowledgements.capture(body) end
+            return true
+        end,
+        finish = function(body, phase, succeeded)
+            local loan = records[body] and records[body].loan
+            if loan and not isClient() and phase == "complete" then loan.completed = succeeded == true end
+        end,
+    })
+    if loanObservers then
+        definitions.registerBehavior("toolkit.health-supply-return", {
+            types = {"ISQueueActionsAction"},
+            matches = function(action)
+                local seal = rawget(action, cleanupMarker)
+                return type(seal) == "function" and seal(action) and Toolkit.ActionQueueOperations.isCommand(action)
+            end,
+            inspect = function(action)
+                return {knownInputs=false, items={}, targets={[action.character]=true}, deferred=true, cancelWaiting=true}
+            end,
+        })
+    end
+    return loanObservers
+end
+
+local function planSupplyReturn(parent, queue, selected)
+    local actor = parent.character
+    if queue.queue[1] ~= parent or queue.current ~= parent then return end
+    local pickup, body = queue.queue[2], queue.queue[3]
+    local fetch, treatment = records[pickup], records[body]
+    local policy, settlement, ops = Toolkit.ActionQueuePolicy, Toolkit.ActionQueueSettlement, Toolkit.ActionQueueOperations
+    if not fetch or not fetch.preparation or fetch.origin ~= parent or not treatment or treatment.origin ~= parent
+        or treatment.kind ~= "HDisinfect" or body.alcohol ~= selected or pickup.item ~= selected
+        or pickup.action or body.action or not preparationMatches(pickup, fetch)
+        or not childMatchesRecord(body, treatment) or not policy.isOrdinaryTransfer(pickup)
+        or not policy.isCarriedContainer(fetch.source, actor) or actor:isEquipped(selected)
+        or not medicalLoanObservers() then return end
+    local loan = {actor=actor, pickup=pickup, body=body, root=actor:getInventory(), item=selected,
+        id=selected:getID(), kind=selected:getFullType()}
+    if not Toolkit.Settings.actionQueue() then
+        loanEnrollment = loan
+        local ok, opened = pcall(settlement.beginIndependentRestoration, loan, pickup)
+        loanEnrollment = nil
+        if not ok or not opened then return end
+    end
+    local function bound()
+        return actor:getInventory() == loan.root and restoreSupplies(actor)
+            and policy.isCarriedContainer(fetch.source, actor)
+    end
+    local handle = settlement.observePreparation(pickup, {
+        guard = function(row)
+            return row == pickup and bound() and preparationMatches(row, fetch) and policy.isOrdinaryTransfer(row)
+        end,
+        capture = function() return {source=fetch.source} end,
+        observed = function() return false end,
+    })
+    if not handle then return end
+    -- A Host terminal may precede inventory replication. An unchanged client
+    -- object cannot be moved on the strength of that terminal alone.
+    local function result()
+        if loan.remaining == nil or not restoreSupplies(actor) then return "skip" end
+        if isClient() then
+            local state = loan.receipt and Toolkit.ActionQueueAcknowledgements.observe(body, loan.receipt)
+            if state == "started" then return "waiting" end
+            if state ~= "completed" then return "skip" end
+        elseif not loan.completed then return "skip" end
+        local item = medicalItem(loan)
+        if not item then return "skip" end
+        local fluid = loan.fluid and item:getFluidContainer()
+        if loan.fluid and not fluid then return "skip" end
+        local amount = fluid and fluid:getAmount() or item:getCurrentUses()
+        if math.abs(amount - loan.remaining) <= 0.000001 then
+            -- A depleted wipe can still be visible until its Host removal arrives.
+            return loan.remaining > 0 and "return" or "skip", item
+        end
+        return isClient() and math.abs(amount - loan.initial) <= 0.000001 and "waiting" or "skip"
+    end
+    local function ready()
+        if result() ~= "waiting" then return true end
+        loan.deadline = loan.deadline or getTimestampMs() + 30000
+        return getTimestampMs() >= loan.deadline
+    end
+    local function restore()
+        local status, item = result()
+        if status == "return" and bound() and not actor:isEquipped(item) and fetch.source:hasRoomFor(actor,item) then
+            settlement.enqueueBorrowedReturn(handle)
+        end
+    end
+    local cleanup = ops.command(actor, restore, {}, {ready=ready})
+    cleanup[cleanupMarker] = function(row) return row == cleanup and row.addActionsFunction == restore end
+    ops.adopt(cleanup, parent.toolkitQueueOperation)
+    if settlement.cleanupAfter(cleanup, {handle}) then
+        treatment.loan = loan
+        ISTimedActionQueue.addAfter(body, cleanup)
+    end
+end
+
 local function captureExpanded(action, saved, selected, before)
     local queue = ISTimedActionQueue.queues[action.character]
     if not queue then return end
@@ -470,6 +607,18 @@ local function captureExpanded(action, saved, selected, before)
             if not childMatchesRecord(child, record) then records[child] = nil end
         end
     end
+end
+
+local function expandTreatment(row, saved, selected, before, recover, nativePerform, ...)
+    local result = pack(nativePerform(row, ...))
+    if selected and Health.inspect(row) then
+        captureExpanded(row, saved, selected, before)
+        if recover then
+            local queue = ISTimedActionQueue.queues[row.character]
+            if queue then planSupplyReturn(row, queue, selected[1]) end
+        end
+    end
+    return unpack(result, 1, result.n)
 end
 
 local DropSplint = {Type = "HSplint"}
@@ -729,6 +878,10 @@ function Health.install()
         if handlerContract(action) and instanceof(character, "IsoPlayer") and instanceof(patientFor(handler), "IsoPlayer")
             and instanceof(handler.bodyPart, "BodyPart") then
             local patient = patientFor(handler)
+            if handler.panel == miniPanel and handler.Type == "HDisinfect" and restoreSupplies(character)
+                and not Toolkit.Settings.actionQueue() then
+                Toolkit.ActionQueue.updateOperationState(ISTimedActionQueue.getTimedActionQueue(character))
+            end
             Toolkit.ActionQueueOperations.adopt(action)
             records[action] = {parent = true, kind = handler.Type, handler = handler, panel = handler.panel,
                 character = character, patient = patient, bodyPart = handler.bodyPart,
@@ -751,9 +904,14 @@ function Health.install()
                 local queue = ISTimedActionQueue.queues[current.character]
                 if queue then for _, member in ipairs(queue.queue) do before[member] = true end end
             end
-            local result = pack(perform(current, ...))
-            if selected and Health.inspect(current) then captureExpanded(current, saved, selected, before) end
-            return unpack(result, 1, result.n)
+            local recover = selected and selected[1] and saved.kind == "HDisinfect"
+                and saved.panel == miniPanel and restoreSupplies(current.character)
+                and selected[1]:getContainer() ~= current.character:getInventory()
+                and Toolkit.ActionQueuePolicy.isCarriedContainer(selected[1]:getContainer(), current.character)
+            if recover and not Toolkit.Settings.actionQueue() then
+                return Toolkit.ActionQueueOperations.performNativeContinuation(current, expandTreatment, saved, selected, before, recover, perform, ...)
+            end
+            return expandTreatment(current, saved, selected, before, recover, perform, ...)
         end, ...)
     end
     actionBindings.perform = HealthPanelAction.perform

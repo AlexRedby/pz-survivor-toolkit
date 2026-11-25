@@ -47,6 +47,15 @@ COOK_BALANCE_SOURCES = (
 )
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
 INTEGRATIONS = {
+    'MiniHealthPlus': {
+        'owners': ['client/PZSurvivorToolkit/ActionQueueHealth.lua'],
+        'option': 'minihealth_source', 'root': '.',
+        'path_inputs': ('MiniHealthTreatmentSource', 'MiniHealthSandboxSource'),
+        'tests': {'test_action_queue_minihealth_restoration.lua': (
+            Source('MiniHealthTreatmentSource', 'media/lua/client/MiniHealthPlus/MiniHealthTreatments.lua'),
+            Source('MiniHealthSandboxSource', 'media/lua/shared/MHP_Sandbox.lua'))},
+        'game_inputs': {'test_action_queue_minihealth_restoration.lua': ('native_action_root',)},
+    },
     'NewMusic': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
         'option': 'newmusic_source', 'root': '.',
@@ -125,6 +134,7 @@ INTEGRATIONS = {
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
             'test_action_queue_world_scrap_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_newmusic_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_minihealth_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_clean_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_ground_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
@@ -316,7 +326,7 @@ def configure(args, project, requested):
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
     version = game_version(args.game)
     if checks.intersection({'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
-                            'test_action_queue_newmusic_restoration.lua'}):
+                            'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua'}):
         if 'PZSurvivorToolkit' not in locations:
             raise ValueError('Source-backed composition requires PZSurvivorToolkit in the locked pack')
         toolkit = Path(locations['PZSurvivorToolkit']).resolve()

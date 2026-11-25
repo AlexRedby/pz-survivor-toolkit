@@ -144,6 +144,19 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual('selected complete context', values['CleanUIInventoryContextMenuSource'])
         self.assertEqual(context, args.integration_sources[name]['CleanUIInventoryContextMenuSource'])
 
+    def test_minihealth_restoration_binds_selected_treatment_and_candidate(self):
+        self.select('MiniHealthPlus', 'MiniHealthPlus/42.20')
+        self.select('PZSurvivorToolkit', 'Toolkit/42')
+        name = 'test_action_queue_minihealth_restoration.lua'
+        sources = mod_integrations.INTEGRATIONS['MiniHealthPlus']['tests'][name]
+        for source in sources:
+            self.write(self.root / 'MiniHealthPlus/42.20' / source.path, source.variable)
+        self.lock_sources()
+        args, requested = self.configure(['MiniHealthPlus'])
+        self.assertEqual({name}, requested)
+        self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
+        self.assertEqual('MiniHealthTreatmentSource', self.bound(args, name)['MiniHealthTreatmentSource'])
+
     def test_newmusic_disassembly_locks_mixed_layers_and_toolkit_candidate(self):
         self.select('NewMusic', 'NewMusic/common')
         clean = self.cleanui(full=True)
