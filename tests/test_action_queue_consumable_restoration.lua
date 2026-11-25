@@ -252,5 +252,6 @@ for _,disabled in ipairs({false,true})do
         and f.queue.current==f.tail and #f.effects==2,
         'personal opt-out interrupted or replayed an executing empty-vessel return')
 end
+assert(loadfile(ProjectRoot..'/tests/support/dry_restoration.lua'))()
 if TestCoverage then TestCoverage('source-contract','passed')end
 print('PASS consumable restoration native food portions, no resurrection, empty vessel, exact neighbors and editor modes')

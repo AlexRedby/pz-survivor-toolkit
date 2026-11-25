@@ -730,6 +730,7 @@ local function singletonWring(items)
 end
 
 wrap(ISInventoryPaneContextMenu, "onWringClothing", true, singletonWring)
+wrap(ISInventoryPaneContextMenu, "dryMyself", true)
 -- Pouring fetches an inventory vessel but, unlike eating/drinking, the native
 -- producer does not enqueue its return. Keep its exact synchronous provenance.
 require "ISUI/ISFluidContainerMenu"

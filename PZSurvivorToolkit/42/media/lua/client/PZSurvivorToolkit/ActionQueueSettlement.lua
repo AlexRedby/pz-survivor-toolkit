@@ -251,10 +251,12 @@ function Settlement.beginIndependentRestoration(episode, action)
         and wring.ownsWringPreparation(episode, action) == true
     local fluidPickup = wring and executionProof.closure(wring.ownsFluidPreparation, "ActionQueueRestoration.lua")
         and wring.ownsFluidPreparation(episode, action) == true
+    local dryPickup = wring and executionProof.closure(wring.ownsDryPreparation, "ActionQueueRestoration.lua")
+        and wring.ownsDryPreparation(episode, action) == true
     local world = Toolkit.ActionQueueWorldScrap
     local worldPickup = world and executionProof.closure(world.ownsPreparation, "ActionQueueWorldScrap.lua")
         and world.ownsPreparation(episode, action) == true
-    if not craftPickup and not wringPickup and not fluidPickup and not worldPickup then
+    if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
@@ -351,11 +353,13 @@ function Settlement.track(action, phase)
     return handle
 end
 
+local optionalBodyStarted,bindPlannedReturn
 function Settlement.started(action)
     Settlement.track(action, "body")
     local record = action and operation(action.character, action.toolkitQueueOperation)
     local step = record and record.actions[action]
     if step then step.started, record.phase = true, step.phase end
+    if optionalBodyStarted then optionalBodyStarted(action) end
 end
 
 -- The native callback's receipt AND the adapter's exact observed effect must
@@ -1799,7 +1803,7 @@ end
 bindOwnership = function(proof, member)
     local ledger, found = borrowing(proof.scope)
     for _, candidate in ipairs(ledger and ledger.candidates or {}) do
-        if candidate.id == member.id and candidate.fullType == member.fullType and not candidate.ambiguous
+        if (candidate.returnItem or candidate).id == member.id and (candidate.returnItem or candidate).fullType == member.fullType and not candidate.ambiguous
             and candidate.phase == "active" and (not candidate.returning or candidate.returning == proof)
             and (candidate.source == proof.destination or candidate.returnDestination == proof.destination)
             and candidate.destination == proof.source then
@@ -1845,7 +1849,7 @@ end
 
 -- Preparation observation shares the native boundary and transfer merge observer;
 -- it does not replace a native callback or grant permission to interrupt it.
-local preparationObserver, optionalReturnSettled
+local preparationObserver, optionalReturnSettled,optionalCompletionState
 local function preparationStep(action)
     local record = action and operation(action.character, action.toolkitQueueOperation)
     local step = record and record.actions[action]
@@ -2173,6 +2177,10 @@ local function plannedReturn(action)
 end
 
 function Settlement.completionState(queue, action)
+    if optionalCompletionState then
+        local state=optionalCompletionState(queue,action)
+        if state~="ready" then return state end
+    end
     local step = preparationStep(action)
     if step then
         local state = preparationState(step)
@@ -2235,6 +2243,14 @@ end
 
 local function resolveReturn(queue, id, expected, containers, observation)
     local inventory, destination = queue.character:getInventory(), expected.destination
+    local fullType = expected.fullType
+    local borrowed = expected.borrowed
+    local replacement = borrowed and borrowed.returnItem
+    if replacement then
+        if not (id == borrowed.id and fullType == borrowed.fullType
+            or id == replacement.id and fullType == replacement.fullType) then return end
+        id, fullType = replacement.id, replacement.fullType
+    end
     local owner = expected.borrowed and expected.borrowed.sourceOwner
     if owner then
         local holder = inventory:getItemById(owner.id)
@@ -2247,7 +2263,7 @@ local function resolveReturn(queue, id, expected, containers, observation)
         elseif not Toolkit.ActionQueuePolicy.isCarriedContainer(destination, queue.character) then return end
     end
     local item = not expected.ambiguous and inventory:getItemById(id)
-    if not destination or not item or item:getID() ~= id or item:getFullType() ~= expected.fullType
+    if not destination or not item or item:getID() ~= id or item:getFullType() ~= fullType
         or item:getContainer() ~= inventory or item:getIsCraftingConsumed()
         or not destination:isExistYet() or not (observation and observation.endpoint(destination, queue.character)
             or not observation and (containers:contains(destination)
@@ -2261,7 +2277,7 @@ local function resolveReturn(queue, id, expected, containers, observation)
             or observation.owner:getContainer() ~= inventory
             or observation.owner:getInventory() ~= destination) then return end
         if queue.character:getInventory() ~= inventory or inventory:getItemById(id) ~= item or item:getContainer() ~= inventory
-            or item:getID() ~= id or item:getFullType() ~= expected.fullType or item:getIsCraftingConsumed() then return end
+            or item:getID() ~= id or item:getFullType() ~= fullType or item:getIsCraftingConsumed() then return end
         duplicate = destination:getItemById(id)
         if duplicate ~= nil then return end
         if owner and (observation.owner:getContainer() ~= inventory or observation.owner:getInventory() ~= destination) then return end
@@ -2395,7 +2411,7 @@ end
 local function optionalEarned(plan)
     local candidate, proof = plan.candidate, plan.candidate.proof
     return candidate.phase == "active" and not candidate.ambiguous and candidate.step.state == "earned"
-        and not candidate.returning and not candidate.plannedReturn
+        and not candidate.returning and (not candidate.plannedReturn or candidate.plannedReturn==plan.action)
         and proof and proof.direction == "pickup" and proof.action == plan.pickup and proof.ended
         and proof.native == plan.pickup.action and not proof.invalid and not proof.sequenceError
         and candidate.member and candidate.member.completed == true
@@ -2537,6 +2553,15 @@ local function planOptionalReturn(body, guard, contract, itemResolver)
         token = record.token, pickup = step.action, body = body, bodyStep = bodyStep, guard = guard,
         id = candidate.id, fullType = candidate.fullType, destination = candidate.source,
         root = candidate.destination, item = item, itemResolver = itemResolver, title = candidate.fullType, state = "planned"}
+    local restoration=Toolkit.ActionQueueRestoration
+    if body.Type=="ISDryMyself" and getmetatable(body)==ISDryMyself and restoration
+        and executionProof.closure(restoration.dryProof,"ActionQueueRestoration.lua") then
+        local seal=restoration.dryProof(body)
+        if executionProof.closure(seal,"ActionQueueRestoration.lua") then
+            plan.dryProof={watch=function(value)return seal("watch",value)end,
+                output=function(ticket)return seal("output",ticket)end}
+        end
+    end
     if not optionalGuard(plan, "plan") or scope.optionalReturnPlan then return false end
     if contract == nil then contract = {knownInputs = true, items = {[candidate.id] = true}} end
     if type(contract) ~= "table" or getmetatable(contract) ~= nil or contract.knownInputs == false
@@ -2555,6 +2580,49 @@ function Settlement.planOptionalReturn(body, guard, contract, itemResolver)
     return ok and result == true
 end
 
+optionalCompletionState = function(queue,body)
+    local plan=optionalBodies[body]
+    local proof=plan and plan.dryProof
+    if not isClient() or not proof or not proof.started or not proof.ticket or type(proof.output)~="function"
+        or plan.queue~=queue or not optionalQueue(plan) or not optionalEarned(plan)
+        or plan.root:getItemById(plan.id)~=nil or proof.output(proof.ticket)~=nil then return "ready" end
+    proof.deadline=proof.deadline or getTimestampMs()+30000
+    return getTimestampMs()<proof.deadline and "waiting" or "ready"
+end
+optionalBodyStarted = function(body)
+    local plan=optionalBodies[body]
+    local proof=plan and plan.dryProof
+    if not proof or proof.started or plan.body~=body or not optionalQueue(plan) or not optionalEarned(plan)
+        or plan.queue.current~=body or plan.list[1]~=body or optionalItem(plan)==nil then return end
+    proof.started=true
+    if type(proof.watch)=="function" then proof.ticket=proof.watch(body) end
+end
+local function retargetDryReturn(plan)
+    local proof=plan.dryProof
+    if not proof or not proof.started or not proof.ticket or type(proof.output)~="function" then return false end
+    if optionalItem(plan) then return false end
+    local item=proof.output(proof.ticket)
+    if not instanceof(item,"InventoryItem") or plan.actor:getInventory()~=plan.root
+        or item:getContainer()~=plan.root or plan.root:getItemById(item:getID())~=item
+        or plan.root:getItemById(plan.id)~=nil or plan.actor:isEquipped(item) then return false end
+    local action=plan.action
+    if not action or action.action or action.started or plan.list[2]~=action or plan.queue.current~=plan.body
+        or plan.list[1]~=plan.body or plan.candidate.returnItem or not optionalEarned(plan) then return false end
+    local replacement=makeReturn(plan.queue,item:getID(),{fullType=item:getFullType(),destination=plan.destination,borrowed=plan.candidate},
+        ISInventoryPaneContextMenu.getContainers(plan.actor))
+    if not replacement or replacement.item~=item or replacement.Type~="ISInventoryTransferAction"
+        or proof.output(proof.ticket)~=item or action.action or action.started or plan.list[2]~=action then return false end
+    -- Keep the admitted queue member and its private owner, copying only the
+    -- native singleton transfer payload produced for this proven successor.
+    action.item,action.queueList=item,replacement.queueList
+    action.maxTime,action.startTime=replacement.maxTime,replacement.startTime
+    action.srcContainer,action.destContainer=replacement.srcContainer,replacement.destContainer
+    plan.id,plan.fullType,plan.item=item:getID(),item:getFullType(),item
+    plan.candidate.returnItem={id=plan.id,fullType=plan.fullType}
+    plan.candidate.executionOptional=true
+    bindPlannedReturn(action,plan.scope,plan.candidate)
+    return true
+end
 optionalReturnSettled = function(action)
     local finished = optionalGenerated[action]
     if finished then
@@ -2566,6 +2634,7 @@ optionalReturnSettled = function(action)
     end
     local bodyPlan = optionalBodies[action]
     if bodyPlan then
+        retargetDryReturn(bodyPlan)
         bodyPlan.bodySettled = true; optionalBodies[action] = nil
         if bodyPlan.action and bodyPlan.queue:indexOf(bodyPlan.action) == -1 then
             if bodyPlan.candidate.phase == "waived" or bodyPlan.candidate.phase == "completed" then
@@ -2627,6 +2696,65 @@ optionalReturnSettled = function(action)
     if not inserted or value ~= returned or queue.queue[3] ~= returned or queue.queue[2] ~= plan.body
         or returned.action or returned.started or not optionalQueue(plan) then optionalDebt(plan, "producer"); return end
     plan.state, plan.detail = "queued", "inserted"
+end
+
+-- Native Base.stop clears the whole queue. A dry producer's paid pickup is a
+-- local return obligation even with the editor disabled; its body never replays.
+function Settlement.nativeDryStopped(body,queue)
+    local plan=optionalBodies[body]
+    if not plan or not plan.dryProof or plan.stopScheduled or plan.body~=body or plan.queue~=queue
+        or queue.current~=body or queue.queue[1]~=body or queue.toolkitGroupCancel or queue.toolkitCancel
+        or not body.action or not optionalQueue(plan) or not optionalEarned(plan)
+        or not optionalGuard(plan,"native-stop") then return false end
+    local list,actor,root=queue.queue,plan.actor,plan.root
+    local generation=(queue.toolkitOperationGeneration or 0)+1
+    local deadline
+    plan.stopScheduled=true
+    -- Reset revokes the operation itself. This one-shot closure retains only
+    -- the paid physical identity/source, never edit or body execution authority.
+    plan.candidate.phase,plan.candidate.waiverReason="waived","native-dry-stop-continuation"
+    local function tick()
+        if ISTimedActionQueue.queues[actor]~=queue or queue.queue~=list
+            or (queue.toolkitOperationGeneration or 0)~=generation or actor:isDead()
+            or getSpecificPlayer(actor:getPlayerNum())~=actor then
+            Events.OnTick.Remove(tick);return
+        end
+        if queue.current or list[1] then Events.OnTick.Remove(tick);return end
+        if actor:getInventory()~=root or not Toolkit.Settings.automaticRestoration(actor)
+            or actor:isEquipped(body.item) then Events.OnTick.Remove(tick);return end
+        -- No transfer can start during movement. Revalidate the producer and
+        -- look up the replacement when the actor can actually return it.
+        if actor:hasTimedActions() or actor:isPlayerMoving() or actor:pressedMovement(false) then return end
+        local leased,reason=plan.guard(plan.pickup,body,"native-stop-return")
+        if leased~=true then
+            if isClient() and reason=="output" and plan.dryProof.ticket and root:getItemById(plan.id)==nil then
+                deadline=deadline or getTimestampMs()+30000
+                if getTimestampMs()<deadline then return end
+            end
+            Events.OnTick.Remove(tick);return
+        end
+        local item=optionalItem(plan)
+        if not item and plan.dryProof.ticket and plan.dryProof.output then item=plan.dryProof.output(plan.dryProof.ticket) end
+        if not instanceof(item,"InventoryItem") or item:getContainer()~=root or root:getItemById(item:getID())~=item
+            or actor:isEquipped(item) then
+            -- Host replacement and its exact receipt may follow native stop.
+            if isClient() and not item then
+                deadline=deadline or getTimestampMs()+30000
+                if getTimestampMs()<deadline then return end
+            end
+            Events.OnTick.Remove(tick);return
+        end
+        local returned=makeReturn(queue,item:getID(),{fullType=item:getFullType(),destination=plan.destination,borrowed=plan.candidate},
+            ISInventoryPaneContextMenu.getContainers(actor))
+        Events.OnTick.Remove(tick)
+        if not returned or returned.item~=item or not returned.destContainer:hasRoomFor(actor,item)
+            or queue.current or list[1] or actor:hasTimedActions()
+            or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation
+            or plan.guard(plan.pickup,body,"native-stop-return")~=true then return end
+        Toolkit.ActionQueueOperations.run(function()ISTimedActionQueue.add(returned)end)
+    end
+    Events.OnTick.Add(tick)
+    return true
 end
 
 function Settlement.advanceOptionalReturns(queue, current)
@@ -2996,7 +3124,7 @@ function Settlement.observeEditCleanup(queue, current)
     return result
 end
 
-local function bindPlannedReturn(action, scope, candidate, entry, preparedStep)
+bindPlannedReturn = function(action, scope, candidate, entry, preparedStep)
     -- A freshly checked entry commits only captured facts and private fields;
     -- tracking/settings and item getters must not run again after that read.
     local step = preparedStep or stepProof(Settlement.track(action, "cleanup"))
@@ -3166,7 +3294,7 @@ function Settlement.prepareReturnExecution(action, guard)
         generation = record.queue.toolkitOperationGeneration or 0,
         source = planned and planned.source or candidate.destination,
         destination = planned and planned.destination or candidate.source,
-        id = candidate.id, fullType = candidate.fullType}
+        id = (candidate.returnItem or candidate).id, fullType = (candidate.returnItem or candidate).fullType}
     local ok, present = pcall(sourceEvidence, action, execution)
     if not ok or present ~= true or ISTimedActionQueue.queues[record.character] ~= record.queue
         or record.queue.character ~= record.character or not generationMatches(record.character, record.queue, record.generation, action)

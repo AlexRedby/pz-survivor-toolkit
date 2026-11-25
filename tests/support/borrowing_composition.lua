@@ -566,7 +566,7 @@ return function(client,options)
     local nativeTransaction=90
     local function start(action,lateStarted)
         action.action.started=true
-        if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing')then
+        if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself')then
             -- Model the Java acknowledgement bridge, without replacing the
             -- native equip callbacks or the actual Lua receipt consumer.
             nativeTransaction=nativeTransaction+1

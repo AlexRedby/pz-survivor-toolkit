@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.51
+
+- Drying with a bath towel or dish cloth borrowed from a carried bag returns it after use or cancellation. The remaining uses are preserved. When the game turns it into a wet towel, Toolkit Java Patches identifies the replacement for return to the same bag.
+
 ### 0.2.50
 
 - Filling sacks with dirt, sand or gravel restores the previous grip and returns borrowed equipment. Toolkit Java Patches can identify the filled sack created from an empty one and return it to the original bag.
@@ -1943,6 +1947,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.9
+
+- Expose the exact wet towel created by native depletion in single-player or delivered by the multiplayer inventory replacement packet.
 
 ### 0.2.8
 

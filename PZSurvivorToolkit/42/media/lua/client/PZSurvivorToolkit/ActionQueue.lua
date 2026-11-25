@@ -368,6 +368,7 @@ ISBaseTimedAction.stop = function(action)
     if queue and Settlement.preserveCleanupStop and Settlement.preserveCleanupStop(queue, action) then queue.toolkitCancel = action end
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.stopped then pcall(scrap.stopped, action, queue) end
+    if queue and Settlement.nativeDryStopped then pcall(Settlement.nativeDryStopped,action,queue) end
     local terminal = queue and Toolkit.ActionQueueLifecycle.deferStop(queue, action)
     if terminal ~= nil then
         if terminal then

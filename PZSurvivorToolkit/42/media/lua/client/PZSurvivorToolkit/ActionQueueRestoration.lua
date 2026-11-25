@@ -78,9 +78,27 @@ end
 
 -- Native readItem retains its existing optional return. Source-proven wringing
 -- may plan a missing optional return through the shared private loan owner.
-local observeNative, nativeSources, nativeReadRole, nativeWringRole
+local observeNative, nativeSources, nativeReadRole, nativeWringRole, nativeDryRole
 local independentWring, wringEpisodeMarker = nil, {}
 local independentFluid, fluidEpisodeMarker = nil, {}
+local independentDry, dryEpisodeMarker = nil, {}
+local dryBodies = setmetatable({}, {__mode="k"})
+local dryWatch,dryOutput,dryNativeName=toolkitWatchDryTowel,toolkitDryTowelOutput,getClassSimpleName
+local function dryNativeBinding()
+    if toolkitWatchDryTowel~=dryWatch or toolkitDryTowelOutput~=dryOutput
+        or getClassSimpleName~=dryNativeName or type(dryNativeName)~="function"
+        or type(dryWatch)~="function" or type(dryOutput)~="function" then return false end
+    local ok,watchName=pcall(dryNativeName,dryWatch)
+    local read,outputName=pcall(dryNativeName,dryOutput)
+    return ok and read and (watchName=="LuaJavaInvoker" or watchName=="MultiLuaJavaInvoker")
+        and (outputName=="LuaJavaInvoker" or outputName=="MultiLuaJavaInvoker")
+end
+local function dryProof(body)
+    local seal=dryBodies[body]
+    dryBodies[body]=nil
+    return seal
+end
+Restoration.dryProof=dryProof
 local beginIndependent = Settlement.beginIndependentRestoration
 local prepare = Settlement.observePreparation
 local remember = Settlement.rememberPreparation
@@ -250,8 +268,8 @@ local function selectMenuRoles(watch)
     if nativeReadRole == nil then
         local path = "media/lua/client/ISUI/ISInventoryPaneContextMenu.lua"
         local role = false
-        if sourceMatches(path, 3980587789) then role, nativeWringRole = 2799, 2560
-        elseif sourceMatches(path, 1708080922) then role, nativeWringRole = 3229, 2959 end
+        if sourceMatches(path, 3980587789) then role, nativeWringRole, nativeDryRole = 2799, 2560, 2738
+        elseif sourceMatches(path, 1708080922) then role, nativeWringRole, nativeDryRole = 3229, 2959, 3168 end
         if not watch() then return false end
         nativeReadRole = role
     end
@@ -365,6 +383,115 @@ local function observeFluid(action, callback)
     return true
 end
 
+local function ownsDryPreparation(episode, action)
+    if not episode or episode ~= independentDry or action ~= episode.pickup then return false end
+    local callback, owner, method = nativeProducer(action)
+    return callback == episode.callback and owner == ISInventoryPaneContextMenu
+        and method == "dryMyself" and episode.watch()
+end
+Restoration.ownsDryPreparation = ownsDryPreparation
+local function dryItem(item)
+    return instanceof(item,"DrainableComboItem")
+        and (item:getFullType()=="Base.BathTowel" or item:getFullType()=="Base.DishCloth")
+end
+local function observeDry(action,callback)
+    local actor=action.character
+    if not enabled(actor) then return false end
+    local watch,saved=nativeLease()
+    if not watch or not selectMenuRoles(watch) or not origin(callback,"ISInventoryPaneContextMenu.lua")
+        or firstLine(callback)~=nativeDryRole then return false end
+    local bodyWatch=capture({{owner=_G,keys={"ISDryMyself","ISInventoryPaneContextMenu"}},
+        {owner=ISInventoryPaneContextMenu,keys={"dryMyself"}},
+        {owner=Restoration,keys={"ownsDryPreparation","dryProof"}}})
+    local function live()
+        if not watch() or not bodyWatch or not bodyWatch() or P4TidyUpMeister~=nil
+            or Restoration.dryProof~=dryProof then return false end
+        local ok,mods=pcall(activatedMods)
+        if not ok or not mods or type(mods.contains)~="function" then return false end
+        local checked,selected=pcall(mods.contains,mods,"P4TidyUpMeister")
+        return checked and selected==false and watch() and bodyWatch()
+    end
+    local token=action.toolkitQueueOperation
+    if type(token)~="table" or getmetatable(token)~=nil or not live() then return false end
+    if action.Type=="ISDryMyself" then
+        local seal=rawget(token,dryEpisodeMarker)
+        local episode=type(seal)=="function" and origin(seal,"ActionQueueRestoration.lua") and seal(token)
+        token[dryEpisodeMarker]=nil
+        if not episode or episode.actor~=actor or not saved.matches(action) or not dryItem(action.item)
+            or action.item~=episode.pickup.item or not live() then return false end
+        episode.body=action
+        local item,id,kind=action.item,action.item:getID(),action.item:getFullType()
+        local proof={}
+        if dryNativeBinding() then
+            proof.watch=function(body)
+                if body~=action or not live() or not dryNativeBinding() then return end
+                local root=actor:getInventory()
+                local current=root:getItemById(id)
+                if not current or not body.item or current~=body.item and not isClient()
+                    or body.item:getID()~=id or body.item:getFullType()~=kind
+                    or current:getContainer()~=root or current:getFullType()~=kind then return end
+                return dryWatch(actor,current)
+            end
+            proof.output=function(ticket)
+                if not live() or not dryNativeBinding() then return end
+                local current=dryOutput(ticket)
+                local expected=kind=="Base.BathTowel" and "Base.BathTowelWet" or "Base.DishClothWet"
+                if instanceof(current,"InventoryItem") and current:getFullType()==expected then return current end
+            end
+        end
+        local ticket
+        dryBodies[action]=function(phase,value)
+            if phase=="watch" and value==action then
+                local queue=ISTimedActionQueue.queues[actor]
+                if not queue or queue.current~=action or queue.queue[1]~=action then return end
+                if not ticket and proof.watch then ticket=proof.watch(action) end
+                return ticket
+            end
+            if phase=="output" and value==ticket and ticket and proof.output then return proof.output(ticket) end
+        end
+        local function lease(pickup,body,phase)
+            if not live() or body~=action or pickup~=episode.pickup or body.character~=actor
+                or not saved.matches(body) then return false,"binding" end
+            if actor:isEquipped(body.item) then return false,"equipped" end
+            if not saved.carried(pickup.srcContainer,actor) then return false,"destination" end
+            local current=body.item
+            if not current then return false end
+            local original=current:getID()==id and current:getFullType()==kind and (current==item or isClient())
+            local output=ticket and proof.output and proof.output(ticket)
+            if not original and current~=output then return false,"output" end
+            if not optionalEnabled(actor,phase) then return false,"opted-out" end
+            return live()
+        end
+        -- Native drying consumes only this exact towel and character wetness.
+        -- The general hygiene row stays conservative about its wet output;
+        -- this private producer claim grants no queue edit authority.
+        local planned=planOptional(action,lease,{knownInputs=true,items={[id]=true}})==true
+        dryBodies[action]=nil
+        return planned
+    end
+    local source,item=action.srcContainer,action.item
+    if action.Type~="ISInventoryTransferAction" or not saved.matches(action) or not saved.ordinary(action)
+        or not dryItem(item) or actor:isEquipped(item) or action.destContainer~=actor:getInventory()
+        or source==actor:getInventory() or not saved.carried(source,actor)
+        or rawget(token,dryEpisodeMarker)~=nil or not live() then return false end
+    local episode={actor=actor,pickup=action,callback=callback,watch=live}
+    if saved.enabled()~=true then
+        local previous=independentDry
+        independentDry=episode
+        local opened,accepted=pcall(beginIndependent,episode,action)
+        independentDry=previous
+        if not opened or accepted~=true or not live() then return false end
+    end
+    local handle=prepare(action,{guard=function(value)
+        return value==action and value.character==actor and value.srcContainer==source
+            and value.destContainer==actor:getInventory() and saved.matches(value) and saved.ordinary(value)
+            and saved.carried(source,actor) and live()
+    end,capture=function()return {source=source}end,observed=function()return false end})
+    if not handle or not live() then return false end
+    token[dryEpisodeMarker]=function(candidate)if candidate==token then return episode end end
+    return true
+end
+
 observeNative = function(action)
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.observeNative then scrap.observeNative(action) end
@@ -385,6 +512,7 @@ observeNative = function(action)
     end
     local callback, owner, method = nativeProducer(action)
     if owner == ISFluidContainerMenu and method == "emptyFluidContainer" then return observeFluid(action,callback) end
+    if owner == ISInventoryPaneContextMenu and method == "dryMyself" then return observeDry(action,callback) end
     -- Unrelated enqueues do no source-file, mod-list or contract inspection.
     if owner ~= ISInventoryPaneContextMenu or (method ~= "readItem" and method ~= "onWringClothing") then return false end
     local watch, saved = nativeLease()

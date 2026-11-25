@@ -1,5 +1,8 @@
 if not NativeActionRoot then if TestCoverage then TestCoverage('source-contract','skipped','Hygiene native contracts SKIP.')end; return end
 local f = assert(loadfile(ProjectRoot .. '/tests/support/action_queue_native.lua'))()
+getFilenameOfClosure=NativeFilenameOfClosure or function(callback)
+    return debug.getinfo(callback,'S').source:gsub('^@','')
+end
 for _, kind in ipairs({'ISWashClothing', 'ISWashYourself', 'ISDryMyself'}) do
     f.native('shared/TimedActions/' .. kind .. '.lua')
 end
