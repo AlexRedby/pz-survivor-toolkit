@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.46
+
+- Mowing from the gardening menu returns a borrowed scythe to its bag and restores the previous hand items. With a hand scythe, an item held separately in the other hand stays there.
+
 ### 0.2.45
 
 - Cutting wall vines now returns a borrowed cutter and restores the previous grip. Queued bush and vine cuts can share the same cutter.

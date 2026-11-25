@@ -283,7 +283,7 @@ end
 -- Exact current ordinary hand state at a native tool boundary. A held item
 -- must still be the same root inventory object; equipment with extra native
 -- side effects is outside the automatic primary-hand restoration contract.
-function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool)
+function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool, scything)
  local function read()
   if not actor or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead() or actor:isAsleep() then return end
   local root,back=actor:getInventory(),actor:getClothingItem_Back()
@@ -292,7 +292,10 @@ function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool)
    if not item then return false end
    local valid,both,weapon,handgun=itemFacts(actor,root,item,attachedTool)
    if not valid or handgun or both and not sharedGrip then return end
-   if sharedGrip and not (both or weapon and item:isTwoHandWeapon()==true) then return end
+   -- The scything cursor explicitly equips ordinary full-size scythes in
+   -- both hands. Stock equip honors that flag for a non-weapon ComboItem.
+   if sharedGrip and not (both or weapon and item:isTwoHandWeapon()==true
+    or scything and not weapon and item:hasTag(ItemTag.SCYTHE)==true) then return end
    return {item=item,requiresBoth=both,handWeapon=weapon,handgun=handgun}
   end
   local primary,secondary=actor:getPrimaryHandItem(),actor:getSecondaryHandItem()

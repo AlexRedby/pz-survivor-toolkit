@@ -73,7 +73,7 @@ local function guardList(binding,args,kind,bridge)
     if binding.spec.cursor then
         if bridge then
             guards[#guards+1]={owner=receiver,name='create',callback=receiver.create}
-            guards[#guards+1]={owner=bridge,name='nativeMoveableCreate',callback=bridge.nativeMoveableCreate}
+            guards[#guards+1]={owner=bridge,name='nativeCursorCreate',callback=bridge.nativeCursorCreate}
         elseif not addGuard(guards,receiver,'create')then return end
         if kind=='FishingNet'then
             if not addGuard(guards,receiver,'isValid')then return end
@@ -460,7 +460,7 @@ cursorContract=function(cursor)
     local callback,bridge=cursor.create
     if not native(callback)then
         local world=Toolkit.ActionQueueWorld
-        local original=world and world.nativeMoveableCreate and world.nativeMoveableCreate(callback)
+        local original=world and world.nativeCursorCreate and world.nativeCursorCreate(callback)
         if not native(original)then return end
         callback,bridge=original,world
     end

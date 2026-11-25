@@ -5,7 +5,7 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
-local plantBinding
+local plantBinding,scytheBinding
 local fuelSourcesVerified={}
 local bindFuelContinuation
 local plantOperation = {}
@@ -171,13 +171,14 @@ local function prepare(actor,target,callback,mode)
     local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
     local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
     if not policy or not settlement or not props or not world or not menu or not util then return end
-    if mode=='refuel' then
+    if mode=='refuel' or mode=='scythe' then
         if not target.binding.current() or target.binding.callback~=callback then return end
     elseif mode=='bush' then
         if not plantBinding or callback~=plantBinding.callback or not plantBinding.current() then return end
     elseif not (Proof.closure(callback,'ISDisassembleMenu.lua') or Proof.closure(callback,'ISMoveableCursor.lua')
         or Proof.closure(callback,'ActionQueueWorld.lua')) then return end
-    if mode~='refuel' and (not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
+    local moveableSources=mode~='refuel' and mode~='scythe'
+    if moveableSources and (not Proof.closure(props.walkToAndEquip,'ISMoveableSpriteProps.lua')
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')) then return end
     if mode=='repair' then
         local selected=target.moveProps
@@ -186,7 +187,7 @@ local function prepare(actor,target,callback,mode)
             or not Proof.closure(walk,'ISMoveableSpriteProps.lua')
             or (walk~=props.walkToAndEquip and (not ISThumpableSpriteProps or walk~=ISThumpableSpriteProps.walkToAndEquip)) then return end
     end
-    if mode~='refuel' and not qualified then
+    if moveableSources and not qualified then
         for _,entry in ipairs({
             {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',1676857762},
             {'media/lua/client/ISUI/ISDisassembleMenu.lua',919274412},
@@ -248,6 +249,17 @@ local function native(action,episode,continuingFuel)
         end
         return true
     end
+    if action.Type=='ISScything' then
+        local target=episode.target
+        if episode.mode~='scythe' or action.character~=episode.actor or action.sq~=target.square
+            or action.radius~=target.radius or not same(action.item,target.tool)
+            or not isClient() and action.item~=target.tool.item or getmetatable(action)~=ISScything
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+        for _,key in ipairs(target.binding.methods) do
+            if action[key]~=ISScything[key] then return false end
+        end
+        return target.binding.current()
+    end
     if action.Type=='ISRemoveBush' then
         if episode.mode~='bush' or action.character~=episode.actor or action.square~=episode.target.square
             or action.wallVine~=episode.target.wallVine or getmetatable(action)~=ISRemoveBush or not plantBinding.current()
@@ -282,8 +294,13 @@ local function observe(action)
     local kind=action.Type
     local fuelBody=kind=='ISAddGasolineToVehicle' or kind=='ISTakeGasolineFromVehicle'
     if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing'
-        and kind~='ISMoveablesAction' and kind~='ISRemoveBush' and not fuelBody then return end
+        and kind~='ISMoveablesAction' and kind~='ISRemoveBush' and kind~='ISScything' and not fuelBody then return end
     if not native(action,episode) then episode.invalid=true;return end
+    if episode.mode=='scythe' and kind~='ISScything' and (action.item~=episode.target.tool.item
+        or (kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction')
+        or kind=='ISEquipWeaponAction' and (not action.primary or action.fromHotbar or action.alwaysTurnOn)) then
+        episode.invalid=true;return
+    end
     if episode.mode=='refuel' and kind=='ISWearClothing' then episode.invalid=true;return end
     if episode.mode=='refuel' and (kind=='ISInventoryTransferAction' or kind=='ISEquipWeaponAction') then
         local item=action.item
@@ -315,9 +332,9 @@ local function observe(action)
             return
         end
     end
-    if kind=='ISMoveablesAction' or kind=='ISRemoveBush' or fuelBody then
+    if kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISScything' or fuelBody then
         if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object))
-            or (not fuelBody and action.square~=episode.target.square) then episode.invalid=true;return end
+            or (not fuelBody and kind~='ISScything' and action.square~=episode.target.square) then episode.invalid=true;return end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
         if episode.batch and #episode.batch.list>0 then
             episode.admittedCan,episode.admittedFluid=ref(action.item),action.fluidCont
@@ -350,11 +367,12 @@ local function observe(action)
         return
     end
     local saved=ref(action.item)
-    local member={action=action,item=saved,primary=action.primary==true,kind=kind}
+    local member={action=action,item=saved,primary=action.primary==true,kind=kind,
+        twoHands=episode.mode=='scythe' and action.twoHands==true}
     action[memberMarker]=episode
     local function guard(value)
         return value==action and live(episode) and native(value,episode) and same(value.item,saved)
-            and (kind~='ISEquipWeaponAction' or value.primary==member.primary and not value.twoHands and not value.fromHotbar)
+            and (kind~='ISEquipWeaponAction' or value.primary==member.primary and (value.twoHands==true)==member.twoHands and not value.fromHotbar)
     end
     settlement.rememberPreparation(action,Toolkit.ActionQueueDefinitions.inspect)
     member.handle=settlement.observePreparation(action,{
@@ -368,13 +386,14 @@ local function observe(action)
             end
             local before
             if ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
+            elseif episode.mode=='scythe' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,true)
             else before=Toolkit.ActionQueueEquip.restorationHands(actor,item,false) end
             if not before then return end
             local previous,opposite=before.secondary,before.primary
             if member.primary then previous,opposite=before.primary,before.secondary end
             if episode.mode=='refuel' and previous and previous.item==item then return end
-            if episode.mode=='refuel' and opposite and opposite.item==item then
-                member.fromOtherHand=true
+            if member.twoHands or (episode.mode=='refuel' or episode.mode=='scythe') and opposite and opposite.item==item then
+                member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
             member.before=ref(previous and previous.item)
@@ -390,19 +409,22 @@ local function observe(action)
                 if not actor:getWornItems():contains(item) then return false end
                 member.after=worn(actor);return true
             end
-            if hand(actor,member.primary)~=item then return false end
+            if hand(actor,member.primary)~=item or member.twoHands and hand(actor,not member.primary)~=item then return false end
             member.afterOther=ref(hand(actor,not member.primary));member.prepared=true;return true
         end,
     })
     if member.handle then episode.equipment[#episode.equipment+1]=member;episode.handles[#episode.handles+1]=member.handle end
-    if episode.mode=='refuel' and kind=='ISEquipWeaponAction' and hand(actor,member.primary)==action.item
-        and hand(actor,not member.primary)~=action.item and action.item:getContainer()==episode.root then
+    local function alreadyEquipped(item)
+        return hand(actor,member.primary)==item and (hand(actor,not member.primary)==item)==member.twoHands
+    end
+    if (episode.mode=='refuel' or episode.mode=='scythe') and kind=='ISEquipWeaponAction'
+        and alreadyEquipped(action.item) and action.item:getContainer()==episode.root then
         -- Stock complete returns false for an already-satisfied equip. Check at
         -- the actual queue position: another action may change hands en route.
         local check=Toolkit.ActionQueueOperations.command(actor,function()
             action.ignoreAction=false
             local canonical=rootItem(episode,saved)
-            if not canonical or hand(actor,member.primary)~=canonical or hand(actor,not member.primary)==canonical
+            if not canonical or not alreadyEquipped(canonical)
                 or not native(action,episode) then ISTimedActionQueue.add(action) end
         end,{})
         Toolkit.ActionQueueOperations.adopt(check,action.toolkitQueueOperation)
@@ -420,8 +442,12 @@ local function laterChoice(episode,member)
     local found=false
     for _,action in ipairs(episode.queue.queue) do
         if action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
-            if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction'
-                and (action.twoHands or (action.primary==true)==member.primary or member.shared) then found=action.item end
+            if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction' then
+                -- An explicit grip still needs the borrowed tool at root even
+                -- if a second pending selection will replace it afterwards.
+                if same(action.item,member.item) then return action.item end
+                if action.twoHands or (action.primary==true)==member.primary or member.shared then found=action.item end
+            end
             if member.kind=='ISEquipWeaponAction' and action.Type=='ISUnequipAction'
                 and same(action.item,member.item) then found=true end
             if member.kind=='ISWearClothing' and (action.Type=='ISWearClothing' or action.Type=='ISUnequipAction') then
@@ -432,6 +458,17 @@ local function laterChoice(episode,member)
         end
     end
     return found
+end
+-- A two-hand equip may displace two unrelated items. A single-hand equip
+-- can also move its incoming item from the other hand. Restore that grip only
+-- after the first cleanup has actually freed it.
+local function previousOtherHand(episode,member)
+    if not member.beforeOther or member.shared then return end
+    local primary=not member.primary
+    local choice={kind='ISEquipWeaponAction',primary=primary,item=member.item,action=member.action}
+    if hand(episode.actor,primary) or revision(episode.actor,primary,false)~=member.otherRevision
+        or laterChoice(episode,choice) then return end
+    return rootItem(episode,member.beforeOther)
 end
 local function successful(episode)
     if episode.stopped then return false end
@@ -526,25 +563,26 @@ local function restoreMember(episode,member,parent,forceOnly)
             and revision(actor,member.primary,member.shared)==member.revision and not laterChoice(episode,member)
             and (not member.shared or same(hand(actor,not member.primary),member.afterOther)) end
         return value.item==rootItem(episode,member.item) and not actor:getWornItems():contains(value.item)
-            and not same(hand(actor,not member.primary),member.item) and not same(laterChoice(episode,member),member.item)
+            and (member.twoHands or not same(hand(actor,not member.primary),member.item)) and not same(laterChoice(episode,member),member.item)
     end
     local effect=equipmentReturn(episode,member,parent,action,guard,function() return ref(hand(actor,member.primary)) end,
         function() return same(hand(actor,member.primary),previous and member.before or false)
             and (not member.shared or same(hand(actor,not member.primary),member.before)) end,forceOnly)
-    if member.fromOtherHand and effect and restorePrevious and not forceOnly then
+    if member.beforeOther and not member.shared and effect and (member.twoHands or restorePrevious and not forceOnly) then
         local otherPrimary=not member.primary
-        local otherMember={kind='ISEquipWeaponAction',primary=otherPrimary,item=member.item,action=member.action}
-        local function canRestoreOther()
-            return live(episode) and settlement.earned(effect) and rootItem(episode,member.item)==item
-                and revision(actor,otherPrimary,false)==member.otherRevision and not laterChoice(episode,otherMember)
-                and not hand(actor,otherPrimary) and same(hand(actor,member.primary),member.before)
-        end
         local nextGrip
         nextGrip=command(episode,function()
-            if not canRestoreOther() then return end
-            local equip=ISEquipWeaponAction:new(actor,item,50,otherPrimary,false)
-            ownedChild(episode,nextGrip,equip,canRestoreOther,function() return {previous=ref(hand(actor,otherPrimary))} end,
-                function() return hand(actor,otherPrimary)==item end)
+            local previousOther=previousOtherHand(episode,member)
+            if not previousOther then return end
+            local function stillAvailable()
+                return live(episode) and settlement.earned(effect) and rootItem(episode,member.item)==item
+                    and previousOtherHand(episode,member)==previousOther
+                    and (member.twoHands or same(hand(actor,member.primary),member.before))
+            end
+            if not stillAvailable() then return end
+            local equip=ISEquipWeaponAction:new(actor,previousOther,50,otherPrimary,false)
+            ownedChild(episode,nextGrip,equip,stillAvailable,function() return {previous=ref(hand(actor,otherPrimary))} end,
+                function() return hand(actor,otherPrimary)==previousOther end)
         end)
         Toolkit.ActionQueueOperations.adopt(nextGrip,parent.toolkitQueueOperation)
         if settlement.inheritCleanup(nextGrip,parent) then ISTimedActionQueue.add(nextGrip) end
@@ -641,10 +679,48 @@ bindFuelContinuation=function(episode,body)
     episode.continuation=continueFuel
     body.runAgain=continueFuel
 end
--- The stock menu selects its cutter from the current hand or inventory. A
--- queued cut behind an outstanding tool return must make that selection when
--- it runs. Otherwise the pending body can start with the restored old grip.
+-- The approach dispatcher needs only the wrapper's identity. Even if the
+-- equip binding changes, the wrapper still delegates to this native create.
+function Scrap.nativeScytheCreate(callback)
+    if scytheBinding and callback==scytheBinding.wrapper and ISScytheGrassCursor==scytheBinding.cursor
+        and ISScytheGrassCursor.create==callback then
+        return scytheBinding.callback
+    end
+end
+local function installScythe()
+    local cursor,body=ISScytheGrassCursor,ISScything
+    if scytheBinding or not cursor or not body then return end
+    local callback=cursor.create
+    if not Proof.closure(callback,'ISScytheGrassCursor.lua')
+        or not Proof.matches('media/lua/server/Animal/ISScytheGrassCursor.lua',317150730,nil,true)
+        or not Proof.matches('media/lua/shared/TimedActions/ISScything.lua',3610638422,nil,true) then return end
+    local methods={'new','isValid','update','start','stop','stopSound','perform','complete','getDuration','getGrass'}
+    for _,key in ipairs(methods) do
+        if not Proof.closure(body[key],'ISScything.lua') then return end
+    end
+    local function create(self,x,y,z,...)
+        local actor,item=self.character,self.scythe
+        if active or getmetatable(self)~=cursor or not actor or not enabled(actor) or not item
+            or not item:hasTag(ItemTag.SCYTHE) or not scytheBinding.current()
+            or type(self.radius)~='number' or self.radius%1~=0 or self.radius<1 or self.radius>3 then
+            return callback(self,x,y,z,...)
+        end
+        local square=getSquare(x,y,z)
+        local target={object=square,square=square,radius=self.radius,tool=ref(item),binding=scytheBinding}
+        local ok,episode=pcall(prepare,actor,target,callback,'scythe')
+        if not ok or not episode then return callback(self,x,y,z,...) end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,self,x,y,z,...)
+    end
+    cursor.create=create
+    local current=Proof.captureBindings({{owner=_G,keys={'ISScytheGrassCursor','ISScything','getSquare'}},
+        {owner=cursor,keys={'create'}},{owner=body,keys=methods},
+        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
+    if not current then cursor.create=callback;return end
+    scytheBinding={cursor=cursor,wrapper=create,callback=callback,current=current,methods=methods}
+end
+-- A bush cut behind an outstanding return must select its cutter at execution.
 function Scrap.installPlants()
+    installScythe()
     local menu, class = ISWorldObjectContextMenu, ISRemoveBush
     if plantBinding or not menu or not class then return end
     local callback = menu.doRemovePlant
@@ -865,6 +941,16 @@ function Scrap.stopped(action,queue)
                         local restoreAction=previous and ISEquipWeaponAction:new(episode.actor,previous,50,member.primary,member.shared)
                             or ISUnequipAction:new(episode.actor,item,50)
                         ISTimedActionQueue.add(restoreAction)
+                        if member.twoHands and member.beforeOther and not member.shared then
+                            local function restoreSecondary()
+                                if not live(episode) or not Toolkit.Settings.forceReequip()
+                                    or revision(episode.actor,member.primary,false)~=member.revision
+                                    or not same(hand(episode.actor,member.primary),member.before) then return end
+                                local other=previousOtherHand(episode,member)
+                                if other then ISTimedActionQueue.add(ISEquipWeaponAction:new(episode.actor,other,50,not member.primary,false)) end
+                            end
+                            ISTimedActionQueue.add(command(episode,restoreSecondary))
+                        end
                     end)
                 end
             end

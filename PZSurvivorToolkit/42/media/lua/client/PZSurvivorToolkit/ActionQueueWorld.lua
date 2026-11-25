@@ -70,6 +70,10 @@ function World.nativeMoveableCreate(callback)
         and ISMoveableCursor.create==callback then return proof.original end
 end
 
+function World.nativeCursorCreate(callback)
+    return World.nativeMoveableCreate(callback) or (Scrap and Scrap.nativeScytheCreate and Scrap.nativeScytheCreate(callback))
+end
+
 local function pending(character)
     local queue = ISTimedActionQueue.queues[character]
     return Toolkit.Settings.actionQueue() and queue and #queue.queue > 0

@@ -23,7 +23,7 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Map remaining stock and mod actions to their equipment, cancellation or ordinary borrowing paths. Verify each distinct effect and keep manual transfers independent before removing P4.
-  - Map scythe borrowing from both `ISScytheGrassCursor` and `CFarming_Interact` to the actual equip and `ISScything` body. Check the borrowed scythe, previous grip and native area effect together.
+  - Check tree chopping through `doChopTree`: the menu selects a carried axe and chooses its grip from the secondary hand. Verify the previous grip, tree identity and a following queued action using the shared world-tool restoration.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

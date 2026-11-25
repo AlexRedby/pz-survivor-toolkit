@@ -265,6 +265,241 @@ local function drive(f,untilAction,allowRefused)
     end
     error('world restore did not settle')
 end
+-- The cursor's unchanged stock producer uses inventory equipWeapon (including
+-- its transferIfNeeded), rather than the world-menu equip path used by bushes.
+-- Keep its real BuildingObject ancestry and execute native area completion.
+local function prepScythe(editor,hand,client)
+    hand=hand==true
+    local controls={force=false}
+    local f=create(client==true,{p4=false,carried=true,queue=editor,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            e.PZSurvivorToolkit.Settings.forceReequip=function()return controls.force end
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doRemovePlant = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            e.ISMoveableSpriteProps={}
+            nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
+            nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:hasScrapTool(')
+            native('shared/TimedActions/ISRemoveBush.lua')
+            native('shared/TimedActions/ISScything.lua')
+            native('server/BuildingObjects/ISBuildingObject.lua')
+            native('server/Animal/ISScytheGrassCursor.lua')
+        end})
+    local e,p=f.env,f.player
+    f.client=client==true;f.controls=controls
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local primary,secondary=f.tool(971,'Base.Pen',f.inventory),f.tool(972,'Base.Pencil',f.inventory)
+    local cutter=f.tool(973,hand and 'Base.HandScythe'or'Base.Scythe')
+    if hand then
+        cutter.class='HandWeapon';cutter.getSwingAnim=function()return 'Swing'end
+        cutter.getCondition=function()return 10 end
+    end
+    cutter.hasTag=function(_,tag)return tag==e.ItemTag.SCYTHE or hand and tag==e.ItemTag.HAND_SCYTHE end
+    p.primary,p.secondary=primary,secondary
+    f.expectedScytheSecondary=secondary
+    p.isEquipped=function(self,item)return item==self.primary or item==self.secondary end
+    p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
+    e.Metabolics.HeavyWork='HeavyWork'
+    e.ZombRand=function(low,high)assert(low==3 and high==7);return 3 end
+    e.ZombRandFloat=function()return 0.5 end
+    e.instanceItem=function(kind)
+        assert(kind=='Base.GrassTuft');f.grassId=(f.grassId or 1100)+1
+        local item=f.tool(f.grassId,kind);item.container=nil;return item
+    end
+    local originalList=e.ArrayList.new
+    e.ArrayList.new=function()
+        local list=originalList();list.add=function(_,item)list.values[#list.values+1]=item end;return list
+    end
+    local squares,visited={},{}
+    for x=0,2 do for y=0,2 do
+        local key=x..':'..y
+        local square={getX=function()return x end,getY=function()return y end,getZ=function()return 0 end,grass=true}
+        square.removeGrass=function(self)
+            assert(p.primary==cutter and (hand and p.secondary==f.expectedScytheSecondary or not hand and p.secondary==cutter)
+                and cutter.container==f.inventory,
+                'native scything area effect preceded its exact stock pickup/equip')
+            assert(not visited[key],'native scything repeated a square');visited[key]=true
+            local result=self.grass;self.grass=false;return result
+        end
+        squares[key]=square
+    end end
+    e.getSquare=function(x,y,z)if z==0 then return squares[x..':'..y]end end
+    local ripe={state='seeded',typeOfSeed='fixture',isAlive=function()return true end,canHarvest=function()return true end}
+    local immature={state='seeded',typeOfSeed='fixture',isAlive=function()return true end,canHarvest=function()return false end}
+    immature.destroyThis=function(self)assert(not self.destroyed);self.destroyed=true end
+    e.farming_vegetableconf={props={fixture={scytheHarvest=true}}}
+    e.SFarmingSystem={instance={getLuaObjectOnSquare=function(_,sq)
+        if sq==squares['0:0']then return ripe elseif sq==squares['1:1']then return immature end
+    end,harvest=function(_,plant,actor)assert(plant==ripe and actor==p and not plant.harvested);plant.harvested=true end}}
+    e.sendAddItemsToContainer=function(inv,items)
+        assert(inv==f.inventory and items:size()==3);f.grassSynced=(f.grassSynced or 0)+items:size()
+    end
+    local cursor=e.ISScytheGrassCursor:new(p,cutter)
+    cursor.radius=hand and 1 or 2
+    scrap.installPlants()
+    return f,primary,secondary,cutter,cursor,squares,ripe,immature
+end
+for _,editor in ipairs({true,false})do
+for _,hand in ipairs({false,true})do
+    local f,primary,secondary,cutter,cursor,squares,ripe,immature=prepScythe(editor,hand)
+    local radius=hand and 1 or 2
+    cursor:create(0,0,0,false,nil)
+    local body,pickups
+    pickups=0
+    for _,action in ipairs(f.queue.queue)do
+        if action.Type=='ISScything'then body=action end
+        if action.Type=='ISInventoryTransferAction'and action.item==cutter and action.destContainer==f.inventory then pickups=pickups+1 end
+    end
+    assert(body and body.item==cutter and body.sq==squares['0:0']and body.radius==radius and pickups==1,
+        'scything changed the native selected area or duplicated its stock pickup')
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body)
+    assert(f.player.primary==cutter and f.player.secondary==(hand and secondary or cutter)and cutter.container==f.inventory,
+        'native scything started without its exact native cutter grips')
+    assert(squares['0:0'].grass and not ripe.harvested and not immature.destroyed,
+        'scything preparation paid a world effect before its native body')
+    drive(f,tail)
+    for x=0,2 do for y=0,2 do
+        assert(squares[x..':'..y].grass==(x>=radius or y>=radius),'native scything changed a square outside its selected area')
+    end end
+    assert(ripe.harvested and (immature.destroyed==true)==(not hand)and f.grassSynced==radius*radius*3,
+        'native scything lost its grass yield, harvest or destruction outcome')
+    assert(cutter.container==f.source and f.player.primary==primary and f.player.secondary==secondary,
+        'scything cleanup lost the borrowed cutter or exact independent prior grips')
+    local moves=0
+    for _,effect in ipairs(f.effects)do if effect.item==cutter then moves=moves+1 end end
+    assert(moves==2 and f.queue.current==tail,'scything replayed a transfer or discarded the independent reader')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'scything skipped or replayed its independent reader')
+end
+end
+-- A prior stock normal scythe can occupy both hands; the selected hand scythe
+-- must restore that exact shared grip after returning to its carried bag.
+do
+    local f,_,_,cutter,cursor=prepScythe(true,true)
+    local previous=f.tool(975,'Base.ScytheForged',f.inventory)
+    previous.hasTag=function(_,tag)return tag==f.env.ItemTag.SCYTHE end
+    f.player.primary,f.player.secondary=previous,previous
+    f.expectedScytheSecondary=nil
+    cursor:create(0,0,0,false,nil)
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    assert(cutter.container==f.source and f.player.primary==previous and f.player.secondary==previous and f.queue.current==tail,
+        'hand scything lost the borrowed cutter or exact prior shared normal-scythe grip')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'shared normal-scythe restoration lost the independent reader')
+end
+-- A later inventory request chooses the same cutter explicitly in either hand,
+-- or replaces only secondary while the completed mowing restores primary.
+for _,editor in ipairs({true,false})do
+for _,hand in ipairs({false,true})do
+-- Stock doEquipOption omits primary for an already primary-only HandScythe.
+local choices=hand and {'secondary','other-secondary'}or{'primary','secondary','other-secondary','primary-and-secondary'}
+for _,choice in ipairs(choices)do
+    local f,primary,_,cutter,cursor=prepScythe(editor,hand)
+    cursor:create(0,0,0,false,nil)
+    local body
+    for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
+    assert(body,'later-intent scything body missing')
+    drive(f,body)
+    local menu=f.env.ISInventoryPaneContextMenu
+    if choice=='primary'or choice=='primary-and-secondary'then menu.OnPrimaryWeapon({cutter},0)
+    elseif choice=='secondary'then menu.OnSecondWeapon({cutter},0)end
+    local other
+    if choice=='other-secondary'or choice=='primary-and-secondary'then
+        other=f.tool(974,'Base.Screwdriver',f.inventory)
+        menu.OnSecondWeapon({other},0)
+    end
+    local book=f.book(990,f.inventory)
+    menu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    if choice=='other-secondary'then
+        assert(cutter.container==f.source and f.player.primary==primary and f.player.secondary==other,
+            'scything cleanup lost its original primary or displaced the later distinct secondary')
+    else
+        local selected=choice=='secondary'and f.player.secondary or f.player.primary
+        assert(cutter.container==f.inventory and selected==cutter,
+            'scything cleanup returned or displaced a cutter explicitly retained in a later hand request')
+        if other then assert(f.player.secondary==other,'retaining the cutter displaced the concurrent secondary selection')end
+    end
+    assert(f.queue.current==tail,'scything hand intent discarded the independent reader')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'scything hand intent skipped or replayed the independent reader')
+end
+end
+end
+-- Client native Done can precede the terminal acknowledgement. The unchanged
+-- body pays on the modeled authority, while cleanup waits for exact completion.
+do
+    local f,primary,secondary,cutter,cursor=prepScythe(false,false,true)
+    cursor:create(0,0,0,false,nil)
+    local body
+    for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
+    assert(body,'Host scything body missing')
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=118,'ISScything'
+    f.acknowledge(body,'started')
+    assert(body:complete()) -- Model authoritative completion, not client Lua completion.
+    f.dispatch(body,'perform')
+    local cleanup=f.queue.current
+    assert(cleanup and cleanup~=tail and cleanup.Type=='ISQueueActionsAction','Host scything cleanup missing')
+    assert(cleanup:waitToStart() and cleanup:waitToStart(),'Host cleanup skipped its native wait gate')
+    assert(not cleanup.action.forced and cutter.container==f.inventory
+        and f.player.primary==cutter and f.player.secondary==cutter,
+        'Host scything restored equipment before its terminal acknowledgement')
+    f.acknowledge(body,'completed');drive(f,tail)
+    assert(cutter.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
+        'Host scything terminal lost the earned cutter return, prior grips or independent reader')
+    assert(tail:complete());drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'Host scything lost its independent reader')
+end
+-- Interrupted mowing earns no world effect or borrowed-item return. The
+-- force-reequip preference restores the actual prepared independent grips.
+do
+    local f,primary,secondary,cutter,cursor,squares,ripe,immature=prepScythe(false)
+    f.controls.force=true
+    cursor:create(0,0,0,false,nil)
+    local body
+    for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
+    assert(body,'interrupted scything body missing')
+    drive(f,body);f.start(body);f.phase(body,'stop');f.remove(body)
+    local ticks=f.events.OnTick;ticks[#ticks]()
+    drive(f)
+    assert(squares['0:0'].grass and squares['1:1'].grass and not ripe.harvested and not immature.destroyed and not f.grassSynced,
+        'interrupted scything paid a native world outcome')
+    assert(f.player.primary==primary and f.player.secondary==secondary and cutter.container==f.inventory,
+        'interrupted scything lost its exact prior grips or returned an uncompleted borrowed cutter')
+end
+-- Installing the scything producer must leave a direct stock equip request an
+-- intentional retained item, even with the queue editor disabled.
+for _,editor in ipairs({true,false})do
+    local f,_,_,cutter=prepScythe(editor)
+    f.env.ISInventoryPaneContextMenu.equipWeapon(cutter,true,true,0)
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    assert(cutter.container==f.inventory and f.player.primary==cutter and f.player.secondary==cutter,
+        'direct manual equip inherited automatic scything restoration')
+    for _,action in ipairs(f.queue.queue)do assert(action.Type~='ISScything','manual equip manufactured a scything body')end
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'manual equip lost its independent reader')
+end
+
 -- Click again before the first pickup and replace a queued target before
 -- execution. Native removal must see the cutter and never cut a replacement.
 for _,editor in ipairs({true,false}) do
@@ -1029,4 +1264,4 @@ refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
 refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
+print('PASS scything/bush series, furniture repair/dismantling and vehicle fuel add/take chains: paid outcomes, exact returns, independent grips/editor, later intent and guarded cancellation')
