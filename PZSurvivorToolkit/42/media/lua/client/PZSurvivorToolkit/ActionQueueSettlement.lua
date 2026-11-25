@@ -259,7 +259,10 @@ function Settlement.beginIndependentRestoration(episode, action)
     local health = Toolkit.ActionQueueHealth
     local healthPickup = health and executionProof.closure(health.ownsSupplyPickup, "ActionQueueHealth.lua")
         and health.ownsSupplyPickup(episode, action) == true
-    if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup and not healthPickup then
+    local alarm = Toolkit.ActionQueueRadialAlarm
+    local alarmPickup = alarm and executionProof.closure(alarm.ownsPickup, "ActionQueueRadialAlarm.lua")
+        and alarm.ownsPickup(episode, action) == true
+    if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup and not healthPickup and not alarmPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))

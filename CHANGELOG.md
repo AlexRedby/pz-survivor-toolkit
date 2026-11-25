@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.56
+
+- With Toolkit automatic restoration, silencing a ringing clock through Smart Radial Menu returns it to its carried bag or open source container after the timed action completes. Setting the alarm time or toggling it leaves the clock in the main inventory.
+
 ### 0.2.55
 
 - After extracting glass or a bullet through Mini Health Plus, automatic restoration returns the selected tool to the carried bag it came from.

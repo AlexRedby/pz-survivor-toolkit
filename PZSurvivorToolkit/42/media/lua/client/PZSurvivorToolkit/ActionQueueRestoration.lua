@@ -492,7 +492,10 @@ local function observeDry(action,callback)
     return true
 end
 
+local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"
 observeNative = function(action)
+    if (action.Type == "ISInventoryTransferAction" and action.onCompleteFunc or action.Type == "ISStopAlarmClockAction")
+        and not P4TidyUpMeister then radialAlarm.observe(action) end
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.observeNative then scrap.observeNative(action) end
     -- Existing P4 runs pay only this cheap check. Selection is checked separately

@@ -565,21 +565,21 @@ function Policy.adoptTransferItemHelper(previous, replacement, helpersUnchanged,
 end
 local lifecycle = {"new", "isValid", "isValidStart", "waitToStart", "start", "update", "stop", "perform", "complete",
     "getDuration", "serverStart", "serverStop", "animEvent", "forceStop", "forceCancel"}
-local function callbacksSafe(action)
+local function callbacksSafe(action, observedCompletion)
     return not action.onStartFunc and not action.onCancelFunc and not action.retriggerLastAction
         and not action.onFailFunc and not action.additionalTest
-        and (not action.onCompleteFunc or (action.Type == "ISInventoryTransferAction"
+        and (not action.onCompleteFunc or action.onCompleteFunc == observedCompletion or (action.Type == "ISInventoryTransferAction"
             and action.onCompleteFunc == action.toolkitQueueSafeOnComplete and action.toolkitTransferGuard
             and Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, action.toolkitTransferGuard.original)))
 end
-local function nativeMatches(action, snapshot, observingCleanup)
+local function nativeMatches(action, snapshot, observingCleanup, observedCompletion)
     if snapshot.preflight and not snapshot.preflight(action) then return false end
     local binding = snapshot.binding
     if binding then
         return binding.guard() and binding.applies(action)
-            and nativeMatches(action, binding.variant, observingCleanup)
+            and nativeMatches(action, binding.variant, observingCleanup, observedCompletion)
     end
-    if getmetatable(action) ~= snapshot.class or action.Type ~= snapshot.class.Type or not callbacksSafe(action) then return false end
+    if getmetatable(action) ~= snapshot.class or action.Type ~= snapshot.class.Type or not callbacksSafe(action, observedCompletion) then return false end
     if snapshot.startHelperGuard and not snapshot.startHelperGuard() then return false end
     if snapshot.class == ISInventoryTransferAction then
         if not transferHelpersMatch() then return false end
@@ -610,6 +610,15 @@ function Policy.matchesNative(action)
     return snapshot ~= nil and nativeMatches(action, snapshot)
 end
 if type(clothingBindNative)=="function" then clothingBindNative(Policy,Policy.matchesNative)end
+-- Match transfer methods for a producer that separately authenticated its
+-- completion callback. Edit policy still checks every callback normally.
+function Policy.matchesTransferCompletionBinding(action, callback)
+    local snapshot = snapshots[getmetatable(action)]
+    return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
+        and type(callback) == "function" and action.onCompleteFunc == callback
+        and nativeMatches(action, snapshot, false, callback)
+end
+
 -- Binding verification only: this does not grant queue edit permission. Shared
 -- settlement must separately prove the exact earned drop/current cleanup owner.
 function Policy.matchesCleanupPickupBinding(action)

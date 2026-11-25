@@ -29,6 +29,8 @@ NATIVE_TAG_TESTS = (
 # An explicit request must not silently skip its required source checks. Other
 # source-dependent tests retain their own optional-input SKIP/fallback behavior.
 REQUIRED_INPUTS = {
+    "test_action_queue_smart_radial_alarm.lua": (("native_action_root", "p4_source", "smart_radial_source"),
+                                                    "--game, --p4-source and --smart-radial-source (or a complete --pack-lock)"),
     "test_action_queue_preparation_cancel.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_equip.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_hands.lua": ("native_action_root", "--game or --native-action-root"),
@@ -91,7 +93,8 @@ DEFAULT_NATIVE_ONLY = {
 
 # Completion receipts are separate from input availability. A supplied source
 # cannot prove that its conditional assertions actually ran.
-SOURCE_CHECKS = {'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
+SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract', 'p4-controls'),
+ 'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
  'test_action_queue_consumable_restoration.lua': ('source-contract',),
  'test_action_queue_minihealth_restoration.lua': ('source-contract',),
  'test_action_queue_world_scrap_restoration.lua': ('source-contract',),
@@ -266,7 +269,7 @@ def configure_test_sources(lua, name, args):
     """Give every isolated runtime the same paths; read only this test's inputs."""
     inputs = mod_integrations.bind_sources(lua, name, args)
     lua.globals().ProjectRoot = str(ROOT)
-    if name in ('test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
+    if name in ('test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
                 'test_action_queue_razor_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
                 'test_action_queue_world_scrap_restoration.lua',
                 'test_action_queue_newmusic_restoration.lua',
@@ -517,6 +520,7 @@ def main() -> None:
     parser.add_argument("--vhs-tooltip-root", type=Path, help="active Show VHS Skills in Tooltip media/lua/client directory")
     parser.add_argument("--bci-tooltip-root", type=Path, help="active Better Clothing Info media/lua/client directory")
     parser.add_argument("--native-inventory-context-menu", type=Path, help="vanilla inventory callbacks and sibling garment inspection UI")
+    parser.add_argument('--smart-radial-source', type=Path, help='Smart Radial Menu effective content root containing media/ for alarm callback checks')
     parser.add_argument('--minihealth-source', type=Path, help='MiniHealthPlus effective content root containing media/ for treatment checks')
     parser.add_argument('--newmusic-source', type=Path, help='NewMusic effective content root containing media/ for device disassembly checks')
     parser.add_argument("--native-action-root", type=Path, help="vanilla media/lua for queue/base/read contracts")

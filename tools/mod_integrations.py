@@ -47,6 +47,13 @@ COOK_BALANCE_SOURCES = (
 )
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
 INTEGRATIONS = {
+    'SmartRadialMenu': {
+        'owners': ['client/PZSurvivorToolkit/ActionQueueRadialAlarm.lua'],
+        'option': 'smart_radial_source', 'root': '.',
+        'tests': {'test_action_queue_smart_radial_alarm.lua': (
+            Source('SmartRadialAlarmSource', 'media/lua/client/SRMSliceActions.lua'),)},
+        'game_inputs': {'test_action_queue_smart_radial_alarm.lua': ('native_action_root',)},
+    },
     'MiniHealthPlus': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueHealth.lua'],
         'option': 'minihealth_source', 'root': '.',
@@ -90,7 +97,12 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/ActionQueueSettlement.lua',
                    'client/PZSurvivorToolkit/ActionQueueRestoration.lua'],
         'option': 'p4_source', 'root': '.',
-        'tests': {'test_action_queue_borrowing_composition.lua': (
+        'explicit_tests': ('test_action_queue_smart_radial_alarm.lua',),
+        'tests': {'test_action_queue_smart_radial_alarm.lua': (
+            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
+            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
+            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')),
+            'test_action_queue_borrowing_composition.lua': (
             Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
             Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
             Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')),
@@ -98,7 +110,8 @@ INTEGRATIONS = {
             Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
             Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
             Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua'))},
-        'game_inputs': {'test_action_queue_borrowing_composition.lua': ('native_action_root',),
+        'game_inputs': {'test_action_queue_smart_radial_alarm.lua': ('native_action_root',),
+                        'test_action_queue_borrowing_composition.lua': ('native_action_root',),
                         'test_action_queue_restoration_composition.lua': ('native_action_root',)},
     },
     'VehicleRepairOverhaul': {
@@ -325,7 +338,7 @@ def configure(args, project, requested):
     identifiers = native._metadata(project / 'SurvivorQoL-selected.ini')['Mods'].split(';')
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
     version = game_version(args.game)
-    if checks.intersection({'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
+    if checks.intersection({'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
                             'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua'}):
         if 'PZSurvivorToolkit' not in locations:
             raise ValueError('Source-backed composition requires PZSurvivorToolkit in the locked pack')

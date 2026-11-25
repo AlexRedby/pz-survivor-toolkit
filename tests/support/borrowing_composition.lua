@@ -579,6 +579,7 @@ return function(client,options)
     local function start(action,lateStarted)
         action.action.started=true
         if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself'
+            or options.alarm and action.Type=='ISStopAlarmClockAction'
             or options.health and (action.Type=='ISDisinfect'or action.Type=='ISStitch'
                 or action.Type=='ISRemoveGlass'or action.Type=='ISRemoveBullet'))then
             -- Model the Java acknowledgement bridge, without replacing the

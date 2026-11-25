@@ -185,6 +185,30 @@ class ModIntegrations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
             self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
 
+    def test_smart_radial_alarm_locks_selected_builder_p4_and_toolkit_candidate(self):
+        self.select('SmartRadialMenu', 'SmartRadialMenu/common')
+        self.select('P4TidyUpMeister', 'P4/42.20')
+        self.select('PZSurvivorToolkit', 'Toolkit/42')
+        self.write(self.root / 'SmartRadialMenu/42/mod.info', 'id=SmartRadialMenu\n')
+        relative = 'media/lua/client/SRMSliceActions.lua'
+        self.write(self.root / 'SmartRadialMenu/common' / relative, 'common builder')
+        current = self.write(self.root / 'SmartRadialMenu/42' / relative, 'selected builder')
+        for source in mod_integrations.INTEGRATIONS['P4TidyUpMeister']['tests']['test_action_queue_smart_radial_alarm.lua']:
+            self.write(self.root / 'P4/42.20' / source.path, source.variable)
+        self.lock_sources()
+        name = 'test_action_queue_smart_radial_alarm.lua'
+        args, requested = self.configure(['SmartRadialMenu'])
+        self.assertEqual({name}, requested)
+        self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
+        self.assertEqual(current, args.integration_sources[name]['SmartRadialAlarmSource'])
+        self.assertEqual('selected builder', self.bound(args, name)['SmartRadialAlarmSource'])
+        self.assertTrue(mod_integrations.has_required_input(name, 'smart_radial_source', args))
+        self.assertTrue(mod_integrations.has_required_input(name, 'p4_source', args))
+        with self.assertRaisesRegex(ValueError, 'smart-radial-source differs'):
+            self.configure(['SmartRadialMenu'], smart_radial_source=self.root / 'other')
+        _, requested = self.configure(['P4TidyUpMeister'])
+        self.assertNotIn(name, requested)
+
     def test_one_profile_selects_its_exact_checks_and_source_layer(self):
         self.write(self.root / 'Navigator/43/media/lua/client/NavigatorRadio/MonitorRender.lua', 'unsupported')
         self.write(self.root / 'Navigator/common/media/lua/client/NavigatorRadio/MonitorRender.lua', 'common')
