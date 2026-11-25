@@ -97,11 +97,15 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/ActionQueueSettlement.lua',
                    'client/PZSurvivorToolkit/ActionQueueRestoration.lua'],
         'option': 'p4_source', 'root': '.',
-        'explicit_tests': ('test_action_queue_smart_radial_alarm.lua',),
+        'explicit_tests': ('test_action_queue_smart_radial_alarm.lua', 'test_action_queue_vro_special.lua'),
         'tests': {'test_action_queue_smart_radial_alarm.lua': (
             Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
             Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
             Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')),
+            'test_action_queue_vro_special.lua': (
+            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua', optional=True),
+            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua', optional=True),
+            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua', optional=True)),
             'test_action_queue_borrowing_composition.lua': (
             Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
             Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
@@ -111,6 +115,7 @@ INTEGRATIONS = {
             Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
             Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua'))},
         'game_inputs': {'test_action_queue_smart_radial_alarm.lua': ('native_action_root',),
+                        'test_action_queue_vro_special.lua': ('native_action_root',),
                         'test_action_queue_borrowing_composition.lua': ('native_action_root',),
                         'test_action_queue_restoration_composition.lua': ('native_action_root',)},
     },
@@ -123,7 +128,22 @@ INTEGRATIONS = {
             Source('VROPartListsSource', 'media/lua/client/VRO_PartLists.lua'),
             Source('VROFixingRegistrationSource', 'media/lua/shared/FixingRecipeHandler.lua'),
             Source('VROScriptFixingsSource', 'media/scripts/vehicles/vehiclesfixing.txt'),
+        ), 'test_action_queue_vro_materials.lua': (
+            Source('VRORecipesSource', 'media/lua/client/VRO_Recipes.lua'),
+            Source('VROCoreSource', 'media/lua/shared/VRO/Core.lua'),
+            Source('VRONearbySource', 'media/lua/client/VRO_NearbyInventory.lua'),
+            Source('VRODoFixSource', 'media/lua/shared/TimedActions/VRO_DoFixAction.lua'),
+            Source('VROCommandSource', 'media/lua/server/VRO_VehicleCommands.lua'),
+        ), 'test_action_queue_vro_special.lua': (
+            Source('VROHeaterMenuSource', 'media/lua/client/Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu.lua'),
+            Source('VROLightbarMenuSource', 'media/lua/client/Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu.lua'),
+            Source('VROEngineMenuSource', 'media/lua/client/Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu.lua'),
+            Source('VROHeaterActionSource', 'media/lua/shared/TimedActions/EHRRepairHeater.lua'),
+            Source('VROLightbarActionSource', 'media/lua/shared/TimedActions/ELRRepairLightbar.lua'),
+            Source('VROEngineActionSource', 'media/lua/shared/TimedActions/ISRebuildEngine.lua'),
+            Source('VROHeaterCommandSource', 'media/lua/server/EHR_VehicleCommands.lua'),
         )},
+        'game_inputs': {'test_action_queue_vro_special.lua': ('native_action_root',)},
     },
     'CleanUI': {
         'owners': ['client/PZSurvivorToolkit/InventoryClasses.lua', 'client/PZSurvivorToolkit/InventoryFilter.lua',
@@ -339,7 +359,8 @@ def configure(args, project, requested):
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
     version = game_version(args.game)
     if checks.intersection({'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
-                            'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua'}):
+                            'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
+                            'test_action_queue_vro_special.lua'}):
         if 'PZSurvivorToolkit' not in locations:
             raise ValueError('Source-backed composition requires PZSurvivorToolkit in the locked pack')
         toolkit = Path(locations['PZSurvivorToolkit']).resolve()

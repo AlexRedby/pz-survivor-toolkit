@@ -209,6 +209,26 @@ class ModIntegrations(unittest.TestCase):
         _, requested = self.configure(['P4TidyUpMeister'])
         self.assertNotIn(name, requested)
 
+    def test_vro_repairs_bind_effective_workshop_sources_and_optional_p4(self):
+        self.select('VehicleRepairOverhaul', 'VRO/common')
+        self.select('PZSurvivorToolkit', 'Toolkit/42')
+        self.write(self.root / 'VRO/42/mod.info', 'id=VehicleRepairOverhaul\n')
+        names = ('test_action_queue_vro_materials.lua', 'test_action_queue_vro_special.lua')
+        spec = mod_integrations.INTEGRATIONS['VehicleRepairOverhaul']
+        for name in names:
+            for source in spec['tests'][name]:
+                self.write(self.root / 'VRO/common' / source.path, source.variable)
+        relative = 'media/lua/client/VRO_NearbyInventory.lua'
+        current = self.write(self.root / 'VRO/42' / relative, 'selected nearby inventory')
+        self.lock_sources()
+        args, _ = self.configure(requested=names)
+        self.assertEqual(current, args.integration_sources[names[0]]['VRONearbySource'])
+        self.assertEqual('selected nearby inventory', self.bound(args, names[0])['VRONearbySource'])
+        self.assertEqual('VROHeaterCommandSource', self.bound(args, names[1])['VROHeaterCommandSource'])
+        self.assertNotIn('P4TidySource', self.bound(args, names[1]))
+        self.assertEqual(self.game / 'media/lua', args.native_action_root)
+        self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
+
     def test_one_profile_selects_its_exact_checks_and_source_layer(self):
         self.write(self.root / 'Navigator/43/media/lua/client/NavigatorRadio/MonitorRender.lua', 'unsupported')
         self.write(self.root / 'Navigator/common/media/lua/client/NavigatorRadio/MonitorRender.lua', 'common')
