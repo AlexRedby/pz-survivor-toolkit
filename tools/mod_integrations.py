@@ -196,6 +196,7 @@ INTEGRATIONS = {
             'test_action_queue_minihealth_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_clean_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_ground_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_fishing_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
             'test_inventory_tags.lua': (CLEAN_PANE,),
             'test_inventory_filter.lua': (CLEAN_PANE, Source('CleanUIInventoryTransferHandlerSource',

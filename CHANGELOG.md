@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.61
+
+- After bait or tackle changes, automatic restoration returns the borrowed rod and remaining supplies to their original bags and restores the previous hand items. Detached artificial lures go into the main inventory.
+
 ### 0.2.60
 
 - When a borrowed towel uses its last charge during drying, the queue returns the wet towel to its original bag and continues with the next action.

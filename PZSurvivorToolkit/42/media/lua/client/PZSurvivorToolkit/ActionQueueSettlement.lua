@@ -256,13 +256,16 @@ function Settlement.beginIndependentRestoration(episode, action)
     local world = Toolkit.ActionQueueWorldScrap
     local worldPickup = world and executionProof.closure(world.ownsPreparation, "ActionQueueWorldScrap.lua")
         and world.ownsPreparation(episode, action) == true
+    local fishing = Toolkit.ActionQueueFishingRestoration
+    local fishingPickup = fishing and executionProof.closure(fishing.ownsPreparation, "ActionQueueFishingRestoration.lua")
+        and fishing.ownsPreparation(episode, action) == true
     local health = Toolkit.ActionQueueHealth
     local healthPickup = health and executionProof.closure(health.ownsSupplyPickup, "ActionQueueHealth.lua")
         and health.ownsSupplyPickup(episode, action) == true
     local alarm = Toolkit.ActionQueueRadialAlarm
     local alarmPickup = alarm and executionProof.closure(alarm.ownsPickup, "ActionQueueRadialAlarm.lua")
         and alarm.ownsPickup(episode, action) == true
-    if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup and not healthPickup and not alarmPickup then
+    if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup and not fishingPickup and not healthPickup and not alarmPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
             or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
@@ -280,7 +283,7 @@ function Settlement.beginIndependentRestoration(episode, action)
         record.craftPickups = record.craftPickups or {}
         record.craftPickups[action] = true
     end
-    if worldPickup or healthPickup then
+    if worldPickup or healthPickup or fishingPickup then
         record.restorationPreparations = record.restorationPreparations or {}
         record.restorationPreparations[action] = true
     end
@@ -4234,6 +4237,10 @@ end
 local sharedTool = require 'PZSurvivorToolkit/ActionQueueSharedTool'
 local advanceSharedTool = sharedTool and sharedTool.beforeAdvance
 function Settlement.advanceCleanupReturns(queue, current)
+    local fishing=Toolkit.ActionQueueFishingRestoration
+    if fishing and executionProof.closure(fishing.beforeAdvance,"ActionQueueFishingRestoration.lua")then
+        fishing.beforeAdvance(queue,current)
+    end
     if advanceSharedTool and queue and queue.queue[3] and queue.queue[2].Type == 'ISQueueActionsAction' then
         advanceSharedTool(queue, current)
     end

@@ -493,7 +493,9 @@ local function observeDry(action,callback)
 end
 
 local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"
+local fishingRestoration = require "PZSurvivorToolkit/ActionQueueFishingRestoration"
 observeNative = function(action)
+    fishingRestoration.observe(action)
     if (action.Type == "ISInventoryTransferAction" and action.onCompleteFunc or action.Type == "ISStopAlarmClockAction")
         and not P4TidyUpMeister then radialAlarm.observe(action) end
     local scrap = Toolkit.ActionQueueWorldScrap

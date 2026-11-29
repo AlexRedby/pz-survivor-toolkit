@@ -1,0 +1,393 @@
+-- Stock menu callbacks and timed actions, real Toolkit Settlement and cleanup.
+-- Java inventory, metadata transport and fishing UI are explicit offline bounds.
+if not NativeActionRoot then
+    if TestCoverage then TestCoverage('source-contract','skipped','Fishing requires installed game Lua.')end
+    return
+end
+local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
+-- Explicit Java binary32 boundary; the production proof calls native
+-- PZMath.clampFloat and the stock body calls native drainable setters/getters.
+local function single(value)
+    if value==0 then return 0 end
+    local _,exponent=math.frexp(math.abs(value))
+    local step=2^(exponent-24)
+    local scaled=value/step;local integer=math.floor(scaled)
+    local fraction=scaled-integer
+    if fraction>0.5 or fraction==0.5 and integer%2~=0 then integer=integer+1 end
+    return integer*step
+end
+local lineDeltas={['Base.FishingLine']=0.1,['Base.Twine']=0.2,['Base.PremiumFishingLine']=0.25}
+local drainableScripts
+if NativeReadText then drainableScripts=NativeReadText(NativeActionRoot..'/../scripts/generated/items/drainable.txt')
+else
+    local file=assert(io.open(NativeActionRoot..'/../scripts/generated/items/drainable.txt'))
+    drainableScripts=file:read('*a');file:close()
+end
+for kind,delta in pairs(lineDeltas)do
+    local name=assert(kind:match('Base%.(.*)'))
+    local block=assert(drainableScripts:match('item '..name..'%s*(%b{})'))
+    assert(tonumber(block:match('UseDelta%s*=%s*([%d%.]+)'))==delta
+        and block:find('base:fishingline',1,true),'native fishing line item cost changed '..kind)
+end
+local function drainable(item,kind,last)
+    local delta=single(assert(lineDeltas[kind]))
+    item.class='DrainableComboItem';item.useDelta=delta
+    item.uses=last and 1 or math.floor(single(1/delta))
+    item.getUseDelta=function(self)return self.useDelta end
+    item.getCurrentUses=function(self)return self.uses end
+    item.getCurrentUsesFloat=function(self)return single(self.uses*self.useDelta)end
+    item.setUsedDelta=function(self,value)
+        local narrowed=math.min(1,math.max(0,single(value)))
+        self.uses=math.floor(single(narrowed/self.useDelta)+0.5)
+    end
+    return item
+end
+local function fixture(editor,method,options)
+    options=options or {}
+    local f=create(options.client==true,{p4=false,p4Selected=options.provider=='selected',carried=true,queue=editor,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            for _,name in ipairs({'addLure','removeLure','changeHook','changeLine'})do
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.'..name..' = function(',CleanUIInventoryContextMenuSource)
+            end
+            for _,name in ipairs({'AIAttachLureAction','AIRemoveLureAction','ISChangeFishingRodEquip'})do
+                native('shared/TimedActions/Fishing/TimedActions/'..name..'.lua')
+            end
+            e.Fishing={lure={All={['Base.Worm']={amountOfFoodHunger=-1},['Base.FishingTackle']={amountOfFoodHunger=-1},
+                ['Base.Cheese']={amountOfFoodHunger=5}}},IsArtificalLure=function(kind)return kind=='Base.FishingTackle'end}
+            e.ItemTag.FISHING_LINE='FishingLine'
+            e.PZMath={clampFloat=function(value,minimum,maximum)
+                return math.min(single(maximum),math.max(single(minimum),single(value)))
+            end}
+            e.Translator={getText=function(text)return text end}
+            e.sendAddItemToContainer=function()end;e.sendRemoveItemFromContainer=function()end
+            e.syncItemModData=function()end;e.syncItemFields=function()end
+            e.DebugType={Action='Action'};e.log=function()end
+            native('client/ServerCommands.lua')
+        end})
+    local e,p=f.env,f.player
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    local adapter=e.require('PZSurvivorToolkit/ActionQueueFishingRestoration')
+    if options.provider then
+        if options.provider=='global'then e.P4TidyUpMeister={}end
+        local callback=e.ISInventoryPaneContextMenu[method]
+        assert(not adapter.install()and e.ISInventoryPaneContextMenu[method]==callback
+            and adapter.original(method,callback)==nil,'P4 provider lost native fishing ownership')
+        return f
+    end
+    assert(adapter.install(),'native fishing producers not installed')
+    local primary=f.tool(2101,'Base.Book',f.inventory)
+    primary.class='Literature' -- Actual Java class of the native fixture baseline.
+    local secondary=f.tool(2102,'Base.Pencil',f.inventory)
+    local rod=f.tool(2103,'Base.FishingRod',f.source)
+    local kind=method=='changeLine'and(options.lineType or'Base.FishingLine')or method=='changeHook'and'Base.FishingHook'
+        or options.food and'Base.Cheese'or'Base.Worm'
+    local item=method~='removeLure'and f.tool(2104,kind,f.source)or nil
+    local md={fishing_Lure=method=='removeLure'and'Base.FishingTackle'or nil}
+    rod.getModData=function()return md end
+    rod.getScriptItem=function()return {getDisplayName=function()return 'FishingRod'end,getName=function()return 'FishingRod'end}end
+    rod.setName=function(self,name)self.name=name end;rod.syncItemFields=function()end
+    if item then
+        item.hasTag=function(_,tag)return lineDeltas[kind]~=nil and tag==e.ItemTag.FISHING_LINE end
+        item.hunger=options.depleteFood and -0.03125 or -0.20000000298023224
+        item.getHungChange=function(self)return self.hunger end;item.setHungChange=function(self,value)
+            -- Java Food stores IEEE binary32; native Lua computes the dose in
+            -- double precision before this setter narrows the result.
+            if kind=='Base.Cheese'then
+                self.hunger=single(value)
+            else self.hunger=value end
+        end
+        if method=='changeLine'then drainable(item,kind,options.deplete)end
+    end
+    p.primary,p.secondary=options.empty and nil or primary,options.empty and nil or secondary
+    -- Lua's and/or cannot preserve nil; set empty baseline explicitly.
+    if options.empty then p.primary,p.secondary=nil,nil end
+    p.isEquipped=function(self,value)return self.primary==value or self.secondary==value end
+    p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
+    p.getEmitter=function()return {isPlaying=function()return false end,playSound=function()return 1 end,stopSound=function()end}end
+    p.isSitOnGround=function()return false end;p.stopOrTriggerSound=function()end;p.playSound=function()return 1 end
+    f.inventory.Remove=f.inventory.DoRemoveItem
+    f.inventory.getItemWithIDRecursiv=function(self,id)
+        return self:getItemById(id)or f.source:getItemById(id)
+    end
+    local add=f.inventory.AddItem
+    f.inventory.AddItem=function(self,value)
+        if type(value)=='string'then
+            assert(value=='Base.FishingTackle','unexpected generated fishing output')
+            local output=f.tool(2105,value,self);f.output=output;return output
+        end
+        return add(self,value)
+    end
+    f.rod,f.item,f.primary,f.secondary,f.md=rod,item,primary,secondary,md
+    f.client=options.client==true
+    local before=e.ISInventoryPaneContextMenu[method]
+    assert(adapter.original(method,before)and e.getFilenameOfClosure(adapter.original(method,before)):find('ISInventoryPaneContextMenu.lua',1,true))
+    e.ISInventoryPaneContextMenu[method](0,rod,item)
+    return f
+end
+local function drive(f,untilAction)
+    for index=1,70 do
+        local a=f.queue.current
+        if not a or a==untilAction then return end
+        f.start(a)
+        if a.Type=='ISQueueActionsAction'then a:update();assert(a.action.forced,'fishing cleanup blocked')end
+        if f.client and a.Type=='ISInventoryTransferAction'and not a.dontAdd then f.deliver(a)end
+        f.dispatch(a,'perform')
+    end
+    error('fishing restoration did not settle')
+end
+for _,editor in ipairs({true,false})do
+for _,method in ipairs({'addLure','removeLure','changeHook','changeLine'})do
+for _,options in ipairs({{}, {empty=true}, {later=true}, {food=true}, {deplete=true}})do
+    local f=fixture(editor,method,options)
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='AIAttachLureAction'or a.Type=='AIRemoveLureAction'or a.Type=='ISChangeFishingRodEquip'then body=a end end
+    assert(body,'real selected producer queued no fishing body')
+    local e,p=f.env,f.player
+    local later=options.later and f.tool(2106,'Base.Hammer',f.inventory)or nil
+    if later then e.ISInventoryPaneContextMenu.OnPrimaryWeapon({later},0)end
+    local book=f.book(2107,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body)
+    assert(f.rod.container==f.inventory and (not f.item or f.item.container==f.inventory),'native fishing preparation did not borrow selected exact items')
+    drive(f,tail)
+    assert(p.primary==(later or not options.empty and f.primary or nil),'fishing lost prior primary or explicit later intent '..method..'/'..tostring(editor))
+    assert(p.secondary==(not options.empty and f.secondary or nil),'fishing lost prior secondary '..method..'/'..tostring(editor))
+    assert(f.rod.container==f.source,'borrowed rod did not return '..method)
+    if method=='changeHook'or method=='addLure'and not options.food or method=='changeLine'and options.deplete then
+        assert(f.item.container==nil,'consumed fishing material was resurrected '..method)
+    elseif f.item then
+        assert(f.item.container==f.source,'fishing residue did not return to exact source '..method)
+        if method=='changeLine'then assert(f.item:getCurrentUses()==9 and f.item:getCurrentUsesFloat()==0.9000000357627869,'native line quantization changed')end
+        if method=='addLure'then assert(f.item.hunger==-0.15000000596046448,'Java float food bait dose changed')end
+    end
+    if method=='removeLure'then assert(f.output and f.output.container==f.inventory,'new artificial bait must remain a native pocket output')end
+end
+end
+end
+-- A delayed native fishing packet arrives after client perform but before the
+-- authenticated terminal. Transport uses explicit delivery; packet handlers,
+-- body callbacks and shared receipt/cleanup policy are the actual sources.
+for _,editor in ipairs({true,false})do
+for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
+    {method='addLure',spent=true},{method='changeLine',spent=true}})do
+    local method=scenario.method
+    local f=fixture(editor,method,{client=true,food=method=='addLure',
+        deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
+    local e,p=f.env,f.player
+    e.getPlayerByOnlineID=function(id)if id==p:getOnlineID()then return p end end
+    e.getItemName=function(kind)return kind end
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='AIAttachLureAction'or a.Type=='AIRemoveLureAction'or a.Type=='ISChangeFishingRodEquip'then body=a end end
+    local function emit(module,name,args)for _,callback in ipairs(f.events.OnServerCommand or {})do callback(module,name,args)end end
+    local function start(a)
+        if a.Type~='ISEquipWeaponAction'and a.Type~='ISInventoryTransferAction'and a.Type~='ISQueueActionsAction'then
+            f.transaction=(f.transaction or 20)+1;a.toolkitNativeTransaction=f.transaction;a.toolkitNativeKind=a.Type
+        end
+        f.start(a)
+        if a.Type~='ISEquipWeaponAction'and a.Type~='ISInventoryTransferAction'and a.Type~='ISQueueActionsAction'then f.acknowledge(a,'started')end
+    end
+    local function hostDrive(untilAction)
+        for i=1,80 do
+            local a=f.queue.current
+            if not a or a==untilAction then return end
+            start(a)
+            if a.Type=='ISInventoryTransferAction'and not a.dontAdd then f.deliver(a)end
+            if a.Type=='ISEquipWeaponAction'or a.Type=='ISUnequipAction'then
+                local ok=a:complete();f.acknowledge(a,ok and'completed'or'rejected')
+            end
+            if a.Type=='ISQueueActionsAction'then a:update();assert(a.action.forced,'Host fishing cleanup did not finish')end
+            f.dispatch(a,'perform')
+        end
+        error('Host fishing did not settle')
+    end
+    hostDrive(body)
+    start(body)
+    local hungry=f.item and f.item.hunger
+    assert(body:complete(),'native fishing server result failed')
+    local output=f.output
+    if scenario.spent then
+        assert(f.item.container==nil,'native server did not consume the final bait/line use')
+        -- Metadata/count arrives before the client remove-item packet. Keep
+        -- that still-present empty mirror until explicit removal below.
+        f.inventory:AddItem(f.item)
+    end
+    local delayedHand=(method=='changeHook'or method=='changeLine')and p.secondary or nil
+    if delayedHand then p.secondary=nil end
+    -- Keep distinct server/client views explicit. The real client fishing
+    -- handler applies these values, not a synthetic restore-side mutation.
+    if method=='addLure'then f.item.hunger=hungry;f.md.fishing_Lure=nil end
+    if method=='removeLure'then f.md.fishing_Lure='Base.FishingTackle'end
+    f.dispatch(body,'perform')
+    assert(f.queue.queue[2]and f.queue.queue[2].Type=='ISQueueActionsAction','Host body lost its waiting cleanup')
+    assert(p.primary==f.rod,'Host fishing restored before packet/authority')
+    local command=method=='addLure'and'attachLure'or method
+    local args={playerOnlineId=p:getOnlineID(),rodId=f.rod:getID(),lureId=f.item and f.item:getID()or output and output:getID()or -1,
+        lureFullType=f.item and f.item:getFullType()}
+    if method=='addLure'or method=='removeLure'then
+        local wrong={};for k,v in pairs(args)do wrong[k]=v end;wrong.rodId=-991
+        -- Only observer is invoked for an unrelated packet; its native handler
+        -- would need that foreign rod, outside this single-actor Java boundary.
+        local listener=f.events.OnServerCommand[#f.events.OnServerCommand]
+        listener('fishing',command,wrong)
+        emit('fishing',command,args)
+    end
+    f.acknowledge(body,'completed');f.queue:tick()
+    if delayedHand then
+        local cleanup=assert(f.queue.current)
+        assert(cleanup.Type=='ISQueueActionsAction'and cleanup:waitToStart()
+            and p.primary==f.rod and p.secondary==nil and f.rod.container==f.inventory,
+            'Host paid metadata released cleanup before final native hand replication')
+        -- Separate authoritative hand delivery after metadata and terminal ACK.
+        p:setSecondaryHandItem(delayedHand);f.queue:tick()
+    end
+    if scenario.spent then
+        local cleanup=assert(f.queue.current)
+        assert(cleanup.Type=='ISQueueActionsAction'and cleanup:waitToStart()and f.item.container==f.inventory
+            and f.rod.container==f.inventory,'alive empty fishing item was accepted as a consumed item')
+        f.inventory:DoRemoveItem(f.item);f.queue:tick()
+    end
+    local book=f.book(2110,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    hostDrive(tail)
+    assert(p.primary==f.primary and p.secondary==f.secondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
+    assert(f.rod.container==f.source,'Host rod loan did not return '..method)
+    if method=='removeLure'then assert(output.container==f.inventory,'Host native artificial output moved')
+    elseif method=='changeHook'or scenario.spent then assert(f.item.container==nil,'Host consumed fishing input was recreated')
+    else assert(f.item.container==f.source,'Host native residue did not return '..method)end
+end
+end
+
+-- Vanilla line choices have different native useDelta. Premium's exact half
+-- tie retains all uses; Twine's last use is consumed despite delta>0.125.
+for _,editor in ipairs({true,false})do
+for _,spec in ipairs({{kind='Base.Twine',uses=4,delta=0.800000011920929},
+    {kind='Base.PremiumFishingLine',uses=4,delta=1},
+    {kind='Base.Twine',last=true,uses=0,delta=0},
+    {kind='Base.PremiumFishingLine',last=true,uses=1,delta=0.25}})do
+    local f=fixture(editor,'changeLine',{lineType=spec.kind,deplete=spec.last})
+    local e,p=f.env,f.player
+    local book=f.book(2120,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    assert(f.queue.current==tail and p.primary==f.primary and p.secondary==f.secondary
+        and f.rod.container==f.source and f.md.fishing_LineType==spec.kind,'native alternative line result lost its terminal hand/rod proof')
+    local destination=spec.uses>0 and f.source or nil
+    assert(f.item:getCurrentUses()==spec.uses and f.item:getCurrentUsesFloat()==spec.delta
+        and f.item.container==destination,'native line integer quantization/depletion differs '..spec.kind)
+end
+end
+
+-- A later menu using the already borrowed rod postpones the original loan's
+-- cleanup until the second source-bound operation and its cleanup have settled.
+for _,editor in ipairs({true,false})do
+    local f=fixture(editor,'addLure',{})
+    local e,p=f.env,f.player
+    local first
+    for _,a in ipairs(f.queue.queue)do if a.Type=='AIAttachLureAction'then first=a end end
+    drive(f,first)
+    local line=drainable(f.tool(2112,'Base.FishingLine',f.source),'Base.FishingLine')
+    line.hasTag=function(_,tag)return tag==e.ItemTag.FISHING_LINE end
+    e.ISInventoryPaneContextMenu.changeLine(0,f.rod,line)
+    local second
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then second=a end end
+    local book=f.book(2113,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,second)
+    assert(f.queue.current==second and f.rod.container==f.inventory and p.primary==f.rod,'first loan returned or old hands restored before the second rod use')
+    drive(f,tail)
+    assert(f.queue.current==tail and f.rod.container==f.source and line.container==f.source,'continued native rod/residue loan did not settle rod='..tostring(f.rod.container and f.rod.container.kind)..' line='..tostring(line.container and line.container.kind)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
+    assert(p.primary==f.primary and p.secondary==f.secondary,'continued fishing did not restore original hands')
+end
+
+-- A third active native menu must retain all earlier earned cleanup, rather
+-- than moving only the nearest owner's return past the newest consumer.
+for _,editor in ipairs({true,false})do
+    local f=fixture(editor,'addLure',{})
+    local e,p=f.env,f.player
+    local function body(kind)
+        for _,a in ipairs(f.queue.queue)do if a.Type==kind then return a end end
+    end
+    drive(f,assert(body('AIAttachLureAction')))
+    local line=drainable(f.tool(2117,'Base.FishingLine',f.source),'Base.FishingLine')
+    line.hasTag=function(_,tag)return tag==e.ItemTag.FISHING_LINE end
+    e.ISInventoryPaneContextMenu.changeLine(0,f.rod,line)
+    drive(f,assert(body('ISChangeFishingRodEquip')))
+    local hook=f.tool(2118,'Base.Paperclip',f.source)
+    e.ISInventoryPaneContextMenu.changeHook(0,f.rod,hook)
+    local third
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'and a.item==hook then third=a end end
+    local book=f.book(2119,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,assert(third))
+    assert(f.queue.current==third and f.rod.container==f.inventory and p.primary==f.rod,
+        'an ancestor returned the rod or restored old hands before the last fishing body')
+    drive(f,tail)
+    assert(f.queue.current==tail and f.rod.container==f.source and line.container==f.source and hook.container==nil
+        and p.primary==f.primary and p.secondary==f.secondary,'active fishing chain lost earned debt, material charge or original hands')
+end
+
+-- A later explicit choice of the borrowed rod or surviving line keeps that
+-- exact object in pockets for the native equip, without reviving spent items.
+for _,editor in ipairs({true,false})do
+for _,choice in ipairs({'rod','line'})do
+    local f=fixture(editor,'changeLine',{})
+    local e,p=f.env,f.player
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then body=a end end
+    drive(f,body)
+    if choice=='rod'then e.ISInventoryPaneContextMenu.OnPrimaryWeapon({f.rod},0)
+    else e.ISInventoryPaneContextMenu.OnSecondWeapon({f.item},0)end
+    local book=f.book(2116,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,tail)
+    assert(f.queue.current==tail,'later explicit fishing equip dropped the unrelated tail')
+    assert(p.primary==(choice=='rod'and f.rod or f.primary)
+        and p.secondary==(choice=='line'and f.item or f.secondary),'later explicit fishing choice lost its requested slot')
+    assert(f.rod.container==(choice=='rod'and f.inventory or f.source)
+        and f.item.container==(choice=='line'and f.inventory or f.source),'explicit selected fishing identity returned early')
+end
+end
+
+-- A selected or live P4 provider retains menu ownership. No own restoration
+-- callback or hand observer is installed in that configuration.
+for _,provider in ipairs({'selected','global'})do
+    fixture(true,'addLure',{provider=provider})
+end
+
+-- Native primary-hand events destroy the live fishing manager. Its own
+-- disable() charges bait only for an actual fish on a live rod; restoration
+-- must leave that stock branch, model reset and event/UI teardown intact.
+local function stockText(relative)
+    local path=NativeActionRoot..'/'..relative
+    if NativeReadText then return NativeReadText(path):gsub('\r','')end
+    local file=assert(io.open(path));local source=file:read('*a');file:close();return source:gsub('\r','')
+end
+for _,caught in ipairs({false,true})do
+    local calls={}
+    local event={Add=function()end,Remove=function()calls.removed=true end}
+    local env={Fishing={},Events={OnTick=event,OnFishingActionMPUpdate=event,OnGameStart=event,OnEquipPrimary=event},
+        ItemTag={FISHING_ROD='FishingRod'},isMultiplayer=function()return false end,
+        getCore=function()return {setDisplayCursor=function()calls.cursor=true end}end}
+    setmetatable(env,{__index=_G})
+    for _,relative in ipairs({'client/Fishing/FishingManager.lua','client/Fishing/FishingHandler.lua'})do
+        local chunk=assert(loadstring(stockText(relative),'@'..relative));setfenv(chunk,env);chunk()
+    end
+    local player={isLocal=function()return true end,getPlayerNum=function()return 0 end,setVariable=function(_,name,value)
+        assert(name=='FishingFinished'and value==true);calls.finished=true
+    end}
+    local rod={bobber={fish=caught and {}or nil},rodItem={},consumeLure=function()calls.consumed=true end,
+        resetItemModel=function()calls.model=true end,destroy=function()calls.rodDestroyed=true end}
+    local manager=setmetatable({player=player,fishingRod=rod,states={ReelIn={}},
+        state={destroy=function()calls.stateDestroyed=true end},tensionUI={setVisible=function(_,value)assert(value==false)end,
+            removeFromUIManager=function()calls.uiRemoved=true end}}, {__index=env.Fishing.FishingManager})
+    env.Fishing.ManagerInstances[0]=manager
+    env.Fishing.Handler.onEquipPrimary(player,{hasTag=function()return false end})
+    assert((calls.consumed==true)==caught and calls.model and calls.rodDestroyed and calls.finished
+        and calls.stateDestroyed and calls.removed and calls.uiRemoved and calls.cursor
+        and env.Fishing.ManagerInstances[0]==nil,'native fishing destroy/conditional bait charge changed')
+end
+
+if TestCoverage then TestCoverage('source-contract','passed','Stock SP/Host fishing menus/actions and client packets; consumed and residual exact IDs, native output, empty hands, delayed packet, continued rod and explicit equip with editor on/off; P4 ownership preserved.')end
+print('Fishing restoration: native menu outcomes, exact residue returns and explicit hand intent passed.')
