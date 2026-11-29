@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.59
+
+- Toolkit returns borrowed tools after Vehicle Repair Overhaul repairs and whole-vehicle salvage. For ordinary part repairs, heater repairs and salvage, it waits for the repair or removal and the corresponding fuel or material use. Manual equipment choices take precedence.
+
 ### 0.2.58
 
 - After a Vehicle Repair Overhaul lightbar repair, automatic restoration puts the borrowed screwdriver back in its original carried bag. A screwdriver already held or chosen for a later equip keeps its native grip.

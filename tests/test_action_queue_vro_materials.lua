@@ -143,5 +143,139 @@ end
 
 run(false)
 run(true)
+-- The producer observer is tested separately from native queue execution here:
+-- its private binding is captured at the real menu selection boundary, while
+-- the real VRO action/server above establish dispatch and payment ordering.
+if VROFixingSource then
+ local roots=ToolkitLuaRoots or {ToolkitLuaRoot or ProjectRoot..'/PZSurvivorToolkit/42/media/lua'}
+ local adapterSource
+ for index=#roots,1,-1 do
+  local path=roots[index]..'/client/PZSurvivorToolkit/ActionQueueVRORepair.lua'
+  if NativeFileExists then
+   if NativeFileExists(path)then adapterSource=NativeReadText(path)end
+  else
+   local file=io.open(path)
+   if file then adapterSource=file:read('*a');file:close()end
+  end
+  if adapterSource then break end
+ end
+ assert(adapterSource,'missing generic repair adapter in selected Toolkit source')
+ local function bindingCase(installed,resourceKind)
+  local root,bag=container(),container()
+  function root:getItemById(id)
+   for _,it in ipairs(self.items)do if it.id==id then return it end end
+  end
+  local actor={getInventory=function()return root end,getPrimaryHandItem=function(self)return self.primary end,
+   getSecondaryHandItem=function(self)return self.secondary end}
+  local broken=item(30,'Base.Tire',root)
+  local gear=item(31,resourceKind or 'Base.Wrench',bag,resourceKind and 8 or nil)
+  local material=item(32,'Base.DuctTape',root,6)
+  local parts={{item=material,takeUses=2}}
+  local globals=resourceKind=='Base.BlowTorch'and {{item=gear,takeUses=3}}or nil
+  if resourceKind=='VRO.FixAFlat'then parts={{item=gear,takeUses=1}}end
+  local fixing,fixer={},{}
+  local part=installed and {getCondition=function()return broken.condition end,
+   getVehicle=function()return actor.vehicle end,getInventoryItem=function()return broken end}or nil
+  actor.vehicle={}
+  local target,bind,forwarded
+  local env={}
+  for k,v in pairs(_G)do env[k]=v end
+  env._G=env
+  local function execute(source,name)
+   local chunk=assert(loadstring(source,'@'..name));setfenv(chunk,env);return chunk()
+  end
+  local metadata={}
+  env.getFirstLineOfClosure=function(fn)return metadata[fn]or debug.getinfo(fn,'S').linedefined end
+  local near={}
+  local class={}
+  for _,name in ipairs({'new','isValid','waitToStart','start','update','stop','perform'})do class[name]=function()end end
+  env.VRO={DoFixAction=class,handlers={}}
+  env.ISVehicleMechanics={}
+  env.Events={OnFillInventoryObjectContextMenu={Add=function()end,Remove=function()end}}
+  local callback=function(who,...)
+   assert(who==actor,'native selection lost its actor')
+   forwarded={...}
+  end
+  metadata[callback]=installed and 2157 or 2500
+  local option={target=actor,onSelect=callback}
+  local context={options={option}}
+  env.ISVehicleMechanics.doPartContextMenu=function(self)self.context=context end
+  metadata[env.ISVehicleMechanics.doPartContextMenu]=1877
+  env.VRO.handlers.invMenu=function()end;metadata[env.VRO.handlers.invMenu]=2556
+  env.getActivatedMods=function()return {contains=function(_,id)return id=='VehicleRepairOverhaul'end}end
+  env.ArrayList={new=function()return list({})end}
+  env.instanceof=function(it,kind)return kind=='DrainableComboItem'and it.uses~=nil end
+  env.isClient=function()return false end
+  local closureReads=0
+  local proof={own=function(owner,key)return owner[key]end,matches=function()return true end,
+   closure=function(fn,name)
+    closureReads=closureReads+1
+    return name=='zzz_VRO_Fixing.lua'and metadata[fn]~=nil
+     or name=='VRO_DoFixAction.lua'and type(fn)=='function'
+     or name=='ActionQueueWorldScrap.lua'and fn~=nil
+   end,captureBindings=function()return function()return true end end}
+  local scrap={vroRepair=function(native,who,value,binding,...)
+   assert(who==actor);target,bind=value,binding
+   return native(...)
+  end}
+  env.PZSurvivorToolkit={ActionQueueWorldScrap=scrap}
+  env.require=function(name)
+   if name=='PZSurvivorToolkit/SourceProof'then return proof end
+   if name=='VRO_NearbyInventory'then return near end
+  end
+  local repair=execute(adapterSource,'ActionQueueVRORepair.lua')
+  assert(repair.install())
+  local untouched={options={{target=actor,onSelect=callback,subOption=17}},getSubMenu=function()end}
+  local reads=closureReads
+  env.VRO.handlers.invMenu(0,untouched,{})
+  assert(closureReads==reads and untouched.options[1].onSelect==callback,'unchanged inventory menu triggered native callback inspection')
+  local mechanics={}
+  env.ISVehicleMechanics.doPartContextMenu(mechanics)
+  assert(option.onSelect~=callback)
+  if installed then option.onSelect(actor,part,fixing,fixer,1,broken,parts,globals,nil)
+  else option.onSelect(actor,fixing,fixer,1,broken,parts,globals,nil)end
+  assert(target and bind and forwarded[installed and 1 or 4]==(installed and part or broken))
+  local transfer={Type='ISInventoryTransferAction',item=gear}
+  assert(bind.preparation(transfer,target)=='gear')
+  if resourceKind~='VRO.FixAFlat'then
+   assert(bind.preparation({Type='ISInventoryTransferAction',item=material},target)=='ignore')
+  end
+  assert(bind.preparation({Type='ISInventoryTransferAction',item=broken},target)=='ignore')
+  assert(bind.preparation({Type='ISEquipWeaponAction',item=gear,primary=true},target)=='gear')
+  local action={character=actor,part=part,brokenItem=broken,fixing=fixing,fixer=fixer,fixerIndex=1,
+   fixerBundle=parts,globalBundle=globals,expectedPrimary=gear,torchUses=resourceKind=='Base.BlowTorch'and 3 or 0,
+   keepFlagTargets={{item=gear,flags={}}}}
+  assert(bind.matchesBody(action,target))
+  bag:Remove(gear);root:AddItem(gear);actor.primary=gear
+  local snapshot=assert(bind.observeStarted(action,target))
+  assert(not bind.paid(action,target,snapshot),'dispatch alone authorized borrowed gear return')
+  broken.condition=24
+  assert(not bind.paid(action,target,snapshot),'repair outcome alone authorized unpaid gear return')
+  if resourceKind=='Base.BlowTorch'then
+   material.uses=4
+   assert(not bind.paid(action,target,snapshot),'parts payment allowed early torch return')
+   gear.uses=5
+  elseif resourceKind=='VRO.FixAFlat'then gear.uses=7
+  else material.uses=4 end
+  assert(bind.paid(action,target,snapshot),'observed exact payment and repair outcome failed to release kept gear')
+  if resourceKind=='Base.BlowTorch'then
+   local impostor=item(gear.id,gear.kind,root,5)
+   root:Remove(gear)
+   assert(not bind.paid(action,target,snapshot),'same-ID foreign SP torch earned return')
+   root:Remove(impostor);root:AddItem(gear)
+  end
+  action.fixerIndex=2
+  assert(not bind.paid(action,target,snapshot),'mutated repair selection retained payment authority')
+ end
+ for _,installed in ipairs({false,true})do
+  bindingCase(installed)
+  bindingCase(installed,'Base.BlowTorch')
+  bindingCase(installed,'VRO.FixAFlat')
+ end
+end
+
+if NativeActionRoot and VROFixingSource then
+ assert(loadfile(ProjectRoot..'/tests/support/vro_generic_composition.lua'))()()
+end
 if TestCoverage then TestCoverage('source-contract','passed') end
 print('PASS VRO gas tank: exact repair target, recursive material debit, server refusal after early return')

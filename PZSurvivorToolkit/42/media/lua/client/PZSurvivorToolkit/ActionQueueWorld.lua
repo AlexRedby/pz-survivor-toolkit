@@ -376,6 +376,9 @@ local function install()
     if Scrap and Scrap.installMusicDisassembly then Scrap.installMusicDisassembly() end
     if Scrap and Scrap.installVROEngineRebuild then Scrap.installVROEngineRebuild() end
     if Scrap and Scrap.installVROLightbarRepair then Scrap.installVROLightbarRepair() end
+    if Scrap and Scrap.installVROHeaterRepair then Scrap.installVROHeaterRepair() end
+    if Scrap and Scrap.installVROVehicleSalvage then Scrap.installVROVehicleSalvage() end
+    if VRO and VRO.DoFixAction then require('PZSurvivorToolkit/ActionQueueVRORepair').install() end
     installAppliances()
     installFuel()
     installWrecks()

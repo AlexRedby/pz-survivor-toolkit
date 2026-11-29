@@ -175,6 +175,8 @@ SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',
                                              'constructor-call-trace',
                                              'custom-light-switch'),
  'test_action_queue_repair.lua': ('source-contract',),
+ 'test_vro_tool_catalog.lua': ('source-contract',),
+ 'test_action_queue_vso_paid.lua': ('source-contract',),
  'test_action_queue_vro_materials.lua': ('source-contract',),
  'test_action_queue_vro_special.lua': ('source-contract', 'p4-controls'),
  'test_action_queue_resource_comparisons.lua': ('source-contract',),
@@ -273,7 +275,8 @@ def configure_test_sources(lua, name, args):
     lua.globals().ProjectRoot = str(ROOT)
     if name in ('test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
                 'test_action_queue_razor_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
-                'test_action_queue_world_scrap_restoration.lua',
+                'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_vro_special.lua',
+                'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
                 'test_action_queue_newmusic_restoration.lua',
                 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua', 'test_action_queue_consumable_restoration.lua') and (args.game or getattr(args, 'toolkit_source', None)
             or getattr(args, 'native_action_root', None)):
@@ -515,6 +518,7 @@ def main() -> None:
     parser.add_argument("--mpff-source", type=Path, help="MP Fast Forward media/lua directory")
     parser.add_argument("--fridge-source", type=Path, help="Nick's Turn Off Fridges active media/lua directory")
     parser.add_argument("--vva-source", type=Path, help="Vanilla Vehicles Animated effective content root containing media/")
+    parser.add_argument("--vso-source", type=Path, help="Vehicle Salvage Overhaul effective content root containing media/")
     parser.add_argument("--vro-source", type=Path, help="Vehicle Repair Overhaul effective content root containing media/")
     parser.add_argument("--bc-filter-source", type=Path, help="Better Containers CategoryFilters.lua")
     parser.add_argument("--oc-stick-source", type=Path, help="organizedCategories_itemStick.lua for Quantity transfer protection checks")

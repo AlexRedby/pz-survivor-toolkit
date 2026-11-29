@@ -66,9 +66,21 @@ function F.layout(p,case)
  if not F.ownedVehicle then F.ownedVehicle=spawn(p);F.spawned=getTimestampMs()end
  local v=F.ownedVehicle
  if getTimestampMs()-F.spawned<750 or isServer()and v:getId()<0 then return end
- local part=assert(v:getPartById('Engine'));local area=assert(v:getAreaCenter(part:getArea()))
- local placement=P.choose(p)
- return {case=case,vehicleId=v:getId(),placement=placement,engineX=area:getX(),engineY=area:getY()}
+ local part=assert(v:getPartById('Engine'))
+ local engine=assert(v:getAreaCenter(part:getArea()))
+ local square=assert(v:getSquare())
+ -- Keep the native path action. Begin on an open tile of the fixture pad:
+ -- the west side for the lightbar and beyond the hood for the engine.
+ local lightbar=F.lightbar(case)
+ for distance=3,4 do
+  local x=lightbar and square:getX()-distance or math.floor(engine:getX())
+  local y=lightbar and square:getY() or square:getY()+(engine:getY()>v:getY() and distance or -distance)
+  local target=getCell():getGridSquare(x,y,0)
+  if target and target:getFloor() and target:isFree(false) and not target:isVehicleIntersecting()then
+   return {case=case,vehicleId=v:getId(),placement=P.target({x=x,y=y,z=0})}
+  end
+ end
+ error('no open approach beside the selected vehicle area')
 end
 function F.prepare(p,case,layout,proof,previous)
  assert(not isClient()and P.atCentered(p,layout.placement),'authority rebuild placement differs')

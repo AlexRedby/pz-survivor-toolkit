@@ -121,14 +121,21 @@ INTEGRATIONS = {
     },
     'VehicleRepairOverhaul': {
         'owners': ['shared/PZSurvivorToolkit/VehicleGlass.lua',
-                   'shared/000ToolkitVROGlassCompatibility.lua', 'client/000ToolkitVROGlassRecipes.lua'],
+                   'shared/000ToolkitVROGlassCompatibility.lua', 'client/000ToolkitVROGlassRecipes.lua',
+                   'client/PZSurvivorToolkit/ActionQueueVRORepair.lua',
+                   'client/PZSurvivorToolkit/ActionQueuePaidVehicleTools.lua',
+                   'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
         'option': 'vro_source', 'root': '.',
-        'tests': {'test_vehicle_glass.lua': (
+        'tests': {'test_vro_tool_catalog.lua': (
+            Source('VRORecipesSource', 'media/lua/client/VRO_Recipes.lua'),
+            Source('VROPartListsSource', 'media/lua/client/VRO_PartLists.lua'),
+        ), 'test_vehicle_glass.lua': (
             Source('VRORecipesSource', 'media/lua/client/VRO_Recipes.lua'),
             Source('VROPartListsSource', 'media/lua/client/VRO_PartLists.lua'),
             Source('VROFixingRegistrationSource', 'media/lua/shared/FixingRecipeHandler.lua'),
             Source('VROScriptFixingsSource', 'media/scripts/vehicles/vehiclesfixing.txt'),
         ), 'test_action_queue_vro_materials.lua': (
+            Source('VROFixingSource', 'media/lua/client/zzz_VRO_Fixing.lua'),
             Source('VRORecipesSource', 'media/lua/client/VRO_Recipes.lua'),
             Source('VROCoreSource', 'media/lua/shared/VRO/Core.lua'),
             Source('VRONearbySource', 'media/lua/client/VRO_NearbyInventory.lua'),
@@ -145,7 +152,24 @@ INTEGRATIONS = {
             Source('VROLightbarCommandSource', 'media/lua/server/ELR_VehicleCommands.lua'),
             Source('VROHeaterCommandSource', 'media/lua/server/EHR_VehicleCommands.lua'),
         )},
-        'game_inputs': {'test_action_queue_vro_special.lua': ('native_action_root',)},
+        'game_inputs': {'test_action_queue_vro_special.lua': ('native_action_root',),
+                        'test_action_queue_vro_materials.lua': ('native_action_root',)},
+    },
+    'VehicleSalvageOverhaulB42': {
+        'owners': ['client/PZSurvivorToolkit/ActionQueuePaidVehicleTools.lua',
+                   'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
+        'option': 'vso_source', 'root': '.',
+        'tests': {'test_vro_tool_catalog.lua': (
+            Source('VSOCraftRecipes', 'media/scripts/VROSalvageParts_B42.txt'),
+            Source('VSOCraftInputs', 'media/lua/shared/PartSalvageRecipeHandler.lua'),
+            Source('VSOCraftRewards', 'media/lua/shared/VRO_SalvageOnCreate.lua'),
+        ), 'test_action_queue_vso_paid.lua': (
+            Source('VSOVehicleMenuSource', 'media/lua/client/Vehicles/ISUI/VRO Vehicle Salvage.lua'),
+            Source('VSOVehicleActionSource', 'media/lua/shared/TimedActions/ISVehicleSalvage.lua'),
+            Source('VSOVehicleCommandSource', 'media/lua/server/VRO_SalvageCommands.lua'),
+        )},
+        'game_inputs': {'test_vro_tool_catalog.lua': ('native_action_root',),
+                        'test_action_queue_vso_paid.lua': ('native_action_root',)},
     },
     'CleanUI': {
         'owners': ['client/PZSurvivorToolkit/InventoryClasses.lua', 'client/PZSurvivorToolkit/InventoryFilter.lua',
@@ -362,7 +386,8 @@ def configure(args, project, requested):
     version = game_version(args.game)
     if checks.intersection({'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
                             'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
-                            'test_action_queue_vro_special.lua'}):
+                            'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua',
+                            'test_action_queue_vso_paid.lua'}):
         if 'PZSurvivorToolkit' not in locations:
             raise ValueError('Source-backed composition requires PZSurvivorToolkit in the locked pack')
         toolkit = Path(locations['PZSurvivorToolkit']).resolve()

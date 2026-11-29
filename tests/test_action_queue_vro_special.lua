@@ -1,6 +1,6 @@
 -- Complete selected VRO menus/actions and native transfer/equip, with modeled
 -- navigation and Java inventory delivery. This does not establish live Host.
-if not NativeActionRoot or not VROHeaterMenuSource then
+if not NativeActionRoot or not VROHeaterMenuSource and not VROPaidSetupOnly then
  if TestCoverage then
   TestCoverage('source-contract','skipped','Requires --game and --vro-source.')
   TestCoverage('p4-controls','skipped','Requires --game, --vro-source and --p4-source.')
@@ -11,8 +11,20 @@ local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
 end
-local function setup(p4,editor,closedHood)
+local function setup(p4,editor,closedHood,paidMode)
  local sources={
+  ['Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu']={source=VROHeaterMenuSource,
+   path='media/lua/client/Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
+  ['TimedActions/EHRRepairHeater']={source=VROHeaterActionSource,
+   path='media/lua/shared/TimedActions/EHRRepairHeater.lua',mod='VehicleRepairOverhaul'},
+  ['EHR_VehicleCommands']={source=VROHeaterCommandSource,
+   path='media/lua/server/EHR_VehicleCommands.lua',mod='VehicleRepairOverhaul'},
+  ['Vehicles/ISUI/VRO Vehicle Salvage']={source=VSOVehicleMenuSource,
+   path='media/lua/client/Vehicles/ISUI/VRO Vehicle Salvage.lua',mod='VehicleSalvageOverhaulB42'},
+  ['TimedActions/ISVehicleSalvage']={source=VSOVehicleActionSource,
+   path='media/lua/shared/TimedActions/ISVehicleSalvage.lua',mod='VehicleSalvageOverhaulB42'},
+  ['VRO_SalvageCommands']={source=VSOVehicleCommandSource,
+   path='media/lua/server/VRO_SalvageCommands.lua',mod='VehicleSalvageOverhaulB42'},
   ['Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu']={source=VROLightbarMenuSource,
    path='media/lua/client/Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
   ['ELR_VehicleCommands']={source=VROLightbarCommandSource,
@@ -27,9 +39,11 @@ local function setup(p4,editor,closedHood)
    path='media/lua/shared/TimedActions/ISRebuildEngine.lua',mod='VehicleRepairOverhaul'},
  }
  local f=create(false,{p4=p4,queue=editor==true,carried=true,externalSources=sources,
-  activeMods={VehicleRepairOverhaul=true},beforeQueueLoad=function(e,native,nativeFunction)
+  activeMods={VehicleRepairOverhaul=true,VehicleSalvageOverhaulB42=paidMode=='salvage'},beforeQueueLoad=function(e,native,nativeFunction)
+  e.triggerEvent=function()end;e.sendEquip=function(actor)assert(actor.class=='IsoPlayer')end
   e.ISVehicleMechanics={doPartContextMenu=function()end}
   e.ISVehiclePartMenu={}
+  e.ISVehicleMenu={}
   e.ISMoveableSpriteProps={}
   if closedHood then
    native('shared/Vehicles/TimedActions/ISOpenVehicleDoor.lua')
@@ -50,6 +64,14 @@ local function setup(p4,editor,closedHood)
    if module=='VRO/VRO_Sandbox'or module=='VRO/Core'then return e.VRO end
    return requireModule(module)
   end
+  if paidMode=='salvage' then
+   nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+   nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+   e.luautils.walkAdj=function()return true end
+   e.luautils.haveToBeTransfered=function(actor,item)return item:getContainer()~=actor:getInventory()end
+   execute(e,assert(VSOVehicleActionSource),'shared/TimedActions/ISVehicleSalvage.lua')
+   execute(e,assert(VSOVehicleMenuSource),'client/Vehicles/ISUI/VRO Vehicle Salvage.lua')
+  else
   for _,entry in ipairs({
    {VROHeaterActionSource,'shared/TimedActions/EHRRepairHeater.lua'},
    {VROLightbarActionSource,'shared/TimedActions/ELRRepairLightbar.lua'},
@@ -58,6 +80,7 @@ local function setup(p4,editor,closedHood)
    {VROLightbarMenuSource,'client/Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu.lua'},
    {VROEngineMenuSource,'client/Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu.lua'},
   })do execute(e,assert(entry[1]),entry[2])end
+  end
  end})
  local e=f.env
  if closedHood then
@@ -74,7 +97,17 @@ local function setup(p4,editor,closedHood)
  e.PZSurvivorToolkit.Settings.forceReequip=function()return false end
  e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
  local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
- if not p4 then
+ if not p4 and paidMode then
+  if paidMode=='salvage' then
+   local before=e.ISVehicleMenu.onVehicleSalvage;scrap.installVROVehicleSalvage()
+   assert(e.ISVehicleMenu.onVehicleSalvage~=before,'selected VSO producer was not qualified')
+  else
+   local before=e.ISVehicleMechanics.EHR_onRepairHeater
+   scrap.installVROHeaterRepair()
+   assert(e.ISVehicleMechanics.EHR_onRepairHeater~=before,'selected VRO heater producer was not qualified')
+  end
+ end
+ if not p4 and paidMode~='salvage' then
   local before=e.ISVehicleMechanics.EER_onRebuildEngine
   scrap.installVROEngineRebuild()
   assert(e.ISVehicleMechanics.EER_onRebuildEngine~=before,'selected VRO engine producer was not qualified')
@@ -95,7 +128,6 @@ local function setup(p4,editor,closedHood)
   if self.secondary==value then self.secondary=nil end
  end
  f.player.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
- e.triggerEvent=function()end;e.sendEquip=function(actor)assert(actor==f.player)end
  f.player.faceThisObject=function()end
  f.player.getWeldingSoundMod=function()return 1 end;e.addSound=function()end
  local commands={}
@@ -125,8 +157,13 @@ local function setup(p4,editor,closedHood)
   end
   return count
  end
+ f.materialScans={}
  f.inventory.getAllTypeRecurse=function(_,fullType,out)
+  f.materialScans[fullType]=(f.materialScans[fullType]or 0)+1
   for _,value in ipairs(items)do if value.container and value:getFullType()==fullType then out:add(value)end end
+ end
+ e.ArrayList.new=function()
+  local values={};local list=f.list(values);list.add=function(_,value)values[#values+1]=value end;return list
  end
  f.inventory.Remove=function(_,value)value.container=nil end
  f.source.Remove=f.inventory.Remove
@@ -138,11 +175,45 @@ local function setup(p4,editor,closedHood)
    getArea=function()return 'Engine'end,getInventoryItem=function()end,
    getCondition=function()return condition end,setCondition=function(_,value)condition=value end}
  end
+ if paidMode then
+  local clothes={}
+  f.player.getWornItems=function()
+   local values={};for location,value in pairs(clothes)do
+    values[#values+1]={getLocation=function()return location end,getItem=function()return value end}
+   end
+   local list=f.list(values)
+   list.contains=function(_,value)for _,item in pairs(clothes)do if item==value then return true end end return false end
+   return list
+  end
+  f.player.getWornItem=function(_,location)return clothes[location]end
+  f.player.setWornItem=function(_,location,value)clothes[location]=value end
+  f.player.removeWornItem=function(_,value)for location,entry in pairs(clothes)do if entry==value then clothes[location]=nil end end end
+  f.player.isEquippedClothing=function(_,value)return f.player:getWornItems():contains(value)end
+  local isEquipped=f.player.isEquipped
+  f.player.isEquipped=function(actor,value)return isEquipped(actor,value)or actor:isEquippedClothing(value)end
+  f.player.getHumanVisual=function()return {getHairModel=function()return {contains=function()return false end}end}end
+  f.player.reportEvent=function()end
+  f.player.hasEquipped=function(_,kind)return f.player.primary and f.player.primary:getType()==kind end
+  f.mask=function(id,location,alreadyWorn,kind)
+   local value=item(id,kind or 'Base.WeldingMask','WeldingMask',location)
+   value.class='Clothing';value.IsClothing=function()return true end
+   value.getCategory=function()return 'Clothing'end
+   value.getBodyLocation=function()return 'MaskEyes'end
+   value.getClothingItem=function()return {}end
+   value.isEquipped=function()return f.player:isEquippedClothing(value)end
+   if alreadyWorn then clothes.MaskEyes=value end
+   return value
+  end
+ end
  local function drain(untilAction)
   local steps=0
   while #f.queue.queue>0 and f.queue.current~=untilAction do
    steps=steps+1;assert(steps<25,'unexpected special repair queue loop')
    local action=f.queue.current
+   if action.toolkitQueueCommand then
+    action:waitToStart()
+    if action:waitToStart() then return end
+   end
    f.start(action)
    if action.Type=='ISInventoryTransferAction'then f.deliver(action)end
    f.dispatch(action,'perform')
@@ -157,9 +228,11 @@ local function setup(p4,editor,closedHood)
  return f,item,part,commands,drain,idle
 end
 
+if VROPaidSetupOnly then return setup end
+
 local function serverRepair(f,part,source,command)
  local e=f.env;local vehicle=part:getVehicle()
- vehicle.getPartById=function(_,id)if id==part:getId():lower()then return part end end
+ vehicle.getPartById=function(_,id)if id==part:getId():lower()or id==part:getId()then return part end end
  for _,name in ipairs({'updatePartStats','updateBulletStats','transmitPartCondition','transmitPartItem','transmitPartModData'})do vehicle[name]=function()end end
  e.getVehicleById=function(id)assert(id==201);return vehicle end
  e.ArrayList.new=function()
@@ -170,8 +243,91 @@ local function serverRepair(f,part,source,command)
  e.ZombRand=function()return 3 end;e.addXp=function()end
  e.IsoObjectChange={MECHANIC_ACTION_DONE='done'};f.player.sendObjectChange=function()end
  execute(e,assert(source),'server/ELR_VehicleCommands.lua')
- assert(command.module=='ELR_vehicle'and command.command=='repairLightbar','lightbar payment command changed')
+ assert(command.module==(source==VROHeaterCommandSource and 'EHR_vehicle'or 'ELR_vehicle'),'repair payment command changed')
  for _,callback in ipairs(f.events.OnClientCommand)do callback(command.module,command.command,command.actor,command.args)end
+end
+
+-- The heater command pays later than perform. Its native gear remains
+-- available until the exact authoritative fuel, material and part result arrive.
+for _,editor in ipairs({true,false})do
+ for _,location in ipairs({'bag','held','root','worn-mask'})do
+  local f,item,part,commands,drain,idle=setup(false,editor,false,'heater');local e=f.env
+  local primary=item(1001,'Base.Hammer',nil,f.inventory)
+  local secondary=item(1002,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local torch=item(1003,'Base.BlowTorch','BlowTorch',(location=='bag'or location=='worn-mask')and f.source or f.inventory)
+  local decoy=item(1004,'Base.BlowTorch','BlowTorch')
+  if location=='held'then f.player.primary=torch end
+  local mask=f.mask(1005,location=='worn-mask'and f.inventory or f.source,location=='worn-mask',location=='root'and 'Example.TaggedWeldingMask'or nil)
+  local material=item(1006,'Base.SmallSheetMetal')
+  local secondMaterial=item(1007,'Base.SmallSheetMetal')
+  local thirdMaterial=item(1008,'Base.SmallSheetMetal')
+  local spare=item(1009,'Base.SmallSheetMetal')
+  local heater=part('Heater')
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=3},torch,mask,84,1,2)
+  local body
+  for _,action in ipairs(f.queue.queue)do if action.Type=='EHRRepairHeater'then body=action end end
+  drain(assert(body));f.start(body)
+  assert(torch.container==f.inventory and f.player.primary==torch and f.player:isEquippedClothing(mask),
+   'heater lost exact selected equipment before paid use')
+  f.dispatch(body,'perform');drain();idle()
+  assert(f.materialScans['Base.SmallSheetMetal']==1,'unresolved heater outcome repeatedly scanned paid materials')
+  assert(#commands==1 and torch.container==f.inventory and mask.container==f.inventory
+   and f.player.primary==torch and f.player:isEquippedClothing(mask) and material.container==f.source,
+   'heater cleanup ran before delayed native payment')
+  serverRepair(f,heater,VROHeaterCommandSource,commands[1])
+  local serverScans=f.materialScans['Base.SmallSheetMetal']
+  drain();idle()
+  assert(f.materialScans['Base.SmallSheetMetal']==serverScans+1,'heater payment rescanned a type for each consumed material')
+  assert(torch.uses==10 and torch.container==((location=='bag'or location=='worn-mask')and f.source or f.inventory)
+   and mask.container==(location=='worn-mask'and f.inventory or f.source) and f.player:isEquippedClothing(mask)==(location=='worn-mask') and decoy.container==f.source
+   and material.container==nil and secondMaterial.container==nil and thirdMaterial.container==nil
+   and spare.container==f.source and f.player.secondary==secondary,
+   'heater paid cleanup lost fuel/material state, exact storage, tagged mask or other hand')
+  assert((location=='bag'or location=='worn-mask')and f.player.primary==nil or location~='bag'and location~='worn-mask'and f.player.primary==torch,
+   'heater root/held torch or release-only hand policy changed')
+ end
+ -- Cancellation before dispatch never pays, returns borrowed gear or replays
+ -- independent work that the native stop discarded.
+ do
+  local f,item,part,commands,drain,idle=setup(false,editor,false,'heater');local e=f.env
+  local torch=item(1010,'Base.BlowTorch','BlowTorch');local mask=f.mask(1011,f.source)
+  local material=item(1012,'Base.SmallSheetMetal');local heater=part('Heater')
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  local body;for _,action in ipairs(f.queue.queue)do if action.Type=='EHRRepairHeater'then body=action end end
+  drain(assert(body));f.start(body);f.phase(body,'stop');f.remove(body);f.queue:tick();idle()
+  assert(#commands==0 and torch.uses==20 and material.container==f.source and heater:getCondition()==50
+   and torch.container==f.inventory and mask.container==f.inventory and f.player:isEquippedClothing(mask),
+   'heater Stop paid a repair or earned a completed gear return')
+ end
+ for _,failure in ipairs({'missing-result','pending-stop','explicit-primary','explicit-secondary'})do
+  local f,item,part,commands,drain,idle=setup(false,editor,false,'heater');local e=f.env
+  local torch=item(1020,'Base.BlowTorch','BlowTorch');local mask=f.mask(1021,f.source)
+  local material=item(1022,'Base.SmallSheetMetal');local heater=part('Heater')
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  local body;for _,action in ipairs(f.queue.queue)do if action.Type=='EHRRepairHeater'then body=action end end
+  drain(assert(body));f.start(body)
+  if failure=='explicit-primary'or failure=='explicit-secondary'then
+   local callback=failure=='explicit-primary'and e.ISInventoryPaneContextMenu.OnPrimaryWeapon or e.ISInventoryPaneContextMenu.OnSecondWeapon
+   callback({torch},0)
+  end
+  f.dispatch(body,'perform');drain()
+  if failure=='pending-stop'then
+   local pending=assert(f.queue.current);f.start(pending);f.phase(pending,'stop');f.remove(pending);f.queue:tick()
+   serverRepair(f,heater,VROHeaterCommandSource,commands[1]);idle()
+   assert(torch.container==f.inventory and mask.container==f.inventory and f.player:isEquippedClothing(mask),
+    'canceled pending heater payment earned a late gear return')
+  elseif failure=='missing-result'then
+   torch.uses=10;f.advance(30001);drain();idle()
+   assert(torch.container==f.inventory and mask.container==f.inventory and heater:getCondition()==50,
+    'fuel change without the selected paid repair earned a gear return')
+  else
+   serverRepair(f,heater,VROHeaterCommandSource,commands[1]);drain();idle()
+   assert(torch.container==f.inventory and mask.container==f.source
+    and (failure=='explicit-primary'and f.player.primary==torch or failure=='explicit-secondary'and f.player.secondary==torch),
+    'heater cleanup overrode later exact equipment intent')
+  end
+ end
 end
 
 -- Full upstream menu: counts recursive parts, prefers a held screwdriver and
@@ -390,6 +546,29 @@ for _,editor in ipairs({true,false})do
   elseif choice=='both'then assert(f.player.primary==screwdriver and f.player.secondary==screwdriver,'later two-hand grip was lost')
   else assert(f.player.primary==screwdriver and f.player.secondary==secondary,'later primary equip changed unrelated hand')end
  end
+end
+
+-- ForceReequip after movement cancellation restores only the previous grip.
+-- It cannot return the tool or dispatch the stopped repair.
+do
+ local f,item,part,commands,drain=setup(false,true)
+ local actor,e=f.player,f.env
+ e.PZSurvivorToolkit.Settings.forceReequip=function()return true end
+ local primary=item(960,'Base.Hammer',nil,f.inventory)
+ local secondary=item(961,'Base.Pencil',nil,f.inventory)
+ actor.primary,actor.secondary=primary,secondary
+ local screwdriver=item(962,'Base.Screwdriver','Screwdriver')
+ e.ISVehicleMechanics.ELR_onRepairLightbar(actor,part('Lightbar'),1,{},60,1)
+ local body
+ for _,row in ipairs(f.queue.queue)do if row.Type=='ELRRepairLightbar'then body=row end end
+ drain(assert(body));f.start(body)
+ assert(actor.primary==screwdriver)
+ f.phase(body,'stop');f.remove(body)
+ local ticks=f.events.OnTick
+ assert(ticks[#ticks],'missing hands-only cancellation observer')()
+ drain()
+ assert(actor.primary==primary and actor.secondary==secondary and screwdriver.container==f.inventory and #commands==0,
+  'forced stop must restore the previous grip and leave the borrowed tool in pockets')
 end
 
 -- The selected rebuild uses a hand model only. Toolkit owns the earned return

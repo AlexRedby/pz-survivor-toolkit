@@ -83,13 +83,20 @@ Events.OnTick.Add(function()
   elseif phase=='prepared'and ids then
    state=state or F.resolve(p,ids);if not state then return end;produce(p)
   elseif phase=='running'then
-   if queue().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
+   local current=queue().current
+   if current and current.Type then evidence.lastAction=current.Type end
+   if current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
     local tool=assert(F.find(p,ids.toolId));assert(tool:getContainer()==p:getInventory(),'selected tool was not borrowed into root')
     assert(p:getPrimaryHandItem():getID()==(F.lightbar(ids.case)and ids.toolId or ids.primaryId)and p:getSecondaryHandItem():getID()==ids.secondaryId,'native repair grip differs')
     evidence.bodyProgress=true;evidence.borrowedAtStart=true
    end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
-   assert(evidence.bodyProgress and evidence.bodyPerformed,'ordinary native rebuild progress/completion absent')
+   if not evidence.bodyProgress or not evidence.bodyPerformed then
+    local observed=F.snapshot(state) or {}
+    error('repair stopped before verification: '..J.encode({case=ids.case,progress=evidence.bodyProgress,
+     performed=evidence.bodyPerformed,lastAction=evidence.lastAction,toolSource=observed.toolSource,condition=observed.condition,
+     primary=observed.primary,hoodOpen=observed.hoodOpen,x=p:getX(),y=p:getY()}))
+   end
    if not F.verify(state)then return end
    phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'then
