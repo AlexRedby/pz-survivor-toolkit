@@ -8,6 +8,9 @@ SUITE = 'vro-engine-rebuild'
 PREFIX = '[VRO_ENGINE_REBUILD] '
 CASES = ['borrowed-wrench', 'borrowed-wrench-editor-off',
          'borrowed-screwdriver-lightbar', 'borrowed-screwdriver-lightbar-editor-off']
+EXTENDED = ['borrowed-heater', 'borrowed-heater-cancel-force', 'borrowed-generic-repair',
+            'detached-salvage-kept-tools', 'borrowed-whole-salvage']
+CASES += [case + suffix for case in EXTENDED for suffix in ('', '-editor-off')]
 
 
 def definitions():
@@ -61,7 +64,9 @@ def complete(selection, role, text):
 
 def check(seed, authority, evidence):
     case, before, after = seed['case'], seed['baseline'], evidence['after']
-    lightbar = case in CASES[2:]
+    if any(case == name or case == name + '-editor-off' for name in EXTENDED):
+        return check_extended(seed, authority, evidence)
+    lightbar = case.startswith('borrowed-screwdriver-lightbar')
     tool_type, part_id = ('Base.Screwdriver', 'lightbar') if lightbar else ('Base.Wrench', 'Engine')
     part_types = ['Base.ElectronicsScrap'] * 5 + ['Base.ElectricWire'] if lightbar else ['Base.EngineParts'] * (seed['level'] * 5)
     expected_ids = [seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')] + seed['partIds']
@@ -114,6 +119,7 @@ def verify(root, selection, catalog):
         for seed, result, observation in zip(seeds, results, observations):
             check(seed, result, observation)
             ids = {seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')} | set(seed['partIds'])
+            if seed.get('maskId'): ids.add(seed['maskId'])
             if ids & owned:
                 raise ValueError('owned rebuild item identity reused')
             owned.update(ids)
@@ -123,3 +129,68 @@ def verify(root, selection, catalog):
         issues.append(str(error))
         outcomes = [dict(actor='client1', case=case, status='failed', reason=str(error)) for case in selection['cases']]
     return dict(issues=issues, outcomes=outcomes, evidence=evidence)
+
+
+def check_extended(seed, authority, evidence):
+    case, before, after = seed['case'], seed['baseline'], evidence['after']
+    base = case.removesuffix('-editor-off')
+    cancel, craft, salvage = base == 'borrowed-heater-cancel-force', base == 'detached-salvage-kept-tools', base == 'borrowed-whole-salvage'
+    expected_types = ['Base.NormalCarSeat1'] if craft else [] if salvage else ['Base.SheetMetal'] * 2 if base == 'borrowed-generic-repair' else ['Base.SmallSheetMetal'] * 3
+    if seed['toolType'] != ('Base.Scissors' if craft else 'Base.BlowTorch') or seed['partTypes'] != expected_types or len(seed['partIds']) != len(expected_types):
+        raise ValueError('extended VRO exact tool/material types differ')
+    ids = [seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')] + seed['partIds']
+    if seed.get('maskId'): ids.append(seed['maskId'])
+    if (base not in EXTENDED or any(type(value) is not int for value in ids) or len(ids) != len(set(ids))
+            or authority != after or evidence['authority'] != after or evidence['case'] != case
+            or evidence['editor'] is not (not case.endswith('-editor-off'))
+            or evidence['forceReequip'] is not cancel or evidence['cancelled'] is not cancel
+            or evidence['bodyPerformed'] is not (not cancel)
+            or evidence['bodyStopped'] is not cancel or cancel and evidence.get('nativeStopCleanup') is not True
+            or evidence['constructorDuration'] != seed['duration'] or seed['duration'] <= 1
+            or type(evidence['nativeDuration']) not in (int, float) or evidence['nativeDuration'] <= 1
+            or any(evidence.get(key) is not True for key in ('noP4', 'menuCallback', 'bodyProgress', 'borrowedAtStart'))):
+        raise ValueError('extended VRO identity/native progress or cancellation proof differs')
+    for row in (before, after):
+        if (row['case'] != case or row['vehicleId'] != seed['vehicleId'] or row['bagId'] != seed['bagId']
+                or row['toolId'] != seed['toolId'] or row['toolType'] != seed['toolType']
+                or row['bagWorn'] is not True or row['secondary'] != seed['secondaryId']
+                or row['originalPrimaryPresent'] is not True
+                or row['primary'] != (seed['primaryId'] if row is before or cancel or craft else False)
+                or type(row['primary']) is not type(seed['primaryId'] if row is before or cancel or craft else False)):
+            raise ValueError('extended VRO exact source/hand identity differs')
+    if (before['toolSource'] != 'bag' or after['toolSource'] != ('root' if cancel else 'bag')
+            or before['toolUses'] - after['toolUses'] != (0 if cancel or craft else 3 if base == 'borrowed-generic-repair' else 10)
+            or after['toolCondition'] > before['toolCondition'] or not craft and after['toolCondition'] != before['toolCondition']):
+        raise ValueError('extended VRO borrowed tool return/payment differs')
+    if not craft:
+        for row in (before, after):
+            if (row['maskId'] != seed['maskId'] or row['maskType'] != 'Base.WeldingMask'
+                    or row['maskSource'] != ('root' if cancel and row is after else 'bag')
+                    or row['maskWorn'] is not (cancel and row is after)
+                    or row['maskCondition'] != before['maskCondition']):
+                raise ValueError('extended VRO welding mask return/cancel state differs')
+    if before['parts'] != [dict(id=i, present=True, type=t) for i,t in zip(seed['partIds'], seed['partTypes'])]:
+        raise ValueError('extended VRO exact initial material set differs')
+    expected = before['parts'] if cancel else [dict(id=i, present=False, type=False) for i in seed['partIds']]
+    if after['parts'] != expected:
+        raise ValueError('extended VRO exact material debit differs')
+    if salvage:
+        old = {r['id']: r['fullType'] for r in before['ground']}
+        new = {r['id']: r['fullType'] for r in after['ground']}
+        if before['removed'] is not False or after['removed'] is not True or not old.items() <= new.items() or len(new) <= len(old):
+            raise ValueError('native whole salvage removal/output differs')
+    elif craft:
+        if (before['removed'] is not False or after['removed'] is not False
+                or evidence.get('nativePutBack') is not True or evidence.get('nativeReturnStarted') is not True or evidence.get('recipe') != 'Base.SalvageVehicleSeats'
+                or type(after['outputs']) is not list):
+            raise ValueError('native detached craft put-back/output proof differs')
+    else:
+        expected_condition = 40 if cancel else 76 if base == 'borrowed-generic-repair' else 74
+        if (before['condition'] != 40 or after['condition'] != expected_condition
+                or before['hbr'] != (0 if base == 'borrowed-generic-repair' else False)
+                or after['hbr'] != (1 if base == 'borrowed-generic-repair' else False)
+                or before['installedId'] != after['installedId']):
+            raise ValueError('extended VRO exact native repair result differs')
+    for name in ('Mechanics', 'MetalWelding') if not craft else ('Tailoring',):
+        if cancel and before['xp'][name] != after['xp'][name] or not cancel and (not salvage or name == 'MetalWelding') and after['xp'][name] <= before['xp'][name]:
+            raise ValueError('extended VRO XP payment differs')

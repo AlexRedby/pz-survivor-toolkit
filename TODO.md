@@ -12,6 +12,8 @@
 
 # Build checks
 
+- [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
+
 - [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Run its queue-cancellation and editor-toggle checks with the installed game sources.
 
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
@@ -23,8 +25,7 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - In the final no-P4 gameplay bank, confirm borrowed welding gear for a heater and whole-vehicle salvage, a generic part repair and the native put-back for retained salvage craft tools. Include a stopped repair with ForceReequip. Run these together and compare the resulting inventory on the Host client and server.
-  - Include Mini Health Plus disinfection with delayed Host inventory updates and stitching with the needle and thread in separate bags, New Music device disassembly from a carried bag, drying with a borrowed towel (movement cancellation after a paid use and replacement on depletion) and ground-material collection in the final SP/menu-Host batch without P4. Check the filled sack in the original bag on the Host client after the server replaces an empty sack.
+  - For fishing, qualify attaching and removing bait and changing rod tackle together. Check the rod grip, the item in the other hand and the remaining bait or line against native outcomes in SP and menu Host.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

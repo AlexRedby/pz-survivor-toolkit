@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def fixture(case='borrowed-wrench', offset=0):
-    lightbar = case in A.CASES[2:]
+    lightbar = case.startswith('borrowed-screwdriver-lightbar')
     part_types = ['Base.ElectronicsScrap'] * 5 + ['Base.ElectricWire'] if lightbar else ['Base.EngineParts'] * 5
     tool_type, part_id = ('Base.Screwdriver', 'lightbar') if lightbar else ('Base.Wrench', 'Engine')
     seed = dict(case=case, vehicleId=91, bagId=1 + offset, toolId=2 + offset, toolCondition=80,
@@ -69,7 +69,7 @@ class VROEngineRebuildTests(unittest.TestCase):
         self.assertTrue(all(path.is_file() for path in A.sources(ROOT, self.selection())))
 
     def test_receipts_reject_wrong_tool_origin_hands_effect_payment_and_native_proof(self):
-        for case in A.CASES:
+        for case in A.CASES[:4]:
             A.check(*fixture(case))
         for key, value in [('toolId', 99), ('bagId', 99), ('toolSource', 'root'), ('primary', 2),
                            ('condition', 90), ('quality', 50), ('toolCondition', 79), ('hoodOpen', True)]:
@@ -90,7 +90,7 @@ class VROEngineRebuildTests(unittest.TestCase):
 
     def test_ordered_bank_and_host_authority_receipts(self):
         for kind in ('sp', 'mp'):
-            for cases in [A.CASES, *([case] for case in A.CASES)]:
+            for cases in [A.CASES[:4], *([case] for case in A.CASES[:4])]:
                 selected = dict(self.selection(kind), cases=cases)
                 A.validate(selected)
                 client, server = [], []
@@ -135,9 +135,9 @@ class VROEngineRebuildTests(unittest.TestCase):
             if isinstance(value, bool): return str(value).lower()
             return json.dumps(value)
         module = ROOT / 'tests/native_queue/vro-engine-rebuild/shared/QueueVROEngineRebuild.lua'
-        for case in A.CASES:
+        for case in A.CASES[:4]:
             seed, after, _ = fixture(case)
-            script = "function require()return {}end\nlocal F=dofile(" + json.dumps(str(module)) + ")\n"
+            script = "function require()return {attach=function()end}end\nlocal F=dofile(" + json.dumps(str(module)) + ")\n"
             script += 'local ids,a=' + lua(seed) + ',' + lua(after) + '\n'
             script += "assert(F.valid(ids,a));a.toolSource='root';assert(not F.valid(ids,a));a.toolSource='bag';a.parts[1].present=true;assert(not F.valid(ids,a))"
             result = subprocess.run([shutil.which('luajit') or shutil.which('lua'), '-'], input=script, text=True, capture_output=True)

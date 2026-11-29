@@ -71,7 +71,7 @@ function F.layout(p,case)
  local square=assert(v:getSquare())
  -- Keep the native path action. Begin on an open tile of the fixture pad:
  -- the west side for the lightbar and beyond the hood for the engine.
- local lightbar=F.lightbar(case)
+ local lightbar=F.lightbar(case)or case:find('borrowed%-whole%-salvage')~=nil
  for distance=3,4 do
   local x=lightbar and square:getX()-distance or math.floor(engine:getX())
   local y=lightbar and square:getY() or square:getY()+(engine:getY()>v:getY() and distance or -distance)
@@ -121,4 +121,5 @@ function F.prepare(p,case,layout,proof,previous)
  return s
 end
 function F.resolve(p,ids)local s={player=p,ids=ids};if F.same(F.snapshot(s),ids.baseline)then return s end end
+require('QueueVROBorrowedEffects').attach(F)
 return F

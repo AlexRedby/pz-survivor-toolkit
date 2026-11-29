@@ -3,6 +3,7 @@ require 'Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu'
 require 'Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu'
 require 'PZSurvivorToolkit/ActionQueuePanel'
 local VRO=require 'VRO/Core'
+local E=require 'QueueVROBorrowedEffects'
 local F=require 'QueueVROEngineRebuild';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection'
 local index,phase,started,done,since=1,'layout',false,false,getTimestampMs()
 local layout,ids,state,authority,previous,receipt,placing,proof,body,evidence,quiet,window
@@ -30,6 +31,7 @@ local function find(menu,part,callback)
  return found
 end
 local function produce(p)
+ if E.accepts(ids.case)then body,evidence=E.start(p,ids);phase='running';since=getTimestampMs();return end
  local lightbar=F.lightbar(ids.case);local perk=lightbar and Perks.Electricity or Perks.Mechanics
  p:setPerkLevelDebug(perk,ids.level);p:getXp():setXPToLevel(perk,ids.level)
  local editor=not ids.case:find('editor%-off');PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
@@ -59,7 +61,7 @@ local function produce(p)
 end
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('vro-engine-rebuild-test',{
  begin=function()return true end,
- finish=function(action,boundary,ok)if action==body and boundary=='perform'and ok then evidence.bodyPerformed=true end end,
+ finish=function(action,boundary,ok)if action==body and ok then if boundary=='perform'then evidence.bodyPerformed=true elseif boundary=='stop'then evidence.bodyStopped=true end end end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
 Events.OnTick.Add(function()
@@ -81,23 +83,37 @@ Events.OnTick.Add(function()
    placing=placing or P.beginCentered(p,layout.placement);proof=P.poll(placing);if not proof then return end
    phase='prepared';since=getTimestampMs();request('Prepare')
   elseif phase=='prepared'and ids then
+   -- Authority and client seed their fixture skills before comparing baseline XP.
+   if E.accepts(ids.case)and not state then E.skills(p)end
    state=state or F.resolve(p,ids);if not state then return end;produce(p)
   elseif phase=='running'then
+   if E.accepts(ids.case)and(not evidence.loggedAt or getTimestampMs()-evidence.loggedAt>=5000)then
+    evidence.loggedAt=getTimestampMs();local current=queue().current;local types={}
+    for _,row in ipairs(queue().queue)do types[#types+1]=row.Type end
+    emit('ACTION_WAIT',{case=ids.case,current=current and current.Type or false,queue=types,
+     snapshot=F.snapshot(state),bodyProgress=evidence.bodyProgress,bodyPerformed=evidence.bodyPerformed,
+     bodyStopped=evidence.bodyStopped,cancelled=evidence.cancelled,nativeDuration=body.maxTime,
+     delta=current and current.action and current:getJobDelta()or false})
+   end
    local current=queue().current
    if current and current.Type then evidence.lastAction=current.Type end
-   if current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
+   if E.accepts(ids.case)then E.observe(p,ids,body,evidence)
+   elseif current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
     local tool=assert(F.find(p,ids.toolId));assert(tool:getContainer()==p:getInventory(),'selected tool was not borrowed into root')
     assert(p:getPrimaryHandItem():getID()==(F.lightbar(ids.case)and ids.toolId or ids.primaryId)and p:getSecondaryHandItem():getID()==ids.secondaryId,'native repair grip differs')
     evidence.bodyProgress=true;evidence.borrowedAtStart=true
    end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
-   if not evidence.bodyProgress or not evidence.bodyPerformed then
+   if not evidence.bodyProgress or not(evidence.bodyPerformed or evidence.cancelled and evidence.bodyStopped)then
     local observed=F.snapshot(state) or {}
     error('repair stopped before verification: '..J.encode({case=ids.case,progress=evidence.bodyProgress,
      performed=evidence.bodyPerformed,lastAction=evidence.lastAction,toolSource=observed.toolSource,condition=observed.condition,
      primary=observed.primary,hoodOpen=observed.hoodOpen,x=p:getX(),y=p:getY()}))
    end
-   if not F.verify(state)then return end
+   if not F.verify(state)then
+    if E.accepts(ids.case)then assert(getTimestampMs()-quiet<20000,'native VRO post-queue result differs: '..J.encode(F.snapshot(state)))end
+    return
+   end
    phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'then
    if not isClient()and not receipt then request('Verify')end;if not receipt then return end

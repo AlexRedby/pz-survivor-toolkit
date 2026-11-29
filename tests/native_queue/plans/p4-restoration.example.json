@@ -1,0 +1,73 @@
+{
+  "game": "/path/to/game/Java",
+  "jdk": "/path/to/jdk",
+  "workshop": [
+    "/path/to/steamapps/workshop/content/108600"
+  ],
+  "options": {
+    "require_native_requests": true,
+    "queue_editor_enabled": true,
+    "desktop_mode": "auto"
+  },
+  "resources": {
+    "exclusive": true
+  },
+  "jobs": [
+    {
+      "id": "personal-sp",
+      "suite": "mod-tool-restoration",
+      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 1200
+    },
+    {
+      "id": "vehicles-sp",
+      "suite": "vro-engine-rebuild",
+      "case": "borrowed-heater,borrowed-heater-cancel-force,borrowed-generic-repair,detached-salvage-kept-tools,borrowed-whole-salvage",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 1200
+    },
+    {
+      "id": "personal-host",
+      "suite": "mod-tool-restoration",
+      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 1200,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "vehicles-host",
+      "suite": "vro-engine-rebuild",
+      "case": "borrowed-heater,borrowed-heater-cancel-force,borrowed-generic-repair,detached-salvage-kept-tools,borrowed-whole-salvage",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 1200,
+      "options": {
+        "mp_host": true
+      }
+    }
+  ],
+  "sets": {
+    "personal": [
+      "personal-sp",
+      "personal-host"
+    ],
+    "sp": [
+      "personal-sp",
+      "vehicles-sp"
+    ],
+    "vehicles": [
+      "vehicles-sp",
+      "vehicles-host"
+    ],
+    "host": [
+      "personal-host",
+      "vehicles-host"
+    ]
+  }
+}
