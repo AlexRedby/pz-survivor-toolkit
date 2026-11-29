@@ -141,6 +141,7 @@ INTEGRATIONS = {
             Source('VROHeaterActionSource', 'media/lua/shared/TimedActions/EHRRepairHeater.lua'),
             Source('VROLightbarActionSource', 'media/lua/shared/TimedActions/ELRRepairLightbar.lua'),
             Source('VROEngineActionSource', 'media/lua/shared/TimedActions/ISRebuildEngine.lua'),
+            Source('VROEngineCommandSource', 'media/lua/server/EER_VehicleCommands.lua'),
             Source('VROHeaterCommandSource', 'media/lua/server/EHR_VehicleCommands.lua'),
         )},
         'game_inputs': {'test_action_queue_vro_special.lua': ('native_action_root',)},

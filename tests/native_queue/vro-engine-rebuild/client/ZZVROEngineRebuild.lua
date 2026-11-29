@@ -1,0 +1,96 @@
+require 'Vehicles/ISUI/ISVehicleMechanics'
+require 'Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu'
+require 'PZSurvivorToolkit/ActionQueuePanel'
+local VRO=require 'VRO/Core'
+local F=require 'QueueVROEngineRebuild';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection'
+local index,phase,started,done,since=1,'layout',false,false,getTimestampMs()
+local layout,ids,state,authority,previous,receipt,placing,proof,body,evidence,quiet,window
+local function emit(event,row)print('[VRO_ENGINE_REBUILD] '..event..' '..J.encode(row))end
+local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
+local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()end
+local function request(command)
+ local args={case=config.cases[index],layout=layout,proof=proof}
+ if isClient()then sendClientCommand('VROEngineRebuildTest',command,args)
+ elseif command=='Layout'then layout=F.layout(getPlayer(),args.case)
+ elseif command=='Prepare'then authority=F.prepare(getPlayer(),args.case,layout,proof,previous);previous=nil;ids=authority.ids;emit('PREPARED',ids)
+ else receipt=F.verify(authority);if receipt then emit('AUTHORITY',receipt)end end
+end
+Events.OnServerCommand.Add(function(module,command,args)
+ if module~='VROEngineRebuildTest'or done then return end
+ if command=='Failed'then done=true;emit('FAIL',args)
+ elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
+end)
+local function find(menu,part)
+ local found
+ for _,option in ipairs(menu.options or {})do
+  if option.onSelect==ISVehicleMechanics.EER_onRebuildEngine and option.param1==part then assert(not found,'duplicate rebuild menu');found=option end
+  if option.subOption then local sub=menu:getSubMenu(option.subOption);local row=sub and find(sub,part);if row then assert(not found,'duplicate rebuild menu');found=row end end
+ end
+ return found
+end
+local function produce(p)
+ p:setPerkLevelDebug(Perks.Mechanics,ids.level);p:getXp():setXPToLevel(Perks.Mechanics,ids.level)
+ local editor=ids.case=='borrowed-wrench';PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
+ assert(PZSurvivorToolkit.Settings.actionQueue()==editor,'queue editor setting did not apply')
+ assert(PZSurvivorToolkit.Settings.automaticRestoration(p),'automatic restoration must be enabled')
+ local existing=getPlayerMechanicsUI(p:getPlayerNum());assert(not existing or not existing:getIsVisible(),'unowned mechanics window visible')
+ local context=getPlayerContextMenu(p:getPlayerNum());assert(not context or not context:getIsVisible(),'unowned context menu visible')
+ local v=assert(F.vehicle(ids));local part=assert(v:getPartById('Engine'))
+ window=ISVehicleMechanics:new(30,30,p,v);window:initialise();window:addToUIManager();window:setVisible(true);window:doPartContextMenu(part,100,100)
+ local option=assert(find(assert(window.context),part),'native enabled rebuild menu leaf missing')
+ assert(not option.notAvailable and option.target==p,'native rebuild unavailable')
+ evidence={case=ids.case,editor=editor,noP4=true,menuCallback=true,bodyProgress=false,borrowedAtStart=false,bodyPerformed=false,nativeDuration=ids.duration}
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5)
+ window.context:hideAndChildren();window:close();window=nil
+ for _,action in ipairs(queue().queue)do if action.Type=='ISRebuildEngine'then
+  assert(not body and action.item:getID()==ids.wrenchId and action.part==part and action.character==p,'exact native rebuild body differs')
+  assert(action.maxTime==ids.duration and action.maxTime>1,'native rebuild duration changed');body=action
+ end end
+ assert(body,'native rebuild body missing');phase='running';since=getTimestampMs()
+end
+assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('vro-engine-rebuild-test',{
+ begin=function()return true end,
+ finish=function(action,boundary,ok)if action==body and boundary=='perform'and ok then evidence.bodyPerformed=true end end,
+}))
+require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
+Events.OnTick.Add(function()
+ if not started or done then return end
+ local ok,err=pcall(function()
+  local p=getPlayer();if not p then return end
+  assert(getTimestampMs()-since<180000,'rebuild phase timeout '..phase)
+  if phase=='layout'then
+   if isClient()~=(config.kind=='mp')or isClient()and(p:getOnlineID()<0 or p:getUsername()~='client1')then return end
+   assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'P4 must be absent')
+   -- SP bootstrap creates defaults; Host must use the sealed server sandbox.
+   if config.kind=='sp'then SandboxVars.VRO_EnableEngineRebuild=true end
+   assert(getActivatedMods():contains('VehicleRepairOverhaul')and VRO.IsEngineRebuildEnabled(),'VRO engine rebuild must be enabled')
+   assert(not p:isTimedActionInstant()and empty(),'native idle queue required');p:setGodMod(true);p:setGhostMode(true)
+   request('Layout');if isClient()then phase='layout-wait'elseif layout then phase='placement'end
+  elseif phase=='layout-wait'and layout then phase='placement'
+  elseif phase=='placement'then
+   if isClient()and not getVehicleById(layout.vehicleId)then return end
+   placing=placing or P.beginCentered(p,layout.placement);proof=P.poll(placing);if not proof then return end
+   phase='prepared';since=getTimestampMs();request('Prepare')
+  elseif phase=='prepared'and ids then
+   state=state or F.resolve(p,ids);if not state then return end;produce(p)
+  elseif phase=='running'then
+   if queue().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
+    local wrench=assert(F.find(p,ids.wrenchId));assert(wrench:getContainer()==p:getInventory(),'selected wrench was not borrowed into root')
+    assert(p:getPrimaryHandItem():getID()==ids.primaryId and p:getSecondaryHandItem():getID()==ids.secondaryId,'hand model changed actual hands')
+    evidence.bodyProgress=true;evidence.borrowedAtStart=true
+   end
+   if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
+   assert(evidence.bodyProgress and evidence.bodyPerformed,'ordinary native rebuild progress/completion absent')
+   if not F.verify(state)then return end
+   phase='receipt';since=getTimestampMs();request('Verify')
+  elseif phase=='receipt'then
+   if not isClient()and not receipt then request('Verify')end;if not receipt then return end
+   local result=F.verify(state);if not result then return end;assert(F.same(result,receipt),'client/authority result differs')
+   evidence.after=result;evidence.authority=receipt;emit('EVIDENCE',evidence)
+   if not isClient()then previous=authority end
+   index=index+1;if not config.cases[index]then emit('COMPLETE',{cases=config.cases});done=true;return end
+   layout,ids,state,authority,receipt,placing,proof,body,evidence,quiet=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;phase='layout';since=getTimestampMs()
+  end
+ end)
+ if not ok then done=true;if window then window:close()end;emit('FAIL',{phase=phase,error=tostring(err)})end
+end)

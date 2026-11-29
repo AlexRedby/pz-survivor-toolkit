@@ -7,7 +7,7 @@ local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
 local cutBindings={}
-local musicBinding
+local musicBinding, engineBinding
 local scytheBinding
 local fuelSourcesVerified={}
 local bindFuelContinuation
@@ -29,6 +29,11 @@ local function enabled(actor)
 end
 local function cleaning(episode)
     return episode.mode=='cleanBlood' or episode.mode=='cleanGraffiti'
+end
+-- These producers finish their use of the borrowed tool in client perform().
+-- Their server commands resolve the device or engine parts without that tool.
+local function clientToolUse(episode)
+    return episode.mode=='musicDisassembly' or episode.mode=='engineRebuild'
 end
 local function usableAshTool(item)
     return item and not item:isBroken() and item:hasTag(ItemTag.CLEAR_ASHES)
@@ -236,10 +241,11 @@ local function install()
         end,
         finish=function(action,phase,succeeded)
             local episode=action[bodyMarker]
-            if episode and episode.mode=='musicDisassembly' then
-                -- This client-local action performs the SP dismantle or sends the
-                -- Host request. Returning its tool makes no claim on device loot.
-                if phase=='perform' and action==episode.body and succeeded==true then episode.completed=true end
+            if episode and clientToolUse(episode) then
+                if phase=='perform' and action==episode.body and succeeded==true then
+                    episode.completed=episode.mode~='engineRebuild' or (action.part==episode.target.object
+                        and action.vehicle==action.part:getVehicle() and same(action.item,episode.loans[1].item))
+                end
             elseif episode and phase=='complete' and succeeded==true and not isClient() then
                 -- SP complete() returns true even for a standing tree. Record
                 -- the native result now, before the next queued cut can start.
@@ -259,7 +265,7 @@ local function install()
         for actor,queue in pairs(ISTimedActionQueue.queues) do
             local action=queue.current
             local episode=action and action[bodyMarker]
-            if episode and episode.mode~='musicDisassembly' and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
+            if episode and not clientToolUse(episode) and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
                 local receipt=Toolkit.ActionQueueAcknowledgements.capture(action)
                 if receipt then episode.receipt=receipt end
             end
@@ -271,7 +277,7 @@ end
 local function prepare(actor,target,callback,mode)
     if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
         or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
-        or not target or not target.object or (not target.square and mode~='musicDisassembly') or ((mode=='scrap' or mode=='repair') and not target.moveProps) then return end
+        or not target or not target.object or (not target.square and mode~='musicDisassembly' and mode~='engineRebuild') or ((mode=='scrap' or mode=='repair') and not target.moveProps) then return end
     local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
     local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
     if not policy or not settlement or not props or not world or not menu or not util then return end
@@ -330,10 +336,16 @@ function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
 local function native(action,episode,continuingFuel)
-    if action.Type=='NMDisassembleDeviceAction' then
+    if action.Type=='NMDisassembleDeviceAction' or action.Type=='ISRebuildEngine' then
         local binding=episode.target.binding
-        if episode.mode~='musicDisassembly' or binding~=musicBinding or not binding.current()
-            or action.character~=episode.actor or action.player~=episode.actor or action.item~=episode.target.object
+        if action.Type=='ISRebuildEngine' then
+            local loan=episode.loans[1]
+            if episode.mode~='engineRebuild' or binding~=engineBinding or not loan or #episode.loans~=1
+                or action.item~=loan.item.item or action.part~=episode.target.object
+                or action.vehicle~=action.part:getVehicle() then return false end
+        elseif episode.mode~='musicDisassembly' or binding~=musicBinding
+            or action.player~=episode.actor or action.item~=episode.target.object then return false end
+        if not binding.current() or action.character~=episode.actor
             or getmetatable(action)~=binding.class or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
         for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
         return true
@@ -441,8 +453,17 @@ local function observe(action)
     local cleanBody=kind=='ISCleanBlood' or kind=='ISCleanGraffiti'
     local groundBody=kind=='ISShovelGround'
     local musicBody=episode.mode=='musicDisassembly' and kind=='NMDisassembleDeviceAction'
-    local worldBody=musicBody or groundBody or kind=='ISClearAshes' or cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
+    local engineBody=episode.mode=='engineRebuild' and kind=='ISRebuildEngine'
+    -- The VRO producer may enqueue its hood close immediately after the body.
+    if episode.mode=='engineRebuild' and episode.body and kind=='ISCloseVehicleDoor'
+        and action.vehicle==episode.body.vehicle then episode.trailingClose=action;return end
+    local worldBody=engineBody or musicBody or groundBody or kind=='ISClearAshes' or cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
     if not worldBody and kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing' then return end
+    if episode.mode=='engineRebuild' and not engineBody then
+        local item=action.item
+        if kind~='ISInventoryTransferAction' or #episode.loans~=0 or episode.body or not item
+            or (item:getFullType()~='Base.Wrench' and item:getFullType()~='Base.Ratchet') then episode.invalid=true;return end
+    end
     if episode.mode=='musicDisassembly' then
         if musicBody then
             -- A pocket or nearby-world selection has no carried-bag debt.
@@ -757,7 +778,7 @@ end
 local function successful(episode)
     if episode.stopped or episode.invalid or cleaning(episode) and episode.cleanerFunded~=true
         or episode.mode=='ground' and episode.groundFunded~=true then return false end
-    if not isClient() or episode.mode=='musicDisassembly' then return episode.completed==true end
+    if not isClient() or clientToolUse(episode) then return episode.completed==true end
     if episode.mode=='tree' and not usedSelectedAxe(episode,episode.body) then return false end
     local ack=Toolkit.ActionQueueAcknowledgements
     return ack~=nil and episode.receipt~=nil and ack.observe(episode.body,episode.receipt)=='completed'
@@ -903,6 +924,13 @@ local function restoreMember(episode,member,parent,forceOnly)
     return effect
 end
 local function notEquipped(episode,loan)
+    if episode.mode=='engineRebuild' then
+        for index=2,#episode.queue.queue do
+            local pending=episode.queue.queue[index]
+            local item=pending.item
+            if item and instanceof(item,'InventoryItem') and same(item,loan.item) then return false end
+        end
+    end
     if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
     local item=rootItem(episode,loan.item)
     return item==nil or not episode.actor:isEquipped(item)
@@ -922,7 +950,7 @@ local function restore(episode,parent)
     local complete=cleanupAllowed(episode)
     if complete then groundOutputGrips(episode) end
     if not complete then
-        if episode.mode=='musicDisassembly' or not Toolkit.Settings.forceReequip() then return end
+        if clientToolUse(episode) or not Toolkit.Settings.forceReequip() then return end
         -- A replicated removal can make the client stop first. Only its
         -- authenticated cancelled terminal authorizes hands-only cleanup.
         if not episode.stopped and not (episode.removalWait and episode.receipt
@@ -968,7 +996,7 @@ local function finish(episode)
     if head and head._isAddingActions and type(head._numAddedActions)=="number" then last = 1 + head._numAddedActions end
     if episode.previous then
         if queue.current~=episode.previous or queue.queue[1]~=episode.previous or queue:indexOf(body)<2 then return end
-    elseif queue.queue[last]~=(episode.bodyGate or body) then return end
+    elseif queue.queue[last]~=(episode.trailingClose or episode.bodyGate or body) then return end
     local parent
     parent=command(episode,function() restore(episode,parent) end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
@@ -992,6 +1020,41 @@ local function runEpisode(episode,callback,...)
     if not results[1] then error(results[2],0) end
     return unpack(results,2,results.n)
 end
+local function installClientToolMenu(owner, key, mode, binding, current)
+    local callback=binding.callback
+    local function selectTool(actor,target)
+        if active or not binding.current() then return callback(actor,target) end
+        local ok,episode=pcall(prepare,actor,{object=target,binding=binding},callback,mode)
+        if not ok or not episode then return callback(actor,target) end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,target)
+    end
+    binding.current=function() return owner[key]==selectTool and current() end
+    owner[key]=selectTool
+    return binding
+end
+-- The VRO selector passes the same wrench to toPlayerInventory and to the
+-- timed action. Only that actual carried pickup can earn a return.
+function Scrap.installVROEngineRebuild()
+    local menu,class,parts=ISVehicleMechanics,ISRebuildEngine,ISVehiclePartMenu
+    if engineBinding or not menu or not class or not parts or P4TidyUpMeister then return end
+    local mods=getActivatedMods()
+    if not mods or not mods:contains('VehicleRepairOverhaul') or mods:contains('P4TidyUpMeister') then return end
+    local file='EER_ISVehicleMechanics_AddContextMenu.lua'
+    local callback=Proof.own(menu,'EER_onRebuildEngine')
+    if not Proof.closure(callback,file) or type(firstLine)~='function' or firstLine(callback)~=150
+        or not Proof.closure(parts.toPlayerInventory,'ISVehiclePartMenu.lua') or firstLine(parts.toPlayerInventory)~=106
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/'..file,2292290525,'VehicleRepairOverhaul',true)
+        or not Proof.matches('media/lua/shared/TimedActions/ISRebuildEngine.lua',631547034,'VehicleRepairOverhaul',true)
+        or not Proof.matches('media/lua/server/EER_VehicleCommands.lua',485784527,'VehicleRepairOverhaul',true)
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true) then return end
+    local methods={'new','isValid','waitToStart','start','update','stop','perform'}
+    for _,key in ipairs(methods) do if not Proof.closure(class[key],'ISRebuildEngine.lua') then return end end
+    local watch=Proof.captureBindings({{owner=_G,keys={'ISVehicleMechanics','ISRebuildEngine','ISVehiclePartMenu','P4TidyUpMeister'}},
+        {owner=class,keys=methods},{owner=parts,keys={'toPlayerInventory'}}})
+    if not watch then return end
+    engineBinding=installClientToolMenu(menu,'EER_onRebuildEngine','engineRebuild',
+        {callback=callback,class=class,methods=methods},watch)
+end
 -- Both the inventory and world device menus call this shared producer.
 function Scrap.installMusicDisassembly()
     local env,class,selector=NMContextMenusEnv,NMDisassembleDeviceAction,NMDeviceDisassembly
@@ -1009,20 +1072,11 @@ function Scrap.installMusicDisassembly()
     local watch=Proof.captureBindings({{owner=_G,keys={'NMContextMenusEnv','NMDisassembleDeviceAction','NMDeviceDisassembly'}},
         {owner=class,keys=methods},{owner=selector,keys={'resolveScrewdriver','findScrewdriverInInventory','findNearbyWorldScrewdriver'}}})
     if not watch then return end
-    local binding={callback=callback,class=class,methods=methods}
-    local function selectDevice(actor,device)
-        if active or not binding.current() then return callback(actor,device) end
-        local ok,episode=pcall(prepare,actor,{object=device,binding=binding},callback,'musicDisassembly')
-        if not ok or not episode then return callback(actor,device) end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,device)
-    end
-    binding.current=function()
-        return watch() and env.queueDeviceDisassembleAction==selectDevice
-            and env.NMDisassembleDeviceAction==class and env.NMDeviceDisassembly==selector
-            and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
-    end
-    musicBinding=binding
-    env.queueDeviceDisassembleAction=selectDevice
+    musicBinding=installClientToolMenu(env,'queueDeviceDisassembleAction','musicDisassembly',
+        {callback=callback,class=class,methods=methods},function()
+            return watch() and env.NMDisassembleDeviceAction==class and env.NMDeviceDisassembly==selector
+                and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
+        end)
 end
 -- Stock perform selects the next usable can and inserts its children after the
 -- current body. Observe only that synchronous producer. Its new cleanup sits
@@ -1538,7 +1592,7 @@ function Scrap.stopped(action,queue)
     if preserveRemovedTarget(episode,action,queue) then return end
     if not enabled(episode.actor) then return end
     episode.stopped=true
-    if episode.mode=='musicDisassembly' then return end
+    if clientToolUse(episode) then return end
     if queue.toolkitGroupCancel or queue.toolkitCancel or not Toolkit.Settings.forceReequip() or episode.stopScheduled then return end
     episode.stopScheduled=true
     local list=queue.queue

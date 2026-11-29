@@ -11,11 +11,26 @@ local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
 end
-local function setup(p4)
- local f=create(false,{p4=p4,queue=false,carried=true,beforeQueueLoad=function(e,native,nativeFunction)
+local function setup(p4,editor,closedHood)
+ local sources={
+  ['Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu']={source=VROEngineMenuSource,
+   path='media/lua/client/Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
+  ['EER_VehicleCommands']={source=VROEngineCommandSource,
+   path='media/lua/server/EER_VehicleCommands.lua',mod='VehicleRepairOverhaul'},
+  ['TimedActions/ISRebuildEngine']={source=VROEngineActionSource,
+   path='media/lua/shared/TimedActions/ISRebuildEngine.lua',mod='VehicleRepairOverhaul'},
+ }
+ local f=create(false,{p4=p4,queue=editor==true,carried=true,externalSources=sources,
+  activeMods={VehicleRepairOverhaul=true},beforeQueueLoad=function(e,native,nativeFunction)
   e.ISVehicleMechanics={doPartContextMenu=function()end}
   e.ISVehiclePartMenu={}
+  e.ISMoveableSpriteProps={}
+  if closedHood then
+   native('shared/Vehicles/TimedActions/ISOpenVehicleDoor.lua')
+   native('shared/Vehicles/TimedActions/ISCloseVehicleDoor.lua')
+  end
   nativeFunction('client/Vehicles/ISUI/ISVehiclePartMenu.lua','function ISVehiclePartMenu.toPlayerInventory(')
+  nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
   -- World navigation is an engine boundary; keep its queue/preparation role.
   e.ISPathFindAction=e.ISBaseTimedAction:derive('ISPathFindAction')
   e.ISPathFindAction.__index=e.ISPathFindAction
@@ -39,6 +54,25 @@ local function setup(p4)
   })do execute(e,assert(entry[1]),entry[2])end
  end})
  local e=f.env
+ if closedHood then
+  local nativeStart=f.start
+  f.start=function(action,...)
+   if action.Type=='ISOpenVehicleDoor'or action.Type=='ISCloseVehicleDoor'then
+    -- Java animation flags are outside the Lua inventory/door completion.
+    action.action.setOverrideAnimation=function()end
+    action.action.setAllowedWhileDraggingCorpses=function()end
+   end
+   return nativeStart(action,...)
+  end
+ end
+ e.PZSurvivorToolkit.Settings.forceReequip=function()return false end
+ e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+ local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+ if not p4 then
+  local before=e.ISVehicleMechanics.EER_onRebuildEngine
+  scrap.installVROEngineRebuild()
+  assert(e.ISVehicleMechanics.EER_onRebuildEngine~=before,'selected VRO engine producer was not qualified')
+ end
  f.inventory.containsRecursive=function(_,value)
   return value:getContainer()and value:getContainer():isInCharacterInventory(f.player)or false
  end
@@ -87,9 +121,9 @@ local function setup(p4)
    getArea=function()return 'Engine'end,getInventoryItem=function()end,
    getCondition=function()return condition end,setCondition=function(_,value)condition=value end}
  end
- local function drain()
+ local function drain(untilAction)
   local steps=0
-  while #f.queue.queue>0 do
+  while #f.queue.queue>0 and f.queue.current~=untilAction do
    steps=steps+1;assert(steps<25,'unexpected special repair queue loop')
    local action=f.queue.current
    f.start(action)
@@ -209,10 +243,11 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
   for _,action in ipairs(f.queue.queue)do if action.Type=='ISEquipWeaponAction'then equipCount=equipCount+1 end end
   assert(equipCount==(family=='lightbar'and 1 or 0),'special producer direct equipment changed: '..family)
   drain()
-  assert(tool.container==f.inventory and #commands==(family=='engine'and 2 or 1),'special repair payment command missing')
+  assert(tool.container==((family=='engine'and not p4)and f.source or f.inventory)
+   and #commands==(family=='engine'and 2 or 1),'special repair payment command missing: '..family..' p4='..tostring(p4)..' container='..tostring(tool.container and tool.container.kind)..' commands='..#commands)
   assert(f.player.primary==(family=='lightbar'and tool or original),'native special hand effect differs')
   idle()
-  assert(tool.container==(p4 and f.source or f.inventory),'P4 borrowed special tool return differs')
+  assert(tool.container==((p4 or family=='engine')and f.source or f.inventory),'borrowed special tool return differs')
   if family=='engine'then assert(f.player.primary==original,'engine hand model replaced held item')end
   if family=='lightbar'then assert(f.player.primary~=original,'P4 unexpectedly restored special repair displaced hands')end
   if family=='lightbar'then
@@ -220,8 +255,127 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
   else assert(commands[2].args.consumeParts==10,'engine rebuild material debit differs')end
  end
 end
+
+-- The selected rebuild uses a hand model only. Toolkit owns the earned return
+-- of the selected physical wrench, independently of the queue editor setting.
+for _,editor in ipairs({true,false})do
+ for _,location in ipairs({'bag','root','secondary'})do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(880,'Base.Hammer',nil,f.inventory)
+  local secondary=item(881,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local wrench=item(882,'Base.Wrench','Wrench',location=='bag'and f.source or f.inventory)
+  local decoy=item(883,'Base.Wrench','Wrench',f.source)
+  if location=='secondary'then f.player.secondary=wrench;secondary=wrench end
+  local engine=part('Engine')
+  e.ISVehicleMechanics.EER_onRebuildEngine(f.player,engine)
+  local body
+  for _,action in ipairs(f.queue.queue)do
+   if action.Type=='ISRebuildEngine'then body=action end
+   assert(action.Type~='ISEquipWeaponAction','engine producer equipped its visual prop')
+  end
+  assert(body and body.item==wrench,'rebuild replaced the exact selected wrench with its equal decoy')
+  drain(body);f.start(body)
+  assert(wrench.container==f.inventory and f.player.primary==primary and f.player.secondary==secondary,
+   'engine preparation/model displaced an existing hand or missed the selected wrench')
+  f.dispatch(body,'perform');drain();idle()
+  assert(engine:getCondition()==100 and #commands==2 and commands[2].args.consumeParts==10,
+   'actual engine completion/material command changed')
+  assert(wrench.container==(location=='bag'and f.source or f.inventory)and decoy.container==f.source
+   and f.player.primary==primary and f.player.secondary==secondary,
+   'engine completion returned a root/held wrench, moved its decoy or changed a hand')
+  local returns=0
+  for _,effect in ipairs(f.effects)do
+   assert(effect.item~=decoy,'engine cleanup moved an equal unselected wrench')
+   if effect.destination==f.source then returns=returns+1;assert(effect.item==wrench)end
+  end
+  assert(returns==(location=='bag'and 1 or 0),'engine cleanup duplicated or invented a physical return')
+ end
+ -- A closed hood keeps the native open/rebuild/close sequence. A borrowed
+ -- ratchet is returned only after that selected hood has actually closed.
+ do
+  local f,item,part,commands,drain,idle=setup(false,editor,true);local e=f.env
+  local primary=item(884,'Base.Hammer',nil,f.inventory)
+  local secondary=item(885,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local ratchet=item(886,'Base.Ratchet','Wrench')
+  local decoy=item(887,'Base.Ratchet','Wrench')
+  local engine=part('Engine');local vehicle=engine:getVehicle()
+  local door={open=false,isOpen=function(self)return self.open end,isLocked=function()return false end,
+   setOpen=function(self,value)self.open=value end}
+  local hood={getDoor=function()return door end,getInventoryItem=function()return {}end,
+   getId=function()return 'EngineDoor'end,getContainerSeatNumber=function()end}
+  vehicle.getPartById=function(_,id)if id=='EngineDoor'then return hood end end
+  vehicle.playPartAnim=function()end;vehicle.playPartSound=function()end;vehicle.playActorAnim=function()end
+  vehicle.transmitPartDoor=function(_,value)assert(value==hood)end
+  vehicle.isPreviouslyEntered=function()return true end;vehicle.getPartCount=function()return 0 end
+  f.player.PlayAnim=function()end;e.triggerEvent=function()end
+  e.ISVehicleMechanics.EER_onRebuildEngine(f.player,engine)
+  local open,body,close,openIndex,bodyIndex,closeIndex
+  for index,action in ipairs(f.queue.queue)do
+   if action.Type=='ISOpenVehicleDoor'then open,openIndex=action,index end
+   if action.Type=='ISRebuildEngine'then body,bodyIndex=action,index end
+   if action.Type=='ISCloseVehicleDoor'then close,closeIndex=action,index end
+  end
+  assert(open and body and close and openIndex+1==bodyIndex and bodyIndex+1==closeIndex
+   and body.item==ratchet and open.part==hood and close.part==hood,
+   'closed-hood producer lost its exact ratchet or native open/rebuild/close order')
+  drain(body)
+  assert(door.open and ratchet.container==f.inventory and open:isValid()==false,
+   'native hood open did not finish before the borrowed-ratchet rebuild')
+  f.start(body);f.dispatch(body,'perform');drain(close)
+  assert(door.open and ratchet.container==f.inventory and engine:getCondition()==100 and #commands==2,
+   'borrowed ratchet returned before the native hood-close action')
+  f.start(close);f.dispatch(close,'perform')
+  assert(not door.open and ratchet.container==f.inventory,'native hood close did not finish before restoration')
+  drain();idle()
+  assert(ratchet.container==f.source and decoy.container==f.source and f.player.primary==primary
+   and f.player.secondary==secondary and not f.queue.current,
+   'closed-hood cleanup stranded the selected ratchet, moved a decoy or changed hands')
+ end
+ -- Ordinary Stop pays no rebuild and earns no borrowed return, even though
+ -- the exact wrench was already transferred to the player's root inventory.
+ do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(890,'Base.Hammer',nil,f.inventory)
+  local secondary=item(891,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local wrench=item(892,'Base.Wrench','Wrench')
+  local engine=part('Engine')
+  e.ISVehicleMechanics.EER_onRebuildEngine(f.player,engine)
+  local body
+  for _,action in ipairs(f.queue.queue)do if action.Type=='ISRebuildEngine'then body=action end end
+  e.ISInventoryPaneContextMenu.readItem(f.book(893,f.inventory),0)
+  drain(assert(body));f.start(body);f.phase(body,'stop');f.remove(body);f.queue:tick();idle()
+  assert(engine:getCondition()==50 and #commands==0 and wrench.container==f.inventory
+   and f.player.primary==primary and f.player.secondary==secondary and not f.player.readItem
+   and not f.queue.current,'ordinary engine cancellation paid a rebuild/return, changed hands or replayed the tail')
+ end
+ -- A later explicit hand request retains this exact borrowed wrench. It also
+ -- survives the older rebuild's cleanup without changing the unrelated hand.
+ for _,primaryChoice in ipairs({true,false})do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(895,'Base.Hammer',nil,f.inventory)
+  local secondary=item(896,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local wrench=item(897,'Base.Wrench','Wrench')
+  local decoy=item(898,'Base.Wrench','Wrench')
+  e.ISVehicleMechanics.EER_onRebuildEngine(f.player,part('Engine'))
+  local body
+  for _,action in ipairs(f.queue.queue)do if action.Type=='ISRebuildEngine'then body=action end end
+  drain(assert(body));f.start(body)
+  local callback=primaryChoice and e.ISInventoryPaneContextMenu.OnPrimaryWeapon or e.ISInventoryPaneContextMenu.OnSecondWeapon
+  callback({wrench},0)
+  f.dispatch(body,'perform');drain();idle()
+  assert(#commands==2 and wrench.container==f.inventory and decoy.container==f.source
+   and f.player.primary==(primaryChoice and wrench or primary)
+   and f.player.secondary==(primaryChoice and secondary or wrench),
+   'engine cleanup returned a wrench retained by a later explicit hand request or displaced its other hand')
+ end
+end
+
 if TestCoverage then
  TestCoverage('source-contract','passed')
  TestCoverage('p4-controls',P4TidySource and 'passed'or 'skipped',P4TidySource and nil or 'Requires --p4-source.')
 end
-print('PASS actual VRO menu, special explicit equip versus hand model, authoritative heater material/fuel debit and selected P4 tool returns')
+print('PASS actual VRO special menus/actions, authoritative heater debit, engine exact wrench return and hand-model isolation, cancellation, later intent and selected P4 returns')
