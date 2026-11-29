@@ -150,7 +150,24 @@ local function prepared(editor,client,case)
         and child.Type==(case.kind=='Bandage'and 'ISApplyBandage'or 'ISDisinfect')
         and (child.item or child.alcohol)==exact and q.queue[#q.queue]==tail,
         'actual MHP expansion lost its exact preparation, native child or existing tail')
-    f.start(pickup);if client then f.deliver(pickup)end;f.dispatch(pickup,'perform')
+    f.start(pickup);if client then f.deliver(pickup)end
+    if client and case.canonical then
+        local original=exact
+        local replacement=supply(f,case.reject=='id'and 879 or original:getID(),case.reject=='type'and'AlcoholWipes'or case.kind,case.uses)
+        f.source:DoRemoveItem(replacement);f.inventory:DoRemoveItem(original)
+        -- Java replication replaces the proxy; it is not an extra paid move.
+        replacement.container=case.reject=='destination'and f.source or f.inventory
+        if not case.reject then child.alcohol=replacement end
+        pickup.item=replacement
+        for _,group in ipairs(pickup.queueList)do for i,item in ipairs(group.items)do if item==original then group.items[i]=replacement end end end
+        exact=replacement
+    end
+    f.dispatch(pickup,'perform')
+    if case.reject then
+        assert(q.current~=child and child.action==nil and body.alcohol==0 and #f.effects==1,
+            'canonical medical pickup accepted a wrong ID, type or destination')
+        return f,exact,decoy,body,child,tail
+    end
     assert(exact.container==f.inventory and decoy.container==f.source,'native pickup used a same-type decoy')
     if case.handler=='HDisinfect'then
         local state=assert(t.ActionQueueSettlement.operationState(child))
@@ -178,6 +195,7 @@ for _,editor in ipairs({true,false})do
     for _,case in ipairs({{kind='AlcoholWipes',uses=3,handler='HDisinfect'},
                           {kind='AlcoholWipes',uses=1,handler='HDisinfect'},
                           {kind='Disinfectant',uses=.3,handler='HDisinfect'},
+                          {kind='Disinfectant',uses=.3,handler='HDisinfect',canonical=true},
                           {kind='Disinfectant',uses=.16,handler='HDisinfect'},
                           {kind='Disinfectant',uses=.3,handler='HDisinfect',control='full'},
                           {kind='Disinfectant',uses=.3,handler='HDisinfect',control='dropped'},
@@ -249,6 +267,12 @@ for _,editor in ipairs({true,false})do
         assert(#q.queue==0 and f.player.readCount==1,'original tail did not complete exactly once')
     end
 end
+end
+-- Canonical MP replacement must never invent a different paid item or owner.
+for _,editor in ipairs({true,false})do
+    for _,fault in ipairs({'id','type','destination'})do
+        prepared(editor,true,{kind='Disinfectant',uses=.3,handler='HDisinfect',canonical=true,reject=fault})
+    end
 end
 -- A normal Stop after actual pickup earns no treatment or residual. The
 -- exact supply and its quantity survive the native stop and owned cleanup.

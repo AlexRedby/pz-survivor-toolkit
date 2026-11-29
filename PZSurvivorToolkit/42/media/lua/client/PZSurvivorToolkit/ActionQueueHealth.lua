@@ -346,10 +346,34 @@ local function clinicalAvailable(saved)
     return true
 end
 
+local medicalTransactionDone, medicalTransactionRejected = isItemTransactionDone, isItemTransactionRejected
+local function preparationItemMatches(action, saved)
+    local item, original = action.item, saved.item
+    local canonical = saved.canonicalPickup
+    if not canonical and item == original then return true end
+    if not isClient() or not instanceof(item, "InventoryItem") or not action.action or not action.action:isStarted()
+        or not instanceof(original, "InventoryItem") or item:getID() ~= saved.itemId or item:getFullType() ~= saved.itemType
+        or original:getID() ~= saved.itemId or original:getFullType() ~= saved.itemType
+        or saved.destination ~= saved.character:getInventory() or item:getContainer() ~= saved.destination
+        or saved.destination:getItemById(saved.itemId) ~= item then return false end
+    local queue = ISTimedActionQueue.queues[saved.character]
+    if not queue or queue.current ~= action or queue.queue[1] ~= action then return false end
+    if canonical then return canonical.item == item and canonical.native == action.action end
+    -- A Host transaction may replace the selected Java item proxy before perform.
+    -- Bind only its genuine paid delivery, then retain that exact native episode
+    -- after vanilla removes/resets the transaction during the same callback.
+    local transaction = action.transactionId
+    if isItemTransactionDone ~= medicalTransactionDone or isItemTransactionRejected ~= medicalTransactionRejected
+        or type(medicalTransactionDone) ~= "function" or type(medicalTransactionRejected) ~= "function"
+        or type(transaction) ~= "number" or transaction == 0
+        or not medicalTransactionDone(transaction) or medicalTransactionRejected(transaction) then return false end
+    saved.canonicalPickup = {item=item, native=action.action}
+    return true
+end
 local function preparationMatches(action, saved)
     return action.character == saved.character and action.toolkitQueueOperation == saved.token
-        and action.item == saved.item and action.srcContainer == saved.source and action.destContainer == saved.destination
-        and Toolkit.ActionQueuePolicy.inspect(action) ~= nil
+        and action.srcContainer == saved.source and action.destContainer == saved.destination
+        and Toolkit.ActionQueuePolicy.inspect(action) ~= nil and preparationItemMatches(action, saved)
 end
 
 local function suppliesAvailable(saved, inventory)
@@ -632,7 +656,8 @@ local function captureExpanded(action, saved, selected, before)
                 origin = action, handler = saved.handler, panel = saved.panel, args = saved.args,
                 bodyPart = saved.bodyPart, patientX = saved.patientX, patientY = saved.patientY,
                 doctorX = saved.doctorX, doctorY = saved.doctorY, token = action.toolkitQueueOperation,
-                item = child.item, source = child.srcContainer, destination = child.destContainer}
+                item = child.item, itemId = child.item:getID(), itemType = child.item:getFullType(),
+                source = child.srcContainer, destination = child.destContainer}
         end
         if not before[child] and child.toolkitQueueOperation == action.toolkitQueueOperation
             and getmetatable(child) == children[childNames[saved.kind]].class
@@ -863,7 +888,7 @@ local function installInventoryProducer()
                     records[pickup] = {preparation = true, direct = true, playerNum = player, kind = record.kind,
                         character = character, patient = character, bodyPart = bodyPart, token = record.token,
                         doctorX = record.doctorX, doctorY = record.doctorY, patientX = record.patientX, patientY = record.patientY,
-                        item = item, source = source, destination = character:getInventory()}
+                        item = item, itemId = item:getID(), itemType = item:getFullType(), source = source, destination = character:getInventory()}
                 end
             end
             return unpack(result, 1, result.n)
