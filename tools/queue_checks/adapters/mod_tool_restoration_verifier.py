@@ -26,6 +26,9 @@ def row_map(value):
     return result
 
 def seed_errors(ids):
+    if ids.get('case', '').startswith('fishing-'):
+        from .fishing_restoration_verifier import seed_errors as check
+        return check(ids)
     if field(ids.get('case', '')):
         from .field_restoration_verifier import seed_errors as check
         return check(ids)
@@ -66,6 +69,9 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority):
+    if ids.get('case', '').startswith('fishing-'):
+        from .fishing_restoration_verifier import result_errors as check
+        return check(ids, result, authority=authority)
     if field(ids.get('case', '')):
         from .field_restoration_verifier import result_errors as check
         return check(ids, result, authority=authority)
@@ -145,6 +151,9 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('fishing-'):
+        from .fishing_restoration_verifier import evidence_errors as check
+        return check(row, ids, selection)
     if field(ids.get('case', '')):
         from .field_restoration_verifier import evidence_errors as check
         return check(row, ids, selection)

@@ -3,6 +3,7 @@ require 'ISUI/ISInventoryPaneContextMenu'
 local F=require 'QueueModToolRestoration'
 local Medical=require 'QueueMedicalMusicRestorationClient'
 local Field=require 'QueueFieldRestorationClient'
+local Fishing=require 'QueueFishingRestorationClient'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
@@ -15,20 +16,21 @@ local transfers,transferRows={},{}
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
-local function clientModule()return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function clientModule()if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
  local expected=config.options.queue_editor_enabled~=false
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
  assert(actual==expected and T.Settings.actionQueue()==expected,'mod tool editor setting changed');return actual
 end
 local function diagnostics()
- return{snapshot=state and F.snapshot(state)or false,blocked=T.ActionQueueSettlement.blockedReturns(getPlayer()),
+ local extra=state and ids and string.sub(ids.case,1,8)=='fishing-'and Fishing.diagnostics(state)or false
+ return{fishingTimeline=extra,snapshot=state and F.snapshot(state)or false,blocked=T.ActionQueueSettlement.blockedReturns(getPlayer()),
   body=bodyAction and{type=bodyAction.Type,native=bodyAction.action~=nil,started=bodyAction.action and bodyAction:isStarted()or false,delta=bodyAction.action and bodyAction:getJobDelta()or false}or false,transfers=transferRows}
 end
 local function actionItem(action)
  if action.Type=='ISShovelGround' then return action.emptyBag end
  if action.Type=='ISDisinfect' then return action.alcohol end
- local item=action.item
+ local item=action.item or action.lure or action.rod
  if item and instanceof(item,'InventoryItem') then return item end
 end
 local function trackTransfer(action)
@@ -89,7 +91,8 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- Operations.run(function()result=clientModule().produce(state,evidence)end)
+ if string.sub(ids.case,1,8)=='fishing-'then result=clientModule().produce(state,evidence)
+ else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end
  assert(evidence.bodyType and evidence.producer,'case producer metadata missing')
@@ -106,6 +109,7 @@ Events.OnTick.Add(function()
  if not started or done then return end
  local ok,reason=pcall(function()
   local player=getPlayer();if not player then return end
+  if phase=='receipt'and state and ids and string.sub(ids.case,1,8)=='fishing-'then Fishing.tick(state,evidence,q())end
   if not ready then
    if isClient()~=(config.kind=='mp')or isClient()and(player:getOnlineID()<0 or player:getUsername()~='client1')then return end
    assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'mod tool own-return provider required')

@@ -1,0 +1,117 @@
+-- Native rod metadata and exact paid inventory receipts, observed on both processes.
+local Base=require 'QueueMedicalMusicRestoration'
+local F={}
+local types={['Base.FishingRod']=true,['Base.DogfoodOpen']=true,['Base.MinnowLure']=true,['Base.FishingHook']=true,
+ ['Base.Paperclip']=true,['Base.Twine']=true,['Base.FishingLine']=true,['Base.Book']=true,['Base.Pencil']=true,['Base.WaterBottle']=true}
+function F.snapshot(s)
+ local p,ids=s.player,s.ids;local inv=p:getInventory()
+ local bag,other=Base.find(p,ids.bagId),Base.find(p,ids.otherBagId)
+ local rod=Base.find(p,ids.rodId)
+ if not bag or not other or not rod then return end
+ local rows={}
+ local function scan(container)
+  local items=container:getItems()
+  for i=0,items:size()-1 do local item=items:get(i)
+   if types[item:getFullType()]then
+    local r={id=item:getID(),type=item:getFullType(),favorite=item:isFavorite(),count=item:getCount(),
+     container=container==inv and 'root' or container==bag:getItemContainer()and'bag'or container==other:getItemContainer()and'other'or'foreign'}
+    if instanceof(item,'Food')then r.hunger=item:getHungChange()end
+    if instanceof(item,'DrainableComboItem')then r.delta=item:getCurrentUsesFloat();r.uses=item:getCurrentUses();r.useDelta=item:getUseDelta()end
+    local fluid=item:getFluidContainer();if fluid then r.amount=fluid:getAmount()end
+    rows[#rows+1]=r
+   end
+   if instanceof(item,'InventoryContainer')then scan(item:getItemContainer())end
+  end
+ end
+ scan(inv);table.sort(rows,function(a,b)return a.id<b.id end)
+ local md=rod:getModData()
+ return{case=ids.case,bagId=ids.bagId,otherBagId=ids.otherBagId,worn=p:getWornItems():contains(bag),otherWorn=p:getWornItems():contains(other),
+  primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,
+  secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false,
+  lure=md.fishing_Lure or false,hook=md.fishing_HookType or false,line=md.fishing_LineType or false,
+  lineCondition=md.fishing_LineCondition or false,items=rows}
+end
+function F.prepare(p,case,at,proof)
+ assert(not isClient()and not p:getPrimaryHandItem()and not p:getSecondaryHandItem(),'fishing seed requires authority and empty hands')
+ local inv=p:getInventory();local other=assert(inv:AddItem('Base.Bag_FannyPackFront'));local bag=assert(inv:AddItem('Base.Bag_Military'))
+ assert(not p:getWornItem(bag:canBeEquipped())and not p:getWornItem(other:canBeEquipped()),'fishing bag slots occupied')
+ local ids={case=case,placement=at,placementProof=proof,bagId=bag:getID(),otherBagId=other:getID(),owned={}}
+ local function add(key,kind,container)
+  local item=assert(container:AddItem(kind));item:setFavorite(true);ids[key]=item:getID();ids.owned[tostring(item:getID())]=true;return item
+ end
+ bag:getItemContainer():setExplored(true);other:getItemContainer():setExplored(true)
+ local rod=add('rodId','Base.FishingRod',bag:getItemContainer());local md=rod:getModData()
+ md.fishing_Lure=case=='fishing-remove'and'Base.MinnowLure'or nil
+ md.fishing_HookType='Base.Paperclip';md.fishing_LineType='Base.Twine';md.fishing_LineCondition=.5
+ local kind=case=='fishing-food'and'Base.DogfoodOpen'or case=='fishing-line'and'Base.FishingLine'or case=='fishing-hook'and'Base.FishingHook'or'Base.MinnowLure'
+ if case~='fishing-remove'then
+  local input=add('inputId',kind,other:getItemContainer());if case=='fishing-line'then input:setUsedDelta(1)elseif case=='fishing-food'then input:setHungChange(-.2)end
+ end
+ add('decoyId',kind,bag:getItemContainer())
+ local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)
+ local tail=add('tailId','Base.WaterBottle',inv);tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
+ p:setWornItem(bag:canBeEquipped(),bag);p:setWornItem(other:canBeEquipped(),other)
+ p:setPrimaryHandItem(primary);p:setSecondaryHandItem(secondary)
+ if isServer()then
+  local items=inv:getItems();for i=0,items:size()-1 do local item=items:get(i)
+   if item==bag or item==other or ids.owned[tostring(item:getID())]then sendAddItemToContainer(inv,item)end
+  end
+  sendClothing(p,bag:canBeEquipped(),bag);sendClothing(p,other:canBeEquipped(),other);sendEquip(p)
+ end
+ local s={player=p,ids=ids};ids.baseline=assert(F.snapshot(s));return s
+end
+function F.resolve(p,ids)
+ local s={player=p,ids=ids};local r=F.snapshot(s)
+ if r and Base.same(r,ids.baseline)then return s end
+end
+function F.verify(s)
+ local r=F.snapshot(s);if not r then return end
+ local ids=s.ids;local before=ids.baseline
+ if not r.worn or not r.otherWorn or r.primary~=ids.primaryId or r.secondary~=ids.secondaryId then return end
+ local initial,after={},{};for _,v in ipairs(before.items)do initial[v.id]=v end;for _,v in ipairs(r.items)do after[v.id]=v end
+ local consumed=ids.case=='fishing-attach'or ids.case=='fishing-hook'
+ for id,item in pairs(initial)do
+  if id==ids.tailId then if not after[id]or after[id].amount~=0 then return end
+  elseif id==ids.inputId then
+   if consumed then if after[id]then return end
+   else local expected={};for k,v in pairs(item)do expected[k]=v end;if ids.case=='fishing-food'then expected.hunger=after[id]and after[id].hunger
+     if not expected.hunger or math.abs(expected.hunger-(item.hunger+.05))>.000001 then return end
+    else
+     -- B42 stores discrete uses: setUsedDelta rounds the requested fraction.
+     expected.uses=math.floor(math.max(0,item.delta-.125)/item.useDelta+.5)
+     expected.delta=after[id]and after[id].delta
+     if not expected.delta or expected.uses>=item.uses or expected.uses<=0
+      or math.abs(expected.delta-expected.uses*item.useDelta)>.000001 then return end
+    end
+    if not Base.same(expected,after[id])then return end
+   end
+  elseif not Base.same(item,after[id])then return end
+ end
+ local added={};for id,item in pairs(after)do if not initial[id]then added[#added+1]=item end end
+ if ids.case=='fishing-remove'then
+  if r.lure or #added~=1 or added[1].type~='Base.MinnowLure'or added[1].container~='root'or added[1].count~=1 then return end
+ elseif #added~=0 then return end
+ if(ids.case=='fishing-attach'or ids.case=='fishing-food')and r.lure~=(ids.case=='fishing-food'and'Base.DogfoodOpen'or'Base.MinnowLure')then return end
+ if ids.case=='fishing-hook'and r.hook~='Base.FishingHook'then return end
+ if ids.case=='fishing-line'and(r.line~='Base.FishingLine'or r.lineCondition~=1)then return end
+ if ids.case~='fishing-hook'and r.hook~=before.hook then return end
+ if ids.case~='fishing-line'and(r.line~=before.line or r.lineCondition~=before.lineCondition)then return end
+ if (ids.case=='fishing-hook'or ids.case=='fishing-line')and r.lure~=before.lure then return end
+ r.authority=not isClient();s.final=r;s.verified=true;return r
+end
+function F.dispose(s)
+ assert(s.verified,'unverified fishing cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()
+ assert(p:getPrimaryHandItem()==Base.find(p,ids.primaryId)and p:getSecondaryHandItem()==Base.find(p,ids.secondaryId),'fishing restored hand identity differs')
+ p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
+ for _,id in ipairs({ids.bagId,ids.otherBagId})do local bag=assert(Base.find(p,id));p:removeWornItem(bag,false)
+  if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end
+ end
+ local remove={}
+ for _,row in ipairs(s.final.items)do local item=assert(Base.find(p,row.id))
+  if item:getContainer()==inv then assert(ids.owned[tostring(row.id)]or ids.case=='fishing-remove'and row.type=='Base.MinnowLure','foreign fishing cleanup');remove[#remove+1]=item end
+ end
+ remove[#remove+1]=assert(Base.find(p,ids.bagId));remove[#remove+1]=assert(Base.find(p,ids.otherBagId))
+ for _,item in ipairs(remove)do inv:Remove(item);if isServer()then sendRemoveItemFromContainer(inv,item)end end
+ if isServer()then sendEquip(p)end
+end
+return F
