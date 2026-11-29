@@ -1,4 +1,4 @@
-"""Focused borrowed native VRO engine wrench, selected pack without P4."""
+"""Borrowed native VRO engine wrench and lightbar screwdriver, selected pack without P4."""
 from pathlib import Path
 import shutil
 from .. import receipts
@@ -6,7 +6,8 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'vro-engine-rebuild'
 PREFIX = '[VRO_ENGINE_REBUILD] '
-CASES = ['borrowed-wrench', 'borrowed-wrench-editor-off']
+CASES = ['borrowed-wrench', 'borrowed-wrench-editor-off',
+         'borrowed-screwdriver-lightbar', 'borrowed-screwdriver-lightbar-editor-off']
 
 
 def definitions():
@@ -60,27 +61,38 @@ def complete(selection, role, text):
 
 def check(seed, authority, evidence):
     case, before, after = seed['case'], seed['baseline'], evidence['after']
-    expected_ids = [seed[key] for key in ('bagId', 'wrenchId', 'primaryId', 'secondaryId')] + seed['partIds']
-    if (any(type(value) is not int for value in expected_ids) or len(set(expected_ids)) != len(expected_ids)
-            or type(seed['level']) is not int or seed['level'] <= 0
-            or len(seed['partIds']) != seed['level'] * 5 or seed['duration'] != seed['level'] * 200):
-        raise ValueError('invalid exact rebuild inputs/duration')
+    lightbar = case in CASES[2:]
+    tool_type, part_id = ('Base.Screwdriver', 'lightbar') if lightbar else ('Base.Wrench', 'Engine')
+    part_types = ['Base.ElectronicsScrap'] * 5 + ['Base.ElectricWire'] if lightbar else ['Base.EngineParts'] * (seed['level'] * 5)
+    expected_ids = [seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')] + seed['partIds']
+    if (case not in CASES or any(type(value) is not int for value in expected_ids)
+            or len(set(expected_ids)) != len(expected_ids) or type(seed['level']) is not int
+            or seed['level'] < (0 if lightbar else 1) or lightbar and seed['level'] > 5
+            or seed['toolType'] != tool_type or seed['partId'] != part_id or seed['partTypes'] != part_types
+            or len(seed['partIds']) != len(part_types) or seed['duration'] != (100 if lightbar else seed['level'] * 200)):
+        raise ValueError('invalid exact repair inputs/duration')
     for row in (before, after):
+        primary = False if lightbar and row is after else seed['primaryId']
         if (row['case'] != case or row['vehicleId'] != seed['vehicleId'] or row['bagId'] != seed['bagId']
-                or row['wrenchId'] != seed['wrenchId'] or row['wrenchType'] != 'Base.Wrench'
-                or row['wrenchCondition'] != seed['wrenchCondition'] or row['wrenchSource'] != 'bag'
-                or row['bagWorn'] is not True or row['primary'] != seed['primaryId']
+                or row['partId'] != part_id or row['toolId'] != seed['toolId'] or row['toolType'] != tool_type
+                or row['toolCondition'] != seed['toolCondition'] or row['toolSource'] != 'bag'
+                or row['bagWorn'] is not True or type(row['primary']) is not type(primary) or row['primary'] != primary
+                or row['originalPrimaryPresent'] is not True
                 or row['secondary'] != seed['secondaryId'] or row['hoodOpen'] is not False):
-            raise ValueError('exact wrench/origin/hands changed')
-    if (before['condition'], before['quality'], after['condition'], after['quality']) != (90, 50, 100, 100):
-        raise ValueError('native engine repair/quality effect differs')
-    if before['parts'] != [dict(id=value, present=True, type='Base.EngineParts') for value in seed['partIds']]:
-        raise ValueError('exact input engine parts missing')
+            raise ValueError('exact tool/origin/native grip changed')
+    if (before['condition'], before['quality'], after['condition'], after['quality']) != (90, 50, 100, 50 if lightbar else 100):
+        raise ValueError('native repair/quality effect differs')
+    if before['parts'] != [dict(id=value, present=True, type=full_type) for value, full_type in zip(seed['partIds'], part_types)]:
+        raise ValueError('exact input repair parts missing')
     if after['parts'] != [dict(id=value, present=False, type=False) for value in seed['partIds']]:
-        raise ValueError('exact owned engine parts were not consumed')
+        raise ValueError('exact owned repair parts were not consumed')
     if authority != after or evidence['authority'] != authority or evidence['case'] != case:
         raise ValueError('client/authority exact result differs')
-    if (evidence['editor'] is not (case == 'borrowed-wrench')
+    if lightbar and evidence.get('menu') != dict(partId=part_id, repairBlocks=1, targetCondition=100,
+            requiredSkillLevel=seed['level'], requiredParts={'Base.ElectronicsScrap': 5, 'Base.ElectricWire': 1,
+                                                          'Base.LightBulb': 0, 'Base.Amplifier': 0}):
+        raise ValueError('native lightbar menu payment differs')
+    if (evidence['editor'] is not (not case.endswith('-editor-off'))
             or evidence['nativeDuration'] != seed['duration'] or any(evidence.get(key) is not True for key in
                 ('noP4', 'menuCallback', 'bodyProgress', 'borrowedAtStart', 'bodyPerformed'))):
         raise ValueError('native menu/progress/borrow/completion evidence missing')
@@ -101,7 +113,7 @@ def verify(root, selection, catalog):
         owned = set()
         for seed, result, observation in zip(seeds, results, observations):
             check(seed, result, observation)
-            ids = {seed[key] for key in ('bagId', 'wrenchId', 'primaryId', 'secondaryId')} | set(seed['partIds'])
+            ids = {seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')} | set(seed['partIds'])
             if ids & owned:
                 raise ValueError('owned rebuild item identity reused')
             owned.update(ids)

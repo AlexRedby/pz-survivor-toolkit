@@ -375,6 +375,7 @@ local function install()
     if Scrap and Scrap.installGround then Scrap.installGround() end
     if Scrap and Scrap.installMusicDisassembly then Scrap.installMusicDisassembly() end
     if Scrap and Scrap.installVROEngineRebuild then Scrap.installVROEngineRebuild() end
+    if Scrap and Scrap.installVROLightbarRepair then Scrap.installVROLightbarRepair() end
     installAppliances()
     installFuel()
     installWrecks()

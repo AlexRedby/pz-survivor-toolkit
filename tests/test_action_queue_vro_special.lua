@@ -13,6 +13,12 @@ local function execute(env,source,path)
 end
 local function setup(p4,editor,closedHood)
  local sources={
+  ['Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu']={source=VROLightbarMenuSource,
+   path='media/lua/client/Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
+  ['ELR_VehicleCommands']={source=VROLightbarCommandSource,
+   path='media/lua/server/ELR_VehicleCommands.lua',mod='VehicleRepairOverhaul'},
+  ['TimedActions/ELRRepairLightbar']={source=VROLightbarActionSource,
+   path='media/lua/shared/TimedActions/ELRRepairLightbar.lua',mod='VehicleRepairOverhaul'},
   ['Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu']={source=VROEngineMenuSource,
    path='media/lua/client/Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
   ['EER_VehicleCommands']={source=VROEngineCommandSource,
@@ -72,13 +78,24 @@ local function setup(p4,editor,closedHood)
   local before=e.ISVehicleMechanics.EER_onRebuildEngine
   scrap.installVROEngineRebuild()
   assert(e.ISVehicleMechanics.EER_onRebuildEngine~=before,'selected VRO engine producer was not qualified')
+  before=e.ISVehicleMechanics.ELR_onRepairLightbar
+  scrap.installVROLightbarRepair()
+  assert(e.ISVehicleMechanics.ELR_onRepairLightbar~=before,'selected VRO lightbar producer was not qualified')
  end
  f.inventory.containsRecursive=function(_,value)
   return value:getContainer()and value:getContainer():isInCharacterInventory(f.player)or false
  end
  e.Perks={Mechanics='Mechanics',MetalWelding='MetalWelding',Electricity='Electricity'}
+ e.ItemTag.SCREWDRIVER='Screwdriver'
  e.ItemTag.get=nil -- The selected menus also support the plain tag fallback.
  f.player.getPerkLevel=function()return 10 end
+ f.player.isEquipped=function(self,value)return self.primary==value or self.secondary==value end
+ f.player.removeFromHands=function(self,value)
+  if self.primary==value then self.primary=nil end
+  if self.secondary==value then self.secondary=nil end
+ end
+ f.player.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
+ e.triggerEvent=function()end;e.sendEquip=function(actor)assert(actor==f.player)end
  f.player.faceThisObject=function()end
  f.player.getWeldingSoundMod=function()return 1 end;e.addSound=function()end
  local commands={}
@@ -140,6 +157,23 @@ local function setup(p4,editor,closedHood)
  return f,item,part,commands,drain,idle
 end
 
+local function serverRepair(f,part,source,command)
+ local e=f.env;local vehicle=part:getVehicle()
+ vehicle.getPartById=function(_,id)if id==part:getId():lower()then return part end end
+ for _,name in ipairs({'updatePartStats','updateBulletStats','transmitPartCondition','transmitPartItem','transmitPartModData'})do vehicle[name]=function()end end
+ e.getVehicleById=function(id)assert(id==201);return vehicle end
+ e.ArrayList.new=function()
+  local values={};local list=f.list(values)
+  list.add=function(_,value)values[#values+1]=value end
+  return list
+ end
+ e.ZombRand=function()return 3 end;e.addXp=function()end
+ e.IsoObjectChange={MECHANIC_ACTION_DONE='done'};f.player.sendObjectChange=function()end
+ execute(e,assert(source),'server/ELR_VehicleCommands.lua')
+ assert(command.module=='ELR_vehicle'and command.command=='repairLightbar','lightbar payment command changed')
+ for _,callback in ipairs(f.events.OnClientCommand)do callback(command.module,command.command,command.actor,command.args)end
+end
+
 -- Full upstream menu: counts recursive parts, prefers a held screwdriver and
 -- computes the exact consumed block. A broken lightbar needs extra components.
 do
@@ -166,7 +200,9 @@ do
  assert(selected.param2==1 and selected.param3['Base.ElectronicsScrap']==5
   and selected.param3['Base.ElectricWire']==1 and selected.param4==60,'lightbar block payment differs')
  selected.onSelect(selected.target,selected.param1,selected.param2,selected.param3,selected.param4,selected.param5)
- assert(f.queue.queue[#f.queue.queue].item==screwdriver,'menu lost the selected exact tool')
+ local body
+ for _,action in ipairs(f.queue.queue)do if action.Type=='ELRRepairLightbar'then body=action end end
+ assert(body and body.item==screwdriver,'menu lost the selected exact tool')
 end
 
 for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
@@ -243,16 +279,116 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
   for _,action in ipairs(f.queue.queue)do if action.Type=='ISEquipWeaponAction'then equipCount=equipCount+1 end end
   assert(equipCount==(family=='lightbar'and 1 or 0),'special producer direct equipment changed: '..family)
   drain()
-  assert(tool.container==((family=='engine'and not p4)and f.source or f.inventory)
+  assert(tool.container==(not p4 and f.source or f.inventory)
    and #commands==(family=='engine'and 2 or 1),'special repair payment command missing: '..family..' p4='..tostring(p4)..' container='..tostring(tool.container and tool.container.kind)..' commands='..#commands)
-  assert(f.player.primary==(family=='lightbar'and tool or original),'native special hand effect differs')
+  if family=='lightbar'then
+   if p4 then assert(f.player.primary==tool,'native special hand effect differs')
+   else assert(f.player.primary==nil,'Toolkit cleanup reequipped the displaced primary')end
+  else assert(f.player.primary==original,'engine model changed the held primary')end
   idle()
-  assert(tool.container==((p4 or family=='engine')and f.source or f.inventory),'borrowed special tool return differs')
+  assert(tool.container==f.source,'borrowed special tool return differs: '..family..' p4='..tostring(p4))
   if family=='engine'then assert(f.player.primary==original,'engine hand model replaced held item')end
-  if family=='lightbar'then assert(f.player.primary~=original,'P4 unexpectedly restored special repair displaced hands')end
+  if family=='lightbar'then assert(f.player.primary~=original,'special repair unexpectedly restored displaced hands')end
   if family=='lightbar'then
    assert(commands[1].args.repairParts['Base.ElectronicsScrap']==5 and commands[1].args.repairParts['Base.ElectricWire']==1)
   else assert(commands[2].args.consumeParts==10,'engine rebuild material debit differs')end
+ end
+end
+
+-- Toolkit owns the exact carried screwdriver return, with the queue editor
+-- enabled or disabled. A root/held tool has no borrowed storage to restore.
+for _,editor in ipairs({true,false})do
+ for _,location in ipairs({'bag','root','secondary','broken-bag'})do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(900,'Base.Hammer',nil,f.inventory)
+  local secondary=item(901,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local borrowed=location=='bag'or location=='broken-bag'
+  local screwdriver=item(902,'Base.Screwdriver','Screwdriver',borrowed and f.source or f.inventory)
+  if location=='broken-bag'then screwdriver.isBroken=function()return true end end
+  local decoy=item(903,'Base.Screwdriver','Screwdriver')
+  if location=='secondary'then f.player.secondary=screwdriver;secondary=screwdriver end
+  local scrap={}
+  for i=1,6 do scrap[i]=item(910+i,'Base.ElectronicsScrap')end
+  local wire=item(920,'Base.ElectricWire')
+  local lightbar=part('Lightbar')
+  e.ISVehicleMechanics.ELR_onRepairLightbar(f.player,lightbar,1,
+   {['Base.ElectronicsScrap']=5,['Base.ElectricWire']=1},60,1)
+  local body
+  for _,action in ipairs(f.queue.queue)do
+   if action.Type=='ELRRepairLightbar'then body=action end
+   if action.Type=='ISInventoryTransferAction'then
+    assert(action.item==screwdriver,'lightbar staged consumable parts or an equal unselected screwdriver')
+   end
+   if location=='secondary'then assert(action.Type~='ISEquipWeaponAction','held screwdriver was equipped again')end
+  end
+  assert(body and body.item==screwdriver,'lightbar producer selected an equal screwdriver decoy')
+  drain(body);f.start(body)
+  assert(screwdriver.container==f.inventory and f.player.primary==(location=='secondary'and primary or screwdriver)
+   and f.player.secondary==secondary,'lightbar preparation changed unrelated hands or lost its selected tool')
+  f.dispatch(body,'perform');drain();idle()
+  assert(#commands==1 and lightbar:getCondition()==50 and scrap[1].container==f.source,
+   'lightbar consumed material locally or lost its repair command')
+  assert(screwdriver.container==(borrowed and f.source or f.inventory)and decoy.container==f.source
+   and primary.container==f.inventory and f.player.secondary==secondary,
+   'lightbar cleanup returned a root/held item, moved a decoy or changed the other hand')
+  if borrowed then assert(f.player.primary==nil,'lightbar cleanup reequipped the displaced primary')
+  else assert(f.player.primary==(location=='secondary'and primary or screwdriver),'unborrowed lightbar tool lost its native hand')end
+  local returns=0
+  for _,effect in ipairs(f.effects)do
+   assert(effect.item~=decoy,'lightbar cleanup moved an equal unselected screwdriver')
+   if effect.destination==f.source then returns=returns+1;assert(effect.item==screwdriver)end
+  end
+  assert(returns==(borrowed and 1 or 0),'lightbar cleanup duplicated or invented a return')
+  -- Replay the real server command after automatic cleanup: material payment
+  -- comes from recursive inventory, independently of the returned tool.
+  serverRepair(f,lightbar,VROLightbarCommandSource,commands[1])
+  assert(lightbar:getCondition()==60 and screwdriver.container==(borrowed and f.source or f.inventory)
+   and decoy.container==f.source and scrap[6].container==f.source and wire.container==nil,
+   'authoritative lightbar repair consumed or moved the wrong material/tool')
+  for i=1,5 do assert(scrap[i].container==nil,'server missed a recursive lightbar material debit')end
+ end
+ -- Ordinary Stop earns no completion return, pays no parts and discards the
+ -- existing queue tail. The natively equipped borrowed screwdriver stays held.
+ do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(930,'Base.Hammer',nil,f.inventory)
+  local secondary=item(931,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local screwdriver=item(932,'Base.Screwdriver','Screwdriver')
+  local material=item(933,'Base.ElectronicsScrap')
+  local lightbar=part('Lightbar')
+  e.ISVehicleMechanics.ELR_onRepairLightbar(f.player,lightbar,1,{['Base.ElectronicsScrap']=1},60,1)
+  local body
+  for _,action in ipairs(f.queue.queue)do if action.Type=='ELRRepairLightbar'then body=action end end
+  e.ISInventoryPaneContextMenu.readItem(f.book(934,f.inventory),0)
+  drain(assert(body));f.start(body);f.phase(body,'stop');f.remove(body);f.queue:tick();idle()
+  assert(#commands==0 and lightbar:getCondition()==50 and material.container==f.source
+   and screwdriver.container==f.inventory and f.player.primary==screwdriver and f.player.secondary==secondary
+   and not f.player.readItem and not f.queue.current,
+   'ordinary lightbar cancellation paid a repair/return, changed hands or replayed its tail')
+ end
+ -- A later explicit equip or grip owns the selected exact screwdriver.
+ for _,choice in ipairs({'primary','secondary','both'})do
+  local f,item,part,commands,drain,idle=setup(false,editor);local e=f.env
+  local primary=item(940,'Base.Hammer',nil,f.inventory)
+  local secondary=item(941,'Base.Pencil',nil,f.inventory)
+  f.player.primary,f.player.secondary=primary,secondary
+  local screwdriver=item(942,'Base.Screwdriver','Screwdriver')
+  local decoy=item(943,'Base.Screwdriver','Screwdriver')
+  e.ISVehicleMechanics.ELR_onRepairLightbar(f.player,part('Lightbar'),1,{},60,1)
+  local body
+  for _,action in ipairs(f.queue.queue)do if action.Type=='ELRRepairLightbar'then body=action end end
+  drain(assert(body));f.start(body)
+  local callback=choice=='primary'and e.ISInventoryPaneContextMenu.OnPrimaryWeapon
+   or choice=='secondary'and e.ISInventoryPaneContextMenu.OnSecondWeapon or e.ISInventoryPaneContextMenu.OnTwoHandsEquip
+  callback({screwdriver},0)
+  f.dispatch(body,'perform');drain();idle()
+  assert(#commands==1 and screwdriver.container==f.inventory and decoy.container==f.source,
+   'lightbar cleanup returned a screwdriver retained by later explicit hand intent')
+  if choice=='secondary'then assert(f.player.primary==nil and f.player.secondary==screwdriver,'later secondary equip lost its hands')
+  elseif choice=='both'then assert(f.player.primary==screwdriver and f.player.secondary==screwdriver,'later two-hand grip was lost')
+  else assert(f.player.primary==screwdriver and f.player.secondary==secondary,'later primary equip changed unrelated hand')end
  end
 end
 
@@ -378,4 +514,4 @@ if TestCoverage then
  TestCoverage('source-contract','passed')
  TestCoverage('p4-controls',P4TidySource and 'passed'or 'skipped',P4TidySource and nil or 'Requires --p4-source.')
 end
-print('PASS actual VRO special menus/actions, authoritative heater debit, engine exact wrench return and hand-model isolation, cancellation, later intent and selected P4 returns')
+print('PASS actual VRO special menus/actions, authoritative heater/lightbar debit, exact lightbar screwdriver and engine wrench return and hand-model isolation, cancellation, later intent and selected P4 returns')

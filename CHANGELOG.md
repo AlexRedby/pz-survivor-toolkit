@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.58
+
+- After a Vehicle Repair Overhaul lightbar repair, automatic restoration puts the borrowed screwdriver back in its original carried bag. A screwdriver already held or chosen for a later equip keeps its native grip.
+
 ### 0.2.57
 
 - Automatic restoration returns the wrench or ratchet borrowed from a carried bag for a Vehicle Repair Overhaul engine rebuild. A later equip request keeps the tool available in the main inventory.

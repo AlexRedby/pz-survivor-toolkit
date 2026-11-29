@@ -1,5 +1,6 @@
 require 'Vehicles/ISUI/ISVehicleMechanics'
 require 'Vehicles/ISUI/EER_ISVehicleMechanics_AddContextMenu'
+require 'Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu'
 require 'PZSurvivorToolkit/ActionQueuePanel'
 local VRO=require 'VRO/Core'
 local F=require 'QueueVROEngineRebuild';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection'
@@ -20,31 +21,39 @@ Events.OnServerCommand.Add(function(module,command,args)
  if command=='Failed'then done=true;emit('FAIL',args)
  elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
 end)
-local function find(menu,part)
+local function find(menu,part,callback)
  local found
  for _,option in ipairs(menu.options or {})do
-  if option.onSelect==ISVehicleMechanics.EER_onRebuildEngine and option.param1==part then assert(not found,'duplicate rebuild menu');found=option end
-  if option.subOption then local sub=menu:getSubMenu(option.subOption);local row=sub and find(sub,part);if row then assert(not found,'duplicate rebuild menu');found=row end end
+  if option.onSelect==callback and option.param1==part then assert(not found,'duplicate rebuild menu');found=option end
+  if option.subOption then local sub=menu:getSubMenu(option.subOption);local row=sub and find(sub,part,callback);if row then assert(not found,'duplicate rebuild menu');found=row end end
  end
  return found
 end
 local function produce(p)
- p:setPerkLevelDebug(Perks.Mechanics,ids.level);p:getXp():setXPToLevel(Perks.Mechanics,ids.level)
- local editor=ids.case=='borrowed-wrench';PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
+ local lightbar=F.lightbar(ids.case);local perk=lightbar and Perks.Electricity or Perks.Mechanics
+ p:setPerkLevelDebug(perk,ids.level);p:getXp():setXPToLevel(perk,ids.level)
+ local editor=not ids.case:find('editor%-off');PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
  assert(PZSurvivorToolkit.Settings.actionQueue()==editor,'queue editor setting did not apply')
  assert(PZSurvivorToolkit.Settings.automaticRestoration(p),'automatic restoration must be enabled')
  local existing=getPlayerMechanicsUI(p:getPlayerNum());assert(not existing or not existing:getIsVisible(),'unowned mechanics window visible')
  local context=getPlayerContextMenu(p:getPlayerNum());assert(not context or not context:getIsVisible(),'unowned context menu visible')
- local v=assert(F.vehicle(ids));local part=assert(v:getPartById('Engine'))
+ local v=assert(F.vehicle(ids));local part=assert(v:getPartById(ids.partId));local callback=lightbar and ISVehicleMechanics.ELR_onRepairLightbar or ISVehicleMechanics.EER_onRebuildEngine
  window=ISVehicleMechanics:new(30,30,p,v);window:initialise();window:addToUIManager();window:setVisible(true);window:doPartContextMenu(part,100,100)
- local option=assert(find(assert(window.context),part),'native enabled rebuild menu leaf missing')
+ local option=assert(find(assert(window.context),part,callback),'native enabled rebuild menu leaf missing')
  assert(not option.notAvailable and option.target==p,'native rebuild unavailable')
  evidence={case=ids.case,editor=editor,noP4=true,menuCallback=true,bodyProgress=false,borrowedAtStart=false,bodyPerformed=false,nativeDuration=ids.duration}
+ if lightbar then
+  evidence.menu={partId=part:getId(),repairBlocks=option.param2,requiredParts=option.param3,targetCondition=option.param4,requiredSkillLevel=option.param5}
+  assert(option.param2==1 and option.param4==100 and option.param5==ids.level
+   and F.same(option.param3,{['Base.ElectronicsScrap']=5,['Base.ElectricWire']=1,['Base.LightBulb']=0,['Base.Amplifier']=0}),'native lightbar menu payment differs')
+ end
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5)
  window.context:hideAndChildren();window:close();window=nil
- for _,action in ipairs(queue().queue)do if action.Type=='ISRebuildEngine'then
-  assert(not body and action.item:getID()==ids.wrenchId and action.part==part and action.character==p,'exact native rebuild body differs')
-  assert(action.maxTime==ids.duration and action.maxTime>1,'native rebuild duration changed');body=action
+ for _,action in ipairs(queue().queue)do if action.Type==(lightbar and'ELRRepairLightbar'or'ISRebuildEngine')then
+  assert(not body and action.item:getID()==ids.toolId and action.part==part and action.character==p,'exact native rebuild body differs')
+  assert(action.maxTime==ids.duration and action.maxTime>1,'native rebuild duration changed')
+  if lightbar then assert(action.repairBlocks==evidence.menu.repairBlocks and action.targetCondition==evidence.menu.targetCondition
+   and F.same(action.requiredParts,evidence.menu.requiredParts),'native lightbar body payment differs')end;body=action
  end end
  assert(body,'native rebuild body missing');phase='running';since=getTimestampMs()
 end
@@ -75,8 +84,8 @@ Events.OnTick.Add(function()
    state=state or F.resolve(p,ids);if not state then return end;produce(p)
   elseif phase=='running'then
    if queue().current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
-    local wrench=assert(F.find(p,ids.wrenchId));assert(wrench:getContainer()==p:getInventory(),'selected wrench was not borrowed into root')
-    assert(p:getPrimaryHandItem():getID()==ids.primaryId and p:getSecondaryHandItem():getID()==ids.secondaryId,'hand model changed actual hands')
+    local tool=assert(F.find(p,ids.toolId));assert(tool:getContainer()==p:getInventory(),'selected tool was not borrowed into root')
+    assert(p:getPrimaryHandItem():getID()==(F.lightbar(ids.case)and ids.toolId or ids.primaryId)and p:getSecondaryHandItem():getID()==ids.secondaryId,'native repair grip differs')
     evidence.bodyProgress=true;evidence.borrowedAtStart=true
    end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
