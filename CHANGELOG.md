@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.60
+
+- When a borrowed towel uses its last charge during drying, the queue returns the wet towel to its original bag and continues with the next action.
+
 ### 0.2.59
 
 - Toolkit returns borrowed tools after Vehicle Repair Overhaul repairs and whole-vehicle salvage. For ordinary part repairs, heater repairs and salvage, it waits for the repair or removal and the corresponding fuel or material use. Manual equipment choices take precedence.

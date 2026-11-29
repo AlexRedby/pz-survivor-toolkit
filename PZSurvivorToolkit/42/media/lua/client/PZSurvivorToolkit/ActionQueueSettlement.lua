@@ -2629,6 +2629,20 @@ local function retargetDryReturn(plan)
     bindPlannedReturn(action,plan.scope,plan.candidate)
     return true
 end
+-- A stationary SP dry action can become invalid on its last native Use.
+-- The editor keeps the tail in that case, so its earned return stays in the
+-- existing slot. Never issue a second transfer or infer a successor by type.
+function Settlement.settleStoppedDryOutput(queue, body)
+    local plan = optionalBodies[body]
+    if not plan or not plan.dryProof or plan.queue ~= queue or queue.toolkitGroupCancel
+        or not body.action or body.character:getCharacterActions():contains(body.action)
+        or not optionalQueue(plan) or not optionalGuard(plan, "stopped-output") then return end
+    if retargetDryReturn(plan) then
+        plan.bodySettled = true
+        optionalBodies[body] = nil
+    end
+end
+
 optionalReturnSettled = function(action)
     local finished = optionalGenerated[action]
     if finished then

@@ -368,7 +368,7 @@ ISBaseTimedAction.stop = function(action)
     if queue and Settlement.preserveCleanupStop and Settlement.preserveCleanupStop(queue, action) then queue.toolkitCancel = action end
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.stopped then pcall(scrap.stopped, action, queue) end
-    if queue and Settlement.nativeDryStopped then pcall(Settlement.nativeDryStopped,action,queue) end
+    local dryReset = action.Type == "ISDryMyself" and queue and not queue.toolkitCancel and not queue.toolkitGroupCancel
     local terminal = queue and Toolkit.ActionQueueLifecycle.deferStop(queue, action)
     if terminal ~= nil then
         if terminal then
@@ -377,6 +377,7 @@ ISBaseTimedAction.stop = function(action)
             return
         end
         clearStop(queue)
+        if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
         return stop(action)
     end
     local world = Toolkit.ActionQueueWorld
@@ -437,6 +438,7 @@ ISBaseTimedAction.stop = function(action)
             Toolkit.ActionQueueCraft.nativeStopped(action)
         end
         clearStop(queue); queue.toolkitGroupCancel = nil
+        if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
     end
     return stop(action)
 end
@@ -483,6 +485,9 @@ local function completeStopped(queue, action, cleanup)
     if disposition == "waiting" or disposition == "debt_unavailable" then return end
     if disposition == "refused" then return queue:resetQueue() end
     if PickupFailure and PickupFailure.finish(queue, action) == false then return queue:resetQueue() end
+    if action.Type == "ISDryMyself" and Settlement.settleStoppedDryOutput then
+        Settlement.settleStoppedDryOutput(queue, action)
+    end
     if not cleanup then return queue:onCompleted(action) end
     return Operations.performNativeContinuation(action, function(current)
         current:beginAddingActions()

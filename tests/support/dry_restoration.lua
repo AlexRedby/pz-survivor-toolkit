@@ -152,6 +152,19 @@ for _,client in ipairs({false,true})do
         end
     end
 end
+-- In SP the final Use invalidates the running dry action before perform.
+-- The editor preserves the independent tail after this stationary native stop.
+for _,proof in ipairs({'exact-output','missing-proof'})do
+    local f=prepared(false,true,1,proof)
+    f.pickupTowel();f.start(f.body);f.paidUse()
+    assert(not f.body:isValid(),'native exhausted drying remained valid')
+    f.phase(f.body,'stop');f.remove(f.body);f.queue:tick()
+    if proof=='exact-output' then f.settle(f.output())
+    else
+        assert(f.queue.current==f.tail and f.output().container==f.inventory and f.decoy.container==f.inventory
+            and f.item.container==nil and #f.effects==1,'unproven output was moved or the independent tail was lost')
+    end
+end
 -- Ordinary movement Stop clears unrelated queue work. Its paid native towel
 -- loan is returned after movement ends, even with the editor disabled.
 for _,client in ipairs({false,true})do
