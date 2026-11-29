@@ -47,7 +47,7 @@ local function bundle(target,bundle,consume)
    if not count or count<=0 then return false end
    target.materials[item]=true
    target.counts[kind]=(target.counts[kind]or 0)+(instanceof(item,'DrainableComboItem')and count or 1)
-  else target.kept[item]=true end
+  else target.kept[item]=ref(item)end
  end
  return true
 end
@@ -78,7 +78,7 @@ local function makeBinding(callback,current,class,target)
   elseif action.Type~='ISEquipWeaponAction'and action.Type~='ISWearClothing'then return false end
   if not item or item==target.broken or target.materials[item]and not handResource(item)then return false end
   if action.Type=='ISEquipWeaponAction'and (action.twoHands or action.fromHotbar or action.alwaysTurnOn)then return false end
-  target.preparations[item]=true
+  target.preparations[item]=target.preparations[item]or ref(item)
   return 'gear'
  end
  binding.matchesBody=function(action,value)
@@ -89,8 +89,18 @@ local function makeBinding(callback,current,class,target)
   if action.expectedPrimary then gear[action.expectedPrimary]=true end
   if action.expectedSecondary then gear[action.expectedSecondary]=true end
   for _,entry in ipairs(action.keepFlagTargets or {})do gear[entry.item]=true end
-  for item in pairs(target.preparations)do if not gear[item]then return false end end
-  for item in pairs(target.kept)do if not gear[item]then return false end end
+  local function selectedGear(saved)
+   if gear[saved.item]and same(saved.item,saved)then return true end
+   if not isClient()then return false end
+   local root=action.character:getInventory()
+   local item=root:getItemById(saved.id)
+   return same(item,saved)and item:getContainer()==root and gear[item]==true
+  end
+  -- MP preparation may rebind body fields after enqueue. Match the immutable
+  -- selected ID/type, allowing only the actor's current canonical root object;
+  -- an unrelated equal-kind tool or an unowned stale proxy never satisfies it.
+  for _,saved in pairs(target.preparations)do if not selectedGear(saved)then return false end end
+  for _,saved in pairs(target.kept)do if not selectedGear(saved)then return false end end
   target.gear=gear
   return true
  end
@@ -102,8 +112,22 @@ local function makeBinding(callback,current,class,target)
    target=target.object,part=target.part,broken=ref(target.broken)}
   snapshot.torchUses=tonumber(action.torchUses)or 0
   if snapshot.torchUses>0 then
-   local item=torch(action.expectedPrimary)and actor:getPrimaryHandItem()or actor:getSecondaryHandItem()
-   if not torch(item)or item~=action.expectedPrimary and item~=action.expectedSecondary then return end
+   local primary=torch(action.expectedPrimary)
+   local expected,item
+   if primary then expected=action.expectedPrimary;item=actor:getPrimaryHandItem()
+   else expected=action.expectedSecondary;item=actor:getSecondaryHandItem()end
+   if not torch(expected)then return end
+   local selected
+   for _,items in ipairs({target.preparations,target.kept})do
+    for _,saved in pairs(items)do if same(expected,saved)then selected=saved;break end end
+    if selected then break end
+   end
+   if not selected then return end
+   -- Native MP equip can replace a queued bag proxy with the root's canonical
+   -- item. Keep the selected ID/type and actual hand/root ownership; SP still
+   -- requires the original object through same().
+   if not torch(item)or not same(item,selected)or root:getItemById(item:getID())~=item
+    or item:getContainer()~=root then return end
    snapshot.torch=ref(item);snapshot.torchBefore=uses(item)
    if snapshot.torchBefore<snapshot.torchUses then return end
   end

@@ -84,7 +84,7 @@ local function setup(installed,kind,editor,scenario)
  if not welding and not foam then recipe.equip={primaryTag=tag}end
  if welding then recipe.globalItem={item='Base.BlowTorch',uses=3}end
  local kept,mask
- if scenario=='kept'or scenario=='kept-knife'then
+ if scenario=='kept'or scenario=='kept-knife'or scenario=='host-kept-proxy-start'then
   local cuttingTag=scenario=='kept-knife'and 'SharpKnife'or 'Scissors'
   kept=item(513,scenario=='kept-knife'and 'Base.KitchenKnife'or 'Base.Scissors',f.source,nil,cuttingTag)
   recipe.globalItems={{tags={'Scissors','SharpKnife'},consume=false}}
@@ -182,6 +182,31 @@ local function setup(installed,kind,editor,scenario)
  drain(body)
  assert(gear:getContainer()==f.inventory and p.primary==gear,'generic tool preparation did not earn its exact loan')
  assert(body.action,'generic body never started: '..tostring(scenario))
+ if scenario and scenario:find('proxy-start',1,true)then
+  -- Read the already-owned test episode; this does not mint any product loan.
+  local episode
+  for _,value in pairs(body)do if type(value)=='table'and value.body==body and value.target and value.target.binding then episode=value end end
+  assert(episode,'generic paid episode missing')
+  local canonical=item((scenario=='host-wrong-proxy-start'or scenario=='host-body-wrong-proxy-start')and 999 or gear:getID(),kind,f.inventory,gear.uses,tag)
+  gear.container=nil;p.primary=canonical
+  if scenario=='host-body-proxy-start'or scenario=='host-kept-proxy-start'or scenario=='host-body-wrong-proxy-start'or scenario=='sp-body-proxy-start'then body.expectedPrimary=canonical end
+  if scenario=='host-kept-proxy-start'then
+   local replacement=item(kept:getID(),kept:getFullType(),f.inventory,nil,'Scissors');kept.container=nil
+   for _,entry in ipairs(body.keepFlagTargets or{})do if entry.item==kept then entry.item=replacement end end
+  end
+  if scenario=='host-stale-proxy-start'then p.primary=gear end
+  if scenario=='host-opposite-proxy-start'then p.primary=nil;p.secondary=canonical end
+  if scenario=='host-no-expected-proxy-start'then body.expectedPrimary=nil;body.expectedSecondary=nil end
+  local client=e.isClient;e.isClient=function()return scenario:sub(1,3)~='sp-'end
+  local captured=episode.target.binding.observeStarted(body,episode.target)
+  if scenario=='host-kept-proxy-start'then
+   assert(captured and episode.target.binding.matchesBody(body,episode.target),'canonical kept Host proxy lost exact gear membership')
+  elseif scenario=='host-proxy-start'or scenario=='host-body-proxy-start'then
+   assert(captured and captured.torch and captured.torch.item==canonical and captured.torchBefore==gear.uses,
+    'same-ID canonical Host torch did not establish the paid start snapshot')
+  else assert(captured==nil,'unowned, stale-held or SP replacement torch established a paid snapshot: '..tostring(scenario))end
+  e.isClient=client;return
+ end
  f.start(body)
  if scenario=='cancel'then
   f.phase(body,'stop');f.remove(body);f.queue:tick();drain()
@@ -238,6 +263,10 @@ for _,installed in ipairs({false,true})do
  for _,scenario in ipairs({'cancel','pending-stop','missing-result','explicit-primary','explicit-secondary','explicit-both','root','held','kept','kept-knife','mask','worn-mask'})do
   setup(installed,(scenario=='kept'or scenario=='kept-knife')and 'Base.Needle'or 'Base.BlowTorch',true,scenario)
  end
+ for _,scenario in ipairs({'host-proxy-start','host-body-proxy-start','host-body-wrong-proxy-start','sp-body-proxy-start','host-wrong-proxy-start','host-stale-proxy-start','host-opposite-proxy-start','host-no-expected-proxy-start','sp-proxy-start'})do
+  setup(installed,'Base.BlowTorch',true,scenario)
+ end
+ setup(installed,'Base.Needle',true,'host-kept-proxy-start')
  setup(installed,'VRO.FixAFlat',true,'depleted')
 end
 print('PASS VRO generic repair native menu, delayed paid result and exact gear return')

@@ -53,6 +53,7 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 - When a borrowed towel uses its last charge during drying, the queue returns the wet towel to its original bag and continues with the next action.
 - Mini Health Plus treatment continues after Host inventory transfers replace a borrowed medical item with its synchronized copy. Exact remaining supplies return to their original bags.
+- In Host, Vehicle Repair Overhaul now returns the borrowed blowtorch and welding mask after a part repair even when equipping the torch replaces its inventory object with a synchronized copy.
 
 ### 0.2.59
 
