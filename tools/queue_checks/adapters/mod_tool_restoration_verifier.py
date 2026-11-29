@@ -1,0 +1,204 @@
+"""Reject missing native effects, wrong exact loans and unauthenticated medical outcomes."""
+from pathlib import Path
+import math
+from .. import receipts
+
+PREFIX = '[MOD_TOOL_RESTORATION] '
+PRODUCERS = {'medical-disinfect': 'MiniHealthTreatment.doBodyPartContextMenu/HDisinfect',
+             'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch',
+             'music-disassemble': 'NMContextMenusEnv.queueDeviceDisassembleAction'}
+BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch',
+        'music-disassemble': 'NMDisassembleDeviceAction'}
+
+def field(case):
+    return case.startswith('towel-') or case == 'ground-fill'
+
+def close(a, b):
+    return (type(a) in (int, float) and type(b) in (int, float)
+            and math.isfinite(a) and math.isfinite(b) and abs(a - b) < .0001)
+
+def row_map(value):
+    rows = value['items']
+    if type(rows) is not list or any(type(row['id']) is not int or row['id'] <= 0 for row in rows):
+        raise ValueError('Invalid exact item identity')
+    result = {row['id']: row for row in rows}
+    if len(result) != len(rows): raise ValueError('Duplicate exact item identity')
+    return result
+
+def seed_errors(ids):
+    if field(ids.get('case', '')):
+        from .field_restoration_verifier import seed_errors as check
+        return check(ids)
+    try:
+        case = ids['case']; before = ids['baseline']; rows = row_map(before)
+        names = ['bagId', 'otherBagId', 'inputId', 'decoyId', 'tailId']
+        if case == 'medical-stitch': names.append('threadId')
+        if case == 'music-disassemble': names.append('deviceId')
+        values = [ids[name] for name in names]
+        if (case not in PRODUCERS or len(set(values)) != len(values)
+                or any(type(v) is not int or v <= 0 for v in values)
+                or before['case'] != case or before['bagId'] != ids['bagId']
+                or before['otherBagId'] != ids['otherBagId'] or before['worn'] is not True or before['otherWorn'] is not True
+                or before['primary'] is not False or before['secondary'] is not False):
+            return ['Medical/music exact seed identity or bag ownership differs']
+        kinds = {'medical-disinfect': 'Base.Disinfectant', 'medical-stitch': 'Base.Needle', 'music-disassemble': 'Base.Screwdriver'}
+        input = rows[ids['inputId']]
+        if input['type'] != kinds[case] or input['container'] != 'bag' or input['favorite'] is not True:
+            return ['Exact medical/music input seed differs']
+        tail = rows[ids['tailId']]
+        if tail['type'] != 'Base.WaterBottle' or tail['container'] != 'root' or not close(tail['amount'], 1):
+            return ['Independent native tail seed differs']
+        decoy = rows[ids['decoyId']]
+        if case == 'medical-stitch':
+            thread = rows[ids['threadId']]
+            if (thread['type'] != 'Base.Thread' or thread['container'] != 'other' or thread['uses'] <= 1
+                    or before['deep'] is not True or before['stitched'] is not False
+                    or decoy['type'] != 'Base.SutureNeedle' or decoy['container'] != 'root'):
+                return ['Stitch seed does not require exact needle and thread from separate bags']
+        elif decoy['type'] != kinds[case] or decoy['container'] != 'other':
+            return ['Same-type separate-bag decoy seed differs']
+        if case == 'medical-disinfect' and (not close(input['amount'], .3) or before['alcohol'] is not False):
+            return ['Disinfectant native dose seed differs']
+        if case == 'music-disassemble' and (rows[ids['deviceId']]['type'] != 'NewMusic.WalkmanBlue'
+                                           or rows[ids['deviceId']]['container'] != 'root'):
+            return ['Exact New Music device seed differs']
+        return []
+    except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
+
+def result_errors(ids, result, *, authority):
+    if field(ids.get('case', '')):
+        from .field_restoration_verifier import result_errors as check
+        return check(ids, result, authority=authority)
+    try:
+        case = ids['case']; before = row_map(ids['baseline']); after = row_map(result)
+        errors = []
+        if (result.get('authority') is not authority or result['case'] != case
+                or result['bagId'] != ids['bagId'] or result['otherBagId'] != ids['otherBagId']
+                or result['worn'] is not True or result['otherWorn'] is not True or result['primary'] is not False or result['secondary'] is not False):
+            errors.append('Final authority, exact bags or restored hands differ')
+        changed = {ids['tailId']}
+        if case == 'medical-disinfect': changed.add(ids['inputId'])
+        if case == 'medical-stitch': changed.add(ids['threadId'])
+        if case == 'music-disassemble': changed.add(ids['deviceId'])
+        for ident in before.keys() - changed:
+            if before[ident] != after.get(ident): errors.append('Unrelated exact item, reusable tool or decoy changed')
+        tail = dict(before[ids['tailId']], amount=0)
+        if after.get(ids['tailId']) != tail: errors.append('Independent exact native tail effect differs')
+        if case == 'medical-disinfect':
+            input = after.get(ids['inputId']); expected = dict(before[ids['inputId']], amount=.15)
+            if not input or not close(input['amount'], .15) or {k:v for k,v in input.items() if k != 'amount'} != {k:v for k,v in expected.items() if k != 'amount'} or result['alcohol'] is not True:
+                errors.append('Native disinfection, exact paid fluid dose or return differs')
+        elif case == 'medical-stitch':
+            item = after.get(ids['threadId']); seed = before[ids['threadId']]
+            if (not item or item['container'] != 'other' or item['uses'] != seed['uses'] - 1
+                    or not (0 < item['delta'] < seed['delta']) or result['stitched'] is not True
+                    or {k:v for k,v in item.items() if k not in ('uses','delta')} != {k:v for k,v in seed.items() if k not in ('uses','delta')}):
+                errors.append('Native stitch, exact paid thread or separate-bag return differs')
+        elif case == 'music-disassemble':
+            if ids['deviceId'] in after: errors.append('Exact New Music device survived disassembly')
+            outputs = [row for ident,row in after.items() if ident not in before]
+            limits = {'Base.Aluminum': 4, 'Base.Amplifier': 1, 'Base.ElectricWire': 4,
+                      'Base.ElectronicsScrap': 5, 'Base.LightBulb': 1, 'Base.LightBulbBlue': 1}
+            counts = {}
+            for item in outputs:
+                counts[item['type']] = counts.get(item['type'], 0) + 1
+                if item['container'] != 'root' or item['type'] not in limits:
+                    errors.append('New Music output has foreign type or ownership')
+            if not 1 <= counts.get('Base.ElectronicsScrap', 0) <= 5 or any(n > limits.get(k,0) for k,n in counts.items()):
+                errors.append('Native New Music output bounds differ')
+        if case != 'music-disassemble' and after.keys() != before.keys(): errors.append('Medical exact item conservation differs')
+        return errors
+    except (KeyError, TypeError, ValueError): return ['Invalid medical/music physical receipt']
+
+NATIVE_TRANSFER_FIELDS = {'nativeRef', 'performed', 'startedSourceCount', 'startedDestinationCount', 'finishSourceCount', 'finishDestinationCount'}
+
+def transfer_seen(item):
+    if NATIVE_TRANSFER_FIELDS.intersection(item):
+        return (item.get('performed') is True and type(item.get('nativeRef')) is str and item['nativeRef'] not in ('', 'nil')
+                and item.get('startedSourceCount') == 1 and item.get('startedDestinationCount') == 0
+                and item.get('finishSourceCount') == 0 and item.get('finishDestinationCount') == 1)
+    return item.get('progress') is True
+
+def loan_transfer_errors(row, ids, loans):
+    errors = []
+    for ident in loans:
+        owned = [item for item in row['diagnostics']['transfers'] if item['itemId'] == ident]
+        if len(owned) != 2:
+            errors.append('Exact medical/music pickup and return are missing or duplicated'); continue
+        pickup, returned = owned
+        if (not all(type(item.get(key)) is str and item[key] for item in owned for key in ('source','destination'))
+                or pickup['source'] == pickup['destination'] or pickup['source'] != returned['destination']
+                or pickup['destination'] != returned['source'] or not transfer_seen(pickup)):
+            errors.append('Exact medical/music pickup or reverse endpoints differ'); continue
+        if transfer_seen(returned): continue
+        # Historical sealed fixtures sampled delta only on ticks. A genuine paid
+        # pickup proves displacement; its exact reverse row plus matching client
+        # and authoritative final endpoints proves return even between ticks.
+        # Never use this for a missing pickup or an incomplete native witness.
+        if NATIVE_TRANSFER_FIELDS.intersection(returned):
+            errors.append('Native return witness is incomplete or did not move the exact item'); continue
+        authority = row.get('authority', {})
+        after = row.get('after', {})
+        if (result_errors(ids, authority, authority=True) or result_errors(ids, dict(after, authority=False), authority=False)
+                or after != {key:value for key,value in authority.items() if key != 'authority'}):
+            errors.append('Unsampled return lacks the exact paired physical authority effect')
+    return errors
+
+def evidence_errors(row, ids, selection):
+    if field(ids.get('case', '')):
+        from .field_restoration_verifier import evidence_errors as check
+        return check(row, ids, selection)
+    try:
+        case = ids['case']; errors = []
+        duration = row['bodyDuration']; expected = ids.get('threadId', ids.get('deviceId', ids['inputId']))
+        if (row['case'] != case or row['producer'] != PRODUCERS[case] or row['bodyType'] != BODY[case]
+                or row['bodyItemId'] != expected or row['before'] != ids['baseline']
+                or row['bodyProgress'] is not True or row['tailProgress'] is not True
+                or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
+                or type(row['editorTicks']) is not int or row['editorTicks'] <= 0
+                or type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 1
+                or not row['actions']): errors.append('Native producer, exact started body, tail or editor control differs')
+        loans = [ids['inputId']] + ([ids['threadId']] if case == 'medical-stitch' else [])
+        errors.extend(loan_transfer_errors(row, ids, loans))
+        if row['diagnostics']['blocked']: errors.append('Native return retained blocked debt')
+        if case == 'medical-disinfect' and selection['kind'] == 'mp':
+            delay = row['inventoryDelay']; samples = delay['samples']; held = delay['held']; released = delay['released']
+            if (delay['milliseconds'] != 1000 or held['case'] != case or held['inputId'] != ids['inputId']
+                    or not close(held['amount'], .15) or held['container'] != 'root'
+                    or released['case'] != case or released['inputId'] != ids['inputId']
+                    or not close(released['amount'], .15) or released['bindingRestored'] is not True
+                    or released['capturedAt'] != held['capturedAt'] or released['releasedAt']-held['capturedAt'] < 1000
+                    or not samples or delay['observed'] is not True
+                    or not any(sample.get('ack') == 'completed' for sample in samples)):
+                errors.append('Exact genuine medical native inventory stat-send delay missing')
+            observed = released['observed']
+            if (observed['case'] != case or observed['inputId'] != ids['inputId'] or not close(observed['amount'], .3)
+                    or observed['container'] != 'root' or observed['tailStarted'] is not False):
+                errors.append('Authority did not receive the exact pending native debit observation')
+            for sample in samples:
+                if sample['tailStarted'] is not False or sample['container'] != 'root' or not close(sample['amount'], .3):
+                    errors.append('Medical return, debit or tail advanced before held native stat release')
+        return errors
+    except (KeyError, TypeError, ValueError): return ['Invalid medical/music producer evidence']
+
+def verify(root, selection, catalog):
+    errors = []
+    try:
+        root = Path(root); owner = (root / 'client1-launch.log').read_text(errors='replace')
+        server = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else owner
+        if receipts.records(owner, PREFIX, 'COMPLETE') != [dict(cases=selection['cases'])]: errors.append('Native completion missing or duplicated')
+        seeds = receipts.records(server, PREFIX, 'PREPARED'); results = receipts.records(server, PREFIX, 'AUTHORITY'); evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
+        for rows in (seeds, results, evidence):
+            if [row.get('case') for row in rows] != selection['cases']: errors.append('Native bank cases missing, duplicated or reordered')
+        held = receipts.records(server, PREFIX, 'STAT_HELD'); released = receipts.records(server, PREFIX, 'STAT_RELEASED')
+        if selection['kind'] == 'mp' and 'medical-disinfect' in selection['cases']:
+            if len(held) != 1 or len(released) != 1: errors.append('Native authority stat hold/release missing or duplicated')
+        elif held or released: errors.append('Unexpected authority stat intervention')
+        for ids, result, row in zip(seeds, results, evidence):
+            if ids['case'] == 'medical-disinfect' and selection['kind'] == 'mp':
+                if held != [row['inventoryDelay']['held']] or released != [row['inventoryDelay']['released']]: errors.append('Client and authority native stat-delay evidence differ')
+            errors.extend(seed_errors(ids)); errors.extend(result_errors(ids, result, authority=True)); errors.extend(evidence_errors(row,ids,selection))
+            errors.extend(result_errors(ids, dict(row['after'], authority=False), authority=False))
+            if row['authority'] != result or row['after'] != {k:v for k,v in result.items() if k != 'authority'}: errors.append('Owner and authority physical receipts differ')
+    except (OSError, KeyError, TypeError, ValueError) as error: errors.append('Invalid mod tool restoration evidence: '+str(error))
+    return dict(issues=errors, outcomes=[dict(actor='client1',case=case,status='failed' if errors else 'passed',reason='; '.join(errors)) for case in selection['cases']])

@@ -1,0 +1,113 @@
+"""Reject false physical/native claims for the grouped no-P4 restoration bank."""
+import copy
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from queue_checks.adapters import mod_tool_restoration as a
+from queue_checks.adapters import mod_tool_restoration_verifier as v
+
+def selection():
+    return dict(suite=a.SUITE, cases=list(a.CASES), kind='mp', mode='toolkit', clients=1,
+                languages=['EN'], mods=list(a.MODS), options={'mp_host': True})
+
+def medical(case='medical-stitch'):
+    def item(ident, kind, container, **extra):
+        return dict(id=ident,type=kind,container=container,favorite=True,condition=10,**extra)
+    ids=dict(case=case,bagId=90,otherBagId=91,inputId=1,decoyId=2,tailId=4)
+    rows=[item(1,'Base.Needle','bag'),item(2,'Base.SutureNeedle','root'),
+          item(3,'Base.Thread','other',uses=20,delta=1),item(4,'Base.WaterBottle','root',amount=1,capacity=1)]
+    ids['threadId']=3
+    if case=='medical-disinfect':
+        rows=[item(1,'Base.Disinfectant','bag',amount=.3,capacity=.5),item(2,'Base.Disinfectant','other',amount=.5,capacity=.5),rows[-1]]
+        ids.pop('threadId')
+    ids['baseline']=dict(case=case,bagId=90,otherBagId=91,worn=True,otherWorn=True,primary=False,secondary=False,
+                         deep=case=='medical-stitch',stitched=False,alcohol=False,items=rows)
+    result=copy.deepcopy(ids['baseline']);result['authority']=True
+    result['items'][-1]['amount']=0
+    if case=='medical-stitch': result['items'][2].update(uses=19,delta=.95);result['stitched']=True
+    else: result['items'][0]['amount']=.15;result['alcohol']=True
+    return ids,result
+
+class ModToolRestorationChecks(unittest.TestCase):
+    def test_selection_rejects_p4_seed_non_host_and_false_editor_type(self):
+        a.validate(selection())
+        for mutate in (lambda s:s['mods'].append('P4TidyUpMeister'),lambda s:s['options'].update(mp_host=False),
+                       lambda s:s['options'].update(queue_editor_enabled=0),lambda s:s['options'].update(seed_run='old'),
+                       lambda s:s['cases'].reverse()):
+            s=selection();mutate(s)
+            with self.assertRaises(ValueError):a.validate(s)
+        s=selection();s['options']['queue_editor_enabled']=False;a.validate(s)
+
+    def test_stitch_rejects_wrong_bag_unpaid_thread_and_changed_decoy(self):
+        ids,result=medical();self.assertEqual([],v.seed_errors(ids));self.assertEqual([],v.result_errors(ids,result,authority=True))
+        for mutate in (lambda r:r['items'][0].update(container='root'),lambda r:r['items'][2].update(container='bag'),
+                       lambda r:r['items'][2].update(uses=20),lambda r:r['items'][1].update(container='bag'),
+                       lambda r:r.update(stitched=False),lambda r:r['items'].append(copy.deepcopy(r['items'][0]))):
+            value=copy.deepcopy(result);mutate(value);self.assertTrue(v.result_errors(ids,value,authority=True))
+
+    def test_disinfect_rejects_unpaid_dose_wrong_exact_return_and_no_treatment(self):
+        ids,result=medical('medical-disinfect');self.assertEqual([],v.seed_errors(ids));self.assertEqual([],v.result_errors(ids,result,authority=True))
+        for mutate in (lambda r:r['items'][0].update(amount=.3),lambda r:r['items'][0].update(container='root'),
+                       lambda r:r['items'][1].update(amount=.35),lambda r:r.update(alcohol=False)):
+            value=copy.deepcopy(result);mutate(value);self.assertTrue(v.result_errors(ids,value,authority=True))
+
+    def test_music_rejects_wrong_tool_return_and_unpaid_or_foreign_output(self):
+        ids,_=medical('medical-disinfect');ids.update(case='music-disassemble',deviceId=5)
+        before=ids['baseline'];before['case']=ids['case'];before['items'][0]=dict(id=1,type='Base.Screwdriver',container='bag',favorite=True,condition=10)
+        before['items'][1]=dict(id=2,type='Base.Screwdriver',container='other',favorite=True,condition=10)
+        before['items'].append(dict(id=5,type='NewMusic.WalkmanBlue',container='root',favorite=True,condition=10))
+        result=copy.deepcopy(before);result['authority']=True;result['items'][2]['amount']=0
+        result['items'].pop();result['items'].append(dict(id=6,type='Base.ElectronicsScrap',container='root',favorite=False,condition=10))
+        self.assertEqual([],v.seed_errors(ids));self.assertEqual([],v.result_errors(ids,result,authority=True))
+        for mutate in (lambda r:r['items'][0].update(container='root'),lambda r:r['items'][-1].update(type='Base.Pen'),
+                       lambda r:r['items'][-1].update(container='bag'),lambda r:r['items'].append(copy.deepcopy(before['items'][-1])),
+                       lambda r:r['items'].pop()):
+            value=copy.deepcopy(result);mutate(value);self.assertTrue(v.result_errors(ids,value,authority=True))
+
+    def test_short_native_return_uses_lifecycle_or_exact_paired_physical_effect(self):
+        ids,result=medical();after={key:value for key,value in result.items() if key!='authority'}
+        def move(source,destination,progress):return dict(itemId=1,source=source,destination=destination,progress=progress)
+        row=dict(authority=result,after=after,diagnostics=dict(transfers=[move('bag','root',True),move('root','bag',False)]))
+        self.assertEqual([],v.loan_transfer_errors(row,ids,[1]))
+        native=dict(nativeRef='genuine',performed=True,startedSourceCount=1,startedDestinationCount=0,finishSourceCount=0,finishDestinationCount=1)
+        row['diagnostics']['transfers'][1].update(native)
+        self.assertEqual([],v.loan_transfer_errors(row,ids,[1]))
+        for mutate in (lambda r:r['diagnostics']['transfers'][0].update(progress=False),
+                       lambda r:r['diagnostics']['transfers'][1].update(performed=False),
+                       lambda r:r['diagnostics']['transfers'][1].update(startedSourceCount=0),
+                       lambda r:r['diagnostics']['transfers'][1].update(destination='foreign'),
+                       lambda r:r['diagnostics']['transfers'].append(move('root','bag',False))):
+            value=copy.deepcopy(row);mutate(value);self.assertTrue(v.loan_transfer_errors(value,ids,[1]))
+        legacy=copy.deepcopy(row)
+        for key in native:legacy['diagnostics']['transfers'][1].pop(key)
+        legacy['after']['items'][0]['container']='root'
+        self.assertTrue(v.loan_transfer_errors(legacy,ids,[1]))
+
+    def test_missing_native_evidence_never_passes(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root,'client1-launch.log').write_text('');Path(root,'server-launch.log').write_text('')
+            result=v.verify(root,selection(),{})
+        self.assertTrue(result['issues']);self.assertTrue(all(row['status']=='failed' for row in result['outcomes']))
+
+    def test_medical_outcome_delay_rejects_early_release_or_return(self):
+        ids,result=medical('medical-disinfect')
+        held=copy.deepcopy(ids['baseline']);held['items'][0]['container']='root'
+        row=dict(case=ids['case'],producer=v.PRODUCERS[ids['case']],bodyType='ISDisinfect',bodyItemId=1,
+                 before=ids['baseline'],bodyProgress=True,tailProgress=True,editor=True,editorTicks=3,
+                 bodyDuration=120,actions=[dict(type='HealthPanelAction')],
+                 diagnostics=dict(blocked=[],transfers=[dict(itemId=1,source='bag',destination='root',progress=True),dict(itemId=1,source='root',destination='bag',progress=True)]),
+                 inventoryDelay=dict(milliseconds=1000,observed=True,
+                    held=dict(case=ids['case'],inputId=1,amount=.15,container='root',capturedAt=10),
+                    released=dict(case=ids['case'],inputId=1,amount=.15,capturedAt=10,releasedAt=1010,bindingRestored=True,
+                                  observed=dict(case=ids['case'],inputId=1,amount=.3,container='root',tailStarted=False)),
+                    samples=[dict(ack='completed',amount=.3,container='root',tailStarted=False)]))
+        self.assertEqual([],v.evidence_errors(row,ids,selection()))
+        for mutate in (lambda r:r['inventoryDelay']['released'].update(releasedAt=11),lambda r:r['inventoryDelay']['samples'][0].update(tailStarted=True),
+                       lambda r:r['inventoryDelay']['samples'][0].update(ack='started'),
+                       lambda r:r['inventoryDelay']['samples'][0].update(container='bag'),
+                       lambda r:r['diagnostics']['transfers'].pop()):
+            value=copy.deepcopy(row);mutate(value);self.assertTrue(v.evidence_errors(value,ids,selection()))
+
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,12 @@
+local Medical=require 'QueueMedicalMusicRestoration'
+local Field=require 'QueueFieldRestoration'
+local F={find=Medical.find,same=Medical.same}
+function F.module(case)if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
+function F.prepare(player,case,target,proof,previous)
+ if previous then F.module(previous.ids.case).dispose(previous)end
+ return F.module(case).prepare(player,case,target,proof)
+end
+function F.resolve(player,ids)return F.module(ids.case).resolve(player,ids)end
+function F.snapshot(s)return F.module(s.ids.case).snapshot(s)end
+function F.verify(s)return F.module(s.ids.case).verify(s)end
+return F

@@ -49,15 +49,15 @@ def sources(project, selection):
                 if selection.get('options', {}).get('razor_hand_ack_delay_ms') is not None else []), *verifier_sources(project, selection)]
 
 
-def audit_bridge(locations):
+def audit_bridge(locations, additional=()):
     """Require the selected native lifecycle/ACK artifact, never installed fallback."""
     jar = Path(locations['PZToolkitJavaPatches']) / '42/media/java/PZToolkitJavaPatches.jar'
-    required = {'ActionCompletion', 'ActionAcknowledgements', 'ActionAcknowledgementLogic'}
+    required = {'ActionCompletion', 'ActionAcknowledgements', 'ActionAcknowledgementLogic', *additional}
     with zipfile.ZipFile(jar) as archive:
         available = {Path(name).stem for name in archive.namelist()
                      if name.startswith('net/alexredby/pztoolkitjavapatches/') and name.endswith('.class')}
     if not required <= available:
-        raise ValueError('Razor restoration requires the selected native lifecycle and acknowledgement bridge JAR')
+        raise ValueError('Restoration requires the selected Java bridge classes: ' + ', '.join(sorted(required - available)))
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
