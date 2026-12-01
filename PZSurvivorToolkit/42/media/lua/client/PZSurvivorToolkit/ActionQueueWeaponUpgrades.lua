@@ -5,6 +5,8 @@ require 'TimedActions/ISRemoveWeaponUpgrade'
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Upgrades = {}
+Toolkit.ActionQueueWeaponUpgrades = Upgrades
+local removalBinding
 local menuFile = 'ISInventoryPaneContextMenu.lua'
 local menuPath = 'media/lua/client/ISUI/' .. menuFile
 local registrations = {}
@@ -31,7 +33,7 @@ end
 local function selectTool(action, target)
     local item=action.item
     if not item or not instanceof(item,'InventoryItem') then return end
-    if same(item,target.weapon) then return 'weapon' end
+    if same(item,target.weapon) or target.weapons and same(item,target.weapons[item:getID()]) then return 'weapon' end
     if target.install and same(item,target.part) then return 'part' end
     if not item:hasTag(ItemTag.SCREWDRIVER) or item:isBroken() then return end
     if not target.tool then target.tool=ref(item) end
@@ -54,13 +56,21 @@ local function preparation(action, target)
     return 'gear'
 end
 
+local function selected(action,target)
+    return target.bodies and target.bodies[action] or not target.bodies and target
+end
+
 local function matchesBody(action, target)
+    target=selected(action,target)
+    if not target then return false end
     if not same(action.weapon,target.weapon) then return false end
     if target.install then return same(action.part,target.part) end
     return action.partType==target.partType
 end
 
-local function observeStarted(_, target)
+local function observeStarted(action, target)
+    target=selected(action,target)
+    if not target then return end
     local weapon=rootItem(target,target.weapon)
     if not weapon then return end
     local attached=weapon:getWeaponPart(target.partType)
@@ -71,7 +81,9 @@ local function observeStarted(_, target)
     if same(attached,target.part) then return {} end
 end
 
-local function paid(_, target, snapshot)
+local function paid(action, target, snapshot)
+    target=selected(action,target)
+    if not target then return false end
     local weapon=rootItem(target,target.weapon)
     if not weapon then return false end
     local attached=weapon:getWeaponPart(target.partType)
@@ -80,6 +92,17 @@ local function paid(_, target, snapshot)
             and not target.actor:getSecondaryHandItem()
     end
     return not attached and rootItem(target,target.part)~=nil
+end
+
+local function admit(action,target)
+    local spec=selected(action,target)
+    local weapon=spec and rootItem(spec,spec.weapon)
+    if not weapon or not Toolkit.BulkActions.safeItem(spec.actor,weapon) then return false end
+    local attached=weapon:getWeaponPart(spec.partType)
+    if not same(attached,spec.part) or not attached:canDetach(spec.actor,weapon) then return false end
+    -- Host may replace the inventory proxy without changing its physical ID.
+    action.weapon=weapon
+    return true
 end
 
 local function carried(actor, item, inventory)
@@ -105,7 +128,7 @@ local function bind(menu, profile, role)
     })
     if not watch then return end
     local binding={class=class,body=body,callback=callback,methods=methods,
-        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid}
+        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,admit=admit}
     local install=body=='ISUpgradeWeapon'
     local function wrapper(weapon, part, actor)
         local scrap=Toolkit.ActionQueueWorldScrap
@@ -121,6 +144,75 @@ local function bind(menu, profile, role)
     binding.current=function() return menu[name]==wrapper and watch() end
     registrations[name]=wrapper
     menu[name]=wrapper
+    if not install then removalBinding=binding end
+end
+
+-- Bulk keeps the original native producer and bodies. The adapter only shares
+-- identical preparations and records the exact selected part for slot admission.
+function Upgrades.queueAttachments(actor,entries)
+    local binding,scrap=removalBinding,Toolkit.ActionQueueWorldScrap
+    local inventory=actor and actor:getInventory()
+    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+        or not binding or not binding.current() or not scrap or not scrap.weaponUpgradeBatch
+        or not inventory or not Toolkit.Settings.automaticRestoration(actor) then return false end
+    local target={actor=actor,inventory=inventory,weapons={},bodies={}}
+    local selectedParts,seen={},{}
+    for _,entry in ipairs(entries) do
+        local weapon=entry.item
+        if instanceof(weapon,'HandWeapon') and Toolkit.BulkActions.safeItem(actor,weapon) then
+            if not carried(actor,weapon,inventory) then return false end
+            local weaponRef=ref(weapon)
+            for _,part in ipairs(entry.parts) do
+                local partType=part:getPartType()
+                local attached=weapon:getWeaponPart(partType)
+                local key=tostring(weaponRef.id)..':'..partType
+                if not seen[key] and same(attached,ref(part)) and attached:canDetach(actor,weapon) then
+                    seen[key]=true
+                    target.weapons[weaponRef.id]=weaponRef
+                    target.object=target.object or weapon
+                    selectedParts[#selectedParts+1]={weapon=weaponRef,part=ref(attached),partType=partType,
+                        actor=actor,inventory=inventory}
+                end
+            end
+        end
+    end
+    if #selectedParts==0 then return true,0 end
+    local function producer()
+        local add=ISTimedActionQueue.add
+        local preparations={}
+        local spec
+        ISTimedActionQueue.add=function(action)
+            if action.Type==binding.body then
+                target.bodies[action]=spec
+                action.toolkitIndependentBulk=true
+            elseif preparation(action,target)=='gear' then
+                local itemSteps=preparations[action.item]
+                if not itemSteps then itemSteps={};preparations[action.item]=itemSteps end
+                for _,prior in ipairs(itemSteps) do
+                    if action.Type==prior.Type and action.character==prior.character
+                        and action.srcContainer==prior.srcContainer and action.destContainer==prior.destContainer
+                        and action.primary==prior.primary and action.twoHands==prior.twoHands
+                        and action.fromHotbar==prior.fromHotbar and action.alwaysTurnOn==prior.alwaysTurnOn then return end
+                end
+                itemSteps[#itemSteps+1]=action
+                if action.Type=='ISInventoryTransferAction' then
+                    Toolkit.BulkActions.guardTransfer(action,true)
+                end
+            end
+            return add(action)
+        end
+        local ok,result=pcall(function()
+            for _,selection in ipairs(selectedParts) do
+                spec=selection
+                binding.callback(selection.weapon.item,selection.part.item,actor)
+            end
+            return #selectedParts
+        end)
+        ISTimedActionQueue.add=add
+        if not ok then error(result,0) end
+        return result
+    end
+    return scrap.weaponUpgradeBatch(binding.callback,actor,target,binding,producer)
 end
 
 function Upgrades.install()

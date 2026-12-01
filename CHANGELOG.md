@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.70
+
+- Bulk attachment removal shares the screwdriver and returns borrowed gear after the last selected part. Interrupting attachment work keeps the actual part and inventory changes. ForceReequip restores the hands changed by completed preparation.
+
 ### 0.2.69
 
 - Consecutive inventory commands on the same firearm keep it in hand until the last command finishes. An intervening equipment choice keeps its place.

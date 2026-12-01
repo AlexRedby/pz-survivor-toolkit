@@ -96,7 +96,7 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- if string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
+ if require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
  else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end
@@ -149,8 +149,8 @@ Events.OnTick.Add(function()
    if delay then delay.poll()end
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1000 then return end
-   if not require('QueueFirearmRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
-   if ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
+   if not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
+   if ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
    if module.done then module.done(state,evidence)end;if delay then delay.complete()end
    evidence.diagnostics=diagnostics();raw('SETTLEMENT',{case=ids.case,diagnostics=evidence.diagnostics})
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'mod tool return left blocked debt')

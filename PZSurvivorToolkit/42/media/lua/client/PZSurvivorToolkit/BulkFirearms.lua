@@ -197,6 +197,11 @@ queueUnloadBinding = Bulk.queueUnload
 
 function Bulk.queueAttachments(player, entries)
     if not Toolkit.Settings.bulkRemoveAttachments() or not player or player:isDead() then return end
+    local restoration=Toolkit.ActionQueueWeaponUpgrades
+    if restoration and restoration.queueAttachments then
+        local handled,count=restoration.queueAttachments(player,entries)
+        if handled then return count end
+    end
     local count, moved = 0, {}
     for _, entry in ipairs(entries) do
         local weapon = entry.item

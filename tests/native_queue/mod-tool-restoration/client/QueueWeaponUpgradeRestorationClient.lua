@@ -14,6 +14,7 @@ local function find(menu,callback,weapon,part,player)
  return found
 end
 function C.produce(s,evidence)
+ if require("QueueWeaponUpgradeRestoration").stopStage(s.ids.case)or require("QueueWeaponUpgradeRestoration").bulk(s.ids.case)then return require("QueueWeaponUpgradeLifecycleClient").produce(s,evidence)end
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId),'selected gun missing from carried bag')
  local part=ids.case=='upgrade-install'and inv:getItemById(ids.partId)or gun:getWeaponPart(ids.partType)
  assert(part and part:getID()==ids.partId,'upgrade exact selected part missing')
@@ -34,5 +35,11 @@ function C.produce(s,evidence)
  assert(bodySource:match(bodies[ids.case]..'.lua$'),'native upgrade complete was replaced')
  return{producer='ISInventoryPaneContextMenu.createMenu/'..callbacks[ids.case],bodyType=bodies[ids.case],expectedBodyItemId=ids.gunId,
   selectedGunId=ids.gunId,selectedPartId=ids.partId,menuExact=true,menuSource=source,bodySource=bodySource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
+end
+function C.tick(s,evidence,queue)
+ if require('QueueWeaponUpgradeRestoration').stopStage(s.ids.case)or require('QueueWeaponUpgradeRestoration').bulk(s.ids.case)then require('QueueWeaponUpgradeLifecycleClient').tick(s,evidence,queue)end
+end
+function C.done(s,evidence)
+ if require('QueueWeaponUpgradeRestoration').stopStage(s.ids.case)or require('QueueWeaponUpgradeRestoration').bulk(s.ids.case)then require('QueueWeaponUpgradeLifecycleClient').done(s,evidence)end
 end
 return C

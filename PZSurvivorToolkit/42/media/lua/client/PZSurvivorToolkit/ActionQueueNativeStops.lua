@@ -97,7 +97,12 @@ function NativeStops.capture(action, queue, options)
     local actor = action.character
     if actor:getPrimaryHandItem() ~= options.primary or actor:getSecondaryHandItem() ~= options.secondary then return end
     local transaction, token, confirmed
-    if isClient() then
+    -- A carried pickup uses ItemTransaction, not a network timed action.
+    -- Its native stop has already called removeItemTransaction. Only the
+    -- independently earned grip survives, regardless of inventory delivery.
+    local localPickup=options.stoppedPickup==action and action.Type=='ISInventoryTransferAction'
+        and action.started==true and type(action.transactionId)=='number' and action.transactionId~=0
+    if isClient() and not localPickup then
         local acknowledgements = Toolkit.ActionQueueAcknowledgements
         local receipt = options.receipt or acknowledgements.capture(action)
         local state = receipt and acknowledgements.observe(action, receipt)

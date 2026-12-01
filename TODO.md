@@ -25,7 +25,7 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Extend attachment restoration to bulk removal and interrupted preparation or work with ForceReequip. Verify that partially completed gear preparation, the actual part outcome and later explicit equipment choices stay consistent.
+  - Qualify vanilla vehicle maintenance, starting with tire inflation using a borrowed pump and deflation with empty hands. Check the actual pressure change, pump location and hand intent in the same SP/menu Host run.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

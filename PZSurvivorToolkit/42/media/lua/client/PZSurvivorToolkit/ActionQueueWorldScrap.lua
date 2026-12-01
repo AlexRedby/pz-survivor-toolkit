@@ -523,6 +523,38 @@ local function sharedPreparation(episode, action)
     action.ignoreAction=true
     return true
 end
+-- Each selected slot has its own native action and (on Host) terminal receipt.
+-- Its gear is owned by the batch and settles only after every slot is resolved.
+local function addAttachmentSlot(owner,action)
+    local ops=Toolkit.ActionQueueOperations
+    local actor,token=owner.actor,action.toolkitQueueOperation
+    local leg={actor=actor,root=owner.root,mode=owner.mode,clientTool=owner.clientTool,target=owner.target,
+        source=owner.source,queue=owner.queue,body=action,token=token,attachmentOwner=owner}
+    local gate
+    gate=ops.command(actor,function()
+        if owner.queue.current~=gate or owner.queue.queue[1]~=gate or action.action or leg.submitted
+            or gate.toolkitQueueOperation~=token or action.toolkitQueueOperation~=token
+            or not owned(owner) or not native(action,leg) then return end
+        if not owner.target.binding.admit(action,owner.target) then leg.skipped=true;return end
+        leg.submitted=true
+        action.ignoreAction=false
+        ISTimedActionQueue.add(action)
+    end,{}, {fields={toolkitWorldOperation='removeWeaponUpgrade',weapon=action.weapon,partType=action.partType}})
+    local settled=command(leg,function()
+        if not leg.settled and (leg.skipped or leg.paid) then
+            leg.settled=true
+            owner.attachmentRemaining=owner.attachmentRemaining-1
+        end
+    end)
+    owner.attachmentRemaining=owner.attachmentRemaining+1
+    owner.body,owner.bodyGate=action,settled
+    action[bodyMarker]=leg
+    ops.adopt(gate,token)
+    ops.adopt(settled,token)
+    ISTimedActionQueue.add(gate)
+    ISTimedActionQueue.add(settled)
+    action.ignoreAction=true
+end
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -673,6 +705,15 @@ local function observe(action)
         end
     end
     if worldBody then
+        if episode.attachmentRemaining then
+            if not Toolkit.Settings.actionQueue() then
+                episode.current=action
+                if not settlement.beginIndependentRestoration(episode,action) then episode.invalid=true;return end
+            end
+            settlement.rememberPreparation(action,Toolkit.ActionQueueDefinitions.inspect)
+            addAttachmentSlot(episode,action)
+            return
+        end
         if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object
             or action.square~=episode.target.square)) then episode.invalid=true;return end
         if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
@@ -757,6 +798,7 @@ local function observe(action)
             capture=function() return {source=source} end,observed=function() return false end,
         })
         if handle then
+            if episode.mode=='weaponUpgrade' then action[memberMarker]=episode end
             episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action}
             episode.handles[#episode.handles+1]=handle
         end
@@ -823,7 +865,14 @@ local function observe(action)
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
-            if member.primary and (episode.mode=='firearm' or episode.mode=='farming' and episode.target.effect=='water') then
+            if episode.mode=='weaponUpgrade' then
+                -- Installing a part equips secondary before the screwdriver in primary.
+                -- Record both sides so a stop can undo the completed prefix only.
+                member.stopHands={primary=ref(before.primary and before.primary.item),
+                    secondary=ref(before.secondary and before.secondary.item)}
+                member.stopPrimaryRevision=revision(actor,true,false)
+                member.stopSecondaryRevision=revision(actor,false,false)
+            elseif member.primary and (episode.mode=='firearm' or episode.mode=='farming' and episode.target.effect=='water') then
                 member.stopPrimaryRevision=member.revision
                 if member.shared then member.stopPrimaryRevision=revision(actor,true,false) end
                 member.stopSecondaryRevision=member.otherRevision or revision(actor,false,false)
@@ -863,7 +912,7 @@ local function observe(action)
     local function alreadyEquipped(item)
         return hand(actor,member.primary)==item and (hand(actor,not member.primary)==item)==member.twoHands
     end
-    if (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe') and kind=='ISEquipWeaponAction'
+    if (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='weaponUpgrade') and kind=='ISEquipWeaponAction'
         and alreadyEquipped(action.item) and action.item:getContainer()==episode.root then
         -- Stock complete returns false for an already-satisfied equip. Check at
         -- the actual queue position: another action may change hands en route.
@@ -1224,6 +1273,10 @@ local function finish(episode)
     elseif queue.queue[last]~=(episode.trailingClose or episode.bodyGate or body) then return end
     local parent
     parent=command(episode,function()
+        if episode.attachmentRemaining then
+            if episode.attachmentRemaining~=0 then return end
+            episode.paid,episode.completed=true,true
+        end
         if not (episode.successor and handOff(episode,parent)) then restore(episode,parent) end
     end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
@@ -1307,6 +1360,19 @@ function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
     local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+function Scrap.weaponUpgradeBatch(callback,actor,target,binding,producer)
+    if active or binding.callback~=callback or not binding.current()
+        or not Proof.closure(producer,'ActionQueueWeaponUpgrades.lua') then return false end
+    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','admit'}) do
+        if not Proof.closure(binding[key],'ActionQueueWeaponUpgrades.lua') then return false end
+    end
+    target.binding=binding
+    local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
+    if not ok or not episode then return false end
+    episode.attachmentRemaining=0
+    return true,Toolkit.ActionQueueOperations.run(runEpisode,episode,producer)
 end
 
 -- Only a menu selection looks for a live owner. Stop sharing at an independent
@@ -1951,11 +2017,50 @@ local function preserveRemovedTarget(episode,action,queue)
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
     return episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
 end
+local function attachmentStop(action,queue,episode)
+    local owner=episode.attachmentOwner or episode
+    if owner.invalid or owner.token~=action.toolkitQueueOperation or not live(owner) then return end
+    local body=action[bodyMarker]==episode
+    if body and (episode.body~=action or not episode.paidSnapshot or episode.completed or episode.performEntered) then return end
+    local first,expectedPrimary,expectedSecondary
+    for _,member in ipairs(owner.equipment) do
+        if member.prepared and member.stopHands and Toolkit.ActionQueueSettlement.earned(member.handle) then
+            local before=member.stopHands
+            if first and (not same(before.primary and before.primary.item,expectedPrimary)
+                or not same(before.secondary and before.secondary.item,expectedSecondary)) then return end
+            first=first or member
+            if member.primary then expectedPrimary,expectedSecondary=member.item,member.afterOther
+            else expectedPrimary,expectedSecondary=member.afterOther,member.item end
+        end
+    end
+    if not first then return end
+    local primary,secondary=rootItem(owner,expectedPrimary),rootItem(owner,expectedSecondary)
+    if expectedPrimary and not primary or expectedSecondary and not secondary then return end
+    local pickup=action.Type=='ISInventoryTransferAction' and action[memberMarker]==owner
+        and action.destContainer==owner.root and Toolkit.ActionQueuePolicy.isCarriedContainer(action.srcContainer,owner.actor)
+        and Toolkit.ActionQueuePolicy.isOrdinaryTransfer(action) and action.item~=primary and action.item~=secondary
+    local stops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
+    return stops.capture(action,queue,{
+        live=function() return live(owner) end,
+        native=function(row) return native(row,episode) end,
+        root=function(saved) return rootItem(owner,saved) end,
+        revision=function(isPrimary) return revision(owner.actor,isPrimary,false) end,
+        before=first.stopHands,shared=first.shared,primary=primary,secondary=secondary,
+        primaryRevision=first.stopPrimaryRevision,secondaryRevision=first.stopSecondaryRevision,
+        deferSecondary=isClient(),receipt=body and episode.receipt or nil,stoppedPickup=pickup and action or nil,
+    })
+end
+
 -- Native cancellation clears Java's action list after Base.stop returns. The
 -- optional hands-only continuation waits for that clear and never restores bags,
 -- clothing, outputs or the cancelled world action.
 function Scrap.nativeReset(action,queue,nativeStop)
     local episode=action[bodyMarker] or action[childMarker]
+    local attachment=episode or action[memberMarker]
+    if attachment and attachment.mode=='weaponUpgrade' then
+        if nativeStop then return attachmentStop(action,queue,attachment) end
+        return
+    end
     if not episode or #episode.equipment~=1 then return end
     local member=episode.equipment[1]
     if not member.prepared or member.kind~='ISEquipWeaponAction' or not member.primary or member.twoHands then return end

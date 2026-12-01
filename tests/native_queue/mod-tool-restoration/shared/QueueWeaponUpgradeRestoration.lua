@@ -2,8 +2,12 @@
 local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
+function F.install(case)return case:match('^upgrade%-install')~=nil end
+function F.bulk(case)return case:match('^upgrade%-remove%-bulk')~=nil end
+function F.stopStage(case)return case:match('%-stop%-(%a+)')end
+function F.force(case)return case:match('%-force$')~=nil end
 local types={['Base.HuntingRifle']=true,['Base.x2Scope']=true,['Base.Screwdriver']=true,
- ['Base.Book']=true,['Base.Pencil']=true,['Base.WaterBottle']=true}
+ ['Base.AmmoStraps']=true,['Base.Book']=true,['Base.Pencil']=true,['Base.WaterBottle']=true}
 local function itemRow(item)
  return{id=item:getID(),type=item:getFullType(),favorite=item:isFavorite(),condition=item:getCondition()}
 end
@@ -27,12 +31,15 @@ function F.snapshot(s)
  end
  scan(inv);table.sort(rows,function(a,b)return a.id<b.id end)
  local attached=gun:getWeaponPart(ids.partType)
- return{case=ids.case,bagId=ids.bagId,otherBagId=ids.otherBagId,worn=p:getWornItems():contains(bag),otherWorn=p:getWornItems():contains(other),
+ local extra=ids.secondPartType and gun:getWeaponPart(ids.secondPartType)
+ local row={case=ids.case,bagId=ids.bagId,otherBagId=ids.otherBagId,worn=p:getWornItems():contains(bag),otherWorn=p:getWornItems():contains(other),
   primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,
   secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false,
   attachment=attached and itemRow(attached)or false,
   ammunition={count=gun:getCurrentAmmoCount(),roundChambered=gun:isRoundChambered(),spentRoundChambered=gun:isSpentRoundChambered(),
    spentRoundCount=gun:getSpentRoundCount(),containsClip=gun:isContainsClip(),jammed=gun:isJammed()},items=rows}
+ if ids.secondPartType then row.secondAttachment=extra and itemRow(extra)or false end
+ return row
 end
 function F.prepare(p,case,at,proof)
  assert(not isClient()and P.atCentered(p,at)and not p:getPrimaryHandItem()and not p:getSecondaryHandItem(),'upgrade seed authority, placement or hands differ')
@@ -46,15 +53,26 @@ function F.prepare(p,case,at,proof)
  local gun=add('gunId','Base.HuntingRifle',bag:getItemContainer())
  add('toolId','Base.Screwdriver',other:getItemContainer())
  local part=add('partId','Base.x2Scope',inv);ids.partType=part:getPartType();ids.part=itemRow(part)
- if case=='upgrade-remove'then
+ if not F.install(case)then
   gun:attachWeaponPart(p,part);inv:Remove(part)
   assert(gun:getWeaponPart(ids.partType)==part,'upgrade native seed attachment identity differs')
- else assert(case=='upgrade-install','unsupported upgrade case')end
+ else assert(F.install(case),'unsupported upgrade case')end
+ if F.bulk(case)then
+  gun:setFavorite(false)
+  local second=add('secondPartId','Base.AmmoStraps',inv);ids.secondPartType=second:getPartType();ids.secondPart=itemRow(second)
+  assert(ids.secondPartType~=ids.partType,'bulk upgrade seed slots overlap')
+  gun:attachWeaponPart(p,second);inv:Remove(second)
+  assert(gun:getWeaponPart(ids.secondPartType)==second,'second native seed attachment identity differs')
+  ids.partOrder={};local detachable=gun:getDetachableWeaponParts(p)
+  for i=0,detachable:size()-1 do ids.partOrder[#ids.partOrder+1]=detachable:get(i):getID()end
+  assert(#ids.partOrder==2 and(ids.partOrder[1]==ids.partId or ids.partOrder[1]==ids.secondPartId)
+   and ids.partOrder[1]~=ids.partOrder[2],'exact native detachable order differs')
+ end
  local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)
  local tail=add('tailId','Base.WaterBottle',inv);tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
  p:setWornItem(bag:canBeEquipped(),bag);p:setWornItem(other:canBeEquipped(),other)
  p:setPrimaryHandItem(primary);p:setSecondaryHandItem(secondary)
- assert(part:canAttach(p,gun)or case=='upgrade-remove'and part:canDetach(p,gun),'upgrade seed lacks native screwdriver eligibility')
+ assert(part:canAttach(p,gun)or not F.install(case)and part:canDetach(p,gun),'upgrade seed lacks native screwdriver eligibility')
  if isServer()then
   local items=inv:getItems();for i=0,items:size()-1 do local item=items:get(i)
    if item==bag or item==other or ids.owned[tostring(item:getID())]then sendAddItemToContainer(inv,item)end
@@ -67,28 +85,53 @@ function F.resolve(p,ids)
  local s={player=p,ids=ids};local row=F.snapshot(s)
  if row and Base.same(row,ids.baseline)then return s end
 end
-function F.verify(s)
- local row=F.snapshot(s);if not row then return end
- local ids=s.ids;local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
- expected.items={}
+-- Exact paid prefix; preparation pickups are retained on manual cancellation.
+function F.expected(ids,paid,collected,primary,secondary,tail)
+ local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
+ expected.primary=primary;expected.secondary=secondary;expected.items={}
  for _,item in ipairs(ids.baseline.items)do
-  if not(ids.case=='upgrade-install'and item.id==ids.partId)then
+  if not(F.install(ids.case)and paid>0 and item.id==ids.partId)then
    local copy={};for key,value in pairs(item)do copy[key]=value end
-   if item.id==ids.tailId then copy.amount=0 end
+   if tail and item.id==ids.tailId then copy.amount=0 end
+   if collected and(item.id==ids.gunId or collected~='gun'and item.id==ids.toolId)then copy.container='root'end
    expected.items[#expected.items+1]=copy
   end
  end
- if ids.case=='upgrade-install'then expected.attachment=ids.part
+ if F.install(ids.case)then expected.attachment=paid>0 and ids.part or false
  else
-  expected.attachment=false;local part={};for key,value in pairs(ids.part)do part[key]=value end;part.container='root'
-  expected.items[#expected.items+1]=part;table.sort(expected.items,function(a,b)return a.id<b.id end)
+  for ordinal,id in ipairs(ids.partOrder or{ids.partId})do
+   local part=id==ids.partId and ids.part or ids.secondPart
+   if paid>=ordinal then
+    expected[id==ids.partId and'attachment'or'secondAttachment']=false
+    local copy={};for key,value in pairs(part)do copy[key]=value end;copy.container='root'
+    expected.items[#expected.items+1]=copy
+   end
+  end
  end
+ table.sort(expected.items,function(a,b)return a.id<b.id end);return expected
+end
+function F.stopHands(ids,stage)
+ return(stage=='prep'or stage=='pickup')and ids.primaryId or ids.toolId,F.install(ids.case)and ids.partId or ids.secondaryId
+end
+function F.verify(s)
+ local row=F.snapshot(s);if not row then return end
+ local ids=s.ids;local stage=F.stopStage(ids.case)
+ local primary,secondary=ids.primaryId,ids.secondaryId
+ if stage and not F.force(ids.case)then
+  primary,secondary=F.stopHands(ids,stage)
+  if not F.install(ids.case)and stage~='prep'and stage~='pickup'then
+   if row.secondary~=false and row.secondary~=ids.secondaryId then return end
+   secondary=row.secondary
+  end
+ end
+ local paid=stage and(stage=='second'and 1 or 0)or(F.bulk(ids.case)and 2 or 1)
+ local expected=F.expected(ids,paid,stage=='pickup'and'gun'or stage~=nil,primary,secondary,not stage)
  if not Base.same(row,expected)then return end
  row.authority=not isClient();s.verified=true;s.final=row;return row
 end
 function F.dispose(s)
  assert(s.verified,'unverified upgrade cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()
- assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==ids.primaryId and p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()==ids.secondaryId,'upgrade final hand identity differs')
+ assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==s.final.primary and(p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false)==s.final.secondary,'upgrade final hand identity differs')
  p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
  local remove={}
  for _,row in ipairs(s.final.items)do

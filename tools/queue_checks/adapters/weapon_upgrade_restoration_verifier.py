@@ -7,6 +7,9 @@ CALLBACK = {'upgrade-install': 'onUpgradeWeapon', 'upgrade-remove': 'onRemoveUpg
 
 
 def seed_errors(ids):
+    if ids.get('case') not in BODY:
+        from .weapon_upgrade_lifecycle_verifier import seed_errors as check
+        return check(ids)
     from .mod_tool_restoration_verifier import row_map
     try:
         case = ids['case']; before = ids['baseline']; rows = row_map(before)
@@ -50,6 +53,9 @@ def seed_errors(ids):
 
 
 def result_errors(ids, result, *, authority):
+    if ids.get('case') not in BODY:
+        from .weapon_upgrade_lifecycle_verifier import result_errors as check
+        return check(ids, result, authority=authority)
     try:
         expected = deepcopy(ids['baseline']); expected['authority'] = authority
         rows = expected['items']
@@ -71,6 +77,9 @@ def result_errors(ids, result, *, authority):
 
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case') not in BODY:
+        from .weapon_upgrade_lifecycle_verifier import evidence_errors as check
+        return check(row, ids, selection)
     from .mod_tool_restoration_verifier import loan_transfer_errors
     try:
         case = ids['case']; duration = row['bodyDuration']
