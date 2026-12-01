@@ -19,7 +19,7 @@ local transfers,transferRows={},{}
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
-local function clientModule()if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function clientModule()if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
  local expected=config.options.queue_editor_enabled~=false
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
@@ -96,7 +96,7 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- if require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
+ if string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
  else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end

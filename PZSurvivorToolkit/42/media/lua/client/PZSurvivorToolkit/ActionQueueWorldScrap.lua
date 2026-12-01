@@ -14,6 +14,8 @@ local clientTools={
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
     farming={paid=true,nativeOutcome=true},
+    groundAction={paid=true,nativeOutcome=true,workTool=true},
+    construction={paid=true,nativeOutcome=true,workTool=true},
     tire={paid=true,nativeOutcome=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
@@ -817,15 +819,16 @@ local function observe(action)
             capture=function() return {source=source} end,observed=function() return false end,
         })
         if handle then
-            if episode.mode=='weaponUpgrade' then action[memberMarker]=episode end
+            if episode.mode=='weaponUpgrade' or episode.clientTool and episode.clientTool.workTool then action[memberMarker]=episode end
             episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,worldParent=worldParent,worldSquare=worldSquare}
             episode.handles[#episode.handles+1]=handle
         end
         return
     end
     local saved=ref(action.item)
+    local workTool=episode.clientTool and episode.clientTool.workTool
     local member={action=action,item=saved,primary=action.primary==true,kind=kind,
-        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground' or episode.mode=='farming' or episode.mode=='vehiclePart') and action.twoHands==true}
+        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground' or episode.mode=='farming' or episode.mode=='vehiclePart' or workTool==true) and action.twoHands==true}
     if episode.mode=='ground' and kind=='ISEquipWeaponAction' then episode.groundTwo=member.twoHands end
     action[memberMarker]=episode
     local function guard(value)
@@ -863,7 +866,7 @@ local function observe(action)
                 return
             end
             local before
-            if episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart' then
+            if workTool or episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart' then
                 before=Toolkit.ActionQueueEquip.restorationHands(actor)
                     or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
             elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
@@ -877,16 +880,16 @@ local function observe(action)
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
             if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item
-                or (episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and member.primary then
+                or (workTool or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and member.primary then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
-            if episode.mode=='weaponUpgrade' then
-                -- Installing a part equips secondary before the screwdriver in primary.
-                -- Record both sides so a stop can undo the completed prefix only.
+            if episode.mode=='weaponUpgrade' or workTool then
+                -- Record both slots so a native stop can undo only the
+                -- completed equipment prefix, including a two-handed tool.
                 member.stopHands={primary=ref(before.primary and before.primary.item),
                     secondary=ref(before.secondary and before.secondary.item)}
                 member.stopPrimaryRevision=revision(actor,true,false)
@@ -931,7 +934,7 @@ local function observe(action)
     local function alreadyEquipped(item)
         return hand(actor,member.primary)==item and (hand(actor,not member.primary)==item)==member.twoHands
     end
-    if (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='weaponUpgrade' or episode.mode=='vehiclePart') and kind=='ISEquipWeaponAction'
+    if (workTool or cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='weaponUpgrade' or episode.mode=='vehiclePart') and kind=='ISEquipWeaponAction'
         and alreadyEquipped(action.item) and action.item:getContainer()==episode.root then
         -- Stock complete returns false for an already-satisfied equip. Check at
         -- the actual queue position: another action may change hands en route.
@@ -952,10 +955,10 @@ function Scrap.observeNative(action)
     local ok=pcall(observe,action)
     if not ok and active then active.invalid=true end
 end
-local function laterChoice(episode,member)
+local function laterChoice(episode,member,skip)
     local found=false
     for _,action in ipairs(episode.queue.queue) do
-        if action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
+        if action~=skip and action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
             if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction' then
                 -- An explicit grip still needs the borrowed tool at root even
                 -- if a second pending selection will replace it afterwards.
@@ -1035,6 +1038,46 @@ local function equipmentReturn(episode,member,parent,action,guard,capture,observ
     ISTimedActionQueue.add(continuation)
     return effect
 end
+-- A tool borrowed into both hands can be selected explicitly for just one.
+-- Free the temporary grip before that native equip and restore only the slot
+-- left available by the player's new choice.
+local function keepWorkTool(episode,member,parent,requested,item)
+    local actor=episode.actor
+    local function pending()
+        local _,nextEquip=laterChoice(episode,member)
+        return nextEquip==requested and rootItem(episode,member.item)==item
+    end
+    local function borrowedGrip()
+        return pending() and same(hand(actor,true),member.item) and same(hand(actor,false),member.item)
+    end
+    if not borrowedGrip() then return end
+    local release=ISUnequipAction:new(actor,item,50)
+    local effect=ownedChild(episode,parent,release,borrowedGrip,function() return {item=item} end,
+        function() return not same(hand(actor,true),member.item) and not same(hand(actor,false),member.item) end)
+    if not effect then return end
+    for _,loan in ipairs(episode.loans) do if same(item,loan.item) then loan.keepFor=member;break end end
+    if requested.twoHands or member.shared then return end
+    local primary=not requested.primary
+    local saved,stamp=member.beforeOther,member.otherRevision
+    if primary==member.primary then saved,stamp=member.before,member.revision end
+    if not saved or same(item,saved) then return end
+    local other={kind=member.kind,primary=primary,item=saved,action=member.action}
+    local function available()
+        return pending() and Toolkit.ActionQueueSettlement.earned(effect) and not hand(actor,primary)
+            and revision(actor,primary,false)==stamp and not laterChoice(episode,other,requested)
+            and rootItem(episode,saved)
+    end
+    local resume
+    resume=command(episode,function()
+        local prior=available()
+        if not prior then return end
+        local equip=ISEquipWeaponAction:new(actor,prior,50,primary,false)
+        ownedChild(episode,resume,equip,function() return available()==prior end,function() return {item=prior} end,
+            function() return same(hand(actor,primary),saved) end)
+    end)
+    Toolkit.ActionQueueOperations.adopt(resume,parent.toolkitQueueOperation)
+    if Toolkit.ActionQueueSettlement.inheritCleanup(resume,parent) then ISTimedActionQueue.add(resume) end
+end
 local function restoreMember(episode,member,parent,forceOnly)
     local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
     if not live(episode) or not settlement.earned(member.handle) then return end
@@ -1094,7 +1137,8 @@ local function restoreMember(episode,member,parent,forceOnly)
         if settlement.inheritCleanup(continuation,parent) then ISTimedActionQueue.add(continuation) end
         return
     end
-    local paidHostGrip=isClient() and (episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and not forceOnly and episode.paid
+    local workTool=episode.clientTool and episode.clientTool.workTool
+    local paidHostGrip=isClient() and (workTool or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and not forceOnly and episode.paid
     local current=hand(actor,member.primary)
     -- Native magazine and chamber packets can replace the equipped proxy or
     -- clear the temporary grip. Only an earned equip and a paid rack allow an
@@ -1113,11 +1157,15 @@ local function restoreMember(episode,member,parent,forceOnly)
     end
     local choice,requested=laterChoice(episode,member)
     if same(choice,member.item) then
+        if workTool and member.twoHands and requested then
+            keepWorkTool(episode,member,parent,requested,item)
+            return
+        end
         -- Keep the item in pockets for the player's next equip. When its
         -- requested grip is already exactly satisfied, B42 complete returns
         -- false and the queue drops its tail. Release only our temporary grip
         -- so that exact pending native equip can complete normally.
-        if (releaseOnly or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and requested and (requested.primary==true)==member.primary and not requested.twoHands
+        if (workTool or releaseOnly or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and requested and (requested.primary==true)==member.primary and not requested.twoHands
             and not same(hand(actor,not member.primary),member.item) then
             local function requestedGrip()
                 local _,pending=laterChoice(episode,member)
@@ -1195,7 +1243,7 @@ local function notEquipped(episode,loan)
     local item=rootItem(episode,loan.item)
     -- A same-ID Host hand proxy still owns the item even if isEquipped
     -- compared against the canonical root member cannot see that grip.
-    if (episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
+    if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
         and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
@@ -1371,6 +1419,14 @@ local function runBoundTool(mode, source, callback, actor, target, binding, ...)
     local ok,episode=pcall(prepare,actor,target,callback,mode)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+function Scrap.groundAction(callback, actor, target, binding, ...)
+    return runBoundTool('groundAction','ActionQueueGroundActions.lua',callback,actor,target,binding,...)
+end
+
+function Scrap.construction(callback, actor, target, binding, ...)
+    return runBoundTool('construction','ActionQueueConstruction.lua',callback,actor,target,binding,...)
 end
 
 function Scrap.farming(callback, actor, target, binding, ...)
@@ -2048,7 +2104,7 @@ local function preserveRemovedTarget(episode,action,queue)
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
     return episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
 end
-local function attachmentStop(action,queue,episode)
+local function equipmentStop(action,queue,episode)
     local owner=episode.attachmentOwner or episode
     if owner.invalid or owner.token~=action.toolkitQueueOperation or not live(owner) then return end
     local body=action[bodyMarker]==episode
@@ -2088,8 +2144,8 @@ end
 function Scrap.nativeReset(action,queue,nativeStop)
     local episode=action[bodyMarker] or action[childMarker]
     local attachment=episode or action[memberMarker]
-    if attachment and attachment.mode=='weaponUpgrade' then
-        if nativeStop then return attachmentStop(action,queue,attachment) end
+    if attachment and (attachment.mode=='weaponUpgrade' or attachment.clientTool and attachment.clientTool.workTool) then
+        if nativeStop then return equipmentStop(action,queue,attachment) end
         return
     end
     if not episode or #episode.equipment~=1 then return end

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.76
+
+- Tools borrowed for ground clearing, filling a grave, plumbing, demolition and removing barricades can return to their original bag after the work completes. The previous grip is restored when the player has not selected another item.
+
 ### 0.2.75
 
 - Vehicle mechanics returns a borrowed tool after an explicit ground removal or a completed Host installation attempt that leaves the part undamaged. A tool borrowed from an adjacent crate or shelf can return to that same storage while it remains accessible.

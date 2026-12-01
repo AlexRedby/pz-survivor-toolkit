@@ -26,6 +26,9 @@ def row_map(value):
     return result
 
 def seed_errors(ids):
+    if ids.get('case', '').startswith('worksite-'):
+        from .worksite_restoration_verifier import seed_errors as check
+        return check(ids)
     if ids.get('case', '').startswith('firearm-'):
         from .firearm_restoration_verifier import seed_errors as check
         return check(ids)
@@ -78,6 +81,9 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority):
+    if ids.get('case', '').startswith('worksite-'):
+        from .worksite_restoration_verifier import result_errors as check
+        return check(ids, result, authority=authority)
     if ids.get('case', '').startswith('firearm-'):
         from .firearm_restoration_verifier import result_errors as check
         return check(ids, result, authority=authority)
@@ -169,6 +175,9 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('worksite-'):
+        from .worksite_restoration_verifier import evidence_errors as check
+        return check(row, ids, selection)
     if ids.get('case', '').startswith('firearm-'):
         from .firearm_restoration_verifier import evidence_errors as check
         return check(row, ids, selection)
@@ -219,6 +228,7 @@ def evidence_errors(row, ids, selection):
 
 def verify(root, selection, catalog):
     errors = []
+    per_case = {case: [] for case in selection['cases']}
     try:
         root = Path(root); owner = (root / 'client1-launch.log').read_text(errors='replace')
         server = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else owner
@@ -236,11 +246,26 @@ def verify(root, selection, catalog):
             if row.get('case') == 'firearm-rack-eject-rack' and selection['kind'] == 'mp':
                 expected_grouped.extend(native['authorityPaid'] for native in row['groupedNative'])
         if grouped_paid != expected_grouped: errors.append('Grouped independent server snapshots differ from owner evidence or are missing/reordered')
+        charges = {}
         for ids, result, row in zip(seeds, results, evidence):
-            if ids['case'] == 'medical-disinfect' and selection['kind'] == 'mp':
-                if held != [row['inventoryDelay']['held']] or released != [row['inventoryDelay']['released']]: errors.append('Client and authority native stat-delay evidence differ')
-            errors.extend(seed_errors(ids)); errors.extend(result_errors(ids, result, authority=True)); errors.extend(evidence_errors(row,ids,selection))
-            errors.extend(result_errors(ids, dict(row['after'], authority=False), authority=False))
-            if row['authority'] != result or row['after'] != {k:v for k,v in result.items() if k != 'authority'}: errors.append('Owner and authority physical receipts differ')
+            problems = per_case[ids['case']]
+            try:
+                if ids['case'] == 'medical-disinfect' and selection['kind'] == 'mp':
+                    if held != [row['inventoryDelay']['held']] or released != [row['inventoryDelay']['released']]: problems.append('Client and authority native stat-delay evidence differ')
+                if ids['case'] in ('worksite-metal', 'worksite-metal-control'):
+                    charges[ids['case']] = ids['baseline']['uses'] - result['uses']
+                problems.extend(seed_errors(ids)); problems.extend(result_errors(ids, result, authority=True)); problems.extend(evidence_errors(row,ids,selection))
+                problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False))
+                if row['authority'] != result or row['after'] != {k:v for k,v in result.items() if k != 'authority'}: problems.append('Owner and authority physical receipts differ')
+            except (KeyError, TypeError, ValueError) as error:
+                problems.append(f'Malformed case evidence: {error}')
+        if len(charges) == 2 and charges['worksite-metal'] != charges['worksite-metal-control']:
+            per_case['worksite-metal'].append('Torch debit differs from the native control in this session')
     except (OSError, KeyError, TypeError, ValueError) as error: errors.append('Invalid mod tool restoration evidence: '+str(error))
-    return dict(issues=errors, outcomes=[dict(actor='client1',case=case,status='failed' if errors else 'passed',reason='; '.join(errors)) for case in selection['cases']])
+    issues = list(errors)
+    outcomes = []
+    for case, problems in per_case.items():
+        issues.extend(f'{case}: {problem}' for problem in problems)
+        reasons = errors + problems
+        outcomes.append(dict(actor='client1', case=case, status='failed' if reasons else 'passed', reason='; '.join(reasons)))
+    return dict(issues=issues, outcomes=outcomes)

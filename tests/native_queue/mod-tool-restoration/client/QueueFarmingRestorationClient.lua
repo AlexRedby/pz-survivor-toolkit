@@ -199,4 +199,5 @@ function C.diagnostics(s)
  local body=s.farmingBody
  return body and{type=body.Type,uses=body.uses or false,usesUsed=body.usesUsed or false,maxTime=body.maxTime}or false
 end
+C.setRestoration=setRestoration
 return C

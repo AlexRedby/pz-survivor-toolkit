@@ -520,6 +520,8 @@ function Restoration.passiveHands(actor,inventory)
     return {primary=left,secondary=right}
 end
 require "PZSurvivorToolkit/ActionQueueFarmingRestoration"
+require "PZSurvivorToolkit/ActionQueueGroundActions"
+require "PZSurvivorToolkit/ActionQueueConstruction"
 require "PZSurvivorToolkit/ActionQueueTireRestoration"
 require "PZSurvivorToolkit/ActionQueueVehicleParts"
 require "PZSurvivorToolkit/ActionQueueWeaponUpgrades"

@@ -10,6 +10,9 @@ PREFIX = '[MOD_TOOL_RESTORATION] '
 CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'fishing-force-reequip', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-force', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'upgrade-remove-bulk', 'upgrade-install-stop-pickup-force', 'upgrade-install-stop-prep', 'upgrade-install-stop-prep-force', 'upgrade-install-stop-body', 'upgrade-install-stop-body-force', 'upgrade-remove-bulk-stop-prep', 'upgrade-remove-bulk-stop-prep-force', 'upgrade-remove-bulk-stop-body', 'upgrade-remove-bulk-stop-body-force', 'upgrade-remove-bulk-stop-second', 'upgrade-remove-bulk-stop-second-force', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-rack-eject-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-prep-force', 'firearm-insert-stop-body', 'firearm-insert-stop-body-force', 'firearm-insert-stop-rack', 'firearm-insert-stop-rack-force']
 
 
+CASES += ['worksite-build', 'worksite-grass', 'worksite-plumbing', 'worksite-barricade', 'worksite-grave', 'worksite-ore', 'worksite-demolition', 'worksite-metal-control', 'worksite-metal']
+
+
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
@@ -66,6 +69,9 @@ def verifier_sources(project, selection):
     return [Path(__file__).with_name('mod_tool_restoration_verifier.py'), Path(receipts.__file__),
             Path(project) / 'tests/test_queue_mod_tool_restoration.py',
             Path(__file__).with_name('field_restoration_verifier.py'),
+            Path(__file__).with_name('worksite_restoration_verifier.py'),
+            Path(__file__).with_name('worksite_build_verifier.py'),
+            Path(project) / 'tests/test_worksite_build_receipts.py',
             Path(project) / 'tests/test_field_restoration_receipts.py',
             Path(__file__).with_name('fishing_restoration_verifier.py'),
             Path(project) / 'tests/test_fishing_restoration_receipts.py',

@@ -1,9 +1,11 @@
 """Reject false physical/native claims for the grouped no-P4 restoration bank."""
 import copy
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from queue_checks.adapters import mod_tool_restoration as a
 from queue_checks.adapters import mod_tool_restoration_verifier as v
@@ -84,6 +86,30 @@ class ModToolRestorationChecks(unittest.TestCase):
         for key in native:legacy['diagnostics']['transfers'][1].pop(key)
         legacy['after']['items'][0]['container']='root'
         self.assertTrue(v.loan_transfer_errors(legacy,ids,[1]))
+
+
+    def test_bad_case_preserves_independent_completed_case(self):
+        plan = dict(selection(), cases=['worksite-metal-control', 'worksite-metal'])
+        records = []
+        for case, uses in zip(plan['cases'], (10, 9)):
+            seed = dict(case=case, baseline=dict(uses=10))
+            after = dict(case=case, uses=uses)
+            authority = dict(after, authority=True)
+            evidence = dict(case=case, after=after, authority=authority)
+            records.extend([('PREPARED', seed), ('AUTHORITY', authority), ('EVIDENCE', evidence)])
+        records.append(('COMPLETE', dict(cases=plan['cases'])))
+        with tempfile.TemporaryDirectory() as root:
+            log = ''.join(v.PREFIX + name + ' ' + json.dumps(row) + '\n' for name, row in records)
+            for role in ('client1', 'server'):
+                Path(root, role + '-launch.log').write_text(log)
+            # The physical predicates have their own tests. Here the two valid
+            # receipts disagree only on the effect of enabling restoration.
+            with patch.object(v, 'seed_errors', return_value=[]), \
+                 patch.object(v, 'result_errors', return_value=[]), \
+                 patch.object(v, 'evidence_errors', return_value=[]):
+                result = v.verify(root, plan, {})
+        self.assertEqual(['passed', 'failed'], [row['status'] for row in result['outcomes']])
+        self.assertIn('Torch debit differs', result['outcomes'][1]['reason'])
 
     def test_missing_native_evidence_never_passes(self):
         with tempfile.TemporaryDirectory() as root:

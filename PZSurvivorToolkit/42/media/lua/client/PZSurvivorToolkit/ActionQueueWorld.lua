@@ -73,6 +73,7 @@ end
 function World.nativeCursorCreate(callback)
     return World.nativeMoveableCreate(callback) or (Scrap and Scrap.nativeScytheCreate and Scrap.nativeScytheCreate(callback))
         or (Scrap and Scrap.nativeGroundCreate and Scrap.nativeGroundCreate(callback))
+        or (Toolkit.ActionQueueConstruction and Toolkit.ActionQueueConstruction.original(ISDestroyCursor,"create",callback))
 end
 
 local function pending(character)
