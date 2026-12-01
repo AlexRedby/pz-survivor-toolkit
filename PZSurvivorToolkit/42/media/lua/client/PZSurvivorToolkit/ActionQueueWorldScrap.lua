@@ -30,6 +30,7 @@ local groundOperation = {}
 local groundBags={dirt='Base.Dirtbag',sand='Base.Sandbag',gravel='Base.Gravelbag'}
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker,wearValidationMarker = {},{}
+local firearmCleanup = {}
 local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
 local firstLine=getFirstLineOfClosure
 local function pack(...) return {n=select('#',...),...} end
@@ -498,6 +499,29 @@ local function ordinaryTorch(episode,item)
         and item:hasTag(ItemTag.REPLACE_PRIMARY)==false and item:hasTag(ItemTag.WEARABLE)==false
         and episode.actor:isEquippedClothing(item)==false
 end
+-- The second menu callback also requests a pickup and grip. Check those
+-- native requests at their real queue positions, after the first has paid.
+local function sharedPreparation(episode, action)
+    local prior=episode.predecessor
+    if not prior or not native(action,episode) or not same(action.item,episode.target.weapon) then return end
+    local actor,root=episode.actor,episode.root
+    local transfer=action.Type=='ISInventoryTransferAction'
+    if transfer then
+        if action.srcContainer~=prior.loans[1].source or action.destContainer~=root then return end
+    elseif action.Type~='ISEquipWeaponAction' then return end
+    local gate=Toolkit.ActionQueueOperations.command(actor,function()
+        local gun=rootItem(episode,episode.target.weapon)
+        if live(episode) and native(action,episode) and gun
+            and (transfer or actor:getPrimaryHandItem()==gun and actor:getSecondaryHandItem()~=gun) then return end
+        action.ignoreAction=false
+        ISTimedActionQueue.add(action)
+    end,{})
+    episode.seen[gate]=true
+    Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
+    ISTimedActionQueue.add(gate)
+    action.ignoreAction=true
+    return true
+end
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -514,6 +538,7 @@ local function observe(action)
         local disposition=episode.target.binding.preparation(action,episode.target)
         if disposition=='ignore' then return end
         if disposition~='gear' then episode.invalid=true;return end
+        if episode.predecessor and sharedPreparation(episode,action) then return end
         -- Heater requests wear twice before either request has executed. Keep
         -- the original exact native preparation once rather than clearing its
         -- repair behind an already-satisfied second wear.
@@ -1154,8 +1179,31 @@ local function restore(episode,parent)
     end
     step(parent)
 end
+-- Keep the old cleanup until its actual expansion. A removed successor or
+-- an unrelated row between the bodies leaves the original return in place.
+local function handOff(episode,parent)
+    local use=episode.successor
+    if not use or not successful(episode) or not live(use) or use.invalid or use.stopped
+        or not use.cleanup or use.body.toolkitQueueOperation~=episode.token
+        or not native(use.body,use) then return false end
+    local list=episode.queue.queue
+    if list[1]~=parent or episode.queue.current~=parent then return false end
+    for index=2,#list do
+        local row=list[index]
+        if row.toolkitQueueOperation~=episode.token or not use.seen[row] then return false end
+        if row==use.body then
+            if list[index+1]~=use.cleanup then return false end
+            -- Only these original preparations can authorize this return.
+            table.insert(use.equipment,1,episode.equipment[1])
+            table.insert(use.loans,1,episode.loans[1])
+            return true
+        end
+    end
+    return false
+end
 local function finish(episode)
-    if episode.invalid or not episode.body or #episode.handles==0 or not live(episode) then return end
+    local prior=episode.predecessor
+    if episode.invalid or not episode.body or (#episode.handles==0 and not prior) or not live(episode) then return end
     local queue,body=episode.queue,episode.body
     episode.token=body.toolkitQueueOperation
     local last = #queue.queue
@@ -1165,12 +1213,22 @@ local function finish(episode)
         if queue.current~=episode.previous or queue.queue[1]~=episode.previous or queue:indexOf(body)<2 then return end
     elseif queue.queue[last]~=(episode.trailingClose or episode.bodyGate or body) then return end
     local parent
-    parent=command(episode,function() restore(episode,parent) end)
+    parent=command(episode,function()
+        if not (episode.successor and handOff(episode,parent)) then restore(episode,parent) end
+    end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
     ops.adopt(parent,episode.token)
+    if prior then
+        for _,handle in ipairs(prior.handles) do episode.handles[#episode.handles+1]=handle end
+    end
     if settlement.cleanupAfter(parent,episode.handles) then
         if episode.previous then ISTimedActionQueue.addAfter(body,parent)
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
+        if episode.mode=='firearm' and queue:indexOf(parent)>0 then
+            episode.cleanup=parent
+            if episode.target.body=='ISEjectMagazine' then parent[firearmCleanup]=episode end
+            if prior then prior.successor=episode end
+        end
         if (episode.mode=='tree' or episode.mode=='bush') and episode.token then episode.token[plantOperation]=true end
         if cleaning(episode) and episode.token then episode.token[cleaningOperation]=true end
         if episode.mode=='ground' and episode.token then episode.token[groundOperation]=true end
@@ -1231,14 +1289,51 @@ function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 
+-- Only insert needs this lookback, once per selection. Never move a loan
+-- across an independent row: let that row execute, then plan the new pickup.
+local function pendingEject(actor,target)
+    local queue=ISTimedActionQueue.queues[actor]
+    local list=queue and queue.queue
+    if target.body~='ISInsertMagazine' or not list or not queue.current or queue.current._isAddingActions then return end
+    for index=#list,2,-1 do
+        local cleanup=list[index]
+        local prior=cleanup[firearmCleanup]
+        if prior and prior.cleanup==cleanup and prior.actor==actor and prior.queue==queue
+            and not cleanup.action and not prior.stopped and not prior.invalid and not prior.successor
+            and prior.token and not prior.token.toolkitCancelled and cleanup.toolkitQueueOperation==prior.token
+            and #prior.loans==1 and #prior.equipment==1 and prior.body==list[index-1]
+            and same(target.object,prior.target.weapon) and same(prior.loans[1].item.item,target.weapon)
+            and same(prior.equipment[1].item.item,target.weapon) and live(prior) and native(prior.body,prior) then
+            return prior,index==#list
+        end
+    end
+end
 function Scrap.firearm(callback, actor, target, binding, ...)
     if active or binding.callback~=callback or not binding.current() then return callback(...) end
     for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','acceptsChild'}) do
         if not Proof.closure(binding[key],'ActionQueueFirearmRestoration.lua') then return callback(...) end
     end
     target.binding=binding
+    if target.body=='ISInsertMagazine' and not Proof.closure(binding.resume,'ActionQueueFirearmRestoration.lua') then return callback(...) end
+    local prior,adjacent=pendingEject(actor,target)
+    if prior and not adjacent then
+        local ops=Toolkit.ActionQueueOperations
+        local fields={toolkitWorldOperation='insertMagazine',gun=target.object,magazine=target.magazine.item}
+        ISTimedActionQueue.add(ops.command(actor,function()
+            if getSpecificPlayer(actor:getPlayerNum())==actor and actor:getInventory()==target.inventory then
+                binding.resume(target)
+            end
+        end,{}, {fields=fields}))
+        return
+    end
+    if target.object==actor:getPrimaryHandItem() and not prior then return callback(...) end
     local ok,episode=pcall(prepare,actor,target,callback,'firearm')
     if not ok or not episode then return callback(...) end
+    if prior then
+        episode.predecessor=prior
+        episode.restorationOwner=prior
+        return Toolkit.ActionQueueOperations.runWith(prior.token,runEpisode,episode,callback,...)
+    end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 

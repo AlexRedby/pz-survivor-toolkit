@@ -37,6 +37,8 @@ local function fixture(client,reviewed,queueEnabled)
     p.hasEquippedTag=function()return false end
     p.hasWornTag=p.hasEquippedTag
     p.getWornItem=function()end
+    local worn=p:getWornItems();worn.contains=function()return false end
+    p.getWornItems=function()return worn end
     p.setVariable=function()end
     p.getMoodles=function()return {getMoodleLevel=function()return 0 end}end
     inventory.Remove=inventory.DoRemoveItem
@@ -215,6 +217,153 @@ local function deferredHeldReload(queueEnabled)
     assert(p:getPrimaryHandItem()==gun and gun.container==inventory,'held auto reload acquired a gun loan')
 end
 
+-- Separate context selections must retain one physical loan and the first hand
+-- baseline, including a selection made after the borrowed gun is already held.
+local function consecutiveSelections(client,queueEnabled,duringEject,explicitBetween)
+    local f,gun,clip,primary,secondary,tail=fixture(client,true,queueEnabled)
+    local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
+    gun:setContainsClip(true);gun:setCurrentAmmoCount(2);gun:setRoundChambered(true)
+    gun.getEjectAmmoStopSound=function()end
+    local ejected,issued
+    e.instanceItem=function(kind)
+        assert(kind=='Base.9mmClip' and not ejected,'eject must issue exactly one real magazine')
+        ejected=f.tool(3798,kind);ejected.container=nil
+        ejected.setCurrentAmmoCount=function(self,count)self.count=count end
+        ejected.getCurrentAmmoCount=function(self)return self.count end
+        return ejected
+    end
+    e.sendAddItemToContainer=function(box,item)
+        assert(box==inventory and item==ejected and item.container==inventory)
+        issued=true
+    end
+    local menu=e.ISInventoryPaneContextMenu
+    local later=explicitBetween and f.tool(3796,'Base.Magazine',inventory)
+    local selected,tailRow
+    local function selectInsert()
+        assert(not selected);selected=true
+        if later then menu.OnPrimaryWeapon({later},0) end
+        menu.onInsertMagazine(p,gun,clip)
+        menu.readItem(tail,0)
+        for _,row in ipairs(queue.queue)do
+            if row.Type=='ISReadABook' and row.item==tail then tailRow=row end
+        end
+        assert(tailRow,'independent tail was not queued')
+    end
+    menu.onEjectMagazine(p,gun)
+    if not duringEject then selectInsert() end
+    local eject,insert,read,explicitEquip
+    local pickups,returns,preparations=0,0,0
+    local pending,trace={},{}
+    for _=1,50 do
+        local row=queue.current
+        if not row then break end
+        trace[#trace+1]=row.Type..':'..tostring(row.item and row.item.id)
+        -- Owned commands deliberately yield on their first wait probe.
+        if row.Type=='ISQueueActionsAction' then row:waitToStart() end
+        if row.Type=='ISQueueActionsAction' and row:waitToStart() then
+            assert(client and #pending>0 and gun.container==inventory,
+                'settlement must retain the gun while exact firearm receipts are delayed: '
+                    ..tostring(client)..'/'..tostring(queueEnabled)..'/'..tostring(duringEject)..'/'..tostring(explicitBetween)
+                    ..' pending='..#pending..' eject='..tostring(eject~=nil)..' insert='..tostring(insert~=nil))
+            assert(row:waitToStart(),'settlement consumed a missing terminal receipt')
+            for _,body in ipairs(pending)do f.acknowledge(body,'completed')end
+            pending={}
+            assert(not row:waitToStart(),'exact terminal receipts did not release settlement: '..tostring(queueEnabled)
+                ..'/'..tostring(duringEject)..'/'..tostring(explicitBetween)
+                ..' eject='..tostring(eject~=nil)..' insert='..tostring(insert~=nil))
+        end
+        f.start(row)
+        if row.Type=='ISInventoryTransferAction' then
+            if row.item==gun and row.item.container==row.srcContainer then
+                if row.destContainer==inventory then pickups=pickups+1
+                elseif row.destContainer==f.source then
+                    returns=returns+1
+                    assert(explicitBetween or insert,'gun made a round trip between adjacent commands')
+                end
+            end
+            if client then
+                if f.transactions[row.transactionId] then f.deliver(row)
+                else assert(row.item.container==row.destContainer,'native transfer skipped an unpaid item') end
+            end
+        elseif row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction' then
+            if row.Type=='ISEquipWeaponAction' and row.item==gun then preparations=preparations+1 end
+            if client then
+                if row.Type=='ISUnequipAction' then
+                    row.toolkitNativeTransaction,row.toolkitNativeKind=97,row.Type
+                    f.acknowledge(row,'started')
+                end
+                assert(row:complete());f.acknowledge(row,'completed')
+            end
+            if later and row.item==later and not insert then
+                assert(eject,'explicit selection moved before the eject body')
+                explicitEquip=true
+            end
+        elseif row.Type=='ISEjectMagazine' or row.Type=='ISInsertMagazine' then
+            assert(row.gun==gun and p.primary==gun and gun.container==inventory,
+                'context body lost its exact borrowed gun')
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+            if client then
+                row.toolkitNativeTransaction=row.Type=='ISEjectMagazine' and 71 or 72
+                row.toolkitNativeKind=row.Type
+                f.acknowledge(row,'started')
+            end
+            if row.Type=='ISEjectMagazine' then
+                assert(not eject);eject=row
+                if duringEject then selectInsert() end
+                -- Host's server storage effect uses the unchanged stock body;
+                -- its terminal packet remains a separate delayed input.
+                if client then row:unloadAmmo() else row:animEvent('unloadFinished',nil) end
+                assert(issued and ejected.container==inventory and ejected:getCurrentAmmoCount()==2
+                    and not gun:isContainsClip() and gun:getCurrentAmmoCount()==0,
+                    'the stock eject output was lost or manufactured')
+            else
+                assert(eject and not insert and row.magazine==clip and clip.container==inventory)
+                assert(not later or explicitEquip,'intervening explicit selection was fused away')
+                insert=row
+                if client then row:loadAmmo() else row:animEvent('loadFinished',nil) end
+            end
+            if client then
+                if explicitBetween then f.acknowledge(row,'completed')
+                else pending[#pending+1]=row end
+            end
+        end
+        if row.Type=='ISQueueActionsAction' then row:update() end
+        if row.Type=='ISReadABook' then
+            assert(row==tailRow and row.item==tail and insert and not read,
+                'context chaining replaced or reordered the independent tail')
+            assert(gun.container==f.source and p.primary==(later or primary) and p.secondary==secondary,
+                'context chaining did not settle before the independent tail: '
+                    ..tostring(client)..'/'..tostring(queueEnabled)..'/'..tostring(duringEject)..'/'..tostring(explicitBetween)
+                    ..' gun='..tostring(gun.container and gun.container.kind)
+                    ..' source='..tostring(gun.container==f.source)
+                    ..' primary='..tostring(p.primary and p.primary.id)
+                    ..' expected='..tostring((later or primary).id)
+                    ..' secondary='..tostring(p.secondary and p.secondary.id)
+                    ..' trace='..table.concat(trace,' '))
+            if client then assert(row:complete()) end
+            read=true
+        end
+        f.dispatch(row,'perform')
+    end
+    assert(eject and insert and read and #pending==0 and not queue.current,
+        'consecutive context selections or their exact terminal receipts did not finish: '
+            ..tostring(client)..'/'..tostring(queueEnabled)..'/'..tostring(duringEject)..'/'..tostring(explicitBetween)
+            ..' eject='..tostring(eject~=nil)..' insert='..tostring(insert~=nil)..' read='..tostring(read)
+            ..' pending='..#pending..' current='..tostring(queue.current and queue.current.Type)
+            ..' trace='..table.concat(trace,' '))
+    assert(gun.container==f.source and p.primary==(later or primary) and p.secondary==secondary,
+        'the borrowed gun or original hand endpoints did not return')
+    assert(issued and ejected.container==inventory and ejected:getCurrentAmmoCount()==2
+        and not clip.container and gun:isContainsClip() and gun:getCurrentAmmoCount()==4 and gun:isRoundChambered(),
+        'eject output and consumed insert input must remain the stock paid result')
+    if not explicitBetween then
+        assert(pickups==1 and returns==1 and preparations==1,
+            'adjacent context selections must share one paid gun pickup and preparation: '
+                ..tostring(pickups)..'/'..tostring(returns)..'/'..tostring(preparations))
+    end
+    assert(p.readItem==tail and p.readCount==1,'independent tail changed its native effect')
+end
+
 fixture(false,false,true)
 for _,enabled in ipairs({false,true}) do
     check(false,enabled)
@@ -224,5 +373,10 @@ for _,enabled in ipairs({false,true}) do
     check(true,enabled,false,'proxy')
     check(true,enabled,false,'clear')
     deferredHeldReload(enabled)
+    for _,client in ipairs({false,true})do
+        consecutiveSelections(client,enabled,false)
+        consecutiveSelections(client,enabled,true)
+        consecutiveSelections(client,enabled,false,true)
+    end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock insert and reload, held deferred selection, exact rack receipts and Host grip restoration.') end
+if TestCoverage then TestCoverage('source-contract','passed','Stock insert/reload, consecutive context selections, explicit boundaries, exact receipts and Host grip restoration.') end

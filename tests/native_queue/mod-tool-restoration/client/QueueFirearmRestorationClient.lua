@@ -2,7 +2,7 @@ require 'ISUI/ISFirearmRadialMenu'
 local F=require 'QueueFirearmRestoration'
 local C={}
 local bodies={['firearm-eject']='ISEjectMagazine',['firearm-insert']='ISInsertMagazine',['firearm-rack']='ISRackFirearm',
- ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine'}
+ ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine',['firearm-smart-reload']='ISInsertMagazine'}
 local callbacks={['firearm-eject']='onEjectMagazine',['firearm-insert']='onInsertMagazine',['firearm-rack']='onRackGun',
  ['firearm-reload']='onLoadBulletsIntoFirearm',['firearm-unload']='onUnloadBulletsFromFirearm'}
 local current
@@ -14,7 +14,7 @@ local function hands(player)
   canonicalPrimary=primary~=nil and inv:getItemById(primary:getID())==primary}
 end
 function C.diagnostics(s)
- return{body=s.evidence and s.evidence.bodyNative or false,child=s.evidence and s.evidence.childNative or false,
+ return{body=s.evidence and s.evidence.bodyNative or false,child=s.evidence and s.evidence.childNative or false,eject=s.evidence and s.evidence.ejectNative or false,
   tail=s.evidence and s.evidence.tailGate or false}
 end
 local function track(action)
@@ -24,6 +24,7 @@ local function track(action)
  if not gun or gun:getID()~=ids.gunId or gun:getFullType()~=ids.gunType
      or not isClient()and gun~=s.gun then return end
  if action==s.body then return evidence.bodyNative end
+ if action==s.eject then return evidence.ejectNative end
  if F.insert(ids.case)and action.Type=='ISRackFirearm'then
   assert(not s.child or s.child==action,'duplicate native insert rack child');s.child=action
   if not evidence.childNative then
@@ -35,6 +36,15 @@ local function track(action)
 end
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-native',{
  started=function(action)
+  local s=current
+  if s and s.ids.case=='firearm-smart-reload'and action.character==s.player then
+   if action.Type=='ISEquipWeaponAction'then
+    s.evidence.equipStarts[#s.evidence.equipStarts+1]={itemId=action.item and action.item:getID()or false,primary=action.primary==true,twoHands=action.twoHands==true,at=getTimestampMs()}
+   elseif action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==s.ids.gunId and action.srcContainer==s.player:getInventory()then
+    assert(not s.evidence.returnGate,'duplicate firearm return start')
+    s.evidence.returnGate={at=getTimestampMs(),childCompleted=s.evidence.childNative and s.evidence.childNative.completed==true,source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
+   end
+  end
   local row=track(action);if not row then return end
   row.started=true;row.startedAt=getTimestampMs();row.handsAtStart=hands(action.character);row.nativeRef=action.action and tostring(action.action)or false
  end,
@@ -66,7 +76,23 @@ function C.produce(s,evidence)
  local mag=ids.magazineId and assert(inv:getItemWithIDRecursiv(ids.magazineId))or nil
  s.gun=gun;s.evidence=evidence;current=s
  local source,producer
- if ids.case=='firearm-radial-insert'then
+ if ids.case=='firearm-smart-reload'then
+  assert(getActivatedMods():contains('SmartRadialMenu'),'installed SmartRadial required')
+  require 'SRMRadialMenu';require 'SRMSliceActions'
+  assert(gun:getContainer()~=inv and p:getPrimaryHandItem()~=gun,'SmartRadial borrowed-gun seed differs')
+  local menu=SRMMenuObject:new(0,0,100,200,p:getPlayerNum())
+  local builder=assert(SRMRadialMenu.weaponAction);evidence.builderSource=assert(getFilenameOfClosure(builder))
+  assert(evidence.builderSource:match('SRMSliceActions.lua$'),'actual SmartRadial weapon builder unavailable')
+  builder(p,gun,menu,nil,{gun});local chosen
+  for i,slice in ipairs(menu.slices)do
+   if slice.text==getText('ContextMenu_Reload')and slice.item==gun then assert(not chosen,'duplicate SmartRadial combined reload');chosen=i end
+  end
+  assert(chosen,'actual SmartRadial combined reload slice unavailable')
+  source=assert(getFilenameOfClosure(menu.slices[chosen].command[1]));assert(source:match('SRMSliceActions.lua$'),'SmartRadial reload callback replaced')
+  evidence.equipStarts={}
+  menu:executeRadialMenuSliceCommand(chosen);menu:undisplay()
+  producer='SRMRadialMenu.weaponAction/Reload'
+ elseif ids.case=='firearm-radial-insert'then
   assert(p:getPrimaryHandItem()==gun,'radial requires exact held firearm')
   local radial=ISFirearmRadialMenu:new(p);radial:fillMenu();local menu=getPlayerRadialMenu(p:getPlayerNum());local chosen
   for _,slice in ipairs(menu.slices)do local command=slice.command
@@ -85,12 +111,19 @@ function C.produce(s,evidence)
   producer='ISInventoryPaneContextMenu.createMenu/'..name
  end
  for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do
+  if ids.case=='firearm-smart-reload'and action.Type=='ISEjectMagazine'then
+   assert(not s.eject,'duplicate combined reload eject');s.eject=action
+  end
   if action.Type==bodies[ids.case]then assert(not s.body,'duplicate firearm body');s.body=action end
   assert(not(F.insert(ids.case)and action.Type=='ISRackFirearm'),'insert rack must be created by actual native completion')
  end
  local body=assert(s.body,'native firearm body missing');assert(body.gun==gun and(not mag or body.magazine==mag),'native firearm exact selection differs')
  local nativeSource=assert(getFilenameOfClosure(body.complete));assert(nativeSource:match(body.Type..'.lua$'),'native firearm complete replaced')
  evidence.bodyNative={type=body.Type,itemId=ids.gunId,nativeSource=nativeSource}
+ if ids.case=='firearm-smart-reload'then
+  local eject=assert(s.eject,'combined reload eject missing');assert(eject.gun==gun,'combined reload targets differ')
+  evidence.ejectNative={type=eject.Type,itemId=ids.gunId,nativeSource=getFilenameOfClosure(eject.complete),sameOperation=eject.toolkitQueueOperation==body.toolkitQueueOperation and body.toolkitQueueOperation~=nil}
+ end
  return{producer=producer,jamMultiplier=SandboxVars.FirearmJamMultiplier,bodyType=body.Type,expectedBodyItemId=ids.gunId,selectedGunId=ids.gunId,selectedMagazineId=ids.magazineId or false,
   menuExact=true,menuSource=source,bodySource=nativeSource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
 end
@@ -118,6 +151,10 @@ function C.done(s,evidence)
  if F.insert(s.ids.case)then
   local child=assert(evidence.childNative,'actual native insert rack child missing')
   assert(child.started and child.completed and(child.runningTicks or 0)>0 and child.elapsedMs>0 and child.sameOperation,'native rack child lost operation ancestry or real execution')
+ end
+ if s.ids.case=='firearm-smart-reload'then
+  local eject=assert(evidence.ejectNative);assert(eject.started and eject.completed and(eject.runningTicks or 0)>0 and eject.sameOperation,'combined eject did not run in shared operation')
+  assert(evidence.returnGate and evidence.returnGate.childCompleted,'combined firearm returned before native rack')
  end
  current=nil
 end

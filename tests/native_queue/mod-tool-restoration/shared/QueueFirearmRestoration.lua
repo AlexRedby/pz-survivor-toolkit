@@ -2,7 +2,7 @@
 local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
-function F.insert(case)return case=='firearm-insert'or case=='firearm-radial-insert'end
+function F.insert(case)return case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
 local function ammo(gun)
  return{count=gun:getCurrentAmmoCount(),roundChambered=gun:isRoundChambered(),spentRoundChambered=gun:isSpentRoundChambered(),
   spentRoundCount=gun:getSpentRoundCount(),containsClip=gun:isContainsClip(),jammed=gun:isJammed()}
@@ -56,6 +56,7 @@ function F.prepare(p,case,at,proof)
  if F.insert(case)then
   local mag=add('magazineId',ids.magazineType,other:getItemContainer());mag:setCurrentAmmoCount(3)
   assert(gun:getMagazineType()==ids.magazineType and gun:getBestMagazine(p)==mag,'native exact magazine selection differs')
+  if case=='firearm-smart-reload'then gun:setContainsClip(true);gun:setCurrentAmmoCount(1)end
  elseif case=='firearm-eject'or case=='firearm-rack'then gun:setContainsClip(true);gun:setCurrentAmmoCount(3)
  elseif case=='firearm-reload'then
   assert(not gun:getMagazineType()and not gun:haveChamber(),'native reload control must be a non-chamber revolver')
@@ -102,11 +103,11 @@ function F.verify(s)
   end
  end
  local outputs={};for _,item in ipairs(row.items)do if not known[item.id]then outputs[#outputs+1]=item end end
- local count=ids.case=='firearm-eject'and 1 or ids.case=='firearm-unload'and 2 or 0
+ local count=(ids.case=='firearm-eject'or ids.case=='firearm-smart-reload')and 1 or ids.case=='firearm-unload'and 2 or 0
  if #outputs~=count then return end
  for _,item in ipairs(outputs)do
   if item.container~='root'or item.favorite~=false or item.condition<=0 then return end
-  if ids.case=='firearm-eject'then if item.type~=ids.magazineType or item.count~=3 then return end
+  if ids.case=='firearm-eject'or ids.case=='firearm-smart-reload'then if item.type~=ids.magazineType or item.count~=(ids.case=='firearm-smart-reload'and 1 or 3)then return end
   elseif item.type~=ids.ammoType then return end
   expected.items[#expected.items+1]=item
  end

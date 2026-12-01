@@ -147,13 +147,22 @@ local function bind(menu, profile, role)
         local inventory=actor and actor:getInventory()
         if not scrap or not inventory or not Toolkit.Settings.automaticRestoration(actor) or not binding.current()
             or not instanceof(gun,'HandWeapon') or gun:getFullType()=='Base.Primitive_Bow' or not gun:getAmmoType()
-            or gun==actor:getPrimaryHandItem() or not carried(actor,gun,inventory)
+            or (body~='ISInsertMagazine' and gun==actor:getPrimaryHandItem()) or not carried(actor,gun,inventory)
             or (body=='ISInsertMagazine' and (not magazine or not carried(actor,magazine,inventory)))
             or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(actor,gun,magazine) end
         local target={object=gun,weapon=ref(gun),inventory=inventory,actor=actor,body=body}
         if magazine then target.magazine=ref(magazine) end
         if body=='ISReloadWeaponAction' then target.looseAmmo=gun:getAmmoType():getItemKey() end
         return scrap.firearm(callback,actor,target,binding,actor,gun,magazine)
+    end
+    if body=='ISInsertMagazine' then
+        binding.resume=function(target)
+            local actor,inventory=target.actor,target.inventory
+            local gun=inventory:getItemWithIDRecursiv(target.weapon.id)
+            local magazine=inventory:getItemWithIDRecursiv(target.magazine.id)
+            if same(gun,target.weapon) and same(magazine,target.magazine) and carried(actor,gun,inventory)
+                and carried(actor,magazine,inventory) then return wrapper(actor,gun,magazine) end
+        end
     end
     binding.current=function() return menu[name]==wrapper and watch() end
     registrations[name]=wrapper

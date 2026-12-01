@@ -4,11 +4,11 @@ from math import isfinite
 
 BODY = {'firearm-eject': 'ISEjectMagazine', 'firearm-insert': 'ISInsertMagazine',
         'firearm-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
-        'firearm-unload': 'ISUnloadBulletsFromFirearm', 'firearm-radial-insert': 'ISInsertMagazine'}
+        'firearm-unload': 'ISUnloadBulletsFromFirearm', 'firearm-radial-insert': 'ISInsertMagazine', 'firearm-smart-reload': 'ISInsertMagazine'}
 CALLBACK = {'firearm-eject': 'onEjectMagazine', 'firearm-insert': 'onInsertMagazine',
             'firearm-rack': 'onRackGun', 'firearm-reload': 'onLoadBulletsIntoFirearm',
             'firearm-unload': 'onUnloadBulletsFromFirearm'}
-INSERT = {'firearm-insert', 'firearm-radial-insert'}
+INSERT = {'firearm-insert', 'firearm-radial-insert', 'firearm-smart-reload'}
 EMPTY = dict(count=0, roundChambered=False, spentRoundChambered=False,
              spentRoundCount=0, containsClip=False, jammed=False)
 
@@ -61,6 +61,7 @@ def seed_errors(ids):
             return ['Firearm watched inventory or native independent drink seed differs']
         ammunition = dict(EMPTY)
         if case in ('firearm-eject', 'firearm-rack'): ammunition.update(count=3, containsClip=True)
+        if case == 'firearm-smart-reload': ammunition.update(count=1, containsClip=True)
         if case == 'firearm-unload': ammunition['count'] = 2
         if rows[ids['gunId']]['ammunition'] != ammunition or rows[ids['decoyId']]['ammunition'] != EMPTY:
             return ['Selected firearm native ammunition seed or same-type decoy differs']
@@ -86,17 +87,18 @@ def result_errors(ids, result, *, authority):
                 elif case == 'firearm-unload': ammo['count'] = 0
                 else: return ['Unknown firearm case']
         outputs = [item for ident, item in after.items() if ident not in before]
-        count = 1 if case == 'firearm-eject' else 2 if case == 'firearm-unload' else 0
+        ejected = case in ('firearm-eject', 'firearm-smart-reload')
+        count = 1 if ejected else 2 if case == 'firearm-unload' else 0
         if len(outputs) != count:
             return ['Native magazine/round output count differs']
         for item in outputs:
             required = {'id', 'type', 'container', 'favorite', 'condition'}
-            if case == 'firearm-eject': required.add('count')
+            if ejected: required.add('count')
             if (set(item) != required or item['container'] != 'root' or item['favorite'] is not False
                     or type(item['condition']) is not int or item['condition'] <= 0
                     or item['id'] in (ids['bagId'], ids['otherBagId'])
-                    or item['type'] != (ids['magazineType'] if case == 'firearm-eject' else ids['ammoType'])
-                    or case == 'firearm-eject' and item['count'] != 3):
+                    or item['type'] != (ids['magazineType'] if ejected else ids['ammoType'])
+                    or ejected and item['count'] != (1 if case == 'firearm-smart-reload' else 3)):
                 return ['Native exact firearm output type, ammunition or ownership differs']
         expected['items'].extend(outputs); expected['items'].sort(key=lambda item: item['id'])
         if result != expected:
@@ -121,8 +123,10 @@ def evidence_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import loan_transfer_errors, transfer_seen, NATIVE_TRANSFER_FIELDS
     try:
         case = ids['case']; held = case == 'firearm-radial-insert'
-        producer = 'ISFirearmRadialMenu.fillMenu/CInsertMagazine' if held else 'ISInventoryPaneContextMenu.createMenu/' + CALLBACK[case]
-        source = 'ISFirearmRadialMenu.lua' if held else 'ActionQueueFirearmRestoration.lua'
+        smart = case == 'firearm-smart-reload'
+        producer = ('SRMRadialMenu.weaponAction/Reload' if smart else 'ISFirearmRadialMenu.fillMenu/CInsertMagazine' if held
+                    else 'ISInventoryPaneContextMenu.createMenu/' + CALLBACK[case])
+        source = 'SRMSliceActions.lua' if smart else 'ISFirearmRadialMenu.lua' if held else 'ActionQueueFirearmRestoration.lua'
         if (row['case'] != case or row['before'] != ids['baseline'] or row['producer'] != producer
                 or row['bodyType'] != BODY[case] or row['bodyItemId'] != ids['gunId']
                 or row['selectedGunId'] != ids['gunId'] or row['selectedMagazineId'] != ids.get('magazineId', False)
@@ -148,6 +152,7 @@ def evidence_errors(row, ids, selection):
         actions = row['actions']
         if sum(action['type'] == BODY[case] for action in actions) != 1:
             errors.append('Exact native firearm body missing or duplicated')
+        if smart: errors.extend(chain_errors(row, ids))
         errors.extend(loan_transfer_errors(row, ids, [] if held else [ids['gunId']]))
         if any(not NATIVE_TRANSFER_FIELDS.issubset(transfer) or not transfer_seen(transfer)
                for transfer in row['diagnostics']['transfers']):
@@ -163,3 +168,46 @@ def evidence_errors(row, ids, selection):
         return errors
     except (KeyError, TypeError, ValueError):
         return ['Malformed native firearm restoration evidence']
+
+
+def chain_errors(row, ids):
+    """One actual SmartRadial closure, uninterrupted borrowed gun and one restoration."""
+    errors = []
+    try:
+        eject, insert, child = row['ejectNative'], row['bodyNative'], row['childNative']
+        errors.extend(native_errors(eject, 'ISEjectMagazine', ids['gunId']))
+        if (not row['builderSource'].endswith('SRMSliceActions.lua') or eject['sameOperation'] is not True
+                or eject['finishedAt'] > insert['startedAt'] or insert['finishedAt'] > child['startedAt']):
+            errors.append('Actual SmartRadial builder, shared eject/insert operation or native chain order differs')
+        # Native primary equip can clear the other hand. Keep that actual grip
+        # through all dependent bodies and recover the original by the tail.
+        held = eject['handsAtStart']
+        if held['secondary'] is not False and held['secondary'] != ids['secondaryId']:
+            errors.append('Unexpected secondary hand after native temporary equip')
+        expected_hands = dict(primary=ids['gunId'], secondary=held['secondary'], canonicalPrimary=True)
+        for native in (eject, insert, child):
+            if any(native[boundary] != expected_hands for boundary in ('handsAtStart', 'handsAtFinish')):
+                errors.append('Borrowed grip changed between dependent native bodies')
+        initial = [action for action in row['actions'] if action['type'] in ('ISEjectMagazine', 'ISInsertMagazine')]
+        if (len(initial) != 2 or [action['type'] for action in initial] != ['ISEjectMagazine', 'ISInsertMagazine']
+                or any(action['itemId'] != ids['gunId'] for action in initial)):
+            errors.append('Actual combined gesture must queue exact eject then insert once')
+        gate = row['returnGate']
+        transfers = [item for item in row['diagnostics']['transfers'] if item['itemId'] == ids['gunId']]
+        if (gate['childCompleted'] is not True or gate['at'] < child['finishedAt'] or len(transfers) != 2
+                or gate['source'] != transfers[-1]['source'] or gate['destination'] != transfers[-1]['destination']):
+            errors.append('Exact bag return began before the native child or used different endpoints')
+        equips = row['equipStarts']
+        grip = [item for item in equips if item['itemId'] == ids['gunId']]
+        restored = [item for item in equips if item['itemId'] == ids['primaryId']]
+        if (len(grip) != 1 or len(restored) != 1 or grip[0]['primary'] is not True or grip[0]['twoHands'] is not False
+                or restored[0]['primary'] is not True or restored[0]['twoHands'] is not False
+                or restored[0]['at'] < child['finishedAt']
+                or any(item['itemId'] not in (ids['gunId'], ids['primaryId'], ids['secondaryId']) for item in equips)
+                or sum(item['itemId'] == ids['secondaryId'] for item in equips) > 1):
+            errors.append('Combined borrowed firearm grip and original hand restoration must execute once after the child')
+        if row['tailGate']['hands'] != dict(primary=ids['primaryId'], secondary=ids['secondaryId'], canonicalPrimary=True):
+            errors.append('Independent tail started before original exact hands were restored')
+        return errors
+    except (KeyError, TypeError, ValueError):
+        return ['Malformed combined SmartRadial native chain evidence']
