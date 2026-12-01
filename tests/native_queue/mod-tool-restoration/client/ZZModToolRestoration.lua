@@ -6,6 +6,7 @@ local Field=require 'QueueFieldRestorationClient'
 local Fishing=require 'QueueFishingRestorationClient'
 local Farming=require 'QueueFarmingRestorationClient'
 local Upgrades=require 'QueueWeaponUpgradeRestorationClient'
+local Firearms=require 'QueueFirearmRestorationClient'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
@@ -18,7 +19,7 @@ local transfers,transferRows={},{}
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
-local function clientModule()if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function clientModule()if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
  local expected=config.options.queue_editor_enabled~=false
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
@@ -27,13 +28,14 @@ end
 local function diagnostics()
  local extra=state and ids and string.sub(ids.case,1,8)=='fishing-'and Fishing.diagnostics(state)or false
  local farm=state and ids and string.sub(ids.case,1,8)=='farming-'and Farming.diagnostics(state)or false
- return{farmingBody=farm,fishingTimeline=extra,snapshot=state and F.snapshot(state)or false,blocked=T.ActionQueueSettlement.blockedReturns(getPlayer()),
+ local firearm=state and ids and string.sub(ids.case,1,8)=='firearm-'and Firearms.diagnostics(state)or false
+ return{farmingBody=farm,fishingTimeline=extra,firearm=firearm,snapshot=state and F.snapshot(state)or false,blocked=T.ActionQueueSettlement.blockedReturns(getPlayer()),
   body=bodyAction and{type=bodyAction.Type,native=bodyAction.action~=nil,started=bodyAction.action and bodyAction:isStarted()or false,delta=bodyAction.action and bodyAction:getJobDelta()or false}or false,transfers=transferRows}
 end
 local function actionItem(action)
  if action.Type=='ISShovelGround' then return action.emptyBag end
  if action.Type=='ISDisinfect' then return action.alcohol end
- local item=action.item or action.lure or action.rod or action.weapon
+ local item=action.item or action.lure or action.rod or action.weapon or action.gun
  if item and instanceof(item,'InventoryItem') then return item end
 end
 local function trackTransfer(action)

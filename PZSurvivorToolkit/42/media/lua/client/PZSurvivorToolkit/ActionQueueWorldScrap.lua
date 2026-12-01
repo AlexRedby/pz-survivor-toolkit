@@ -15,6 +15,7 @@ local clientTools={
     vroRepair={paid=true,equip=true},
     farming={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
+    firearm={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
 local scytheBinding
@@ -27,7 +28,7 @@ local ashesOperation = {}
 local groundBinding
 local groundOperation = {}
 local groundBags={dirt='Base.Dirtbag',sand='Base.Sandbag',gravel='Base.Gravelbag'}
-local memberMarker, bodyMarker = {}, {}
+local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker,wearValidationMarker = {},{}
 local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
 local firstLine=getFirstLineOfClosure
@@ -118,6 +119,14 @@ end
 local function live(episode)
     return enabled(episode.actor) and owned(episode)
 end
+local function completedChild(episode)
+    local action=episode.nativeChild
+    if not action then return true end
+    if not episode.childCompleted or not episode.target.binding.acceptsChild(episode.target,action) then return false end
+    if not isClient() then return true end
+    local receipt=episode.childReceipt
+    return receipt and Toolkit.ActionQueueAcknowledgements.observe(action,receipt)=='completed'
+end
 local function command(episode,callback)
     local function ready()
         if episode.clientTool and episode.clientTool.paid then
@@ -128,7 +137,8 @@ local function command(episode,callback)
                 outcome=Toolkit.ActionQueueAcknowledgements.observe(episode.body,episode.receipt)
                 if outcome=='canceled' or outcome=='rejected' then return true end
             end
-            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and episode.paidSnapshot and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot) then
+            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and completedChild(episode) and episode.paidSnapshot
+                and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot) then
                 episode.paid=true;return true
             end
             episode.deadline=episode.deadline or getTimestampMs()+30000
@@ -267,9 +277,13 @@ local function install()
             -- perform. Its start snapshot plus authenticated terminal owns the
             -- result; SP also checks the dose immediately before native payment.
             if not isClient() and phase=='complete' then observeCleaner(action);observeGround(action) end
-            return action[bodyMarker]~=nil
+            return action[bodyMarker]~=nil or action[childMarker]~=nil
         end,
         finish=function(action,phase,succeeded)
+            local parent=action[childMarker]
+            if parent and (isClient() and phase=='perform' or not isClient() and phase=='complete') then
+                parent.childCompleted=succeeded==true
+            end
             local episode=action[bodyMarker]
             if episode and episode.clientTool then
                 if phase=='perform' and action==episode.body and succeeded==true then
@@ -298,6 +312,10 @@ local function install()
             if episode and (not episode.clientTool or episode.clientTool.nativeOutcome) and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
                 local receipt=Toolkit.ActionQueueAcknowledgements.capture(action)
                 if receipt then episode.receipt=receipt end
+            end
+            local parent=action and action[childMarker]
+            if parent and parent.actor==actor and actor:getOnlineID()==args.player and not parent.childReceipt then
+                parent.childReceipt=Toolkit.ActionQueueAcknowledgements.capture(action)
             end
         end
     end)
@@ -758,7 +776,7 @@ local function observe(action)
                 return
             end
             local before
-            if episode.mode=='farming' or episode.mode=='weaponUpgrade' then
+            if episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' then
                 before=Toolkit.ActionQueueEquip.restorationHands(actor)
                     or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
             elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
@@ -772,7 +790,7 @@ local function observe(action)
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
             if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item
-                or episode.mode=='weaponUpgrade' and member.primary then
+                or (episode.mode=='weaponUpgrade' or episode.mode=='firearm') and member.primary then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -981,7 +999,17 @@ local function restoreMember(episode,member,parent,forceOnly)
         if settlement.inheritCleanup(continuation,parent) then ISTimedActionQueue.add(continuation) end
         return
     end
-    if not member.prepared or hand(actor,member.primary)~=item then return end
+    local firearmHost=isClient() and episode.mode=='firearm' and not forceOnly and episode.paid
+    local current=hand(actor,member.primary)
+    -- Native magazine and chamber packets can replace the equipped proxy or
+    -- clear the temporary grip. Only an earned equip and a paid rack allow an
+    -- empty slot to re-enter restoration; explicit later choices still win.
+    local cleared=firearmHost and current==nil and episode.nativeChild~=nil and not member.shared
+    local function gripMatches(canonical)
+        local held=hand(actor,member.primary)
+        return canonical and (held==canonical or firearmHost and same(held,member.item) or cleared and not held)
+    end
+    if not member.prepared or not gripMatches(item) then return end
     local releaseOnly=episode.clientTool and episode.clientTool.equip
     if releaseOnly and episode.clientTool.paid then
         local borrowed=false
@@ -1012,13 +1040,13 @@ local function restoreMember(episode,member,parent,forceOnly)
     if releaseOnly and not choice and revision(actor,member.primary,false)~=member.revision then return end
     local restorePrevious=not releaseOnly and not choice and revision(actor,member.primary,member.shared)==member.revision
     local previous=restorePrevious and rootItem(episode,member.before)
-    if member.before and restorePrevious and not previous then return end
+    if member.before and restorePrevious and not previous or cleared and not previous then return end
     local other=hand(actor,not member.primary)
     if member.shared and (not restorePrevious or not same(other,member.afterOther)) then return end
     local action=previous and ISEquipWeaponAction:new(actor,previous,50,member.primary,member.shared)
         or ISUnequipAction:new(actor,item,50)
     local function guard(value)
-        if value~=action or not live(episode) or not native(value,episode) or hand(actor,member.primary)~=rootItem(episode,member.item) then return false end
+        if value~=action or not live(episode) or not native(value,episode) or not gripMatches(rootItem(episode,member.item)) then return false end
         if previous then return rootItem(episode,member.before)==previous and value.item==previous
             and revision(actor,member.primary,member.shared)==member.revision and not laterChoice(episode,member)
             and (not member.shared or same(hand(actor,not member.primary),member.afterOther)) end
@@ -1028,7 +1056,12 @@ local function restoreMember(episode,member,parent,forceOnly)
         return not same(pending,member.item) and (not releaseOnly or pending~=false
             or revision(actor,member.primary,false)==member.revision)
     end
-    local effect=equipmentReturn(episode,member,parent,action,guard,function() return ref(hand(actor,member.primary)) end,
+    local function captureGrip()
+        local before=ref(hand(actor,member.primary))
+        if firearmHost then return {previous=before} end
+        return before
+    end
+    local effect=equipmentReturn(episode,member,parent,action,guard,captureGrip,
         function() return same(hand(actor,member.primary),previous and member.before or false)
             and (not member.shared or same(hand(actor,not member.primary),member.before)) end,forceOnly)
     if member.beforeOther and not member.shared and effect and (member.twoHands or restorePrevious and not forceOnly) then
@@ -1038,7 +1071,8 @@ local function restoreMember(episode,member,parent,forceOnly)
             local previousOther=previousOtherHand(episode,member)
             if not previousOther then return end
             local function stillAvailable()
-                return live(episode) and settlement.earned(effect) and rootItem(episode,member.item)==item
+                local canonical=rootItem(episode,member.item)
+                return live(episode) and settlement.earned(effect) and (canonical==item or firearmHost and canonical)
                     and previousOtherHand(episode,member)==previousOther
                     and (member.twoHands or same(hand(actor,member.primary),member.before))
             end
@@ -1062,6 +1096,10 @@ local function notEquipped(episode,loan)
     end
     if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
     local item=rootItem(episode,loan.item)
+    -- A same-ID Host hand proxy still owns the item even if isEquipped
+    -- compared against the canonical root member cannot see that grip.
+    if episode.mode=='firearm' and isClient()
+        and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
 local function groundOutputGrips(episode)
@@ -1191,6 +1229,33 @@ function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
     local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+function Scrap.firearm(callback, actor, target, binding, ...)
+    if active or binding.callback~=callback or not binding.current() then return callback(...) end
+    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','acceptsChild'}) do
+        if not Proof.closure(binding[key],'ActionQueueFirearmRestoration.lua') then return callback(...) end
+    end
+    target.binding=binding
+    local ok,episode=pcall(prepare,actor,target,callback,'firearm')
+    if not ok or not episode then return callback(...) end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+-- addAfter supplies the exact parent only after native insertion succeeds.
+-- The rack already precedes cleanup by stock queue order.
+function Scrap.observeNativeChild(previous, action, queue)
+    local episode=previous[bodyMarker]
+    if not episode or episode.mode~='firearm' or not previous.action
+        or queue~=episode.queue or queue.current~=previous or queue.queue[1]~=previous
+        or queue.queue[2]~=action or previous.toolkitQueueOperation~=episode.token
+        or action.toolkitQueueOperation~=episode.token or action.character~=episode.actor or not live(episode) then return end
+    if episode.nativeChild or not episode.target.binding.acceptsChild(episode.target,action) then
+        episode.invalid=true
+        return
+    end
+    episode.nativeChild=action
+    action[childMarker]=episode
 end
 
 function Scrap.installVROHeaterRepair()
@@ -1798,7 +1863,7 @@ function Scrap.farmingNativeReset(action,queue)
 end
 
 function Scrap.stopped(action,queue)
-    local episode=action[bodyMarker] or action[memberMarker]
+    local episode=action[bodyMarker] or action[memberMarker] or action[childMarker]
     if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not owned(episode) then return end
     -- The server may have removed the target before Done reaches this client.
     -- The admitted body's receipt still protects later actions after opt-out.

@@ -521,6 +521,7 @@ function Restoration.passiveHands(actor,inventory)
 end
 require "PZSurvivorToolkit/ActionQueueFarmingRestoration"
 require "PZSurvivorToolkit/ActionQueueWeaponUpgrades"
+require "PZSurvivorToolkit/ActionQueueFirearmRestoration"
 local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"
 local fishingRestoration = require "PZSurvivorToolkit/ActionQueueFishingRestoration"
 observeNative = function(action)

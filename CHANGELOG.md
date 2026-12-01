@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.66
+
+- Return firearms temporarily taken from a carried bag for inventory-menu magazine and ammunition actions. Finish native chambering before restoring the grip and returning the gun.
+
 ### 0.2.65
 
 - After fitting or removing a weapon attachment, restore the previous grip and return the borrowed firearm and screwdriver to their bags. The fitted attachment stays on the firearm and the removed attachment stays in pockets.

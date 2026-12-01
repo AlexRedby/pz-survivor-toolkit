@@ -1,0 +1,124 @@
+require 'ISUI/ISFirearmRadialMenu'
+local F=require 'QueueFirearmRestoration'
+local C={}
+local bodies={['firearm-eject']='ISEjectMagazine',['firearm-insert']='ISInsertMagazine',['firearm-rack']='ISRackFirearm',
+ ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine'}
+local callbacks={['firearm-eject']='onEjectMagazine',['firearm-insert']='onInsertMagazine',['firearm-rack']='onRackGun',
+ ['firearm-reload']='onLoadBulletsIntoFirearm',['firearm-unload']='onUnloadBulletsFromFirearm'}
+local current
+local function hands(player)
+ local primary=player:getPrimaryHandItem()
+ local secondary=player:getSecondaryHandItem()
+ local inv=player:getInventory()
+ return{primary=primary and primary:getID()or false,secondary=secondary and secondary:getID()or false,
+  canonicalPrimary=primary~=nil and inv:getItemById(primary:getID())==primary}
+end
+function C.diagnostics(s)
+ return{body=s.evidence and s.evidence.bodyNative or false,child=s.evidence and s.evidence.childNative or false,
+  tail=s.evidence and s.evidence.tailGate or false}
+end
+local function track(action)
+ local s=current;if not s or action.character~=s.player then return end
+ local evidence,ids=s.evidence,s.ids
+ local gun=action.gun
+ if not gun or gun:getID()~=ids.gunId or gun:getFullType()~=ids.gunType
+     or not isClient()and gun~=s.gun then return end
+ if action==s.body then return evidence.bodyNative end
+ if F.insert(ids.case)and action.Type=='ISRackFirearm'then
+  assert(not s.child or s.child==action,'duplicate native insert rack child');s.child=action
+  if not evidence.childNative then
+   evidence.childNative={type=action.Type,itemId=action.gun:getID(),nativeSource=getFilenameOfClosure(action.complete),
+    sameOperation=action.toolkitQueueOperation==s.body.toolkitQueueOperation and action.toolkitQueueOperation~=nil,initiallyQueued=false}
+  end
+  return evidence.childNative
+ end
+end
+assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-native',{
+ started=function(action)
+  local row=track(action);if not row then return end
+  row.started=true;row.startedAt=getTimestampMs();row.handsAtStart=hands(action.character);row.nativeRef=action.action and tostring(action.action)or false
+ end,
+ begin=function(action,boundary)
+  local row=track(action);if not row or boundary~='perform'then return false end
+  row.performRef=action.action and tostring(action.action)or false;return true
+ end,
+ finish=function(action,boundary,succeeded)
+  local row=track(action);if not row or boundary~='perform'then return end
+  row.completed=succeeded==true and row.nativeRef~=false and row.performRef==row.nativeRef
+  row.finishedAt=getTimestampMs();row.handsAtFinish=hands(action.character);row.elapsedMs=row.startedAt and row.finishedAt-row.startedAt or 0
+ end,
+}))
+local function find(menu,callback,p,gun,mag)
+ local found
+ for _,option in ipairs(menu.options)do
+  if option.onSelect==callback and option.target==p and option.param1==gun and(not mag or option.param2==mag)then
+   assert(not found,'duplicate exact native firearm menu option');found=option
+  end
+  if option.subOption then local nested=find(menu:getSubMenu(option.subOption),callback,p,gun,mag)
+   if nested then assert(not found,'duplicate nested firearm option');found=nested end
+  end
+ end
+ return found
+end
+function C.produce(s,evidence)
+ local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId))
+ assert(SandboxVars.FirearmJamMultiplier==0,'test sandbox requires deterministic native rack ammunition outcome')
+ local mag=ids.magazineId and assert(inv:getItemWithIDRecursiv(ids.magazineId))or nil
+ s.gun=gun;s.evidence=evidence;current=s
+ local source,producer
+ if ids.case=='firearm-radial-insert'then
+  assert(p:getPrimaryHandItem()==gun,'radial requires exact held firearm')
+  local radial=ISFirearmRadialMenu:new(p);radial:fillMenu();local menu=getPlayerRadialMenu(p:getPlayerNum());local chosen
+  for _,slice in ipairs(menu.slices)do local command=slice.command
+   if command[1]and command[2]and command[2].Type=='CInsertMagazine'then assert(not chosen,'duplicate native radial insert');chosen=command end
+  end
+  assert(chosen and chosen[2]:getWeapon()==gun,'actual native radial insert slice unavailable')
+  source=assert(getFilenameOfClosure(chosen[1]));assert(source:match('ISFirearmRadialMenu.lua$'),'radial invoke replaced')
+  chosen[1](chosen[2],chosen[3],chosen[4],chosen[5],chosen[6],chosen[7]);menu:undisplay()
+  producer='ISFirearmRadialMenu.fillMenu/CInsertMagazine'
+ else
+  local name=assert(callbacks[ids.case]);local callback=assert(ISInventoryPaneContextMenu[name])
+  local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{gun},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
+  local option=assert(find(menu,callback,p,gun,mag),'actual exact native firearm option missing');assert(not option.notAvailable,'native firearm option unavailable')
+  source=assert(getFilenameOfClosure(callback));assert(source:match('ActionQueueFirearmRestoration.lua$'),'own firearm context binding unavailable')
+  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8);menu:hideAndChildren()
+  producer='ISInventoryPaneContextMenu.createMenu/'..name
+ end
+ for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do
+  if action.Type==bodies[ids.case]then assert(not s.body,'duplicate firearm body');s.body=action end
+  assert(not(F.insert(ids.case)and action.Type=='ISRackFirearm'),'insert rack must be created by actual native completion')
+ end
+ local body=assert(s.body,'native firearm body missing');assert(body.gun==gun and(not mag or body.magazine==mag),'native firearm exact selection differs')
+ local nativeSource=assert(getFilenameOfClosure(body.complete));assert(nativeSource:match(body.Type..'.lua$'),'native firearm complete replaced')
+ evidence.bodyNative={type=body.Type,itemId=ids.gunId,nativeSource=nativeSource}
+ return{producer=producer,jamMultiplier=SandboxVars.FirearmJamMultiplier,bodyType=body.Type,expectedBodyItemId=ids.gunId,selectedGunId=ids.gunId,selectedMagazineId=ids.magazineId or false,
+  menuExact=true,menuSource=source,bodySource=nativeSource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
+end
+function C.tick(s,evidence,queue)
+ for _,action in ipairs(queue.queue)do track(action)end
+ local action=queue.current;local row=action and track(action)
+ if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
+  local gun=assert(s.player:getInventory():getItemWithIDRecursiv(s.ids.gunId))
+  local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
+  evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not F.insert(s.ids.case)or evidence.childNative and evidence.childNative.completed==true}
+  assert(evidence.tailGate.gunReturned and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
+ end
+ if row and action.action and action:isStarted()then
+  row.nativeRef=row.nativeRef or tostring(action.action)
+  row.runningTicks=(row.runningTicks or 0)+1
+  row.lastStartedAt=getTimestampMs()
+  if action==s.body then
+   evidence.bodyProgress=true;evidence.bodyDuration=action.maxTime;evidence.bodyItemId=s.ids.gunId
+  end
+ end
+end
+function C.done(s,evidence)
+ local body=evidence.bodyNative
+ assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')
+ if F.insert(s.ids.case)then
+  local child=assert(evidence.childNative,'actual native insert rack child missing')
+  assert(child.started and child.completed and(child.runningTicks or 0)>0 and child.elapsedMs>0 and child.sameOperation,'native rack child lost operation ancestry or real execution')
+ end
+ current=nil
+end
+return C

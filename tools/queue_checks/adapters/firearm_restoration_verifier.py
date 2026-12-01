@@ -1,0 +1,165 @@
+"""Exact firearm ammunition, consumed inputs, native child ancestry and real execution."""
+from copy import deepcopy
+from math import isfinite
+
+BODY = {'firearm-eject': 'ISEjectMagazine', 'firearm-insert': 'ISInsertMagazine',
+        'firearm-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
+        'firearm-unload': 'ISUnloadBulletsFromFirearm', 'firearm-radial-insert': 'ISInsertMagazine'}
+CALLBACK = {'firearm-eject': 'onEjectMagazine', 'firearm-insert': 'onInsertMagazine',
+            'firearm-rack': 'onRackGun', 'firearm-reload': 'onLoadBulletsIntoFirearm',
+            'firearm-unload': 'onUnloadBulletsFromFirearm'}
+INSERT = {'firearm-insert', 'firearm-radial-insert'}
+EMPTY = dict(count=0, roundChambered=False, spentRoundChambered=False,
+             spentRoundCount=0, containsClip=False, jammed=False)
+
+
+def seed_errors(ids):
+    from .mod_tool_restoration_verifier import row_map
+    try:
+        case = ids['case']; before = ids['baseline']; rows = row_map(before)
+        held = case == 'firearm-radial-insert'; revolver = case in ('firearm-reload', 'firearm-unload')
+        names = ['bagId', 'otherBagId', 'gunId', 'decoyId', 'secondaryId', 'tailId']
+        if not held: names.append('primaryId')
+        if case in INSERT: names.append('magazineId')
+        values = [ids[name] for name in names]
+        if (case not in BODY or any(type(value) is not int or value <= 0 for value in values)
+                or len(set(values)) != len(values) or before['case'] != case
+                or before['bagId'] != ids['bagId'] or before['otherBagId'] != ids['otherBagId']
+                or before['worn'] is not True or before['otherWorn'] is not True
+                or before['primary'] != ids['primaryId'] or before['secondary'] != ids['secondaryId']
+                or held and ids['primaryId'] != ids['gunId']
+                or ids['gunType'] != ('Base.Revolver_Short' if revolver else 'Base.Pistol')
+                or ids['ammoType'] != ('Base.Bullets38' if revolver else 'Base.Bullets9mm')
+                or ids['magazineType'] != 'Base.9mmClip'):
+            return ['Firearm exact seed identities, gun type, ammunition, worn bags or hands differ']
+        expected_ids = {ids[key] for key in ('gunId', 'decoyId', 'primaryId', 'secondaryId', 'tailId')}
+        required = [('gunId', ids['gunType'], 'root' if held else 'bag'),
+                    ('decoyId', ids['gunType'], 'other'), ('secondaryId', 'Base.Pencil', 'root'),
+                    ('tailId', 'Base.WaterBottle', 'root')]
+        if not held: required.append(('primaryId', 'Base.Book', 'root'))
+        if case in INSERT:
+            required.append(('magazineId', ids['magazineType'], 'other'))
+            expected_ids.add(ids['magazineId'])
+            if rows[ids['magazineId']]['count'] != 3:
+                return ['Exact inserted magazine must start with the native rack test rounds']
+        if case == 'firearm-reload':
+            bullets = ids['bulletIds']
+            if (type(bullets) is not list or len(bullets) != 2 or len(set(bullets)) != 2
+                    or any(type(value) is not int or value <= 0 or value in set(values) for value in bullets)):
+                return ['Reload must consume distinct exact loose rounds from the other bag']
+            expected_ids.update(bullets)
+            for ident in bullets:
+                item = rows[ident]
+                if item['type'] != ids['ammoType'] or item['container'] != 'other' or item['favorite'] is not True:
+                    return ['Exact loose round source differs']
+        for name, kind, container in required:
+            item = rows[ids[name]]
+            if (item['type'] != kind or item['container'] != container or item['favorite'] is not True
+                    or type(item['condition']) is not int or item['condition'] <= 0):
+                return ['Exact firearm input, decoy, prior hands or independent tail seed differs']
+        if rows.keys() != expected_ids or rows[ids['tailId']]['amount'] != 1:
+            return ['Firearm watched inventory or native independent drink seed differs']
+        ammunition = dict(EMPTY)
+        if case in ('firearm-eject', 'firearm-rack'): ammunition.update(count=3, containsClip=True)
+        if case == 'firearm-unload': ammunition['count'] = 2
+        if rows[ids['gunId']]['ammunition'] != ammunition or rows[ids['decoyId']]['ammunition'] != EMPTY:
+            return ['Selected firearm native ammunition seed or same-type decoy differs']
+        return []
+    except (KeyError, TypeError, ValueError):
+        return ['Malformed firearm restoration seed']
+
+
+def result_errors(ids, result, *, authority):
+    from .mod_tool_restoration_verifier import row_map
+    try:
+        case = ids['case']; before = row_map(ids['baseline']); after = row_map(result)
+        expected = deepcopy(ids['baseline']); expected['authority'] = authority
+        consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case == 'firearm-reload' else set()
+        expected['items'] = [item for item in expected['items'] if item['id'] not in consumed]
+        for item in expected['items']:
+            if item['id'] == ids['tailId']: item['amount'] = 0
+            if item['id'] == ids['gunId']:
+                ammo = item['ammunition']
+                if case in INSERT or case == 'firearm-rack': ammo.update(count=2, roundChambered=True, containsClip=True)
+                elif case == 'firearm-eject': ammo.update(count=0, containsClip=False)
+                elif case == 'firearm-reload': ammo['count'] = 2
+                elif case == 'firearm-unload': ammo['count'] = 0
+                else: return ['Unknown firearm case']
+        outputs = [item for ident, item in after.items() if ident not in before]
+        count = 1 if case == 'firearm-eject' else 2 if case == 'firearm-unload' else 0
+        if len(outputs) != count:
+            return ['Native magazine/round output count differs']
+        for item in outputs:
+            required = {'id', 'type', 'container', 'favorite', 'condition'}
+            if case == 'firearm-eject': required.add('count')
+            if (set(item) != required or item['container'] != 'root' or item['favorite'] is not False
+                    or type(item['condition']) is not int or item['condition'] <= 0
+                    or item['id'] in (ids['bagId'], ids['otherBagId'])
+                    or item['type'] != (ids['magazineType'] if case == 'firearm-eject' else ids['ammoType'])
+                    or case == 'firearm-eject' and item['count'] != 3):
+                return ['Native exact firearm output type, ammunition or ownership differs']
+        expected['items'].extend(outputs); expected['items'].sort(key=lambda item: item['id'])
+        if result != expected:
+            return ['Exact firearm return, native ammunition, paid inputs, decoy, restored hands or tail differs']
+        return []
+    except (KeyError, TypeError, ValueError):
+        return ['Malformed firearm restoration result']
+
+
+def native_errors(row, kind, ident):
+    if (row['type'] != kind or row['itemId'] != ident or row['started'] is not True or row['completed'] is not True
+            or not row['nativeSource'].endswith(kind + '.lua')
+            or type(row['nativeRef']) is not str or row['nativeRef'] in ('', 'nil')
+            or row['performRef'] != row['nativeRef'] or type(row['runningTicks']) is not int or row['runningTicks'] <= 0
+            or any(type(row[key]) not in (int, float) or not isfinite(row[key]) for key in ('startedAt', 'finishedAt', 'elapsedMs'))
+            or row['elapsedMs'] <= 0 or row['finishedAt'] - row['startedAt'] != row['elapsedMs']):
+        return ['Genuine native firearm animation start, elapsed execution or completion missing']
+    return []
+
+
+def evidence_errors(row, ids, selection):
+    from .mod_tool_restoration_verifier import loan_transfer_errors, transfer_seen, NATIVE_TRANSFER_FIELDS
+    try:
+        case = ids['case']; held = case == 'firearm-radial-insert'
+        producer = 'ISFirearmRadialMenu.fillMenu/CInsertMagazine' if held else 'ISInventoryPaneContextMenu.createMenu/' + CALLBACK[case]
+        source = 'ISFirearmRadialMenu.lua' if held else 'ActionQueueFirearmRestoration.lua'
+        if (row['case'] != case or row['before'] != ids['baseline'] or row['producer'] != producer
+                or row['bodyType'] != BODY[case] or row['bodyItemId'] != ids['gunId']
+                or row['selectedGunId'] != ids['gunId'] or row['selectedMagazineId'] != ids.get('magazineId', False)
+                or row['jamMultiplier'] != 0 or row['menuExact'] is not True or row['noP4'] is not True
+                or not row['menuSource'].endswith(source) or not row['bodySource'].endswith(BODY[case] + '.lua')
+                or row['bodyProgress'] is not True or row['bodyDuration'] != -1 or row['tailProgress'] is not True
+                or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
+                or type(row['editorTicks']) is not int or row['editorTicks'] <= 0 or row['diagnostics']['blocked']):
+            return ['Actual firearm menu, exact native animation body, editor, independent tail or no-P4 evidence differs']
+        errors = native_errors(row['bodyNative'], BODY[case], ids['gunId'])
+        gate = row['tailGate']
+        if gate['gunReturned'] is not True or gate['childCompleted'] is not True:
+            errors.append('Independent tail overtook firearm return or native child')
+        if case in INSERT:
+            child = row['childNative']
+            errors.extend(native_errors(child, 'ISRackFirearm', ids['gunId']))
+            if (child['sameOperation'] is not True or child['initiallyQueued'] is not False
+                    or gate['at'] < child['finishedAt']
+                    or any(action['type'] == 'ISRackFirearm' for action in row['actions'])):
+                errors.append('Real dynamically inserted native rack child lost operation ancestry or tail order')
+        elif 'childNative' in row:
+            errors.append('Unexpected native firearm child evidence')
+        actions = row['actions']
+        if sum(action['type'] == BODY[case] for action in actions) != 1:
+            errors.append('Exact native firearm body missing or duplicated')
+        errors.extend(loan_transfer_errors(row, ids, [] if held else [ids['gunId']]))
+        if any(not NATIVE_TRANSFER_FIELDS.issubset(transfer) or not transfer_seen(transfer)
+               for transfer in row['diagnostics']['transfers']):
+            errors.append('Firearm pickup/return requires the genuine exact native transfer lifecycle witness')
+        consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case == 'firearm-reload' else set()
+        for ident in consumed:
+            pickups = [transfer for transfer in row['diagnostics']['transfers'] if transfer['itemId'] == ident]
+            if len(pickups) != 1 or not transfer_seen(pickups[0]) or pickups[0]['source'] == pickups[0]['destination']:
+                errors.append('Exact consumed firearm input lacks genuine pickup or was incorrectly returned')
+        allowed = consumed | (set() if held else {ids['gunId']})
+        if any(transfer['itemId'] not in allowed for transfer in row['diagnostics']['transfers']):
+            errors.append('Held firearm, same-type decoy or unrelated item unexpectedly transferred')
+        return errors
+    except (KeyError, TypeError, ValueError):
+        return ['Malformed native firearm restoration evidence']

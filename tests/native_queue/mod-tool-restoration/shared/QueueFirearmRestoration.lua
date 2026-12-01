@@ -1,0 +1,135 @@
+-- Real native firearm effects and exact borrowed gear, shared by client and authority.
+local Base=require 'QueueMedicalMusicRestoration'
+local P=require 'QueueEnergyPlacement'
+local F={}
+function F.insert(case)return case=='firearm-insert'or case=='firearm-radial-insert'end
+local function ammo(gun)
+ return{count=gun:getCurrentAmmoCount(),roundChambered=gun:isRoundChambered(),spentRoundChambered=gun:isSpentRoundChambered(),
+  spentRoundCount=gun:getSpentRoundCount(),containsClip=gun:isContainsClip(),jammed=gun:isJammed()}
+end
+function F.snapshot(s)
+ local p,ids=s.player,s.ids;local inv=p:getInventory()
+ local bag,other=Base.find(p,ids.bagId),Base.find(p,ids.otherBagId)
+ local gun=inv:getItemWithIDRecursiv(ids.gunId)
+ if not bag or not other or not gun then return end
+ local rows={}
+ local function scan(container)
+  local items=container:getItems()
+  for i=0,items:size()-1 do local item=items:get(i)
+   if ids.types[item:getFullType()]then
+    local row={id=item:getID(),type=item:getFullType(),favorite=item:isFavorite(),condition=item:getCondition(),
+     container=container==inv and'root'or container==bag:getItemContainer()and'bag'or container==other:getItemContainer()and'other'or'foreign'}
+    if instanceof(item,'HandWeapon')then row.ammunition=ammo(item)
+    elseif item:getFullType()==ids.magazineType then row.count=item:getCurrentAmmoCount()end
+    local fluid=item:getFluidContainer();if fluid then row.amount=fluid:getAmount()end
+    rows[#rows+1]=row
+   end
+   if instanceof(item,'InventoryContainer')then scan(item:getItemContainer())end
+  end
+ end
+ scan(inv);table.sort(rows,function(a,b)return a.id<b.id end)
+ return{case=ids.case,bagId=ids.bagId,otherBagId=ids.otherBagId,worn=p:getWornItems():contains(bag),otherWorn=p:getWornItems():contains(other),
+  primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,
+  secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false,items=rows}
+end
+function F.prepare(p,case,at,proof)
+ assert(not isClient()and P.atCentered(p,at)and not p:getPrimaryHandItem()and not p:getSecondaryHandItem(),'firearm seed authority, placement or hands differ')
+ if not isServer()then getSandboxOptions():getOptionByName('FirearmJamMultiplier'):setValue(0);getSandboxOptions():toLua()end
+ assert(SandboxVars.FirearmJamMultiplier==0,'firearm test sandbox native jam multiplier differs')
+ local inv=p:getInventory();local bag=assert(inv:AddItem('Base.Bag_Military'));local other=assert(inv:AddItem('Base.Bag_FannyPackFront'))
+ assert(not p:getWornItem(bag:canBeEquipped())and not p:getWornItem(other:canBeEquipped()),'firearm bag slots occupied')
+ bag:getItemContainer():setExplored(true);other:getItemContainer():setExplored(true)
+ local ids={case=case,placement=P.target(at),placementProof=proof,bagId=bag:getID(),otherBagId=other:getID(),owned={},bulletIds={},types={}}
+ local function add(key,kind,container)
+  local item=assert(container:AddItem(kind));item:setFavorite(true);if key then ids[key]=item:getID()end
+  ids.types[kind]=true;ids.owned[tostring(item:getID())]=true;return item
+ end
+ local revolver=case=='firearm-reload'or case=='firearm-unload'
+ local held=case=='firearm-radial-insert'
+ local gun=add('gunId',revolver and'Base.Revolver_Short'or'Base.Pistol',held and inv or bag:getItemContainer())
+ local decoy=add('decoyId',gun:getFullType(),other:getItemContainer())
+ for _,item in ipairs({gun,decoy})do
+  item:setCurrentAmmoCount(0);item:setRoundChambered(false);item:setSpentRoundChambered(false);item:setSpentRoundCount(0);item:setContainsClip(false);item:setJammed(false)
+ end
+ ids.gunType=gun:getFullType();ids.ammoType=gun:getAmmoType():getItemKey();ids.types[ids.ammoType]=true
+ ids.magazineType='Base.9mmClip';ids.types[ids.magazineType]=true
+ if F.insert(case)then
+  local mag=add('magazineId',ids.magazineType,other:getItemContainer());mag:setCurrentAmmoCount(3)
+  assert(gun:getMagazineType()==ids.magazineType and gun:getBestMagazine(p)==mag,'native exact magazine selection differs')
+ elseif case=='firearm-eject'or case=='firearm-rack'then gun:setContainsClip(true);gun:setCurrentAmmoCount(3)
+ elseif case=='firearm-reload'then
+  assert(not gun:getMagazineType()and not gun:haveChamber(),'native reload control must be a non-chamber revolver')
+  for i=1,2 do local bullet=add(nil,ids.ammoType,other:getItemContainer());ids.bulletIds[#ids.bulletIds+1]=bullet:getID()end
+ elseif case=='firearm-unload'then assert(not gun:getMagazineType()and not gun:haveChamber(),'native unload control must be a non-chamber revolver');gun:setCurrentAmmoCount(2)
+ else error('unsupported firearm case')end
+ if not held then add('primaryId','Base.Book',inv)else ids.primaryId=ids.gunId end
+ add('secondaryId','Base.Pencil',inv)
+ local tail=add('tailId','Base.WaterBottle',inv);tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
+ p:setWornItem(bag:canBeEquipped(),bag);p:setWornItem(other:canBeEquipped(),other)
+ p:setPrimaryHandItem(assert(inv:getItemWithIDRecursiv(ids.primaryId)));p:setSecondaryHandItem(assert(inv:getItemWithIDRecursiv(ids.secondaryId)))
+ if isServer()then
+  local items=inv:getItems();for i=0,items:size()-1 do local item=items:get(i)
+   if item==bag or item==other or ids.owned[tostring(item:getID())]then sendAddItemToContainer(inv,item)end
+  end
+  sendClothing(p,bag:canBeEquipped(),bag);sendClothing(p,other:canBeEquipped(),other);sendEquip(p)
+ end
+ local s={player=p,ids=ids};ids.baseline=assert(F.snapshot(s));return s
+end
+function F.resolve(p,ids)
+ local s={player=p,ids=ids};local row=F.snapshot(s)
+ if row and Base.same(row,ids.baseline)then return s end
+end
+function F.verify(s)
+ local row=F.snapshot(s);if not row then return end
+ local ids=s.ids;local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
+ expected.items={};local known={};local consumed={}
+ if F.insert(ids.case)then consumed[ids.magazineId]=true end
+ if ids.case=='firearm-reload'then for _,id in ipairs(ids.bulletIds)do consumed[id]=true end end
+ for _,item in ipairs(ids.baseline.items)do
+  known[item.id]=true
+  if not consumed[item.id]then
+   local copy={};for key,value in pairs(item)do copy[key]=value end
+   if item.id==ids.tailId then copy.amount=0 end
+   if item.id==ids.gunId then
+    copy.ammunition={};for key,value in pairs(item.ammunition)do copy.ammunition[key]=value end
+    local a=copy.ammunition
+    if F.insert(ids.case)or ids.case=='firearm-rack'then a.count=2;a.roundChambered=true;a.containsClip=true
+    elseif ids.case=='firearm-eject'then a.count=0;a.containsClip=false
+    elseif ids.case=='firearm-reload'then a.count=2
+    elseif ids.case=='firearm-unload'then a.count=0 end
+   end
+   expected.items[#expected.items+1]=copy
+  end
+ end
+ local outputs={};for _,item in ipairs(row.items)do if not known[item.id]then outputs[#outputs+1]=item end end
+ local count=ids.case=='firearm-eject'and 1 or ids.case=='firearm-unload'and 2 or 0
+ if #outputs~=count then return end
+ for _,item in ipairs(outputs)do
+  if item.container~='root'or item.favorite~=false or item.condition<=0 then return end
+  if ids.case=='firearm-eject'then if item.type~=ids.magazineType or item.count~=3 then return end
+  elseif item.type~=ids.ammoType then return end
+  expected.items[#expected.items+1]=item
+ end
+ table.sort(expected.items,function(a,b)return a.id<b.id end)
+ if not Base.same(row,expected)then return end
+ for _,item in ipairs(outputs)do ids.owned[tostring(item.id)]=true end
+ row.authority=not isClient();s.verified=true;s.final=row;return row
+end
+function F.dispose(s)
+ assert(s.verified,'unverified firearm cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()
+ assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==ids.primaryId and p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()==ids.secondaryId,'firearm final hand identity differs')
+ p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
+ local remove={}
+ for _,row in ipairs(s.final.items)do
+  assert(ids.owned[tostring(row.id)],'foreign firearm cleanup')
+  local item=assert(inv:getItemWithIDRecursiv(row.id));if item:getContainer()==inv then remove[#remove+1]=item end
+ end
+ for _,id in ipairs({ids.bagId,ids.otherBagId})do
+  local bag=assert(Base.find(p,id));p:removeWornItem(bag,false)
+  if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end
+  remove[#remove+1]=bag
+ end
+ for _,item in ipairs(remove)do inv:Remove(item);if isServer()then sendRemoveItemFromContainer(inv,item)end end
+ if isServer()then sendEquip(p)end
+end
+return F

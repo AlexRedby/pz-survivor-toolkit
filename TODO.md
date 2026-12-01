@@ -25,7 +25,7 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Move eject, insert, rack, reload and unload to the shared return mechanism. Preserve native rack after insert or reload and the deferred magazine selection after eject. Batch context and radial paths with exact round counts and hand state in SP and menu Host without P4.
+  - Qualify combined SmartRadial reload, later same-gun consumers, and interrupted firearm preparation or chambering before extending ordinary context-menu returns to those cases.
   - Extend attachment restoration to bulk removal and interrupted preparation or work with ForceReequip. Verify that partially completed gear preparation, the actual part outcome and later explicit equipment choices stay consistent.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 

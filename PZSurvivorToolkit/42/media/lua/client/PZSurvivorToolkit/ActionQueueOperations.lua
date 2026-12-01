@@ -549,6 +549,8 @@ ISTimedActionQueue.addAfter = function(previous, action)
         previous.toolkitQueueLinked, added.toolkitQueueLinked = true, true
         if titleScope then titleScope[queue] = nil end
         rememberTitle(added)
+        local scrap = PZSurvivorToolkit.ActionQueueWorldScrap
+        if scrap and scrap.observeNativeChild then pcall(scrap.observeNativeChild,previous,added,queue) end
     end
     return queue, added
 end
