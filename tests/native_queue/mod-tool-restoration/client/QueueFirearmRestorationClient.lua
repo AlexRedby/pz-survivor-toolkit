@@ -5,7 +5,11 @@ local bodies={['firearm-eject']='ISEjectMagazine',['firearm-insert']='ISInsertMa
  ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine',['firearm-smart-reload']='ISInsertMagazine'}
 local callbacks={['firearm-eject']='onEjectMagazine',['firearm-insert']='onInsertMagazine',['firearm-rack']='onRackGun',
  ['firearm-reload']='onLoadBulletsIntoFirearm',['firearm-unload']='onUnloadBulletsFromFirearm'}
+for _,stage in ipairs({'prep','body','rack'})do for _,suffix in ipairs({'','-force'})do
+ local case='firearm-insert-stop-'..stage..suffix;bodies[case]='ISInsertMagazine';callbacks[case]='onInsertMagazine'
+end end
 local current
+local Stops=require 'QueueFirearmStopsClient'
 local function hands(player)
  local primary=player:getPrimaryHandItem()
  local secondary=player:getSecondaryHandItem()
@@ -37,6 +41,7 @@ end
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-native',{
  started=function(action)
   local s=current
+  if s then Stops.started(s,action)end
   if s and s.ids.case=='firearm-smart-reload'and action.character==s.player then
    if action.Type=='ISEquipWeaponAction'then
     s.evidence.equipStarts[#s.evidence.equipStarts+1]={itemId=action.item and action.item:getID()or false,primary=action.primary==true,twoHands=action.twoHands==true,at=getTimestampMs()}
@@ -49,10 +54,12 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-
   row.started=true;row.startedAt=getTimestampMs();row.handsAtStart=hands(action.character);row.nativeRef=action.action and tostring(action.action)or false
  end,
  begin=function(action,boundary)
+  if current then Stops.boundary(current,action,boundary,false)end
   local row=track(action);if not row or boundary~='perform'then return false end
   row.performRef=action.action and tostring(action.action)or false;return true
  end,
  finish=function(action,boundary,succeeded)
+  if current then Stops.boundary(current,action,boundary,succeeded)end
   local row=track(action);if not row or boundary~='perform'then return end
   row.completed=succeeded==true and row.nativeRef~=false and row.performRef==row.nativeRef
   row.finishedAt=getTimestampMs();row.handsAtFinish=hands(action.character);row.elapsedMs=row.startedAt and row.finishedAt-row.startedAt or 0
@@ -74,7 +81,7 @@ function C.produce(s,evidence)
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId))
  assert(SandboxVars.FirearmJamMultiplier==0,'test sandbox requires deterministic native rack ammunition outcome')
  local mag=ids.magazineId and assert(inv:getItemWithIDRecursiv(ids.magazineId))or nil
- s.gun=gun;s.evidence=evidence;current=s
+ s.gun=gun;s.evidence=evidence;current=s;Stops.prepare(s)
  local source,producer
  if ids.case=='firearm-smart-reload'then
   assert(getActivatedMods():contains('SmartRadialMenu'),'installed SmartRadial required')
@@ -144,8 +151,10 @@ function C.tick(s,evidence,queue)
    evidence.bodyProgress=true;evidence.bodyDuration=action.maxTime;evidence.bodyItemId=s.ids.gunId
   end
  end
+ Stops.tick(s,queue)
 end
 function C.done(s,evidence)
+ if F.stopStage(s.ids.case)then Stops.done(s);current=nil;return end
  local body=evidence.bodyNative
  assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')
  if F.insert(s.ids.case)then

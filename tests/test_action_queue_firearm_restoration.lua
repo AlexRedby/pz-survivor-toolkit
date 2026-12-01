@@ -364,6 +364,158 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
     assert(p.readItem==tail and p.readCount==1,'independent tail changed its native effect')
 end
 
+-- Run input is the stock firearm interruption: insert/rack allow walking.
+-- Java's input decision/removal is modeled; all Lua stop/reset paths are real.
+local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
+    local f,gun,clip,primary,secondary,tail=fixture(client,true,queueEnabled)
+    local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
+    e.PZSurvivorToolkit.Settings.forceReequip=function()return force end
+    local moving=false
+    p.isPlayerMoving=function()return moving end
+    p.pressedMovement=function()return moving end
+    p.isRunning=function()return moving end
+    e.ISInventoryPaneContextMenu.onInsertMagazine(p,gun,clip)
+    e.ISInventoryPaneContextMenu.readItem(tail,0)
+    local insert,equip
+    local function start(row)
+        f.start(row)
+        if row.Type=='ISInsertMagazine' or row.Type=='ISRackFirearm' then
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+        end
+        if client and (row.Type=='ISInsertMagazine' or row.Type=='ISRackFirearm') then
+            row.toolkitNativeTransaction=row.Type=='ISInsertMagazine' and 81 or 82
+            row.toolkitNativeKind=row.Type
+            if terminal~='no-start' or row.Type~='ISRackFirearm' then f.acknowledge(row,'started') end
+        end
+    end
+    local function finish(row)
+        if row.Type=='ISInventoryTransferAction' and client then f.deliver(row) end
+        if row.Type=='ISEquipWeaponAction' then
+            if row.item==gun then equip=row end
+            if client then assert(row:complete());f.acknowledge(row,'completed') end
+        elseif row.Type=='ISInsertMagazine' then
+            insert=row
+            if client then row:loadAmmo();f.acknowledge(row,'completed')
+            else row:animEvent('loadFinished',nil) end
+        elseif row.Type=='ISQueueActionsAction' then
+            row:waitToStart();row:waitToStart();row:update()
+        end
+        f.dispatch(row,'perform')
+    end
+    local stopped,trace
+    trace={}
+    for _=1,30 do
+        local row=assert(queue.current,'firearm stop boundary disappeared: '..tostring(client)..'/'..tostring(queueEnabled)..'/'..stage..' '..table.concat(trace,' '))
+        trace[#trace+1]=row.Type
+        start(row)
+        if (stage=='preparation' or stage=='preparation-unverified') and row.Type=='ISEquipWeaponAction' and row.item==gun
+            or stage=='body' and row.Type=='ISInsertMagazine'
+            or (stage=='rack' or stage=='rack-paid') and row.Type=='ISRackFirearm' then
+            stopped=row
+            if row.Type=='ISRackFirearm' then
+                assert(insert and equip and row.gun==gun and gun:isContainsClip()
+                    and not clip.container and not gun:isRoundChambered() and gun:getCurrentAmmoCount()==4,
+                    'generated chamber child lost the exact paid magazine state')
+                assert(not row.stopOnWalk and row.stopOnRun,'stock firearm run interruption flags changed')
+                if stage=='rack-paid' then
+                    -- Authoritative Host payment remains separate from its ACK.
+                    if client then row:rackBullet() else row:animEvent('rackBullet',nil) end
+                    assert(gun:isRoundChambered() and gun:getCurrentAmmoCount()==3)
+                end
+            elseif row.Type=='ISInsertMagazine' then
+                assert(equip and p.primary==gun and clip.container==inventory
+                    and not gun:isContainsClip() and not gun:isRoundChambered(),
+                    'body stop must follow verified paid gun preparation')
+            else
+                assert(p.primary==primary and p.secondary==secondary,'unpaid preparation changed hands')
+                if stage=='preparation-unverified' then
+                    -- A replicated grip is physical state, not evidence that
+                    -- this exact native equip completed successfully.
+                    p.primary=gun
+                end
+            end
+            break
+        end
+        finish(row)
+    end
+    assert(stopped and gun.container==inventory,'stop did not reach paid gun pickup')
+    local gunLocation,clipLocation=gun.container,clip.container
+    local rounds,chamber,contains=gun:getCurrentAmmoCount(),gun:isRoundChambered(),gun:isContainsClip()
+    local stoppedPrimary,stoppedSecondary=p.primary,p.secondary
+    moving=true;assert(stopped.stopOnRun,'stock action does not support run interruption')
+    local tickBoundary=#(f.events.OnTick or {})
+    f.phase(stopped,'stop');f.remove(stopped) -- Java retires without perform/complete.
+    assert(not queue.current and #queue.queue==0 and not p.readItem,'native stop retained the independent tail')
+    local function poll()
+        queue:tick()
+        local callbacks={}
+        for index=tickBoundary+1,#(f.events.OnTick or {})do callbacks[#callbacks+1]=f.events.OnTick[index] end
+        for _,callback in ipairs(callbacks)do callback() end
+    end
+    poll()
+    assert(not queue.current and p.primary==stoppedPrimary and p.secondary==stoppedSecondary,
+        'ForceReequip interrupted ongoing movement')
+    moving=false
+    local manual
+    if laterIntent then
+        manual=f.tool(3795,'Base.Hammer',inventory)
+        e.ISInventoryPaneContextMenu.OnPrimaryWeapon({manual},0)
+    end
+    if client and stage~='preparation' and stage~='preparation-unverified' then
+        poll()
+        assert((manual or not queue.current) and p.primary==stoppedPrimary and p.secondary==stoppedSecondary,
+            'missing native cancellation receipt restored firearm hands')
+        for _,callback in ipairs(f.events.OnServerCommand or {})do
+            callback('PZSurvivorToolkitActions','State',{protocol=1,player=p:getOnlineID(),
+                transaction=stopped.toolkitNativeTransaction,kind=stopped.Type,
+                token='00000000-0000-0000-0000-000000000002',state='canceled'})
+        end
+        poll()
+        assert((manual or not queue.current) and p.primary==stoppedPrimary and p.secondary==stoppedSecondary,
+            'foreign native cancellation receipt restored firearm hands')
+    end
+    if client and terminal~='missing' and terminal~='no-start' then f.acknowledge(stopped,terminal or 'canceled') end
+    poll()
+    local restore=stage~='preparation' and stage~='preparation-unverified' and force and not laterIntent
+        and (not client or (terminal or 'canceled')=='canceled')
+    for _=1,15 do
+        local row=queue.current
+        if not row then break end
+        assert(row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction'
+            or row.Type=='ISQueueActionsAction','stop replayed firearm work or an inventory return')
+        if row.Type=='ISEquipWeaponAction' then
+            assert(row.item==manual or restore and (row.item==primary or row.item==secondary),
+                'unconfirmed stop manufactured prior-hand restoration')
+        end
+        start(row)
+        if client and row.Type=='ISUnequipAction' then
+            row.toolkitNativeTransaction,row.toolkitNativeKind=89,row.Type
+            f.acknowledge(row,'started');assert(row:complete());f.acknowledge(row,'completed')
+        end
+        finish(row)
+    end
+    assert(not queue.current,'hands-only continuation did not settle')
+    assert(p.primary==(manual or (restore and primary or stoppedPrimary))
+        and p.secondary==(restore and secondary or stoppedSecondary),
+        'firearm stop lost paid grip ownership or newer intent: '..tostring(client)..'/'..tostring(queueEnabled)
+            ..'/'..tostring(force)..'/'..stage..'/'..tostring(terminal))
+    assert(gun.container==gunLocation and clip.container==clipLocation
+        and gun:getCurrentAmmoCount()==rounds and gun:isRoundChambered()==chamber and gun:isContainsClip()==contains,
+        'stop returned pocket gear, refunded consumed input or replayed partial chamber state')
+    assert(not p.readItem and not p.readCount,'native reset replayed the independent tail')
+end
+for _,client in ipairs({false,true})do
+    for _,enabled in ipairs({false,true})do
+        for _,force in ipairs({false,true})do
+            for _,stage in ipairs({'preparation','preparation-unverified','body','rack','rack-paid'})do manualStop(client,enabled,force,stage) end
+        end
+        manualStop(client,enabled,true,'rack','canceled',true)
+        if client then
+            for _,terminal in ipairs({'missing','no-start','completed','rejected'})do manualStop(true,enabled,true,'rack',terminal) end
+        end
+    end
+end
+
 fixture(false,false,true)
 for _,enabled in ipairs({false,true}) do
     check(false,enabled)
@@ -379,4 +531,4 @@ for _,enabled in ipairs({false,true}) do
         consecutiveSelections(client,enabled,false,true)
     end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock insert/reload, consecutive context selections, explicit boundaries, exact receipts and Host grip restoration.') end
+if TestCoverage then TestCoverage('source-contract','passed','Stock insert/reload, context chains, native run stops before/after paid preparation and chamber debit, exact cancellation receipts, pocket state and newer hand intent.') end

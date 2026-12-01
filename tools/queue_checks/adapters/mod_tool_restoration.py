@@ -7,7 +7,7 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'mod-tool-restoration'
 PREFIX = '[MOD_TOOL_RESTORATION] '
-CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'fishing-force-reequip', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-force', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload']
+CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'fishing-force-reequip', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-force', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-prep-force', 'firearm-insert-stop-body', 'firearm-insert-stop-body-force', 'firearm-insert-stop-rack', 'firearm-insert-stop-rack-force']
 
 
 def definitions():
@@ -72,6 +72,8 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('farming_restoration_verifier.py'),
             Path(__file__).with_name('weapon_upgrade_restoration_verifier.py'),
             Path(__file__).with_name('firearm_restoration_verifier.py'),
+            Path(__file__).with_name('firearm_stop_verifier.py'),
+            Path(project) / 'tests/test_firearm_stop_receipts.py',
             Path(project) / 'tests/test_firearm_restoration_receipts.py',
             Path(project) / 'tests/test_farming_restoration_receipts.py']
 

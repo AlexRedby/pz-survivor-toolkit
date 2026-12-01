@@ -21,7 +21,8 @@ local function itemInspector()
     return capacityAdapters
 end
 require = function(module)
-    for _,name in ipairs({'ActionQueueLifecycle','ActionQueueAcknowledgements','ActionQueueOperations','ActionQueueTransfers','ActionQueueRestoration'}) do
+    for _,name in ipairs({'ActionQueueLifecycle','ActionQueueAcknowledgements','ActionQueueOperations','ActionQueueTransfers',
+        'ActionQueueRestoration','ActionQueueNativeStops','ActionQueueFishingRestoration','ActionQueueRadialAlarm'}) do
         if module=='PZSurvivorToolkit/'..name then return PZSurvivorToolkit[name] or project(name) end
     end
     if module == 'PZSurvivorToolkit/ActionQueueOutcomeWait' then

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.68
+
+- ForceReequip can restore the previous hand items after interrupting a firearm action or its queued chambering step. Items already taken from a bag stay in pockets, and any ammunition changes made by the game are kept.
+
 ### 0.2.67
 
 - Keep a borrowed firearm in hand across consecutive eject and insert commands, including SmartRadial reload. Restore the original grip and bag after the last native action. An explicit equipment change between commands keeps its place and the remaining queue continues.

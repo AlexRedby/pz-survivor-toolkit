@@ -2,7 +2,9 @@
 local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
-function F.insert(case)return case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
+function F.stopStage(case)return case:match('^firearm%-insert%-stop%-(%a+)')end
+function F.force(case)return case:match('%-force$')~=nil end
+function F.insert(case)return F.stopStage(case)~=nil or case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
 local function ammo(gun)
  return{count=gun:getCurrentAmmoCount(),roundChambered=gun:isRoundChambered(),spentRoundChambered=gun:isSpentRoundChambered(),
   spentRoundCount=gun:getSpentRoundCount(),containsClip=gun:isContainsClip(),jammed=gun:isJammed()}
@@ -82,7 +84,29 @@ function F.resolve(p,ids)
 end
 function F.verify(s)
  local row=F.snapshot(s);if not row then return end
- local ids=s.ids;local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
+ local ids=s.ids
+ if F.stopStage(ids.case)then
+  local stage=F.stopStage(ids.case);local expected={};for k,v in pairs(ids.baseline)do expected[k]=v end
+  if stage~='prep'and not F.force(ids.case)then
+   if row.secondary~=false and row.secondary~=ids.secondaryId then return end
+   expected.primary=ids.gunId;expected.secondary=row.secondary
+  end
+  expected.items={}
+  for _,item in ipairs(ids.baseline.items)do
+   if stage~='rack'or item.id~=ids.magazineId then
+    local copy={};for k,v in pairs(item)do copy[k]=v end
+    if item.id==ids.gunId or item.id==ids.magazineId then copy.container='root'end
+    if stage=='rack'and item.id==ids.gunId then
+     copy.ammunition={};for k,v in pairs(item.ammunition)do copy.ammunition[k]=v end
+     copy.ammunition.count=3;copy.ammunition.containsClip=true
+    end
+    expected.items[#expected.items+1]=copy
+   end
+  end
+  if not Base.same(row,expected)then return end
+  row.authority=not isClient();s.verified=true;s.final=row;return row
+ end
+ local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
  expected.items={};local known={};local consumed={}
  if F.insert(ids.case)then consumed[ids.magazineId]=true end
  if ids.case=='firearm-reload'then for _,id in ipairs(ids.bulletIds)do consumed[id]=true end end
@@ -118,7 +142,7 @@ function F.verify(s)
 end
 function F.dispose(s)
  assert(s.verified,'unverified firearm cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()
- assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==ids.primaryId and p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()==ids.secondaryId,'firearm final hand identity differs')
+ assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==s.final.primary and(p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false)==s.final.secondary,'firearm final hand identity differs')
  p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
  local remove={}
  for _,row in ipairs(s.final.items)do

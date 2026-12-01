@@ -822,10 +822,11 @@ local function observe(action)
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
-            if episode.mode=='farming' and episode.target.effect=='water' then
-                member.stopPrimaryRevision=revision(actor,true,false)
-                member.stopSecondaryRevision=revision(actor,false,false)
-                member.stopBeforeSecondary=ref(before.secondary and before.secondary.item)
+            if member.primary and (episode.mode=='firearm' or episode.mode=='farming' and episode.target.effect=='water') then
+                member.stopPrimaryRevision=member.revision
+                if member.shared then member.stopPrimaryRevision=revision(actor,true,false) end
+                member.stopSecondaryRevision=member.otherRevision or revision(actor,false,false)
+                member.stopBeforeSecondary=member.beforeOther or ref(before.secondary and before.secondary.item)
             end
             if member.revision==nil then return end
             return {hands=before}
@@ -1930,14 +1931,27 @@ end
 -- Native cancellation clears Java's action list after Base.stop returns. The
 -- optional hands-only continuation waits for that clear and never restores bags,
 -- clothing, outputs or the cancelled world action.
-function Scrap.farmingNativeReset(action,queue)
-    local episode=action[bodyMarker]
-    if not episode or episode.mode~='farming' or episode.target.effect~='water'
-        or not episode.paidSnapshot or episode.completed or episode.performEntered
-        or type(action.usesUsed)~='number' or action.usesUsed<1 or #episode.equipment~=1 then return end
+function Scrap.nativeReset(action,queue,nativeStop)
+    local episode=action[bodyMarker] or action[childMarker]
+    if not episode or #episode.equipment~=1 then return end
     local member=episode.equipment[1]
-    if not member.prepared or member.kind~='ISEquipWeaponAction' or not member.primary
-        or member.twoHands or not same(action.item,member.item) then return end
+    if not member.prepared or member.kind~='ISEquipWeaponAction' or not member.primary or member.twoHands then return end
+    local receipt=episode.receipt
+    if episode.mode=='firearm' then
+        -- The paid equip owns only the old grip. A generated rack has its
+        -- own cancellation receipt even though it shares the insert's token.
+        if not nativeStop or episode.invalid or not episode.paidSnapshot
+            or action.toolkitQueueOperation~=episode.token or not same(action.gun,member.item)
+            or not Toolkit.ActionQueueSettlement.earned(member.handle) then return end
+        if action==episode.nativeChild then
+            if episode.childCompleted or not episode.completed
+                or not episode.target.binding.acceptsChild(episode.target,action) then return end
+            receipt=episode.childReceipt
+        elseif action~=episode.body or episode.completed or episode.performEntered then return end
+    elseif episode.mode=='farming' and episode.target.effect=='water' then
+        if not episode.paidSnapshot or episode.completed or episode.performEntered
+            or type(action.usesUsed)~='number' or action.usesUsed<1 or not same(action.item,member.item) then return end
+    else return end
     local item=rootItem(episode,member.item)
     local other=rootItem(episode,member.afterOther)
     if not item or (member.afterOther and not other) then return end
@@ -1953,7 +1967,7 @@ function Scrap.farmingNativeReset(action,queue)
         primaryRevision=member.stopPrimaryRevision,secondaryRevision=member.stopSecondaryRevision,
         restorePrimary=true,restoreSecondary=member.shared or member.beforeOther~=nil or isClient(),
         deferSecondary=isClient(),
-        receipt=episode.receipt,
+        receipt=receipt,
     })
 end
 

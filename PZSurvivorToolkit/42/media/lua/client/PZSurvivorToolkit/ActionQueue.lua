@@ -437,12 +437,13 @@ ISBaseTimedAction.stop = function(action)
             if loans and loans.movementStopped then pcall(loans.movementStopped, action, queue) end
             Toolkit.ActionQueueCraft.nativeStopped(action)
         end
+        local nativeStop = not (queue.toolkitCancel or queue.toolkitGroupCancel or queue.toolkitResume or queue.toolkitStopIntent or queue.toolkitOutcomeWait)
         clearStop(queue); queue.toolkitGroupCancel = nil
         if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
         local fishing = Toolkit.ActionQueueFishingRestoration
         if fishing then pcall(fishing.nativeReset, action, queue) end
         local world = Toolkit.ActionQueueWorldScrap
-        if world and world.farmingNativeReset then pcall(world.farmingNativeReset, action, queue) end
+        if world and world.nativeReset then pcall(world.nativeReset, action, queue, nativeStop) end
     end
     return stop(action)
 end

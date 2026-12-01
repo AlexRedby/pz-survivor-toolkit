@@ -149,8 +149,8 @@ Events.OnTick.Add(function()
    if delay then delay.poll()end
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1000 then return end
-   assert(evidence.bodyProgress,'native mod tool body did not progress')
-   if ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
+   if not require('QueueFirearmRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
+   if ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
    if module.done then module.done(state,evidence)end;if delay then delay.complete()end
    evidence.diagnostics=diagnostics();raw('SETTLEMENT',{case=ids.case,diagnostics=evidence.diagnostics})
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'mod tool return left blocked debt')

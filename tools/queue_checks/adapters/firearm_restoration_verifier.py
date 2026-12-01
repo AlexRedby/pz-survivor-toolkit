@@ -9,6 +9,10 @@ CALLBACK = {'firearm-eject': 'onEjectMagazine', 'firearm-insert': 'onInsertMagaz
             'firearm-rack': 'onRackGun', 'firearm-reload': 'onLoadBulletsIntoFirearm',
             'firearm-unload': 'onUnloadBulletsFromFirearm'}
 INSERT = {'firearm-insert', 'firearm-radial-insert', 'firearm-smart-reload'}
+from .firearm_stop_verifier import CASES as STOP_CASES
+BODY.update({case: 'ISInsertMagazine' for case in STOP_CASES})
+CALLBACK.update({case: 'onInsertMagazine' for case in STOP_CASES})
+INSERT.update(STOP_CASES)
 EMPTY = dict(count=0, roundChambered=False, spentRoundChambered=False,
              spentRoundCount=0, containsClip=False, jammed=False)
 
@@ -73,6 +77,9 @@ def seed_errors(ids):
 def result_errors(ids, result, *, authority):
     from .mod_tool_restoration_verifier import row_map
     try:
+        if ids['case'] in STOP_CASES:
+            from .firearm_stop_verifier import result_errors as check
+            return check(ids, result, authority=authority)
         case = ids['case']; before = row_map(ids['baseline']); after = row_map(result)
         expected = deepcopy(ids['baseline']); expected['authority'] = authority
         consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case == 'firearm-reload' else set()
@@ -121,6 +128,9 @@ def native_errors(row, kind, ident):
 
 def evidence_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import loan_transfer_errors, transfer_seen, NATIVE_TRANSFER_FIELDS
+    if ids['case'] in STOP_CASES:
+        from .firearm_stop_verifier import evidence_errors as check
+        return check(row, ids, selection)
     try:
         case = ids['case']; held = case == 'firearm-radial-insert'
         smart = case == 'firearm-smart-reload'
