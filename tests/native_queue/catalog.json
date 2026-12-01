@@ -1,6 +1,12 @@
 {
   "schema": 1,
   "suites": {
+    "extra-info-join": {
+      "status": "ready",
+      "clients": 2,
+      "default_mods": ["ZombieBuddy", "PZToolkitJavaPatches"],
+      "cases": [{"id": "ordinary-join", "producer": "fixture", "capability": "effect", "kinds": ["mp"], "languages": ["EN", "RU"], "modes": ["native"]}]
+    },
     "vehicle-diagnostics": {
       "status": "ready",
       "clients": 1,

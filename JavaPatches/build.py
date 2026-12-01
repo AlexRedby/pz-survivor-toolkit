@@ -229,6 +229,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.VehicleDoorwayReadinessTest'] = 'VEHI
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionCameraTest'] = 'VEHICLE_TRANSITION_CAMERA_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VideoChecks'] = 'VIDEO_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.BarricadedDoorPathChecks'] = 'BARRICADED_DOOR_PATH_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.PlayerJoinExtraInfoChecks'] = 'PLAYER_JOIN_EXTRA_INFO_PASS'
 # Workshop-dependent checks require an explicit --test; --check keeps its game-only inputs.
 EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
                         'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',

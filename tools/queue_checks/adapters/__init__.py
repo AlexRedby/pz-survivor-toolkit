@@ -20,6 +20,7 @@ MODULES['claimed-return'] = 'claimed_return'
 MODULES['razor-restoration'] = 'razor_restoration'
 MODULES['generator-drop'] = 'generator_drop'
 MODULES['generator-recovery'] = 'generator_recovery'
+MODULES['extra-info-join'] = 'extra_info_join'
 
 
 def get(suite):
