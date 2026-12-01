@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.28
+
+- With Vanilla Vehicles Animated, Toolkit aligns headlight and reverse beams with the lamp faces on supported models, including the raised headlights on the SportsCar.
+
 ### 0.2.27
 
 - Without P4, running during tool collection for a pinned recipe returns tools already picked up to their original bags. In Host, a tool whose transfer was interrupted can also return once the server confirms the pickup and the tool arrives in inventory.

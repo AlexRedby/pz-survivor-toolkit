@@ -1,4 +1,13 @@
 local F={}
+F.lampViews={
+ {script='Base.SportsCar',face='front'}, {script='Base.SportsCar',face='rear'},
+ {script='Base.PickUpTruck',face='front'}, {script='Base.PickUpTruck',face='rear'},
+}
+function F.lampDirection(road, face)
+ local horizontal=road=='W' or road=='E'
+ if face=='front' then return horizontal and 'E' or 'S' end
+ return horizontal and 'W' or 'N'
+end
 F.settleMilliseconds=750
 F.settleSamples=15
 function F.newPositionSettlement(target)

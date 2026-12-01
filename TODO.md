@@ -112,10 +112,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 - [ ] Resolve the remaining SP cart visual-equivalence limits during the next coordinated cart run: use matched cart/no-cart injury/healing references to assess subtle mild limp and anatomical side, and views exposing both hands to check hidden contact geometry. Reuse the reviewed 48-scene bank as historical 67-mod evidence; its sampled, single-camera review found no gross failures but did not establish exact native-animation equivalence or hidden geometry. Retain `geometryVerified=false` and `animationEquivalencePass=false` until those specific gates pass.
 - [ ] Add and qualify complete-pack menu-Host injury banks for metal/shopping carts and matched-effective-weight cart/no-cart Walk/Run/Sprint speed comparisons for all three variants. The current Host injury fixture covers the wooden variant only.
 
-### Sport headlight push-button cycle
-
-- [ ] Extend the Host sport capture to held/released appearance at all four scales. Current complete-pack SP/Host combined dashboard runs have clean runtime and exact restored state; reviewed SP footage covers held/released off/low/high at four scales, while reviewed Host footage covers the standard-scale cycle and server power acknowledgements. Keep the VVA-pair coexistence gate below separate; these runs do not establish that pair's compatibility.
-
 ### Vehicle door clipping
 
 - [ ] Keep the character clear of the driver door on VVA CarNormal and SportsCar. The swinging door clips the stationary driver before entry and after exit. With the door fully open, the head crosses its frame and raised window during CarNormal entry and SportsCar exit. Check the full sequence from the driver side, including interruption, and preserve planted-foot contact on StepVan.
@@ -150,7 +146,7 @@ Prepare fixtures before launch where possible; add them to compatible inventory/
 
 ### Vanilla vehicle visuals
 
-- [ ] After installation is requested, check the selected VVA/Animated Vehicle Parts Fix pair on macOS B42.21 in isolated full-pack SP/Host saves: removed hood/door interiors, running-engine unload/reload, Toolkit door controls and headlight/reverse-light alignment, plus a second Host player’s animation visibility. The fix rebuilds the native light list and VVA replaces vehicle models; static source review does not establish visual compatibility or MP animation synchronization.
+- [ ] After installation is requested, check the selected VVA/Animated Vehicle Parts Fix pair in isolated full-pack macOS SP/Host saves on the current build. Inspect interiors with the hood and doors removed, unload and reload a running vehicle, and check animation visibility from a second Host client.
 
 ## Reproductions requiring missing inputs or specific peers
 

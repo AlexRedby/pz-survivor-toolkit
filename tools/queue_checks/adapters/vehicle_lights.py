@@ -1,6 +1,7 @@
 """Open-road night capture through the shared native lifecycle; no lighting replacements."""
 from pathlib import Path
 import json
+import math
 import os
 import re
 import shutil
@@ -10,6 +11,12 @@ import zipfile
 
 MARKER = '[VEHICLE_LIGHTS] '
 PHASES = ['off', 'original_low', 'original_high', 'low', 'high', 'reverse_low', 'reverse_high', 'restored', 'close_low', 'close_no_spill', 'off_after']
+SCALES = ('0.75x', '1x', '1.4x', '2x')
+
+
+def _dashboard_rows(text):
+    return [(match, dict(re.findall(r'(\w+)=([^\s]+)', match.group(2))))
+            for match in re.finditer(re.escape(MARKER) + r'DASHBOARD (\S+) ([^\n]*)', text)]
 
 
 def definitions():
@@ -32,9 +39,16 @@ def validate_selection(selection):
     if selection['kind'] == 'mp' and not selection.get('options', {}).get('mp_host'):
         raise ValueError('Vehicle lights MP uses native menu Host')
     options = selection['options']
-    for key in ('dashboard', 'origins', 'dashboard_compare', 'rotary', 'rocker', 'push'):
+    for key in ('dashboard', 'origins', 'dashboard_compare', 'rotary', 'rocker', 'push', 'lamp_views', 'passenger_proof'):
         if key in options and type(options[key]) is not bool:
             raise ValueError('Vehicle lights ' + key + ' must be boolean')
+    if options.get('lamp_views'):
+        if not {'VanillaVehiclesAnimated', 'AnimatedVehiclePartsFix'} <= set(selection['mods']):
+            raise ValueError('Lamp views require the selected VVA and Animated Vehicle Parts Fix models')
+        if any(options.get(key) for key in ('dashboard', 'origins', 'dashboard_compare', 'rotary', 'rocker', 'push')):
+            raise ValueError('Lamp views own the camera, vehicle sequence and forward/reverse inputs')
+    if options.get('passenger_proof') and not (options.get('lamp_views') and selection['kind'] == 'mp' and 'RealisticDash' in selection['mods']):
+        raise ValueError('Passenger door proof requires RealisticDash and the Host lamp views')
     if any(options.get(key) for key in ('rotary', 'rocker', 'push')):
         if not options.get('dashboard') or 'RealisticDash' not in selection['mods']:
             raise ValueError('Dashboard controls require dashboard=true and RealisticDash')
@@ -91,6 +105,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             'dashboard': selection['options'].get('dashboard', False),
             'origins': selection['options'].get('origins', False),
             'dashboardCompare': selection['options'].get('dashboard_compare', False),
+            'lampViews': selection['options'].get('lamp_views', False),
+            'passengerProof': selection['options'].get('passenger_proof', False),
             'rotary': selection['options'].get('rotary', False),
             'rocker': selection['options'].get('rocker', False),
             'push': selection['options'].get('push', False)}) + '\n')
@@ -117,11 +133,53 @@ def complete(selection, role, text):
     return role == 'client1' and text.count(MARKER + 'COMPLETE road') == 1
 
 
+def _lamp_view_issues(root, text, spawned):
+    issues = []
+    tag = re.escape(MARKER)
+    views = re.findall(tag + r'LAMP_VIEW script=(\S+) face=(\w+) view=(\w+) facing=(true|false) popup=(\S+) id=(-?\d+) shot=(\S+) elapsedMs=(\d+) probe=(.+)', text)
+    origins = re.findall(tag + r'LAMP_ORIGIN script=(\S+) model=(\S+) face=(\w+) view=(\w+) part=(\w+) active=true error=(\S+)', text)
+    models = {'Base.SportsCar': 'VVA_Vehicles_Sport', 'Base.PickUpTruck': 'VVA_Vehicles_Pickup'}
+    scenes = [(script, face) for script in models for face in ('front', 'rear')]
+    expected = [(script, face, view) for script, face in scenes for view in ('lens', 'beam')]
+    if [v[:3] for v in views] != expected:
+        issues.append('Missing ordered VVA lamp face and beam views')
+    expected_parts = [(script, face, view, 'Headlight' + ('Rear' if face == 'rear' else '') + side)
+                      for script, face, view in expected for side in ('Left', 'Right')]
+    if [(script, face, view, part) for script, _, face, view, part, _ in origins] != expected_parts:
+        issues.append('Missing active lamp footprints for the recorded VVA views')
+    for script, model, face, view, part, error in origins:
+        try:
+            distance = float(error)
+        except ValueError:
+            distance = math.nan
+        if model.removesuffix('_nr') != models.get(script) or not (0 <= distance < 0.002):
+            issues.append(f'Unqualified {script} {model} {part} {view} footprint: {error}')
+    for script, face, view, facing, popup, identifier, shot, _, probe in views:
+        if facing != 'true':
+            issues.append(f'Camera does not expose {script} {face}')
+        if script == 'Base.SportsCar' and face == 'front' and popup != 'Lights_open/open=true/playing=false/reverse=true/endpoint=true':
+            issues.append(f'Raised front lamp pose unverified: {popup}')
+        if (script, face) not in scenes:
+            continue
+        expected_id = dict(spawned).get(str(scenes.index((script, face)) + 1))
+        filename = f'vehicle-lamps-{script.removeprefix("Base.")}_{face}_{view}.png'
+        if identifier != expected_id or shot != filename or not (root / 'client1/Screenshots' / filename).is_file():
+            issues.append('Missing owned lamp capture ' + filename)
+        values = json.loads(probe)
+        rear = face == 'rear'
+        parts = [values['Headlight' + ('Rear' if rear else '') + side] for side in ('Left', 'Right')]
+        if (not values['driver'] or not values['headlights'] or not all(p['active'] for p in parts)
+                or rear and (values['transmission'] != 'R' or any(p['g'] != 1 or abs(p['distance'] - 12) > .01 for p in parts))):
+            issues.append('Inactive forward or reversing light in ' + filename)
+    return issues
+
+
 def verify(root, selection, catalog):
     root = Path(root); text = (root / 'client1-launch.log').read_text(errors='replace')
     phases = re.findall(re.escape(MARKER) + r'PHASE (\w+) elapsedMs=(\d+) probe=(.+)', text)
     issues = []
-    if [row[0] for row in phases] != PHASES or not complete(selection, 'client1', text) or MARKER + 'FAIL ' in text:
+    lamp_views = selection['options'].get('lamp_views', False)
+    if [row[0] for row in phases] != ([] if lamp_views else PHASES) or not complete(selection, 'client1', text) or MARKER + 'FAIL ' in text:
         issues.append('Missing ordered night road comparison or completion')
     if len(phases) == len(PHASES):
         for name, _, probe in phases:
@@ -154,14 +212,20 @@ def verify(root, selection, catalog):
             issues.append('Missing native ISImage rotary OFF/LOW/HIGH/OFF sequence')
     if selection['options'].get('push'):
         expected = [('off', 'low'), ('low', 'high'), ('high', 'off'), ('off', 'low'), ('low', 'high')]
-        if selection['kind'] == 'sp':
-            expected += [('off', 'low'), ('low', 'high'), ('high', 'off')] * 4
-            for scale in ('0.75x', '1x', '1.4x', '2x'):
-                for mode in ('off', 'low', 'high'):
-                    for name, pressed in ((mode, 'false'), ('pressed_' + mode, 'true')):
-                        if not re.search(re.escape(MARKER + 'PUSH_VIEW sport_scale_' + scale + '_' + name)
-                                         + ' pressed=' + pressed + ' ', text):
-                            issues.append('Missing sport press/release view ' + scale + ' ' + name)
+        expected += [('off', 'low'), ('low', 'high'), ('high', 'off')] * len(SCALES)
+        views = [(f'sport_scale_{scale}_{prefix}{mode}', scale, mode, pressed)
+                 for scale in SCALES for mode in ('off', 'low', 'high')
+                 for prefix, pressed in (('', 'false'), ('pressed_', 'true'))]
+        dashboards = [(match.group(1), fields) for match, fields in _dashboard_rows(text)
+                      if match.group(1).startswith('sport_scale_')]
+        push_views = re.findall(re.escape(MARKER) + r'PUSH_VIEW (sport_scale_\S+) pressed=(true|false) ', text)
+        if ([name for name, _ in dashboards] != [row[0] for row in views]
+                or push_views != [(row[0], row[3]) for row in views]):
+            issues.append('Missing ordered sport all-scale press/release views')
+        for (name, fields), (expected_name, scale, mode, _) in zip(dashboards, views):
+            if (name != expected_name or fields.get('mode') != mode or fields.get('family') != 'sport'
+                    or fields.get('scale') != scale or fields.get('integration') != 'true'):
+                issues.append('Sport capture actual mode/family/scale differs from label ' + name)
         if re.findall(re.escape(MARKER) + r'PUSH_CLICK (off|low|high) (off|low|high)', text) != expected:
             issues.append('Missing sport native click cycle')
     if selection['options'].get('rocker'):
@@ -185,9 +249,28 @@ def verify(root, selection, catalog):
         for flag, family in (('push', 'sport'), ('rocker', 'heavy')):
             if selection['options'].get(flag) and {row[1] for row in requests if row[0] == family} != {'off', 'low', 'high'}:
                 issues.append('Missing server headlight acknowledgement modes for ' + family)
+        captures = [fields for _, fields in _dashboard_rows(text)
+                    if ((fields.get('family') == 'sport' and selection['options'].get('push'))
+                        or (fields.get('family') == 'heavy' and selection['options'].get('rocker')))]
+        if [(row[0], row[1]) for row in requests] != [(row['family'], row.get('mode')) for row in captures]:
+            issues.append('Missing ordered server power proof for each dashboard capture')
+        active = None
+        families = {1: 'sport' if selection['options'].get('push') else 'heavy', 2: 'heavy'}
+        for line in text.splitlines():
+            owned_match = re.search(re.escape(MARKER) + r'OWNED index=(\d+) id=(-?\d+)', line)
+            if owned_match:
+                active = owned_match.groups()
+            power = re.search(re.escape(MARKER) + r'POWER_(REQUEST|ACK) family=(\w+) mode=\w+ on=\w+ id=(\d+) generation=(\d+) request=\d+', line)
+            if power and (active != (power[4], power[3]) or families.get(int(power[4])) != power[2]):
+                issues.append('Power proof outside its owned vehicle/family lifecycle')
+            if MARKER + 'CLEANUP ' in line:
+                active = None
     cleanup = re.findall(re.escape(MARKER) + r'CLEANUP index=(\d+) id=(-?\d+) queueDrained=true removed=true', text)
     spawned = re.findall(re.escape(MARKER) + r'OWNED index=(\d+) id=(-?\d+)', text)
     count = 3 if selection['kind'] == 'sp' and selection['options'].get('dashboard') else 2 if selection['options'].get('push') and selection['options'].get('rocker') else 1
+    if lamp_views:
+        count = 4
+        issues.extend(_lamp_view_issues(root, text, spawned))
     lifecycle = re.findall(re.escape(MARKER) + r'(OWNED|CLEANUP) index=(\d+) id=(-?\d+)', text)
     if (len(spawned) != count or cleanup != spawned
             or [int(row[0]) for row in spawned] != list(range(1, count + 1))
@@ -219,6 +302,24 @@ def verify(root, selection, catalog):
         issues.append('Non-position baseline restoration must precede motion settlement and exact position restoration')
     if selection['kind'] == 'mp':
         authority = (root / 'server-launch.log').read_text(errors='replace')
+        if selection['options'].get('passenger_proof'):
+            identity = ' id=' + dict(spawned).get(str(count), 'missing') + ' generation=' + str(count)
+            for log, marker in ((text, 'PASSENGER_WIDGET state=open' + identity + ' seat=1 '),
+                                (authority, 'PASSENGER_AUTHORITY' + identity + ' seat=1 driverOpen=true passengerOpen=false '),
+                                (text, 'PASSENGER_CLOSED' + identity + ' seat=1 driverOpen=true passengerOpen=false widget=true queueDrained=true authority=true'),
+                                (authority, 'PASSENGER_AUTHORITY_RESTORED' + identity),
+                                (text, 'PASSENGER_RESTORED' + identity + ' seat=0 queueDrained=true')):
+                if log.count(MARKER + marker) != 1:
+                    issues.append('Missing passenger door observation: ' + marker)
+            def settled_pose(opened):
+                return r'\S+/open=' + opened + r'/playing=false/reverse=(?:true|false)/endpoint=true/settled=true'
+            for state in ('open', 'closed'):
+                world = (re.escape(MARKER + 'PASSENGER_WORLD state=' + state + ' driverPose=')
+                         + settled_pose('true') + ' passengerPose=' + settled_pose('true' if state == 'open' else 'false'))
+                if len(re.findall(world, text)) != 1:
+                    issues.append('Missing settled passenger and driver door poses: ' + state)
+                if not (root / 'client1/Screenshots' / f'vehicle-lights-passenger_front_right_{state}.png').is_file():
+                    issues.append('Missing passenger door screenshot: ' + state)
         if MARKER + 'FAIL ' in authority:
             issues.append('Authority vehicle lighting fixture quarantined')
         if re.findall(re.escape(MARKER) + r'REMOVED index=(\d+) id=(-?\d+)', authority) != cleanup:
@@ -245,6 +346,7 @@ def verify(root, selection, catalog):
         issues.append('Recording escapes owned cache or is missing')
     return {'issues': issues, 'outcomes': [{'actor': 'client1', 'case': 'road',
         'status': 'failed' if issues else 'captured', 'reason': '; '.join(issues)}],
-        'evidence': {'phases': phases, 'video': record, 'position_settlements': settlements,
+        'evidence': {'phases': [list(row) for row in phases], 'video': record,
+        'position_settlements': [list(row) for row in settlements],
         'limits': ['Actual native reverse input; one local driver, no remote passenger sync acceptance.',
                    'Presented frames require visual review; configured ranges are not measured rendered distances.']}}

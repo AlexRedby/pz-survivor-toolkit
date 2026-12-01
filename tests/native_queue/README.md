@@ -155,6 +155,12 @@ For a standalone fresh SP `inventory-work` comparison, set `"inventory_work_rend
 
 The disposable inventory probe delegates both real renderer callbacks and counts native zero-argument `Food.updateAge()` entries only inside each measured callback. Timings include observer overhead. Primary and drag summaries are separate; their means describe callback cost, not FPS, and their percentiles cannot be combined into a frame percentile. Natural expiry/regrouping uses the separate [food-age case](contributions/storage-profile/FOOD_AGE.md); appliance transitions and collapsed fridge/freezer tails use the [cooling cases](food-cooling/README.md).
 
+### Vehicle lamp and passenger checks
+
+Use the campaign's `--set vva-lamps` to capture a SportsCar and PickUpTruck in SP and Host. Each vehicle faces the camera in turn from the front and rear. The lens close-up uses temporary inspection lights. The night shot follows their removal, with the headlights on or the car moving in reverse. The fixture compares the native beam origins with the lamp mesh centres on the road plane and checks the raised SportsCar headlight animation. Review the paired screenshots alongside the recording.
+
+The same Host session checks the front passenger's dashboard button with both front doors open. The client records the door action and the server verifies that the passenger door closes while the driver door stays open.
+
 ### Outstanding in-game campaign
 
 The [campaign plan](plans/in-game-campaign.example.json) maps the outstanding TODO blocks and reusable regression scenarios to executable jobs and explicit remaining acceptance gates. Make a local copy and supply the game/JDK, current complete pack lock, prepared Toolkit/Java source paths, patch JAR, FFmpeg/FFprobe and exact mesh inputs for cart injury analysis. Cart sets require a Python runtime with NumPy; confirm `uv run --locked python -c 'import numpy'` in the runtime used for the command. Campaign preflight checks these game, source, media and NumPy inputs before any game profile is prepared. This is still followed by the normal source/hash/runtime guards during preparation and execution.
