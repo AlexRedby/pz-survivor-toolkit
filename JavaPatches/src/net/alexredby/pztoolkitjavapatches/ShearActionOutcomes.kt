@@ -32,7 +32,10 @@ internal object ShearActionOutcomes {
     class Scope internal constructor(
         internal val previous: Scope?, internal val native: NetTimedAction?, internal val token: String?,
         internal val actor: IsoPlayer?, internal val animal: IsoAnimal?, internal val tool: InventoryItem?,
-    ) { internal var lastResult: Boolean? = null }
+    ) {
+        internal var lastResult: Boolean? = null
+        internal var foundEmpty = false
+    }
     class Payment internal constructor(internal val scope: Scope, internal val data: AnimalData, internal val before: Float) {
         internal var observed = false
     }
@@ -118,11 +121,15 @@ internal object ShearActionOutcomes {
             trace.before = payment.before; trace.after = after
             trace.result = failure?.javaClass?.simpleName ?: result.toString()
         }
-        if (!result || failure != null) return
+        if (failure != null) return
         if (scope.animal?.data !== payment.data || ActionAcknowledgements.token(native) != scope.token) return
         val table = stock(native) ?: return
         if (table.delegate["character"] !== scope.actor || table.delegate["animal"] !== scope.animal ||
             table.delegate["shear"] !== scope.tool || table.delegate["netAction"] !== native) return
+        if (!result) {
+            scope.foundEmpty = payment.before < 1f && after == payment.before
+            return
+        }
         // The native setter can decline juvenile wool updates while still producing floor wool.
         if (payment.before >= 1f && after.isFinite() && after >= 0f && after == payment.before - 1f) {
             synchronized(outcomes) {
@@ -147,7 +154,9 @@ internal object ShearActionOutcomes {
             val outcome = outcomes.getOrPut(action) { Outcome(token) }
             if (outcome.token == token && !outcome.forced) {
                 outcome.forced = true
-                outcome.forceExhausted = outcome.finalDebit
+                // Stock forceComplete after a successful cut is the stress branch,
+                // even if the ewe fled immediately after losing its last wool.
+                outcome.forceExhausted = outcome.finalDebit && scope?.foundEmpty == true
                 outcome.forceReason = reason
             }
         }

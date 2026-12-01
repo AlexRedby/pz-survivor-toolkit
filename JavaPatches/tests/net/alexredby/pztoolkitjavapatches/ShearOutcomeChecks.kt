@@ -70,8 +70,10 @@ internal object ShearOutcomeChecks {
         // timer expiry. Normal completion earns return with the actual paid yield.
         val timed=action();payment(timed,2f,1f)
         check(finish(timed)=="completed")
-        val exhausted=action();payment(exhausted,1f,0f,force=true)
-        check(finish(exhausted)=="completed")
+        val lastHitStress=action();payment(lastHitStress,1f,0f,force=true)
+        check(finish(lastHitStress)=="unfinished") { "stress on the last hit restored the shears" }
+        val externalStop=action();payment(externalStop,1f,0f);externalStop.forceComplete()
+        check(finish(externalStop)=="unfinished") { "an external stop inherited return authority from the last hit" }
         val exhaustedNextTick=action();payment(exhaustedNextTick,1f,0f)
         payment(exhaustedNextTick,0f,0f,result=false,force=true)
         check(finish(exhaustedNextTick)=="completed")
