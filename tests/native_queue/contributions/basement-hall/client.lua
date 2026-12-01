@@ -9,6 +9,7 @@ local lastTerrain,lastSearch,walkAction,destination
 local lastPathLog=0
 local videoSince,videoStopped
 local lantern
+local nativeControl=config.cases[1]=='native-control' or config.cases[1]=='current-control'
 local function log(text) print('[BASEMENT_HALL] '..text) end
 local function describe(square)
  if not square then return 'loaded=false' end
@@ -69,7 +70,7 @@ local function capture(name)
   and lantern:getCurrentUsesFloat()>0 and lantern:getCurrentUsesFloat()<=1,'Native held lantern is missing, inactive or depleted')
  assert(lantern:getLightDistance()==15 and lantern:getLightStrength()==2 and not lantern:isTorchCone(),'Unexpected native lantern light properties')
  log('LIGHT phase='..name..' held=true active=true charge='..lantern:getCurrentUsesFloat()..' distance=15 strength=2 cone=false')
- log('PROBE '..basementHallProbe(name,config.cases[1]=='native-control'))
+ log('PROBE '..basementHallProbe(name,nativeControl))
  log('VIDEO_PHASE phase='..name..' elapsedMs='..(getTimestampMs()-videoSince))
  getCore():TakeFullScreenshot('basement-hall-'..name..'.png')
 end
