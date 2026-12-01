@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.74
+
+- A flashlight held only in the secondary hand keeps its previous power setting after exercise when the queue editor is off.
+
 ### 0.2.73
 
 - Stopping tire inflation partway now restores the previous grip when forced re-equipping is enabled. The pump stays in the character's inventory and the tire keeps the pressure already added.

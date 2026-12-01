@@ -88,6 +88,25 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "gas-station-sp",
+      "suite": "vehicle-fuel-restoration",
+      "case": "station-editor-on,station-editor-off",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450
+    },
+    {
+      "id": "gas-station-host",
+      "suite": "vehicle-fuel-restoration",
+      "case": "station-editor-on,station-editor-off",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
@@ -99,7 +118,8 @@
       "personal-sp",
       "vehicles-sp",
       "tires-sp",
-      "vehicle-parts-sp"
+      "vehicle-parts-sp",
+      "gas-station-sp"
     ],
     "vehicles": [
       "vehicles-sp",
@@ -107,13 +127,16 @@
       "tires-sp",
       "tires-host",
       "vehicle-parts-sp",
-      "vehicle-parts-host"
+      "vehicle-parts-host",
+      "gas-station-sp",
+      "gas-station-host"
     ],
     "host": [
       "personal-host",
       "vehicles-host",
       "tires-host",
-      "vehicle-parts-host"
+      "vehicle-parts-host",
+      "gas-station-host"
     ],
     "tires": [
       "tires-sp",
@@ -122,6 +145,10 @@
     "vehicle-parts": [
       "vehicle-parts-sp",
       "vehicle-parts-host"
+    ],
+    "gas-station": [
+      "gas-station-sp",
+      "gas-station-host"
     ]
   }
 }

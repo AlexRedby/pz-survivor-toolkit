@@ -9,7 +9,8 @@ PREFIX = '[VEHICLE_FUEL_RESTORATION] '
 CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag-editor-off', 'context-bag-editor-off',
          'siphon-radial-bag', 'siphon-context-bag', 'siphon-radial-held',
          'siphon-radial-bag-editor-off', 'siphon-context-bag-editor-off',
-         'add-all-bag', 'take-all-bag', 'add-all-bag-editor-off', 'take-all-bag-editor-off']
+         'add-all-bag', 'take-all-bag', 'add-all-bag-editor-off', 'take-all-bag-editor-off',
+         'station-editor-on', 'station-editor-off']
 
 
 def definitions():
@@ -49,8 +50,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         for relative in ('startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua', 'health/shared/QueueHealthEvents.lua'):
             source = root / relative
             shutil.copy2(source, lua / source.parent.name / source.name)
+    sandbox = {'Zombies': 6, 'MinutesPerPage': 2.0}
+    if any(case.startswith('station-') for case in selection['cases']):
+        sandbox.update(AllowExteriorGenerator=True, FuelStationGasInfinite=False)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
-        failure_markers=['[QUEUE_TEST] FAIL vehicle-fuel-restoration'], sandbox={'Zombies': 6, 'MinutesPerPage': 2.0})
+        failure_markers=['[QUEUE_TEST] FAIL vehicle-fuel-restoration'], sandbox=sandbox)
 
 
 def complete(selection, role, text):

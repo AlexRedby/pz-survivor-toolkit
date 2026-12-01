@@ -453,6 +453,36 @@ local function reset()
     frameClock.offset=0;frameClock.manual=false;frameClock.ms=0;frameClock.now=now;frameClock.id=frameClock.id+1
 end
 
+-- Queue-off Fitness restores each original hand through the stock UI. The
+-- second slot must be visited even when the primary hand was empty.
+for _, power in ipairs({'off', 'on'}) do
+    reset(); enabled=false
+    local light=item('Torch')
+    light.canBeActivated=function() return true end
+    light.active=power=='on'
+    player.secondary=light
+    local queue=f.queue(head())
+    local window=panel('squats',10)
+    window:onClick({internal='OK'})
+    removeCurrent(queue)
+    local unequip=runCurrent(queue)
+    assert(unequip.Type=='ISUnequipAction' and unequip.item==light)
+    local getUp=assert(queue.queue[1])
+    assert(getUp.Type=='ISWaitWhileGettingUp')
+    getUp.onCompleteFunc(getUp.onCompleteArgs.p1)
+    runCurrent(queue)
+    local exercise=reachExercise(queue)
+    assert(not player.primary and not player.secondary and not light:isActivated(),
+        'exercise must actually remove and deactivate the original secondary torch')
+    exercise:forceStop(); removeCurrent(queue)
+    queue.queue[1]=head(); queue.current=queue.queue[1]
+    fitness:setCurrentExercise(nil)
+    equipmentTick(); removeCurrent(queue)
+    while queue.queue[1] do runCurrent(queue) end
+    assert(not player.primary and player.secondary==light and light:isActivated()==(power=='on'),
+        'restored secondary-only torch lost its original power: '..power)
+end
+
 reset()
 local beforeSpeed=fitnessSpeed
 local pending,q,window=request('squats',10)

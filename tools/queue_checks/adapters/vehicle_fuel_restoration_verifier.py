@@ -1,6 +1,7 @@
 """Real fuel conservation and paid native preparation, without invented hand effects."""
+from math import ceil, floor, isfinite
 from pathlib import Path
-from .. import receipts
+from .. import placement, receipts
 
 PREFIX = '[VEHICLE_FUEL_RESTORATION] '
 
@@ -12,6 +13,8 @@ def close(left, right):
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
+    if case.startswith('station-'):
+        return check_station_case(seed, authority, evidence, kind)
     if '-all-' in case:
         return check_batch_case(seed, authority, evidence, kind)
     siphon = case.startswith('siphon-')
@@ -103,6 +106,133 @@ def check_case(seed, authority, evidence, kind):
             issues.append('Siphon hose pickup differs from the actual menu contract')
         if menu == 'context' and hose_equips:
             issues.append('Context siphon introduced a non-native hose equip')
+    return issues
+
+
+def check_station_case(seed, authority, evidence, kind):
+    """Stock pump units round up during updates; complete only fills the tank."""
+    issues = []
+    before, after, body = seed['baseline'], evidence['after'], evidence['body']
+    tail = evidence['tailStart']['snapshot']
+    producer = 'ISVehiclePartMenu.onPumpGasoline'
+    editor = seed['case'] == 'station-editor-on'
+    if (seed['case'] not in ('station-editor-on', 'station-editor-off')
+            or seed['station'] is not True or seed['menu'] != 'station'
+            or seed['siphon'] is not False or seed['batch'] is not False
+            or seed['held'] is not False or seed['holdSlot'] is not False
+            or seed['editor'] is not editor or evidence['editor'] is not editor
+            or seed['fuelStationGasInfinite'] is not False or evidence['borrowed'] != 'none'
+            or (body['borrowings'] != [] if editor else body['borrowings'] is not False)):
+        issues.append('Declared finite station control, editor or no-loan case differs')
+    if (set(seed['pump']) != {'x', 'y', 'z', 'objectIndex', 'sprite'}
+            or seed['pump'].get('sprite') != 'location_shop_fossoil_01_12'
+            or type(seed['pump'].get('objectIndex')) is not int or seed['pump']['objectIndex'] < 0):
+        issues.append('Native finite station pump identity is incomplete or differs')
+    if (evidence['producer'] != producer or evidence['menu'] != dict(
+            callback=producer, enabled=True, part='GasTank', playerNum=0)):
+        issues.append('Real enabled native station producer was not selected')
+    placement.validate(seed['placementProof'], seed['placement'], 'replica' if kind == 'mp' else 'local', centered=True)
+    placement.validate(evidence['clientPlacement'], seed['placement'], 'local', centered=True)
+    if authority != dict(after, authority=True) or evidence['authority'] != authority:
+        issues.append('Client station/tank/items differ from independent authority readback')
+    if (not all(evidence[k] is True for k in ('noP4', 'bodyProgress', 'tailProgress', 'independentTail'))
+            or evidence['tailStart']['nativeBodies'] != 1 or evidence['bodies'] != [body]):
+        issues.append('One actual station body and independent native reader were not observed')
+    body_owner, tail_owner = evidence['bodyOwner'], evidence['tailOwner']
+    if (type(body_owner) is not int or type(tail_owner) is not int or body_owner == tail_owner
+            or body['owner'] != body_owner):
+        issues.append('Station body and independent reader do not have distinct stable owners')
+    actions = evidence['actions']
+    if ([row['type'] for row in actions] != ['ISPathFindAction', 'ISRefuelFromGasPump', 'ISReadABook']
+            or [row['itemId'] for row in actions] != [False, False, seed['bookId']]):
+        issues.append('Station control introduced a loan, hidden action or duplicate native body')
+    else:
+        if actions[1]['owner'] != body_owner or actions[2]['owner'] != tail_owner:
+            issues.append('Observed station body/reader differs from the submitted native action')
+    ratio = seed['stockJerryCanLitres'] / 8
+    if not isfinite(ratio) or ratio <= 0:
+        return issues + ['Invalid native pump litres-per-unit conversion']
+    take = min(before['tankCapacity'] - before['tank'], before['pump']['fuel'] * ratio)
+    tank_target = before['tank'] + take
+    pump_target = before['pump']['fuel'] - take / ratio
+    # The fixture leaves 2 litres free. Vanilla writes floor(tank) and ceil(pump)
+    # during update, then complete writes the exact tankTarget only. Its pump
+    # debit therefore retains the stock fractional-unit rounding difference.
+    if (not isfinite(ratio) or ratio <= 0 or not close(take, 2)
+            or not close(seed['stockJerryCanLitres'], 10)
+            or not close(before['pump']['fuel'], 16) or not close(before['tank'], before['tankCapacity'] - 2)
+            or not close(after['tank'], tank_target) or not close(after['pump']['fuel'], ceil(pump_target))
+            or after['pump']['fuel'] >= before['pump']['fuel']):
+        issues.append('Native station tank payment or stock rounded finite pump debit differs')
+    if (body['type'] != 'ISRefuelFromGasPump' or body['itemId'] is not False
+            or body['vehicleId'] != seed['vehicleId'] or body['part'] != 'GasTank'
+            or body['fuelStation'] != seed['pump']
+            or not all(isfinite(body[k]) for k in ('duration', 'lastProgress', 'tankStart', 'tankTarget', 'pumpStart', 'pumpTarget'))
+            or not 0 < body['lastProgress'] <= 1 or body['duration'] <= 1
+            or not close(body['tankStart'], before['tank']) or not close(body['tankTarget'], tank_target)
+            or not close(body['pumpStart'], before['pump']['fuel']) or not close(body['pumpTarget'], pump_target)
+            or not close(body['pumpFuel'], ceil(pump_target))
+            or not close(body['snapshot']['pump']['fuel'], body['pumpFuel'])
+            or not close(body['snapshot']['tank'], body['amountSent'])
+            or not close(body['pumpFuel'], ceil(body['pumpStart'] + (body['pumpTarget'] - body['pumpStart']) * body['lastProgress']))
+            or body['amountSent'] != floor(body['tankStart'] + (body['tankTarget'] - body['tankStart']) * body['lastProgress'])):
+        issues.append('Actual native station body, progress or vanilla floor/ceil payment differs')
+    if len(actions) == 3 and not close(actions[1]['duration'], take * 50):
+        issues.append('Submitted station duration differs from the stock fuel-volume duration')
+    # create() can scale the running maxTime for the character. It must remain
+    # real paid work; only the queued nominal duration is exactly takeLitres*50.
+    if kind == 'sp' and (not evidence.get('complete') or not any(
+            row['phase'] == 'complete' and row['succeeded'] is True for row in evidence['boundaries'])):
+        issues.append('Native SP station completion absent')
+    expected_types = {seed['canId']: 'Base.PetrolCan', seed['oldPrimaryId']: 'Base.Pen',
+                      seed['oldSecondaryId']: 'Base.Pencil', seed['bookId']: 'Base.BookMechanic1'}
+    initial = {row['id']: row for row in before['items']}
+    if (len(seed['itemIds']) != len(expected_types) or len(set(seed['itemIds'])) != len(expected_types)
+            or set(seed['itemIds']) != set(expected_types) or set(initial) != set(expected_types)
+            or len(before['items']) != len(expected_types)):
+        issues.append('Station decoy, original grip or reader exact identities differ')
+        return issues
+    grip = (seed['oldPrimaryId'], seed['oldSecondaryId'])
+    for snapshot in (before, body['snapshot'], tail, after):
+        pump = snapshot['pump']
+        if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['script'] != 'Base.CarNormal'
+                or snapshot['part'] != 'GasTank' or snapshot['engine'] or not snapshot['bagWorn']
+                or snapshot['tankCapacity'] != before['tankCapacity']
+                or snapshot['partCondition'] != before['partCondition']
+                or {key: pump[key] for key in seed['pump']} != seed['pump']
+                or pump['powered'] is not True or not (pump['gridPower'] is True or pump['generatorPower'] is True)
+                or pump['spriteFuelAmount'] != before['pump']['spriteFuelAmount']
+                or pump['spriteFuelAmount'] <= 0 or pump['fuel'] < 0):
+            issues.append('Exact native station, powered pump, tank or worn decoy bag changed')
+        if (snapshot['primary'], snapshot['secondary']) != grip:
+            issues.append('Station control changed original hands during native body or independent tail')
+        current = {row['id']: row for row in snapshot['items']}
+        if set(current) != set(expected_types) or len(snapshot['items']) != len(expected_types):
+            issues.append('Station decoy/grip/reader identities changed during native work')
+            continue
+        for item_id, item_type in expected_types.items():
+            old, row = initial[item_id], current[item_id]
+            source = 'bag' if item_id == seed['canId'] else 'root'
+            if (old['type'] != item_type or row['type'] != item_type
+                    or old['container'] != source or row['container'] != source
+                    or row['condition'] != old['condition']
+                    or item_id != seed['bookId'] and row != old):
+                issues.append('Station control borrowed, consumed or changed an exact decoy/grip item')
+    if (body['primary'], body['secondary']) != grip:
+        issues.append('Native station body equipped a non-native tool')
+    decoy = initial[seed['canId']]
+    book = initial[seed['bookId']]
+    final_book = next((row for row in after['items'] if row['id'] == seed['bookId']), {})
+    if (seed['canType'] != 'Base.PetrolCan' or not close(decoy['amount'], 2)
+            or not close(decoy['capacity'], 10) or decoy['petrol'] is not True):
+        issues.append('Station control lacks the native bagged fuel-can decoy')
+    if (book['totalPages'] - book['pages'] != 1 or final_book.get('pages') != book['totalPages'] or final_book.get('totalPages') != book['totalPages']):
+        issues.append('Independent station reader did not complete its one remaining native page')
+    if kind == 'sp' and (not close(tail['tank'], tank_target) or not close(tail['pump']['fuel'], ceil(pump_target))):
+        issues.append('Independent station tail preceded native tank/pump payment')
+    elif kind == 'mp' and not (body['amountSent'] <= tail['tank'] <= tank_target
+                             and close(tail['pump']['fuel'], ceil(pump_target))):
+        issues.append('Host station handover is outside native final-update packet bounds')
     return issues
 
 

@@ -26,8 +26,6 @@
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
   - Qualify tool returns for explicit uninstall-to-ground, tools fetched from nearby storage and a failed Host install roll that leaves the part undamaged. Require an outcome tied to the native attempt before returning its tool.
-  - Check direct gas-station refueling as a no-tool control. The stock callback queues the approach and pump action without fetching a carried item.
-  - Fix the Fitness flashlight capture when only the secondary hand holds a torch. Its hand scan places a false sentinel in the first position, which stops ipairs in the game VM. Check that the torch's previous power state is preserved after exercise.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

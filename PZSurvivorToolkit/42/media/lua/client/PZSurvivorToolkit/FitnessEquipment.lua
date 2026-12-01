@@ -390,6 +390,13 @@ local function restoreNativeHands(panel, episode, update)
     end
 end
 
+local function rememberTorch(activation, player, item)
+    if item and item:getFullType() == 'Base.Torch' and item:canBeActivated()
+        and item:getContainer() == player:getInventory() then
+        activation[#activation + 1] = {id = item:getID(), kind = item:getFullType(), active = item:isActivated()}
+    end
+end
+
 function Equipment.install(ui)
     local equip, update = ui.equipItems, ui.update
     if not Proof.matches('media/lua/client/ISUI/ISFitnessUI.lua', 219506148)
@@ -433,20 +440,15 @@ function Equipment.install(ui)
         local queue = ISTimedActionQueue.getTimedActionQueue(player)
         local before = {}; for _, action in ipairs(queue.queue) do before[action] = true end
         local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
+        local activation = {}
+        rememberTorch(activation, player, primary)
+        if secondary ~= primary then rememberTorch(activation, player, secondary) end
         if not equip(panel) then return false end
         -- B42.21 clears this slot locally for primary/switch props; publish that
         -- already-applied native change using the game's own Equip packet.
         if isClient() and player:isLocalPlayer() and getSpecificPlayer(player:getPlayerNum()) == player
             and secondary ~= player:getSecondaryHandItem() then player:updateHandEquips() end
         do
-            local activation, seen = {}, {}
-            for _, item in ipairs({primary or false, secondary or false}) do
-                if item and not seen[item] and item:getFullType() == 'Base.Torch' and item:canBeActivated()
-                    and item:getContainer() == player:getInventory() then
-                    seen[item] = true
-                    activation[#activation + 1] = {id = item:getID(), kind = item:getFullType(), active = item:isActivated()}
-                end
-            end
             local handle, episode = {}, {player = player, queue = queue, refs = refs, activation = activation}
             episodes[handle], panels[panel] = episode, handle
             activationActors[player] = #activation > 0 and episode or nil
