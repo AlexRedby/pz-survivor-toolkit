@@ -584,6 +584,9 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     for path, digest in source_manifest.items():
         if sha256(Path(path)) != digest:
             raise RuntimeError("Source changed while preparing snapshot: " + path)
+    symlink_issues = provenance.runtime_symlink_issues(source_roles['runtime'])
+    if symlink_issues:
+        raise RuntimeError('\n'.join(symlink_issues))
     membership_issues = report.verify_mod_sources(output, source_manifest)
     if membership_issues:
         raise RuntimeError('Mod sources changed while preparing snapshot: ' + '; '.join(membership_issues))

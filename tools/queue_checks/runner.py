@@ -110,6 +110,9 @@ def _verify_initial_settings(root, selection, runtime):
 
 
 def _verify_live_inputs(root, selection, runtime):
+    symlink_issues = provenance.prepared_runtime_symlink_issues(root)
+    if symlink_issues:
+        raise ValueError('\n'.join(symlink_issues))
     _verify_initial_settings(root, selection, runtime)
     locked = selection.get('options', {}).get('pack_lock')
     if locked:

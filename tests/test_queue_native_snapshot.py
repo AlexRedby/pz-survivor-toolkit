@@ -937,6 +937,57 @@ class NativeSnapshotTests(unittest.TestCase):
         self.assertIn(str(verifier), roles['verifier'])
         self.assertNotIn(str(verifier), roles['runtime'])
 
+    def test_adapter_runtime_symlink_refuses_preparation_before_compile_or_staging(self):
+        target = self.root / 'real-tool'
+        self.write(target, 'external executable bytes')
+        alias = self.root / 'tool-alias'
+        alias.symlink_to(target)
+        staged = []
+        adapter = self.fixture_adapter(lambda *args: staged.append(args))
+        adapter.sources = lambda project, selection: [Path(selection['options']['tool'])]
+        with patch.object(native.adapters, 'get', return_value=adapter):
+            with self.assertRaisesRegex(ValueError, 'Runtime/fixture input symlinks are unsupported') as failure:
+                self.prepare('alias', options={'tool': str(alias)})
+            self.assertIn(str(alias), str(failure.exception))
+            self.assertIn('provide a resolved input path', str(failure.exception))
+            self.assertFalse((self.root / 'alias').exists())
+            self.compile_mock.assert_not_called()
+            self.assertEqual(staged, [])
+            output = self.prepare('resolved', options={'tool': str(alias.resolve())})
+        roles = report.read_json(output / native.provenance.SOURCE_ROLES)
+        self.assertIn(str(target), roles['runtime'])
+        self.assertNotIn(str(alias), roles['runtime'])
+
+    def test_same_bytes_runtime_symlink_refuses_launch_before_gui_or_process_creation(self):
+        output = self.prepare()
+        source = self.project / 'tools/queue_checks/report.py'
+        target = self.root / 'unchanged-runtime.py'
+        target.write_bytes(source.read_bytes())
+        source.unlink()
+        source.symlink_to(target)
+        self.assertEqual(report.verify_manifest(output, 'source-manifest.json', True), [])
+        with patch.object(runner.sys, 'platform', 'darwin'), \
+             patch.object(runner.desktop, 'require_gui_access') as gui, \
+             patch.object(runner.subprocess, 'Popen') as launch:
+            with self.assertRaisesRegex(ValueError, 'Runtime/fixture input symlinks are unsupported') as failure:
+                runner.run(output, resource_wait=0)
+        self.assertIn(str(source), str(failure.exception))
+        gui.assert_not_called()
+        launch.assert_not_called()
+        self.assertFalse((output / 'execution.json').exists())
+
+    def test_runtime_symlink_preflight_preserves_declared_verifier_only_scope(self):
+        verifier = self.project / 'tools/verify_only.py'
+        self.write(verifier, '# unchanged verifier\n')
+        with patch.object(native.provenance, 'verifier_sources', return_value=[verifier]):
+            output = self.prepare()
+        target = self.root / 'verifier.py'
+        target.write_bytes(verifier.read_bytes())
+        verifier.unlink()
+        verifier.symlink_to(target)
+        self.assertEqual(native.provenance.prepared_runtime_symlink_issues(output), [])
+        self.assertEqual(native.provenance.runtime_issues(output), [])
+
     def test_mp_has_concurrent_roles_languages_ports_and_no_voice(self):
         output = self.prepare(kind="mp", languages=["EN", "RU"], ports=[17501, 17502])
         runtime = json.loads((output / "runtime.json").read_text())
