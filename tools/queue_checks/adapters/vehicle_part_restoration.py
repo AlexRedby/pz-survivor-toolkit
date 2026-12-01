@@ -1,4 +1,4 @@
-"""Stock battery removal and installation using a borrowed screwdriver."""
+"""Stock battery effects and exact borrowed screwdriver settlement."""
 from pathlib import Path
 import shutil
 from .. import placement, receipts
@@ -6,19 +6,22 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'vehicle-part-restoration'
 PREFIX = '[VEHICLE_PART_RESTORATION] '
-CASES = ['uninstall-bag', 'install-bag']
+CASES = ['uninstall-bag', 'install-bag', 'uninstall-ground', 'uninstall-nearby', 'install-failed-host']
 
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
-        dict(id=case, kinds=['sp', 'mp'], modes=['toolkit'], languages=['EN'], producer='fixture', capability='effect')
+        dict(id=case, kinds=['mp'] if case == 'install-failed-host' else ['sp', 'mp'], modes=['toolkit'], languages=['EN'], producer='fixture', capability='effect')
         for case in CASES])}
 
 
 def validate(selection):
     cases = selection.get('cases')
-    if (not isinstance(cases, list) or not cases or cases != [c for c in CASES if c in cases]
+    if (not isinstance(cases, list) or not cases or any(case not in CASES for case in cases)
+            or len(cases) != len(set(cases))
+            or ('uninstall-bag' in cases and 'install-bag' in cases and cases[:2] != ['uninstall-bag', 'install-bag'])
             or selection.get('kind') not in ('sp', 'mp') or selection.get('mode') != 'toolkit'
+            or 'install-failed-host' in cases and selection.get('kind') != 'mp'
             or selection.get('clients') != 1 or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
             or selection.get('options', {}).get('world_template')
             or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):

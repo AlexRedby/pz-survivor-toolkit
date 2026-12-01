@@ -15,6 +15,7 @@ Events.OnClientCommand.Add(function(module, command, player, args)
     local ok, problem = pcall(function()
         assert(player:getUsername() == 'client1' and args.case == config.cases[index] and not pending, 'actor/order differs')
         assert(command == 'Layout' or command == 'Prepare' or command == 'Verify', 'foreign request')
+        if command == 'Verify' then assert(state and args.attempt == state.ids.attempt, 'foreign trial result request') end
         pending = {command=command, player=player, args=args, since=getTimestampMs()}
         if command == 'Prepare' then pending.arrival = Placement.observeCentered(player, args.layout.placement) end
     end)
@@ -45,7 +46,7 @@ Events.OnTick.Add(function()
             raw('AUTHORITY', final)
             sendServerCommand(player, 'VehiclePartRestorationTest', 'Verified', final)
             previous, state, pending = state, nil, nil
-            index = index + 1
+            if not previous.ids.failedAttempt or final.nativeOutcome == 'undamaged-failure' then index = index + 1 end
         end
     end)
     if not ok then fail(player, problem) end

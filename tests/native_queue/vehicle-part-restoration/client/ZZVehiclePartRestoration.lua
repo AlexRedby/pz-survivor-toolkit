@@ -8,10 +8,12 @@ local Placement = require 'QueueEnergyPlacement'
 local Json = require 'QueueHealthEvents'
 local config = require 'QueueTestSelection'
 local Toolkit = PZSurvivorToolkit
+local ItemAdapters = require 'PZSurvivorToolkit/ActionQueueItemEditAdapters'
 local phase, index, since, started, done = 'layout', 1, getTimestampMs(), false, false
 local layout, ids, state, authority, previous, receipt, placing, proof
-local evidence, body, tail, quiet, lastDiagnostic
+local evidence, body, tail, quiet, lastDiagnostic, storageRefreshed, lastActiveAction
 local seen, bodies, owners, ownerCount = {}, {}, {}, 0
+local serviceObservation
 
 local function raw(name, value) print('[VEHICLE_PART_RESTORATION] ' .. name .. ' ' .. Json.encode(value)) end
 local function queue() return ISTimedActionQueue.getTimedActionQueue(getPlayer()) end
@@ -22,8 +24,55 @@ local function owner(action)
     if not owners[operation] then ownerCount = ownerCount + 1; owners[operation] = ownerCount end
     return owners[operation]
 end
+local function diagnostic()
+    if not ids or not layout or not getPlayer() then return false end
+    local ok, observation = pcall(function()
+        local player, square = getPlayer(), getPlayer():getCurrentSquare()
+        local storage, object = F.storage(ids)
+        local tool = F.find(player, ids.toolId, ids)
+        local collected = false
+        local byType = VehicleUtils.getItems(player:getPlayerNum())
+        for _, item in ipairs(tool and byType[tool:getFullType()] or {}) do
+            if item == tool then collected = true end
+        end
+        return {
+            position={x=player:getX(), y=player:getY(), z=player:getZ()},
+            square=square and {x=square:getX(), y=square:getY(), z=square:getZ()} or false,
+            storage=F.storageDescriptor(ids),
+            sourceFacts=storage and {
+                originalExposed=ISInventoryPaneContextMenu.getContainers(player):contains(storage),
+                physicalReachable=ItemAdapters.worldContainer(storage, player) ~= nil,
+                exists=storage:isExistYet(), sprite=object:getSprite():getName(),
+                sourceHasRoomFor=tool and storage:hasRoomFor(player, tool) or false,
+                rootHasRoomFor=tool and player:getInventory():hasRoomFor(player, tool) or false,
+            } or false,
+            clientInlet=F.servicePoint(layout) or false, observedClientInlet=layout.clientInlet or false,
+            service={x=math.floor(layout.inlet.x), y=math.floor(layout.inlet.y), z=0,
+                targetX=layout.inlet.x, targetY=layout.inlet.y},
+            tool={id=ids.toolId, collected=collected,
+                source=not tool and 'missing' or tool:getContainer() == player:getInventory() and 'root'
+                    or storage and tool:getContainer() == storage and 'nearby' or 'other'},
+        }
+    end)
+    return ok and observation or {error=tostring(observation)}
+end
+local function traceActive()
+    local current = queue().current
+    if current == lastActiveAction then return end
+    if lastActiveAction and lastActiveAction.Type == 'ISPathFindAction'
+            and lastActiveAction.goal and lastActiveAction.goal[1] == 'VehicleArea' then
+        evidence.afterApproach = diagnostic()
+        raw('AFTER_APPROACH', {case=ids.case, observation=evidence.afterApproach})
+    end
+    lastActiveAction = current
+    if current then
+        evidence.lastActive = {type=current.Type, owner=owner(current),
+            goal=current.goal and current.goal[1] or false, observation=diagnostic()}
+        raw('QUEUE_STEP', {case=ids.case, step=evidence.lastActive})
+    end
+end
 local function request(command)
-    local args = {case=config.cases[index], layout=layout, proof=proof}
+    local args = {case=config.cases[index], layout=layout, proof=proof, attempt=ids and ids.attempt or false}
     if isClient() then
         sendClientCommand('VehiclePartRestorationTest', command, args)
     elseif command == 'Layout' then
@@ -51,17 +100,18 @@ end)
 local function scan()
     local player = getPlayer()
     local root, bag = player:getInventory(), F.find(player, ids.bagId)
+    local storage = F.storage(ids)
     for _, action in ipairs(queue().queue) do
         if not seen[action] then
             seen[action] = true
             evidence.actions[#evidence.actions + 1] = {
                 type=action.Type, itemId=action.item and action.item:getID() or false,
                 duration=action.maxTime, primary=action.primary == true, owner=owner(action),
-                source=action.srcContainer == root and 'root' or bag and action.srcContainer == bag:getItemContainer() and 'bag' or false,
-                destination=action.destContainer == root and 'root' or bag and action.destContainer == bag:getItemContainer() and 'bag' or false,
+                source=action.srcContainer == root and 'root' or bag and action.srcContainer == bag:getItemContainer() and 'bag' or storage and action.srcContainer == storage and 'nearby' or false,
+                destination=action.destContainer == root and 'root' or bag and action.destContainer == bag:getItemContainer() and 'bag' or storage and action.destContainer == storage and 'nearby' or false,
             }
         end
-        if action.Type == (ids.install and 'ISInstallVehiclePart' or 'ISUninstallVehiclePart') then
+        if action.Type == (ids.install and 'ISInstallVehiclePart' or ids.toGround and 'PZSTUninstallToGround' or 'ISUninstallVehiclePart') then
             assert(action.vehicle:getId() == ids.vehicleId and action.part:getId() == ids.part, 'wrong native part target')
             assert(not ids.install or action.item:getID() == ids.batteryId, 'wrong native installation battery')
             if not bodies[action] then
@@ -77,7 +127,7 @@ end
 local function findOption(menu, callback, player, part, battery)
     local found
     for _, candidate in ipairs(menu.options) do
-        if candidate.onSelect == callback and candidate.target == player and candidate.param1 == part
+        if (ids.toGround and candidate.pzstCategory == 'vehicle' and candidate.pzstKey == 'uninstallGround' or not ids.toGround and candidate.onSelect == callback) and candidate.target == player and candidate.param1 == part
                 and (not battery or candidate.param2 == battery) then
             assert(not found, 'duplicate exact native part menu option')
             found = candidate
@@ -140,12 +190,13 @@ end
 local function produce()
     local player = getPlayer()
     PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
+    if ids.toGround then PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('UninstallToGround'):setValue(true) end
     local book = assert(F.find(player, ids.bookId))
     book:setAlreadyReadPages(book:getNumberOfPages() - 1)
     player:setAlreadyReadPages(book:getFullType(), book:getNumberOfPages() - 1)
     evidence = {
-        case=ids.case, clientPlacement=proof, editor=Toolkit.Settings.actionQueue() == true, noP4=true,
-        producer=ids.install and 'onInstallPart' or 'onUninstallPart', actions={}, boundaries={},
+        case=ids.case, attempt=ids.attempt, clientPlacement=proof, editor=Toolkit.Settings.actionQueue() == true, noP4=true,
+        producer=ids.install and 'onInstallPart' or ids.toGround and 'uninstallToGround' or 'onUninstallPart', actions={}, boundaries={}, mechanicResults={}, approachBoundaries={},
         bodyProgress=false, tailProgress=false, independentTail=false,
     }
     evidence.sourceBindings = sourceBindings()
@@ -167,9 +218,9 @@ local function produce()
     local option = findOption(assert(window.context), callback, player, part, battery)
     raw('MENU', {case=ids.case, callback=evidence.producer, found=option ~= nil,
         enabled=option and not option.notAvailable or false, snapshot=F.snapshot(state)})
-    assert(option and not option.notAvailable, 'native part menu option missing or disabled with screwdriver in worn bag')
+    assert(option and not option.notAvailable, 'exact mechanics menu option missing or disabled')
     evidence.menu = {callback=evidence.producer, enabled=true, part=option.param1:getId(),
-        playerNum=option.target:getPlayerNum(), itemId=option.param2 and option.param2:getID() or false}
+        playerNum=option.target:getPlayerNum(), pzstCategory=option.pzstCategory or false, pzstKey=option.pzstKey or false, itemId=option.param2 and option.param2:getID() or false}
     option.onSelect(option.target, option.param1, option.param2, option.param3, option.param4, option.param5)
     window.context:hideAndChildren(); window:close()
     scan()
@@ -178,6 +229,9 @@ end
 
 local function submitTail()
     local player = getPlayer()
+    local bodyOwner = owner(body)
+    assert(type(bodyOwner) == 'number', 'native body not owned before independent reader submission')
+    evidence.ownerBeforeTail = bodyOwner
     ISInventoryPaneContextMenu.readItem(assert(F.find(player, ids.bookId)), player:getPlayerNum())
     for _, action in ipairs(queue().queue) do
         if action.Type == 'ISReadABook' and action.item:getID() == ids.bookId then tail = action end
@@ -187,9 +241,30 @@ local function submitTail()
     evidence.tailOwner, evidence.bodyOwner = owner(tail), owner(body)
     raw('TAIL_SUBMITTED', {case=ids.case, bodyOwner=evidence.bodyOwner, tailOwner=evidence.tailOwner})
 end
+-- Observe the stock authoritative gameplay outcome without replacing the
+-- producer, completion method, object-change callback or random generator.
+Events.OnMechanicActionDone.Add(function(character, success)
+    if done or phase ~= 'running' and phase ~= 'receipt' or not ids or not ids.failedAttempt then return end
+    if character ~= getPlayer() or type(success) ~= 'boolean' or not body or not evidence.bodyProgress
+            or type(owner(body)) ~= 'number' or #evidence.mechanicResults ~= 0 then
+        evidence.mechanicFailure = 'foreign, premature or duplicate native mechanic result'
+        return
+    end
+    local result = {attempt=ids.attempt, playerNum=character:getPlayerNum(), success=success,
+        bodyType=body.Type, bodyOwner=owner(body), bodyProgress=evidence.bodyProgress,
+        beforeTail=not evidence.tailProgress}
+    evidence.mechanicResults[#evidence.mechanicResults + 1] = result
+    raw('MECHANIC_RESULT', {case=ids.case, result=result})
+end)
 assert(Toolkit.ActionQueueLifecycle.registerObserver('vehicle-part-restoration-test', {
     begin=function() return true end,
     finish=function(action, boundary, ok)
+        if phase == 'running' and action.character == getPlayer() and action.Type == 'ISPathFindAction'
+                and action.goal and action.goal[1] == 'VehicleArea' then
+            local result = {phase=boundary, succeeded=ok == true, observation=diagnostic()}
+            evidence.approachBoundaries[#evidence.approachBoundaries + 1] = result
+            raw('APPROACH_BOUNDARY', {case=ids.case, result=result})
+        end
         if phase == 'running' and bodies[action] then
             evidence.boundaries[#evidence.boundaries + 1] = {phase=boundary, succeeded=ok == true,
                 itemId=action.item and action.item:getID() or false}
@@ -206,6 +281,7 @@ Events.OnTick.Add(function()
     local ok, problem = pcall(function()
         local player = getPlayer()
         if not player then return end
+        assert(not evidence or not evidence.mechanicFailure, evidence and evidence.mechanicFailure)
         assert(getTimestampMs() - since < 180000, 'phase timeout ' .. phase)
         if phase == 'layout' then
             if isClient() ~= (config.kind == 'mp') or isClient() and (player:getOnlineID() < 0 or player:getUsername() ~= 'client1') then return end
@@ -220,11 +296,26 @@ Events.OnTick.Add(function()
         elseif phase == 'layout-wait' and layout then phase = 'placement'
         elseif phase == 'placement' then
             if isClient() and not getVehicleById(layout.vehicleId) then return end
+            if layout.case == 'uninstall-nearby' and not layout.clientInlet then
+                local point, now = F.servicePoint(layout), getTimestampMs()
+                if not point then return end
+                serviceObservation = serviceObservation or {point=point, started=now, since=now}
+                assert(now - serviceObservation.started < 10000, 'native client service point did not settle')
+                if not F.same(point, serviceObservation.point) then serviceObservation.point, serviceObservation.since = point, now end
+                if now - serviceObservation.since < 500 then return end
+                F.placeNearby(layout, point)
+                layout.clientObservation = {stableMs=now - serviceObservation.since, elapsedMs=now - serviceObservation.started}
+                raw('CLIENT_LAYOUT', layout)
+            end
             placing = placing or Placement.beginCentered(player, layout.placement)
             proof = Placement.poll(placing)
             if not proof then return end
             phase, since = 'prepared', getTimestampMs(); request('Prepare')
         elseif phase == 'prepared' and ids then
+            if ids.failedAttempt then
+                player:setPerkLevelDebug(Perks.Mechanics, 1); player:getXp():setXPToLevel(Perks.Mechanics, 1)
+                player:learnRecipe('Basic Mechanics')
+            end
             state = state or F.resolve(player, ids)
             if not state then
                 if not lastDiagnostic or getTimestampMs() - lastDiagnostic > 5000 then
@@ -233,16 +324,35 @@ Events.OnTick.Add(function()
                 end
                 return
             end
+            if ids.storage then
+                local storage = assert(F.storage(ids))
+                local loot = assert(getPlayerLoot(player:getPlayerNum()))
+                -- The authority creates the shelf after arrival. Native update
+                -- only discovers new storage when direction or square changes.
+                if not storageRefreshed then loot:refreshBackpacks(); storageRefreshed = true end
+                local exposed = false
+                for _, entry in ipairs(loot.inventoryPane.inventoryPage.backpacks) do
+                    if entry.inventory == storage then exposed = true end
+                end
+                if not exposed then return end
+                local tool = assert(F.find(player, ids.toolId, ids))
+                local byType, collected = VehicleUtils.getItems(player:getPlayerNum()), false
+                for _, item in ipairs(byType[tool:getFullType()] or {}) do
+                    if item == tool and item:getContainer() == storage then collected = true end
+                end
+                assert(collected, 'real mechanics collector did not expose exact nearby tool')
+            end
             produce()
         elseif phase == 'running' then
-            scan()
+            scan(); traceActive()
             if body and queue().current == body and body.action and body:isStarted() and body:getJobDelta() > 0 then
-                local tool = assert(F.find(player, ids.toolId))
+                local tool = assert(F.find(player, ids.toolId, ids))
                 evidence.bodyProgress = true
                 evidence.body = {
                     type=body.Type, duration=body.maxTime, owner=owner(body),
                     itemId=body.item and body.item:getID() or false,
                     vehicleId=body.vehicle:getId(), part=body.part:getId(),
+                    square={x=player:getCurrentSquare():getX(), y=player:getCurrentSquare():getY(), z=player:getCurrentSquare():getZ()},
                     toolId=tool:getID(), toolSource=tool:getContainer() == player:getInventory() and 'root' or 'other',
                     primary=player:getPrimaryHandItem() and player:getPrimaryHandItem():getID() or false,
                     secondary=player:getSecondaryHandItem() and player:getSecondaryHandItem():getID() or false,
@@ -252,7 +362,7 @@ Events.OnTick.Add(function()
             if tail and queue().current == tail and tail.action and tail:isStarted() and tail:getJobDelta() > 0 then
                 evidence.tailProgress = true
                 if not evidence.tailStart then
-                    evidence.tailStart = {snapshot=F.snapshot(state), nativeBodies=1}
+                    evidence.tailStart = {snapshot=F.snapshot(state), nativeBodies=1, sourceDiagnostic=diagnostic()}
                     raw('TAIL_START', {case=ids.case, observation=evidence.tailStart})
                 end
             end
@@ -260,6 +370,7 @@ Events.OnTick.Add(function()
             quiet = quiet or getTimestampMs()
             if getTimestampMs() - quiet < 1200 then return end
             assert(evidence.bodyProgress and evidence.tailProgress, 'native part/reader progress missing')
+            if ids.failedAttempt and #evidence.mechanicResults == 0 then return end
             raw('IDLE', {case=ids.case, snapshot=F.snapshot(state), evidence=evidence})
             phase, since = 'receipt', getTimestampMs(); request('Verify')
         elseif phase == 'receipt' then
@@ -273,14 +384,23 @@ Events.OnTick.Add(function()
             if not F.same(final, copy) then
                 assert(getTimestampMs() - since < 5000, 'authority/client part snapshot differs'); return
             end
+            if ids.failedAttempt then
+                assert(#evidence.mechanicResults == 1, 'single native mechanic result missing')
+                assert(evidence.mechanicResults[1].success == (final.nativeOutcome == 'installed'), 'native mechanic event disagrees with authority')
+            end
             evidence.after, evidence.authority = final, receipt
-            raw('EVIDENCE', evidence)
+            local retry = ids.failedAttempt and final.nativeOutcome ~= 'undamaged-failure'
+            if retry then
+                raw('ATTEMPT', {case=ids.case, attempt=ids.attempt, prepared=ids, authority=receipt, evidence=evidence})
+                assert(ids.attempt < ids.maxAttempts, 'bounded stock trials did not produce an undamaged failure')
+            else raw('EVIDENCE', evidence) end
             if not isClient() then previous = authority end
-            index = index + 1
+            if not retry then index = index + 1 end
             if not config.cases[index] then raw('COMPLETE', {cases=config.cases}); done = true; return end
             layout, ids, state, authority, receipt, placing, proof = nil, nil, nil, nil, nil, nil, nil
-            evidence, body, tail, quiet, lastDiagnostic = nil, nil, nil, nil, nil
+            evidence, body, tail, quiet, lastDiagnostic, storageRefreshed, lastActiveAction = nil, nil, nil, nil, nil, nil, nil
             seen, bodies, owners, ownerCount = {}, {}, {}, 0
+            serviceObservation = nil
             phase, since = 'layout', getTimestampMs()
         end
     end)
@@ -288,6 +408,6 @@ Events.OnTick.Add(function()
         done = true
         print('[QUEUE_TEST] FAIL vehicle-part-restoration ' .. tostring(problem))
         raw('FAILED', {phase=phase, error=tostring(problem), evidence=evidence or false,
-            snapshot=state and F.snapshot(state) or false})
+            snapshot=state and F.snapshot(state) or false, diagnostic=diagnostic()})
     end
 end)

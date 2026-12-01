@@ -73,7 +73,7 @@
     {
       "id": "vehicle-parts-sp",
       "suite": "vehicle-part-restoration",
-      "case": "uninstall-bag,install-bag",
+      "case": "uninstall-bag,install-bag,uninstall-ground,uninstall-nearby",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 450
@@ -81,10 +81,10 @@
     {
       "id": "vehicle-parts-host",
       "suite": "vehicle-part-restoration",
-      "case": "uninstall-bag,install-bag",
+      "case": "uninstall-bag,install-bag,uninstall-ground,uninstall-nearby,install-failed-host",
       "kind": "mp",
       "mode": "toolkit",
-      "timeout": 450,
+      "timeout": 900,
       "options": {
         "mp_host": true
       }

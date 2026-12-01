@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.75
+
+- Vehicle mechanics returns a borrowed tool after an explicit ground removal or a completed Host installation attempt that leaves the part undamaged. A tool borrowed from an adjacent crate or shelf can return to that same storage while it remains accessible.
+
 ### 0.2.74
 
 - A flashlight held only in the secondary hand keeps its previous power setting after exercise when the queue editor is off.

@@ -28,7 +28,7 @@ end
 
 local function spawn(player)
     local square = findSquare(math.floor(player:getX()), math.floor(player:getY()), 4, 22, hasParkingSpace)
-    assert(square, 'no clear parking space for vehicle fixture')
+    if not square then return end
     local vehicle = assert(addVehicleDebug('Base.CarNormal', IsoDirections.N, nil, square))
     assert(vehicle:getSquare(), 'native vehicle spawn rejected')
     vehicle:setAngles(0, 182, 0)
@@ -45,8 +45,14 @@ end
 
 function Layout.forPart(state, player, case, partId)
     if not state.vehicle then
+        -- A Host client can request layout before the server has streamed its
+        -- parking area. Callers already poll until their setup deadline.
+        local now = getTimestampMs()
+        if not player:getCurrentSquare() or (state.nextParkingCheck and now < state.nextParkingCheck) then return end
+        state.nextParkingCheck = now + 1000
         state.vehicle = spawn(player)
-        state.spawned = getTimestampMs()
+        if not state.vehicle then return end
+        state.spawned = now
     end
     local vehicle = state.vehicle
     if getTimestampMs() - state.spawned < 750 or isServer() and vehicle:getId() < 0 then return end

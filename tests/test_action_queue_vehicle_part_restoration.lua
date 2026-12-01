@@ -46,8 +46,8 @@ local function loadVehicleSources(e, native, nativeFunction)
     end
 end
 
-local function fixture(client, installing, explicitSource, extraMaterial, composedSecondary, editor)
-    local f = create(client, {p4=false, carried=true, queue=editor ~= false,
+local function fixture(client, installing, explicitSource, extraMaterial, composedSecondary, editor, shelf)
+    local f = create(client, {p4=false, carried=not shelf, anchored=shelf, queue=editor ~= false,
         cleanUISelectorSource=CleanUIInventoryPaneSource, cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=loadVehicleSources})
     local e, actor = f.env, f.player
@@ -204,7 +204,24 @@ for _, mode in ipairs({'sp', 'host'}) do
     finish(f, body, snapshot)
     assert(f.nativeSuccess == false and f.battery:getCondition() == snapshot.condition)
     assert((f.binding.paid(body, f.target, snapshot) == true) ~= client,
-        'Host needs a replicated effect; in SP the completed native roll is authoritative')
+        'an unchanged Host endpoint needs native completion evidence')
+    if client then
+        for _,state in ipairs({'started','canceled','rejected'}) do
+            assert(not f.binding.paid(body,f.target,snapshot,state), 'uncompleted install released its tool')
+        end
+        assert(f.binding.paid(body,f.target,snapshot,'completed'), 'missed completed stock roll retaining the same item')
+        f.battery.container = nil
+        local replica = f.tool(f.battery:getID(), 'Base.CarBattery2', f.inventory)
+        replica.getCondition = function() return snapshot.condition end
+        assert(not f.binding.paid(body, f.target, snapshot, 'completed'), 'wrong item type counted as a returned part')
+        replica.container = nil
+        local returned = f.tool(f.battery:getID(), f.battery:getFullType(), f.inventory)
+        returned.getCondition = replica.getCondition
+        assert(not f.binding.paid(body, f.target, snapshot), 'new replica alone was accepted as an install result')
+        assert(f.binding.paid(body, f.target, snapshot, 'completed'), 'missed the completed install with a replaced replica')
+        f.part.item = returned
+        assert(not f.binding.paid(body, f.target, snapshot, 'completed'), 'duplicated location counted as a completed result')
+    end
     local ground, removal, atEngine = prepare(client, false)
     ground.inventory.room = false
     finish(ground, removal, atEngine)
@@ -226,18 +243,21 @@ end
 -- A stock secondary-tool operation and a later explicit same-tool selection
 -- share the actual Queue/Settlement pipeline. The temporary grip must release
 -- before native equip, whose already-satisfied result would clear its tail.
-local function checkExplicitSecondary(client, editor)
-    local f = fixture(client, true, false, false, true, editor)
+local function checkSecondary(client, editor, shelf)
+    local f = fixture(client, true, false, false, true, editor, shelf)
     local e = f.env
     local body
     for _, action in ipairs(f.queue.queue) do
         if action.Type == 'ISInstallVehiclePart' then body = action end
     end
     assert(body, 'composed stock install lost its body')
-    e.ISInventoryPaneContextMenu.OnSecondWeapon({f.screwdriver}, 0)
-    local explicit = f.queue.queue[#f.queue.queue]
-    assert(explicit.Type == 'ISEquipWeaponAction' and explicit.item == f.screwdriver and not explicit.primary,
-        'explicit secondary tool intent lost its native action')
+    local explicit
+    if not shelf then
+        e.ISInventoryPaneContextMenu.OnSecondWeapon({f.screwdriver}, 0)
+        explicit = f.queue.queue[#f.queue.queue]
+        assert(explicit.Type == 'ISEquipWeaponAction' and explicit.item == f.screwdriver and not explicit.primary,
+            'explicit secondary tool intent lost its native action')
+    end
     e.ISInventoryPaneContextMenu.readItem(f.book(2812, f.inventory), 0)
     local tail = f.queue.queue[#f.queue.queue]
     local finished = {}
@@ -260,7 +280,13 @@ local function checkExplicitSecondary(client, editor)
         if action.Type == 'ISEquipWeaponAction' then
             assert(not action:isAlreadyEquipped(), 'temporary secondary grip would reject explicit native equip')
         end
-        if action == body then f.player.square = f.adjacent end
+        if action == body then
+            f.player.square = f.adjacent
+            if shelf == 'removed' then
+                table.remove(f.source:getParent().fixtureObjects)
+                f.source.available = false
+            end
+        end
         f.start(action)
         if client then
             if action.Type == 'ISInventoryTransferAction' then
@@ -280,16 +306,22 @@ local function checkExplicitSecondary(client, editor)
     end
     assert(f.part.item == f.battery and f.battery.container ~= f.inventory,
         'secondary-tool restoration replayed or returned the installed part')
-    assert(f.player.primary == f.initialPrimary and f.player.secondary == f.screwdriver,
-        'cleanup displaced the explicit secondary choice or unrelated primary hand')
-    assert(f.screwdriver.container == f.inventory and #f.effects == 2,
-        'explicit secondary tool choice must retain exactly the borrowed screwdriver at root')
-    assert(finished[explicit] and finished[tail], 'explicit secondary choice discarded independent native tail')
+    if explicit then
+        assert(f.player.secondary == f.screwdriver and f.screwdriver.container == f.inventory and #f.effects == 2
+            and finished[explicit], 'cleanup displaced explicit secondary tool choice')
+    else
+        local destination = shelf == 'available' and f.source or f.inventory
+        assert(f.screwdriver.container == destination and f.player.secondary == f.initialSecondary,
+            'external tool or previous grip ended in the wrong place')
+    end
+    assert(f.player.primary == f.initialPrimary and finished[tail], 'unrelated primary hand or independent tail lost')
 end
 
 for _, mode in ipairs({'sp', 'host'}) do
-    checkExplicitSecondary(mode == 'host', true)
-    checkExplicitSecondary(mode == 'host', false)
+    checkSecondary(mode == 'host', true)
+    checkSecondary(mode == 'host', false)
+    checkSecondary(mode == 'host', true, 'available')
+    checkSecondary(mode == 'host', true, 'removed')
 end
 
 if TestCoverage then TestCoverage('source-contract', 'passed') end

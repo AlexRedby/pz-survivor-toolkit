@@ -5,7 +5,7 @@ local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Parts={}
 Toolkit.ActionQueueVehicleParts=Parts
 local installed
-local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
+local methods={'isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
 
 local function saved(item)
     return item and {item=item,id=item:getID(),kind=item:getFullType(),condition=item:getCondition()}
@@ -38,7 +38,9 @@ local function preparation(action,target)
         -- Installing this input consumes it into the vehicle or returns it on
         -- a failed mechanics roll. Its world/bag source grants no tool debt.
         if target.installing and same(item,target.input) then return 'ignore' end
-        if not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
+        -- Ground tiles and virtual inventory views have no physical return address.
+        if not policy.isCarriedContainer(action.srcContainer,target.actor)
+            and not target.binding.worldSource(action.srcContainer,target.actor) then return end
     elseif kind~='ISEquipWeaponAction' or action.fromHotbar or action.alwaysTurnOn then return end
     if not item or same(item,target.input) then return end
     if target.toolTypes[item:getFullType()]~=true then
@@ -77,9 +79,9 @@ local function observeStarted(action,target)
     local input=target.installing and rootItem(target,target.input) or target.object:getInventoryItem()
     return {condition=input:getCondition(),square=target.actor:getCurrentSquare()}
 end
--- SP can identify an unchanged failed roll at the exact native complete
--- boundary. Host instead requires a replicated changed endpoint or damage;
--- an unchanged pre-attempt snapshot cannot distinguish delayed success.
+-- The stock install completes on either roll. Its tool has the same debt on
+-- both branches. Host Done is emitted only after that native complete returned
+-- true; the actor's input can be physically unchanged after a failed roll.
 local function observeCompleted(action,target,snapshot)
     if not isClient() and matchesBody(action,target) and selected(target) then snapshot.nativeCompleted=true end
 end
@@ -91,18 +93,28 @@ local function groundOutput(target,snapshot)
         if same(item,target.input) then return item end
     end
 end
-local function paid(action,target,snapshot)
+local function paid(action,target,snapshot,serverOutcome)
     if not target.binding.current() or not matchesBody(action,target) or not selected(target) then return false end
     local mounted=target.object:getInventoryItem()
     local returned=rootItem(target,target.input)
     if target.installing then
         if same(mounted,target.input) and not returned then return true end
         return mounted==nil and returned~=nil
-            and (snapshot.nativeCompleted==true or returned:getCondition()<snapshot.condition)
+            and (snapshot.nativeCompleted==true or returned:getCondition()<snapshot.condition
+                or isClient() and serverOutcome=='completed')
     end
-    if not mounted and (returned or groundOutput(target,snapshot)) then return true end
+    if not mounted then
+        if target.ground then return returned==nil and groundOutput(target,snapshot)~=nil end
+        return returned~=nil or groundOutput(target,snapshot)~=nil
+    end
     return same(mounted,target.input) and not returned
         and (snapshot.nativeCompleted==true or mounted:getCondition()<snapshot.condition)
+end
+local function worldSource(source,actor)
+    local adapters=Toolkit.ActionQueueItemEditAdapters
+    if not adapters or not adapters.worldContainer then return end
+    local chain=adapters.worldContainer(source,actor)
+    return chain and #chain==1 and source:getParent()
 end
 local function currentHelpers(menu,world)
     local vehicleUtils=VehicleUtils
@@ -137,7 +149,7 @@ function Parts.install()
     if not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
         or not Proof.matches('media/lua/server/Vehicles/Vehicles.lua',1453260668,nil,true)
-        or not Proof.matches('media/lua/client/PZSurvivorToolkit/VehicleMechanics.lua',2240980800,'PZSurvivorToolkit',true) then return end
+        or not Proof.matches('media/lua/client/PZSurvivorToolkit/VehicleMechanics.lua',3259656627,'PZSurvivorToolkit',true) then return end
     for _,key in ipairs({'transferRequiredItems','equipRequiredItems','toPlayerInventory'}) do
         if not Proof.closure(menu[key],'ISVehiclePartMenu.lua') then return end
     end
@@ -153,29 +165,43 @@ function Parts.install()
         local callback=Proof.own(menu,key)
         if not class or not Proof.closure(callback,'ISVehiclePartMenu.lua')
             or not Proof.matches('media/lua/shared/Vehicles/TimedActions/'..file,installing and 3612014455 or 2505695703,nil,true) then return end
+        if not Proof.closure(class.new,file) then return end
         for _,method in ipairs(methods) do if not Proof.closure(class[method],file) then return end end
-        bindings[#bindings+1]={class=class,key=key,callback=callback,installing=installing,body=name}
+        bindings[#bindings+1]={class=class,key=key,callback=callback,installing=installing,body=name,new=class.new}
+    end
+    local groundClass,groundRequest=PZSTUninstallToGround,Toolkit.isGroundUninstallRequest
+    local groundWatch
+    if groundClass and Proof.closure(groundRequest,'VehicleMechanics.lua')
+        and Proof.matches('media/lua/shared/PZSurvivorToolkit/UninstallToGround.lua',662562756,'PZSurvivorToolkit',true)
+        and Proof.closure(groundClass.new,'UninstallToGround.lua') and Proof.closure(groundClass.complete,'UninstallToGround.lua')
+        and Proof.closure(groundClass.isValid,'UninstallToGround.lua') then
+        groundWatch=Proof.captureBindings({{owner=_G,keys={'PZSTUninstallToGround'}},
+            {owner=Toolkit,keys={'isGroundUninstallRequest'}},{owner=groundClass,keys={'new','complete','isValid','start','stop','perform','waitToStart','update','getDuration'}}})
     end
     for _,spec in ipairs(bindings) do
         local wrapper
         wrapper=function(actor,part,item,...)
             local callback=spec.callback
-            -- The optional uninstall-to-ground menu substitutes the constructor
-            -- synchronously. Its different body keeps its existing behavior.
             if not actor or not part or actor:getVehicle() or not spec.watch()
                 or not Toolkit.Settings.automaticRestoration(actor) then return callback(actor,part,item,...) end
+            local ground=not spec.installing and groundWatch and groundWatch() and groundRequest(actor,part,spec.new)
+            if spec.class.new~=spec.new and not ground then return callback(actor,part,item,...) end
             local helperWatch=currentHelpers(menu,world)
             if not helperWatch then return callback(actor,part,item,...) end
             local input=spec.installing and item or part:getInventoryItem()
             if not input then return callback(actor,part,item,...) end
             local keyvalues=part:getTable('install')
             local cover=keyvalues and keyvalues.door and part:getVehicle():getPartById(keyvalues.door)
-            local binding={callback=callback,class=spec.class,body=spec.body,methods=methods,
+            local binding={callback=callback,class=ground and groundClass or spec.class,
+                body=ground and 'PZSTUninstallToGround' or spec.body,methods=methods,worldSource=worldSource,
                 preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,
                 observeCompleted=observeCompleted}
-            binding.current=function() return spec.watch() and helperWatch() end
+            binding.current=function()
+                return spec.watch() and helperWatch() and (not ground or groundWatch())
+                    and (spec.class.new==spec.new or ground and groundRequest(actor,part,spec.new))
+            end
             local target={actor=actor,object=part,vehicle=part:getVehicle(),partId=part:getId(),
-                input=saved(input),installing=spec.installing,tools={},cover=cover,toolTypes=toolTypes(part,spec.installing)}
+                input=saved(input),installing=spec.installing,ground=ground,tools={},cover=cover,toolTypes=toolTypes(part,spec.installing)}
             return Toolkit.ActionQueueWorldScrap.vehiclePart(callback,actor,target,binding,actor,part,item,...)
         end
         menu[spec.key]=wrapper

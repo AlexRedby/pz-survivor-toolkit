@@ -3,18 +3,29 @@ require "PZSurvivorToolkit/Settings"
 require "Vehicles/ISUI/ISVehicleMechanics"
 require "Vehicles/ISUI/ISVehiclePartMenu"
 
+-- Only the synchronous native menu call below selects the ground variant.
+local groundRequest
+function PZSurvivorToolkit.isGroundUninstallRequest(actor, part, original)
+    local request = groundRequest
+    return request and request.actor == actor and request.part == part
+        and request.original == original and ISUninstallVehiclePart.new == request.make
+end
+
 local function uninstallToGround(selectedCharacter, selectedPart)
     if not PZSurvivorToolkit.Settings.uninstallToGround() then return end
     local nativeNew = ISUninstallVehiclePart.new
     -- Reuse native tool pickup, pathfinding and hood actions with a different final action.
-    ISUninstallVehiclePart.new = function(class, character, part, workTime)
+    local function make(class, character, part, workTime)
         if character == selectedCharacter and part == selectedPart then
             return PZSTUninstallToGround:new(character, part, workTime)
         end
         return nativeNew(class, character, part, workTime)
     end
+    local previous = groundRequest
+    groundRequest = {actor=selectedCharacter, part=selectedPart, original=nativeNew, make=make}
+    ISUninstallVehiclePart.new = make
     local ok, result = pcall(ISVehiclePartMenu.onUninstallPart, selectedCharacter, selectedPart)
-    ISUninstallVehiclePart.new = nativeNew
+    ISUninstallVehiclePart.new, groundRequest = nativeNew, previous
     if not ok then error(result, 0) end
     return result
 end

@@ -141,7 +141,7 @@ local function command(episode,callback)
                 if outcome=='canceled' or outcome=='rejected' then return true end
             end
             if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and completedChild(episode) and episode.paidSnapshot
-                and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot) then
+                and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot,outcome) then
                 episode.paid=true;return true
             end
             episode.deadline=episode.deadline or getTimestampMs()+30000
@@ -797,17 +797,28 @@ local function observe(action)
     if kind=='ISInventoryTransferAction' then
         local item,source=action.item,action.srcContainer
         if action.destContainer~=episode.root or source==episode.root or not item or item:getContainer()~=source
-            or not policy.isOrdinaryTransfer(action) or not policy.isCarriedContainer(source,actor) or actor:isEquipped(item) then return end
+            or not policy.isOrdinaryTransfer(action) or actor:isEquipped(item) then return end
+        local worldParent,worldSquare
+        if not policy.isCarriedContainer(source,actor) then
+            if episode.mode~='vehiclePart' then return end
+            worldParent=episode.target.binding.worldSource(source,actor)
+            if not worldParent then return end
+            worldSquare=worldParent:getSquare()
+        end
+        local function sameSource()
+            if worldParent then return worldParent:getSquare()==worldSquare and episode.target.binding.worldSource(source,actor)==worldParent end
+            return policy.isCarriedContainer(source,actor)
+        end
         local saved=ref(item)
         local handle=settlement.observePreparation(action,{
             guard=function(value) return value==action and live(episode) and native(value,episode)
                 and value.srcContainer==source and value.destContainer==episode.root and policy.isOrdinaryTransfer(value)
-                and policy.isCarriedContainer(source,actor) end,
+                and sameSource() end,
             capture=function() return {source=source} end,observed=function() return false end,
         })
         if handle then
             if episode.mode=='weaponUpgrade' then action[memberMarker]=episode end
-            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action}
+            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,worldParent=worldParent,worldSquare=worldSquare}
             episode.handles[#episode.handles+1]=handle
         end
         return
@@ -1171,6 +1182,8 @@ local function restoreMember(episode,member,parent,forceOnly)
     return effect
 end
 local function notEquipped(episode,loan)
+    if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
+        or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
     if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
         for index=2,#episode.queue.queue do
             local pending=episode.queue.queue[index]
@@ -1371,7 +1384,8 @@ function Scrap.tire(callback, actor, target, binding, ...)
 end
 
 function Scrap.vehiclePart(callback,actor,target,binding,...)
-    if not Proof.closure(binding.observeCompleted,'ActionQueueVehicleParts.lua') then return callback(...) end
+    if not Proof.closure(binding.observeCompleted,'ActionQueueVehicleParts.lua')
+        or not Proof.closure(binding.worldSource,'ActionQueueVehicleParts.lua') then return callback(...) end
     return runBoundTool('vehiclePart','ActionQueueVehicleParts.lua',callback,actor,target,binding,...)
 end
 
