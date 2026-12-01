@@ -69,6 +69,25 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "vehicle-parts-sp",
+      "suite": "vehicle-part-restoration",
+      "case": "uninstall-bag,install-bag",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450
+    },
+    {
+      "id": "vehicle-parts-host",
+      "suite": "vehicle-part-restoration",
+      "case": "uninstall-bag,install-bag",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
@@ -79,22 +98,30 @@
     "sp": [
       "personal-sp",
       "vehicles-sp",
-      "tires-sp"
+      "tires-sp",
+      "vehicle-parts-sp"
     ],
     "vehicles": [
       "vehicles-sp",
       "vehicles-host",
       "tires-sp",
-      "tires-host"
+      "tires-host",
+      "vehicle-parts-sp",
+      "vehicle-parts-host"
     ],
     "host": [
       "personal-host",
       "vehicles-host",
-      "tires-host"
+      "tires-host",
+      "vehicle-parts-host"
     ],
     "tires": [
       "tires-sp",
       "tires-host"
+    ],
+    "vehicle-parts": [
+      "vehicle-parts-sp",
+      "vehicle-parts-host"
     ]
   }
 }

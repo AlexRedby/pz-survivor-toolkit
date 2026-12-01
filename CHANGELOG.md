@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.72
+
+- Installing or removing a vehicle part through the Mechanics window now returns borrowed tools to their bag and restores the previous grip. The game still decides where the removed part goes when pockets are full.
+
 ### 0.2.71
 
 - After inflating a tire from the Mechanics window, the character returns the borrowed pump to its bag and restores the previous grip. A queued command to keep the pump in hand takes precedence.

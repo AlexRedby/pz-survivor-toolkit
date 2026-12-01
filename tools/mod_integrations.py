@@ -199,6 +199,7 @@ INTEGRATIONS = {
             'test_action_queue_fishing_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_farming_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_tire_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_vehicle_part_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_weapon_upgrades.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_weapon_upgrade_bulk.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_firearm_restoration.lua': CLEAN_RESTORATION_SOURCES,
