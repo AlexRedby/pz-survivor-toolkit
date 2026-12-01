@@ -1,6 +1,7 @@
 require 'ISUI/ISFirearmRadialMenu'
 local F=require 'QueueFirearmRestoration'
 local C={}
+local Grouped=require 'QueueFirearmGroupedClient'
 local bodies={['firearm-eject']='ISEjectMagazine',['firearm-insert']='ISInsertMagazine',['firearm-rack']='ISRackFirearm',
  ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine',['firearm-smart-reload']='ISInsertMagazine'}
 local callbacks={['firearm-eject']='onEjectMagazine',['firearm-insert']='onInsertMagazine',['firearm-rack']='onRackGun',
@@ -18,6 +19,7 @@ local function hands(player)
   canonicalPrimary=primary~=nil and inv:getItemById(primary:getID())==primary}
 end
 function C.diagnostics(s)
+ if F.grouped(s.ids.case)then return Grouped.diagnostics(s)end
  return{body=s.evidence and s.evidence.bodyNative or false,child=s.evidence and s.evidence.childNative or false,eject=s.evidence and s.evidence.ejectNative or false,
   tail=s.evidence and s.evidence.tailGate or false}
 end
@@ -78,6 +80,7 @@ local function find(menu,callback,p,gun,mag)
  return found
 end
 function C.produce(s,evidence)
+ if F.grouped(s.ids.case)then return Grouped.produce(s,evidence)end
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId))
  assert(SandboxVars.FirearmJamMultiplier==0,'test sandbox requires deterministic native rack ammunition outcome')
  local mag=ids.magazineId and assert(inv:getItemWithIDRecursiv(ids.magazineId))or nil
@@ -135,6 +138,7 @@ function C.produce(s,evidence)
   menuExact=true,menuSource=source,bodySource=nativeSource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
 end
 function C.tick(s,evidence,queue)
+ if F.grouped(s.ids.case)then return Grouped.tick(s,evidence,queue)end
  for _,action in ipairs(queue.queue)do track(action)end
  local action=queue.current;local row=action and track(action)
  if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
@@ -154,6 +158,7 @@ function C.tick(s,evidence,queue)
  Stops.tick(s,queue)
 end
 function C.done(s,evidence)
+ if F.grouped(s.ids.case)then return Grouped.done(s,evidence)end
  if F.stopStage(s.ids.case)then Stops.done(s);current=nil;return end
  local body=evidence.bodyNative
  assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')

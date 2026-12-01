@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.69
+
+- Consecutive inventory commands on the same firearm keep it in hand until the last command finishes. An intervening equipment choice keeps its place.
+
 ### 0.2.68
 
 - ForceReequip can restore the previous hand items after interrupting a firearm action or its queued chambering step. Items already taken from a bag stay in pockets, and any ammunition changes made by the game are kept.

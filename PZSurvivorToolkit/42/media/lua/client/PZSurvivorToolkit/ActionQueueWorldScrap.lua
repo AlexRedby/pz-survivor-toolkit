@@ -507,7 +507,8 @@ local function sharedPreparation(episode, action)
     local actor,root=episode.actor,episode.root
     local transfer=action.Type=='ISInventoryTransferAction'
     if transfer then
-        if action.srcContainer~=prior.loans[1].source or action.destContainer~=root then return end
+        local loan=prior.firearmLoan
+        if not loan or action.srcContainer~=loan.source or action.destContainer~=root then return end
     elseif action.Type~='ISEquipWeaponAction' then return end
     local gate=Toolkit.ActionQueueOperations.command(actor,function()
         local gun=rootItem(episode,episode.target.weapon)
@@ -1048,7 +1049,7 @@ local function restoreMember(episode,member,parent,forceOnly)
         -- requested grip is already exactly satisfied, B42 complete returns
         -- false and the queue drops its tail. Release only our temporary grip
         -- so that exact pending native equip can complete normally.
-        if releaseOnly and requested and requested.primary and not requested.twoHands
+        if (releaseOnly or episode.mode=='firearm') and requested and requested.primary and not requested.twoHands
             and not same(hand(actor,false),member.item) then
             local function requestedGrip()
                 local _,pending=laterChoice(episode,member)
@@ -1187,6 +1188,10 @@ local function handOff(episode,parent)
     if not use or not successful(episode) or not live(use) or use.invalid or use.stopped
         or not use.cleanup or use.body.toolkitQueueOperation~=episode.token
         or not native(use.body,use) then return false end
+    local grip,loan=episode.firearmGrip,episode.firearmLoan
+    local settlement=Toolkit.ActionQueueSettlement
+    if not grip or episode.equipment[1]~=grip or not settlement.earned(grip.handle)
+        or loan and not settlement.earned(loan.handle) then return false end
     local list=episode.queue.queue
     if list[1]~=parent or episode.queue.current~=parent then return false end
     for index=2,#list do
@@ -1194,9 +1199,13 @@ local function handOff(episode,parent)
         if row.toolkitQueueOperation~=episode.token or not use.seen[row] then return false end
         if row==use.body then
             if list[index+1]~=use.cleanup then return false end
-            -- Only these original preparations can authorize this return.
-            table.insert(use.equipment,1,episode.equipment[1])
-            table.insert(use.loans,1,episode.loans[1])
+            -- Pass the actual gun and grip. Extra inputs still settle at
+            -- the operation that took them, with the native amounts left.
+            table.insert(use.equipment,1,grip)
+            if loan then table.insert(use.loans,1,loan) end
+            for _,input in ipairs(episode.loans) do
+                if input~=loan and notEquipped(episode,input) then settlement.enqueueBorrowedReturn(input.handle) end
+            end
             return true
         end
     end
@@ -1220,14 +1229,24 @@ local function finish(episode)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
     ops.adopt(parent,episode.token)
     if prior then
-        for _,handle in ipairs(prior.handles) do episode.handles[#episode.handles+1]=handle end
+        episode.firearmGrip,episode.firearmLoan=prior.firearmGrip,prior.firearmLoan
+        episode.handles[#episode.handles+1]=prior.firearmGrip.handle
+        if prior.firearmLoan then episode.handles[#episode.handles+1]=prior.firearmLoan.handle end
+    elseif episode.mode=='firearm' and #episode.equipment==1 then
+        local grip=episode.equipment[1]
+        if grip.primary and not grip.twoHands and same(grip.item.item,episode.target.weapon) then
+            episode.firearmGrip=grip
+            for _,loan in ipairs(episode.loans) do
+                if same(loan.item.item,episode.target.weapon) then episode.firearmLoan=loan;break end
+            end
+        end
     end
     if settlement.cleanupAfter(parent,episode.handles) then
         if episode.previous then ISTimedActionQueue.addAfter(body,parent)
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
         if episode.mode=='firearm' and queue:indexOf(parent)>0 then
             episode.cleanup=parent
-            if episode.target.body=='ISEjectMagazine' then parent[firearmCleanup]=episode end
+            if episode.firearmGrip then parent[firearmCleanup]=episode end
             if prior then prior.successor=episode end
         end
         if (episode.mode=='tree' or episode.mode=='bush') and episode.token then episode.token[plantOperation]=true end
@@ -1290,36 +1309,40 @@ function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 
--- Only insert needs this lookback, once per selection. Never move a loan
--- across an independent row: let that row execute, then plan the new pickup.
-local function pendingEject(actor,target)
+-- Only a menu selection looks for a live owner. Stop sharing at an independent
+-- row and let the next producer plan its own native pickup after that row.
+local function pendingFirearm(actor,target)
     local queue=ISTimedActionQueue.queues[actor]
     local list=queue and queue.queue
-    if target.body~='ISInsertMagazine' or not list or not queue.current or queue.current._isAddingActions then return end
-    for index=#list,2,-1 do
+    if not list or not queue.current or queue.current._isAddingActions then return end
+    for index=#list,1,-1 do
         local cleanup=list[index]
         local prior=cleanup[firearmCleanup]
         if prior and prior.cleanup==cleanup and prior.actor==actor and prior.queue==queue
-            and not cleanup.action and not prior.stopped and not prior.invalid and not prior.successor
+            and (not cleanup.action or queue.current==cleanup) and not prior.stopped and not prior.invalid and not prior.successor
             and prior.token and not prior.token.toolkitCancelled and cleanup.toolkitQueueOperation==prior.token
-            and #prior.loans==1 and #prior.equipment==1 and prior.body==list[index-1]
-            and same(target.object,prior.target.weapon) and same(prior.loans[1].item.item,target.weapon)
-            and same(prior.equipment[1].item.item,target.weapon) and live(prior) and native(prior.body,prior) then
-            return prior,index==#list
+            and same(target.object,prior.target.weapon) and (isClient() or target.object==prior.target.object)
+            and live(prior) and native(prior.body,prior) then
+            local preceding=list[index-1]
+            local attached=preceding==prior.body or (preceding and preceding==prior.nativeChild
+                and prior.target.binding.acceptsChild(prior.target,preceding))
+                or index==1 and queue.current==cleanup and prior.completed
+            local source=target.object:getContainer()
+            return prior,index==#list and attached and (source==prior.root or prior.firearmLoan and source==prior.firearmLoan.source)
         end
     end
 end
 function Scrap.firearm(callback, actor, target, binding, ...)
     if active or binding.callback~=callback or not binding.current() then return callback(...) end
-    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','acceptsChild'}) do
+    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','acceptsChild','resume'}) do
         if not Proof.closure(binding[key],'ActionQueueFirearmRestoration.lua') then return callback(...) end
     end
     target.binding=binding
-    if target.body=='ISInsertMagazine' and not Proof.closure(binding.resume,'ActionQueueFirearmRestoration.lua') then return callback(...) end
-    local prior,adjacent=pendingEject(actor,target)
+    local prior,adjacent=pendingFirearm(actor,target)
     if prior and not adjacent then
         local ops=Toolkit.ActionQueueOperations
-        local fields={toolkitWorldOperation='insertMagazine',gun=target.object,magazine=target.magazine.item}
+        local fields={toolkitWorldOperation='firearm',toolkitFirearmBody=target.body,gun=target.object,
+            magazine=target.magazine and target.magazine.item}
         ISTimedActionQueue.add(ops.command(actor,function()
             if getSpecificPlayer(actor:getPlayerNum())==actor and actor:getInventory()==target.inventory then
                 binding.resume(target)
@@ -1332,7 +1355,7 @@ function Scrap.firearm(callback, actor, target, binding, ...)
     if not ok or not episode then return callback(...) end
     if prior then
         episode.predecessor=prior
-        episode.restorationOwner=prior
+        episode.restorationOwner=prior.restorationOwner or prior
         return Toolkit.ActionQueueOperations.runWith(prior.token,runEpisode,episode,callback,...)
     end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)

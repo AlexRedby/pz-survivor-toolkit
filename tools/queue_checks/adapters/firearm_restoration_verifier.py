@@ -3,7 +3,7 @@ from copy import deepcopy
 from math import isfinite
 
 BODY = {'firearm-eject': 'ISEjectMagazine', 'firearm-insert': 'ISInsertMagazine',
-        'firearm-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
+        'firearm-rack': 'ISRackFirearm', 'firearm-rack-eject-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
         'firearm-unload': 'ISUnloadBulletsFromFirearm', 'firearm-radial-insert': 'ISInsertMagazine', 'firearm-smart-reload': 'ISInsertMagazine'}
 CALLBACK = {'firearm-eject': 'onEjectMagazine', 'firearm-insert': 'onInsertMagazine',
             'firearm-rack': 'onRackGun', 'firearm-reload': 'onLoadBulletsIntoFirearm',
@@ -64,7 +64,7 @@ def seed_errors(ids):
         if rows.keys() != expected_ids or rows[ids['tailId']]['amount'] != 1:
             return ['Firearm watched inventory or native independent drink seed differs']
         ammunition = dict(EMPTY)
-        if case in ('firearm-eject', 'firearm-rack'): ammunition.update(count=3, containsClip=True)
+        if case in ('firearm-eject', 'firearm-rack', 'firearm-rack-eject-rack'): ammunition.update(count=3, containsClip=True)
         if case == 'firearm-smart-reload': ammunition.update(count=1, containsClip=True)
         if case == 'firearm-unload': ammunition['count'] = 2
         if rows[ids['gunId']]['ammunition'] != ammunition or rows[ids['decoyId']]['ammunition'] != EMPTY:
@@ -89,23 +89,27 @@ def result_errors(ids, result, *, authority):
             if item['id'] == ids['gunId']:
                 ammo = item['ammunition']
                 if case in INSERT or case == 'firearm-rack': ammo.update(count=2, roundChambered=True, containsClip=True)
-                elif case == 'firearm-eject': ammo.update(count=0, containsClip=False)
+                elif case in ('firearm-eject', 'firearm-rack-eject-rack'): ammo.update(count=0, containsClip=False, roundChambered=False)
                 elif case == 'firearm-reload': ammo['count'] = 2
                 elif case == 'firearm-unload': ammo['count'] = 0
                 else: return ['Unknown firearm case']
         outputs = [item for ident, item in after.items() if ident not in before]
         ejected = case in ('firearm-eject', 'firearm-smart-reload')
-        count = 1 if ejected else 2 if case == 'firearm-unload' else 0
+        grouped = case == 'firearm-rack-eject-rack'
+        count = 2 if grouped else 1 if ejected else 2 if case == 'firearm-unload' else 0
         if len(outputs) != count:
             return ['Native magazine/round output count differs']
+        if grouped and sorted(item['type'] for item in outputs) != sorted([ids['magazineType'], ids['ammoType']]):
+            return ['Grouped native outputs require one exact clip and one individual round']
         for item in outputs:
+            clip = ejected or grouped and item['type'] == ids['magazineType']
             required = {'id', 'type', 'container', 'favorite', 'condition'}
-            if ejected: required.add('count')
+            if clip: required.add('count')
             if (set(item) != required or item['container'] != 'root' or item['favorite'] is not False
                     or type(item['condition']) is not int or item['condition'] <= 0
                     or item['id'] in (ids['bagId'], ids['otherBagId'])
-                    or item['type'] != (ids['magazineType'] if ejected else ids['ammoType'])
-                    or ejected and item['count'] != (1 if case == 'firearm-smart-reload' else 3)):
+                    or item['type'] != (ids['magazineType'] if clip else ids['ammoType'])
+                    or clip and item['count'] != (2 if grouped else 1 if case == 'firearm-smart-reload' else 3)):
                 return ['Native exact firearm output type, ammunition or ownership differs']
         expected['items'].extend(outputs); expected['items'].sort(key=lambda item: item['id'])
         if result != expected:
@@ -128,6 +132,9 @@ def native_errors(row, kind, ident):
 
 def evidence_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import loan_transfer_errors, transfer_seen, NATIVE_TRANSFER_FIELDS
+    if ids['case'] == 'firearm-rack-eject-rack':
+        from .firearm_grouped_verifier import evidence_errors as check
+        return check(row, ids, selection)
     if ids['case'] in STOP_CASES:
         from .firearm_stop_verifier import evidence_errors as check
         return check(row, ids, selection)

@@ -58,6 +58,7 @@ function Definitions.resolve(action)
         elseif action.toolkitWorldOperation == "cleanBlood" then kind = "ISCleanBlood"
         elseif action.toolkitWorldOperation == "cleanGraffiti" then kind = "ISCleanGraffiti"
         elseif action.toolkitWorldOperation == "shovelGround" then kind = "ISShovelGround"
+        elseif action.toolkitWorldOperation == "firearm" then kind = action.toolkitFirearmBody
         elseif action.toolkitWorldOperation == "insertMagazine" then kind = "ISInsertMagazine"
         elseif action.toolkitWorldOperation == "clearAshes" then kind = "ISClearAshes" end
     end

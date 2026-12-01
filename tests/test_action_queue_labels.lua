@@ -138,6 +138,12 @@ for _, language in ipairs({'EN', 'RU'}) do
             check({Type = entry[1]}, title)
             check({Type = 'ISQueueActionsAction', toolkitWorldOperation = 'fuel', toolkitFuelTake = entry[3]}, title)
         end
+        for _, body in ipairs({'ISEjectMagazine', 'ISInsertMagazine', 'ISRackFirearm', 'ISReloadWeaponAction', 'ISUnloadBulletsFromFirearm'}) do
+            local native = {Type = body, gun = gun}
+            local deferred = {Type = 'ISQueueActionsAction', toolkitWorldOperation = 'firearm', toolkitFirearmBody = body, gun = gun}
+            check(deferred, labels.title(native))
+            assert(labels.label(deferred) == labels.label(native))
+        end
         check({Type = 'ISReadWorldMap'}, assert(translations.ContextMenu_CheckMap))
         local cases = {
             {'ISReadABook', 'read'}, {'ISUnequipAction', 'unequip'},

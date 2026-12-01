@@ -50,6 +50,48 @@ def sample():
     return ids, result, row
 
 
+def grouped_sample(*, host=False):
+    ids, _, row = sample()
+    ids['case'] = 'firearm-rack-eject-rack'; ids.pop('magazineId')
+    before = ids['baseline']; before['case'] = ids['case']; before['items'].pop()
+    before['items'][0]['ammunition'].update(count=3)
+    result = copy.deepcopy(before); result['authority'] = True
+    result['items'][0]['ammunition'].update(count=0, containsClip=False)
+    result['items'][4]['amount'] = 0
+    clip = dict(id=7, type='Base.9mmClip', container='root', favorite=False, condition=10, count=2)
+    result['items'].extend([clip, dict(id=8, type='Base.Bullets9mm', container='root', favorite=False, condition=10)])
+    row.update(case=ids['case'], before=before, after={k:val for k,val in result.items() if k != 'authority'},
+               authority=result, producer='ISInventoryPaneContextMenu.createMenu/onRackGun,onEjectMagazine,onRackGun',
+               bodyType='ISRackFirearm', selectedMagazineId=False, menuSource='ActionQueueFirearmRestoration.lua',
+               bodySource='ISRackFirearm.lua', returnGate=dict(at=70, allCompleted=True, source='root-container', destination='bag-container'))
+    natives = [row.pop('ejectNative'), row.pop('bodyNative'), row.pop('childNative')]
+    row.pop('builderSource')
+    row['groupedNative'] = natives; row['menuChoices'] = []
+    row['actions'] = []
+    kinds = ['ISRackFirearm', 'ISEjectMagazine', 'ISRackFirearm']
+    callbacks = ['onRackGun', 'onEjectMagazine', 'onRackGun']
+    row['diagnostics']['transfers'].pop(1)
+    for ordinal, (native, kind, callback) in enumerate(zip(natives, kinds, callbacks), 1):
+        native.pop('sameOperation', None); native.pop('initiallyQueued', None)
+        native.update(ordinal=ordinal, type=kind, nativeSource=kind+'.lua', performSource=kind+'.lua',
+                      actionRef='lua-action-'+str(ordinal), operationRef='operation-'+str(ordinal),
+                      nativeRef='native-'+str(ordinal), performRef='native-'+str(ordinal))
+        snapshot = copy.deepcopy(before); snapshot.update(primary=1)
+        gun = snapshot['items'][0]; gun['container'] = 'root'
+        gun['ammunition'].update(count=3 if ordinal == 1 else 2 if ordinal == 2 else 0,
+                                  roundChambered=ordinal > 1, containsClip=ordinal < 3)
+        if ordinal == 3: snapshot['items'].append(copy.deepcopy(clip))
+        native['paidRunning'] = dict(at=native['startedAt']+1, current=True, started=True, nativeRef=native['nativeRef'], snapshot=snapshot)
+        if host:
+            native['paidRunning']['receipt'] = dict(protocol=1, player=0, transaction=ordinal, kind=kind,
+                token='00000000-0000-0000-0000-00000000000'+str(ordinal), state='started')
+            native['authorityPaid'] = dict(case=ids['case'], ordinal=ordinal, at=native['startedAt'], authority=True, snapshot=copy.deepcopy(snapshot))
+        row['menuChoices'].append(dict(ordinal=ordinal, callback=callback, type=kind, itemId=1,
+            actionRef=native['actionRef'], available=True, before=copy.deepcopy(before), menuSource='ActionQueueFirearmRestoration.lua'))
+        row['actions'].append(dict(type=kind, itemId=1))
+    return ids, result, row
+
+
 class FirearmRestorationReceipts(unittest.TestCase):
     def test_exact_native_combined_reload(self):
         ids, result, row = sample()
@@ -105,5 +147,95 @@ class FirearmRestorationReceipts(unittest.TestCase):
         for mutate in mutations:
             ids, _, row = sample(); mutate(row)
             with self.subTest(mutation=mutate): self.assertTrue(v.evidence_errors(row,ids,{}))
+
+    def test_grouped_real_menu_receipts_in_sp_and_host(self):
+        for host in (False, True):
+            ids, result, row = grouped_sample(host=host)
+            self.assertEqual([], v.seed_errors(ids))
+            self.assertEqual([], v.result_errors(ids, result, authority=True))
+            self.assertEqual([], v.evidence_errors(row, ids, {'kind': 'mp' if host else 'sp'}))
+
+    def test_grouped_exact_native_outputs_and_untouched_inventory(self):
+        mutations = (
+            lambda r:r['items'][0]['ammunition'].update(roundChambered=True),
+            lambda r:r['items'][0]['ammunition'].update(count=1),
+            lambda r:r['items'][0]['ammunition'].update(containsClip=True),
+            lambda r:r['items'][0].update(container='root'),
+            lambda r:r['items'][1]['ammunition'].update(count=1),
+            lambda r:r['items'][-2].update(count=3),
+            lambda r:r['items'][-2].update(container='bag'),
+            lambda r:r['items'][-1].update(type='Base.9mmClip', count=2),
+            lambda r:r['items'][-1].update(container='other'),
+            lambda r:r['items'].pop(),
+            lambda r:r.update(primary=1),
+            lambda r:r.update(otherWorn=False))
+        for mutate in mutations:
+            ids, result, _ = grouped_sample(); mutate(result)
+            with self.subTest(mutation=mutate): self.assertTrue(v.result_errors(ids, result, authority=True))
+
+    def test_grouped_rejects_fake_menus_reused_actions_early_restore_or_unpaid_running_states(self):
+        mutations = (
+            lambda r:r['menuChoices'][2].update(available=False),
+            lambda r:r['menuChoices'][2].update(callback='onEjectMagazine'),
+            lambda r:r['menuChoices'][2]['before']['items'][0].update(container='root'),
+            lambda r:r['menuChoices'][2].update(actionRef='lua-action-1'),
+            lambda r:r['groupedNative'][2].update(actionRef='lua-action-1'),
+            lambda r:r['groupedNative'][2].update(nativeRef='native-1',performRef='native-1'),
+            lambda r:r['groupedNative'][1].update(completed=False),
+            lambda r:r['groupedNative'][2].update(runningTicks=0),
+            lambda r:r['groupedNative'][2].update(performSource='fixture.lua'),
+            lambda r:r['groupedNative'][1]['handsAtStart'].update(primary=3),
+            lambda r:r['groupedNative'][1]['paidRunning']['snapshot']['items'][0]['ammunition'].update(count=3),
+            lambda r:r['groupedNative'][2]['paidRunning']['snapshot']['items'][0]['ammunition'].update(roundChambered=False),
+            lambda r:r['groupedNative'][2]['paidRunning']['snapshot']['items'][-1].update(id=9),
+            lambda r:r['groupedNative'][2]['paidRunning'].update(current=False),
+            lambda r:r['groupedNative'][2]['paidRunning'].update(nativeRef='foreign'),
+            lambda r:r['groupedNative'][2]['paidRunning'].update(at=65),
+            lambda r:r['groupedNative'][1].update(startedAt=15, elapsedMs=25),
+            lambda r:r['returnGate'].update(at=35),
+            lambda r:r['returnGate'].update(allCompleted=False),
+            lambda r:r['equipStarts'].append(dict(r['equipStarts'][0])),
+            lambda r:r['equipStarts'][-1].update(at=35),
+            lambda r:r['tailGate']['hands'].update(primary=1),
+            lambda r:r['tailGate'].update(at=55),
+            lambda r:r['actions'].pop(),
+            lambda r:r['diagnostics']['transfers'].append(dict(r['diagnostics']['transfers'][0])),
+            lambda r:r['diagnostics']['transfers'][0].update(performed=False))
+        for mutate in mutations:
+            ids, _, row = grouped_sample(); mutate(row)
+            with self.subTest(mutation=mutate): self.assertTrue(v.evidence_errors(row, ids, {'kind':'sp'}))
+
+    def test_grouped_host_requires_native_started_receipts_and_independent_physical_snapshots(self):
+        mutations = (
+            lambda r:r['groupedNative'][2].pop('authorityPaid'),
+            lambda r:r['groupedNative'][2]['paidRunning'].pop('receipt'),
+            lambda r:r['groupedNative'][2]['paidRunning']['receipt'].update(state='completed'),
+            lambda r:r['groupedNative'][2]['paidRunning']['receipt'].update(kind='ISEjectMagazine'),
+            lambda r:r['groupedNative'][2]['paidRunning']['receipt'].update(token='00000000-0000-0000-0000-000000000001'),
+            lambda r:r['groupedNative'][2]['authorityPaid'].update(ordinal=2),
+            lambda r:r['groupedNative'][2]['authorityPaid'].update(authority=False),
+            lambda r:r['groupedNative'][2]['authorityPaid']['snapshot']['items'][-1].update(id=9))
+        for mutate in mutations:
+            ids, _, row = grouped_sample(host=True); mutate(row)
+            with self.subTest(mutation=mutate): self.assertTrue(v.evidence_errors(row, ids, {'kind':'mp'}))
+
+    def test_grouped_host_verifier_requires_the_independent_server_log(self):
+        import json
+        import tempfile
+        from queue_checks.adapters import mod_tool_restoration_verifier as bank
+        ids, result, row = grouped_sample(host=True)
+        selection = dict(kind='mp', cases=[ids['case']])
+        def record(name, value): return bank.PREFIX + name + ' ' + json.dumps(value) + '\n'
+        owner = record('EVIDENCE', row) + record('COMPLETE', dict(cases=selection['cases']))
+        server = record('PREPARED', ids) + record('AUTHORITY', result)
+        snapshots = [native['authorityPaid'] for native in row['groupedNative']]
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, 'client1-launch.log').write_text(owner)
+            path = Path(root, 'server-launch.log')
+            path.write_text(server + ''.join(record('GROUPED_PAID', snapshot) for snapshot in snapshots))
+            self.assertEqual([], bank.verify(root, selection, {})['issues'])
+            for values in ([], snapshots[:2], list(reversed(snapshots)), snapshots + snapshots[:1]):
+                path.write_text(server + ''.join(record('GROUPED_PAID', snapshot) for snapshot in values))
+                self.assertTrue(bank.verify(root, selection, {})['issues'])
 
 if __name__ == '__main__': unittest.main()

@@ -4,7 +4,8 @@ local labels = PZSurvivorToolkit.ActionQueueLabels
 local nativeCount = 0
 for id, entry in pairs(definitions.entries) do
     if id:sub(1, 7) == 'native.' then
-        nativeCount = nativeCount + 1
+        -- Toolkit continuations reuse this registry and get the same label checks.
+        if not id:match('^native%.PZSurvivorToolkit') then nativeCount = nativeCount + 1 end
         assert(entry.presentation and not entry.behavior, 'presentation must not grant behavior')
         for _, kind in ipairs(entry.types) do
             local action = {Type = kind}

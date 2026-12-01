@@ -364,6 +364,224 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
     assert(p.readItem==tail and p.readCount==1,'independent tail changed its native effect')
 end
 
+-- Different context commands may share only their exact temporary gun and
+-- earned grip. An independent hand choice splits that ownership at its slot.
+local function sameGunSequence(client,queueEnabled,rootOnly,duringBody,barrier,integral,explicitAfter)
+    local f,gun,clip,primary,secondary,tail=fixture(client,true,queueEnabled)
+    local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
+    local destination=rootOnly and inventory or f.source
+    if rootOnly then f.source:DoRemoveItem(gun);inventory:AddItem(gun) end
+    gun.getCondition=function()return 10 end
+    gun.getEjectAmmoStopSound=function()end
+    gun.isInsertAllBulletsReload=function()return false end
+    gun.getEjectAmmoSound=function()end
+    local outputs,inputs,removed={},{},{}
+    e.instanceItem=function(kind)
+        assert(kind=='Base.Bullets9mm' or kind=='Base.9mmClip','unexpected native firearm output')
+        local item=f.tool(3800+#outputs,kind)
+        item.container=nil
+        item.getCurrentAmmoCount=function(self)return self.ammo or 0 end
+        item.setCurrentAmmoCount=function(self,count)self.ammo=count end
+        outputs[#outputs+1]=item
+        return item
+    end
+    e.sendAddItemToContainer=function(box,item)
+        assert(box==inventory and outputs[#outputs]==item and item.container==inventory,
+            'native output did not enter the real actor root')
+    end
+    if integral then
+        local _,ammoBag=f.createCarriedBag(3797)
+        inputs={f.tool(3780,'Base.Bullets9mm',ammoBag),f.tool(3781,'Base.Bullets9mm',ammoBag)}
+        gun.getMagazineType=function()end
+        gun.getMaxAmmo=function()return 6 end
+        gun.needToBeClosedOnceReload=function()return false end
+        local function ammunition(where)
+            local values={}
+            for _,item in ipairs(inputs)do
+                if item.container and (not where or item.container==where)then values[#values+1]=item end
+            end
+            local items=f.list(values)
+            items.remove=function(self,item)
+                for index,value in ipairs(self.values)do
+                    if value==item then table.remove(self.values,index);return end
+                end
+                error('native reload removed an unrelated bullet')
+            end
+            return items
+        end
+        inventory.getItemCountRecurse=function()return ammunition():size()end
+        inventory.getSomeTypeRecurse=function()return ammunition()end
+        inventory.getSomeType=function(self)return ammunition(self)end
+        e.sendRemoveItemFromContainer=function(box,item)
+            assert(box==inventory and (item==inputs[1] or item==inputs[2]) and not removed[item])
+            removed[item]=true
+        end
+    else
+        gun:setContainsClip(true);gun:setCurrentAmmoCount(2);gun:setRoundChambered(true)
+    end
+    local menu=e.ISInventoryPaneContextMenu
+    local later=barrier and f.tool(3796,'Base.Hammer',inventory)
+    local selected,bodyCount,rackCount,pickups,returns,preparations=false,0,0,0,0,0
+    local pending,firstToken,child,childTerminal=false,nil,nil,false
+    local function selectRest()
+        assert(not selected);selected=true
+        if later then menu.OnPrimaryWeapon({later},0) end
+        if integral then menu.onUnloadBulletsFromFirearm(p,gun)
+        else menu.onEjectMagazine(p,gun);menu.onRackGun(p,gun) end
+        if explicitAfter then menu.OnPrimaryWeapon({gun},0) end
+        menu.readItem(tail,0)
+    end
+    if integral then menu.onLoadBulletsIntoFirearm(p,gun) else menu.onRackGun(p,gun) end
+    if not duringBody then selectRest() end
+    local trace={}
+    for _=1,90 do
+        local row=queue.current
+        if not row then break end
+        trace[#trace+1]=row.Type
+        if row.Type=='ISQueueActionsAction' then
+            row:waitToStart()
+            if row:waitToStart() then
+                assert(client and pending and gun.container==inventory and p.primary==gun,
+                    'same-gun cleanup waited without an exact pending body: '..table.concat(trace,' '))
+                assert(row:waitToStart(),'cleanup consumed the missing exact terminal')
+                if duringBody=='cleanup' and not selected then selectRest() end
+                if pending==child then
+                    assert(bodyCount==1,'successor started before generated child terminal')
+                    childTerminal=true
+                end
+                f.acknowledge(pending,'completed');pending=false
+                assert(not row:waitToStart(),'exact terminal failed to release shared preparation')
+            end
+        end
+        f.start(row)
+        if row.Type=='ISInventoryTransferAction' then
+            if row.item==gun and gun.container==row.srcContainer then
+                if row.destContainer==inventory then pickups=pickups+1
+                else
+                    returns=returns+1
+                    assert(barrier or bodyCount==(integral and 2 or 3),
+                        'same gun returned between dependent commands: '..table.concat(trace,' '))
+                end
+            end
+            if client then
+                if f.transactions[row.transactionId] then f.deliver(row)
+                else assert(row.item.container==row.destContainer) end
+            end
+        elseif row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction' then
+            if row.Type=='ISEquipWeaponAction' and row.item==gun then preparations=preparations+1 end
+            if client then
+                if row.Type=='ISUnequipAction' then
+                    row.toolkitNativeTransaction,row.toolkitNativeKind=97+bodyCount,row.Type
+                    f.acknowledge(row,'started')
+                end
+                assert(row:complete(),'redundant native equip rejected the same-gun sequence')
+                f.acknowledge(row,'completed')
+            end
+        elseif row.Type=='ISRackFirearm' or row.Type=='ISEjectMagazine'
+            or row.Type=='ISReloadWeaponAction' or row.Type=='ISUnloadBulletsFromFirearm' then
+            assert(row.gun==gun and p.primary==gun and gun.container==inventory,
+                'same-gun body lost its exact paid preparation: '..tostring(client)..'/'..tostring(queueEnabled)
+                    ..'/'..tostring(rootOnly)..'/'..tostring(duringBody)..'/'..tostring(barrier)..'/'..tostring(integral)
+                    ..' '..table.concat(trace,' '))
+            local generated=integral and row.Type=='ISRackFirearm'
+            if generated then
+                assert(bodyCount==1 and not child,'native reload generated the wrong rack child');child=row
+            else
+                bodyCount=bodyCount+1
+                if not firstToken then firstToken=row.toolkitQueueOperation
+                elseif not barrier then
+                    assert(row.toolkitQueueOperation==firstToken,'adjacent same-gun command lost preparation ancestry')
+                end
+                if integral and bodyCount==2 then
+                    assert(child and (not client or childTerminal),'handoff preceded the exact native chamber child')
+                end
+            end
+            if duringBody==true and not selected then selectRest() end
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+            if client then
+                row.toolkitNativeTransaction,row.toolkitNativeKind=100+bodyCount+(generated and 4 or 0),row.Type
+                f.acknowledge(row,'started')
+            end
+            if row.Type=='ISRackFirearm' then
+                rackCount=rackCount+1
+                if client then row:rackBullet()
+                else row:animEvent('rackBullet',nil);row:animEvent('rackingFinished',nil) end
+            elseif row.Type=='ISEjectMagazine' then
+                if client then row:unloadAmmo() else row:animEvent('unloadFinished',nil) end
+            elseif row.Type=='ISReloadWeaponAction' then
+                if client then
+                    -- Model only authoritative server payment; the unchanged
+                    -- native client perform below inserts its real rack child.
+                    for _,item in ipairs(inputs)do
+                        assert(item.container==inventory);inventory:Remove(item)
+                        e.sendRemoveItemFromContainer(inventory,item)
+                    end
+                    gun:setCurrentAmmoCount(#inputs)
+                else
+                    for _=1,#inputs do row:animEvent('loadFinished',nil) end
+                end
+            elseif row.Type=='ISUnloadBulletsFromFirearm' then
+                if client then
+                    -- Server anim delivery uses the stock mutation in SP;
+                    -- this Host model keeps transport separate from effects.
+                    gun:setCurrentAmmoCount(0)
+                else
+                    row:animEvent('playReloadSound',nil);row:animEvent('unloadFinished',nil)
+                end
+            else error('unexpected same-gun body '..row.Type) end
+            if client then
+                assert(not pending,'a second body ran before the previous exact terminal')
+                if integral and row.Type=='ISReloadWeaponAction' then f.acknowledge(row,'completed')
+                else pending=row end
+            end
+        elseif row.Type=='ISReadABook' then
+            assert(row.item==tail and bodyCount==(integral and 2 or 3) and not pending,
+                'independent tail ran before dependent native bodies settled')
+            assert(gun.container==(explicitAfter and inventory or destination)
+                and p.primary==(explicitAfter and gun or later or primary) and p.secondary==secondary,
+                'same-gun chain lost its first hand baseline or explicit hand choice')
+            if client then assert(row:complete()) end
+        end
+        if row.Type=='ISQueueActionsAction' then row:update() end
+        f.dispatch(row,'perform')
+    end
+    assert(selected and not queue.current and p.readCount==1 and not pending,
+        'same-gun sequence or independent tail did not finish: '..table.concat(trace,' '))
+    if not barrier then
+        assert(pickups==(rootOnly and 0 or 1) and returns==((rootOnly or explicitAfter) and 0 or 1)
+            and preparations==(explicitAfter and 2 or 1),
+            'adjacent commands repeated the physical loan or temporary grip: '..tostring(client)..'/'..tostring(rootOnly)
+                ..' explicit='..tostring(explicitAfter)..' pickups='..pickups..' returns='..returns..' equips='..preparations)
+    end
+    if integral then
+        assert(removed[inputs[1]] and removed[inputs[2]] and not inputs[1].container and not inputs[2].container
+            and gun:getCurrentAmmoCount()==0 and gun:isRoundChambered() and rackCount==1,
+            'integral sequence refunded exact inputs or replayed its native chamber child')
+        if not client then
+            assert(#outputs==1 and outputs[1]:getFullType()=='Base.Bullets9mm' and outputs[1].container==inventory,
+                'stock integral unload lost or manufactured the exact paid loose round')
+        end
+    else
+        assert(rackCount==2 and #outputs==3 and outputs[1]:getFullType()=='Base.Bullets9mm'
+            and outputs[2]:getFullType()=='Base.9mmClip' and outputs[2]:getCurrentAmmoCount()==1
+            and outputs[3]:getFullType()=='Base.Bullets9mm' and not gun:isContainsClip()
+            and gun:getCurrentAmmoCount()==0 and not gun:isRoundChambered(),
+            'rack/eject/rack changed stock round or magazine payment')
+        for _,item in ipairs(outputs)do assert(item.container==inventory,'native output borrowed an unrelated return') end
+    end
+end
+
+for _,enabled in ipairs({false,true})do
+    sameGunSequence(false,enabled,false,false,false,false)
+    sameGunSequence(true,enabled,true,true,false,false)
+    sameGunSequence(true,enabled,false,false,true,false)
+    sameGunSequence(false,enabled,false,false,false,true)
+end
+sameGunSequence(true,true,true,false,false,true)
+sameGunSequence(true,true,false,'cleanup',false,false)
+sameGunSequence(false,true,false,false,false,false,true)
+sameGunSequence(true,true,false,false,false,false,true)
+
 -- Run input is the stock firearm interruption: insert/rack allow walking.
 -- Java's input decision/removal is modeled; all Lua stop/reset paths are real.
 local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)

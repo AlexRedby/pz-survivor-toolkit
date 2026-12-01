@@ -2,6 +2,7 @@
 local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
+function F.grouped(case)return case=='firearm-rack-eject-rack'end
 function F.stopStage(case)return case:match('^firearm%-insert%-stop%-(%a+)')end
 function F.force(case)return case:match('%-force$')~=nil end
 function F.insert(case)return F.stopStage(case)~=nil or case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
@@ -59,7 +60,7 @@ function F.prepare(p,case,at,proof)
   local mag=add('magazineId',ids.magazineType,other:getItemContainer());mag:setCurrentAmmoCount(3)
   assert(gun:getMagazineType()==ids.magazineType and gun:getBestMagazine(p)==mag,'native exact magazine selection differs')
   if case=='firearm-smart-reload'then gun:setContainsClip(true);gun:setCurrentAmmoCount(1)end
- elseif case=='firearm-eject'or case=='firearm-rack'then gun:setContainsClip(true);gun:setCurrentAmmoCount(3)
+ elseif case=='firearm-eject'or case=='firearm-rack'or F.grouped(case)then gun:setContainsClip(true);gun:setCurrentAmmoCount(3)
  elseif case=='firearm-reload'then
   assert(not gun:getMagazineType()and not gun:haveChamber(),'native reload control must be a non-chamber revolver')
   for i=1,2 do local bullet=add(nil,ids.ammoType,other:getItemContainer());ids.bulletIds[#ids.bulletIds+1]=bullet:getID()end
@@ -119,7 +120,7 @@ function F.verify(s)
     copy.ammunition={};for key,value in pairs(item.ammunition)do copy.ammunition[key]=value end
     local a=copy.ammunition
     if F.insert(ids.case)or ids.case=='firearm-rack'then a.count=2;a.roundChambered=true;a.containsClip=true
-    elseif ids.case=='firearm-eject'then a.count=0;a.containsClip=false
+    elseif ids.case=='firearm-eject'or F.grouped(ids.case)then a.count=0;a.containsClip=false;a.roundChambered=false
     elseif ids.case=='firearm-reload'then a.count=2
     elseif ids.case=='firearm-unload'then a.count=0 end
    end
@@ -127,18 +128,50 @@ function F.verify(s)
   end
  end
  local outputs={};for _,item in ipairs(row.items)do if not known[item.id]then outputs[#outputs+1]=item end end
- local count=(ids.case=='firearm-eject'or ids.case=='firearm-smart-reload')and 1 or ids.case=='firearm-unload'and 2 or 0
+ local count=F.grouped(ids.case)and 2 or(ids.case=='firearm-eject'or ids.case=='firearm-smart-reload')and 1 or ids.case=='firearm-unload'and 2 or 0
  if #outputs~=count then return end
+ local clips,bullets=0,0
  for _,item in ipairs(outputs)do
   if item.container~='root'or item.favorite~=false or item.condition<=0 then return end
-  if ids.case=='firearm-eject'or ids.case=='firearm-smart-reload'then if item.type~=ids.magazineType or item.count~=(ids.case=='firearm-smart-reload'and 1 or 3)then return end
+  if F.grouped(ids.case)then
+   if item.type==ids.magazineType and item.count==2 then clips=clips+1
+   elseif item.type==ids.ammoType then bullets=bullets+1 else return end
+  elseif ids.case=='firearm-eject'or ids.case=='firearm-smart-reload'then if item.type~=ids.magazineType or item.count~=(ids.case=='firearm-smart-reload'and 1 or 3)then return end
   elseif item.type~=ids.ammoType then return end
   expected.items[#expected.items+1]=item
  end
+ if F.grouped(ids.case)and(clips~=1 or bullets~=1)then return end
  table.sort(expected.items,function(a,b)return a.id<b.id end)
  if not Base.same(row,expected)then return end
  for _,item in ipairs(outputs)do ids.owned[tostring(item.id)]=true end
  row.authority=not isClient();s.verified=true;s.final=row;return row
+end
+function F.groupedPaid(s,ordinal)
+ if not F.grouped(s.ids.case)or ordinal<1 or ordinal>3 then return end
+ local row=F.snapshot(s);if not row then return end
+ local ids=s.ids
+ if row.primary~=ids.gunId or(row.secondary~=false and row.secondary~=ids.secondaryId)then return end
+ local expected={};for k,v in pairs(ids.baseline)do expected[k]=v end
+ expected.primary=ids.gunId;expected.secondary=row.secondary;expected.items={}
+ local known={}
+ for _,item in ipairs(ids.baseline.items)do
+  known[item.id]=true;local copy={};for k,v in pairs(item)do copy[k]=v end
+  if item.id==ids.gunId then
+   copy.container='root';copy.ammunition={};for k,v in pairs(item.ammunition)do copy.ammunition[k]=v end
+   copy.ammunition.count=ordinal==1 and 3 or ordinal==2 and 2 or 0;copy.ammunition.containsClip=ordinal<3;copy.ammunition.roundChambered=ordinal>1
+  end
+  expected.items[#expected.items+1]=copy
+ end
+ local clips,bullets=0,0
+ for _,item in ipairs(row.items)do if not known[item.id]then
+  if item.container~='root'or item.favorite~=false or item.condition<=0 then return end
+  if item.type==ids.magazineType and item.count==2 then clips=clips+1
+  elseif item.type==ids.ammoType then bullets=bullets+1 else return end
+  expected.items[#expected.items+1]=item
+ end end
+ if clips~=(ordinal==3 and 1 or 0)or bullets~=0 then return end
+ table.sort(expected.items,function(a,b)return a.id<b.id end)
+ if Base.same(row,expected)then return row end
 end
 function F.dispose(s)
  assert(s.verified,'unverified firearm cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()

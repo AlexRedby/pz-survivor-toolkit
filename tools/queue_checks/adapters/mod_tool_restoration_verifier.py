@@ -230,6 +230,12 @@ def verify(root, selection, catalog):
         if selection['kind'] == 'mp' and 'medical-disinfect' in selection['cases']:
             if len(held) != 1 or len(released) != 1: errors.append('Native authority stat hold/release missing or duplicated')
         elif held or released: errors.append('Unexpected authority stat intervention')
+        grouped_paid = receipts.records(server, PREFIX, 'GROUPED_PAID')
+        expected_grouped = []
+        for row in evidence:
+            if row.get('case') == 'firearm-rack-eject-rack' and selection['kind'] == 'mp':
+                expected_grouped.extend(native['authorityPaid'] for native in row['groupedNative'])
+        if grouped_paid != expected_grouped: errors.append('Grouped independent server snapshots differ from owner evidence or are missing/reordered')
         for ids, result, row in zip(seeds, results, evidence):
             if ids['case'] == 'medical-disinfect' and selection['kind'] == 'mp':
                 if held != [row['inventoryDelay']['held']] or released != [row['inventoryDelay']['released']]: errors.append('Client and authority native stat-delay evidence differ')

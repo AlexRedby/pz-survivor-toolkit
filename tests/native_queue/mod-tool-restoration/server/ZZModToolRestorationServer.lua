@@ -55,7 +55,16 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  end)
  if not ok then fail(player,reason)end
 end)
+local function groupedSnapshots()
+ if not state or not require('QueueFirearmRestoration').grouped(state.ids.case)then return end
+ state.groupedPaid=state.groupedPaid or{}
+ local ordinal=#state.groupedPaid+1;if ordinal>3 then return end
+ local snapshot=require('QueueFirearmRestoration').groupedPaid(state,ordinal);if not snapshot then return end
+ local row={case=state.ids.case,ordinal=ordinal,at=getTimestampMs(),authority=true,snapshot=snapshot}
+ state.groupedPaid[ordinal]=row;raw('GROUPED_PAID',row);sendServerCommand(state.player,'ModToolRestorationTest','GroupedPaid',row)
+end
 Events.OnTick.Add(function()
+ if state then local ok,reason=pcall(groupedSnapshots);if not ok then fail(state.player,reason);return end end
  if statDelay and not statDelay.released then local ok,reason=pcall(pollStatDelay);if not ok then fail(statDelay.player,reason);return end end
  if not pending then return end
  local player=pending.player
