@@ -114,10 +114,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 - [ ] Resolve the remaining SP cart visual-equivalence limits during the next coordinated cart run: use matched cart/no-cart injury/healing references to assess subtle mild limp and anatomical side, and views exposing both hands to check hidden contact geometry. Reuse the reviewed 48-scene bank as historical 67-mod evidence; its sampled, single-camera review found no gross failures but did not establish exact native-animation equivalence or hidden geometry. Retain `geometryVerified=false` and `animationEquivalencePass=false` until those specific gates pass.
 - [ ] Add and qualify complete-pack menu-Host injury banks for metal/shopping carts and matched-effective-weight cart/no-cart Walk/Run/Sprint speed comparisons for all three variants. The current Host injury fixture covers the wooden variant only.
 
-### Vehicle entry and exit roof clipping
-
-- [ ] Verify entry/exit from a second Host client's view and on low-roof/tall-cab vehicles with the full selected B42.21 pack. Current isolated macOS SP checks with 55 mods and menu-Host checks with 67 mods cover stationary Base.CarNormal driver/passenger transitions and both cancellations, separate lead-foot steps for entry/exit, measured support-foot contacts, pelvis transfer, body/clothing agreement, clean HUD-free video review and authoritative seat occupancy. They do not establish second-client or other vehicle geometry coverage.
-
 ### Sport headlight push-button cycle
 
 - [ ] Extend the Host sport capture to held/released appearance at all four scales. Current complete-pack SP/Host combined dashboard runs have clean runtime and exact restored state; reviewed SP footage covers held/released off/low/high at four scales, while reviewed Host footage covers the standard-scale cycle and server power acknowledgements. Keep the VVA-pair coexistence gate below separate; these runs do not establish that pair's compatibility.
@@ -125,6 +121,10 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 ### In-cabin vehicle door control
 
 - [ ] Inspect passenger expanded/retracted controls and dashboard scaling in game; the current live scenario covers the stationary driver and programmatic callbacks.
+
+### Vehicle door clipping
+
+- [ ] Keep the character clear of the driver door on VVA CarNormal and SportsCar. The swinging door clips the stationary driver before entry and after exit. With the door fully open, the head crosses its frame and raised window during CarNormal entry and SportsCar exit. Check the full sequence from the driver side, including interruption, and preserve planted-foot contact on StepVan.
 
 ### Vehicle diagnostics controls
 

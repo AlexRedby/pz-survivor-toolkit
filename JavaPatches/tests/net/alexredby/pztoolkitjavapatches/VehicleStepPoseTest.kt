@@ -280,11 +280,16 @@ object VehicleStepPoseTest {
                 matrix(driving, end, "Bip01_L_Foot"),
                 matrix(driving, end, "Bip01_R_Foot"),
             )
+        val clips = root.resolve("PZSurvivorToolkit/42/media/anims_X/Bob")
+        val entry = read(clips.resolve("${VehicleTransitionRender.CLIP}.x"))
+        val exit = read(clips.resolve("${VehicleTransitionRender.EXIT_CLIP}.x"))
+        checkLowDoorway(entry, ref)
+        checkOutwardBodyPath(entry, exit, ref)
         var samples = 0
         for (exiting in listOf(false, true)) {
             val name =
                 if (exiting) VehicleTransitionRender.EXIT_CLIP else VehicleTransitionRender.CLIP
-            val source = read(root.resolve("PZSurvivorToolkit/42/media/anims_X/Bob/$name.x"))
+            val source = if (exiting) exit else entry
             val unreachableOutside = Vector3f(50f, -.26007798f, .220038f)
             val unreachableInside = Vector3f(.319956f, .239876f, .159978f)
             check(
@@ -428,5 +433,53 @@ object VehicleStepPoseTest {
         println(
             "VEHICLE_STEP_POSE_PASS samples=$samples supportDrift<0.00002 legLengthError<0.00002",
         )
+    }
+
+    private fun checkLowDoorway(source: Source, ref: VehicleStepPose.References) {
+        // Driver's doorway of the VVA SportsCar captured on 42.22.2.
+        val outside = Vector3f(1.010f, -.5500f, -.2601f)
+        val inside = Vector3f(.2701f, -.2200f, -.3099f)
+        val seatedHead = VehicleStepPose.world(inside, point(source, source.sample(1f), "Bip01_Head"))
+        var crossedDoorway = false
+        for (frame in 0..240) {
+            val phase = frame / 240f
+            val poses = source.sample(phase)
+            val origin = VehicleStepPose.solve(source.actor, poses, ref, outside, inside, phase, false)
+            check(origin != null, "unreachable low-doorway contact at $phase")
+            val head = VehicleStepPose.world(origin!!, point(source, poses, "Bip01_Head"))
+            if (head.x <= .710f) {
+                crossedDoorway = true
+                check(head.y <= seatedHead.y + .025f, "head entered the low cabin before ducking at $phase: $head")
+                if (head.x >= .48f) {
+                    check(head.y <= seatedHead.y - .075f, "head did not duck under the roof edge at $phase: $head")
+                }
+            }
+        }
+        check(crossedDoorway, "low-doorway case never reached the cabin")
+    }
+
+    private fun checkOutwardBodyPath(entry: Source, exit: Source, ref: VehicleStepPose.References) {
+        val torso = listOf("Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head")
+        for (door in listOf(1f, -1f)) {
+            val outside = Vector3f(door * 1.010f, -.5500f, -.2601f)
+            val inside = Vector3f(door * .2701f, -.2200f, -.3099f)
+            for (frame in 0..240) {
+                val time = frame / 240f
+                val inwardTime = VehicleStepPose.bodyTime(time, true)
+                val inward = entry.sample(inwardTime)
+                val outward = exit.sample(time)
+                val inwardOrigin = VehicleStepPose.solve(entry.actor, inward, ref, outside, inside, inwardTime, false)
+                val outwardOrigin = VehicleStepPose.solve(exit.actor, outward, ref, outside, inside, time, true)
+                check(inwardOrigin != null && outwardOrigin != null, "unreachable SportsCar doorway: side=$door phase=$time")
+                for (bone in torso) {
+                    val a = Matrix4f(matrix(entry, inward, bone))
+                    val b = Matrix4f(matrix(exit, outward, bone))
+                    a.setTranslation(VehicleStepPose.world(inwardOrigin!!, a.getTranslation(Vector3f())))
+                    b.setTranslation(VehicleStepPose.world(outwardOrigin!!, b.getTranslation(Vector3f())))
+                    // Exported clips have independently interpolated keys, including rotation.
+                    check(a.equals(b, .014f), "exit left the entry corridor: $bone side=$door phase=$time")
+                }
+            }
+        }
     }
 }

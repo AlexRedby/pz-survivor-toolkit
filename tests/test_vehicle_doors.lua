@@ -16,6 +16,8 @@ local function native(path) assert(loadstring(read(NativeActionRoot .. '/' .. pa
 ISBaseObject, ISPanelJoypad = {derive = derive}, {derive = derive}
 native('shared/TimedActions/ISBaseTimedAction.lua')
 native('shared/Vehicles/TimedActions/ISCloseVehicleDoor.lua')
+native('client/Vehicles/TimedActions/ISEnterVehicle.lua')
+native('client/Vehicles/TimedActions/ISExitVehicle.lua')
 native('client/ISUI/ISRadialMenu.lua')
 -- Run the current native menu builder, avoiding unrelated global initializers.
 ISVehicleMenu = {}
@@ -100,6 +102,16 @@ ISVehicleMenu.showRadialMenu = function(player)
         menu:addSlice('ContextMenu_Close_door', 'foreign-icon', ISVehicleMenu.onCloseDoor,
             player, player:getVehicle().part)
     end
+end
+local inheritedEnterWait = ISEnterVehicle.waitToStart
+local inheritedExitWait = ISExitVehicle.waitToStart
+local enterStart, enterPerform = ISEnterVehicle.start, ISEnterVehicle.perform
+local exitStart, exitPerform = ISExitVehicle.start, ISExitVehicle.perform
+local previousWaitCalls = 0
+ISEnterVehicle.waitToStart = function(self)
+    previousWaitCalls = previousWaitCalls + 1
+    if self.previousWait then return true end
+    return inheritedEnterWait(self)
 end
 local modulePath = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDoors.lua'
 assert(loadfile(modulePath))()
@@ -193,3 +205,80 @@ end
 assert(closeCount == 1, 'an existing mod slice calling the native close for this part must not be duplicated')
 print('Vehicle door native contracts passed: radial lifecycle, target validation, installed door, deduplication and SP/server synchronization.')
 if TestCoverage then TestCoverage('source-contract','passed')end
+
+-- Read-only animated door admission composes with existing native/mod waits.
+local now, progress, probeCalls = 0, .1, 0
+getTimestampMs = function() return now end
+function character:isAiming() return false end
+local captured
+function toolkitVehicleDoorOpeningProgress(actor, car, seat, entering)
+    probeCalls = probeCalls + 1
+    captured = {actor, car, seat, entering}
+    return progress
+end
+character.vehicle = nil
+local authorityBefore = vehicle.transmissions
+local enter = ISEnterVehicle:new(character, vehicle, 2)
+enter.previousWait = true
+assert(enter:waitToStart() and probeCalls == 0, 'existing native/mod wait has precedence')
+enter.previousWait = nil
+assert(enter:waitToStart() and captured[1] == character and captured[2] == vehicle
+    and captured[3] == 2 and captured[4] == true, 'entry checks its target before seating')
+assert(character.vehicle == nil and vehicle.transmissions == authorityBefore, 'waiting must not reserve a seat or transmit authority')
+now, progress = 200, .3
+assert(enter:waitToStart(), 'progressing opening remains pending')
+now, progress = 400, .6
+assert(enter:waitToStart(), 'progress may last longer than a watchdog interval')
+now, progress = 600, nil
+assert(not enter:waitToStart(), 'native completion/static opened pose releases the transfer')
+progress = .2
+local stalled = ISEnterVehicle:new(character, vehicle, 2)
+assert(stalled:waitToStart())
+for i = 1, 4 do now = now + 100; assert(stalled:waitToStart()) end
+now = now + 100
+assert(not stalled:waitToStart(), 'a stalled animation cannot trap the action queue')
+progress = .3
+assert(not stalled:waitToStart(), 'a bypassed foreign track cannot restart the wait')
+local paused = ISEnterVehicle:new(character, vehicle, 2)
+assert(paused:waitToStart())
+now = now + 30000
+assert(paused:waitToStart(), 'a suspended/paused game is not a stalled animation')
+now, progress = now + 50, .4
+assert(paused:waitToStart())
+now, progress = now + 50, .1
+assert(not paused:waitToStart(), 'a repeatedly reset foreign track fails open')
+character.vehicle, progress = vehicle, .3
+local exit = ISExitVehicle:new(character)
+assert(exit:waitToStart() and captured[2] == vehicle and captured[3] == 2 and captured[4] == false,
+    'exit checks the live vehicle and seat before native release')
+character.vehicle = nil
+assert(not exit:waitToStart(), 'cancellation/seat loss preserves native handling')
+local nativeProbe = toolkitVehicleDoorOpeningProgress
+toolkitVehicleDoorOpeningProgress = nil
+assert(not enter:waitToStart(), 'an absent optional Java bridge preserves native handling')
+toolkitVehicleDoorOpeningProgress = function() error('incompatible foreign track') end
+assert(not enter:waitToStart(), 'an incompatible optional bridge fails open')
+toolkitVehicleDoorOpeningProgress = nativeProbe
+assert(ISEnterVehicle.start == enterStart and ISEnterVehicle.perform == enterPerform
+    and ISExitVehicle.start == exitStart and ISExitVehicle.perform == exitPerform
+    and inheritedExitWait ~= ISExitVehicle.waitToStart and previousWaitCalls > 0,
+    'transfer synchronization must preserve native action lifecycle and prior callbacks')
+print('Animated vehicle door admission passed: opening progress, prior waits, cancellation, optional bridge and stalled-track escape.')
+progress = .2
+local slow = ISEnterVehicle:new(character, vehicle, 2)
+assert(slow:waitToStart())
+for i = 1, 4 do now = now + 800; assert(slow:waitToStart()) end
+now = now + 800
+assert(not slow:waitToStart(), 'permanently stalled tracks fail open below four frames per second')
+local beforeDamn = probeCalls
+function vehicle:getScript() return {getFullName = function() return 'Base.ForeignManagedCar' end} end
+DAMN = {vehicleIsManaged = function(self, script)
+    assert(script == 'Base.ForeignManagedCar')
+    return true
+end}
+assert(not ISEnterVehicle:new(character, vehicle, 2):waitToStart() and probeCalls == beforeDamn,
+    'DAMN-managed entry bypasses native door synchronization before its start hook selects a pose')
+character.vehicle = vehicle
+assert(not ISExitVehicle:new(character):waitToStart() and probeCalls == beforeDamn,
+    'DAMN-managed exit also retains its original choreography')
+DAMN = nil

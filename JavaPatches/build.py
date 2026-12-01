@@ -225,6 +225,8 @@ CHECKS['net.alexredby.pztoolkitjavapatches.DamnLibraryAnimationChecks'] = 'DAMN_
 CHECKS['net.alexredby.pztoolkitjavapatches.HostLoaderChecks'] = 'HOST_LOADER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleStepPoseTest'] = 'VEHICLE_STEP_POSE_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionRenderTest'] = 'VEHICLE_TRANSITION_RENDER_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.VehicleDoorwayReadinessTest'] = 'VEHICLE_DOORWAY_READINESS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionCameraTest'] = 'VEHICLE_TRANSITION_CAMERA_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VideoChecks'] = 'VIDEO_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.BarricadedDoorPathChecks'] = 'BARRICADED_DOOR_PATH_CHECKS_PASS'
 # Workshop-dependent checks require an explicit --test; --check keeps its game-only inputs.
