@@ -441,6 +441,8 @@ ISBaseTimedAction.stop = function(action)
         if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
         local fishing = Toolkit.ActionQueueFishingRestoration
         if fishing then pcall(fishing.nativeReset, action, queue) end
+        local world = Toolkit.ActionQueueWorldScrap
+        if world and world.farmingNativeReset then pcall(world.farmingNativeReset, action, queue) end
     end
     return stop(action)
 end

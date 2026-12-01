@@ -777,6 +777,11 @@ local function observe(action)
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
+            if episode.mode=='farming' and episode.target.effect=='water' then
+                member.stopPrimaryRevision=revision(actor,true,false)
+                member.stopSecondaryRevision=revision(actor,false,false)
+                member.stopBeforeSecondary=ref(before.secondary and before.secondary.item)
+            end
             if member.revision==nil then return end
             return {hands=before}
         end,
@@ -923,13 +928,18 @@ local function restoreMember(episode,member,parent,forceOnly)
         -- A spent farming input can clear the temporary primary grip. Only
         -- the paid native outcome and the proven equip may restore that slot.
         if episode.mode~='farming' or forceOnly or not episode.paid or not member.prepared
-            or member.shared or member.twoHands or hand(actor,member.primary) or not member.before
+            or member.shared or member.twoHands or not member.before
             or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
+        local current=hand(actor,member.primary)
+        local replacement=episode.paidSnapshot.replacement
+        if current and (current~=replacement or current:getContainer()~=episode.root
+            or episode.root:getItemById(current:getID())~=current) then return end
         local previous=rootItem(episode,member.before)
         if not previous then return end
         local equip=ISEquipWeaponAction:new(actor,previous,50,member.primary,false)
         local function guard()
-            return live(episode) and episode.paid and not hand(actor,member.primary)
+            return live(episode) and episode.paid and hand(actor,member.primary)==current
+                and (not current or current:getContainer()==episode.root and episode.root:getItemById(current:getID())==current)
                 and rootItem(episode,member.before)==previous and not laterChoice(episode,member)
                 and revision(actor,member.primary,false)==member.revision
         end
@@ -1745,6 +1755,33 @@ end
 -- Native cancellation clears Java's action list after Base.stop returns. The
 -- optional hands-only continuation waits for that clear and never restores bags,
 -- clothing, outputs or the cancelled world action.
+function Scrap.farmingNativeReset(action,queue)
+    local episode=action[bodyMarker]
+    if not episode or episode.mode~='farming' or episode.target.effect~='water'
+        or not episode.paidSnapshot or episode.completed or episode.performEntered
+        or type(action.usesUsed)~='number' or action.usesUsed<1 or #episode.equipment~=1 then return end
+    local member=episode.equipment[1]
+    if not member.prepared or member.kind~='ISEquipWeaponAction' or not member.primary
+        or member.twoHands or not same(action.item,member.item) then return end
+    local item=rootItem(episode,member.item)
+    local other=rootItem(episode,member.afterOther)
+    if not item or (member.afterOther and not other) then return end
+    local nativeStops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
+    local actor=episode.actor
+    return nativeStops.capture(action,queue,{
+        live=function() return live(episode) end,
+        native=function(row) return native(row,episode) end,
+        root=function(saved) return rootItem(episode,saved) end,
+        revision=function(primary) return revision(actor,primary,false) end,
+        before={primary=member.before,secondary=member.stopBeforeSecondary},
+        shared=member.shared,primary=item,secondary=other,
+        primaryRevision=member.stopPrimaryRevision,secondaryRevision=member.stopSecondaryRevision,
+        restorePrimary=true,restoreSecondary=member.shared or member.beforeOther~=nil or isClient(),
+        deferSecondary=isClient(),
+        receipt=episode.receipt,
+    })
+end
+
 function Scrap.stopped(action,queue)
     local episode=action[bodyMarker] or action[memberMarker]
     if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not owned(episode) then return end

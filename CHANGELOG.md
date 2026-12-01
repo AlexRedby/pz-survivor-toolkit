@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.64
+
+- Borrowed digging tools and remaining compost return to their original bags. In Host the composter publishes the remaining compost charges after applying the native dose.
+- Crop care restores the previous grip after the last charge while the empty container created by the game stays in the main inventory. ForceReequip can restore the grip after interrupted watering. Applied water and later manual equipment choices are preserved.
+
 ### 0.2.63
 
 - Returning from crop care restores the previous grip and puts remaining borrowed fertilizer, compost, spray or tools back in their original bags. Native actions apply the crop changes and spend the selected item.
@@ -1997,6 +2002,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.10
+
+- Observe native compost and gardening spray replacements so Toolkit can restore the previous grip after the last charge.
 
 ### 0.2.9
 

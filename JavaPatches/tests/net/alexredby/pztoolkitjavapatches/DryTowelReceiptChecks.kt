@@ -64,22 +64,23 @@ object DryTowelReceiptChecks {
             it.id=id
         }
 
-    private fun checkConversion(client: Boolean) {
+    private fun checkConversion(client: Boolean, farm: Boolean = false) {
         GameClient.client=client
         val player=allocate(IsoPlayer::class.java)
         val root=ItemContainer()
         player.inventory=root
-        val kind=if (client) "DishCloth" else "BathTowel"
+        val kind=if (farm) "CompostBag" else if (client) "DishCloth" else "BathTowel"
+        val outputKind=if (farm) "EmptySandbag" else kind+"Wet"
         val dry=item(DrainableComboItem::class.java,kind,41) as DrainableComboItem
-        dry.replaceOnDeplete="Base.${kind}Wet"
+        dry.replaceOnDeplete="Base.$outputKind"
         field(InventoryItem::class.java,dry,"uses",1)
-        val wet=item(InventoryItem::class.java,kind+"Wet",42)
-        val decoy=item(InventoryItem::class.java,kind+"Wet",43)
+        val wet=item(InventoryItem::class.java,outputKind,42)
+        val decoy=item(InventoryItem::class.java,outputKind,43)
         root.addItem(dry)
         root.addItem(decoy)
         produced=wet
-        val watch=LuaManager.env.rawget("toolkitWatchDryTowel")
-        val read=LuaManager.env.rawget("toolkitDryTowelOutput")
+        val watch=LuaManager.env.rawget(if (farm) "toolkitWatchFarmSupply" else "toolkitWatchDryTowel")
+        val read=LuaManager.env.rawget(if (farm) "toolkitFarmSupplyOutput" else "toolkitDryTowelOutput")
         for (fn in listOf(watch,read)) check(LuaManager.GlobalObject.getClassSimpleName(fn) in
             setOf("LuaJavaInvoker","MultiLuaJavaInvoker"))
         val ticket=LuaManager.thread.call(watch,arrayOf<Any?>(player,dry)) as KahluaTable
@@ -92,6 +93,14 @@ object DryTowelReceiptChecks {
         check(DryTowelReceipt.output(ticket)==null)
         root.addItem(dry)
         if (client) {
+            // Native equip replication can replace the selected Java object.
+            // The replacement packet resolves the current instance by ID.
+            if (farm) {
+                val canonical=item(DrainableComboItem::class.java,kind,dry.id) as DrainableComboItem
+                root.Remove(dry)
+                root.addItem(canonical)
+                canonical.replaceOnDeplete=dry.replaceOnDeplete
+            }
             val packet=ReplaceInventoryItemInContainerPacket()
             val container=object : ContainerID() { override fun getContainer(): ItemContainer = root }
             val replacement=object : PlayerItem() { override fun getItem(): InventoryItem = wet }
@@ -107,7 +116,7 @@ object DryTowelReceiptChecks {
             packet.processClient(null)
         } else dry.Use()
         check(root.getItemWithID(dry.id)==null && root.getItemWithID(wet.id)===wet)
-        check(LuaManager.thread.call(read,arrayOf<Any?>(ticket))===wet) { "native towel pair missing (client=$client)" }
+        check(LuaManager.thread.call(read,arrayOf<Any?>(ticket))===wet) { "native drainable replacement missing (client=$client, farm=$farm)" }
         root.Remove(wet)
         check(DryTowelReceipt.output(ticket)==null && root.getItemWithID(decoy.id)===decoy)
     }
@@ -128,6 +137,8 @@ object DryTowelReceiptChecks {
         bindFactory()
         checkConversion(false)
         checkConversion(true)
+        checkConversion(false, farm = true)
+        checkConversion(true, farm = true)
         println("DRY_TOWEL_RECEIPT_PASS")
         kotlin.system.exitProcess(0)
     }

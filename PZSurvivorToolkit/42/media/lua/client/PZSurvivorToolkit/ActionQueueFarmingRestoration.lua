@@ -13,6 +13,8 @@ local bodyProof = {
     ISCurePlantAction = 1500698128,
     ISFertilizeAction = 4070090576,
     ISWaterPlantAction = 3729096942,
+    ISPlowAction = 1284234546,
+    ISAddCompost = 3422330463,
 }
 local menuProfiles = {
     onShovel = {'ISShovelAction', 'remove', 3, 4},
@@ -67,7 +69,8 @@ local function preparation(action, target)
         local policy = Toolkit.ActionQueuePolicy
         if not policy.isOrdinaryTransfer(action) or action.destContainer~=target.inventory
             or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif not action.primary or action.twoHands or action.fromHotbar or action.alwaysTurnOn then
+    elseif not action.primary or action.fromHotbar or action.alwaysTurnOn
+        or (action.twoHands==true)~=(target.effect=='dig' and action.item:isTwoHandWeapon()) then
         return
     end
     return 'gear'
@@ -76,6 +79,8 @@ end
 local function matchesBody(action, target)
     if not choose(target,action.item) then return false end
     local field = target.effect
+    if field=='dig' then return action.gridSquare==target.square end
+    if field=='fill-composter' then return action.compost==target.object end
     if field=='water' then return action.sq==target.square and type(action.uses)=='number' and action.uses>0 end
     if action.plant~=target.object then return false end
     if field=='fertilizer' or field=='compost' then
@@ -93,13 +98,33 @@ local function worldValue(plant, field)
     return plant[field]
 end
 
+local function watchFinalUse(actor, snapshot)
+    if snapshot.remainder==0 and type(toolkitWatchFarmSupply)=='function' then
+        snapshot.ticket=toolkitWatchFarmSupply(actor,snapshot.input)
+    end
+    return snapshot
+end
+
 local function observeStarted(action, target)
     local item = target.inventory:getItemById(target.input.id)
     if not isItem(item,target.input) or item:getContainer()~=target.inventory
         or target.actor:getPrimaryHandItem()~=item then return end
-    local plant = cropAt(target.square,not isClient())
-    if not plant then return end
     local field = target.effect
+    if field=='fill-composter' then
+        local composter=target.object
+        if not item:IsDrainable() or composter:getSquare()~=target.square
+            or composter:getObjectIndex()<0 then return end
+        local script=ScriptManager.instance:FindItem('Base.CompostBag')
+        local unit=script and 10/(1/script:getUseDelta())
+        if not unit or unit<=0 then return end
+        local amount,available=composter:getCompost(),item:getCurrentUses()
+        local doses=math.min(available,math.floor((100-amount)/unit))
+        if doses<=0 then return end
+        return watchFinalUse(target.actor,{input=item, expected=amount+doses*unit, remainder=available-doses})
+    end
+    local plant = cropAt(target.square,not isClient())
+    if field=='dig' then return {plant=plant,input=item} end
+    if not plant then return end
     local snapshot = {plant=plant, before=worldValue(plant,field), input=item}
     if field=='remove' then return snapshot end
     local doses = action.uses or 1
@@ -122,14 +147,25 @@ local function observeStarted(action, target)
     end
     if not item:IsDrainable() then return end
     snapshot.remainder=math.max(0,item:getCurrentUses()-doses)
-    return snapshot
+    return watchFinalUse(target.actor,snapshot)
 end
 
 local function paid(action, target, snapshot)
     local field = target.effect
-    local plant = cropAt(target.square,not isClient())
-    if field=='remove' then return plant==nil end
-    if plant~=snapshot.plant then return false end
+    local plant
+    if field=='fill-composter' then
+        if target.object:getSquare()~=target.square or target.object:getObjectIndex()<0
+            or target.object:getCompost()~=snapshot.expected then return false end
+    else
+        plant=cropAt(target.square,not isClient())
+        if field=='dig' then
+            local tool=target.inventory:getItemById(target.input.id)
+            return plant and plant~=snapshot.plant and plant.state=='plow'
+                and isItem(tool,target.input) and tool:getContainer()==target.inventory
+        end
+        if field=='remove' then return plant==nil end
+        if plant~=snapshot.plant then return false end
+    end
     local expected,remainder=snapshot.expected,snapshot.remainder
     if field=='water' then
         local doses=snapshot.requested
@@ -146,68 +182,92 @@ local function paid(action, target, snapshot)
         local unit=snapshot.fluid and ZomboidGlobals.farmingFluidContainerMillilitresPerUse/1000 or 1
         remainder=math.max(0,snapshot.available-unit*doses)
     end
-    if worldValue(plant,field)~=expected then return false end
+    if plant and worldValue(plant,field)~=expected then return false end
     local item = target.inventory:getItemById(target.input.id)
     if snapshot.fluid then
         local fluid = isItem(item,target.input) and item:getContainer()==target.inventory and item:getFluidContainer()
         return fluid and math.abs(fluid:getAmount()-remainder)<0.00001
     end
     if remainder==0 then
-        return not item and snapshot.input:getContainer()==nil
-            and not target.inventory:getItemWithIDRecursiv(target.input.id)
+        if item or target.inventory:getItemWithIDRecursiv(target.input.id) then return false end
+        if snapshot.ticket then
+            local output=toolkitFarmSupplyOutput(snapshot.ticket)
+            if not output then return false end
+            snapshot.replacement=output
+            return true
+        end
+        return snapshot.input:getContainer()==nil
     end
     return isItem(item,target.input) and item:getContainer()==target.inventory
         and item:getCurrentUses()==remainder
 end
 
-local function dispatch(binding, actor, square, selected, ...)
+local function dispatch(binding, actor, square, selected, object, ...)
     local scrap = Toolkit.ActionQueueWorldScrap
     if not scrap or not actor or not square or not binding.current() then return binding.callback(...) end
-    local object = cropAt(square,false)
+    object=object or cropAt(square,false)
     if not object then return binding.callback(...) end
     local target = {actor=actor, inventory=actor:getInventory(), object=object, square=square, effect=binding.effect}
     if selected and not choose(target,selected) then return binding.callback(...) end
     return scrap.farming(binding.callback,actor,target,binding,...)
 end
 
-local function bind(menu, method, profile, cursor)
+local function bind(owner, method, profile, source, selector)
     if bindings[method] then return end
-    local callback, class = Proof.own(menu,method), _G[profile[1]]
+    local callback, class = Proof.own(owner,method), _G[profile[1]]
     local file = profile[1]..'.lua'
-    if not class or not Proof.closure(callback,'ISFarmingMenu.lua')
-        or not Proof.matches('media/lua/shared/Farming/TimedActions/'..file,bodyProof[profile[1]],nil,true) then return end
+    local bodyPath=profile[1]=='ISAddCompost' and 'media/lua/shared/TimedActions/'
+        or 'media/lua/shared/Farming/TimedActions/'
+    if not class or not Proof.closure(callback,source)
+        or not Proof.matches(bodyPath..file,bodyProof[profile[1]],nil,true) then return end
     local methods = {'new','isValid','start','stop','perform','complete'}
     for _, key in ipairs(methods) do
         if not Proof.closure(class[key],file) then return end
     end
     local binding = {class=class, body=profile[1], effect=profile[2], callback=callback, methods=methods,
         preparation=preparation, matchesBody=matchesBody, observeStarted=observeStarted, paid=paid}
-    local wrapper
-    if cursor then
-        wrapper=function(...)
-            local selection=menu.cursor
-            if not selection then return callback(...) end
-            return dispatch(binding,selection.character,selection.sq,
-                profile[2]=='water' and selection.handItem or nil,...)
-        end
-    else
-        wrapper=function(...)
-            local actor,square=select(profile[3],...),select(profile[4],...)
-            local item
-            if profile[5] then item=select(profile[5],...) end
-            return dispatch(binding,actor,square,item,...)
-        end
+    local wrapper=function(...)
+        local actor,square,item,object=selector(profile,...)
+        return dispatch(binding,actor,square,item,object,...)
     end
     local watch=Proof.captureBindings({
-        {owner=_G,keys={'ISFarmingMenu',profile[1],'CFarmingSystem','SFarmingSystem'}},
-        {owner=menu,keys={'walkToPlant','getShovel','getWaterUsesInteger'}},
+        {owner=_G,keys={'ISFarmingMenu','farmingPlot','ISWorldObjectContextMenu',
+            profile[1],'CFarmingSystem','SFarmingSystem'}},
+        {owner=ISFarmingMenu,keys={'walkToPlant','getShovel','getWaterUsesInteger'}},
+        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}},
         {owner=class,keys=methods},
     })
     if not watch then return end
-    binding.current=function() return menu[method]==wrapper and watch() end
+    binding.current=function() return owner[method]==wrapper and watch() end
     binding.wrapper=wrapper
     bindings[method]=binding
-    menu[method]=wrapper
+    owner[method]=wrapper
+end
+
+local function selectCrop(profile,...)
+    local actor,square=select(profile[3],...),select(profile[4],...)
+    local item
+    if profile[5] then item=select(profile[5],...) end
+    return actor,square,item
+end
+
+local function selectCropCursor(profile)
+    local selection=ISFarmingMenu.cursor
+    if selection then
+        return selection.character,selection.sq,profile[2]=='water' and selection.handItem or nil
+    end
+end
+
+local function selectDig(_,plot,x,y,z)
+    if getmetatable(plot)~=farmingPlot or not plot.handItem then return end
+    local square=getWorld():getCell():getGridSquare(x,y,z)
+    return plot.character,square,plot.handItem,square
+end
+
+local function selectComposter(_,object,item,actor)
+    if instanceof(object,'IsoCompost') then
+        return actor,object:getSquare(),item,object
+    end
 end
 
 function Farming.install()
@@ -218,8 +278,13 @@ function Farming.install()
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(world.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
-    for method,profile in pairs(menuProfiles) do bind(menu,method,profile,false) end
-    for method,profile in pairs(cursorProfiles) do bind(menu,method,profile,true) end
+    for method,profile in pairs(menuProfiles) do bind(menu,method,profile,'ISFarmingMenu.lua',selectCrop) end
+    for method,profile in pairs(cursorProfiles) do bind(menu,method,profile,'ISFarmingMenu.lua',selectCropCursor) end
+    if farmingPlot and Proof.matches('media/lua/server/Farming/BuildingObjects/farmingPlot.lua',1296180041,nil,true)
+        and Proof.closure(ISInventoryPaneContextMenu.equipWeapon,'ISInventoryPaneContextMenu.lua') then
+        bind(farmingPlot,'create',{'ISPlowAction','dig'},'farmingPlot.lua',selectDig)
+    end
+    bind(world,'onAddCompost',{'ISAddCompost','fill-composter'},'ISWorldObjectContextMenu.lua',selectComposter)
 end
 
 function Farming.original(method, callback)

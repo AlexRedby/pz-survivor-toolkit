@@ -16,7 +16,7 @@
     {
       "id": "personal-sp",
       "suite": "mod-tool-restoration",
-      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill,fishing-attach,fishing-food,fishing-remove,fishing-hook,fishing-line,fishing-cancel,fishing-force-reequip,farming-water,farming-water-control,farming-fertilize,farming-compost,farming-remove,farming-cure-mildew,farming-cure-flies",
+      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill,fishing-attach,fishing-food,fishing-remove,fishing-hook,fishing-line,fishing-cancel,fishing-force-reequip,farming-water,farming-water-control,farming-fertilize,farming-compost,farming-remove,farming-cure-mildew,farming-cure-flies,farming-dig,farming-add-compost,farming-compost-last-use,farming-water-cancel,farming-water-cancel-force,farming-water-cancel-choice",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 1200
@@ -32,7 +32,7 @@
     {
       "id": "personal-host",
       "suite": "mod-tool-restoration",
-      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill,fishing-attach,fishing-food,fishing-remove,fishing-hook,fishing-line,fishing-cancel,fishing-force-reequip,farming-water,farming-water-control,farming-fertilize,farming-compost,farming-remove,farming-cure-mildew,farming-cure-flies",
+      "case": "medical-disinfect,medical-stitch,music-disassemble,towel-stop,towel-deplete,ground-fill,fishing-attach,fishing-food,fishing-remove,fishing-hook,fishing-line,fishing-cancel,fishing-force-reequip,farming-water,farming-water-control,farming-fertilize,farming-compost,farming-remove,farming-cure-mildew,farming-cure-flies,farming-dig,farming-add-compost,farming-compost-last-use,farming-water-cancel,farming-water-cancel-force,farming-water-cancel-choice",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 1200,

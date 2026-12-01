@@ -13,7 +13,7 @@ import zombie.network.GameClient
 import zombie.network.GameServer
 import zombie.network.packets.ReplaceInventoryItemInContainerPacket
 
-/** Observe the native dry/wet pair without creating or moving either item. */
+/** Observe the native drainable replacement pair without creating or moving either item. */
 object DryTowelReceipt {
     private val supported = BytecodeSupport.supports("zombie/inventory/types/DrainableComboItem.class",
         "d5b4926058d77e6f889339ccffb4c8996fd1a93cdd49aec3786fd631b8ba51ea") &&
@@ -29,23 +29,39 @@ object DryTowelReceipt {
         var ambiguous = false
     }
 
-    // Only an owned drying body retains the opaque key. Nothing is registered
+    // Only an owned preparation retains the opaque key. Nothing is registered
     // for unrelated inventory actions, and abandoned watches expire with it.
     private val watches = WeakHashMap<KahluaTable, Watch>()
 
     @JvmStatic @Synchronized
     @LuaMethod(name = "toolkitWatchDryTowel", global = true)
     fun watch(player: IsoPlayer?, item: InventoryItem?): KahluaTable? {
-        if (!supported || GameServer.server || player == null || item !is DrainableComboItem ||
-            item.container !== player.inventory || player.inventory.getItemWithID(item.id) !== item) return null
-        val kind = when (item.fullType) {
+        val kind = when (item?.fullType) {
             "Base.BathTowel" -> "Base.BathTowelWet"
             "Base.DishCloth" -> "Base.DishClothWet"
             else -> return null
         }
-        if (item.replaceOnDepleteFullType != kind) return null
+        return watchReplacement(player, item, kind)
+    }
+
+    @JvmStatic @Synchronized
+    @LuaMethod(name = "toolkitWatchFarmSupply", global = true)
+    fun watchFarmSupply(player: IsoPlayer?, item: InventoryItem?): KahluaTable? {
+        val kind = when (item?.fullType) {
+            "Base.CompostBag" -> "Base.EmptySandbag"
+            "Base.GardeningSprayMilk", "Base.GardeningSprayCigarettes", "Base.GardeningSprayAphids" ->
+                "Base.GardeningSprayEmpty"
+            else -> return null
+        }
+        return watchReplacement(player, item, kind)
+    }
+
+    private fun watchReplacement(player: IsoPlayer?, item: InventoryItem?, kind: String): KahluaTable? {
+        if (!supported || GameServer.server || player == null || item !is DrainableComboItem ||
+            item.container !== player.inventory || player.inventory.getItemWithID(item.id) !== item ||
+            item.replaceOnDepleteFullType != kind) return null
         val handle = LuaManager.platform.newTable()
-        watches.values.removeIf { it.dry === item }
+        watches.values.removeIf { it.player === player && it.dry.id == item.id && it.dry.fullType == item.fullType }
         watches[handle] = Watch(player, item, kind)
         return handle
     }
@@ -59,6 +75,10 @@ object DryTowelReceipt {
         return item.takeIf { !entry.ambiguous && it.container === root &&
             root.getItemWithID(it.id) === it && root.getItemWithID(entry.dry.id) == null }
     }
+
+    @JvmStatic @Synchronized
+    @LuaMethod(name = "toolkitFarmSupplyOutput", global = true)
+    fun farmSupplyOutput(handle: KahluaTable?): InventoryItem? = output(handle)
 
     @JvmStatic
     fun copied(dry: InventoryItem?, wet: InventoryItem?) {
@@ -76,7 +96,9 @@ object DryTowelReceipt {
 
     @Synchronized
     private fun record(player: IsoPlayer?, dry: DrainableComboItem, wet: InventoryItem) {
-        val entry = watches.values.firstOrNull { it.dry === dry } ?: return
+        val entry = watches.values.firstOrNull {
+            it.dry === dry || (player === it.player && dry.id == it.dry.id && dry.fullType == it.dry.fullType)
+        } ?: return
         if (player != null && player !== entry.player || wet.id == dry.id || wet.fullType != entry.kind ||
             wet.container !== entry.player.inventory) return
         val source = if (player == null) InventoryItem::class.java else ActionManager::class.java
