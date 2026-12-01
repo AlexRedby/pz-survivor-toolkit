@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.77
+
+- When Toolkit manages tool returns, interrupting unfinished work leaves items in their current containers and hands. Partial consumption, tool wear and produced items keep their native results. Old ForceReequip preferences no longer trigger a return.
+- Animal care and butchering can return the exact surviving tool after a confirmed normal result.
+
 ### 0.2.76
 
 - Tools borrowed for ground clearing, filling a grave, plumbing, demolition and removing barricades can return to their original bag after the work completes. The previous grip is restored when the player has not selected another item.
@@ -2051,6 +2056,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.11
+
+- Host includes the result of the player's own shearing action in its existing completion message. This lets Toolkit distinguish a finished shearing from a sheep escaping partway through.
 
 ### 0.2.10
 

@@ -207,8 +207,6 @@
   "UI_PZST_EnableRestoration": "Включить автовозврат предметов",
   "UI_PZST_RestorationReturned": "Предмет возвращён: %1",
   "UI_PZST_RestorationBlocked": "Возврат заблокирован: %1",
-  "UI_PZST_ForceReequip": "Вернуть предметы в руки при отмене",
-  "UI_PZST_ForceReequipTooltip": "При отмене ремонта или разборки мебели вернуть в руки предметы, которые персонаж держал до подготовки инструментов.",
   "UI_PZST_ReturnOpeningOutputs": "Возвращать содержимое упаковок",
   "UI_PZST_ReturnOpeningOutputsTooltip": "Возвращать содержимое и крышку туда, где лежала упаковка (в сумку, ящик, на полку или на пол).",
   "UI_PZST_ReturnDismantleOutputs": "Возвращать детали после разборки",

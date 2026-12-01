@@ -143,7 +143,7 @@ def check_extended(seed, authority, evidence):
     if (base not in EXTENDED or any(type(value) is not int for value in ids) or len(ids) != len(set(ids))
             or authority != after or evidence['authority'] != after or evidence['case'] != case
             or evidence['editor'] is not (not case.endswith('-editor-off'))
-            or evidence['forceReequip'] is not cancel or evidence['cancelled'] is not cancel
+            or evidence['forceReequip'] is not False or evidence['cancelled'] is not cancel
             or evidence['bodyPerformed'] is not (not cancel)
             or evidence['bodyStopped'] is not cancel or cancel and evidence.get('nativeStopCleanup') is not True
             or evidence['constructorDuration'] != seed['duration'] or seed['duration'] <= 1
@@ -155,8 +155,8 @@ def check_extended(seed, authority, evidence):
                 or row['toolId'] != seed['toolId'] or row['toolType'] != seed['toolType']
                 or row['bagWorn'] is not True or row['secondary'] != seed['secondaryId']
                 or row['originalPrimaryPresent'] is not True
-                or row['primary'] != (seed['primaryId'] if row is before or cancel or craft else False)
-                or type(row['primary']) is not type(seed['primaryId'] if row is before or cancel or craft else False)):
+                or row['primary'] != (seed['primaryId'] if row is before or craft else seed['toolId'] if cancel else False)
+                or type(row['primary']) is not type(seed['primaryId'] if row is before or craft else seed['toolId'] if cancel else False)):
             raise ValueError('extended VRO exact source/hand identity differs')
     if (before['toolSource'] != 'bag' or after['toolSource'] != ('root' if cancel else 'bag')
             or before['toolUses'] - after['toolUses'] != (0 if cancel or craft else 3 if base == 'borrowed-generic-repair' else 10)

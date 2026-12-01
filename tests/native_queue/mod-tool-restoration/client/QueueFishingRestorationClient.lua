@@ -85,9 +85,10 @@ function C.produce(s,evidence)
  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(s.player))
  local p,ids=s.player,s.ids;local inv=p:getInventory()
  local force=ids.case=='fishing-force-reequip'
- PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(force)
- assert(PZSurvivorToolkit.Settings.forceReequip()==force,'fishing ForceReequip setting differs')
- evidence.forceReequip=force;evidence.bodyCommitted=false;evidence.cancelReceipts={}
+ local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
+ if retired then retired:setValue(false) end
+ assert(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip(),'retired forced restoration is active')
+ evidence.forceReequip=false;evidence.bodyCommitted=false;evidence.cancelReceipts={}
 
  local rod=assert(inv:getItemById(ids.rodId));local input=ids.inputId and assert(inv:getItemById(ids.inputId))or nil
  local callback=assert(ISInventoryPaneContextMenu[names[ids.case]])
@@ -115,6 +116,6 @@ function C.done(s,evidence)
   assert(evidence.canceled and evidence.nativeStop and evidence.nativeDrained and evidence.nativeStopCleanup and not evidence.bodyCommitted,'native fishing stop did not drain without committing')
   if isClient()then assert(#evidence.cancelReceipts==1 and evidence.cancelReceipts[1].state=='canceled','native Host canceled receipt missing')end
  end
- assert(evidence.fishingManagerReleased~=(s.ids.case=='fishing-cancel'),'fishing manager does not match final primary hand')
+ assert(evidence.fishingManagerReleased~=C.cancel(s.ids.case),'fishing manager does not match final primary hand')
 end
 return C

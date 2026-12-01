@@ -9,7 +9,7 @@ BODY = dict(zip(CASES, ('ISWaterPlantAction', 'ISWaterPlantAction', 'ISFertilize
 
 
 BASE_CASES = CASES
-CANCEL = ('farming-water-cancel', 'farming-water-cancel-force', 'farming-water-cancel-choice')
+CANCEL = ('farming-water-cancel', 'farming-water-cancel-choice')
 CASES += ('farming-dig', 'farming-add-compost', 'farming-compost-last-use', *CANCEL)
 for case, kind, callback, body in (
         ('farming-dig', 'Base.Shovel', 'onPlow', 'ISPlowAction'),
@@ -86,7 +86,7 @@ def result_errors(ids, result, *, authority):
         if (result.get('authority') is not authority or any(result[k] != before[k] for k in
                 ('case', 'bagId', 'otherBagId', 'worn', 'otherWorn', 'secondary'))):
             errors.append('Farming original hands, exact bags or authority differ')
-        primary = (ids['inputId'] if case in ('farming-water-control', 'farming-water-cancel')
+        primary = (ids['inputId'] if case in ('farming-water-control', 'farming-water-cancel', 'farming-water-cancel-force')
                    else ids['manualId'] if case == 'farming-water-cancel-choice' else before['primary'])
         if result['primary'] != primary: errors.append('Farming primary hand differs from enabled/control contract')
         water_uses = 2 if ids['kind'] == 'mp' and case not in CANCEL else 1
@@ -194,7 +194,7 @@ def cancellation_errors(row, ids, selection):
     # stop observation, including in SP. Final receipts still require exactly
     # the first paid world effect on the owner and authority.
     expected['plant'] = dict(before['plant'], water=stopped['plant']['water'])
-    if (row['forceReequip'] is not (case != 'farming-water-cancel') or row['canceled'] is not True
+    if (row['forceReequip'] is not False or row['canceled'] is not True
             or row['cancelEntrypoint'] != 'ISBaseTimedAction.forceStop' or not row['cancelStopSource'].endswith('ISWaterPlantAction.lua')
             or type(delta) not in (int, float) or not isfinite(delta) or not 1/3 - .000001 <= delta < 2/3
             or row['cancelUses'] != 3 or row['cancelUsesUsed'] != 1 or row['cancelRemaining'] != 2

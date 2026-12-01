@@ -33,7 +33,7 @@ def fixture(case, kind='sp'):
     if v.water(case):
         water_uses = 2 if kind == 'mp' and case not in v.CANCEL else 1
         result['items'][0]['amount'] = 1 - .2 * water_uses; result['plant']['water'] = 40 + 10 * water_uses
-        if case in ('farming-water-control', 'farming-water-cancel'): result['primary'] = ids['inputId']
+        if case in ('farming-water-control', 'farming-water-cancel', 'farming-water-cancel-force'): result['primary'] = ids['inputId']
         elif case == 'farming-water-cancel-choice': result['primary'] = ids['manualId']
     elif case == 'farming-remove': result['plant'] = False
     elif case == 'farming-dig': result['plant'] = dict(state='plow', type='none', water=0, fertilizer=0, compost=False, mildew=0, flies=0)
@@ -64,7 +64,7 @@ def fixture(case, kind='sp'):
         row['diagnostics']['transfers'].pop()
     if case in v.CANCEL:
         stopped = copy.deepcopy(before); stopped['primary'] = 1; stopped['items'][0]['amount'] = .8; stopped['plant']['water'] = 50
-        row.update(forceReequip=case != 'farming-water-cancel', canceled=True, cancelEntrypoint='ISBaseTimedAction.forceStop',
+        row.update(forceReequip=False, canceled=True, cancelEntrypoint='ISBaseTimedAction.forceStop',
                    cancelStopSource='shared/Farming/TimedActions/ISWaterPlantAction.lua', cancelDelta=.34, cancelUses=3, cancelUsesUsed=1,
                    cancelRemaining=2, cancelNativeRef='native:watering', nativeStop=True, nativeDrained=True, nativeStopCleanup=True,
                    bodyCommitted=False, cancelBefore=stopped, cancelReceipts=[])
@@ -215,7 +215,7 @@ class FarmingCompletionReceipts(unittest.TestCase):
             wrong = copy.deepcopy(row); mutate(wrong)
             self.assertTrue(v.evidence_errors(wrong, ids, {}))
 
-    def test_cancel_keeps_only_the_first_paid_step_and_honors_force_and_later_choice(self):
+    def test_cancel_keeps_only_the_first_paid_step_and_honors_later_choice(self):
         for kind in ('sp', 'mp'):
             for case in v.CANCEL:
                 ids, result, row = fixture(case, kind)

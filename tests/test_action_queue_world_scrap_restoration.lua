@@ -391,7 +391,7 @@ for _,emptySecondary in ipairs({false,true})do
 end
 end
 -- Native stop cancels the whole queue. Neither a surviving swing nor another
--- actor removing the target earns a return; force-reequip restores prior grips.
+-- actor removing the target earns any automatic bag or grip restoration.
 for _,editor in ipairs({true,false})do
 for _,removedElsewhere in ipairs({false,true})do
     local f,primary,secondary,axe,body=prepChop(editor,false)
@@ -399,10 +399,10 @@ for _,removedElsewhere in ipairs({false,true})do
     drive(f,body);f.start(body);body:animEvent('ChopTree',nil)
     if removedElsewhere then f.tree.index=-1 end
     f.phase(body,'stop');f.remove(body);f.queue:tick()
-    local ticks=f.events.OnTick;ticks[#ticks]()
+    f.queue:tick()
     drive(f)
     assert(f.tree.hits==1 and not body.action.forced and axe.container==f.inventory
-        and f.player.primary==primary and f.player.secondary==secondary and not f.queue.current,
+        and f.player.primary==axe and f.player.secondary==secondary and not f.queue.current,
         'stopped chop earned a borrowed return from an unfinished or externally removed target')
 end
 end
@@ -493,10 +493,10 @@ for _,force in ipairs({false,true})do
     f.acknowledge(body,'started');body:animEvent('ChopTree',nil)
     f.tree.index=-1
     f.phase(body,'stop');f.remove(body);f.acknowledge(body,'canceled');f.queue:tick()
-    local ticks=f.events.OnTick;ticks[#ticks]()
+    f.queue:tick()
     drive(f)
     assert(f.tree.hits==0 and f.tree.effects==1 and axe.container==f.inventory
-        and f.player.primary==(force and primary or axe)and f.player.secondary==secondary and not f.queue.current,
+        and f.player.primary==axe and f.player.secondary==secondary and not f.queue.current,
         'canceled Host chopping earned a borrowed return from a foreign tree removal')
 end
 
@@ -703,7 +703,7 @@ do
     assert(f.player.readItem==book and f.player.readCount==1,'Host scything lost its independent reader')
 end
 -- Interrupted mowing earns no world effect or borrowed-item return. The
--- force-reequip preference restores the actual prepared independent grips.
+-- stopped knife or tool preparation keeps the native hand disposition.
 do
     local f,primary,secondary,cutter,cursor,squares,ripe,immature=prepScythe(false)
     f.controls.force=true
@@ -712,12 +712,12 @@ do
     for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
     assert(body,'interrupted scything body missing')
     drive(f,body);f.start(body);f.phase(body,'stop');f.remove(body)
-    local ticks=f.events.OnTick;ticks[#ticks]()
+    f.queue:tick()
     drive(f)
     assert(squares['0:0'].grass and squares['1:1'].grass and not ripe.harvested and not immature.destroyed and not f.grassSynced,
         'interrupted scything paid a native world outcome')
-    assert(f.player.primary==primary and f.player.secondary==secondary and cutter.container==f.inventory,
-        'interrupted scything lost its exact prior grips or returned an uncompleted borrowed cutter')
+    assert(f.player.primary==cutter and f.player.secondary==cutter and cutter.container==f.inventory,
+        'interrupted scything restored old grips or returned an uncompleted borrowed cutter')
 end
 -- Installing the scything producer must leave a direct stock equip request an
 -- intentional retained item, even with the queue editor disabled.
@@ -865,16 +865,15 @@ for _,roll in ipairs({0,99}) do
     assert(f.player.primary==primary and f.player.secondary==secondary)
 end
 -- An interruption before native completion cannot spend a repair part or heal
--- the object. With the option enabled only the prepared grips are restored.
+-- the object. No option restores prepared grips before native completion.
 do
     local f,primary,secondary,hammer,saw,body=prep(false,false,false,false,0)
     f.controls.force=true
     drive(f,body);f.start(body);f.phase(body,'stop');f.remove(body)
-    local ticks=f.events.OnTick
-    ticks[#ticks]()
+    f.queue:tick()
     drive(f)
     assert(f.parts==1 and f.world.health==50 and f.didRepair==nil)
-    assert(f.player.primary==primary and f.player.secondary==secondary)
+    assert(f.player.primary==hammer and f.player.secondary==saw)
     assert(hammer.container==f.inventory and saw.container==f.inventory)
 end
 -- Actual native Wear constructor/complete displaces the prior full-hat slot;
@@ -1024,22 +1023,20 @@ do
     assert(f.player.primary==hammer and f.player.secondary==saw and hammer.container==f.inventory and saw.container==f.inventory,
         'unwitnessed native outcome gained ForceReequip or return authority')
 end
--- Real ordinary stop pays no location/clothing debt. The optional hands-only
--- continuation waits for stationary state and rechecks opt-out before enqueue.
+-- Ordinary native Stop earns no automatic equipment or location restoration,
+-- including when movement ends or the old option remains enabled.
 for _,optOut in ipairs({true,false})do
     local f,primary,secondary,hammer,saw,body=prep(false,false)
     f.controls.force=true;drive(f,body);f.start(body);f.controls.moving=true
     f.phase(body,'stop');f.remove(body)
     assert(not f.queue.current and #f.queue.queue==0)
-    local ticks=f.events.OnTick
-    local delayed=ticks[#ticks]
+    local function delayed() f.queue:tick() end
     delayed()
     assert(#f.queue.queue==0,'ForceReequip interrupted ongoing movement')
     f.controls.enabled=not optOut;f.controls.moving=false
     delayed()
     drive(f)
-    if optOut then assert(f.player.primary==hammer and f.player.secondary==saw,'late opt-out was ignored')
-    else assert(f.player.primary==primary and f.player.secondary==secondary,'ordinary stop did not restore prior grips')end
+    assert(f.player.primary==hammer and f.player.secondary==saw,'ordinary stop restored prior grips')
     assert(hammer.container==f.inventory and saw.container==f.inventory,'ordinary cancellation returned borrowed tool locations')
 end
 -- R10 uses the unchanged stock selector, toPlayerInventory, equipWeapon and
@@ -1758,7 +1755,7 @@ for _,grip in ipairs({false,'primary','secondary'})do
 end
 end
 -- Native Stop and a canceled receipt never earn a return, including when
--- somebody else has already removed the same pile. Force restores hands only.
+-- somebody else has already removed the same pile or ForceReequip is enabled.
 for _,client in ipairs({false,true})do
 for _,editor in ipairs({true,false})do
 for _,force in ipairs({false,true})do
@@ -1775,14 +1772,14 @@ for _,grip in ipairs({false,'primary','secondary'})do
     f.phase(body,'stop');f.remove(body)
     if client then f.acknowledge(body,'canceled')end
     f.queue:tick()
-    local ticks=f.events.OnTick;ticks[#ticks]()
+    f.queue:tick()
     drive(f)
     local expectedSecondary=secondary
-    if grip=='secondary'and not force then expectedSecondary=nil end
+    if grip=='secondary'then expectedSecondary=nil end
     assert(not f.ashes.transmits and not f.ashes.removals and tool.container==f.inventory and ashMoves(f,tool)==(grip and 0 or 1)
-        and f.player.primary==(force and primary or tool)and f.player.secondary==expectedSecondary
+        and f.player.primary==tool and f.player.secondary==expectedSecondary
         and not f.player.readItem and not f.queue.current,
-        'canceled ashes manufactured payment, returned an unearned tool or lost force-grip policy')
+        'canceled ashes manufactured payment or automatically restored borrowed gear')
 end
 end
 end

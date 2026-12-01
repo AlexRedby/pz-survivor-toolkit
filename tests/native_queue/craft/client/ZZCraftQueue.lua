@@ -242,6 +242,12 @@ require('QueuePreflight').onTick(Events,function()
    if q.current==tail and tail:isStarted()and tail:getJobDelta()>0 then
     tailProgress=true
     if case()=='borrowed-tools' then assert((#returnOrder==2)==enabled,'reading has wrong position relative to tool returns')
+    elseif enabled and case()~='late-input' and not getActivatedMods():contains('P4TidyUpMeister') then
+     returnsBeforeRead=true
+     for _,id in ipairs(ids.tools) do
+      local item=state.root:getItemById(id)
+      returnsBeforeRead=returnsBeforeRead and item and item:getContainer()==state.root and not returned[id]
+     end
     else
      returnsBeforeRead=true
      for i,id in ipairs(ids.tools)do

@@ -268,6 +268,11 @@ local function receive(module, command, args)
                 if captured and captured.online == args.player then
                     if captured.state == 'started' then
                         captured.state, record.state = args.state, args.state
+                        if args.state == 'completed' and args.kind == 'ISShearAnimal'
+                            and (args.shearOutcome == 'completed' or args.shearOutcome == 'unfinished'
+                                or args.shearOutcome == 'unavailable') then
+                            captured.shearOutcome = args.shearOutcome
+                        end
                     end
                     transactions[args.transaction] = nil
                     return
@@ -372,5 +377,14 @@ if Events.OnPlayerDeath then
         local state = queue and editorEpisodes[queue]
         if state then state.revoked = true; editorEpisodes[queue] = nil end
     end)
+end
+
+-- Only the source-owned terminal receipt can admit this optional payment fact.
+-- Old servers and absent/unsupported evidence earn no automatic return.
+function Acknowledgements.shearOutcome(action, record)
+    local captured = identity(action, record)
+    if captured and captured.observed and captured.state == 'completed' and captured.kind == 'ISShearAnimal' then
+        return captured.shearOutcome or 'unavailable'
+    end
 end
 return Acknowledgements

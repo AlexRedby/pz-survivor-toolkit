@@ -105,7 +105,7 @@ function F.verify(s)
  local r=F.snapshot(s);if not r then return end
  local ids=s.ids;local before=ids.baseline
  for _,key in ipairs({'case','bagId','otherBagId','worn','otherWorn','secondary'})do if r[key]~=before[key]then return end end
- local primary=ids.case=='farming-water-control'or ids.case=='farming-water-cancel'
+ local primary=ids.case=='farming-water-control'or ids.case=='farming-water-cancel'or ids.case=='farming-water-cancel-force'
  primary=primary and ids.inputId or ids.case=='farming-water-cancel-choice'and ids.manualId or before.primary
  if r.primary~=primary then return end
  local waterUses=not cancel(ids.case)and ids.kind=='mp'and 2 or 1

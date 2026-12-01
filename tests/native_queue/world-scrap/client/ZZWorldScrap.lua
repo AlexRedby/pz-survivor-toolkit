@@ -70,9 +70,9 @@ local function disableFromWorldMenu(actor)
  assert(not T.Settings.automaticRestoration(actor),'world switch did not disable automatic returns')
 end
 local function produce()
- local actor=getPlayer();if ids.repair then for _,perk in ipairs({Perks.Woodwork,Perks.MetalWelding})do actor:setPerkLevelDebug(perk,10);actor:getXp():setXPToLevel(perk,10)end end;local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);options:getOption('ForceReequip'):setValue(ids.forceReequip);actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
+ local actor=getPlayer();if ids.repair then for _,perk in ipairs({Perks.Woodwork,Perks.MetalWelding})do actor:setPerkLevelDebug(perk,10);actor:getXp():setXPToLevel(perk,10)end end;local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(ids.editor);local retired=options:getOption('ForceReequip');if retired then retired:setValue(false)end;actor:getModData().P4TidyUpMeister={doNotReequip=ids.optout}
  for _,id in ipairs({ids.tailId,ids.leadId})do local book=assert(F.find(actor,id));actor:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1);book:setAlreadyReadPages(book:getNumberOfPages()-1)end
- evidence={case=ids.case,editor=T.Settings.actionQueue()==true,forceReequip=T.Settings.forceReequip()==true,optout=actor:getModData().P4TidyUpMeister.doNotReequip==true,menu=false,noP4=true,bodyProgress=false,tailProgress=false,canceled=false,complete=false,actions={},boundaries={}}
+ evidence={case=ids.case,editor=T.Settings.actionQueue()==true,forceReequip=T.Settings.forceReequip and T.Settings.forceReequip()==true or false,optout=actor:getModData().P4TidyUpMeister.doNotReequip==true,menu=false,noP4=true,bodyProgress=false,tailProgress=false,canceled=false,complete=false,actions={},boundaries={}}
  if ids.case~='held-success'then dispatchMenu();return end
  local p=getPlayer();ISInventoryPaneContextMenu.readItem(assert(F.find(p,ids.leadId)),p:getPlayerNum())
  for _,a in ipairs(q().queue)do if a.Type=='ISReadABook'and a.item:getID()==ids.leadId then lead=a end end

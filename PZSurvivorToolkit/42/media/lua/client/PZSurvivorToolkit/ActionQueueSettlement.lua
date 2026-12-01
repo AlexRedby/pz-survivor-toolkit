@@ -2632,18 +2632,24 @@ local function retargetDryReturn(plan)
     bindPlannedReturn(action,plan.scope,plan.candidate)
     return true
 end
--- A stationary SP dry action can become invalid on its last native Use.
--- The editor keeps the tail in that case, so its earned return stays in the
--- existing slot. Never issue a second transfer or infer a successor by type.
-function Settlement.settleStoppedDryOutput(queue, body)
+local sharedTool = require 'PZSurvivorToolkit/ActionQueueSharedTool'
+
+-- A stopped body may advance its queue just like a completed one. Retire
+-- only its exact optional transfer before that shared advancement boundary.
+function Settlement.interruptOptionalReturn(queue, body)
+    if not queue.toolkitGroupCancel and sharedTool then sharedTool.interrupted(queue, body) end
     local plan = optionalBodies[body]
-    if not plan or not plan.dryProof or plan.queue ~= queue or queue.toolkitGroupCancel
-        or not body.action or body.character:getCharacterActions():contains(body.action)
-        or not optionalQueue(plan) or not optionalGuard(plan, "stopped-output") then return end
-    if retargetDryReturn(plan) then
-        plan.bodySettled = true
-        optionalBodies[body] = nil
-    end
+    if not plan or plan.queue ~= queue or plan.list ~= queue.queue or queue.current ~= body
+        or plan.list[1] ~= body or plan.bodySettled or plan.state ~= "queued" then return end
+    local action = plan.action
+    if not action or optionalGenerated[action] ~= plan or action.action or action.started
+        or action.character ~= plan.actor or action.toolkitQueueOperation ~= plan.token then return end
+    local index = queue:indexOf(action)
+    if index < 2 or plan.list[index] ~= action then return end
+    plan.candidate.phase, plan.candidate.waiverReason = "waived", "body-interrupted"
+    plan.state = "retired"
+    optionalGenerated[action], optionalBodies[body] = nil, nil
+    table.remove(plan.list, index)
 end
 
 optionalReturnSettled = function(action)
@@ -2719,65 +2725,6 @@ optionalReturnSettled = function(action)
     if not inserted or value ~= returned or queue.queue[3] ~= returned or queue.queue[2] ~= plan.body
         or returned.action or returned.started or not optionalQueue(plan) then optionalDebt(plan, "producer"); return end
     plan.state, plan.detail = "queued", "inserted"
-end
-
--- Native Base.stop clears the whole queue. A dry producer's paid pickup is a
--- local return obligation even with the editor disabled; its body never replays.
-function Settlement.nativeDryStopped(body,queue)
-    local plan=optionalBodies[body]
-    if not plan or not plan.dryProof or plan.stopScheduled or plan.body~=body or plan.queue~=queue
-        or queue.current~=body or queue.queue[1]~=body or queue.toolkitGroupCancel or queue.toolkitCancel
-        or not body.action or not optionalQueue(plan) or not optionalEarned(plan)
-        or not optionalGuard(plan,"native-stop") then return false end
-    local list,actor,root=queue.queue,plan.actor,plan.root
-    local generation=(queue.toolkitOperationGeneration or 0)+1
-    local deadline
-    plan.stopScheduled=true
-    -- Reset revokes the operation itself. This one-shot closure retains only
-    -- the paid physical identity/source, never edit or body execution authority.
-    plan.candidate.phase,plan.candidate.waiverReason="waived","native-dry-stop-continuation"
-    local function tick()
-        if ISTimedActionQueue.queues[actor]~=queue or queue.queue~=list
-            or (queue.toolkitOperationGeneration or 0)~=generation or actor:isDead()
-            or getSpecificPlayer(actor:getPlayerNum())~=actor then
-            Events.OnTick.Remove(tick);return
-        end
-        if queue.current or list[1] then Events.OnTick.Remove(tick);return end
-        if actor:getInventory()~=root or not Toolkit.Settings.automaticRestoration(actor)
-            or actor:isEquipped(body.item) then Events.OnTick.Remove(tick);return end
-        -- No transfer can start during movement. Revalidate the producer and
-        -- look up the replacement when the actor can actually return it.
-        if actor:hasTimedActions() or actor:isPlayerMoving() or actor:pressedMovement(false) then return end
-        local leased,reason=plan.guard(plan.pickup,body,"native-stop-return")
-        if leased~=true then
-            if isClient() and reason=="output" and plan.dryProof.ticket and root:getItemById(plan.id)==nil then
-                deadline=deadline or getTimestampMs()+30000
-                if getTimestampMs()<deadline then return end
-            end
-            Events.OnTick.Remove(tick);return
-        end
-        local item=optionalItem(plan)
-        if not item and plan.dryProof.ticket and plan.dryProof.output then item=plan.dryProof.output(plan.dryProof.ticket) end
-        if not instanceof(item,"InventoryItem") or item:getContainer()~=root or root:getItemById(item:getID())~=item
-            or actor:isEquipped(item) then
-            -- Host replacement and its exact receipt may follow native stop.
-            if isClient() and not item then
-                deadline=deadline or getTimestampMs()+30000
-                if getTimestampMs()<deadline then return end
-            end
-            Events.OnTick.Remove(tick);return
-        end
-        local returned=makeReturn(queue,item:getID(),{fullType=item:getFullType(),destination=plan.destination,borrowed=plan.candidate},
-            ISInventoryPaneContextMenu.getContainers(actor))
-        Events.OnTick.Remove(tick)
-        if not returned or returned.item~=item or not returned.destContainer:hasRoomFor(actor,item)
-            or queue.current or list[1] or actor:hasTimedActions()
-            or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation
-            or plan.guard(plan.pickup,body,"native-stop-return")~=true then return end
-        Toolkit.ActionQueueOperations.run(function()ISTimedActionQueue.add(returned)end)
-    end
-    Events.OnTick.Add(tick)
-    return true
 end
 
 function Settlement.advanceOptionalReturns(queue, current)
@@ -3727,27 +3674,6 @@ function Settlement.claimBorrowedReturns(action, handles)
     return loans and returnBatch.claimBorrowedReturns(action, loans, true) or false
 end
 
-function Settlement.onCancelBorrowedReturns(action, handles)
-    local loans = returnBatch.borrowedSteps(handles, 2)
-    local record = loans and loans[1].operation
-    local owner = record and record.actions[action]
-    if not owner or record.cancelReturnOwner or record.settlement or owner.started or action.started or action.action
-        or owner.returnClaim or not owner.returnClaims or #owner.returnClaims ~= #loans then return false end
-    local queue = record.queue
-    if #queue.queue > MAX_EXECUTION_MEMBERS then return false end
-    for _, member in ipairs(queue.queue) do if member == action then return false end end
-    local watch = executionProof.captureBindings({{owner=action, exact=true}})
-    if not watch then return false end
-    for index, loan in ipairs(loans) do
-        local claim = owner.returnClaims[index]
-        if claim.loan ~= loan or owner.prerequisites[index] ~= loan or not claim.provider() or not claim.source() then return false end
-    end
-    if not operationLive(record) or record.actions[action] ~= owner or not watch() then return false end
-    for _, member in ipairs(queue.queue) do if member == action then return false end end
-    record.cancelReturnOwner = {action=action, owner=owner, loans=loans, watch=watch}
-    return true
-end
-
 local function reserveReturn(owner, claim, scope, candidate, expansion, batch)
     local record, queue = owner.operation, owner.operation.queue
     local reservation = {candidate=candidate, scope=scope, loan=claim.loan, record=record,
@@ -4234,7 +4160,6 @@ function returnBatch.blockContinuation(entry)
     end
     return published
 end
-local sharedTool = require 'PZSurvivorToolkit/ActionQueueSharedTool'
 local advanceSharedTool = sharedTool and sharedTool.beforeAdvance
 function Settlement.advanceCleanupReturns(queue, current)
     local fishing=Toolkit.ActionQueueFishingRestoration
@@ -4824,6 +4749,22 @@ function Settlement.finish(queue, request, discard)
     local inventory = queue.character:getInventory()
     local last = 1
     while token and queue.queue[last + 1] and queue.queue[last + 1].toolkitQueueOperation == token do last = last + 1 end
+    local toolkitReturns = returnProvider()
+    if toolkitReturns() then
+        -- The current native step or its Host transaction has already settled.
+        -- An explicit group cancellation retires only this group's waiting rows.
+        -- Leave the paid pickups, equipment and outputs at their actual endpoints.
+        for i = last, 2, -1 do
+            local member = table.remove(queue.queue, i)
+            discard(member, false)
+            state.discarded = state.discarded + 1
+        end
+        discard(current, true)
+        state.phase, record.phase = "scheduled", "cleanup"
+        local drain = cancellation(queue)
+        if drain then drain.scheduled = true end
+        return true
+    end
     local returns, cleanup, observed = {}, {}, {}
     -- Receipt-backed borrowing episodes supersede enqueue-only hints. A shared,
     -- returned, rejected or unresolved episode must never become an exclusive
@@ -4871,23 +4812,6 @@ function Settlement.finish(queue, request, discard)
         else
             discard(member, false)
             state.discarded = state.discarded + 1
-        end
-    end
-    local dormant = record.cancelReturnOwner
-    if dormant then
-        local member, owner = dormant.action, dormant.owner
-        local eligible, valid = false, record.actions[member] == owner and not owner.started and not member.action and not member.started
-        for _, queued in ipairs(queue.queue) do if queued == member then valid = false end end
-        for index, loan in ipairs(dormant.loans) do
-            local claim = owner.returnClaims[index]
-            local binding = loan.borrowing
-            local expected = binding and returns[binding.candidate.id]
-            if not claim or claim.loan ~= loan or not binding or binding.candidate.returnClaim ~= claim
-                or not claim.provider() or not claim.source() then valid = false end
-            if expected and not expected.ambiguous and expected.borrowed == binding.candidate then eligible = true end
-        end
-        if valid and eligible and dormant.watch() and retained(member, current, queue) == "operation-effect" and dormant.watch() then
-            cleanup[#cleanup+1] = {kind="cleanup", provider="operation-effect", action=member}
         end
     end
     -- The current effect is already native/authoritative. Only release its owned

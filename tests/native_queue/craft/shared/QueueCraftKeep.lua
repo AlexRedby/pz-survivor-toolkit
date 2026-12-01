@@ -252,19 +252,11 @@ require('QueuePreflight').onTick(Events,function()
    if q.current==tail and tail:isStarted()and tail:getJobDelta()>0 then
     tailProgress=true
     if cancelling() then
-     local first=state.root:getItemById(ids.tools[1])
-     local sawAtExpectedOrigin=first and first:getContainer()==(fullOrigin() and state.root or state.bags[1]:getItemContainer())
-     returnsBeforeRead=cancelled and batches==1 and sawAtExpectedOrigin and returned[ids.tools[2]]
-      and state.bags[2]:getItemContainer():getItemById(ids.tools[2])~=nil
-     if fullOrigin() then
-      local debts=T.ActionQueueSettlement.blockedReturns(player)
-      local sawDebt=false
-      for _,debt in ipairs(debts) do
-       if debt.itemId==ids.tools[1] and debt.state=='blocked' then sawDebt=true end
-       assert(debt.itemId~=ids.tools[2], 'second tool unexpectedly blocked')
-      end
-      returnsBeforeRead=returnsBeforeRead and sawDebt
-     else returnsBeforeRead=returnsBeforeRead and #returnStarts==2 and returned[ids.tools[1]] end
+     returnsBeforeRead=cancelled and batches==0 and #returnStarts==0 and #T.ActionQueueSettlement.blockedReturns(player)==0
+     for _,id in ipairs(ids.tools) do
+      local item=state.root:getItemById(id)
+      returnsBeforeRead=returnsBeforeRead and item and item:getContainer()==state.root and not returned[id]
+     end
     else
     local ki=ids.keptIndex;local ri=3-ki
     returnsBeforeRead=kept and not returned[ids.tools[ki]]and returned[ids.tools[ri]]==true

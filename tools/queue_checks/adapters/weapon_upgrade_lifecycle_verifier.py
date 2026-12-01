@@ -61,10 +61,10 @@ def snapshot(ids, *, paid, collected, primary, secondary, tail=False):
 
 
 def stopped_snapshot(ids, observed, *, final=False):
-    boundary = stage(ids['case']); restore = final and ids['case'].endswith('-force')
-    primary = ids['primaryId'] if restore or boundary in ('prep', 'pickup') else ids['toolId']
-    secondary = ids['secondaryId'] if restore else ids['partId'] if install(ids['case']) else ids['secondaryId'] if boundary == 'prep' else observed['secondary']
-    if not restore and not install(ids['case']) and secondary is not False and secondary != ids['secondaryId']:
+    boundary = stage(ids['case'])
+    primary = ids['primaryId'] if boundary in ('prep', 'pickup') else ids['toolId']
+    secondary = ids['partId'] if install(ids['case']) else ids['secondaryId'] if boundary == 'prep' else observed['secondary']
+    if not install(ids['case']) and secondary is not False and secondary != ids['secondaryId']:
         raise ValueError('Foreign native secondary')
     return snapshot(ids, paid=int(boundary == 'second'), collected='gun' if boundary == 'pickup' else True, primary=primary, secondary=secondary)
 
@@ -89,7 +89,7 @@ def evidence_errors(row, ids, selection):
                 or row['menuExact'] is not True or row['noP4'] is not True
                 or not row['menuSource'].endswith('BulkFirearms.lua' if bulk(case) else 'ActionQueueWeaponUpgrades.lua')
                 or not row['bodySource'].endswith(body + '.lua')
-                or row['forceReequip'] is not case.endswith('-force')
+                or row['forceReequip'] is not False
                 or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
                 or type(row['editorTicks']) is not int or row['editorTicks'] <= 0 or row['diagnostics']['blocked']):
             return ['Genuine attachment UI selection, native callbacks, force setting or editor evidence differs']
@@ -134,8 +134,8 @@ def evidence_errors(row, ids, selection):
                     or row['bodyProgress'] is not (not prep and not pickup)
                     or row['cancelBefore'] != stopped_snapshot(ids, row['cancelBefore'])):
                 errors.append('Native stop missed exact paid prefix, preparation grip, drain or untouched tail')
-            if not row['forceReequip'] and any(row['after'][key] != row['cancelBefore'][key] for key in ('primary', 'secondary')):
-                errors.append('ForceReequip off changed the exact observed earned grip')
+            if any(row['after'][key] != row['cancelBefore'][key] for key in ('primary', 'secondary')):
+                errors.append('Canceled attachment work automatically changed the exact observed grip')
             transfers = row['diagnostics']['transfers']
             if pickup:
                 # Transfers set started=False in their native stop or final perform.

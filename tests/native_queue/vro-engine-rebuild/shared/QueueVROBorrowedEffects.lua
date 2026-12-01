@@ -56,7 +56,7 @@ function E.valid(ids,a)
  if not a then return false end
  local k=E.kind(ids.case);local b=ids.baseline;local cancel=k=='borrowed-heater-cancel-force';local craft=k=='detached-salvage-kept-tools';local salvage=k=='borrowed-whole-salvage'
  if a.case~=ids.case or a.vehicleId~=ids.vehicleId or a.bagId~=ids.bagId or not a.bagWorn or a.toolId~=ids.toolId or a.toolType~=ids.toolType
-  or a.primary~=((cancel or craft)and ids.primaryId or false)or a.secondary~=ids.secondaryId or not a.originalPrimaryPresent
+  or a.primary~=(cancel and ids.toolId or craft and ids.primaryId or false)or a.secondary~=ids.secondaryId or not a.originalPrimaryPresent
   or a.toolSource~=(cancel and'root'or'bag')or b.toolUses-a.toolUses~=(cancel and 0 or craft and 0 or k=='borrowed-generic-repair'and 3 or 10)
   or a.toolCondition>b.toolCondition or not craft and a.toolCondition~=b.toolCondition then return false end
  if not craft and(a.maskId~=ids.maskId or a.maskType~='Base.WeldingMask'or a.maskSource~=(cancel and'root'or'bag')or a.maskWorn~=cancel or a.maskCondition~=b.maskCondition)then return false end
@@ -135,9 +135,9 @@ function E.start(p,ids)
  assert(PZSurvivorToolkit.Settings.automaticRestoration(p),'automatic restoration must be enabled')
  local cancel=k=='borrowed-heater-cancel-force';local editor=not ids.case:find('editor%-off')
  E.skills(p)
- local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(editor);options:getOption('ForceReequip'):setValue(cancel)
- assert(PZSurvivorToolkit.Settings.actionQueue()==editor and PZSurvivorToolkit.Settings.forceReequip()==cancel)
- local evidence={case=ids.case,editor=editor,forceReequip=cancel,cancelled=false,noP4=true,menuCallback=true,bodyProgress=false,borrowedAtStart=false,bodyPerformed=false,bodyStopped=false,nativeDuration=ids.duration}
+ local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(editor);local retired=options:getOption('ForceReequip');if retired then retired:setValue(false)end
+ assert(PZSurvivorToolkit.Settings.actionQueue()==editor and(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip()))
+ local evidence={case=ids.case,editor=editor,forceReequip=false,cancelled=false,noP4=true,menuCallback=true,bodyProgress=false,borrowedAtStart=false,bodyPerformed=false,bodyStopped=false,nativeDuration=ids.duration}
  local v=assert(E.F.vehicle(ids));local menu,window,predicate
  if craft then
   local input=assert(E.F.find(p,ids.partIds[1]));local page=getPlayerInventory(p:getPlayerNum());page:refreshBackpacks()

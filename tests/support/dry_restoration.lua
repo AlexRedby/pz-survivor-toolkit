@@ -131,14 +131,21 @@ for _,client in ipairs({false,true})do
                     assert(ok,'native drying cancellation refused at '..phase..': '..tostring(why))
                     f.stop(f.body)
                 end
-                f.settle()
+                if phase=='complete' then f.settle()
+                else
+                    assert(q.current==f.tail and f.item.container==f.inventory and #f.effects==1
+                        and f.neighbor.container==f.source and f.decoy.container==f.inventory,
+                        'canceled drying returned its towel or moved unrelated items')
+                    f.start(f.tail);if client then assert(f.tail:complete())end;f.dispatch(f.tail,'perform')
+                    assert(#q.queue==0,'canceled drying stranded its independent tail')
+                end
                 assert(f.item.uses==(phase=='after-pickup'and 3 or 2)
                     and f.wetness()==(phase=='after-pickup'and 80 or 72),
                     'restoration refunded or replayed paid native drying effects')
             end
         end
         -- The in-flight pickup is finish-step work. Cancel its group before
-        -- delivery, then let the real transfer finish and settle exactly once.
+        -- delivery, then let the real transfer finish without returning it.
         if editor then
             local f=prepared(client,editor)
             if f.approach then f.start(f.approach);f.dispatch(f.approach,'perform')end
@@ -146,27 +153,25 @@ for _,client in ipairs({false,true})do
             local ok,why=f.env.PZSurvivorToolkit.ActionQueue.cancelOperation(f.queue,f.body)
             assert(ok,'pre-pickup drying cancellation refused: '..tostring(why))
             f.deliver(f.pickup);f.dispatch(f.pickup,'perform')
-            f.settle()
-            assert(not f.body.action and f.item.uses==3 and f.wetness()==80,
+            assert(f.queue.current==f.tail and f.item.container==f.inventory and #f.effects==1
+                and not f.body.action and f.item.uses==3 and f.wetness()==80,
                 'cancellation before pickup must never allocate or pay the drying body')
         end
     end
 end
--- In SP the final Use invalidates the running dry action before perform.
--- The editor preserves the independent tail after this stationary native stop.
+-- In SP the final Use can invalidate the running dry action before perform.
+-- With no distinct completed receipt this remains interrupted; retain the
+-- exact native wet output in pockets and preserve the independent tail.
 for _,proof in ipairs({'exact-output','missing-proof'})do
     local f=prepared(false,true,1,proof)
     f.pickupTowel();f.start(f.body);f.paidUse()
     assert(not f.body:isValid(),'native exhausted drying remained valid')
     f.phase(f.body,'stop');f.remove(f.body);f.queue:tick()
-    if proof=='exact-output' then f.settle(f.output())
-    else
-        assert(f.queue.current==f.tail and f.output().container==f.inventory and f.decoy.container==f.inventory
-            and f.item.container==nil and #f.effects==1,'unproven output was moved or the independent tail was lost')
-    end
+    assert(f.queue.current==f.tail and f.output().container==f.inventory and f.decoy.container==f.inventory
+        and f.item.container==nil and #f.effects==1,'interrupted dry output was moved or the independent tail was lost')
 end
--- Ordinary movement Stop clears unrelated queue work. Its paid native towel
--- loan is returned after movement ends, even with the editor disabled.
+-- Ordinary movement Stop clears unrelated queue work and leaves the towel or
+-- wet output where native drying left it. Stopping movement never resumes it.
 for _,client in ipairs({false,true})do
     for _,stage in ipairs({'before-use','partial-use','wet-output'})do
         local paid=stage~='before-use'
@@ -177,38 +182,18 @@ for _,client in ipairs({false,true})do
         f.player.isPlayerMoving=function()return true end
         f.phase(f.body,'stop')
         local ticks=f.events.OnTick
-        assert(ticks and #ticks==previousTicks+1,'earned native dry stop did not register its deferred return')
-        local returnTick=ticks[#ticks]
-        f.player.isPlayerMoving=function()return false end
-        returnTick()
-        assert(#f.queue.queue==0,'native dry restoration advanced before Java removed the stopped body')
-        f.player.isPlayerMoving=function()return true end
+        assert(#(ticks or {})==previousTicks,'interrupted drying registered a deferred return')
         f.remove(f.body);f.queue:tick()
         local expected=stage=='wet-output'and f.output()or f.item
         assert(#f.queue.queue==0 and expected.container==f.inventory and f.neighbor.container==f.source
             and f.decoy.container==f.inventory and #f.effects==1 and not f.tail.action
             and f.item.uses==(stage=='wet-output'and 0 or paid and 2 or 3) and f.wetness()==(paid and 72 or 80),
             'ordinary native drying stop refunded paid effects, moved a neighbor, or revived canceled queue work')
-        returnTick()
-        assert(#f.queue.queue==0,'native dry restoration must wait until movement ends')
         f.player.isPlayerMoving=function()return false end
-        returnTick()
-        f.settle(expected,true)
+        f.queue:tick()
+        assert(#f.queue.queue==0 and expected.container==f.inventory and #f.effects==1,
+            'ending movement revived interrupted drying restoration')
     end
-end
--- Capacity is checked when movement ends: the bag can fill while the player walks.
-do
-    local f=prepared(false,false)
-    f.pickupTowel();f.start(f.body);f.paidUse()
-    f.phase(f.body,'stop')
-    local ticks=f.events.OnTick
-    local deferred=ticks[#ticks]
-    f.remove(f.body);f.queue:tick()
-    f.source.room=false
-    deferred()
-    assert(#f.queue.queue==0 and f.item.container==f.inventory and f.item.uses==2
-        and f.neighbor.container==f.source and not f.tail.action,
-        'a full bag accepted the towel or revived the cleared work')
 end
 for _,client in ipairs({false,true})do
     local f=prepared(client,false)

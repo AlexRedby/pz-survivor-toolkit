@@ -43,8 +43,8 @@ class CraftAbortAdapterTests(unittest.TestCase):
                 missing = case == 'missing-input'
                 receipt = dict(case=case, materialId=prep['material'], bookId=prep['book'],
                                materialPresent=not missing, materialCondition=10, materialUses=0,
-                               removed=int(missing), consumed=0, outputs=0, toolsReturned=2 if enabled else 0,
-                               resources=[dict(meta, sourceCount=int(enabled), rootCount=int(not enabled))
+                               removed=int(missing), consumed=0, outputs=0, toolsReturned=0,
+                               resources=[dict(meta, sourceCount=0, rootCount=1)
                                           for meta in prep['toolMeta']], tailRead=enabled)
                 if missing:
                     raw.append(('REMOVED', dict(case=case, materialId=prep['material'], removed=1, condition=10, uses=0)))
@@ -52,7 +52,7 @@ class CraftAbortAdapterTests(unittest.TestCase):
                 row = dict({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'},
                            event='case', id=case, status='passed' if enabled else 'failed',
                            reason=None if enabled else 'native-independent-tail-not-preserved',
-                           toolIds=tools, pickupIds=sorted(tools), returnIds=sorted(tools) if enabled else [],
+                           toolIds=tools, pickupIds=sorted(tools), returnIds=[],
                            pickupProgress=True, craftProgress=False, tailProgress=enabled, returnsBeforeRead=enabled,
                            interrupted=True, missingObserved=missing, tokenCancelled=enabled,
                            nativeDuration=150, authorityVerified=True, manualInputs=True, localDeferrals=0)
@@ -171,13 +171,13 @@ class CraftAbortAdapterTests(unittest.TestCase):
     def test_tool_identity_conservation_and_endpoints_are_strict(self):
         for key, values in [('toolIds', [None, [1, 1], [True, 122], [122, 121]]),
                             ('pickupIds', [[], [121], [121, 121], [122, 121], [121.0, 122.0]]),
-                            ('returnIds', [None, [], [121], [121, 121], [121, 999], [122, 121]])]:
+                            ('returnIds', [None, [121], [121, 121], [121, 999], [122, 121]])]:
             for value in values:
                 evidence = self.evidence();self.row(evidence)[key] = value
                 with self.subTest(key=key, value=value):
                     self.assertTrue(self.verify(evidence)['issues'])
         for key, value in [('id', 999), ('kind', 'Base.Axe'), ('condition', 0), ('uses', True),
-                           ('sourceCount', True), ('sourceCount', 0), ('sourceCount', 2), ('rootCount', 1)]:
+                           ('sourceCount', True), ('sourceCount', 1), ('sourceCount', 2), ('rootCount', 0)]:
             evidence = self.evidence();self.row(evidence)['resources'][0][key] = value
             with self.subTest(resource=key, value=value):
                 self.assertTrue(self.verify(evidence)['issues'])

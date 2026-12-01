@@ -16,7 +16,7 @@ SHARED_CASES = SHARED_CANCEL_CASES | {'shared-complete-full-origin', 'shared-com
 BELT_CASES = {'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'}
 CANCEL_CASES = {'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
 ACTION_FIELDS = ('fromHotbar', 'role', 'type', 'actionRef', 'itemId', 'constructorDuration', 'hairStyle', 'equipPrimary', 'equipTwoHands')
-RETURNED_CASES = {'heavy-stone-anvil', 'restore-success', 'empty-primary', 'cancel-active', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'one-handed-axe', 'mandatory-both-stone-wheel'}
+RETURNED_CASES = {'heavy-stone-anvil', 'restore-success', 'empty-primary', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'one-handed-axe', 'mandatory-both-stone-wheel'}
 TWO_HANDED_AXE_CASES = {'two-handed-axe', 'two-handed-axe-new-primary-intent'}
 ONE_HANDED_AXE_CASES = {'one-handed-axe', 'one-handed-axe-new-primary-intent'}
 AXE_CASES = TWO_HANDED_AXE_CASES | ONE_HANDED_AXE_CASES
@@ -109,7 +109,7 @@ def expected(ids, authority, authority_wire=False):
         if ids['case'] in SHARED_CASES: row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in SHARED_CANCEL_CASES else ids['targetBeard']
     else:
         row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in CANCEL_CASES else ids['targetBeard']
-    row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
+    row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') or ids['case'] in CANCEL_CASES else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
     if ids['case'] in SHARED_HAND_CASES and (ids['case'] in INTENT_CASES or ids['case'] == UNAVAILABLE_HEAVY): row['secondary'] = False
     if ids['case'] == UNAVAILABLE_HEAVY: row['primary'] = ids['items']['razor']['id']
     if ids['case'] in HEAVY_CASES and ids['case'] != 'heavy-stone-anvil':
@@ -119,6 +119,7 @@ def expected(ids, authority, authority_wire=False):
             if item['id'] == ids['items']['previous']['id']: item['container'] = state
     row['tail']['pages'] = row['tail']['characterPages'] = ids['items']['tail']['total']
     if ids['case'] in BELT_CASES:
+        if ids['case'] in CANCEL_CASES: row['belt']['occupant'] = False
         if ids['case'] == 'belt-scissors-replace':
             row['belt']['tool'].update(slot=-1, slotType='' if authority_wire else False, model='' if authority_wire else False)
             row['belt']['replacement'].update(slot=ids['beltIndex'], slotType='SmallBeltLeft', model='Belt Left Screwdriver')
@@ -387,7 +388,7 @@ def control_errors(ev, roles, ids, kind='sp'):
                 or type(members) is not list or [action_key(member) for member in members] != [action_key(trim['actionRef']), action_key(roles['command'][0]['actionRef'])]
                 or any(key in ev for key in ('origin', 'originReplica', 'blocked', 'keep'))):
             errors.append('Real active operation header cancel identity/hit/press/unchanged physical state differs')
-        errors.extend(cancellation_errors(control, trim, roles['restore'][0], ids))
+        errors.extend(cancellation_errors(control, trim, roles['second'][0] if ids['case'] in SHARED_CANCEL_CASES else tail, ids))
         return errors
     origin = ev.get('origin', {}); unavailable = case == 'unavailable-origin'
     after = borrowed_snapshot(ids)
@@ -452,7 +453,22 @@ def control_errors(ev, roles, ids, kind='sp'):
     return errors
 
 
-def cancellation_errors(control, trim, restore, ids):
+def canceled_cleanup_errors(roles):
+    commands = roles.get('command', [])
+    token = operation_key(roles['trim'][0]['operationRef'])
+    if (len(commands) != 1 or any(role in roles for role in ('restore', 'returned', 'heavyPickup'))
+            or any(operation_key(command.get('operationRef')) != token
+                or command.get('type') != 'ISQueueActionsAction'
+                or command.get('transfers', []) != []
+                or any(command.get(key) is not False for key in ('allocated', 'started', 'progress'))
+                or command.get('events') != [] or command.get('ack') != []
+                or any(key in command for key in ('admittedAt', 'nativeRef', 'operationTransition', 'originalOperationRef'))
+                for command in commands)):
+        return ['Unfinished grooming admitted, retokened or invented automatic cleanup']
+    return []
+
+
+def cancellation_errors(control, trim, successor, ids):
     stop = control.get('nativeStop', {}); before, after = stop.get('before', {}), stop.get('after', {})
     errors = []
     for member, present in ((before, True), (after, False)):
@@ -462,7 +478,7 @@ def cancellation_errors(control, trim, restore, ids):
                 or any(member.get(key) is not True for key in ('actionSame', 'nativeSame', 'actorSame', 'queueSame', 'rootSame'))):
             errors.append('Canceled trim lacks exact native episode membership transition')
     if (not number(before.get('at')) or not number(after.get('at'))
-            or not trim['startedAt'] <= before['at'] <= control['at'] <= after['at'] <= restore['admittedAt']
+            or not trim['startedAt'] <= before['at'] <= control['at'] <= after['at'] <= successor['admittedAt']
             or after.get('boundary') not in ('after-release', 'poll', 'before-next-admission')
             or after.get('snapshot') != control['before']):
         errors.append('Canceled native trim disappeared outside exact UI stop/cleanup boundary or changed appearance')
@@ -776,12 +792,12 @@ def check_case(row, selection, prepared, verified):
         for action in actions:
             roles.setdefault(action['role'], []).append(action)
         required = {'pickup', 'preparationEquip', 'trim', 'tail', 'command'}
-        required.update({'explicitEquip'} if intent_case else set() if case == UNAVAILABLE_HEAVY else {'restore'})
+        required.update({'explicitEquip'} if intent_case else set() if canceled or case == UNAVAILABLE_HEAVY else {'restore'})
         if case == 'heavy-stone-anvil': required.add('heavyPickup')
         if not delayed and (case in RETURNED_CASES or case in ('full-origin', 'keep-return')): required.add('returned')
         if 'approach' in roles: required.add('approach')
         command_count = len(roles.get('command', []))
-        if (set(roles) != required or command_count != (1 if intent_case or case == UNAVAILABLE_HEAVY else 2)
+        if (set(roles) != required or command_count != (1 if canceled or intent_case or case == UNAVAILABLE_HEAVY else 2)
                 or any(len(values) != 1 for role, values in roles.items() if role != 'command')):
             raise ValueError('Native producer/cleanup action topology differs')
         refs = [action['actionRef'] for action in actions]
@@ -829,25 +845,19 @@ def check_case(row, selection, prepared, verified):
                 or operation_key(tail['operationRef']) == token):
             errors.append('Native borrowing chain or independent operation ownership differs')
         transitions = [action for action in actions if 'operationTransition' in action or 'originalOperationRef' in action]
-        if canceled:
-            command = get('command'); transition = command.get('operationTransition', {})
-            cleanup = operation_key(get('restore')['operationRef'])
-            if (transitions != [command] or operation_key(command.get('originalOperationRef')) != token
-                    or operation_key(command['operationRef']) != cleanup or cleanup in (token, operation_key(tail['operationRef']))
-                    or not number(transition.get('at')) or not ev['control']['at'] <= transition['at'] <= get('restore')['startedAt']
-                    or operation_key(transition.get('from')) != token or operation_key(transition.get('to')) != operation_key(command['operationRef'])
-                    or transition.get('preallocation') is not True or transition.get('sameAction') is not True
-                    or any(operation_key(action['operationRef']) != cleanup for action in roles['command'])):
-                errors.append('Canceled producer cleanup lacks exact single preallocation transition to fresh cleanup token')
-        elif transitions:
+        if transitions:
             errors.append('Unrequested action operation ownership transition')
+        if canceled:
+            errors.extend(canceled_cleanup_errors(roles))
         debts = ev.get('debts')
         errors.extend(control_errors(ev, roles, ids, selection['kind']))
         if selection['kind'] == 'mp' and (canceled or case in ORIGIN_CASES or case == UNAVAILABLE_HEAVY):
             start = [ack for ack in trim['ack'] if ack['state'] == 'started']
             if len(start) != 1 or start[0]['at'] > (ev['heavyRemoval']['requestedAt'] if case == UNAVAILABLE_HEAVY else ev['control']['at']):
                 errors.append('Host control preceded native grooming admission')
-        if returned_case:
+        if canceled:
+            if debts != []: errors.append('Unfinished grooming retained an automatic return debt')
+        elif returned_case:
             if case == 'heavy-stone-anvil':
                 heavy = get('heavyPickup')
                 if (not trim['startedAt'] <= heavy['startedAt'] <= get('restore')['startedAt']
@@ -855,8 +865,7 @@ def check_case(row, selection, prepared, verified):
                     errors.append('Heavy pickup escaped native cleanup order/operation')
             restore, returned = get('restore'), get('returned')
             if (not trim['startedAt'] <= restore['startedAt'] <= returned['startedAt'] <= tail['startedAt']
-                    or canceled and (operation_key(restore['operationRef']) == token or operation_key(returned['operationRef']) != operation_key(restore['operationRef']))
-                    or not canceled and any(operation_key(action['operationRef']) != token for action in (restore, returned))
+                    or any(operation_key(action['operationRef']) != token for action in (restore, returned))
                     or debts != [] or 'intent' in ev):
                 errors.append('Ordinary native restore/return effects or debt differ')
         elif delayed:
@@ -944,7 +953,8 @@ def check_belt_case(row, selection, prepared, verified):
             errors.append('Belt producer, callback integrity, idle or debt differs')
         roles={}
         for action in ev['actions']: roles.setdefault(action['role'], []).append(action)
-        required={'preparationEquip','trim','tail','command','restore'}
+        required={'preparationEquip','trim','tail','command'}
+        if not canceled: required.add('restore')
         if case == 'belt-scissors-replace': required.update(('slotDetach','slotAttach'))
         if set(roles) != required or any(len(value) != 1 for name,value in roles.items()):
             raise ValueError('belt native producer/cleanup topology differs')
@@ -952,29 +962,27 @@ def check_belt_case(row, selection, prepared, verified):
         if len(set(refs)) != len(refs): raise ValueError('duplicate native belt action')
         errors.extend(producer_errors(ev, roles, ids)); errors.extend(hand_seed_errors(ev.get('handSeed'), ids))
         get=lambda name: roles[name][0]
-        equip,trim,tail,restore=(get(name) for name in ('preparationEquip','trim','tail','restore'))
-        for name,kind_name,item in (('preparationEquip','ISEquipWeaponAction','razor'),('trim','ISTrimBeard','razor'),
-                ('tail','ISReadABook','tail'),('restore','ISEquipWeaponAction','previous')):
+        equip,trim,tail=(get(name) for name in ('preparationEquip','trim','tail'))
+        native_roles=[('preparationEquip','ISEquipWeaponAction','razor'),('trim','ISTrimBeard','razor'),('tail','ISReadABook','tail')]
+        if not canceled: native_roles.append(('restore','ISEquipWeaponAction','previous'))
+        for name,kind_name,item in native_roles:
             action=get(name)
             if (action['type'] != kind_name or action.get('itemId') != ids['items'][item]['id']
                     or any(action.get(key) is not True for key in ('allocated','started','progress'))
                     or not number(action.get('effectiveDuration')) or action['effectiveDuration'] <= 1):
                 errors.append('Belt native allocation/progress/item differs: '+name)
             errors.extend(lifecycle_errors(action,kind,canceled and name=='trim'))
-        if equip.get('fromHotbar') is not True or restore.get('fromHotbar') is not False:
+        if equip.get('fromHotbar') is not True or not canceled and get('restore').get('fromHotbar') is not False:
             errors.append('Belt native equip hotbar origin or plain hand restoration differs')
-        if not equip['startedAt'] <= trim['startedAt'] <= restore['startedAt'] <= tail['startedAt']:
+        if not equip['startedAt'] <= trim['startedAt'] <= (tail if canceled else get('restore'))['startedAt'] <= tail['startedAt']:
             errors.append('Belt native grooming/restore/reader ordering differs')
         token=operation_key(trim['operationRef'])
         if operation_key(equip['operationRef']) != token or operation_key(tail['operationRef']) == token:
             errors.append('Belt producer ownership or independent reader token differs')
         if canceled:
             errors.extend(control_errors(ev,roles,ids,kind))
-            command=get('command');transition=command.get('operationTransition',{})
-            if (operation_key(command.get('originalOperationRef')) != token or not transition.get('sameAction')
-                    or not transition.get('preallocation') or operation_key(restore['operationRef']) == token):
-                errors.append('Canceled belt cleanup lacks fresh exact preallocation operation')
-        elif operation_key(restore['operationRef']) != token:
+            errors.extend(canceled_cleanup_errors(roles))
+        elif operation_key(get('restore')['operationRef']) != token:
             errors.append('Belt hand restore escaped producer operation')
         if case=='belt-scissors-replace':
             for name,type_name,item in (('slotDetach','ISDetachItemHotbar','razor'),('slotAttach','ISAttachItemHotbar','replacement')):

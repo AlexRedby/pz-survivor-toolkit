@@ -38,7 +38,7 @@ def result_errors(ids, result, *, authority):
         return ['field owner, hands, tool or worn bag differs']
     if case == 'towel-stop':
         item = result['input']
-        if (not item or any(item[key] != before['input'][key] for key in ('id','type','source'))
+        if (not item or any(item[key] != before['input'][key] for key in ('id','type')) or item['source'] != 'root'
                 or not 0 < item['uses'] < before['input']['uses'] or result['outputs']
                 or result['tailAmount'] != before['tailAmount']):
             return ['walking stop did not preserve the paid towel and cancelled tail']

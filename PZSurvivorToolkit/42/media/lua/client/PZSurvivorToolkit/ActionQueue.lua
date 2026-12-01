@@ -368,7 +368,6 @@ ISBaseTimedAction.stop = function(action)
     if queue and Settlement.preserveCleanupStop and Settlement.preserveCleanupStop(queue, action) then queue.toolkitCancel = action end
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.stopped then pcall(scrap.stopped, action, queue) end
-    local dryReset = action.Type == "ISDryMyself" and queue and not queue.toolkitCancel and not queue.toolkitGroupCancel
     local terminal = queue and Toolkit.ActionQueueLifecycle.deferStop(queue, action)
     if terminal ~= nil then
         if terminal then
@@ -377,7 +376,6 @@ ISBaseTimedAction.stop = function(action)
             return
         end
         clearStop(queue)
-        if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
         return stop(action)
     end
     local world = Toolkit.ActionQueueWorld
@@ -433,17 +431,9 @@ ISBaseTimedAction.stop = function(action)
     end
     if queue then
         if craft(action) then
-            local loans = Toolkit.ActionQueueCraftLoans
-            if loans and loans.movementStopped then pcall(loans.movementStopped, action, queue) end
             Toolkit.ActionQueueCraft.nativeStopped(action)
         end
-        local nativeStop = not (queue.toolkitCancel or queue.toolkitGroupCancel or queue.toolkitResume or queue.toolkitStopIntent or queue.toolkitOutcomeWait)
         clearStop(queue); queue.toolkitGroupCancel = nil
-        if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
-        local fishing = Toolkit.ActionQueueFishingRestoration
-        if fishing then pcall(fishing.nativeReset, action, queue) end
-        local world = Toolkit.ActionQueueWorldScrap
-        if world and world.nativeReset then pcall(world.nativeReset, action, queue, nativeStop) end
     end
     return stop(action)
 end
@@ -484,14 +474,14 @@ local function insertResumed(queue, action, index, receipt)
     end
 end
 
-local function completeStopped(queue, action, cleanup)
+local function completeStopped(queue, action, cleanup, interrupted)
     local disposition = Settlement.cleanupFailureState
         and Settlement.cleanupFailureState(queue, action, action.action, "stop")
     if disposition == "waiting" or disposition == "debt_unavailable" then return end
     if disposition == "refused" then return queue:resetQueue() end
     if PickupFailure and PickupFailure.finish(queue, action) == false then return queue:resetQueue() end
-    if action.Type == "ISDryMyself" and Settlement.settleStoppedDryOutput then
-        Settlement.settleStoppedDryOutput(queue, action)
+    if interrupted and Settlement.interruptOptionalReturn then
+        Settlement.interruptOptionalReturn(queue, action)
     end
     if not cleanup then return queue:onCompleted(action) end
     return Operations.performNativeContinuation(action, function(current)
@@ -586,7 +576,7 @@ ISTimedActionQueue.tick = function(queue)
                 and (action.Type ~= "ISReadABook" or stoppable(action)) then
                 insertResumed(queue, action, index, wait.acknowledgement)
             end
-            completeStopped(queue, action, cleanup)
+            completeStopped(queue, action, cleanup, state ~= "completed" and not resumeAfter)
             return
         elseif not queue.character:getCharacterActions():contains(action.action) then
             -- B42 sends the MP stop packet after Lua stop; resume only after Java removes the action.
@@ -603,7 +593,7 @@ ISTimedActionQueue.tick = function(queue)
                 if index and index > 1 and stoppable(action) then
                     insertResumed(queue, action, index)
                 end
-                completeStopped(queue, action, cleanup)
+                completeStopped(queue, action, cleanup, not resumeAfter)
                 return
             end
         else

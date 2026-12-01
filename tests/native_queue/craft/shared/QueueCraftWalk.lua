@@ -172,21 +172,17 @@ local function transfers(action)
  end end
 end
 local function returnsFinished()
+ if walking() then
+  assert(#starts==0,'interrupted craft scheduled an automatic tool return')
+  return true
+ end
  local seen={}
  for _,id in ipairs(starts)do
-  assert(not seen[id],'native return started more than once for exact tool');seen[id]=true
-  assert(id~=ids.tools[1]or(case()~='walk-pinned-full'and case()~='walk-editor-keep-saw'),'retained saw received forbidden return')
+  assert(not seen[id],'completed craft returned the same tool twice');seen[id]=true
  end
  for i,id in ipairs(ids.tools)do
-  local blocked=(case()=='walk-pinned-full'or case()=='walk-editor-keep-saw')and i==1
   local item=state.root:getItemById(id)
-  if blocked then
-   assert(not returned[id],'blocked source received forbidden transfer progress')
-   if not item or item:getContainer()~=state.root then return false end
-  elseif running()and i==2 and not returned[id]then
-   if not item or item:getContainer()~=state.bags[i]:getItemContainer()then return false end
-  elseif not returned[id]or not seen[id]or not item
-   or item:getContainer()~=state.bags[i]:getItemContainer()then return false end
+  if not seen[id] or not returned[id] or not item or item:getContainer()~=state.bags[i]:getItemContainer() then return false end
  end
  return true
 end
@@ -327,13 +323,13 @@ require('QueuePreflight').onTick(Events,function()
    end
    if q().current==tail and tail:isStarted()and tail:getJobDelta()>0 then tailProgress=true end
    if walk and walk.released then
-    assert(getTimestampMs()-walk.releasedAt<20000,'native earned return settlement timed out')
+    assert(getTimestampMs()-walk.releasedAt<20000,'interrupted craft did not reach native idle')
    end
    if #q().queue>0 or player:hasTimedActions()or player:isPlayerMoving()or idle<3
-    or walk and not walk.released or not running()and not returnsFinished()then settledSince=nil;return end
-   -- Native movement clears the queue before its deferred restoration can start.
-   -- Only settle after actual expected transfers, stationary native idle and a
-   -- quiet interval; idle accumulated while walking cannot pay this gate.
+    or walk and not walk.released or not returnsFinished()then settledSince=nil;return end
+   -- Interrupted work keeps native tool disposition and grants no returns.
+   -- Completion requires the real returns. Both paths need stationary native
+   -- idle and a fresh quiet interval after movement ends.
    settledSince=settledSince or getTimestampMs()
    if getTimestampMs()-settledSince<(running()and 1000 or 250)then return end
    assert(current and(progress or running()and pickupEvidence)and picked[ids.tools[1]]and picked[ids.tools[2]],'native craft/pickup progress missing')

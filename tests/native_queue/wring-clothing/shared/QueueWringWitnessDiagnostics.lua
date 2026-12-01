@@ -91,7 +91,7 @@ function D.setup()
   local value=fresh();value.roles=metadata();value.metadataReadersPresent=type(filenameReader)=='function'and type(lineReader)=='function'
   value.sourceChecks={
    {role='Lifecycle',file='ActionQueueLifecycle.lua',checksumMatch=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',2776985897,'PZSurvivorToolkit',true)==true},
-   {role='Acks',file='ActionQueueAcknowledgements.lua',checksumMatch=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',392308481,'PZSurvivorToolkit',true)==true}}
+   {role='Acks',file='ActionQueueAcknowledgements.lua',checksumMatch=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',686170070,'PZSurvivorToolkit',true)==true}}
   output('setup',value)
  end)
 end

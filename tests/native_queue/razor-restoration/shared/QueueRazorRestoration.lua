@@ -23,7 +23,7 @@ function F.axeCase(case)return F.twoHandedCase(case)or F.oneHandedCase(case)end
 function F.equipmentCase(case)return F.axeCase(case)or F.mandatoryCase(case)or F.heavyCase(case)end
 function F.sharedHandCase(case)return F.twoHandedCase(case)or F.mandatoryCase(case)or F.heavyCase(case)end
 function F.intentCase(case)return case=='heavy-stone-anvil-new-primary-intent'or case=='new-primary-intent'or case=='two-handed-axe-new-primary-intent'or case=='one-handed-axe-new-primary-intent'or case=='mandatory-both-wood-axe-new-primary-intent'end
-function F.returnedCase(case)return case=='heavy-stone-anvil'or case=='restore-success'or case=='mandatory-both-stone-wheel'or case=='two-handed-axe'or case=='one-handed-axe'or case=='empty-primary'or case=='cancel-active'or case=='trim-scissors'or case=='cut-hair-scissors'end
+function F.returnedCase(case)return case=='heavy-stone-anvil'or case=='restore-success'or case=='mandatory-both-stone-wheel'or case=='two-handed-axe'or case=='one-handed-axe'or case=='empty-primary'or case=='trim-scissors'or case=='cut-hair-scissors'end
 function F.restoreBoundaryCase(case)return case=='empty-primary'or F.equipmentCase(case)and not F.intentCase(case)and not F.unavailableHeavy(case)end
 local function id(item)return item and item:getID()or false end
 function F.same(a,b)
@@ -264,7 +264,8 @@ function F.expected(ids,authorityWire)
  if ids.case=='cut-hair-scissors'or F.sharedCase(ids.case)then row.appearance.hair=ids.targetHair;row.appearance.nonAttached=false
   if F.sharedCase(ids.case)then row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  else row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
- if ids.case=='empty-primary'then row.primary=false
+ if F.cancelCase(ids.case)then row.primary=ids.items.razor.id
+ elseif ids.case=='empty-primary'then row.primary=false
  else row.primary=ids.items[ids.handAckDelay and'razor'or F.intentCase(ids.case)and'replacement'or'previous'].id end
  if F.sharedHandCase(ids.case)and(F.intentCase(ids.case)or F.unavailableHeavy(ids.case))then row.secondary=false end
  if F.unavailableHeavy(ids.case)then row.primary=ids.items.razor.id end
@@ -274,7 +275,8 @@ function F.expected(ids,authorityWire)
  end
  row.tail.pages=ids.items.tail.total;row.tail.characterPages=ids.items.tail.total
  if F.beltCase(ids.case)then
-  row.primary=ids.items.previous.id
+  row.primary=ids.items[F.cancelCase(ids.case)and'razor'or'previous'].id
+  if F.cancelCase(ids.case)then row.belt.occupant=false end
   if ids.case=='belt-scissors-replace'then
    row.belt.tool.slot=-1
    -- Native Host SyncItemFields encodes nil strings as UTF length zero;

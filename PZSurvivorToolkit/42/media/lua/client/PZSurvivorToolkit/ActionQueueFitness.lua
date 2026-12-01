@@ -304,7 +304,7 @@ local function startExercise(player,saved)
  records[action].fitnessState=action.fitness:getCurrentExe()
 end
 local function allowAutomaticCleanup(player,saved)
- if Toolkit.Settings.personalRestoration(player) then return true end
+ if saved.finished and Toolkit.Settings.personalRestoration(player) then return true end
  if activationEpisodes[player]==saved then activationEpisodes[player]=nil end
  return false
 end
@@ -576,6 +576,7 @@ class.forceStop=function(action)
   end
  end
  if record then
+  if managed then managed.saved.finished=naturalStopScope==action and not record.stopRequested end
   record.stopRequested=true
   if record.started and not record.stopClockMS then
    record.stopClockMS=record.clockStartMS+record.elapsedMS;record.stopTimestampMS=getTimestampMs()

@@ -72,6 +72,7 @@ isClient=function()return client end;isServer=function()return false end
 PZSurvivorToolkit.Settings.actionQueue=function()return enabled end
 local optedOut={}
 local p4GeneralOwned=false
+getActivatedMods=function()return {contains=function(_,id)return id=='P4TidyUpMeister' and p4GeneralOwned end}end
 PZSurvivorToolkit.Settings.personalRestoration=function(actor)return actor~=nil and optedOut[actor]~=true end
 PZSurvivorToolkit.Settings.automaticRestoration=function(actor)return not p4GeneralOwned and PZSurvivorToolkit.Settings.personalRestoration(actor)end
 getTimestampMs=function()return now end
@@ -167,6 +168,7 @@ player.getMoodles=function()return {getMoodleLevel=function()return 0 end}end
 player.getVehicle=function()end;player.isClimbing=function()return false end
 player.isAiming=function()return false end;player.isSneaking=function()return false end
 player.isSittingOnFurniture=function()return false end
+player.pressedCancelAction=function()return false end
 player.isSitting=function()return player.sitting==true end
 player.isHandItem=function(_,item)return item~=nil and (player.primary==item or player.secondary==item)end
 player.isLocalPlayer=function()return true end
@@ -433,8 +435,17 @@ local function reachExercise(q)
     end
     error('fitness preparation did not converge')
 end
+local function endNaturally(action)
+    -- Normal completion must come from the owned elapsed workout clock.
+    -- A direct forceStop is an interruption and no longer earns restoration.
+    action:update()
+    now=now+action.timeToExe*60000
+    action:update()
+end
 local function finish(q,action)
-    assert(q.queue[1]==action);action:forceStop();removeCurrent(q)
+    assert(q.queue[1]==action)
+    endNaturally(action)
+    removeCurrent(q)
     for _=1,20 do
         if not q.queue[1]then return end
         assert(q.queue[1].toolkitQueueOperation==action.toolkitQueueOperation,'fitness cleanup child lost same-operation ownership')
@@ -474,7 +485,7 @@ for _, power in ipairs({'off', 'on'}) do
     local exercise=reachExercise(queue)
     assert(not player.primary and not player.secondary and not light:isActivated(),
         'exercise must actually remove and deactivate the original secondary torch')
-    exercise:forceStop(); removeCurrent(queue)
+    endNaturally(exercise); removeCurrent(queue)
     queue.queue[1]=head(); queue.current=queue.queue[1]
     fitness:setCurrentExercise(nil)
     equipmentTick(); removeCurrent(queue)
@@ -707,7 +718,7 @@ print('PASS empty-hand restoration does not leave the exercise prop equipped')
 reset()
 dumbbell=item('DumbBell');player.primary=dumbbell
 pending,q=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q)
-workout:forceStop();removeCurrent(q);runCurrent(q)
+endNaturally(workout);removeCurrent(q);runCurrent(q)
 for _,action in ipairs(q.queue)do
     assert(action.Type~='ISUnequipAction','restoring an originally held prop added an extra paid unequip')
 end
@@ -775,7 +786,7 @@ print('PASS missing, distant and occupied-slot storage is left alone without sam
 reset()
 backpack=item('Bag_BigHikingBag',nil,'BACK');player.worn.BACK=backpack
 pending,q=request('squats',10);expand(pending,q);workout=reachExercise(q)
-workout:forceStop();removeCurrent(q)
+endNaturally(workout);removeCurrent(q)
 while q.queue[1] and q.queue[1].Type~='ISWearClothing' do runCurrent(q) end
 local pendingWear=assert(q.queue[1],'no queued rewear after the original bag was picked up')
 assert(pendingWear.item==backpack and backpack:getContainer()==player.inventory and not player.worn.BACK)
@@ -839,9 +850,9 @@ local pendingDrop=assert(q.queue[1])
 backpack.weight=60
 assert(fitnessQueue.canSkip(pendingDrop),'new ground-capacity failure did not skip unsafe placement')
 for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
-assert(currentExercise==nil and player.worn.BACK==backpack and not backpack:getWorldItem(),
-    'failed ground placement started an overloaded workout or lost equipment cleanup')
-print('PASS failed ground placement skips the workout and restores carried storage')
+assert(currentExercise==nil and not player.worn.BACK and backpack:getContainer()==player.inventory and not backpack:getWorldItem(),
+    'failed ground placement started an overloaded workout or changed the native unequipped storage')
+print('PASS failed ground placement skips workout and leaves native storage disposition')
 
 reset()
 local torch=item('HandTorch')
@@ -885,7 +896,7 @@ for _,mode in ipairs({'off-before-unequip','same-type-secondary','off-after-rest
  end
  workout=reachExercise(q)
  if mode:find('off%-after%-restore%-equip') then
-  workout:forceStop();removeCurrent(q)
+  endNaturally(workout);removeCurrent(q)
   for _=1,20 do
    assert(q.queue[1],'missing native restore equip')
    local action=runCurrent(q)
@@ -1005,7 +1016,7 @@ assert(#q.queue==1 and q.queue[1]==untouchedTail,'snapshot-only preparation reta
 assert(player.primary==axe and player.secondary==axe and player.worn.BACK==backpack and dumbbell:getContainer()==backpack.inner,
     'unearned preparation changed equipment or borrowed a prop')
 
--- Only the first completed two-handed unequip may authorize restoration.
+-- Canceling after native hand removal retains that removal without re-equipping.
 reset()
 axe=item('Axe',nil,nil,true);backpack=item('Bag_BigHikingBag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner)
 player.primary,player.secondary=axe,axe;player.worn.BACK=backpack
@@ -1018,7 +1029,7 @@ lifecycle.begin(firstUnequip,'perform');lifecycle.finish(firstUnequip,'perform',
 lifecycle.begin(firstUnequip,'complete');assert(firstUnequip:complete());lifecycle.finish(firstUnequip,'complete',true)
 lifecycle.reset(q)
 q:onCompleted(firstUnequip)
-assert(#q.queue==2 and settlement.requiredStep(q.queue[1]),'earned hand removal lost cleanup or synthesized unearned return')
+assert(#q.queue==1 and q.queue[1]==partialTail,'interrupted hand removal retained restoration work')
 local partialWear,partialReturn=0,0
 for _=1,20 do
     if q.queue[1]==partialTail then break end
@@ -1029,9 +1040,9 @@ for _=1,20 do
 end
 assert(q.queue[1]==partialTail and currentExercise==nil and partialWear==0 and partialReturn==0,
     'partial preparation restored an untouched bag, borrowed prop or started workout')
-assert(player.primary==axe and player.secondary==axe and player.worn.BACK==backpack and dumbbell:getContainer()==backpack.inner,
-    'earned two-handed removal did not restore exact equipment')
-print('PASS shared fitness cleanup requires exact earned preparation effects')
+assert(not player.primary and not player.secondary and player.worn.BACK==backpack and dumbbell:getContainer()==backpack.inner,
+    'interrupted two-handed removal changed native equipment disposition')
+print('PASS interrupted fitness preparation retains native equipment disposition')
 
 reset()
 axe=item('Axe',nil,nil,true);backpack=item('Bag_BigHikingBag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner)
@@ -1041,24 +1052,22 @@ local tail=head();ISTimedActionQueue.add(tail)
 assert(core.cancelOperation(q,workout),'core rejected active whole-fitness cancellation')
 assert(q.toolkitGroupCancel and q.toolkitCancel==workout,'core did not request native cancellation for active fitness')
 q:onCompleted(workout)
-assert(q.queue[1] and settlement.requiredStep(q.queue[1]),'core group cancel dropped required cleanup command')
+assert(q.queue[1]==tail,'core group cancel retained unfinished-workout restoration')
 assert(q.queue[#q.queue]==tail,'core group cancel discarded unrelated independent tail')
-assert(#q.queue==2,'core must defer the prop return until its grounded carrier has been recovered')
+assert(#q.queue==1,'core canceled workout inserted a restoration continuation')
 fitnessPrune()
 assert(not fitnessQueue.isManaged(workout),'removed canceled exercise retained a managed record')
-assert(fitnessQueue.isManaged(q.queue[1]) and settlement.requiredStep(q.queue[1]),
-    'pruning canceled operation discarded its retained cleanup proof')
+assert(not fitnessQueue.isManaged(q.queue[1]),'canceled fitness granted ownership to its independent tail')
 for _=1,20 do if q.queue[1]==tail then break end;runCurrent(q)end
 assert(q.queue[1]==tail,'retained fitness cleanup did not finish before unrelated tail')
-assert(player.primary==axe and player.secondary==axe and player.worn.BACK==backpack,
-    'active fitness cancellation did not restore original equipment')
-assert(dumbbell:getContainer()==backpack.inner,'active fitness cancellation lost exact borrowed-prop return')
+assert(player.primary==dumbbell and not player.secondary and not player.worn.BACK and backpack:getWorldItem(),
+    'active fitness cancellation changed native hands or grounded storage')
+assert(dumbbell:getContainer()==player.inventory,'active fitness cancellation returned the borrowed prop')
 local returnCount=0
 for _,action in ipairs(q.queue)do if action.Type=='ISInventoryTransferAction' and action.item==dumbbell then returnCount=returnCount+1 end end
 assert(returnCount==0,'generic core return duplicated fitness-owned pickup cleanup')
 
--- The admitted cancellation must drain its earned ground pickup and equipment
--- restoration when the editor is disabled before the root or retained command.
+-- Editor toggles do not revive restoration after an unfinished workout.
 do
  for _,boundary in ipairs({'before-root','before-cleanup'})do
   for _,toggle in ipairs({'enabled','disabled','reenabled'})do
@@ -1077,30 +1086,24 @@ do
     enabled=false;settlement.invalidateEditor(owner);owner.toolkitOperationsInvalid=true
    end
    owner:onCompleted(body)
-   local cleanup=assert(owner.current)
-   assert(cleanup.Type=='ISQueueActionsAction' and settlement.requiredStep(cleanup)
-    and cleanup.toolkitQueueOperation~=original and owner.queue[#owner.queue]==ending,
-    label..': cancelled fitness lost its independent required cleanup command')
+   assert(owner.current==ending and owner.queue[#owner.queue]==ending,
+    label..': canceled fitness inserted restoration work before its independent tail')
    if toggle~='enabled' and boundary=='before-cleanup'then
     enabled=false;settlement.invalidateEditor(owner);owner.toolkitOperationsInvalid=true
    end
-   runCurrent(owner)
-   local pickup=assert(owner.current)
-   assert(pickup.Type=='ISInventoryTransferAction' and pickup.item:getID()==carrier:getID()
-    and pickup.destContainer==player.inventory and settlement.drainingAction(pickup),
-    label..': earned floor pickup did not inherit the private cancellation drain')
+   assert(owner.current==ending,label..': canceled workout inserted a carrier pickup')
    if toggle=='reenabled'then enabled=true;owner.toolkitOperationsInvalid=nil end
    for _=1,20 do if owner.queue[1]==ending then break end;runCurrent(owner)end
    assert(owner.queue[1]==ending and owner.queue[#owner.queue]==ending
-    and player.primary==held and player.secondary==held and player.worn.BACK==carrier
-    and prop:getContainer()==carrier.inner and #worlds==0,
-    label..': disabled fitness cancellation lost exact hands, carrier, prop return or independent tail')
+    and player.primary==prop and not player.secondary and not player.worn.BACK
+    and prop:getContainer()==player.inventory and carrier:getWorldItem() and #worlds==1,
+    label..': editor toggle restored unfinished fitness hands, carrier or prop')
    assert(not settlement.drainingAction(ending),label..': completed cleanup granted drain permission to its tail')
   end
  end
  enabled=true
 end
-print('PASS admitted fitness cancellation drains exact grounded carrier, hands and borrowed prop with editor disabled or re-enabled')
+print('PASS canceled fitness preserves native hands, grounded carrier and prop across editor toggles')
 
 reset()
 axe=item('Axe',nil,nil,true);backpack=item('Bag_BigHikingBag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner)
@@ -1121,12 +1124,14 @@ transferPreparation.srcContainer:Remove(dumbbell);transferPreparation.destContai
 table.remove(transferPreparation.queueList,1);lifecycle.finish(transferPreparation,'perform',true)
 lifecycle.reset(q)
 q:onCompleted(transferPreparation)
-assert(#q.queue==3 and settlement.requiredStep(q.queue[1]),'in-flight pickup cancellation lost shared return or equipment cleanup')
+assert(q.queue[1] and q.queue[#q.queue]==tail,'in-flight pickup cancellation lost its independent tail')
 for _=1,20 do if q.queue[1]==tail then break end;runCurrent(q)end
 assert(q.queue[1]==tail and currentExercise==nil,'preparation cancellation constructed workout or discarded independent tail')
-assert(player.primary==axe and player.secondary==axe and player.worn.BACK==backpack and dumbbell:getContainer()==backpack.inner,
-    'canceled in-flight pickup did not restore hands/bag and return borrowed prop')
-print('PASS core active fitness/pickup cancellation retains cleanup and independent tail')
+assert(player.primary==axe and player.secondary==axe and player.worn.BACK==backpack and dumbbell:getContainer()==player.inventory,
+    'canceled in-flight pickup changed native hands/bag or returned the borrowed prop: primary='..tostring(player.primary==axe)
+        ..' secondary='..tostring(player.secondary==axe)..' worn='..tostring(player.worn.BACK==backpack)
+        ..' propRoot='..tostring(dumbbell:getContainer()==player.inventory)..' propBag='..tostring(dumbbell:getContainer()==backpack.inner))
+print('PASS core active fitness/pickup cancellation retains native placement and independent tail')
 
 reset()
 backpack=item('Bag_BigHikingBag',nil,'BACK');player.worn.BACK=backpack
@@ -1141,15 +1146,15 @@ lifecycle.begin(dropping,'perform');lifecycle.finish(dropping,'perform',true)
 lifecycle.begin(dropping,'complete');assert(dropping:complete())
 getPlayerLoot(player:getPlayerNum()):refreshBackpacks();lifecycle.finish(dropping,'complete',true)
 lifecycle.reset(q);q:onCompleted(dropping)
-assert(q.queue[1] and settlement.requiredStep(q.queue[1]),'placement cancellation discarded required recovery')
+assert(q.queue[1]==tail,'placement cancellation inserted a storage recovery')
 for _=1,20 do if q.queue[1]==tail then break end;runCurrent(q)end
-assert(q.queue[1]==tail and currentExercise==nil and player.worn.BACK==backpack and #worlds==0,
-    'cancelled in-flight ground placement lost storage, began exercising or discarded the independent tail')
+assert(q.queue[1]==tail and currentExercise==nil and not player.worn.BACK and backpack:getWorldItem() and #worlds==1,
+    'cancelled in-flight ground placement restored storage, began exercising or discarded the independent tail')
 
 reset()
 backpack=item('Bag_BigHikingBag',nil,'BACK');player.worn.BACK=backpack
 pending,q=request('squats',10);expand(pending,q);workout=reachExercise(q)
-workout:forceStop();removeCurrent(q);runCurrent(q)
+endNaturally(workout);removeCurrent(q);runCurrent(q)
 local pickup=assert(q.queue[1]);assert(pickup.Type=='ISInventoryTransferAction','cleanup did not schedule storage pickup')
 assert(settlement.requiredStep(pickup),'storage pickup did not inherit its earned recovery obligation')
 takeWorldItem(backpack)
@@ -1638,7 +1643,7 @@ end
 reset()
 backpack=item('Bag_Schoolbag',nil,'BACK');dumbbell=item('DumbBell',backpack.inner);player.worn.BACK=backpack
 pending,q=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q)
-workout:forceStop();removeCurrent(q);runCurrent(q)
+endNaturally(workout);removeCurrent(q);runCurrent(q)
 local paidPickup=assert(q.queue[1]);assert(paidPickup.Type=='ISInventoryTransferAction' and settlement.requiredStep(paidPickup))
 paidPickup.action=nativeAction();paidPickup.action.isStarted=function()return false end;optedOut[player]=true
 assert(not fitnessQueue.canSkip(paidPickup),'opt-out skipped an allocated native return before start')
@@ -1696,6 +1701,7 @@ if SaucedCartsSource then
   reset()
   native('shared/TimedActions/ISFitnessAction.lua');native('client/ISUI/ISFitnessUI.lua');ISFitnessUI.__index=ISFitnessUI
   native('shared/TimedActions/ISDropWorldItemAction.lua');native('shared/TimedActions/ISUnequipAction.lua')
+  extract('client/ISUI/ISInventoryPaneContextMenu.lua','(ISInventoryPaneContextMenu.onActivateItem = function.-\nend)')
   f.project('FitnessEquipment') -- Each source scenario owns its native UI preparation registry.
   local callbacks={}
   Events.OnGameStart.Add=function(callback)callbacks[#callbacks+1]=callback end
@@ -1743,6 +1749,10 @@ if SaucedCartsSource then
    assert(not fitnessQueue.isManaged(requestAction)and requestAction.Type=='ISInventoryTransferAction',
     'unverified/preinstalled cart drop source acquired managed producer permission: '..mode)
   else
+   assert(carts.isUnequipConstructor(ISUnequipAction.new),'selected cart unequip constructor lost admission: '..mode)
+   for _,name in ipairs({'new','isValid','complete'})do
+    assert(carts.isDropCallback(name,ISDropWorldItemAction[name]),'selected cart drop callback lost admission: '..mode..'/'..name)
+   end
    assert(fitnessQueue.isManaged(requestAction),'actual selected late cart drop wrappers forced native Fitness fallback')
    expand(requestAction,cartQueue)
    local reviewedUnequips={}
@@ -1763,7 +1773,7 @@ if SaucedCartsSource then
     if mode=='active-cancel'then
      assert(cartCore.cancelOperation(cartQueue,exercise),'actual cart unequip wrapper blocked active exercise cancellation')
      exercise:forceStop();cartQueue:onCompleted(exercise)
-    else exercise:forceStop();removeCurrent(cartQueue)end
+    else endNaturally(exercise);removeCurrent(cartQueue)end
    end
    for _=1,20 do
     if cartQueue.queue[1]==unrelated then break end
@@ -1771,9 +1781,21 @@ if SaucedCartsSource then
     if current.Type=='ISInventoryTransferAction'and current.item==borrowed and current.destContainer==bag.inner then borrowedReturns=borrowedReturns+1 end
     runCurrent(cartQueue)
    end
-   assert(cartQueue.queue[1]==unrelated and player.primary==axe and player.secondary==axe and player.worn.BACK==bag
-    and borrowed:getContainer()==bag.inner and borrowedReturns==1 and packed:getContainer()==bag.inner and bag:isFavorite()and #worlds==0,
-    'actual cart equipment/drop wrappers lost exact hands/storage/prop return before tail: '..mode)
+   assert(cartQueue.queue[1]==unrelated and packed:getContainer()==bag.inner and bag:isFavorite(),
+    'actual cart equipment/drop wrappers lost independent tail or carrier contents: '..mode)
+   if mode=='pickup-cancel' then
+    assert(player.primary==axe and player.secondary==axe and player.worn.BACK==bag
+     and borrowed:getContainer()==player.inventory and borrowedReturns==0 and #worlds==0,
+     'cart-wrapped canceled pickup changed native disposition')
+   elseif mode=='active-cancel' then
+    assert(player.primary==borrowed and not player.secondary and not player.worn.BACK
+     and borrowed:getContainer()==player.inventory and borrowedReturns==0 and bag:getWorldItem() and #worlds==1,
+     'cart-wrapped interrupted workout restored native gear')
+   else
+    assert(player.primary==axe and player.secondary==axe and player.worn.BACK==bag
+     and borrowed:getContainer()==bag.inner and borrowedReturns==1 and #worlds==0,
+     'cart-wrapped normal workout lost exact hands/storage/prop return')
+   end
    assert(#reviewedUnequips==2,'actual wrapper fixture omitted hand/bag preparation')
    for _,action in ipairs(reviewedUnequips)do
     local contract,adapter=policy.inspect(action)

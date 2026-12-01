@@ -88,7 +88,7 @@ function F.verify(s)
  local ids=s.ids
  if F.stopStage(ids.case)then
   local stage=F.stopStage(ids.case);local expected={};for k,v in pairs(ids.baseline)do expected[k]=v end
-  if stage~='prep'and not F.force(ids.case)then
+  if stage~='prep'then
    if row.secondary~=false and row.secondary~=ids.secondaryId then return end
    expected.primary=ids.gunId;expected.secondary=row.secondary
   end

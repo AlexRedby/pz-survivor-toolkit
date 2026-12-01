@@ -415,6 +415,7 @@ object ActionAcknowledgementChecks {
             "receipt transport failure interrupted native action lifecycle",
         )
         first.fail = false
+        ShearOutcomeChecks.run(player, other, first)
         require(
             (field(ActionAcknowledgementLogic::class.java, "tokens").get(null) as Map<*, *>)
                 .isEmpty(),

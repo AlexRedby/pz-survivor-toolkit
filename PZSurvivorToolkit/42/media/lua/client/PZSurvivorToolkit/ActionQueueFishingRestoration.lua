@@ -3,7 +3,6 @@
 -- those effects to one exact menu selection and its terminal body.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
-local NativeStops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
 local FishingReturn={}
 Toolkit.ActionQueueFishingRestoration=FishingReturn
 local active,installed
@@ -328,31 +327,6 @@ local function run(e,callback,...)
     if not results[1]then error(results[2],0)end
     return unpack(results,2)
 end
-local function stopHands(episode)
-    local secondary
-    if episode.method ~= 'removeLure' then secondary = root(episode, episode.item) end
-    return root(episode, episode.rod), secondary
-end
-
--- Only this native body and its funded start snapshot can authorize the
--- shared hands-only cancellation path. Gear and bait keep native disposition.
-function FishingReturn.nativeReset(action, queue)
-    local episode = action[bodyMarker]
-    if not episode or episode.body ~= action or type(episode.before) ~= 'table'
-        or not episode.snapshot or episode.completed or not live(episode) or not native(episode, action) then return end
-    local primary, secondary = stopHands(episode)
-    if not primary or episode.method ~= 'removeLure' and not secondary then return end
-    return NativeStops.capture(action, queue, {
-        live=function() return live(episode) end,
-        native=function(row) return native(episode, row) end,
-        root=function(saved) return root(episode, saved) end,
-        revision=function(isPrimary) return revisions(episode, isPrimary) end,
-        before=episode.before, shared=episode.shared, primary=primary, secondary=secondary,
-        primaryRevision=episode.primaryRevision, secondaryRevision=episode.secondaryRevision,
-        receipt=episode.receipt,
-    })
-end
-
 function FishingReturn.install()
     if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')then return false end
     local menu=ISInventoryPaneContextMenu

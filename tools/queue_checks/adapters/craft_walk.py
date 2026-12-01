@@ -78,12 +78,12 @@ def verify(root, selection):
         receipt = next((value for marker, value in raw if marker == 'WALK_AUTHORITY' and value.get('case') == case), {})
         running = case == craft.RUN_PICKUP_CASE
         complete = case == 'complete-pinned-tools'; blocked = case == 'walk-pinned-full'
-        kept = case == 'walk-editor-keep-saw'; retained = blocked or kept
+        kept = case == 'walk-editor-keep-saw'
         expected = dict(status='passed', producer='CraftChainRecipes.enqueue', queueEnabled=enabled,
                         craftProgress=not running, tailProgress=complete, tailDiscarded=not complete,
                         nativeStop=not complete, nativeDuration=150, authorityVerified=True, inputReleased=True,
                         consumed=int(complete), materialPresent=not complete, outputs=int(complete),
-                        toolsReturned=1 if retained else 2, fullOrigin=blocked)
+                        fullOrigin=blocked)
         if not craft._matches(row, expected):
             issues.append('Walking craft native effects/progress differ: ' + case)
         if (not _number(row.get('walkDistance')) or (row['walkDistance'] != 0 if complete else row['walkDistance'] < .25)
@@ -95,8 +95,8 @@ def verify(root, selection):
                 or (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != -1)):
             issues.append('Walking craft exact preparation differs: ' + case)
         else:
-            ids = prep['tools']; returned = ids[1:] if retained else ids
-            if not craft._matches(row, dict(toolIds=ids, pickupIds=sorted(ids), returnIds=sorted(row.get('returnStarts', [])) if running else sorted(returned),
+            ids = prep['tools']; returned = ids if complete else []
+            if not craft._matches(row, dict(toolIds=ids, pickupIds=sorted(ids), returnIds=sorted(returned),
                     materialId=prep['material'], materialCondition=prep['materialCondition'], materialUses=prep['materialUses'],
                     blockedToolId=ids[0] if blocked else False)):
                 issues.append('Walking craft exact paid pickup/return identities differ: ' + case)
@@ -105,9 +105,9 @@ def verify(root, selection):
                                                craftChainsEnabled=True, foreignReturnProvider=False)):
                     issues.append('Walking craft native controls differ: ' + case)
                 trace = row.get('eventTrace')
-                required = (['pickup-saw', 'pickup-drill', 'drill-progress', 'run-input', 'native-stop', 'return-saw']
-                            + (['return-drill'] if ids[1] in row.get('returnStarts', []) else [])) if running else ['pickup-saw', 'pickup-drill', 'craft-progress'] + (['keep-saw'] if kept else []) + [
-                    'walk-input', 'native-stop'] + (['return-drill'] if kept else ['return-saw', 'return-drill'])
+                required = (['pickup-saw', 'pickup-drill', 'drill-progress', 'run-input', 'native-stop'] if running
+                            else ['pickup-saw', 'pickup-drill', 'craft-progress'] + (['keep-saw'] if kept else [])
+                            + ['walk-input', 'native-stop'])
                 if (type(trace) is not list or any(type(event) is not str for event in trace)
                         or sorted(trace) != sorted(required)):
                     issues.append('Walking craft exact event trace differs: ' + case)
@@ -142,17 +142,23 @@ def verify(root, selection):
                         or not 0 < pickup['progress'] <= .5 or pickup.get('progress') != row.get('walkProgress')
                         or not _number(pickup.get('duration')) or pickup['duration'] <= 0
                         or type(pickup.get('transaction')) is not int
-                        or selection['kind'] == 'mp' and (pickup.get('watchEnrolled') is not True or pickup['transaction'] == 0
+                        or selection['kind'] == 'mp' and (pickup.get('watchEnrolled') is not False or pickup['transaction'] == 0
                             or pickup.get('done') is not False or pickup.get('rejected') is not False)):
                     issues.append('Running pickup exact initial progress/in-flight transaction differs: ' + case)
             starts = row.get('returnStarts')
-            if (not craft._ids(starts) or (ids[0] not in (starts or []) or not set(starts or []) <= set(ids)
-                    if running else sorted(starts or []) != sorted(returned))):
-                issues.append('Walking craft actual return starts differ or repeated: ' + case)
-            resources = [dict(meta, sourceId=prep['bags'][i], sourceCount=int(not retained or i != 0),
-                              rootCount=int(retained and i == 0)) for i, meta in enumerate(prep['toolMeta'])]
-            if not craft._same(row.get('resources'), resources):
-                issues.append('Walking craft original bag/tool conservation differs: ' + case)
+            if not craft._ids(starts) or sorted(starts) != sorted(returned):
+                issues.append('Actual return starts differ from the native completion: ' + case)
+            resources = row.get('resources')
+            if not isinstance(resources, list) or len(resources) != len(prep['toolMeta']):
+                issues.append('Exact tool endpoints are missing: ' + case)
+            else:
+                for i, (actual, meta) in enumerate(zip(resources, prep['toolMeta'])):
+                    endpoints = (0, 1) if running and i == 1 else (int(complete),)
+                    if not any(craft._same(actual, dict(meta, sourceId=prep['bags'][i],
+                                                     sourceCount=n, rootCount=1-n)) for n in endpoints):
+                        issues.append('Native pickup, interrupted tool or returned endpoint differs: ' + case)
+                if not craft._same(row.get('toolsReturned'), sum(r['sourceCount'] for r in resources if type(r) is dict and type(r.get('sourceCount')) is int and r['sourceCount'] in (0, 1))):
+                    issues.append('Reported tools differ from the actual endpoints: ' + case)
             spare_ids = []
             for spare in prep.get('sparePlanks', []) if type(prep.get('sparePlanks')) is list else []:
                 if (type(spare) is not dict or set(spare) != {'id', 'condition', 'uses'}

@@ -694,8 +694,7 @@ local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
     end
     if client and terminal~='missing' and terminal~='no-start' then f.acknowledge(stopped,terminal or 'canceled') end
     poll()
-    local restore=stage~='preparation' and stage~='preparation-unverified' and force and not laterIntent
-        and (not client or (terminal or 'canceled')=='canceled')
+    local restore=false -- Unfinished native work never earns automatic cleanup.
     for _=1,15 do
         local row=queue.current
         if not row then break end

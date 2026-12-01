@@ -1,0 +1,351 @@
+-- Stock care producers and native bodies with shared queue/loan settlement.
+-- Java animal digestion, wool storage, fluids and network delivery are doubles.
+if not NativeActionRoot then
+    if TestCoverage then TestCoverage('source-contract','skipped','Animal care requires installed game Lua.') end
+    return
+end
+local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
+local function fixture(kind,client,options)
+    options=options or {}
+    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            native('client/TimedActions/WalkToTimedActionF.lua')
+            e.AnimalContextMenu={}
+            for _,method in ipairs({'onFeedAnimalFood','onGiveWater','onShearAnimal','onMilkAnimal'}) do
+                nativeFunction('client/ISUI/Animal/ISAnimalContextMenu.lua','AnimalContextMenu.'..method..' = function(')
+            end
+            for _,name in ipairs({'ISFeedAnimalFromHand','ISGiveWaterToAnimal','ISShearAnimal'}) do
+                native('shared/TimedActions/Animals/'..name..'.lua')
+            end
+            native('shared/TimedActions/ISPickupDung.lua')
+            e.ISPickDungCursor=e.ISBaseObject:derive('ISPickDungCursor')
+            nativeFunction('server/Animal/ISPickDungCursor.lua','function ISPickDungCursor:create(')
+            e.ISMoveableSpriteProps={}
+        end})
+    local e,p=f.env,f.player
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local scrap=e.PZSurvivorToolkit.ActionQueueWorldScrap
+    local dispatch=scrap.animalCare
+    scrap.animalCare=function(callback,actor,target,binding,...)
+        f.careTarget,f.careBinding=target,binding
+        return dispatch(callback,actor,target,binding,...)
+    end
+    local care=e.require('PZSurvivorToolkit/ActionQueueAnimalCareRestoration')
+    e.PZSurvivorToolkit.Settings.forceReequip=function()return options.force==true end
+    local primary=f.tool(3401,'Base.Pen',f.inventory)
+    local secondary=f.tool(3402,'Base.Pencil',f.inventory)
+    local tool=f.tool(3403,kind=='feed' and 'Base.Carrot' or kind=='dung' and 'Base.Rake'
+        or kind=='water' and 'Base.Bucket' or options.electric and 'Base.SheepElectricShears' or 'Base.SheepShears',
+        options.held and f.inventory or f.source)
+    tool.food=-.2;tool.amount=options.waterAmount or 1;tool.uses=500;tool.condition=10
+    tool.getFluidContainer=function(self)
+        if kind=='water' then return {getAmount=function()return self.amount end,
+            getCapacity=function()return 1 end,isEmpty=function()return self.amount==0 end,
+            removeFluid=function(_,amount)self.amount=math.max(0,self.amount-amount)end}end
+    end
+    tool.IsDrainable=function()return options.electric==true end
+    tool.getHungerChange=function(self)return self.food end
+    tool.getFullName=tool.getFullType
+    tool.setChef=function()end
+    tool.getWorldItem=function()end
+    tool.getCondition=function(self)return self.condition end
+    tool.getCurrentUses=function(self)return self.uses end
+    if kind=='feed' then tool.class='Food' end
+    if kind=='dung' then
+        tool.class='HandWeapon';tool.getCategory=function()return 'Weapon'end
+        tool.isTwoHandWeapon=function()return true end;tool.getSwingAnim=function()return 'Rake'end
+    end
+    p.primary,p.secondary=options.held and tool or primary,secondary
+    p.isEquipped=function(self,item)return self.primary==item or self.secondary==item end
+    p.faceThisObject=function()end;p.stopOrTriggerSound=function()end;p.setIsAiming=function()end
+    p.setVariable=function()end
+    p.getFullName=function()return 'Test survivor'end
+    p.DistToSquared=function()return 1 end
+    p.getPathFindBehavior2=function()return {pathToLocationF=function()end,cancel=function()end}end
+    p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
+    e.CharacterStat={HUNGER='hunger',THIRST='thirst'}
+    e.Perks={Husbandry='Husbandry'}
+    e.addXp=function()end;e.sendServerCommandV=function()end;e.sendFeedAnimalFromHand=function()end
+    e.sendServerCommand=function()end;e.sendAddItemsToContainer=function()end
+    e.luautils.walkAdj=function()return true end
+    local sq=f.origin
+    sq.dung=true;sq.checkHaveDung=function(self)return self.dung end
+    sq.removeAllDung=function(self)self.dung=false;f.dungOutputs=(f.dungOutputs or 0)+1;return {}end
+    e.getSquare=function(x,y,z)if x==sq:getX() and y==sq:getY() and z==sq:getZ()then return sq end end
+    f.inventory.AddItems=function(_,items)return items end
+    f.inventory.getItemWithIDRecursiv=function(_,id)return f.inventory:getItemById(id) or f.source:getItemById(id)end
+    local animal={class='IsoAnimal',hunger=.4,thirst=options.thirst or .4,wool=3,blocked=false}
+    animal.getBehavior=function()return {setBlockMovement=function(_,value)animal.blocked=value end}end
+    animal.getSquare=function()return sq end;animal.isExistInTheWorld=function()return true end
+    animal.getVehicle=function()end
+    animal.getAttachmentWorldPos=function()return {x=function()return 0 end,y=function()return 0 end,z=function()return 0 end}end
+    animal.getStats=function()return {get=function(_,stat)return animal[stat]end,
+        remove=function(_,stat,amount)animal[stat]=math.max(0,animal[stat]-amount)end}end
+    animal.getData=function()return {getWoolQuantity=function()return animal.wool end,
+        getMaxSize=function()return 1 end,getMinSize=function()return 0 end,getSize=function()return .5 end}end
+    animal.getStress=function()return 0 end;animal.getThirst=function()return animal.thirst end
+    animal.getThirstBoost=function()return 1 end;animal.getFeedByHandAnim=function()return 'FeedAnimal'end
+    animal.getOnlineID=function()return 35 end
+    animal.feedFromHand=function(_,actor,item)
+        assert(actor==p and item==tool);animal.hunger=0;f.feedings=(f.feedings or 0)+1
+        if options.consumed then f.inventory:DoRemoveItem(item);p.primary=nil
+        else item.food=-.1 end
+    end
+    animal.shearAnimal=function(_,actor,item)
+        assert(actor==p and item==tool);animal.wool=animal.wool-1
+        if animal.wool<1 then f.ownShearTerminal=true end
+        f.woolOutputs=(f.woolOutputs or 0)+1
+        if options.electric then item.uses=item.uses-1 end
+        item.condition=item.condition-1
+        return true
+    end
+    -- Model the optional server fact on its existing receipt, without accepting
+    -- live target state as attribution to this exact actor/action.
+    local acknowledge=f.acknowledge
+    f.acknowledge=function(action,state)
+        if action.Type~='ISShearAnimal' or state~='completed' then return acknowledge(action,state)end
+        for _,callback in ipairs(f.events.OnServerCommand or {})do
+            callback('PZSurvivorToolkitActions','State',{protocol=1,player=p:getOnlineID(),
+                transaction=action.toolkitNativeTransaction,kind=action.toolkitNativeKind,
+                token='00000000-0000-0000-0000-000000000001',state=state,
+                shearOutcome=not options.missingOutcome and (f.ownShearTerminal and 'completed' or 'unfinished') or nil})
+        end
+    end
+    local original=e.AnimalContextMenu.onFeedAnimalFood
+    local milk=e.AnimalContextMenu.onMilkAnimal
+    care.install()
+    assert((e.AnimalContextMenu.onFeedAnimalFood~=original)==(not options.provider),'incorrect care restoration provider')
+    assert(e.AnimalContextMenu.onMilkAnimal==milk,'milking acquired an unborrowed bucket return')
+    if kind=='dung' then
+        local cursor=setmetatable({character=p,rake=tool,radius=1},e.ISPickDungCursor)
+        e.ISPickDungCursor.__index=e.ISPickDungCursor
+        cursor:create(sq:getX(),sq:getY(),sq:getZ(),false,'')
+    elseif kind=='shear' then e.AnimalContextMenu.onShearAnimal(animal,p,tool)
+    else e.AnimalContextMenu[kind=='feed' and 'onFeedAnimalFood' or 'onGiveWater'](p,animal,tool)end
+    local body
+    for _,row in ipairs(f.queue.queue) do
+        if row.Type=='ISFeedAnimalFromHand' or row.Type=='ISGiveWaterToAnimal'
+            or row.Type=='ISShearAnimal' or row.Type=='ISPickupDung' then body=row end
+    end
+    assert(body,'native care producer queued no body')
+    local function step()
+        local row=assert(f.queue.current)
+        if row.Type=='ISQueueActionsAction' then
+            row:waitToStart()
+            if options.interrupted then row:waitToStart()end
+            assert(not row:waitToStart(),'care cleanup remained blocked')
+        end
+        if row.Type=='ISWalkToTimedActionF' then row.action.setAllowedWhileDraggingCorpses=function()end end
+        if not (row==body and f.prestarted) then
+            f.start(row)
+            if row==body then e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)end
+        end
+        if row.Type=='ISQueueActionsAction' then row:update();if row.action.forced then f.dispatch(row,'perform')end;return end
+        if row.Type=='ISInventoryTransferAction' then
+            if client then f.deliver(row)end
+        elseif client and row.Type~='ISWalkToTimedActionF' and row.Type~='ISWalkToTimedAction' then
+            if not row.toolkitNativeTransaction then
+                f.transaction=(f.transaction or 30)+1;row.toolkitNativeTransaction,row.toolkitNativeKind=f.transaction,row.Type
+                f.acknowledge(row,'started')
+            end
+            assert(row:complete());f.acknowledge(row,'completed')
+        end
+        f.dispatch(row,'perform')
+    end
+    f.step=step;f.body=body;f.tool=tool;f.primary=primary;f.secondary=secondary;f.animal=animal;f.kind=kind
+    return f
+end
+local function drain(f,untilAction)
+    for _=1,60 do if not f.queue.current or f.queue.current==untilAction then return end;f.step()end
+    error('native care chain failed to settle')
+end
+for _,client in ipairs({false,true})do
+    for _,kind in ipairs({'feed','shear','dung'})do
+        for _,editor in ipairs({false,true})do
+            local f=fixture(kind,client,{editor=editor})
+            drain(f,f.body)
+            assert(f.player.primary==f.tool and f.tool.container==f.inventory,'care preparation lost the exact borrowed input')
+            f.start(f.body)
+            f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
+            f.prestarted=true
+            if kind=='shear' then
+                -- The actual native update pays incrementally; Java creates
+                -- floor wool and applies wear outside this Lua harness.
+                for _=1,3 do
+                    if client then f.animal:shearAnimal(f.player,f.tool)
+                    else f.body.timer=f.body.timer+f.body.timePerLiter;f.body:update()end
+                end
+            end
+            drain(f)
+            assert(f.player.primary==f.primary and f.player.secondary==f.secondary and f.tool.container==f.source,
+                'care completion failed to restore hands and return the exact surviving input: '..kind)
+            assert(kind~='feed' or f.feedings==1 and f.tool.food==-.1,'feeding replayed digestion or erased the native partial food')
+            assert(kind~='shear' or f.woolOutputs==3 and f.animal.wool==0,'shearing replayed yield')
+            assert(kind~='dung' or f.dungOutputs==1 and not f.origin.dung,'raking replayed output')
+        end
+    end
+    local f=fixture('feed',client,{consumed=true})
+    drain(f)
+    assert(f.feedings==1 and f.tool.container==nil and f.player.primary==f.primary and f.player.secondary==f.secondary,
+        'consumed food was returned, recreated or blocked the earned hand restoration client='..tostring(client)
+            ..' feeding='..tostring(f.feedings)..' container='..tostring(f.tool.container)
+            ..' primary='..tostring(f.player.primary and f.player.primary:getFullType())
+            ..' secondary='..tostring(f.player.secondary and f.player.secondary:getFullType()))
+end
+-- Interruption keeps the actual native grip and location, including when the
+-- legacy ForceReequip option is enabled. No stopped work is paid or replayed.
+for _,client in ipairs({false,true})do
+    for _,kind in ipairs({'feed','shear','dung'})do
+        for _,force in ipairs({false,true})do
+            local f=fixture(kind,client,{force=force})
+            drain(f,f.body);f.start(f.body)
+            f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
+            if client then
+                f.body.toolkitNativeTransaction,f.body.toolkitNativeKind=61,f.body.Type
+                f.acknowledge(f.body,'started')
+            end
+            local tickBoundary=#(f.events.OnTick or {})
+            f.body:forceStop();f.stop(f.body,client)
+            local function poll()
+                local callbacks={}
+                for index=tickBoundary+1,#(f.events.OnTick or {})do callbacks[#callbacks+1]=f.events.OnTick[index]end
+                for _,callback in ipairs(callbacks)do callback()end
+            end
+            poll()
+            if client then
+                assert(f.player.primary==f.tool,'care Stop restored hands before the authoritative canceled receipt')
+                f.acknowledge(f.body,'canceled');poll()
+            end
+            drain(f)
+            assert(not f.feedings and not f.woolOutputs and not f.dungOutputs and f.tool.container==f.inventory,
+                'care Stop replayed gameplay or returned the borrowing')
+            assert(f.player.primary==f.tool and f.player.secondary==(kind=='dung' and f.tool or f.secondary),
+                'care Stop changed the native grip: '..kind..' '..tostring(client)..' '..tostring(force))
+        end
+        -- A later explicit request keeps the selected item and remains
+        -- authoritative even if it is the very item borrowed for care.
+        local f=fixture(kind,client)
+        drain(f,f.body)
+        f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({f.tool},0)
+        f.start(f.body);f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body);f.prestarted=true
+        if kind=='shear' then for _=1,3 do f.animal:shearAnimal(f.player,f.tool)end end
+        drain(f)
+        assert(f.player.primary==f.tool and f.tool.container==f.inventory,'care return overrode newer explicit equipment intent')
+    end
+    local held=fixture('feed',client,{held=true})
+    drain(held)
+    assert(held.player.primary==held.tool and held.tool.container==held.inventory,'already held feed acquired a false bag return')
+    local electric=fixture('shear',client,{electric=true})
+    drain(electric,electric.body);electric.start(electric.body)
+    electric.env.PZSurvivorToolkit.ActionQueueLifecycle.started(electric.body);electric.prestarted=true
+    for _=1,3 do
+        if client then electric.animal:shearAnimal(electric.player,electric.tool)
+        else electric.body.timer=electric.body.timer+electric.body.timePerLiter;electric.body:update()end
+    end
+    drain(electric)
+    assert(electric.tool.container==electric.source and electric.tool.uses==497 and electric.tool.condition==7,
+        'electric shears were replaced, recharged or repaired during return')
+end
+local provider=fixture('feed',false,{provider=true})
+drain(provider)
+assert(provider.tool.container==provider.inventory and provider.player.primary==provider.tool,
+    'selected P4 and Toolkit both restored the same care preparation')
+-- The Host may forceComplete on a stressed sheep. Partial native wool output
+-- does not turn that interruption into completed shearing or a tool return.
+for _,client in ipairs({false,true})do
+    local f=fixture('shear',client,{interrupted=true,force=true})
+    drain(f,f.body);f.start(f.body)
+    f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body);f.prestarted=true
+    f.animal:shearAnimal(f.player,f.tool)
+    if client then drain(f)
+    else f.body:forceStop();f.stop(f.body);drain(f)end
+    assert(f.woolOutputs==1 and f.animal.wool==2 and f.tool.container==f.inventory and f.player.primary==f.tool,
+        'partial shearing converted native stress Stop/Complete into a normal return')
+end
+-- Only the reviewed native SP update can earn a normal end through forceStop.
+-- Empty-vessel and quenched-thirst endings carry actual final payment proof.
+for _,ending in ipairs({'quenched','empty'})do
+    local f=fixture('water',false,{thirst=ending=='quenched' and .05 or .4,
+        waterAmount=ending=='empty' and .025 or 1})
+    drain(f,f.body);f.start(f.body)
+    f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
+    local snapshot=f.careBinding.observeStarted(f.body,f.careTarget)
+    assert(snapshot and not f.careBinding.normalStop(f.body,f.careTarget,snapshot,f.queue))
+    f.body.timer=f.body.timePerUse;f.body:update()
+    assert(f.body.action.stopped and f.careBinding.normalStop(f.body,f.careTarget,snapshot,f.queue),
+        'native final watering update did not expose its private normal-stop proof: '..ending)
+    local native=f.body.action;f.body.action={}
+    assert(not f.careBinding.normalStop(f.body,f.careTarget,snapshot,f.queue),'foreign native action reused a watering proof')
+    f.body.action=native
+end
+do
+    local f=fixture('water',false)
+    drain(f,f.body);f.start(f.body)
+    f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
+    local snapshot=f.careBinding.observeStarted(f.body,f.careTarget)
+    f.body.timer=f.body.timePerUse;f.body:update()
+    assert(not f.body.action.stopped and f.tool.amount==.95)
+    f.body:forceStop()
+    assert(not f.careBinding.normalStop(f.body,f.careTarget,snapshot,f.queue),
+        'manual stop after a paid sip manufactured normal watering completion')
+end
+-- The native SP stop is admitted as completed work only through that proof.
+-- Host still uses its ordinary completed body and exact terminal receipt.
+for _,client in ipairs({false,true})do
+    local f=fixture('water',client,{thirst=.05})
+    drain(f,f.body);f.start(f.body)
+    f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body);f.prestarted=true
+    if client then
+        f.animal:getStats():remove(f.env.CharacterStat.THIRST,.05)
+        f.tool:getFluidContainer():removeFluid(.05,false)
+        drain(f)
+    else
+        f.body.timer=f.body.timePerUse;f.body:update()
+        f.stop(f.body);drain(f)
+    end
+    assert(f.tool.container==f.source and f.player.primary==f.primary and f.player.secondary==f.secondary
+        and f.tool.amount==.95 and f.animal.thirst==0,
+        'normal watering failed to return the same paid vessel and original hands: '..tostring(client))
+    local interrupted=fixture('water',client,{force=true})
+    drain(interrupted,interrupted.body);interrupted.start(interrupted.body)
+    interrupted.env.PZSurvivorToolkit.ActionQueueLifecycle.started(interrupted.body)
+    if client then
+        interrupted.body.toolkitNativeTransaction,interrupted.body.toolkitNativeKind=61,interrupted.body.Type
+        interrupted.acknowledge(interrupted.body,'started')
+        interrupted.animal:getStats():remove(interrupted.env.CharacterStat.THIRST,.05)
+        interrupted.tool:getFluidContainer():removeFluid(.05,false)
+    else interrupted.body.timer=interrupted.body.timePerUse;interrupted.body:update()end
+    interrupted.body:forceStop();interrupted.stop(interrupted.body);drain(interrupted)
+    assert(interrupted.tool.container==interrupted.inventory and interrupted.player.primary==interrupted.tool
+        and interrupted.player.secondary==interrupted.secondary and interrupted.tool.amount==.95,
+        'interrupted watering returned the vessel or replayed a paid sip')
+end
+-- Another actor finishing after our stressed Done cannot change our sealed result.
+local raced=fixture('shear',true,{interrupted=true})
+drain(raced,raced.body);raced.start(raced.body)
+raced.env.PZSurvivorToolkit.ActionQueueLifecycle.started(raced.body);raced.prestarted=true
+raced.animal:shearAnimal(raced.player,raced.tool)
+raced.step() -- Own partial work receives Done/unfinished.
+raced.animal.wool=0 -- A different player's later paid work on the same ewe.
+drain(raced)
+assert(raced.tool.container==raced.inventory and raced.player.primary==raced.tool,
+    'another actor completed the shared ewe and falsely earned our interrupted return')
+-- An old/unsupported server has no authoritative payment field. Never poll the
+-- shared target to manufacture it, and do not leave the independent tail waiting.
+local absent=fixture('shear',true,{missingOutcome=true})
+drain(absent,absent.body);absent.start(absent.body)
+absent.env.PZSurvivorToolkit.ActionQueueLifecycle.started(absent.body);absent.prestarted=true
+for _=1,3 do absent.animal:shearAnimal(absent.player,absent.tool)end
+drain(absent)
+assert(absent.tool.container==absent.inventory and absent.player.primary==absent.tool,
+    'missing server payment evidence earned a return from mutable shared wool')
+if TestCoverage then TestCoverage('source-contract','passed','Stock feed, shear and rake producers, earned bag returns, partial/consumed food, retained output and independent hands; Java effects and transport remain explicit bounds.')end
+print('Animal care restoration: native producers and settlement passed.')

@@ -146,7 +146,7 @@ def _prepared_valid(prep, case):
     return True
 
 
-def _abort(case, enabled, row, prep, receipt, removal):
+def _abort(case, enabled, row, prep, receipt, removal, p4=False):
     issues = []
     missing = case == 'missing-input'
     expected = dict(consumed=0, outputs=0, removed=int(missing), materialPresent=not missing,
@@ -154,7 +154,7 @@ def _abort(case, enabled, row, prep, receipt, removal):
                     nativeDuration=150, authorityVerified=True, manualInputs=True, localDeferrals=0)
     if enabled:
         expected.update(tailRead=True, tailProgress=True, returnsBeforeRead=True, tokenCancelled=True,
-                        toolsReturned=2, status='passed', reason=None)
+                        toolsReturned=2 if p4 else 0, status='passed', reason=None)
     if not _matches(row, expected):
         issues.append('Craft abort native effect/progress differs: ' + case)
     for key in ('tailRead', 'tailProgress', 'returnsBeforeRead', 'tokenCancelled'):
@@ -174,7 +174,7 @@ def _abort(case, enabled, row, prep, receipt, removal):
             or row.get('pickupIds') != sorted(prep['tools']) or not _ids(row.get('returnIds'))
             or row.get('returnIds') != sorted(row.get('returnIds', []))
             or not set(row.get('returnIds', [])) <= set(prep['tools'])
-            or (enabled or row.get('returnsBeforeRead') is True) and row.get('returnIds') != sorted(prep['tools'])):
+            or (enabled or row.get('returnsBeforeRead') is True) and row.get('returnIds') != (sorted(prep['tools']) if p4 or not enabled else [])):
         issues.append('Craft abort exact pickup/return IDs differ: ' + case)
     fields = dict(materialId=prep['material'], bookId=prep['book'], materialCondition=prep['materialCondition'],
                   materialUses=prep['materialUses'], materialPresent=not missing, removed=int(missing), consumed=0, outputs=0)
@@ -192,7 +192,7 @@ def _abort(case, enabled, row, prep, receipt, removal):
                     or any(type(resource.get(key)) is not int or resource[key] not in (0, 1)
                            for key in ('sourceCount', 'rootCount'))
                     or resource.get('sourceCount', 0) + resource.get('rootCount', 0) != 1
-                    or (enabled or row.get('returnsBeforeRead') is True) and resource.get('sourceCount') != 1):
+                    or (enabled or row.get('returnsBeforeRead') is True) and resource.get('sourceCount') != int(p4 or not enabled)):
                 issues.append('Craft abort exact tool conservation/endpoint differs: ' + case)
             elif type(resource['sourceCount']) is int:
                 returned += resource['sourceCount']
@@ -228,6 +228,7 @@ def _outcome_records(text):
 def _active(case, selection, row, prep, receipt, removal):
     issues = []
     enabled, late = selection['mode'] == 'toolkit', case == 'late-input'
+    put_back = late or 'P4TidyUpMeister' in selection.get('mods', [])
     expected = dict(outputs=int(late), accountedPlanks=int(late), outputPlankCounts=[1] if late else [],
                     removed=int(late), materialPresent=not late, pickupProgress=True, craftProgress=True,
                     interrupted=True, missingObserved=late, nativeDuration=150, authorityVerified=True,
@@ -236,14 +237,12 @@ def _active(case, selection, row, prep, receipt, removal):
     if case in PINNED_CANCELLATIONS:
         for key in ('localDeferrals', 'sharedPerform', 'sharedComplete', 'missingObserved'):
             expected.pop(key)
-        expected.update(producer='CraftChainRecipes.enqueue', cancelBatches=1, fullOrigin=case == PINNED_FULL)
-        starts, tools = row.get('returnStarts'), prep.get('tools')
-        if (not _ids(starts) or not _ids(tools, 2) or not (starts == tools or
-                case == PINNED_FULL and starts == tools[1:])):
-            issues.append('Each pinned tool must start one return to its exact source')
+        expected.update(producer='CraftChainRecipes.enqueue', cancelBatches=0, fullOrigin=case == PINNED_FULL)
+        if row.get('returnStarts') != []:
+            issues.append('Interrupted pinned craft started a tool return')
     if enabled:
         expected.update(tailRead=True, tailProgress=True, returnsBeforeRead=True,
-                        tokenCancelled=not late, toolsReturned=(1 if case == PINNED_FULL else 2), status='passed', reason=None)
+                        tokenCancelled=not late, toolsReturned=2 if put_back else 0, status='passed', reason=None)
     if not _matches(row, expected) or 'consumed' in row:
         issues.append('Craft active effect/accounting/progress differs: ' + case)
     progress = row.get('interruptionProgress')
@@ -283,7 +282,7 @@ def _active(case, selection, row, prep, receipt, removal):
     if (not _same(row.get('toolIds'), prep['tools']) or not _ids(row.get('pickupIds'), 2)
             or row.get('pickupIds') != sorted(prep['tools']) or not _ids(row.get('returnIds'))
             or row['returnIds'] != sorted(row['returnIds']) or not set(row['returnIds']) <= set(prep['tools'])
-            or (enabled or row.get('returnsBeforeRead') is True) and row['returnIds'] != sorted(prep['tools'][1:] if case == PINNED_FULL else prep['tools'])):
+            or (enabled or row.get('returnsBeforeRead') is True) and row['returnIds'] != (sorted(prep['tools']) if put_back or not enabled else [])):
         issues.append('Craft active exact pickup/return IDs differ: ' + case)
     if not _matches(row, dict(materialId=prep['material'], bookId=prep['book'], playerId=prep['playerId'],
                              materialCondition=prep['materialCondition'], materialUses=prep['materialUses'])):
@@ -303,7 +302,7 @@ def _active(case, selection, row, prep, receipt, removal):
                     or any(type(resource.get(key)) is not int or resource[key] not in (0, 1)
                            for key in ('sourceCount', 'rootCount'))
                     or resource.get('sourceCount', 0) + resource.get('rootCount', 0) != 1
-                    or (enabled or row.get('returnsBeforeRead') is True) and resource.get('sourceCount') != int(case != PINNED_FULL or index != 0)):
+                    or (enabled or row.get('returnsBeforeRead') is True) and resource.get('sourceCount') != int(put_back or not enabled)):
                 issues.append('Craft active exact tool conservation/endpoint differs: ' + case)
             else:
                 returned += resource['sourceCount']
@@ -496,7 +495,7 @@ def verify(root, selection, catalog):
         else:
             receipt = next((row for kind, row in raw if kind == 'ABORT_AUTHORITY' and row.get('case') == case), {})
             removal = next((row for kind, row in raw if kind == 'REMOVED' and row.get('case') == case), {})
-            case_issues, failure = _abort(case, enabled, row, prep, receipt, removal)
+            case_issues, failure = _abort(case, enabled, row, prep, receipt, removal, 'P4TidyUpMeister' in selection.get('mods', []))
             issues.extend(case_issues)
             if failure:
                 failures[case] = failure

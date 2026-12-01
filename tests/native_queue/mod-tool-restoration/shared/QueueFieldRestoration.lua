@@ -94,7 +94,7 @@ function F.verify(state)
  if not r or not r.worn or r.primary or r.secondary then return end
  local ids=state.ids
  if ids.case=='towel-stop' then
-  if not r.input or r.input.source~='bag' or r.input.uses<=0 or r.input.uses>=ids.baseline.input.uses
+  if not r.input or r.input.source~='root' or r.input.uses<=0 or r.input.uses>=ids.baseline.input.uses
    or #r.outputs~=0 or r.tailAmount~=ids.baseline.tailAmount then return end
  else
   local output=r.outputs[1]
@@ -117,6 +117,12 @@ function F.dispose(state)
  -- A wet towel keeps sending server stat updates as it dries. Retire owned
  -- contents from the cell before unlinking their disposable parent bag.
  for i=0,items:size()-1 do getCell():addToProcessItemsRemove(items:get(i)) end
+ if ids.case=='towel-stop' then
+  local input=assert(inv:getItemById(ids.inputId))
+  assert(input:getFullType()=='Base.BathTowel' and not p:isEquipped(input),'interrupted towel identity or location changed')
+  getCell():addToProcessItemsRemove(input)
+  inv:Remove(input);if isServer()then sendRemoveItemFromContainer(inv,input)end
+ end
  p:removeWornItem(bag,false)
  if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end
  for _,item in ipairs({bag,assert(inv:getItemById(ids.tailId))}) do

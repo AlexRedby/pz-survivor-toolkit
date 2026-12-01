@@ -157,13 +157,13 @@ def evidence(inflate=True, kind="sp"):
 def stopped_evidence(force=False, kind="sp"):
     seed, authority, observed = evidence(True, kind)
     case = "inflate-stop-force-on" if force else "inflate-stop-force-off"
-    seed.update(case=case, interrupted=True, forceReequip=force)
+    seed.update(case=case, interrupted=True, forceReequip=False)
     for snapshot in (seed["baseline"], authority, observed["after"], observed["tailStart"]["snapshot"]):
         snapshot["case"] = case
     seed["baseline"]["pressure"] = 24
     observed["body"].update(psiStart=24, duration=600)
     observed["actions"][-1]["duration"] = 600
-    observed.update(case=case, forceReequip=force, canceled=True, nativeDrained=True,
+    observed.update(case=case, forceReequip=False, canceled=True, nativeDrained=True,
                     nativeStopCleanup=True, nativeStop=True, bodyCommitted=False,
                     tailAfterNativeStop=True, cancelEntrypoint="ISBaseTimedAction.forceStop",
                     cancelStopSource="Vehicles/TimedActions/ISInflateTire.lua", cancelDelta=.6,
@@ -177,7 +177,7 @@ def stopped_evidence(force=False, kind="sp"):
     observed["cancelBefore"] = stopped
     for snapshot in (authority, observed["after"], observed["tailStart"]["snapshot"]):
         snapshot.update(pressure=27 if kind == "mp" else 27.1,
-                        primary=seed["oldPrimaryId"] if force else seed["pumpId"])
+                        primary=seed["pumpId"])
         snapshot["items"][0]["container"] = "root"
     observed["stopped"] = deepcopy(observed["tailStart"]["snapshot"])
     if kind == "mp":
@@ -311,10 +311,10 @@ class TireEvidence(unittest.TestCase):
         self.reject_stop(lambda s, a, e: e["body"].update(itemId=99))
         self.reject_stop(lambda s, a, e: e["body"].update(part="TireRearLeft"))
 
-    def test_force_off_retains_stopped_hands_and_force_on_restores(self):
+    def test_all_cancellations_keep_prepared_hands(self):
         self.reject_stop(lambda s, a, e: e["after"].update(primary=s["oldPrimaryId"]))
-        self.reject_stop(lambda s, a, e: e["after"].update(primary=s["pumpId"]), force=True)
-        self.reject_stop(lambda s, a, e: e.update(forceReequip=False), force=True)
+        self.reject_stop(lambda s, a, e: e["after"].update(primary=s["oldPrimaryId"]), force=True)
+        self.reject_stop(lambda s, a, e: e.update(forceReequip=True), force=True)
 
     def test_host_stop_requires_matching_cancellation_actor_transaction_and_token(self):
         for key, value in (("player", 9), ("transaction", 2), ("token", "foreign"), ("state", "completed")):

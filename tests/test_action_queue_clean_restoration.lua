@@ -254,18 +254,18 @@ end
 end
 end
 -- Ordinary native Stop cancels the whole queue. It pays no cleaning effect
--- or borrowed return; force-reequip restores only the prepared hand changes.
+-- or automatic bag/grip restoration, regardless of the obsolete option.
 for _,twoHanded in ipairs({false,true})do
 for _,force in ipairs({false,true})do
     local f=prep(kind,{force=force,twoHanded=twoHanded})
     local body=assert(f.enqueue());local reader,book=tail(f)
     drive(f,body);f.start(body);f.phase(body,'stop');f.remove(body);f.queue:tick()
-    local ticks=f.events.OnTick;ticks[#ticks]()
+    f.queue:tick()
     drive(f);unchanged(f)
     assert(f.cleanTool.container==f.inventory and f.cleaner.container==f.inventory,
         'canceled cleaning returned an unearned borrowed tool/cleaner')
-    assert(f.player.primary==(force and f.originalPrimary or f.cleanTool)
-        and f.player.secondary==(force and f.originalSecondary or twoHanded and f.cleanTool or f.cleaner),'cleaning cancellation violated force-reequip preference')
+    assert(f.player.primary==f.cleanTool
+        and f.player.secondary==(twoHanded and f.cleanTool or f.cleaner),'cleaning cancellation automatically restored old grips')
     assert(not f.queue.current and not f.player.readItem and not f.player.readCount,
         'ordinary native cleaning cancellation retained or replayed its canceled reader')
 end

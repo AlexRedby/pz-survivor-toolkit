@@ -1040,7 +1040,7 @@ local function pendingPreparation(action)
 end
 -- A verified producer can supply stronger complete-operation facts without
 -- creating a second native Equip matcher or widening ordinary pending edits.
-local fitnessEquipment={line=691,source=3809649516,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
+local fitnessEquipment={line=692,source=2153828113,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
  reader=getModFileReader,call=pcall,origin=Proof and Proof.closure,matches=Proof and Proof.matches,capture=Proof and Proof.captureBindings}
 function fitnessEquipment.inspect(action)
  if action.Type~='ISEquipWeaponAction' or type(Proof)~='table'
@@ -1346,7 +1346,7 @@ local function equipmentResources(action)
                 and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect
                 and type(equipOwner.inspect)=="function" then
                 if equipOwner.trusted==nil then equipOwner.trusted=Proof.closure(equipOwner.inspect,"ActionQueueEquip.lua")
-                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",2210240252,"PZSurvivorToolkit",true)end
+                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",2134873848,"PZSurvivorToolkit",true)end
                 if equipOwner.trusted and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect then
                     local contract
                     if nativeMode and activeDecision.nativePrepared then
@@ -2024,7 +2024,7 @@ local function clothingRemovalCapability(action,contract,source,context)
         or Proof.closure~=clothingOrigin or Proof.matches~=clothingMatches then return false end
     if clothingSourceTrusted==nil then
         clothingSourceTrusted=clothingOrigin(clothingInspect,"ActionQueueClothing.lua")
-            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",1657118573,"PZSurvivorToolkit",true)
+            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",1023516515,"PZSurvivorToolkit",true)
     end
     return clothingSourceTrusted==true
 end

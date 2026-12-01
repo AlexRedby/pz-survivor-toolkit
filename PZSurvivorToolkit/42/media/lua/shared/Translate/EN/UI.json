@@ -207,8 +207,6 @@
   "UI_PZST_EnableRestoration": "Enable automatic item return",
   "UI_PZST_RestorationReturned": "Item returned: %1",
   "UI_PZST_RestorationBlocked": "Item return blocked: %1",
-  "UI_PZST_ForceReequip": "Restore held items after cancelling",
-  "UI_PZST_ForceReequipTooltip": "When you cancel furniture repair or dismantling, restore the items you held before picking up the tools.",
   "UI_PZST_ReturnOpeningOutputs": "Return unpacked items",
   "UI_PZST_ReturnOpeningOutputsTooltip": "Return the contents to the original bag, crate, shelf or spot on the floor.",
   "UI_PZST_ReturnDismantleOutputs": "Return dismantled parts",

@@ -14,6 +14,8 @@ local clientTools={
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
     farming={paid=true,nativeOutcome=true},
+    animal={paid=true,nativeOutcome=true,workTool=true},
+    animalCare={paid=true,nativeOutcome=true,workTool=true},
     groundAction={paid=true,nativeOutcome=true,workTool=true},
     construction={paid=true,nativeOutcome=true,workTool=true},
     tire={paid=true,nativeOutcome=true},
@@ -142,9 +144,10 @@ local function command(episode,callback)
                 outcome=Toolkit.ActionQueueAcknowledgements.observe(episode.body,episode.receipt)
                 if outcome=='canceled' or outcome=='rejected' then return true end
             end
-            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and completedChild(episode) and episode.paidSnapshot
-                and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot,outcome) then
-                episode.paid=true;return true
+            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and completedChild(episode) and episode.paidSnapshot then
+                local paid,terminal=episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot,outcome,episode.receipt)
+                if paid then episode.paid=true;return true end
+                if terminal then return true end
             end
             episode.deadline=episode.deadline or getTimestampMs()+30000
             return getTimestampMs()>=episode.deadline
@@ -371,7 +374,7 @@ local function prepare(actor,target,callback,mode)
         {owner=Toolkit.ActionQueueLifecycle,keys={'prepareStop'}},
         {owner=Toolkit.ActionQueueAcknowledgements,keys={'capture','state','observe'}},
         {owner=Scrap,keys={'dispatch','cursor','observeNative','ownsPreparation','stopped'}},
-        {owner=settings,keys={'automaticRestoration','forceReequip'}},
+        {owner=settings,keys={'automaticRestoration'}},
         {owner=props,keys={'walkToAndEquip','hasScrapTool','scrapObjectViaCursor','hasRepairTool','repairObjectViaCursor'}},
         {owner=world,keys={'equip','transferIfNeeded'}},{owner=menu,keys={'wearItem','transferIfNeeded'}},
         {owner=util,keys={'newInventoryTransferAction'}},
@@ -849,18 +852,6 @@ local function observe(action)
             if episode.clientTool and episode.clientTool.equip then
                 -- These menus put away their borrowed tool without restoring a displaced grip.
                 if actor:isEquipped(item) then return end
-                if episode.mode~='musicDisassembly' and Toolkit.Settings.forceReequip() then
-                    -- A separate snapshot grants hands-only restoration on an
-                    -- ordinary stop before dispatch. Normal completion only puts the tool away.
-                    local before=Toolkit.ActionQueueEquip.restorationHands(actor)
-                    if before then
-                        local grip=before.secondary
-                        if member.primary then grip=before.primary end
-                        local shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
-                        member.cancelGrip={before=ref(grip and grip.item),shared=shared,
-                            revision=revision(actor,member.primary,shared)}
-                    end
-                end
                 member.revision=revision(actor,member.primary,false)
                 if member.revision~=nil then return {item=saved} end
                 return
@@ -887,19 +878,6 @@ local function observe(action)
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
-            if episode.mode=='weaponUpgrade' or workTool then
-                -- Record both slots so a native stop can undo only the
-                -- completed equipment prefix, including a two-handed tool.
-                member.stopHands={primary=ref(before.primary and before.primary.item),
-                    secondary=ref(before.secondary and before.secondary.item)}
-                member.stopPrimaryRevision=revision(actor,true,false)
-                member.stopSecondaryRevision=revision(actor,false,false)
-            elseif member.primary and (episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='farming' and episode.target.effect=='water') then
-                member.stopPrimaryRevision=member.revision
-                if member.shared then member.stopPrimaryRevision=revision(actor,true,false) end
-                member.stopSecondaryRevision=member.otherRevision or revision(actor,false,false)
-                member.stopBeforeSecondary=member.beforeOther or ref(before.secondary and before.secondary.item)
-            end
             if member.revision==nil then return end
             return {hands=before}
         end,
@@ -1015,15 +993,13 @@ local function ownedChild(episode,parent,action,guard,capture,observed,delay)
     if effect and not delay then ISTimedActionQueue.add(action) end
     return effect
 end
-local function equipmentReturn(episode,member,parent,action,guard,capture,observed,forceOnly)
+local function equipmentReturn(episode,member,parent,action,guard,capture,observed)
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     local effect=ownedChild(episode,parent,action,guard,capture,observed,true)
     if not effect then return end
     local loan
-    if not forceOnly then
-        for _,candidate in ipairs(episode.loans) do
-            if candidate.item.id==member.item.id and not candidate.returnPlanned then loan=candidate;break end
-        end
+    for _,candidate in ipairs(episode.loans) do
+        if candidate.item.id==member.item.id and not candidate.returnPlanned then loan=candidate;break end
     end
     if not loan then ISTimedActionQueue.add(action);return effect end
     local continuation
@@ -1078,14 +1054,14 @@ local function keepWorkTool(episode,member,parent,requested,item)
     Toolkit.ActionQueueOperations.adopt(resume,parent.toolkitQueueOperation)
     if Toolkit.ActionQueueSettlement.inheritCleanup(resume,parent) then ISTimedActionQueue.add(resume) end
 end
-local function restoreMember(episode,member,parent,forceOnly)
+local function restoreMember(episode,member,parent)
     local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
     if not live(episode) or not settlement.earned(member.handle) then return end
     local item=rootItem(episode,member.item)
     if not item then
         -- A consumed input can clear a temporary grip. Require the proven
         -- equip and the exact paid native outcome before occupying that slot.
-        if forceOnly or not episode.paid or not member.prepared
+        if not episode.paid or not member.prepared
             or member.shared or member.twoHands or not member.before
             or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
         local spent=episode.paidSnapshot.spent
@@ -1110,12 +1086,12 @@ local function restoreMember(episode,member,parent,forceOnly)
         return
     end
     if member.kind=='ISWearClothing' then
-        if forceOnly or not member.after or laterChoice(episode,member) or not sameWorn(actor,member.after) then return end
+        if not member.after or laterChoice(episode,member) or not sameWorn(actor,member.after) then return end
         local action=ISUnequipAction:new(actor,item,50)
         local function guard(value) return value==action and live(episode) and native(value,episode)
             and value.item==rootItem(episode,member.item) and sameWorn(actor,member.after) and not laterChoice(episode,member) end
         local effect=equipmentReturn(episode,member,parent,action,guard,function() return worn(actor) end,
-            function() return not actor:getWornItems():contains(item) end,forceOnly)
+            function() return not actor:getWornItems():contains(item) end)
         if not effect then return end
         local continuation
         continuation=command(episode,function()
@@ -1138,7 +1114,7 @@ local function restoreMember(episode,member,parent,forceOnly)
         return
     end
     local workTool=episode.clientTool and episode.clientTool.workTool
-    local paidHostGrip=isClient() and (workTool or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and not forceOnly and episode.paid
+    local paidHostGrip=isClient() and (workTool or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and episode.paid
     local current=hand(actor,member.primary)
     -- Native magazine and chamber packets can replace the equipped proxy or
     -- clear the temporary grip. Only an earned equip and a paid rack allow an
@@ -1206,8 +1182,8 @@ local function restoreMember(episode,member,parent,forceOnly)
     end
     local effect=equipmentReturn(episode,member,parent,action,guard,captureGrip,
         function() return same(hand(actor,member.primary),previous and member.before or false)
-            and (not member.shared or same(hand(actor,not member.primary),member.before)) end,forceOnly)
-    if member.beforeOther and not member.shared and effect and (member.twoHands or restorePrevious and not forceOnly) then
+            and (not member.shared or same(hand(actor,not member.primary),member.before)) end)
+    if member.beforeOther and not member.shared and effect and (member.twoHands or restorePrevious) then
         local otherPrimary=not member.primary
         local nextGrip
         nextGrip=command(episode,function()
@@ -1258,23 +1234,15 @@ local function groundOutputGrips(episode)
     end
 end
 local function restore(episode,parent)
-    if not live(episode) then return end
-    local complete=cleanupAllowed(episode)
-    if complete then groundOutputGrips(episode) end
-    if not complete then
-        if episode.clientTool or not Toolkit.Settings.forceReequip() then return end
-        -- A replicated removal can make the client stop first. Only its
-        -- authenticated cancelled terminal authorizes hands-only cleanup.
-        if not episode.stopped and not (episode.removalWait and episode.receipt
-            and Toolkit.ActionQueueAcknowledgements.observe(episode.body,episode.receipt)=='canceled') then return end
-    end
+    if not live(episode) or not cleanupAllowed(episode) then return end
+    groundOutputGrips(episode)
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     -- Reverse only equipment effects which were actually observed and earned.
     -- Each expansion runs after the previous native cleanup finished.
     local cursor=#episode.equipment
     local function step(owner)
         if cursor<1 then
-            if complete and live(episode) then
+            if live(episode) then
                 local ready={}
                 for _,loan in ipairs(episode.loans) do
                     if loan.returnReady and notEquipped(episode,loan) then ready[#ready+1]=loan.handle end
@@ -1291,7 +1259,7 @@ local function restore(episode,parent)
             return
         end
         local member=episode.equipment[cursor];cursor=cursor-1
-        restoreMember(episode,member,owner,not complete)
+        restoreMember(episode,member,owner)
         local nextAction
         nextAction=command(episode,function() step(nextAction) end)
         ops.adopt(nextAction,owner.toolkitQueueOperation)
@@ -1419,6 +1387,14 @@ local function runBoundTool(mode, source, callback, actor, target, binding, ...)
     local ok,episode=pcall(prepare,actor,target,callback,mode)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+function Scrap.animal(callback, actor, target, binding, ...)
+    return runBoundTool('animal','ActionQueueAnimalRestoration.lua',callback,actor,target,binding,...)
+end
+
+function Scrap.animalCare(callback, actor, target, binding, ...)
+    return runBoundTool('animalCare','ActionQueueAnimalCareRestoration.lua',callback,actor,target,binding,...)
 end
 
 function Scrap.groundAction(callback, actor, target, binding, ...)
@@ -2104,142 +2080,24 @@ local function preserveRemovedTarget(episode,action,queue)
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
     return episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
 end
-local function equipmentStop(action,queue,episode)
-    local owner=episode.attachmentOwner or episode
-    if owner.invalid or owner.token~=action.toolkitQueueOperation or not live(owner) then return end
-    local body=action[bodyMarker]==episode
-    if body and (episode.body~=action or not episode.paidSnapshot or episode.completed or episode.performEntered) then return end
-    local first,expectedPrimary,expectedSecondary
-    for _,member in ipairs(owner.equipment) do
-        if member.prepared and member.stopHands and Toolkit.ActionQueueSettlement.earned(member.handle) then
-            local before=member.stopHands
-            if first and (not same(before.primary and before.primary.item,expectedPrimary)
-                or not same(before.secondary and before.secondary.item,expectedSecondary)) then return end
-            first=first or member
-            if member.primary then expectedPrimary,expectedSecondary=member.item,member.afterOther
-            else expectedPrimary,expectedSecondary=member.afterOther,member.item end
-        end
-    end
-    if not first then return end
-    local primary,secondary=rootItem(owner,expectedPrimary),rootItem(owner,expectedSecondary)
-    if expectedPrimary and not primary or expectedSecondary and not secondary then return end
-    local pickup=action.Type=='ISInventoryTransferAction' and action[memberMarker]==owner
-        and action.destContainer==owner.root and Toolkit.ActionQueuePolicy.isCarriedContainer(action.srcContainer,owner.actor)
-        and Toolkit.ActionQueuePolicy.isOrdinaryTransfer(action) and action.item~=primary and action.item~=secondary
-    local stops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
-    return stops.capture(action,queue,{
-        live=function() return live(owner) end,
-        native=function(row) return native(row,episode) end,
-        root=function(saved) return rootItem(owner,saved) end,
-        revision=function(isPrimary) return revision(owner.actor,isPrimary,false) end,
-        before=first.stopHands,shared=first.shared,primary=primary,secondary=secondary,
-        primaryRevision=first.stopPrimaryRevision,secondaryRevision=first.stopSecondaryRevision,
-        deferSecondary=isClient(),receipt=body and episode.receipt or nil,stoppedPickup=pickup and action or nil,
-    })
-end
-
--- Native cancellation clears Java's action list after Base.stop returns. The
--- optional hands-only continuation waits for that clear and never restores bags,
--- clothing, outputs or the cancelled world action.
-function Scrap.nativeReset(action,queue,nativeStop)
-    local episode=action[bodyMarker] or action[childMarker]
-    local attachment=episode or action[memberMarker]
-    if attachment and (attachment.mode=='weaponUpgrade' or attachment.clientTool and attachment.clientTool.workTool) then
-        if nativeStop then return equipmentStop(action,queue,attachment) end
-        return
-    end
-    if not episode or #episode.equipment~=1 then return end
-    local member=episode.equipment[1]
-    if not member.prepared or member.kind~='ISEquipWeaponAction' or not member.primary or member.twoHands then return end
-    local receipt=episode.receipt
-    if episode.mode=='firearm' then
-        -- The paid equip owns only the old grip. A generated rack has its
-        -- own cancellation receipt even though it shares the insert's token.
-        if not nativeStop or episode.invalid or not episode.paidSnapshot
-            or action.toolkitQueueOperation~=episode.token or not same(action.gun,member.item)
-            or not Toolkit.ActionQueueSettlement.earned(member.handle) then return end
-        if action==episode.nativeChild then
-            if episode.childCompleted or not episode.completed
-                or not episode.target.binding.acceptsChild(episode.target,action) then return end
-            receipt=episode.childReceipt
-        elseif action~=episode.body or episode.completed or episode.performEntered then return end
-    elseif episode.mode=='tire' then
-        -- Native update/serverStop own partial pressure. Only the earned grip
-        -- survives cancellation; no completed tire result or pump return is due.
-        if not nativeStop or episode.invalid or action~=episode.body or not episode.paidSnapshot
-            or episode.completed or episode.performEntered or action.toolkitQueueOperation~=episode.token
-            or not same(action.item,member.item) or not Toolkit.ActionQueueSettlement.earned(member.handle) then return end
-    elseif episode.mode=='farming' and episode.target.effect=='water' then
-        if not episode.paidSnapshot or episode.completed or episode.performEntered
-            or type(action.usesUsed)~='number' or action.usesUsed<1 or not same(action.item,member.item) then return end
-    else return end
-    local item=rootItem(episode,member.item)
-    local other=rootItem(episode,member.afterOther)
-    if not item or (member.afterOther and not other) then return end
-    local nativeStops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
-    local actor=episode.actor
-    return nativeStops.capture(action,queue,{
-        live=function() return live(episode) and rootItem(episode,member.item)==item
-            and (not member.afterOther or rootItem(episode,member.afterOther)==other) end,
-        native=function(row) return native(row,episode) end,
-        root=function(saved) return rootItem(episode,saved) end,
-        revision=function(primary) return revision(actor,primary,false) end,
-        before={primary=member.before,secondary=member.stopBeforeSecondary},
-        shared=member.shared,primary=item,secondary=other,
-        primaryRevision=member.stopPrimaryRevision,secondaryRevision=member.stopSecondaryRevision,
-        restorePrimary=true,restoreSecondary=member.shared or member.beforeOther~=nil or isClient(),
-        deferSecondary=isClient(),
-        receipt=receipt,
-    })
-end
-
 function Scrap.stopped(action,queue)
     local episode=action[bodyMarker] or action[memberMarker] or action[childMarker]
     if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not owned(episode) then return end
     -- The server may have removed the target before Done reaches this client.
     -- The admitted body's receipt still protects later actions after opt-out.
     if preserveRemovedTarget(episode,action,queue) then return end
-    if not enabled(episode.actor) then return end
-    episode.stopped=true
-    if episode.clientTool and (episode.mode=='musicDisassembly' or episode.performEntered or not episode.clientTool.equip) then return end
-    if queue.toolkitGroupCancel or queue.toolkitCancel or not Toolkit.Settings.forceReequip() or episode.stopScheduled then return end
-    episode.stopScheduled=true
-    local list=queue.queue
-    local generation=(queue.toolkitOperationGeneration or 0)+1
-    local function tick()
-        if not live(episode) or not Toolkit.Settings.forceReequip() or ISTimedActionQueue.queues[episode.actor]~=queue or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation then Events.OnTick.Remove(tick);return end
-        if queue.current or list[1] or episode.actor:hasTimedActions() then return end
-        if episode.actor:isPlayerMoving() or episode.actor:pressedMovement(false) then return end
-        Events.OnTick.Remove(tick)
-        -- Only snapshots of paid equipment survive; a fresh native command owns
-        -- this post-stop attempt, never the cancelled operation's item returns.
-        for index=#episode.equipment,1,-1 do
-            local member=episode.equipment[index]
-            local grip=episode.clientTool and member.cancelGrip or member
-            if member.kind=='ISEquipWeaponAction' and member.prepared and (not episode.clientTool or member.cancelGrip)
-                and grip.revision~=nil and revision(episode.actor,member.primary,grip.shared)==grip.revision then
-                local item,previous=rootItem(episode,member.item),rootItem(episode,grip.before)
-                if item and (previous or not grip.before) and hand(episode.actor,member.primary)==item and not laterChoice(episode,member)
-                    and (not grip.shared or same(hand(episode.actor,not member.primary),member.afterOther)) then
-                    Toolkit.ActionQueueOperations.run(function()
-                        local restoreAction=previous and ISEquipWeaponAction:new(episode.actor,previous,50,member.primary,grip.shared)
-                            or ISUnequipAction:new(episode.actor,item,50)
-                        ISTimedActionQueue.add(restoreAction)
-                        if (member.twoHands or episode.mode=='ashes') and member.beforeOther and not member.shared then
-                            local function restoreSecondary()
-                                if not live(episode) or not Toolkit.Settings.forceReequip()
-                                    or revision(episode.actor,member.primary,false)~=member.revision
-                                    or not same(hand(episode.actor,member.primary),member.before) then return end
-                                local other=previousOtherHand(episode,member)
-                                if other then ISTimedActionQueue.add(ISEquipWeaponAction:new(episode.actor,other,50,not member.primary,false)) end
-                            end
-                            ISTimedActionQueue.add(command(episode,restoreSecondary))
-                        end
-                    end)
-                end
-            end
+    -- Stock SP watering signals the last sip through forceStop. Only the
+    -- witnessed natural endpoint may advance the existing cleanup and tail.
+    if episode.mode=='animalCare' and episode.body==action and not episode.stopped
+        and not queue.toolkitCancel and not queue.toolkitGroupCancel and not queue.toolkitResume
+        and not queue.toolkitStopIntent and not queue.toolkitOutcomeWait and live(episode) then
+        local binding=episode.target.binding
+        if binding.normalStop(action,episode.target,episode.paidSnapshot,queue)
+            and Toolkit.ActionQueueLifecycle.prepareStop(queue,action,'animal-watering-finished','action') then
+            episode.paid,episode.completed=true,true
+            return
         end
     end
-    Events.OnTick.Add(tick)
+    episode.stopped=true
 end
 return Scrap

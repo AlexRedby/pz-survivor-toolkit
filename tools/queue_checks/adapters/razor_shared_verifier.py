@@ -28,8 +28,10 @@ def check_case(row, selection, prepared, verified):
         errors.extend(base.editor_errors(ev, selection)); errors.extend(base.hand_seed_errors(ev.get('handSeed'), ids))
         roles = {}
         for action in ev['actions']: roles.setdefault(action['role'], []).append(action)
-        required = {'pickup', 'preparationEquip', 'trim', 'second', 'tail', 'command', 'restore'}
-        if not unavailable: required.add('returned')
+        required = {'pickup', 'preparationEquip', 'trim', 'second', 'tail', 'command'}
+        if not canceled:
+            required.add('restore')
+            if not unavailable: required.add('returned')
         if 'approach' in roles: required.add('approach')
         if set(roles) != required or any(len(values) != 1 for role, values in roles.items() if role != 'command'):
             raise ValueError('Shared native producer/cleanup topology differs')
@@ -37,8 +39,10 @@ def check_case(row, selection, prepared, verified):
         if len(set(refs)) != len(refs): raise ValueError('Shared native action identity duplicated')
         get = lambda role: roles[role][0]
         first, second, tail = (get(role) for role in ('trim', 'second', 'tail'))
+        cleanup_start = tail['startedAt'] if canceled else get('restore')['startedAt']
+        if canceled: errors.extend(base.canceled_cleanup_errors(roles))
         errors.extend(base.producer_errors(ev, roles, ids))
-        for role in ('pickup', 'preparationEquip', 'trim', 'second', 'tail', 'restore'):
+        for role in ('pickup', 'preparationEquip', 'trim', 'second', 'tail') + (() if canceled else ('restore',)):
             action = get(role)
             item = 'tail' if role == 'tail' else 'previous' if role == 'restore' else 'razor'
             if (action.get('type') != ('ISCutHair' if role == 'second' else base.ACTION_TYPES[role])
@@ -65,7 +69,7 @@ def check_case(row, selection, prepared, verified):
                 or not number(boundary.get('delta')) or not 0 < boundary['delta'] < 1
                 or boundary['snapshot']['primary'] != ids['items']['razor']['id']
                 or boundary['snapshot']['appearance']['beard'] != (ids['initialBeard'] if canceled else ids['targetBeard'])
-                or not second['startedAt'] <= boundary['at'] <= get('restore')['startedAt'] <= tail['startedAt']):
+                or not second['startedAt'] <= boundary['at'] <= cleanup_start <= tail['startedAt']):
             errors.append('Shared tool was not held for admitted second consumer before cleanup')
         if canceled:
             cancel_evidence = {key: value for key, value in ev.items() if key not in ('origin', 'originReplica', 'blocked', 'keep')}
@@ -79,7 +83,7 @@ def check_case(row, selection, prepared, verified):
                 or origin.get('kind') != ('unavailable' if unavailable else 'full')
                 or origin.get('bagId') != ids['bag']['id'] or origin.get('itemId') != ids['items']['razor']['id']
                 or origin.get('itemType') != 'Base.Scissors' or origin.get('requestedAt') != boundary['at']
-                or not boundary['at'] <= origin['at'] <= get('restore')['startedAt']
+                or not boundary['at'] <= origin['at'] <= cleanup_start
                 or origin.get('roomBefore') is not True or origin.get('capacityBefore', 0) <= 0
                 or before['primary'] != ids['items']['razor']['id']
                 or before['appearance']['beard'] != (ids['initialBeard'] if canceled else ids['targetBeard'])):
@@ -89,18 +93,22 @@ def check_case(row, selection, prepared, verified):
                 errors.append('Shared origin removal had no authoritative physical effect')
         elif origin.get('capacityAfter') != 0 or origin.get('roomAfter') is not False or before != after:
             errors.append('Shared origin capacity intervention differs')
-        debts, blocked = ev['debts'], ev['blocked']
-        if (len(debts) != 1 or debts != blocked['debts'] or debts[0].get('itemId') != ids['items']['razor']['id']
-                or debts[0].get('itemType') != 'Base.Scissors' or debts[0].get('state') != 'blocked'
-                or not debts[0].get('reason')):
-            errors.append('Shared retained tool lacks exact blocked debt')
-        if selection.get('options', {}).get('queue_editor_enabled', True):
-            if (blocked['ui'].get('visible') is not True or blocked['ui'].get('id') != debts[0]['id']
-                    or blocked['ui'].get('itemId') != ids['items']['razor']['id']
-                    or blocked['ui'].get('reason') != debts[0]['reason'] or not blocked['ui'].get('tooltip')):
-                errors.append('Shared retained tool lacks exact visible blocked reason')
-        elif blocked['ui'] != dict(source='disabled-editor', visible=False, id=False, itemId=False, reason=False, tooltip=False):
-            errors.append('Disabled editor control invented visible blocked UI')
+        debts, blocked = ev['debts'], ev.get('blocked')
+        if canceled:
+            if debts != [] or blocked is not None or 'keep' in ev:
+                errors.append('Canceled first consumer invented a blocked loan for its independent successor')
+        else:
+            if (len(debts) != 1 or debts != blocked['debts'] or debts[0].get('itemId') != ids['items']['razor']['id']
+                    or debts[0].get('itemType') != 'Base.Scissors' or debts[0].get('state') != 'blocked'
+                    or not debts[0].get('reason')):
+                errors.append('Shared retained tool lacks exact blocked debt')
+            if selection.get('options', {}).get('queue_editor_enabled', True):
+                if (blocked['ui'].get('visible') is not True or blocked['ui'].get('id') != debts[0]['id']
+                        or blocked['ui'].get('itemId') != ids['items']['razor']['id']
+                        or blocked['ui'].get('reason') != debts[0]['reason'] or not blocked['ui'].get('tooltip')):
+                    errors.append('Shared retained tool lacks exact visible blocked reason')
+            elif blocked['ui'] != dict(source='disabled-editor', visible=False, id=False, itemId=False, reason=False, tooltip=False):
+                errors.append('Disabled editor control invented visible blocked UI')
         if not unavailable:
             replica = ev.get('originReplica')
             if kind == 'mp':
@@ -112,7 +120,7 @@ def check_case(row, selection, prepared, verified):
                     errors.append('Shared Host capacity replica lacks exact authoritative second-consumer confirmation')
             elif replica is not None:
                 errors.append('Shared SP invented capacity replica intervention')
-            errors.extend(base.denied_return_errors(get('returned'), ev, ids, kind))
+            if not canceled: errors.extend(base.denied_return_errors(get('returned'), ev, ids, kind))
         at_tail = base.expected(ids, kind == 'sp'); at_tail.pop('authority')
         at_tail['tail']['pages'] = at_tail['tail']['characterPages'] = ids['items']['tail']['initial']
         if (ev['tailBoundary']['snapshot'] != at_tail or ev['tailBoundary']['debts'] != debts

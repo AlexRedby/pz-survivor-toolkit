@@ -9,7 +9,6 @@ PREFIX = '[VEHICLE_TIRE_RESTORATION] '
 def check_case(seed, authority, evidence, kind, native_stop=None):
     issues = []
     interrupted = seed['case'] in ('inflate-stop-force-off', 'inflate-stop-force-on')
-    force = seed['case'] == 'inflate-stop-force-on'
     inflate = seed['case'] != 'deflate-bare'
     before, after, body, tail = seed['baseline'], evidence['after'], evidence['body'], evidence['tailStart']['snapshot']
     target = before['capacity'] if inflate else 0
@@ -39,7 +38,7 @@ def check_case(seed, authority, evidence, kind, native_stop=None):
                 or any(snapshot[k] != before[k] for k in ('capacity', 'partCondition', 'tireId', 'tireType', 'wheelIndex'))):
             issues.append('Exact target tire, worn source bag or condition changed')
         hands = (seed['oldPrimaryId'], seed['oldSecondaryId'])
-        if interrupted and snapshot is not before and not force:
+        if interrupted and snapshot is not before:
             hands = (seed['pumpId'], evidence['cancelBefore']['secondary'])
         if (snapshot['primary'], snapshot['secondary']) != hands:
             issues.append('Original hands were not restored before independent tail')
@@ -114,7 +113,7 @@ def check_stop(seed, evidence, kind, start, target):
     issues = []
     before, after = evidence['cancelBefore'], evidence['after']
     if (seed['interrupted'] is not True or evidence['forceReequip'] is not seed['forceReequip']
-            or seed['forceReequip'] is not seed['case'].endswith('-on')
+            or seed['forceReequip'] is not False
             or any(evidence[key] is not True for key in ('canceled', 'nativeDrained', 'nativeStopCleanup', 'nativeStop', 'tailAfterNativeStop'))
             or evidence['bodyCommitted'] is not False
             or evidence['cancelEntrypoint'] != 'ISBaseTimedAction.forceStop'

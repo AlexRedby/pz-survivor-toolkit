@@ -348,7 +348,7 @@ for _,editor in ipairs({true,false})do
     assertReader(f,tail,book)
 end
 -- Native Stop never earns an optional return, even after someone else changes
--- that tile. Force restores the displaced original grips only.
+-- that tile or the obsolete ForceReequip option was enabled.
 for _,editor in ipairs({true,false})do
 for _,client in ipairs({false,true})do
 for _,force in ipairs({false,true})do
@@ -359,12 +359,12 @@ for _,force in ipairs({false,true})do
     f.ground.data.shovelled=true
     f.phase(a,'stop');f.remove(a)
     if client then f.acknowledge(a,'canceled')end
-    f.queue:tick();local ticks=f.events.OnTick;ticks[#ticks]();drive(f)
+    f.queue:tick();drive(f)
     assert(not f.ground.payments and not f.fillPayments and f.sack.used==0.25
         and f.sack.container==f.inventory and f.shovel.container==f.inventory
-        and f.player.primary==(force and f.originalPrimary or f.shovel)
-        and f.player.secondary==(force and f.originalSecondary or f.shovel)
-        and not f.player.readItem and not f.queue.current,'canceled ground action manufactured payment/return or lost force hand policy')
+        and f.player.primary==f.shovel
+        and f.player.secondary==f.shovel
+        and not f.player.readItem and not f.queue.current,'canceled ground action manufactured payment or automatically restored borrowed gear')
 end
 end
 end

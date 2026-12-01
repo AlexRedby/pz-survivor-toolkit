@@ -25,7 +25,8 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Cover animal care and butchering together. Follow the actual knife, container and feed item through completion and cancellation.
+  - Qualify completion-only returns in the affected grooming, crafting, Fitness and consumable banks. Use the existing grouped cases for interrupted preparation, partial effects and normal completion.
+  - Qualify the remaining animal paths in the acceptance table, including knives on the butcher hook, a dung rake and care at the trough or hutch. Preserve partial native effects when interrupted.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries
@@ -234,7 +235,7 @@ These are implementation and verification gaps, not evidence that every action u
 - [ ] Extend the generated edit oracle and existing scenario matrix to native partial completion, cleanup, replaced resources and delayed/duplicate outcomes. Gate each additional consumable/transfer adapter on exact conservation and at-most-once effects, without enumerating every pair of action names.
 - [ ] Replace remaining generic family-specific dependency denials with exact prerequisite/resource details as those adapters acquire verified effect contracts. Preserve independent edits around genuinely unrelated work.
 
-- [ ] Gate remaining animal terminal stops on exact success branches: luring calls `stop` and then `forceStop` in SP and feeds the whole lured list; milking shares its endpoint with stress and bucket failures; blood collection calls base stop without native removal; hutch cleaning checks missing water before zero dirt. Shearing needs separate wool/tool/charge and stress proofs because its false result covers several causes. Require source-backed and SP/Host exact-yield/no-replay cases before registration; keep these producers on their native path.
+- [ ] Gate remaining animal terminal stops on exact success branches: luring calls `stop` and then `forceStop` in SP and feeds the whole lured list; milking shares its endpoint with stress and bucket failures; blood collection calls base stop without native removal; hutch cleaning checks missing water before zero dirt. Require source-backed and SP/Host exact-yield/no-replay cases before registration; keep these producers on their native path.
 
 - [ ] Extend live SP/MP gates for the shared lifecycle to the remaining families: unavailable target, late continuation, exact consumption and independent tail, before replacing their local completion intercepts.
 - [ ] Check the shared outcome protocol with two real MP clients during reset/death/disconnect, byte ID reuse, late and duplicate responses, and network delays; supplement the already completed boundary checks using native Java/Lua fixtures.

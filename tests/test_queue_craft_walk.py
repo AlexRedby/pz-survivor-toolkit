@@ -1,4 +1,4 @@
-"""Pinned craft requires genuine native walking and exact physical returns."""
+"""Pinned craft requires genuine native movement and exact inventory disposition."""
 import copy
 import json
 from pathlib import Path
@@ -25,18 +25,18 @@ class CraftWalkTests(unittest.TestCase):
             tools = [base, base+1]; bags = [base+2, base+3]
             running = case == craft.RUN_PICKUP_CASE
             complete = case == 'complete-pinned-tools'; blocked = case == 'walk-pinned-full'
-            kept = case == 'walk-editor-keep-saw'; retained = blocked or kept
+            kept = case == 'walk-editor-keep-saw'
             prep = dict(case=case, tools=tools, bags=bags, material=base+4, book=base+5,
                         outputs=0, materialCondition=10, materialUses=0, outputBaseline=[], sparePlanks=[],
                         playerId=42 if kind == 'mp' else -1,
                         toolMeta=[dict(id=id, kind=tool, condition=10, uses=0)
                                   for id, tool in zip(tools, ('Base.Saw', 'Base.HandDrill'))])
-            returned = tools[1:] if retained else tools
+            returned = tools if complete else []
             receipt = dict(case=case, materialId=prep['material'], materialPresent=not complete,
                            materialCondition=10, materialUses=0, consumed=int(complete), outputs=int(complete),
                            outputIds=[900] if complete else [], toolsReturned=len(returned), sparePlanks=[], fullOrigin=blocked,
-                           resources=[dict(meta, sourceId=bags[i], sourceCount=int(not retained or i != 0),
-                                           rootCount=int(retained and i == 0)) for i, meta in enumerate(prep['toolMeta'])])
+                           resources=[dict(meta, sourceId=bags[i], sourceCount=int(complete),
+                                           rootCount=int(not complete)) for i, meta in enumerate(prep['toolMeta'])])
             row = dict({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'}, event='case',
                        id=case, status='passed', producer='CraftChainRecipes.enqueue', queueEnabled=enabled,
                        toolIds=tools, pickupIds=tools, returnIds=returned, returnStarts=returned,
@@ -47,18 +47,17 @@ class CraftWalkTests(unittest.TestCase):
             if enabled:
                 row.update(instantActions=False, pauseOnFocusLoss=False, craftChainsEnabled=True, foreignReturnProvider=False,
                            eventTrace=['pickup-saw', 'pickup-drill', 'craft-progress'] + (['keep-saw'] if kept else []) +
-                                      ['walk-input', 'native-stop'] + (['return-drill'] if kept else ['return-saw', 'return-drill']))
+                                      ['walk-input', 'native-stop'])
                 if running:
                     row.update(runObserved=True, pickup=dict(itemId=tools[1], sourceId=bags[1], firstId=tools[0],
                                firstConfirmed=True, sourcePresent=True, rootPresent=False, started=True, craftStarted=False,
                                stopOnRun=True, progress=.1, duration=50, transaction=7 if kind=='mp' else 0,
-                               watchEnrolled=kind=='mp',
+                               watchEnrolled=False,
                                done=False, rejected=False, stopEntry=dict(transaction=7 if kind=='mp' else 0,
                                done=False, rejected=False, current=True, sourcePresent=True, rootPresent=False),
                                stopTransaction=0, stopDone=False, stopRejected=False, finalTransaction=0,
                                finalDone=False, finalRejected=False),
-                               eventTrace=['pickup-saw', 'pickup-drill', 'drill-progress', 'run-input', 'native-stop',
-                                           'return-saw', 'return-drill'])
+                               eventTrace=['pickup-saw', 'pickup-drill', 'drill-progress', 'run-input', 'native-stop'])
                 if kept:
                     row.update(keptId=tools[0], keptSourceId=bags[0], siblingId=tools[1], siblingSourceId=bags[1],
                                keepSucceeded=True, keptRowPending=True, keptRowRemoved=True, siblingPreserved=True,
@@ -108,12 +107,12 @@ class CraftWalkTests(unittest.TestCase):
             evidence = self.evidence();evidence[0][1][key] = value
             with self.subTest(key=key):
                 self.assertTrue(self.verify(evidence=evidence)['issues'])
-        for mutation in ('wrong-source', 'changed-tool', 'duplicate-tool', 'blocked-sibling', 'blocked-return', 'authority-only'):
+        for mutation in ('wrong-source', 'changed-tool', 'duplicate-tool', 'unexpected-sibling-return', 'blocked-return', 'authority-only'):
             rows, raw = self.evidence(); receipt = raw[-1][1]
             if mutation == 'wrong-source': receipt['resources'][1]['sourceId'] = receipt['resources'][0]['sourceId']
             elif mutation == 'changed-tool': receipt['resources'][1]['condition'] -= 1
             elif mutation == 'duplicate-tool': receipt['resources'][0]['sourceCount'] = 1
-            elif mutation == 'blocked-sibling': receipt['resources'][1].update(sourceCount=0, rootCount=1)
+            elif mutation == 'unexpected-sibling-return': receipt['resources'][1].update(sourceCount=1, rootCount=0)
             elif mutation == 'blocked-return': rows[-1]['returnStarts'] = rows[-1]['toolIds']
             else: receipt['toolsReturned'] = 2
             if mutation != 'authority-only': rows[-1].update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
@@ -164,6 +163,7 @@ class CraftWalkTests(unittest.TestCase):
             local selected='walk-pinned-tools'
             local function case()return selected end
             local function running()return false end
+            local function walking()return selected~='complete-pinned-tools'end
             local queue={queue={}}
             local function q()return queue end
             local moving=true
@@ -178,22 +178,20 @@ class CraftWalkTests(unittest.TestCase):
                 accepted=true
             end
             gate();assert(not accepted,'idle during movement paid settlement')
-            moving=false;gate();assert(not accepted,'missing actual returns paid settlement')
+            moving=false;gate();assert(not accepted,'interrupted native idle skipped quiet interval')
+            clock=1250;gate();assert(accepted,'stationary interrupted work did not settle without returns')
+            assert(items[101].container==root and items[102].container==root,'interruption moved a tool')
+            starts={102};assert(not pcall(returnsFinished),'interrupted work accepted an automatic return')
+            starts={};selected='walk-pinned-full';assert(returnsFinished(),'blocked origin required an unearned return')
+            selected='walk-editor-keep-saw';assert(returnsFinished(),'explicit Keep required an automatic sibling return')
+            starts={101};assert(not pcall(returnsFinished),'waived saw return was resurrected')
+            selected='complete-pinned-tools';starts={};returned={};accepted=false;settledSince=nil
+            gate();assert(not accepted,'completed craft settled without its real returns')
             starts={101,102};returned={[101]=true,[102]=true}
             items[101].container=first;items[102].container=second
             gate();assert(not accepted,'completed returns skipped quiet interval')
-            clock=1250;gate();assert(accepted,'stationary finished returns did not settle')
-            starts={101,101,102}
-            assert(not pcall(returnsFinished),'duplicate native return was hidden')
-            starts={102};returned={[102]=true};selected='walk-pinned-full'
-            items[101].container=root
-            assert(returnsFinished(),'blocked tool root plus sibling return did not settle')
-            starts={101,102};returned[101]=true
-            assert(not pcall(returnsFinished),'blocked source accepted forbidden return')
-            selected='walk-editor-keep-saw';starts={102};returned={[102]=true}
-            assert(returnsFinished(),'explicit Keep saw plus completed drill return did not settle')
-            starts={101,102};returned[101]=true
-            assert(not pcall(returnsFinished),'waived saw return was resurrected')
+            clock=1500;gate();assert(accepted,'stationary completed craft returns did not settle')
+            starts={101,101,102};assert(not pcall(returnsFinished),'duplicate native return was hidden')
         """)
 
     def test_editor_on_native_walk_and_exact_saw_keep_sp_host(self):
@@ -236,11 +234,11 @@ class CraftWalkTests(unittest.TestCase):
                 self.assertTrue(self.verify(evidence=evidence, enabled=True)['issues'])
 
     def test_editor_on_server_endpoints_and_intact_material_are_required(self):
-        for mutation in ('saw-returned', 'drill-root', 'wrong-origin', 'changed-saw', 'changed-material',
+        for mutation in ('saw-returned', 'drill-returned', 'wrong-origin', 'changed-saw', 'changed-material',
                          'consumed', 'output', 'authority-only'):
             rows, raw = self.evidence('mp', enabled=True); receipt = raw[3][1]
             if mutation == 'saw-returned': receipt['resources'][0].update(sourceCount=1, rootCount=0)
-            elif mutation == 'drill-root': receipt['resources'][1].update(sourceCount=0, rootCount=1)
+            elif mutation == 'drill-returned': receipt['resources'][1].update(sourceCount=1, rootCount=0)
             elif mutation == 'wrong-origin': receipt['resources'][1]['sourceId'] = receipt['resources'][0]['sourceId']
             elif mutation == 'changed-saw': receipt['resources'][0]['condition'] = 9
             elif mutation == 'changed-material': receipt['materialCondition'] = 9
@@ -259,28 +257,40 @@ class CraftWalkTests(unittest.TestCase):
         for key, value in [('firstConfirmed', False), ('sourcePresent', False), ('rootPresent', True),
                            ('started', False), ('craftStarted', True), ('progress', 0), ('duration', 0),
                            ('itemId', 1), ('sourceId', 1), ('transaction', 0), ('done', True), ('rejected', True),
-                           ('watchEnrolled', False), ('watchEnrolled', None), ('watchEnrolled', 1)]:
+                           ('watchEnrolled', True), ('watchEnrolled', None), ('watchEnrolled', 1)]:
             evidence = self.evidence('mp', enabled=True); evidence[0][-1]['pickup'][key] = value
             with self.subTest(key=key):
                 self.assertTrue(self.verify('mp', evidence, enabled=True)['issues'])
-        for key, value in [('runObserved', False), ('craftProgress', True), ('returnStarts', []),
+        for key, value in [('runObserved', False), ('craftProgress', True), ('returnStarts', [140]),
                            ('eventTrace', ['run-input', 'native-stop'])]:
             evidence = self.evidence('mp', enabled=True); evidence[0][-1][key] = value
             with self.subTest(key=key):
                 self.assertTrue(self.verify('mp', evidence, enabled=True)['issues'])
-        for mutation in ('drill-root', 'saw-root', 'material-changed', 'output'):
+        for kind in ('sp', 'mp'):
+            for source_count in (0, 1):
+                rows, raw = self.evidence(kind, enabled=True); receipt = raw[-1][1]
+                receipt['resources'][1].update(sourceCount=source_count, rootCount=1-source_count)
+                receipt['toolsReturned'] = source_count
+                rows[-1].update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                with self.subTest(kind=kind, source_count=source_count):
+                    self.assertEqual([], self.verify(kind, (rows, raw), enabled=True)['issues'])
+        for mutation in ('drill-missing', 'drill-duplicated', 'saw-returned', 'material-changed', 'output', 'false-return-count', 'malformed-source-count'):
             rows, raw = self.evidence('mp', enabled=True); receipt = raw[-1][1]
-            if mutation == 'drill-root': receipt['resources'][1].update(sourceCount=0, rootCount=1)
-            elif mutation == 'saw-root': receipt['resources'][0].update(sourceCount=0, rootCount=1)
+            if mutation == 'drill-missing': receipt['resources'][1].update(sourceCount=0, rootCount=0)
+            elif mutation == 'drill-duplicated': receipt['resources'][1].update(sourceCount=1, rootCount=1)
+            elif mutation == 'saw-returned': receipt['resources'][0].update(sourceCount=1, rootCount=0)
             elif mutation == 'material-changed': receipt['materialCondition'] = 9
+            elif mutation == 'malformed-source-count': receipt['resources'][1]['sourceCount']='one'
+            elif mutation == 'false-return-count':
+                receipt['resources'][1].update(sourceCount=1, rootCount=0);receipt['toolsReturned']=True
             else: receipt.update(outputs=1, outputIds=[900])
             rows[-1].update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
             with self.subTest(mutation=mutation):
                 self.assertTrue(self.verify('mp', (rows, raw), enabled=True)['issues'])
-        rows, raw = self.evidence('mp', enabled=True)
-        rows[-1].update(returnIds=[rows[-1]['toolIds'][0]], returnStarts=[rows[-1]['toolIds'][0]])
-        rows[-1]['eventTrace'].remove('return-drill')
-        self.assertEqual([], self.verify('mp', (rows, raw), enabled=True)['issues'])
+        for field in ('returnIds', 'returnStarts'):
+            rows, raw = self.evidence('mp', enabled=True)
+            rows[-1][field] = [rows[-1]['toolIds'][0]]
+            self.assertTrue(self.verify('mp', (rows, raw), enabled=True)['issues'])
 
     def test_host_pickup_watch_forwarder_preserves_result_and_restores_optional_global(self):
         from lupa.lua51 import LuaRuntime
@@ -313,6 +323,95 @@ class CraftWalkTests(unittest.TestCase):
             config.kind='sp';pzWatchInterruptedPickup=original;pickupEvidence={}
             observePickupWatch(owned)
             assert(pzWatchInterruptedPickup==original and pickupEvidence.watchEnrolled==nil)
+        """)
+
+    def test_native_fixture_conserves_exact_tools_at_interrupted_pickup_endpoints(self):
+        from lupa.lua51 import LuaRuntime
+        lua = LuaRuntime()
+        lua.globals().fixturePath = str(ROOT / 'tests/native_queue/craft/shared/QueueCraftWalkFixture.lua')
+        lua.execute("""
+            instanceof=function(item,kind)return item.class==kind end
+            local Fixture=assert(loadfile(fixturePath))()
+            local function container()
+                local c={items={}}
+                c.getItems=function(self)return {size=function()return #self.items end,
+                    get=function(_,index)return self.items[index+1]end}end
+                c.getItemById=function(self,id)
+                    for _,item in ipairs(self.items)do
+                        if item.id==id then return item end
+                        if item.class=='InventoryContainer'then
+                            local nested=item.inner:getItemById(id);if nested then return nested end
+                        end
+                    end
+                end
+                c.hasRoomFor=function()return false end
+                return c
+            end
+            local function move(item,destination)
+                if item.container then
+                    for index,value in ipairs(item.container.items)do
+                        if value==item then table.remove(item.container.items,index);break end
+                    end
+                end
+                item.container=destination
+                if destination then destination.items[#destination.items+1]=item end
+            end
+            local function item(id,kind,destination)
+                local value={id=id,kind=kind,condition=10,data={}}
+                value.getID=function(self)return self.id end
+                value.getFullType=function(self)return self.kind end
+                value.getContainer=function(self)return self.container end
+                value.getCondition=function(self)return self.condition end
+                value.getModData=function(self)return self.data end
+                move(value,destination);return value
+            end
+            local function state(case)
+                local root=container()
+                local bags={}
+                for index=1,2 do
+                    local bag=item(200+index,'Base.Bag_Schoolbag',root)
+                    bag.class='InventoryContainer';bag.inner=container()
+                    bag.getItemContainer=function(self)return self.inner end
+                    bags[index]=bag
+                end
+                local tools={item(101,'Base.Saw',root),item(102,'Base.HandDrill',root)}
+                local metadata={}
+                for index,tool in ipairs(tools)do metadata[index]={id=tool.id,kind=tool.kind,condition=10,uses=0}end
+                return {case=case,root=root,bags=bags,toolMeta=metadata,material=item(301,'Base.Plank',root),
+                    materialCondition=10,materialUses=0,outputBaseline={},sparePlanks={},
+                    fullOrigin=case=='walk-pinned-full'},tools
+            end
+            for _,client in ipairs({false,true})do
+                isClient=function()return client end
+                for _,case in ipairs({'walk-pinned-tools','walk-pinned-full','walk-editor-keep-saw'})do
+                    local s,tools=state(case)
+                    local receipt=assert(Fixture.verify(s))
+                    assert(receipt.toolsReturned==0 and receipt.resources[1].rootCount==1 and receipt.resources[2].rootCount==1)
+                    move(tools[1],s.bags[1].inner);assert(not Fixture.verify(s),'interruption moved the confirmed saw')
+                    move(tools[1],s.root);move(tools[2],s.bags[2].inner)
+                    assert(not Fixture.verify(s),'interruption moved the confirmed drill')
+                end
+                for _,inSource in ipairs({false,true})do
+                    local s,tools=state('run-editor-pickup-drill')
+                    if inSource then move(tools[2],s.bags[2].inner)end
+                    local receipt=assert(Fixture.verify(s))
+                    assert(receipt.resources[2].sourceCount==(inSource and 1 or 0)
+                        and receipt.resources[2].rootCount==(inSource and 0 or 1))
+                    local duplicate=item(tools[2].id,tools[2].kind,inSource and s.root or s.bags[2].inner)
+                    assert(not Fixture.verify(s),'pending pickup duplicated its exact drill')
+                    move(duplicate,nil);move(tools[2],nil)
+                    item(999,'Base.HandDrill',s.root)
+                    assert(not Fixture.verify(s),'same-type replacement paid a missing exact drill')
+                end
+                local s,tools=state('complete-pinned-tools')
+                assert(not Fixture.verify(s),'unpaid craft was called complete')
+                move(s.material,nil)
+                local output=item(900,'Base.WoodenStick2',s.root);output.data['Base.Plank']=1
+                assert(not Fixture.verify(s),'completion skipped its real tool returns')
+                for index,tool in ipairs(tools)do move(tool,s.bags[index].inner)end
+                local receipt=assert(Fixture.verify(s))
+                assert(receipt.consumed==1 and receipt.outputs==1 and receipt.toolsReturned==2)
+            end
         """)
 
     def test_staging_builds_only_disposable_input_mod_and_tracks_its_sources(self):

@@ -486,6 +486,31 @@ class FitnessAdapterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fitness.validate(dict(pick, **changes))
 
+    def test_p4_free_interrupted_workout_preserves_native_gear_without_returns(self):
+        self.selection.update(cases=['active-cancel-restore'])
+        rows, raw, _ = self.evidence()
+        row = rows[1]
+        prep = next(value for marker, value in raw if marker == 'PREPARED')
+        command, receipt = row['command'], row['receipt']
+        expected = ground_inventory(prep['items'], prep['inventory'])
+        expected['primary'] = prep['items']['dumbbell']
+        ground = storage_snapshot(prep['items'], prep['inventory'], 'world', True)
+        activation = {str(prep['items']['hammer']): False}
+        receipt.update(inventory=expected, storage=ground, activation=activation)
+        command.update(clientInventory=expected, clientStorage=ground, clientActivation=activation,
+                       returnStarts=[], recoveryStarts=[], recoverySettlements=[], returnCount=0, confirmedReturn=False)
+        command['beforeTail'].update(inventory=copy.deepcopy(expected), storage=copy.deepcopy(ground), activation=activation)
+        selection = {**self.selection, 'options': {'fitness_restoration_provider': 'native-returns'}}
+        self.assertEqual([], fitness._case('active-cancel-restore', row, prep, receipt, selection))
+        for field in ('clientStorage', 'clientInventory'):
+            broken = copy.deepcopy(row)
+            broken['command'][field] = copy.deepcopy(prep['storage'] if field == 'clientStorage' else prep['inventory'])
+            with self.subTest(field=field):
+                self.assertTrue(fitness._case('active-cancel-restore', broken, prep, broken['receipt'], selection))
+        broken = copy.deepcopy(row)
+        broken['command']['returnStarts'] = [{}]
+        self.assertTrue(fitness._case('active-cancel-restore', broken, prep, broken['receipt'], selection))
+
     def test_editor_toggle_selection_is_explicit_and_restricted(self):
         self.selection['cases']=list(fitness.RESTORATION_CASES)
         self.selection['options']['fitness_editor_toggles']={case:'off-after-cancel' for case in fitness.RESTORATION_CASES}

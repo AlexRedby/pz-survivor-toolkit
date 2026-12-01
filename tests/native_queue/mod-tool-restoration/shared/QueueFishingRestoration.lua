@@ -69,7 +69,7 @@ function F.verify(s)
  local r=F.snapshot(s);if not r then return end
  local ids=s.ids;local before=ids.baseline
  local primary,secondary=ids.primaryId,ids.secondaryId
- if ids.case=='fishing-cancel'then primary,secondary=ids.rodId,ids.inputId end
+ if cancel(ids.case)then primary,secondary=ids.rodId,ids.inputId end
  if not r.worn or not r.otherWorn or r.primary~=primary or r.secondary~=secondary then return end
  if cancel(ids.case)then
   local expected={};for key,value in pairs(before)do expected[key]=value end

@@ -182,8 +182,8 @@ for _,client in ipairs({false,true})do
         assert(not blocked.body and not blocked.payments and blocked.tool.container==blocked.source)
     end
 end
--- ForceReequip handles the actual native stop only after its terminal cancel.
--- It restores the earned grip and never returns the tool or pays the world body.
+-- Native Stop keeps its prepared tool grip and location, including when the
+-- former ForceReequip option is enabled and Host confirms cancellation.
 for _,client in ipairs({false,true})do
     for _,kind in ipairs({'grave','pickaxe'})do
         local f=fixture(kind,client,{force=true})
@@ -208,8 +208,8 @@ for _,client in ipairs({false,true})do
         end
         drain(f)
         assert(not f.payments and f.tool.container==f.inventory,'forced native stop returned a loan or paid the body')
-        assert(f.player.primary==f.primary and f.player.secondary==f.secondary,
-            'forced native stop lost prior grip: '..kind..' '..tostring(client))
+        assert(f.player.primary==f.tool and f.player.secondary==f.tool,
+            'forced native stop restored prior grip: '..kind..' '..tostring(client))
     end
 end
 -- A newer explicit equipment request has authority even while it waits behind

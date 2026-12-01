@@ -129,7 +129,7 @@ function F.prepare(player,id,previous,toolkitRestoration,competingWornChoice)
    end
   end
  end
- local state={case=id,player=player,items={},ids={case=id,items={}}};local multi=storage(id)
+ local state={case=id,player=player,items={},ids={case=id,items={},normalCompletionOnly=toolkitRestoration==true}};local multi=storage(id)
  local litTorch=F.restorationCase(id) or toolkitRestoration and id=='empty-restore'
  if litTorch then state.ids.litTorch=true end
  local order=(F.restorationCase(id)or F.negativeCase(id))and {'bag','front','tail','hammer','screwdriver','dumbbell'}or {'front','tail','bag','hammer','screwdriver','dumbbell'}
@@ -401,6 +401,22 @@ function F.releaseEquipment(state)
  player:setPrimaryHandItem(nil);player:setSecondaryHandItem(nil)
  local bag=player:getInventory():getItemById(state.ids.items.bag)
  if bag and player:isEquipped(bag)then player:removeWornItem(bag,false)end
+ if state.ids.normalCompletionOnly and state.case=='active-cancel-restore' then
+  -- The measured interrupted result keeps this disposable carrier on the
+  -- ground. Retire only the exact fixture object after publishing its receipt.
+  local square=player:getCurrentSquare();local objects=square:getWorldObjects()
+  for i=objects:size()-1,0,-1 do
+   local world=objects:get(i);local item=world:getItem()
+   if item and item:getID()==state.ids.items.bag then
+    assert(item:getFullType()=='Base.Bag_Schoolbag' and item:getWorldItem()==world,'foreign grounded fitness fixture item')
+    local contents=item:getItemContainer():getItems()
+    for j=0,contents:size()-1 do
+     assert(contents:get(j):getID()==state.ids.items.front,'foreign item in grounded fixture carrier')
+    end
+    square:transmitRemoveItemFromSquare(world)
+   end
+  end
+ end
  if isServer()then sendClothing(player,state.items.bag:canBeEquipped(),player:getWornItem(state.items.bag:canBeEquipped()));sendEquip(player)end
 end
 O.multiStorage=function(player)return O.multiSpec and require('QueueFitnessStorage').snapshot(player,O.multiSpec)or nil end

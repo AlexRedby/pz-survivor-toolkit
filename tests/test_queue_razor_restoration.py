@@ -42,7 +42,7 @@ def control_observation(case):
         ids['baseline']['origin']['sourceCount']=0
         next(item for item in ids['baseline']['items'] if item['id']==ids['items']['razor']['id'])['container']='root'
     roles = {'trim': [dict(actionRef='trim', nativeRef='native', operationRef='episode', startedAt=1)],
-             'tail': [dict(actionRef='tail', operationRef='independent', startedAt=10)],
+             'tail': [dict(actionRef='tail', operationRef='independent', startedAt=10, admittedAt=9)],
              'command': [dict(actionRef='command')], 'restore': [dict(admittedAt=9)]}
     control = dict(source='authority.ChangeOrigin', input='authority-command', at=2, requestedAt=2, acceptedAt=3,
                    trimRef='trim', trimNative='native', trimDelta=0.4, before=v.borrowed_snapshot(ids), accepted=True)
@@ -583,7 +583,69 @@ assert(ids.baseline.primary==false and ids.baseline.secondary==74 and ids.baseli
             changed = copy.deepcopy(ev); mutate(changed)
             self.assertTrue(v.control_errors(changed, roles, ids))
         self.assertEqual(v.expected(ids, True)['appearance']['beard'], 'LongScruffy')
-        self.assertEqual(v.expected(ids, True)['items'][1]['container'], 42)
+        self.assertEqual(v.expected(ids, True)['primary'], ids['items']['razor']['id'])
+        self.assertEqual(v.expected(ids, True)['items'][1]['container'], 'root')
+
+    def test_unfinished_grooming_retains_native_grip_without_location_or_belt_cleanup(self):
+        for case in v.CANCEL_CASES:
+            ids, _, _ = control_observation(case)
+            before = copy.deepcopy(ids['baseline'])
+            result = v.expected(ids, True)
+            self.assertEqual(result['primary'], ids['items']['razor']['id'])
+            self.assertEqual(result['appearance']['beard'], ids['initialBeard'])
+            self.assertEqual(result['origin']['sourceCount'], 0)
+            tool = next(item for item in result['items'] if item['id'] == ids['items']['razor']['id'])
+            self.assertEqual(tool['container'], 'root')
+            if case in v.BELT_CASES:
+                self.assertFalse(result['belt']['occupant'])
+                self.assertEqual(result['belt']['tool'], ids['baseline']['belt']['tool'])
+            if case in v.SHARED_CASES:
+                self.assertEqual(result['appearance']['hair'], ids['targetHair'])
+            self.assertEqual(ids['baseline'], before)
+        self.assertNotIn('cancel-active', v.RETURNED_CASES)
+        for case in ('restore-success', 'trim-scissors', 'cut-hair-scissors'):
+            ids, _, _ = control_observation(case)
+            self.assertEqual(v.expected(ids, True)['primary'], ids['items']['previous']['id'])
+            self.assertEqual(v.expected(ids, True)['origin']['sourceCount'], 1)
+
+    def test_canceled_original_command_cannot_be_admitted_retokened_or_expanded(self):
+        roles = dict(trim=[dict(operationRef='original')], command=[dict(operationRef='original', type='ISQueueActionsAction',
+                     allocated=False, started=False, progress=False, events=[], ack=[])])
+        self.assertEqual(v.canceled_cleanup_errors(roles), [])
+        for change in (dict(allocated=True), dict(started=True), dict(progress=True),
+                       dict(events=[dict(phase='perform')]), dict(ack=[dict(state='completed')]),
+                       dict(operationRef='fresh-cleanup'), dict(type='ISEquipWeaponAction'),
+                       dict(transfers=[dict(itemId=1)]), dict(admittedAt=10), dict(nativeRef='native'),
+                       dict(operationTransition={}), dict(originalOperationRef='original')):
+            changed = copy.deepcopy(roles); changed['command'][0].update(change)
+            self.assertTrue(v.canceled_cleanup_errors(changed))
+        for role in ('restore', 'returned', 'heavyPickup'):
+            changed = copy.deepcopy(roles); changed[role] = [dict(operationRef='original')]
+            self.assertTrue(v.canceled_cleanup_errors(changed))
+
+    def test_native_fixture_expected_unfinished_and_shared_successor_disposition(self):
+        from lupa.lua51 import LuaRuntime
+        lua = LuaRuntime()
+        lua.globals().fixturePath = str(PROJECT / 'tests/native_queue/razor-restoration/shared/QueueRazorRestoration.lua')
+        lua.execute("""
+            package.preload.QueueEnergyPlacement=function()return {}end
+            local F=assert(loadfile(fixturePath))()
+            for _,case in ipairs({'cancel-active','belt-scissors-cancel','shared-full-origin','shared-unavailable-origin'})do
+                local ids={case=case,initialBeard='LongScruffy',targetBeard='Moustache',initialHair='Fabian',targetHair='Bald',bag={id=42},
+                    items={razor={id=73},previous={id=74},tail={total=10}},
+                    baseline={appearance={beard='LongScruffy',hair='Fabian'},primary=74,secondary=false,worn={{id=42}},
+                        tail={pages=8,characterPages=8},origin={sourceCount=1},items={{id=73,container=42},{id=42,container='root'}},
+                        belt={occupant=73,tool={slot=4}}}}
+                if F.beltCase(case)then ids.baseline.items[1].container='root';ids.baseline.origin.sourceCount=0 end
+                local final=F.expected(ids)
+                assert(F.cancelCase(case)and not F.returnedCase(case)and final.primary==73)
+                assert(final.appearance.beard=='LongScruffy'and final.items[1].container=='root')
+                if F.sharedCase(case)then assert(final.appearance.hair=='Bald')end
+                if F.beltCase(case)then assert(final.belt.occupant==false and final.belt.tool.slot==4)
+                else assert(final.origin.sourceCount==0)end
+                assert(ids.baseline.primary==74 and ids.baseline.tail.pages==8)
+            end
+        """)
 
     def test_mutable_kahlua_diagnostics_keep_only_exact_action_identity(self):
         self.assertEqual(v.action_key('ISTrimBeard 0x123{ item=razor }'),

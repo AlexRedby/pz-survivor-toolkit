@@ -548,8 +548,8 @@ for _,editor in ipairs({true,false})do
  end
 end
 
--- ForceReequip after movement cancellation restores only the previous grip.
--- It cannot return the tool or dispatch the stopped repair.
+-- Movement cancellation keeps the native prepared grip and tool location.
+-- The obsolete ForceReequip setting cannot dispatch cleanup or repair.
 do
  local f,item,part,commands,drain=setup(false,true)
  local actor,e=f.player,f.env
@@ -564,11 +564,10 @@ do
  drain(assert(body));f.start(body)
  assert(actor.primary==screwdriver)
  f.phase(body,'stop');f.remove(body)
- local ticks=f.events.OnTick
- assert(ticks[#ticks],'missing hands-only cancellation observer')()
+ f.queue:tick()
  drain()
- assert(actor.primary==primary and actor.secondary==secondary and screwdriver.container==f.inventory and #commands==0,
-  'forced stop must restore the previous grip and leave the borrowed tool in pockets')
+ assert(actor.primary==screwdriver and actor.secondary==secondary and screwdriver.container==f.inventory and #commands==0,
+  'unfinished repair stop must keep the prepared grip and borrowed tool in pockets')
 end
 
 -- The selected rebuild uses a hand model only. Toolkit owns the earned return

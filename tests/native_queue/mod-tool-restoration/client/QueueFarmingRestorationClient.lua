@@ -72,9 +72,10 @@ function C.produce(s,evidence)
  if not object then return false end
  assert(PZSurvivorToolkit.Settings.automaticRestoration(p),'farming bank requires enabled restoration before each case')
  local force=ids.case=='farming-water-cancel-force'or ids.case=='farming-water-cancel-choice'
- PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(force)
- assert(PZSurvivorToolkit.Settings.forceReequip()==force,'farming ForceReequip setting differs')
- evidence.forceReequip=force;evidence.bodyCommitted=false;evidence.cancelReceipts={}
+ local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
+ if retired then retired:setValue(false) end
+ assert(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip(),'retired forced restoration is active')
+ evidence.forceReequip=false;evidence.bodyCommitted=false;evidence.cancelReceipts={}
  if ids.case=='farming-water-control'then
   local source=setRestoration(p,object,false)
   evidence.control={entrypoint='RestorationContext.setRestoration',source=source,before=true,during=PZSurvivorToolkit.Settings.automaticRestoration(p)}

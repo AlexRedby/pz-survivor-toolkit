@@ -89,7 +89,7 @@ options:addTitle(getText("UI_options_PZSurvivorToolkit_inventory_title"))
 local queueOption = options:addTickBox("ActionQueue",
     getText("UI_options_PZSurvivorToolkit_queue"), true,
     getText("UI_options_PZSurvivorToolkit_queue_tooltip"))
-local openingOutputs, dismantleOutputs, forceReequipOption, restorationContextOption, restorationDebugOption
+local openingOutputs, dismantleOutputs, restorationContextOption, restorationDebugOption
 local p4Selected = getActivatedMods():contains("P4TidyUpMeister")
 if not p4Selected then
     restorationContextOption = options:addTickBox("RestorationContextMenu", getText("UI_PZST_RestorationContextMenu"), true,
@@ -99,8 +99,6 @@ if not p4Selected then
     restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugOff"), true)
     restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugLog"), false)
     restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugHalo"), false)
-    forceReequipOption = options:addTickBox("ForceReequip", getText("UI_PZST_ForceReequip"), false,
-        getText("UI_PZST_ForceReequipTooltip"))
     openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
         getText("UI_PZST_ReturnOpeningOutputsTooltip"))
     dismantleOutputs = options:addTickBox("RestoreDismantleOutputs", getText("UI_PZST_ReturnDismantleOutputs"), false,
@@ -276,10 +274,6 @@ end
 function Settings.restorationDebugLevel()
     local level = restorationDebugOption and restorationDebugOption:getValue()
     return (level == 2 or level == 3) and level or 1
-end
-
-function Settings.forceReequip()
-    return forceReequipOption ~= nil and forceReequipOption:getValue() == true
 end
 
 function Settings.restoreOpeningOutputs()

@@ -121,15 +121,15 @@ for _,scenario in ipairs({'ordinary','force','later-manual','missing-baseline','
     for _=1,20 do
         if not f.queue.current then break end
         local kind=f.queue.current.Type
-        assert(kind=='ISEquipWeaponAction' or client and scenario=='force' and kind=='ISQueueActionsAction',
+        assert(kind=='ISEquipWeaponAction' and manual~=nil,
             'stopped watering replayed its body, reading or resource return')
         f.step()
     end
-    assert(not f.queue.current and p.primary==(manual or scenario=='force'and f.primary or f.water)
+    assert(not f.queue.current and p.primary==(manual or f.water)
         and p.secondary==f.secondary,'stopped watering lost native or explicit hand disposition '..scenario)
     assert(f.crop.waterLvl==50 and math.abs(f.amount()-.8)<.00001 and f.water.container==f.inventory
         and p.readItem~=tail and body.usesUsed==1,'stopped watering repaid water, replayed work or returned its bottle')
 end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock watering incremental payment and native Stop, SP/Host matching canceled receipt, ForceReequip, later explicit intent, missing baseline and late opt-out.')end
+if TestCoverage then TestCoverage('source-contract','passed','Stock watering incremental payment and native Stop, SP/Host matching canceled receipt, unchanged grips despite ForceReequip, later explicit intent, missing baseline and late opt-out.')end
 print('Farming restoration: native paid watering cancellation and explicit hand intent passed.')

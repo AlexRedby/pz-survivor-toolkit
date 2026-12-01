@@ -2,7 +2,6 @@ local Migration = {}
 local namespace = "PZSurvivorToolkit"
 local specs = {
     {old = "UseContextMenu", id = "RestorationContextMenu", kind = "tickbox", default = true},
-    {old = "ForceReequip", id = "ForceReequip", kind = "tickbox", default = false},
     {old = "RestoreOpeningOutputs", id = "RestoreOpeningOutputs", kind = "tickbox", default = false},
     {old = "RestoreDismantleOutputs", id = "RestoreDismantleOutputs", kind = "tickbox", default = false},
     {old = "DebugOutput", id = "RestorationDebugOutput", kind = "combobox", default = 1},

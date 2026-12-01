@@ -71,8 +71,9 @@ function C.produce(s,e)
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId))
  current=s;s.evidence=e;s.bodies={};e.bodies={};e.cancelReceipts={};e.stopCommitted=false
  local force=F.force(ids.case)
- PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(force)
- assert(PZSurvivorToolkit.Settings.forceReequip()==force,'attachment ForceReequip differs');e.forceReequip=force
+ local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
+ if retired then retired:setValue(false) end
+ assert(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip(),'retired forced restoration is active');e.forceReequip=false
  local bulk=F.bulk(ids.case);local callback,part
  if bulk then
   assert(PZSurvivorToolkit.Settings.bulkRemoveAttachments(),'bulk attachment setting disabled')
@@ -158,7 +159,7 @@ function C.done(s,e)
  if F.stopStage(s.ids.case)then
   assert(e.canceled and e.nativeStop and e.nativeDrained and e.nativeStopCleanup and not e.stopCommitted and not e.tailProgress,'attachment native stop committed, failed to drain or ran tail')
   if isClient()and F.stopStage(s.ids.case)~='pickup'then assert(#e.cancelReceipts==1 and e.cancelReceipts[1].state=='canceled','native attachment Host stop receipt missing')end
-  if not e.forceReequip then local after=assert(F.snapshot(s));assert(after.primary==e.cancelBefore.primary and after.secondary==e.cancelBefore.secondary,'ForceReequip off changed exact earned stopped grip')end
+  local after=assert(F.snapshot(s));assert(after.primary==e.cancelBefore.primary and after.secondary==e.cancelBefore.secondary,'Canceled attachment work automatically changed exact stopped grip')
  else
   assert(e.tailGate,'explicit native independent tail missing')
   for i=1,2 do local row=assert(e.bodies[i]);assert(row.started and row.completed and(row.runningTicks or 0)>0,'bulk native attachment body did not run and finish')end

@@ -243,11 +243,7 @@ local function fixture(client,options,reused,episode)
     if not options.multi and (options.cancelBeforeExpansion or options.claim) and not options.unclaimed then
         assert(settlement.claimBorrowedReturn(expansion,f.loan))
     end
-    if options.dormant then
-        assert(settlement.onCancelBorrowedReturns(expansion,f.loans),'dormant cleanup registration was refused')
-        assert(not settlement.onCancelBorrowedReturns(expansion,f.loans),'dormant cleanup registration replayed')
-        assert(q:indexOf(expansion)==-1 and allocations(f,expansion)==0,'dormant registration scheduled native work')
-    else t.ActionQueueOperations.runWith(reading.toolkitQueueOperation,function() e.ISTimedActionQueue.add(expansion) end)end
+    t.ActionQueueOperations.runWith(reading.toolkitQueueOperation,function() e.ISTimedActionQueue.add(expansion) end)
     f.expansion=expansion
     e.ISInventoryPaneContextMenu.readItem(f.book(8103+offset,f.inventory),0)
     f.tail=q.queue[#q.queue]
@@ -256,8 +252,8 @@ local function fixture(client,options,reused,episode)
     assert(q.current==pickup and allocations(f,pickup)==1)
     f.start(pickup);f.deliver(pickup)
     if options.cancelBeforeExpansion then
-        -- This genuine equip precedes the body that will be canceled, so the
-        -- retained cleanup must still restore an actual different hand item.
+        -- This genuine equip precedes the canceled body. Interruption must
+        -- preserve its native hand effect instead of restoring the baseline.
         local equip=e.ISEquipWeaponAction:new(f.player,f.borrowed,50,true,false)
         t.ActionQueueOperations.adopt(equip,reading.toolkitQueueOperation)
         e.ISTimedActionQueue.addAfter(f.secondPickup or pickup,equip)
@@ -285,13 +281,6 @@ local function fixture(client,options,reused,episode)
         f.preparationEquip=equip
     end
     f.start(reading)
-    if options.keepBeforeCancel then
-        local kept,reason=t.ActionQueue.cancel(q,originalReturn)
-        assert(kept,'native pending Keep was refused before batch cancellation: '..tostring(reason))
-        assert(q.current==reading and q:indexOf(originalReturn)==-1 and loanState(f)=='waived'
-            and f.borrowed:getContainer()==f.inventory and allocations(f,originalReturn)==0,
-            'native Keep rewrote another loan or performed a location effect')
-    end
     if options.cancelBeforeExpansion then
         local originalToken=reading.toolkitQueueOperation
         local accepted,reason=t.ActionQueue.cancelOperation(q,reading)
@@ -299,29 +288,25 @@ local function fixture(client,options,reused,episode)
         assert(reading.action.stopped and q.current==reading and not f.restore and not f.continuation,
             'cancellation expanded cleanup before native stop/removal')
         f.stop(reading,true)
-        local expectedRows=options.unclaimed and 3 or 2
-        assert(q.current==expansion and #q.queue==expectedRows and q.queue[expectedRows]==f.tail
-            and expansion.toolkitQueueOperation~=originalToken
-            and settlement.requiredStep(expansion) and settlement.isCleanup(expansion)
+        -- Reading is a local native action even in the client model; no
+        -- synthetic remote transaction is attached to this cancellation.
+        assert(q.current==f.tail and #q.queue==1 and allocations(f,expansion)==0
+            and allocations(f,originalReturn)==0 and not f.restore and not f.continuation
             and not f.tail.toolkitQueueOperation.toolkitCancelled
             and f.borrowed:getContainer()==f.inventory and #f.effects==f.initialEffects+f.paidCount,
-            'future return owner lost retained cleanup or synthesized an eager return')
-        f.canceledToken=originalToken
-        if options.unclaimed then
-            f.eagerReturn=q.queue[2]
-            assert(f.eagerReturn.Type=='ISInventoryTransferAction' and f.eagerReturn.item==f.borrowed
-                and f.eagerReturn.srcContainer==f.inventory and f.eagerReturn.destContainer==f.source)
+            'canceled body retained restoration work, returned its paid tool or lost the independent tail')
+        assert(f.player:getPrimaryHandItem()==f.borrowed and #settlement.blockedReturns(f.player)==0,
+            'canceled body restored the old grip or fabricated location debt')
+        for _,item in ipairs(f.borroweds)do
+            assert(item:getContainer()==f.inventory,'cancellation returned or substituted a paid exact borrowing')
         end
+        f.canceledToken=originalToken
+        return f
     else f.dispatch(reading,'perform') end
     if f.preparationEquip and not options.cancelBeforeExpansion then
         assert(q.current==f.preparationEquip)
         finish(f,f.preparationEquip)
         assert(f.player:getPrimaryHandItem()==f.borrowed,'native preparation equip did not change the real hand')
-    end
-    if options.dormant and not options.cancelBeforeExpansion then
-        assert(q.current==f.tail and q:indexOf(expansion)==-1 and allocations(f,expansion)==0
-            and not f.returnedRows,'dormant cancellation owner executed during ordinary completion')
-        return f
     end
     assert(q.current==expansion)
     if options.reserve then
@@ -385,8 +370,8 @@ local function batchDebts(f)
     return notices
 end
 for _,client in ipairs({false,true})do
-    for _,canceled in ipairs({false,true})do
-        local f=fixture(client,{multi=true,cancelBeforeExpansion=canceled})
+    do
+        local f=fixture(client,{multi=true})
         local settlement,q=f.t.ActionQueueSettlement,f.queue
         batchStates(f,'active')
         finish(f,f.restore)
@@ -408,7 +393,7 @@ for _,client in ipairs({false,true})do
         f.start(f.tail);f.dispatch(f.tail,'perform')
         assert(#q.queue==0 and f.returnCalls==1,'independent tail replayed a completed batch return')
 
-        local partial=fixture(client,{multi=true,multiEffects=true,cancelBeforeExpansion=canceled})
+        local partial=fixture(client,{multi=true,multiEffects=true})
         finish(partial,partial.restore)
         assert(partial.queue.current==partial.secondRestore and partial.t.ActionQueueSettlement.earned(partial.restoreHandle)
             and not partial.t.ActionQueueSettlement.earned(partial.secondRestoreHandle)
@@ -419,7 +404,7 @@ for _,client in ipairs({false,true})do
             assert(partial.queue.current==partial.secondRestore and allocations(partial,partial.continuation)==0)
             partial.acknowledge(partial.secondRestore,'canceled');partial.queue:tick()
         end
-        partial.batchLabel=tostring(client)..':'..tostring(canceled)..':partial-effect'
+        partial.batchLabel=tostring(client)..':partial-effect'
         batchDebts(partial)
         assert(partial.t.ActionQueueSettlement.earned(partial.restoreHandle)
             and not partial.t.ActionQueueSettlement.earned(partial.secondRestoreHandle)
@@ -428,7 +413,7 @@ for _,client in ipairs({false,true})do
         assert(#partial.queue.queue==0 and #partial.effects==#partial.loans)
 
         for _,failure in ipairs({'admission','stopped','abandoned'})do
-            local options={multi=true,cancelBeforeExpansion=canceled}
+            local options={multi=true}
             if failure=='admission'then options.veto=true;options.admit=function()return false end
             elseif failure=='abandoned'then options.abandonExpansion=true end
             local failed=fixture(client,options)
@@ -440,7 +425,7 @@ for _,client in ipairs({false,true})do
                     failed.acknowledge(failed.restore,'canceled');failed.queue:tick()
                 end
             end
-            failed.batchLabel=tostring(client)..':'..tostring(canceled)..':'..failure
+            failed.batchLabel=tostring(client)..':'..failure
             local before=batchDebts(failed)
             assert(failed.queue.current==failed.tail and allocations(failed,failed.tail)==1
                 and not failed.tail.toolkitQueueOperation.toolkitCancelled,
@@ -454,8 +439,7 @@ for _,client in ipairs({false,true})do
 end
 
 -- A no-effect continuation returns only paid loans. Pending Keep and a full
--- source retain independent per-item outcomes; dormant cancellation ownership
--- must stay absent from the normal queue until an actual cancellation occurs.
+-- source retain independent per-item outcomes.
 for _,client in ipairs({false,true})do
     local partial=fixture(client,{multi=true,direct=true,partialLoan=true,alreadyHeld=true})
     assert(#partial.returnedRows==1 and partial.queue.current==partial.returnedRows[1]
@@ -538,39 +522,7 @@ for _,client in ipairs({false,true})do
     boundaries.start(boundaries.tail);boundaries.dispatch(boundaries.tail,'perform')
     assert(#q.queue==0 and #boundaries.effects==4)
 
-    local kept=fixture(client,{multi=true,direct=true,dormant=true,cancelBeforeExpansion=true,keepBeforeCancel=true})
-    assert(#kept.returnedRows==1 and kept.returnedRows[1].item==kept.borroweds[2]
-        and kept.borroweds[1]:getContainer()==kept.inventory and allocations(kept,kept.originalReturn)==0,
-        'batch cancellation resurrected the explicitly kept native loan')
-    local returned=kept.returnedRows[1]
-    kept.start(returned);kept.deliver(returned);kept.dispatch(returned,'perform')
-    local states={}
-    for _,loan in ipairs(kept.t.ActionQueueSettlement.operationState(kept.reading).borrowings)do states[loan.id]=loan.state end
-    assert(states[kept.borroweds[1]:getID()]=='waived'and states[kept.borroweds[2]:getID()]=='completed'
-        and kept.borroweds[1]:getContainer()==kept.inventory and kept.borroweds[2]:getContainer()==kept.source
-        and #kept.effects==3 and #kept.t.ActionQueueSettlement.blockedReturns(kept.player)==0,
-        'dormant cancellation cleanup changed the native Keep or omitted its independent paid loan')
-    assert(kept.queue.current==kept.tail)
-    kept.start(kept.tail);kept.dispatch(kept.tail,'perform');assert(#kept.queue.queue==0)
 
-    for _,canceled in ipairs({false,true})do
-        local f=fixture(client,{multi=true,direct=true,dormant=true,cancelBeforeExpansion=canceled,alreadyHeld=true})
-        if canceled then
-            assert(#f.returnedRows==#f.loans and f.expansion.toolkitQueueOperation~=f.canceledToken
-                and allocations(f,f.expansion)==1,'cancellation did not activate its one dormant native cleanup owner')
-            for _,returned in ipairs(f.returnedRows)do
-                assert(f.queue.current==returned)
-                f.start(returned);f.deliver(returned);f.dispatch(returned,'perform')
-            end
-            batchStates(f,'completed')
-        else
-            batchStates(f,'active')
-            assert(not f.returnedRows and #f.effects==#f.loans and allocations(f,f.expansion)==0)
-        end
-        assert(f.queue.current==f.tail)
-        f.start(f.tail);f.dispatch(f.tail,'perform')
-        assert(#f.queue.queue==0)
-    end
 end
 
 -- A private opt-in gate runs before Java can allocate the cleanup. Refusal
@@ -614,73 +566,24 @@ for _,client in ipairs({false,true}) do
     f.start(f.tail);f.dispatch(f.tail,'perform')
     assert(#f.queue.queue==0)
 end
--- A future return owner is declared before canceling its native body. The
--- retained expansion receives a fresh operation and enrolls fresh children only
--- when its real callback runs; cancellation must not race it with a transfer.
-for _,client in ipairs({false,true}) do
-    local f=fixture(client,{cancelBeforeExpansion=true})
-    local settlement,q=f.t.ActionQueueSettlement,f.queue
-    local token=f.expansion.toolkitQueueOperation
-    assert(f.restore.toolkitQueueOperation==token and f.continuation.toolkitQueueOperation==token
-        and token~=f.canceledToken and #q.queue==3 and q.queue[2]==f.continuation and q.queue[3]==f.tail
-        and settlement.requiredStep(f.restore) and settlement.requiredStep(f.continuation)
-        and allocations(f,f.originalReturn)==0 and f.returnCalls==nil,
-        'retained expansion reused canceled siblings or admitted an eager duplicate return')
-    finish(f,f.restore)
-    assert(q.current==f.continuation and settlement.earned(f.restoreHandle))
-    f.start(f.continuation);f.dispatch(f.continuation,'perform')
-    assert(f.returnCalls==1 and f.returned and q.current==f.returned
-        and #q.queue==2 and q.queue[2]==f.tail and allocations(f,f.returned)==1
-        and f.borrowed:getContainer()==f.inventory,
-        'fresh cleanup did not issue exactly its own borrowed return before the independent tail')
-    f.start(f.returned);f.deliver(f.returned);f.dispatch(f.returned,'perform')
-    assert(q.current==f.tail and #q.queue==1 and not f.tail.toolkitQueueOperation.toolkitCancelled
-        and f.player:getPrimaryHandItem()==f.previous and f.borrowed:getContainer()==f.source
-        and #f.effects==f.initialEffects+2 and loanState(f)=='completed'
-        and #settlement.blockedReturns(f.player)==0,
-        'retained native cleanup lost effects, paid the loan twice or blocked independent work')
-    f.start(f.tail);f.dispatch(f.tail,'perform')
-    assert(#q.queue==0 and f.returnCalls==1 and #f.effects==f.initialEffects+2
-        and allocations(f,f.originalReturn)==0)
-end
--- Cancellation retention does not turn fresh enrollment into successful
--- restoration: a native stop must leave visible debt and release the tail.
-for _,client in ipairs({false,true}) do
-    local f=fixture(client,{cancelBeforeExpansion=true})
-    local settlement,q=f.t.ActionQueueSettlement,f.queue
-    assert(f.restore.toolkitQueueOperation==f.expansion.toolkitQueueOperation
-        and f.restore.toolkitQueueOperation~=f.canceledToken)
-    f.start(f.restore);f.restore:forceStop();f.stop(f.restore,true)
-    if client then
-        assert(q.current==f.restore and allocations(f,f.continuation)==0 and allocations(f,f.tail)==0,
-            'retained cleanup advanced before its exact Host canceled terminal')
-        f.acknowledge(f.restore,'canceled');q:tick()
+-- Canceling an unfinished body retires its restoration expansion. Exact paid
+-- pickups and the current native grip remain, without synthetic debt or return.
+for _,client in ipairs({false,true})do
+    for _,multi in ipairs({false,true})do
+        local f=fixture(client,{cancelBeforeExpansion=true,multi=multi})
+        local paid=#f.effects
+        f.start(f.tail);f.dispatch(f.tail,'perform')
+        assert(#f.queue.queue==0 and #f.effects==paid and not f.returnCalls
+            and #f.t.ActionQueueSettlement.blockedReturns(f.player)==0,
+            'independent tail revived canceled restoration or unpaid location debt')
     end
-    debt(f)
-    assert(f.player:getPrimaryHandItem()==f.borrowed and not settlement.earned(f.restoreHandle),
-        'stopped retained cleanup manufactured a successful native hand restoration')
-    tail(f)
 end
--- Existing callers without a declared future owner retain ordinary eager
--- cancellation return synthesis; only an explicit claim can defer that debt.
-for _,client in ipairs({false,true}) do
-    local f=fixture(client,{cancelBeforeExpansion=true,abandonExpansion=true,unclaimed=true})
-    local q=f.queue
-    assert(f.abandoned and q.current==f.eagerReturn and #q.queue==2 and q.queue[2]==f.tail
-        and f.returnCalls==nil and allocations(f,f.eagerReturn)==1
-        and f.borrowed:getContainer()==f.inventory and #f.effects==f.initialEffects+1)
-    f.start(f.eagerReturn);f.deliver(f.eagerReturn);f.dispatch(f.eagerReturn,'perform')
-    assert(q.current==f.tail and f.borrowed:getContainer()==f.source
-        and #f.effects==f.initialEffects+2 and loanState(f)=='completed')
-    f.start(f.tail);f.dispatch(f.tail,'perform')
-    assert(#q.queue==0 and #f.effects==f.initialEffects+2)
-end
--- Normal completion and cancellation share the same fallback reservation.
+-- A normally completed body retains its fallback reservation.
 -- Abandoning a claimed expansion before child construction publishes its exact
 -- unpaid loan and releases independent work without synthesizing a return.
 for _,client in ipairs({false,true}) do
-    for _,canceled in ipairs({false,true}) do
-        local f=fixture(client,{claim=true,reserve=true,abandonExpansion=true,cancelBeforeExpansion=canceled})
+    do
+        local f=fixture(client,{claim=true,reserve=true,abandonExpansion=true})
         local settlement,q=f.t.ActionQueueSettlement,f.queue
         local notices=settlement.blockedReturns(f.player)
         assert(f.abandoned and not f.restore and not f.continuation and f.returnCalls==nil
@@ -706,24 +609,6 @@ for _,client in ipairs({false,true}) do
         'normal child enrollment did not replace its fallback reservation')
 end
 
--- A claimed expansion that never enrolls its children cannot silently lose
--- the borrowed-location debt or fall back to an immediate native transfer.
-for _,client in ipairs({false,true}) do
-    local f=fixture(client,{cancelBeforeExpansion=true,abandonExpansion=true})
-    local settlement,q=f.t.ActionQueueSettlement,f.queue
-    local notices=settlement.blockedReturns(f.player)
-    assert(f.abandoned and not f.restore and not f.continuation and f.returnCalls==nil
-        and q.current==f.tail and #q.queue==1 and not f.tail.toolkitQueueOperation.toolkitCancelled
-        and #notices==1 and notices[1].itemId==f.borrowed:getID()
-        and notices[1].itemType==f.borrowed:getFullType()
-        and f.borrowed:getContainer()==f.inventory and #f.effects==f.initialEffects+1
-        and loanState(f)=='active' and allocations(f,f.originalReturn)==0,
-        'abandoned future return owner lost its exact debt, synthesized a transfer or blocked the tail')
-    f.start(f.tail);f.dispatch(f.tail,'perform')
-    local after=settlement.blockedReturns(f.player)
-    assert(#q.queue==0 and #after==1 and after[1].id==notices[1].id
-        and f.borrowed:getContainer()==f.inventory and #f.effects==f.initialEffects+1)
-end
 for _,client in ipairs({false,true}) do
     local f=fixture(client,{alreadyHeld=true})
     f.start(f.restore)
@@ -781,8 +666,8 @@ end
 -- A real Host lag window can expose the unpaid item before the authenticated
 -- canceled terminal arrives. Refine the existing notice rather than preserving
 -- the early unknown label or publishing another debt for the same native stop.
-for _,cancelBeforeExpansion in ipairs({false,true}) do
-    local f=fixture(true,{cancelBeforeExpansion=cancelBeforeExpansion})
+do
+    local f=fixture(true)
     local settlement=f.t.ActionQueueSettlement
     f.start(f.restore);f.restore:forceStop();f.stop(f.restore,true)
     local waiting=debt(f);local before=settlement.blockedReturnInfo(f.player)

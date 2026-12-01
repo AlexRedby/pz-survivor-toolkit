@@ -12,7 +12,7 @@ def fixture(case, kind='sp', secondary=4):
     ids['baseline']['items'][0]['ammunition'] = dict(firearms.EMPTY)
     stage = stops.stage(case); prep = stage == 'prep'; rack = stage == 'rack'
     row.update(case=case, before=copy.deepcopy(ids['baseline']), producer='ISInventoryPaneContextMenu.createMenu/onInsertMagazine',
-               menuSource='ActionQueueFirearmRestoration.lua', expectedBodyItemId=1, forceReequip=case.endswith('-force'),
+               menuSource='ActionQueueFirearmRestoration.lua', expectedBodyItemId=1, forceReequip=False,
                canceled=True, cancelStage=stage, cancelType='ISEquipWeaponAction' if prep else 'ISRackFirearm' if rack else 'ISInsertMagazine',
                cancelEntrypoint='ISBaseTimedAction.forceStop', cancelNativeRef='native-stop', cancelStartedAt=50,
                nativeStop=True, nativeDrained=True, nativeStopCleanup=True, stopCommitted=False,
@@ -36,7 +36,7 @@ def fixture(case, kind='sp', secondary=4):
         row['bodyNative'].update(startedAt=10, finishedAt=20, elapsedMs=10)
     else:
         row.pop('childNative')
-    restore = prep or case.endswith('-force')
+    restore = prep
     result = stops.snapshot(ids, primary=3 if restore else 1, secondary=4 if restore else secondary)
     row['after'] = copy.deepcopy(result); result['authority'] = True; row['authority'] = result
     if kind == 'mp':
@@ -129,7 +129,7 @@ class FirearmStopReceipts(unittest.TestCase):
         row['insertStarted'].update(transaction=row['cancelStarted']['transaction'], token=row['cancelStarted']['token'])
         self.assertTrue(firearms.evidence_errors(row, ids, dict(kind='mp')))
 
-    def test_force_off_preserves_observed_secondary_instead_of_assuming_seed(self):
+    def test_cancellation_preserves_observed_secondary_instead_of_assuming_seed(self):
         for boundary in ('body', 'rack'):
             ids, _, row = fixture('firearm-insert-stop-' + boundary, secondary=False)
             row['after']['secondary'] = ids['secondaryId']

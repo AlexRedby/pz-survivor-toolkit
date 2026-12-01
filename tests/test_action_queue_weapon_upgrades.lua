@@ -142,7 +142,7 @@ local function check(client,install,queueEnabled,chooseLater,sameBag)
     if install then assert(gun.attachment==part and not part.container)
     else assert(not gun.attachment and part.container==inventory) end
 end
--- The unchanged native stop clears work. ForceReequip may retain only grips
+-- The unchanged native stop clears work and retains the prepared grips
 -- paid by this operation; its canceled Host transaction is separate evidence.
 local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
     local f,gun,screw,part,primary,secondary,tail,toolBag,paid=fixture(client,true,queueEnabled)
@@ -251,8 +251,7 @@ local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
         if terminal~='missing'and terminal~='foreign'and terminal~='no-start'then f.acknowledge(stopped,terminal or'canceled')end
     end
     poll()
-    local restore=stage~='preparation'and force and not laterIntent
-        and(not client or stage=='pickup'or(terminal or'canceled')=='canceled')
+    local restore=false -- Unfinished native work never earns automatic cleanup.
     for _=1,15 do
         local row=queue.current;if not row then break end
         assert(row.Type=='ISEquipWeaponAction'or row.Type=='ISUnequipAction'or row.Type=='ISQueueActionsAction',

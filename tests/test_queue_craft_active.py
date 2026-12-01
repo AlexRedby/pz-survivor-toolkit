@@ -41,8 +41,8 @@ class CraftActiveAdapterTests(unittest.TestCase):
                            materialCondition=10, materialUses=0, removed=int(late), outputs=int(late),
                            accountedPlanks=int(late), outputIds=[900 + n] if late else [],
                            outputPlankCounts=[1] if late else [], sparePlanks=copy.deepcopy(prep['sparePlanks']),
-                           toolsReturned=2 if tail else 0, tailRead=tail,
-                           resources=[dict(meta, sourceCount=int(tail), rootCount=int(not tail)) for meta in prep['toolMeta']])
+                           toolsReturned=2 if late else 0, tailRead=tail,
+                           resources=[dict(meta, sourceCount=int(late), rootCount=int(not late)) for meta in prep['toolMeta']])
             if late:
                 raw.append(('REMOVED', dict(case=case, materialId=prep['material'], removed=1, condition=10, uses=0)))
             raw.append(('ACTIVE_AUTHORITY', receipt))
@@ -54,7 +54,7 @@ class CraftActiveAdapterTests(unittest.TestCase):
             row = dict({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'},
                        event='case', id=case, status='passed' if tail else 'failed',
                        reason=None if tail else 'native-independent-tail-not-preserved',
-                       toolIds=tools, pickupIds=sorted(tools), returnIds=sorted(tools) if tail else [],
+                       toolIds=tools, pickupIds=sorted(tools), returnIds=sorted(tools) if late else [],
                        pickupProgress=True, craftProgress=True, tailProgress=tail, returnsBeforeRead=tail,
                        interrupted=True, missingObserved=late, tokenCancelled=enabled and not late,
                        nativeDuration=150, authorityVerified=True, manualInputs=True, localDeferrals=0,

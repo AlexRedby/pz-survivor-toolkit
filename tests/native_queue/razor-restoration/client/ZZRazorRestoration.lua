@@ -84,17 +84,7 @@ end
 local function track(action)
  if tracks[action]then
   local row=tracks[action]
-  if row.operation~=action.toolkitQueueOperation then
-   local original=actions.trim and actions.trim.toolkitQueueOperation;local token=action.toolkitQueueOperation
-   assert(F.cancelCase(ids.case)and evidence.control and row.role=='command'and not row.operationTransition
-    and (F.sharedCase(ids.case)or row.actionRef==evidence.producerQueue[#evidence.producerQueue])and row.operation==original
-    and token and token~=original and token~=actions.tail.toolkitQueueOperation and not action.action and not row.native,
-    'operation changed outside exact preallocated canceled razor cleanup command')
-   row.originalOperationRef=row.operationRef
-   row.operationTransition={at=getTimestampMs(),from=row.operationRef,to=tostring(token),preallocation=true,sameAction=true}
-   row.operation=token;row.operationRef=tostring(token)
-   raw('RETOKEN',{case=ids.case,actionRef=row.actionRef,observation=row.operationTransition})
-  end
+  assert(row.operation==action.toolkitQueueOperation,'native grooming action operation changed after capture')
   return row
  end
  local name=role(action);assert(name~='unknown','unexpected native producer action '..tostring(action.Type))
@@ -624,19 +614,25 @@ require('QueuePreflight').onTick(Events,function()
    local debts=T.ActionQueueSettlement.blockedReturns(player)
    if F.sharedCase(ids.case)then
     assert(evidence.shared and evidence.secondBoundary and tracks[actions.second].started and tracks[actions.second].progress,'shared exact second consumer did not complete')
-    assert((not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after)and evidence.origin and evidence.blocked,'shared cancel/origin/visible debt evidence missing')
-    assert(#debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked','shared retained tool debt differs')
+    assert((not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after)and evidence.origin,'shared cancel/origin evidence missing')
+    if F.cancelCase(ids.case)then
+     assert(not actions.restore and not actions.returned and not evidence.blocked and #debts==0,'canceled first consumer left automatic shared cleanup or debt')
+    else
+     assert(evidence.blocked and #debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked','completed shared consumer lost exact blocked debt')
+    end
    elseif F.beltCase(ids.case)then
     assert(not actions.pickup and not actions.returned and #debts==0,'belt tool created inventory loan/debt')
     if ids.case=='belt-scissors-replace'then assert(evidence.replacement and actions.slotAttach and actions.slotDetach ,'newer native slot intent lost native actions')
+    elseif F.cancelCase(ids.case)then assert(not actions.restore,'unfinished belt grooming restored the old grip')
     else assert(actions.restore,'belt grooming hand restoration missing')end
     if F.cancelCase(ids.case)then assert(evidence.control and evidence.control.nativeStop.after,'belt active cancel lacked native stop')end
    elseif handDelay then
     evidence.handAuthority=handAuthority.complete()
     assert(actions.restore and not actions.returned and #debts==0,'hand Keep constructed a location return or lost debt retirement')
+   elseif F.cancelCase(ids.case)then
+    assert(evidence.control and evidence.control.nativeStop.after and not actions.restore and not actions.returned and #debts==0,'unfinished grooming created automatic cleanup or debt')
    elseif F.returnedCase(ids.case)then
     assert((not F.heavyCase(ids.case)or actions.heavyPickup)and actions.restore and actions.returned and #debts==0 and not evidence.explicitRequested,'ordinary producer restore/return missing')
-    if F.cancelCase(ids.case)then assert(evidence.control and evidence.control.nativeStop and evidence.control.nativeStop.after,'exact native trim cancellation was not observed before cleanup')end
    elseif F.unavailableHeavy(ids.case)then
     assert(evidence.heavyRemoval and not actions.heavyPickup and not actions.restore and not actions.returned,'unavailable heavy recovery constructed native work')
     assert(#debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked','unavailable heavy lost exact unpaid razor debt')

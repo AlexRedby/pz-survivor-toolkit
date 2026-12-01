@@ -72,6 +72,8 @@ def validate(selection):
         raise ValueError('Unknown Fitness restoration provider')
     mods = MODS
     if provider == 'native-returns':
+        if any(variant == 'reenable-during-cleanup' for variant in (toggles or {}).values()):
+            raise ValueError('Interrupted P4-free Fitness has no restoration cleanup to re-enable')
         if not isinstance(cases, list) or any(case not in ('active-cancel-restore', 'empty-restore', 'multi-storage', 'multi-storage-closed') for case in cases):
             raise ValueError('P4-free Fitness requires a storage restoration case')
         mods = [mod for mod in MODS if mod != 'P4TidyUpMeister']
@@ -513,6 +515,8 @@ def _settled_case(case, command, prep, selection):
     error = ['Fitness immutable settled cleanup ledger differs: ' + case]
     if not requested:
         return error if rows is not None else []
+    if selection.get('options', {}).get('fitness_restoration_provider') == 'native-returns' and case == 'active-cancel-restore':
+        return [] if rows == [] else error
     if selection['mode'] == 'native':
         return [] if rows == [] else error
     roles = ['borrowed-return'] if case == 'pickup-cancel-restore' else ['carrier-recovery', 'borrowed-return']
@@ -647,6 +651,8 @@ def _case(case, row, prep, receipt, selection, mutation=None):
     minutes = (60 if mp else 30) if case == 'late-exhaustion' else 30 if case in ('burpees-30', 'squats-30') else 10
     command = row.get('command', {})
     native_active_cancel = native and case in ACTIVE_CANCEL_CASES
+    no_forced_return = (case == 'active-cancel-restore'
+                        and selection.get('options', {}).get('fitness_restoration_provider') == 'native-returns')
     items = prep.get('items', {})
     if (not _matches(prep, {'case': case}) or not isinstance(items, dict)
             or set(items) != {'front', 'tail', 'bag', 'hammer', 'screwdriver', 'dumbbell'}
@@ -660,6 +666,12 @@ def _case(case, row, prep, receipt, selection, mutation=None):
     issues.extend(_settled_case(case, command, prep, selection))
     issues.extend(fitness_pending.verify_case(case, command, prep, selection))
     expected = copy.deepcopy(prep['inventory'])
+    if no_forced_return:
+        expected['items'] = [dict(item, container='root') if item['id'] == items['dumbbell'] else item
+                             for item in expected['items'] if item['id'] != items['bag']
+                             and (item['container'] != items['bag'] or item['id'] == items['dumbbell'])]
+        expected.update(primary=items['dumbbell'], secondary=False,
+                        worn=[item for item in expected['worn'] if item['id'] != items['bag']])
     choice = prep.get('wornChoice') if selection.get('options', {}).get('fitness_competing_worn_choice') and case == 'empty-restore' else None
     if choice:
         expected['worn'] = [dict(value, id=choice['id']) if value['id'] == items['bag'] else value for value in expected['worn']]
@@ -800,6 +812,27 @@ def _case(case, row, prep, receipt, selection, mutation=None):
     if case == 'empty-restore' and (command.get('cancelCallback') is not None
             or command.get('pickupCancelled', False) is not False or command.get('placementCancelled', False) is not False):
         issues.append('Fitness empty restoration did not finish naturally without cancellation: ' + case)
+    if no_forced_return:
+        activation = {str(items['hammer']): False}
+        if (not _storage(receipt.get('storage'), prep, 'world', True)
+                or not _storage(command.get('clientStorage'), prep, 'world', True)
+                or not _same(receipt.get('activation'), activation)
+                or not _same(command.get('clientActivation'), activation)
+                or command.get('returnStarts') != [] or command.get('recoveryStarts') != []
+                or command.get('returnCount') != 0 or command.get('confirmedReturn') is True
+                or not native and command.get('recoverySettlements') != []):
+            issues.append('Interrupted Fitness restored native hands, grounded carrier or borrowed prop: ' + case)
+        before_tail = command.get('beforeTail', {})
+        if not native and (not _same(before_tail.get('inventory'), expected)
+                           or not _storage(before_tail.get('storage'), prep, 'world', True)
+                           or not _same(before_tail.get('activation'), activation)):
+            issues.append('Interrupted Fitness changed native gear before independent reader: ' + case)
+        if mp and not native:
+            tail_start = receipt.get('tailStart', {})
+            if (not _same(tail_start.get('inventory'), expected)
+                    or not _storage(tail_start.get('storage'), prep, 'world', True)
+                    or not _same(tail_start.get('activation'), activation)):
+                issues.append('Interrupted Fitness changed authoritative gear before independent reader: ' + case)
     if case in BORROWED_CASES:
         initial_tool = next((item for item in prep['inventory']['items'] if item['id'] == items['dumbbell']), {})
         if initial_tool.get('container') != items['bag']:
@@ -815,7 +848,7 @@ def _case(case, row, prep, receipt, selection, mutation=None):
         for record in records:
             if not _ground_conservation(dict(storage=record.get('startStorage'), inventory=record.get('startEquipment')), prep):
                 issues.append('Fitness authoritative workout lacked exact world bag/content conservation: ' + case)
-    if case in BORROWED_CASES:
+    if case in BORROWED_CASES and not no_forced_return:
         final_activation = prep['activation']
         if case == 'active-cancel-restore' and selection.get('options', {}).get('fitness_switch_off_during_pickup'):
             switch = command.get('switchOff')
@@ -1221,7 +1254,9 @@ def verify(root, selection, catalog):
             activeCancelVerified=not problems and case in ('active-cancel', 'active-cancel-restore'), missingItemVerified=not problems and case=='missing-dumbbell',
             nativeTailCancelledVerified=not problems and selection['mode']=='native' and case in ACTIVE_CANCEL_CASES,
             independentTailPreservedVerified=not problems and not (selection['mode']=='native' and case in (*ACTIVE_CANCEL_CASES, 'late-exhaustion')),
-            restoreVerified=not problems and case in (*BORROWED_CASES, 'multi-storage', 'multi-storage-closed'), receipt=receipt, command=row.get('command'))
+            restoreVerified=not problems and case in (*BORROWED_CASES, 'multi-storage', 'multi-storage-closed')
+                and not (case == 'active-cancel-restore' and selection.get('options', {}).get('fitness_restoration_provider') == 'native-returns'),
+            receipt=receipt, command=row.get('command'))
         outcomes.append(dict(actor='client1', case=case, status='failed' if problems else 'passed', reason='; '.join(problems), outcome=outcome))
     if len(set(used_ids)) != len(used_ids):
         issues.append('Fitness fixture IDs overlap between cases')

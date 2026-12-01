@@ -5,7 +5,7 @@ local Farming=require 'QueueFarmingRestoration'
 local Upgrades=require 'QueueWeaponUpgradeRestoration'
 local Firearms=require 'QueueFirearmRestoration'
 local F={find=Medical.find,same=Medical.same}
-function F.module(case)if string.sub(case,1,9)=="worksite-" then return require "QueueWorksiteRestoration" end;if string.sub(case,1,8)=='firearm-'then return Firearms end;if string.sub(case,1,8)=='upgrade-'then return Upgrades end;if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
+function F.module(case)if string.sub(case,1,7)=='animal-'then return require 'QueueAnimalRestoration' end;if string.sub(case,1,9)=="worksite-" then return require "QueueWorksiteRestoration" end;if string.sub(case,1,8)=='firearm-'then return Firearms end;if string.sub(case,1,8)=='upgrade-'then return Upgrades end;if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
 function F.prepare(player,case,target,proof,previous)
  if previous then F.module(previous.ids.case).dispose(previous)end
  return F.module(case).prepare(player,case,target,proof)

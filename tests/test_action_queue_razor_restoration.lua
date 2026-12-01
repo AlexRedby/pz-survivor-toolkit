@@ -51,7 +51,8 @@ local function prepared(editorEnabled,kind)
 end
 -- A second native menu command uses the scissors already in the player's hand.
 -- Keep its token independent, and return the paid loan only after its last use.
-for _, variant in ipairs({{editor=true, room=false}, {editor=false, room=false}, {editor=true, room=true}}) do
+for _, variant in ipairs({{editor=true, room=false, cancel=true}, {editor=true, room=true, cancel=true},
+    {editor=false, room=false}, {editor=false, room=true}, {editor=true, room=false}, {editor=true, room=true}}) do
     local editor = variant.editor
     local run, previous, scissors, first, cleanup = prepared(editor, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
     local q, api = run.queue, run.env.PZSurvivorToolkit
@@ -60,39 +61,49 @@ for _, variant in ipairs({{editor=true, room=false}, {editor=false, room=false},
     assert(second.Type == 'ISCutHair' and second.item == scissors and second.toolkitQueueOperation ~= first.toolkitQueueOperation)
     run.env.ISInventoryPaneContextMenu.readItem(run.book(812,run.inventory), 0)
     local tail = q.queue[#q.queue]
-    if editor then
+    if variant.cancel then
         local ok, reason = api.ActionQueue.cancelOperation(q, first)
         assert(ok, 'shared scissors cancellation: '..tostring(reason))
         run.stop(first, true)
     else
         run.dispatch(first,'perform')
     end
-    assert(q.current == second and q.queue[2] == cleanup and run.player.primary == scissors, 'premature return of shared scissors')
+    assert(q.current == second and q.queue[2] == (variant.cancel and tail or cleanup)
+        and run.player.primary == scissors, 'shared consumer lost its exact tool or independent tail')
     run.start(second)
     run.source.room=variant.room
     run.dispatch(second,'perform')
-    assert(run.player:getHumanVisual().hair=='Bald' and (run.player:getHumanVisual().beard=='Moustache')~=editor)
-    assert(q.current==cleanup)
-    run.start(cleanup);run.dispatch(cleanup,'perform')
-    local hand=q.current
-    assert(hand.Type=='ISEquipWeaponAction' and hand.item==previous)
-    run.start(hand);run.dispatch(hand,'perform')
-    local continuation=q.current
-    run.start(continuation);run.dispatch(continuation,'perform')
-    local transfer=q.current
-    assert(transfer.Type=='ISInventoryTransferAction' and transfer.item==scissors)
-    if variant.room then
-        assert(transfer:isValid())
-        run.start(transfer);run.dispatch(transfer,'perform')
+    assert(run.player:getHumanVisual().hair=='Bald' and (run.player:getHumanVisual().beard=='Moustache')==(variant.cancel~=true))
+    if variant.cancel then
+        assert(q.current==tail and q:indexOf(cleanup)==-1 and not cleanup.action
+            and scissors.container==run.inventory and run.player.primary==scissors,
+            'canceled first consumer restored old hands or returned its retired loan')
+        assert(#api.ActionQueueExecution.blockedReturns(run.player)==0,'independent haircut inherited a canceled loan debt')
+        run.dispatch(tail,'perform')
+        assert(#run.effects==1 and #q.queue==0,'independent haircut replayed canceled cleanup')
     else
-        assert(not transfer:isValid())
-        run.remove(transfer);q:tick()
+        assert(q.current==cleanup)
+        run.start(cleanup);run.dispatch(cleanup,'perform')
+        local hand=q.current
+        assert(hand.Type=='ISEquipWeaponAction' and hand.item==previous)
+        run.start(hand);run.dispatch(hand,'perform')
+        local continuation=q.current
+        run.start(continuation);run.dispatch(continuation,'perform')
+        local transfer=q.current
+        assert(transfer.Type=='ISInventoryTransferAction' and transfer.item==scissors)
+        if variant.room then
+            assert(transfer:isValid())
+            run.start(transfer);run.dispatch(transfer,'perform')
+        else
+            assert(not transfer:isValid())
+            run.remove(transfer);q:tick()
+        end
+        assert(q.current==tail and scissors.container==(variant.room and run.source or run.inventory) and run.player.primary==previous)
+        local debts=api.ActionQueueExecution.blockedReturns(run.player)
+        assert(variant.room and #debts==0 or not variant.room and #debts==1 and debts[1].itemId==scissors:getID() and debts[1].state=='blocked')
+        run.dispatch(tail,'perform')
+        assert(#run.effects==(variant.room and 2 or 1) and #q.queue==0, 'shared loan produced duplicate transfers')
     end
-    assert(q.current==tail and scissors.container==(variant.room and run.source or run.inventory) and run.player.primary==previous)
-    local debts=api.ActionQueueExecution.blockedReturns(run.player)
-    assert(variant.room and #debts==0 or not variant.room and #debts==1 and debts[1].itemId==scissors:getID() and debts[1].state=='blocked')
-    run.dispatch(tail,'perform')
-    assert(#run.effects==(variant.room and 2 or 1) and #q.queue==0, 'shared loan produced duplicate transfers')
 end
 -- Similar items and lookalike actions cannot claim this private loan. Recheck
 -- a real enrolment if the native action changes before the first one completes.
@@ -207,7 +218,6 @@ g.start(chosen);g.dispatch(chosen,'perform')
 local remaining=assert(g.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(trim))
 assert(g.player.primary==selected and borrowed.container==g.inventory and #g.effects==1 and #g.queue.queue==0
  and remaining.borrowings[1].state=='active','later explicit choice replayed restoration or silently paid the unreturned loan')
-print('PASS native razor/scissors beard and scissors haircut borrowing, exact hand restoration and return, tool-less isolation, and later primary choice')
 
 -- A secondary-only request is still pending when the older cleanup runs.
 -- Restoring a shared grip would overwrite that later choice.
@@ -226,31 +236,27 @@ h.start(choice);h.dispatch(choice,'perform')
 assert(h.player.secondary==pen and h.player.primary==razor and razor.container==h.inventory and axe.container==h.inventory)
 
 -- Cancel after the real pickup/equip, while the native trim is active.
--- The retained command gets a fresh operation and owns the single return.
-local canceled,oldPrimary,borrowedRazor,active,retained=prepared()
-local toolkit=canceled.env.PZSurvivorToolkit
-local token=active.toolkitQueueOperation
-canceled.env.ISInventoryPaneContextMenu.readItem(canceled.book(812,canceled.inventory),0)
-local reader=canceled.queue.queue[#canceled.queue.queue]
-assert(reader.Type=='ISReadABook' and reader.toolkitQueueOperation~=token)
-local ok,why=toolkit.ActionQueue.cancelOperation(canceled.queue,active)
-assert(ok,'active native trim cancellation refused: '..tostring(why))
-canceled.stop(active,true)
-assert(canceled.queue.current==retained and retained.toolkitQueueOperation~=token
- and canceled.player:getHumanVisual().beard~='Moustache')
-canceled.start(retained);canceled.dispatch(retained,'perform')
-local reEquip=canceled.queue.current
-assert(reEquip and reEquip.Type=='ISEquipWeaponAction' and reEquip.item==oldPrimary)
-canceled.start(reEquip);canceled.dispatch(reEquip,'perform')
-local command=canceled.queue.current
-canceled.start(command);canceled.dispatch(command,'perform')
-local transfer=canceled.queue.current
-assert(transfer and transfer.Type=='ISInventoryTransferAction' and transfer.item==borrowedRazor)
-canceled.start(transfer);canceled.dispatch(transfer,'perform')
-assert(canceled.queue.current==reader)
-canceled.dispatch(reader,'perform')
-assert(#canceled.queue.queue==0 and #canceled.effects==2 and borrowedRazor.container==canceled.source
- and canceled.player.primary==oldPrimary and #toolkit.ActionQueueSettlement.blockedReturns(canceled.player)==0)
+-- The completed preparation remains native state; unfinished work earns no
+-- automatic hand/location restoration. Independent reading still runs.
+for _,individual in ipairs({false,true})do
+ local canceled,oldPrimary,borrowedRazor,active,cleanup=prepared()
+ local toolkit=canceled.env.PZSurvivorToolkit
+ canceled.env.ISInventoryPaneContextMenu.readItem(canceled.book(812,canceled.inventory),0)
+ local reader=canceled.queue.queue[#canceled.queue.queue]
+ local callback=individual and toolkit.ActionQueue.cancel or toolkit.ActionQueue.cancelOperation
+ local ok,why=callback(canceled.queue,active)
+ assert(ok,'active native trim cancellation refused: '..tostring(why))
+ canceled.stop(active,true)
+ while canceled.queue.current~=reader do
+  local row=assert(canceled.queue.current,'unfinished grooming discarded independent reading')
+  assert(row.Type=='ISQueueActionsAction','unfinished grooming replayed a grip or inventory return')
+  canceled.start(row);canceled.dispatch(row,'perform')
+ end
+ canceled.dispatch(reader,'perform')
+ assert(#canceled.queue.queue==0 and #canceled.effects==1 and borrowedRazor.container==canceled.inventory
+  and canceled.player.primary==borrowedRazor and canceled.player:getHumanVisual().beard~='Moustache'
+  and oldPrimary.container==canceled.inventory and #toolkit.ActionQueueSettlement.blockedReturns(canceled.player)==0)
+end
 
 -- The container can change after the razor was borrowed. Only the location
 -- obligation is waived by Keep; native hand restoration has already finished.
@@ -367,3 +373,34 @@ do
  assert(#f.effects==0 and #t.ActionQueueSettlement.operationState(body).borrowings==0,
   'root belt cleanup performed an inventory transfer')
 end
+
+-- Root belt tools keep their native detached grip after an unfinished step.
+for _,individual in ipairs({false,true})do
+ local f=create(false,{p4=false,razor=true,queue=true,belt=true})
+ local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
+ local scissors=f.tool(861,'Base.Scissors',f.inventory)
+ local secondary=f.tool(862,'Base.Pen',f.inventory);f.player.secondary=secondary
+ local slot=f.hotbar.availableSlot[2].def
+ f.hotbar:attachItem(scissors,slot.attachments.Screwdriver,2,slot,false)
+ e.ISCharacterScreen.onTrimBeard(f.player,'Moustache')
+ local equip,body,cleanup=unpack(q.queue)
+ assert(equip.Type=='ISEquipWeaponAction'and equip.fromHotbar and body.Type=='ISTrimBeard')
+ f.start(equip);f.dispatch(equip,'perform');f.start(body)
+ e.ISInventoryPaneContextMenu.readItem(f.book(863,f.inventory),0)
+ local reader=q.queue[#q.queue]
+ local callback=individual and t.ActionQueue.cancel or t.ActionQueue.cancelOperation
+ local ok,reason=callback(q,body);assert(ok,'unfinished belt cancel refused: '..tostring(reason))
+ f.stop(body,true)
+ while q.current~=reader do
+  local row=assert(q.current,'unfinished belt cancel lost independent reader')
+  assert(row.Type=='ISQueueActionsAction','unfinished belt cancel restored/reattached its tool')
+  f.start(row);f.dispatch(row,'perform')
+ end
+ f.dispatch(reader,'perform')
+ assert(not q.current and f.player.primary==scissors and f.player.secondary==secondary
+  and scissors.container==f.inventory and scissors:getAttachedSlot()==2
+  and f.hotbar.attachedItems[2]==scissors and f.player:getAttachedItem(slot.attachments.Screwdriver)==nil
+  and f.player:getHumanVisual().beard~='Moustache'and #f.effects==0
+  and #t.ActionQueueSettlement.blockedReturns(f.player)==0,'unfinished belt cleanup changed native state or created debt')
+end
+print('PASS native completed grooming returns, unfinished row/group and belt cancellation, shared consumers and later intent')

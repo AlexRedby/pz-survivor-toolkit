@@ -74,7 +74,7 @@ function F.prepare(p,case,target,proof,previous)
  local cancelled=string.find(case,'cancel',1,true)~=nil
  local ids={case=case,bagId=bag:getID(),hammerId=hammer:getID(),sawId=saw:getID(),tailId=book:getID(),leadId=lead:getID(),owner=case..':'..tostring(book:getID()),oldPrimaryId=oldPrimary:getID(),oldSecondaryId=oldSecondary:getID(),overrideId=override:getID(),
   itemIds={hammer:getID(),saw:getID(),book:getID(),lead:getID(),oldPrimary:getID(),oldSecondary:getID(),override:getID()},target={x=sq:getX(),y=sq:getY(),z=sq:getZ()},placement=target,placementProof=proof,sprite=o:getSprite():getName(),borrowed=borrowed,metal=metal,cancelled=cancelled,repair=repair,mode=repair and'repair'or'scrap',
-  editor=not string.find(case,'editor-off',1,true),forceReequip=case~='option-off-cancel',optout=case=='optout-cancel',manual=case=='manual-override'}
+  editor=not string.find(case,'editor-off',1,true),forceReequip=false,optout=case=='optout-cancel',manual=case=='manual-override'}
  if oldHat then ids.oldHatId=oldHat:getID();ids.itemIds[#ids.itemIds+1]=oldHat:getID()end
  o:getModData().WorldScrapOwner=ids.owner
  local props=repair and ISMoveableSpriteProps.fromObjectForRepair(o)or ISMoveableSpriteProps.fromObject(o)

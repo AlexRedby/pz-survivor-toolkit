@@ -117,7 +117,7 @@ function F.verify(s)
  local row=F.snapshot(s);if not row then return end
  local ids=s.ids;local stage=F.stopStage(ids.case)
  local primary,secondary=ids.primaryId,ids.secondaryId
- if stage and not F.force(ids.case)then
+ if stage then
   primary,secondary=F.stopHands(ids,stage)
   if not F.install(ids.case)and stage~='prep'and stage~='pickup'then
    if row.secondary~=false and row.secondary~=ids.secondaryId then return end

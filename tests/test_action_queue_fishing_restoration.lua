@@ -389,8 +389,8 @@ for _,caught in ipairs({false,true})do
         and env.Fishing.ManagerInstances[0]==nil,'native fishing destroy/conditional bait charge changed')
 end
 
--- Native Stop retires the normal queue receipt. Only the matching Host
--- terminal packet grants hands-only restoration to the stopped body.
+-- Native Stop retires the normal queue receipt. Its matching Host terminal
+-- never grants automatic bag or grip restoration for unfinished work.
 for _, client in ipairs({false, true}) do
     for _, scenario in ipairs({'ordinary','force','later-manual'}) do
         local f = fixture(true, 'changeLine', {client=client})
@@ -423,11 +423,7 @@ for _, client in ipairs({false, true}) do
         local oldUses = f.item:getCurrentUses()
         body:forceStop()
         f.stop(body, true)
-        local pollStopped = f.events.OnTick[#f.events.OnTick]
-        local function tick()
-            f.queue:tick()
-            pollStopped()
-        end
+        local function tick() f.queue:tick() end
         local manual
         if scenario == 'later-manual' then
             manual = f.tool(2115, 'Base.Hammer', f.inventory)
@@ -450,8 +446,8 @@ for _, client in ipairs({false, true}) do
             if client then assert(row:complete()); f.acknowledge(row, 'completed') end
             f.dispatch(row, 'perform')
         end
-        assert(actor.primary == (manual or (scenario=='force' and f.primary or f.rod)))
-        assert(actor.secondary == (scenario=='force' and f.secondary or f.item))
+        assert(actor.primary == (manual or f.rod))
+        assert(actor.secondary == f.item)
         assert(f.item.container == f.inventory and f.rod.container == f.inventory
             and f.item:getCurrentUses() == oldUses and not f.md.fishing_LineType,
             'fishing cancellation changed gear or tackle')

@@ -5,10 +5,27 @@ local Toolkit = PZSurvivorToolkit
 local owners = setmetatable({}, {__mode='kv'})
 local consumers = setmetatable({}, {__mode='k'})
 
+local returnMarker = {}
+
 function Shared.trackReturn(episode, cleanup)
-    if episode.loan and Toolkit.ActionQueueRazorProducer.owns(episode) then
+    if not Toolkit.ActionQueueRazorProducer.owns(episode) then return end
+    episode.body[returnMarker] = cleanup
+    if episode.loan then
         episode.cleanup = cleanup
         owners[cleanup] = episode
+    end
+end
+
+-- A native stop may retain independent pending work. Remove only the cleanup
+-- that the grooming producer linked to this specific unfinished use.
+function Shared.interrupted(queue, body)
+    local cleanup = body[returnMarker]
+    if not cleanup or queue.current ~= body or queue.queue[1] ~= body
+        or cleanup.action or cleanup.started or cleanup.character ~= body.character then return end
+    local index = queue:indexOf(cleanup)
+    if index and index > 1 and queue.queue[index] == cleanup then
+        table.remove(queue.queue, index)
+        body[returnMarker] = nil
     end
 end
 
@@ -40,10 +57,13 @@ function Shared.trackUse(episode)
         or not Toolkit.ActionQueueSettlement.earned(owner.equipHandle) then return end
     local use = {owner=owner, token=action.toolkitQueueOperation, kind=episode.profile.body,
         field=episode.profile.styleField, style=episode.style, source=episode.source}
-    if pendingUse(owner, use, action) then consumers[action] = use end
+    if pendingUse(owner, use, action) then
+        consumers[action] = use
+        action[returnMarker] = owner.cleanup
+    end
 end
 
--- A cancelled body still leaves its admitted cleanup and the already equipped tool.
+-- The independent native use can still consume the exact tool already in hand.
 function Shared.survivesCancel(queue, body, cleanup, nextUse)
     local owner = owners[cleanup]
     return owner and owner.body == body and queue.current == body and queue.queue[1] == body

@@ -27,7 +27,7 @@ def fixture(case, kind='sp', secondary=4, reverse=False):
     row = dict(case=case, before=deepcopy(before), producer='ISInventoryPaneContextMenu.createMenu/' + ('BulkFirearms.queueAttachments' if v.bulk(case) else 'onUpgradeWeapon'),
                bodyType=body, expectedBodyItemId=1, selectedGunId=1, selectedPartId=6, selectedPartIds=v.order(ids),
                menuExact=True, noP4=True, menuSource='BulkFirearms.lua' if v.bulk(case) else 'ActionQueueWeaponUpgrades.lua', bodySource=body+'.lua',
-               forceReequip=case.endswith('-force'), editor=True, editorTicks=5, bodies=[], tailProgress=not bool(boundary), bodyProgress=not prep and not pickup,
+               forceReequip=False, editor=True, editorTicks=5, bodies=[], tailProgress=not bool(boundary), bodyProgress=not prep and not pickup,
                diagnostics=dict(blocked=[], transfers=[]), cancelReceipts=[], actions=[])
     count = 0 if prep or pickup else 1 if boundary == 'body' else 2
     for index in range(count):

@@ -51,8 +51,9 @@ local function scan()
 end
 local function produce()
  local p=getPlayer();PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
- PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(ids.forceReequip)
- assert(T.Settings.forceReequip()==ids.forceReequip,'tire ForceReequip setting differs')
+ local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
+ if retired then retired:setValue(false) end
+ assert(not T.Settings.forceReequip or not T.Settings.forceReequip(),'retired forced restoration is active')
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,producer=ids.inflate and'onInflateTire'or'onDeflateTire',forceReequip=ids.forceReequip,cancelReceipts={},bodyCommitted=false,actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))

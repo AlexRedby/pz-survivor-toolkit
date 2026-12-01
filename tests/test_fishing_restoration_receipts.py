@@ -42,7 +42,7 @@ def fixture(case):
         after = v.cancellation_snapshot(ids, force=case == 'fishing-force-reequip'); after['authority'] = True
         native = dict(nativeRef='LuaTimedActionNew:pickup', performed=True, startedSourceCount=1, startedDestinationCount=0,
                       finishSourceCount=0, finishDestinationCount=1)
-        evidence.update(tailProgress=False, fishingManagerReleased=case != 'fishing-cancel', forceReequip=case == 'fishing-force-reequip',
+        evidence.update(tailProgress=False, fishingManagerReleased=case not in v.CANCEL, forceReequip=False,
                         canceled=True, cancelDelta=.01, cancelNativeRef='LuaTimedActionNew:fishing',
                         cancelEntrypoint='ISBaseTimedAction.forceStop', cancelStopSource='shared/TimedActions/Fishing/TimedActions/ISChangeFishingRodEquip.lua', nativeStop=True, nativeDrained=True, nativeStopCleanup=True,
                         bodyCommitted=False, cancelBefore=v.cancellation_snapshot(ids, force=False), cancelReceipts=[],
@@ -91,7 +91,7 @@ class FishingReceipts(unittest.TestCase):
             else: wrong['items'].append(copy.deepcopy(ids['baseline']['items'][-1]))
             self.assertTrue(v.result_errors(ids, wrong, authority=True))
 
-    def test_cancellation_keeps_exact_whole_items_and_only_force_restores_hands(self):
+    def test_cancellation_keeps_exact_whole_items_and_prepared_hands(self):
         for case in v.CANCEL:
             ids, after, evidence = fixture(case)
             self.assertEqual([], v.result_errors(ids, after, authority=True))

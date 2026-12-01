@@ -83,7 +83,7 @@ def cancellation_snapshot(ids, *, force):
     expected = dict(before)
     expected['items'] = [dict(item, container='root') if item['id'] in (ids['rodId'], ids['inputId']) else dict(item)
                          for item in before['items']]
-    if not force: expected.update(primary=ids['rodId'], secondary=ids['inputId'])
+    expected.update(primary=ids['rodId'], secondary=ids['inputId'])
     return expected
 
 
@@ -142,7 +142,7 @@ def evidence_errors(row, ids, selection):
                 or row['bodyItemId'] != ids.get('inputId', ids['rodId'])
                 or row['menuBoundOriginal'] is not True or row['menuExact'] is not True or not row['menuSource'].endswith('ISInventoryPaneContextMenu.lua')
                 or row['bodyProgress'] is not True or row['tailProgress'] is not (case not in CANCEL)
-                or row['fishingManagerReleased'] is not (case != 'fishing-cancel')
+                or row['fishingManagerReleased'] is not (case not in CANCEL)
                 or type(duration) not in (int, float) or not isfinite(duration) or duration <= 1
                 or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
                 or type(row['editorTicks']) is not int or row['editorTicks'] <= 0
@@ -167,7 +167,7 @@ def cancellation_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import NATIVE_TRANSFER_FIELDS, transfer_seen
     errors = []
     delta = row['cancelDelta']
-    if (row['forceReequip'] is not (ids['case'] == 'fishing-force-reequip') or row['canceled'] is not True
+    if (row['forceReequip'] is not False or row['canceled'] is not True
             or row['cancelEntrypoint'] != 'ISBaseTimedAction.forceStop'
             or not row['cancelStopSource'].endswith('ISChangeFishingRodEquip.lua')
             or type(delta) not in (int, float) or not isfinite(delta) or not 0 < delta < .25

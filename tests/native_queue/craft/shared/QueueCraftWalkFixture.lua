@@ -57,9 +57,11 @@ function F.verify(state)
    or not tool or count(root,meta.id)~=1 or tool:getFullType()~=meta.kind
    or tool:getCondition()~=meta.condition or uses(tool)~=meta.uses then return nil,'walking craft exact tool/source changed'end
   local source=bag:getItemContainer();local blocked=state.case=='walk-pinned-full'and i==1
-  local retained=blocked or state.case=='walk-editor-keep-saw'and i==1
   local sc,rc=count(source,meta.id),tool:getContainer()==root and 1 or 0
-  if sc~=(retained and 0 or 1)or rc~=(retained and 1 or 0)then return nil,'walking craft original tool endpoint differs'end
+  local pendingPickup=state.case=='run-editor-pickup-drill' and i==2
+  if sc+rc~=1 or not pendingPickup and rc~=(complete and 0 or 1) then
+   return nil,'interrupted craft changed an exact tool endpoint'
+  end
   if blocked and (not state.fullOrigin or source:hasRoomFor(state.player,tool))then return nil,'walking craft blocked source accepted tool'end
   resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,
    sourceId=bag:getID(),sourceCount=sc,rootCount=rc};returned=returned+sc

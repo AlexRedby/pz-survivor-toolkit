@@ -215,7 +215,8 @@ function Fixture.verify(state,enabled)
    local sc=identityCount(source,expected.id)
    local rc=tool:getContainer()==inventory and 1 or 0
    local blocked=state.case=='cancel-pinned-full' and i==1
-   if sc+rc~=1 or enabled and sc~=(blocked and 0 or 1) then return nil,'abort exact tool endpoint differs' end
+   local putBack=state.case=='late-input' or getActivatedMods():contains('P4TidyUpMeister')
+   if sc+rc~=1 or enabled and sc~=(putBack and 1 or 0) then return nil,'abort exact tool endpoint differs' end
    if blocked and (not state.fullOrigin or source:hasRoomFor(player,tool)) then return nil,'full origin accepted saw' end
    returned=returned+sc
    resources[i]={id=expected.id,kind=expected.kind,condition=expected.condition,uses=uses(tool),sourceCount=sc,rootCount=rc}

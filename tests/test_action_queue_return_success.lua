@@ -491,8 +491,7 @@ ReturnSuccessVectors=function(fixtures)
         end
     end
 
-    -- Cancellation must consult the exact same dependency, rather than its
-    -- unconditional fallback synthesizing a return for an active location loan.
+    -- Canceling the unfinished body retires its unissued returns and their dependencies.
     do
         local s=fixture(false);assert(register(s))
         local constructions={};local construct=ISInventoryTransferUtil.newInventoryTransferAction
@@ -501,10 +500,9 @@ ReturnSuccessVectors=function(fixtures)
         end
         order(s,s.current,{s.current,s.parent,s.restores[1].action,s.returner,s.tail})
         assert(s.settlement.finish(s.queue,{action=s.current,token=s.token},s.discard))
-        for _,item in ipairs(constructions) do assert(item~=s.items[1],'cancel synthesized a return around pending cleanup') end
-        local debts=s.settlement.blockedReturns(s.player)
-        assert(#debts==1 and debts[1].itemId==s.items[1]:getID() and debts[1].reason=='cleanup-canceled')
-        assert(s.queue.queue[#s.queue.queue]==s.tail and s.items[1]:getContainer()==s.root)
+        assert(#constructions==0 and #s.settlement.blockedReturns(s.player)==0,
+            'interrupted work scheduled a compensating transfer or reported a false debt')
+        assert(#s.queue.queue==2 and s.queue.queue[2]==s.tail and s.items[1]:getContainer()==s.root)
         assert(not s.settlement.earned(s.observations[1]),'fresh cleanup owner borrowed the old effect observation')
     end
 end

@@ -39,7 +39,7 @@ def check_repair_case(seed, authority, evidence, kind):
     if (not all(evidence.get(k) for k in ('cursor', 'noP4', 'independentTail', 'bodyProgress', 'tailProgress'))
             or evidence['canceled'] or evidence['duration'] <= 1
             or evidence['editor'] is not (not case.endswith('-editor-off'))
-            or evidence['forceReequip'] is not True or evidence['optout'] is not False):
+            or evidence['forceReequip'] is not False or evidence['optout'] is not False):
         problems.append('Missing actual cursor/body/tail or requested editor setting')
     if kind == 'sp' and (not evidence['complete'] or not any(
             b['succeeded'] and b['phase'] == 'complete' for b in evidence['boundaries'])):
@@ -116,7 +116,7 @@ def check_case(seed, authority, evidence, kind):
     cancelled = 'cancel' in case
     borrowed = case not in ('held-success', 'active-cancel')
     metal = case.startswith('mask-success')
-    expected_options = dict(editor=not case.endswith('-editor-off'), forceReequip=case != 'option-off-cancel',
+    expected_options = dict(editor=not case.endswith('-editor-off'), forceReequip=False,
                             optout=case == 'optout-cancel', manual=case == 'manual-override',
                             cancelled=cancelled, borrowed=borrowed, metal=metal)
     if any(seed[k] is not value for k, value in expected_options.items()):
@@ -176,7 +176,7 @@ def check_case(seed, authority, evidence, kind):
                 problems.append('Reader did not finish the selected book')
     if not borrowed:
         expected = (seed['hammerId'], seed['sawId'])
-    elif late_optout or cancelled and (not seed['forceReequip'] or seed['optout']):
+    elif late_optout or cancelled:
         expected = (seed['hammerId'], seed['sawId'])
     else:
         expected = (seed['overrideId'] if seed['manual'] else seed['oldPrimaryId'], seed['oldSecondaryId'])

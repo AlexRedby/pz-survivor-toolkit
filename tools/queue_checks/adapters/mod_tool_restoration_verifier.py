@@ -17,6 +17,16 @@ def close(a, b):
     return (type(a) in (int, float) and type(b) in (int, float)
             and math.isfinite(a) and math.isfinite(b) and abs(a - b) < .0001)
 
+def same_physical_rows(ids, owner, authority):
+    actual = {key: value for key, value in owner.items() if key != 'authority'}
+    expected = {key: value for key, value in authority.items() if key != 'authority'}
+    if ids.get('host') and ids.get('case') in ('animal-shear', 'animal-shear-stress', 'animal-shear-stop'):
+        # Only the client visual wool value may lag. Exact floor item identities,
+        # gear and the separately verified authoritative debit still must agree.
+        actual.pop('wool', None)
+        expected.pop('wool', None)
+    return actual == expected
+
 def row_map(value):
     rows = value['items']
     if type(rows) is not list or any(type(row['id']) is not int or row['id'] <= 0 for row in rows):
@@ -26,6 +36,9 @@ def row_map(value):
     return result
 
 def seed_errors(ids):
+    if ids.get('case', '').startswith('animal-'):
+        from .animal_restoration_verifier import seed_errors as check
+        return check(ids)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import seed_errors as check
         return check(ids)
@@ -81,6 +94,9 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority):
+    if ids.get('case', '').startswith('animal-'):
+        from .animal_restoration_verifier import result_errors as check
+        return check(ids, result, authority=authority)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import result_errors as check
         return check(ids, result, authority=authority)
@@ -170,11 +186,14 @@ def loan_transfer_errors(row, ids, loans):
         authority = row.get('authority', {})
         after = row.get('after', {})
         if (result_errors(ids, authority, authority=True) or result_errors(ids, dict(after, authority=False), authority=False)
-                or after != {key:value for key,value in authority.items() if key != 'authority'}):
+                or not same_physical_rows(ids, after, authority)):
             errors.append('Unsampled return lacks the exact paired physical authority effect')
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('animal-'):
+        from .animal_restoration_verifier import evidence_errors as check
+        return check(row, ids, selection)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import evidence_errors as check
         return check(row, ids, selection)
@@ -256,7 +275,7 @@ def verify(root, selection, catalog):
                     charges[ids['case']] = ids['baseline']['uses'] - result['uses']
                 problems.extend(seed_errors(ids)); problems.extend(result_errors(ids, result, authority=True)); problems.extend(evidence_errors(row,ids,selection))
                 problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False))
-                if row['authority'] != result or row['after'] != {k:v for k,v in result.items() if k != 'authority'}: problems.append('Owner and authority physical receipts differ')
+                if row['authority'] != result or not same_physical_rows(ids, row['after'], result): problems.append('Owner and authority physical receipts differ')
             except (KeyError, TypeError, ValueError) as error:
                 problems.append(f'Malformed case evidence: {error}')
         if len(charges) == 2 and charges['worksite-metal'] != charges['worksite-metal-control']:

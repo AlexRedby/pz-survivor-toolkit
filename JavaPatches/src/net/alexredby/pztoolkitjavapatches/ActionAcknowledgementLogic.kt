@@ -70,7 +70,7 @@ internal object ActionAcknowledgementLogic {
                     else -> continue
                 }
             val token = tokens.remove(action)
-            if (token != null) send(action, token, outcome)
+            if (token != null) send(action, token, outcome, ShearActionOutcomes.take(action, token, outcome))
         }
     }
 
@@ -92,7 +92,7 @@ internal object ActionAcknowledgementLogic {
         return result
     }
 
-    private fun send(action: Any, token: String, state: String) {
+    private fun send(action: Any, token: String, state: String, shearOutcome: String? = null) {
         val owner = Accessor.tryGet<ConnectionPlayer>(action, "player", null)
         val transaction = Accessor.tryGet<Byte>(action, "id", null)
         if (
@@ -109,6 +109,7 @@ internal object ActionAcknowledgementLogic {
         args.rawset("transaction", transaction.toDouble())
         args.rawset("token", token)
         args.rawset("state", state)
+        if (shearOutcome != null) args.rawset("shearOutcome", shearOutcome)
         args.rawset("kind", if (action is BuildAction) "build" else (action as NetTimedAction).type)
         try {
             val writer = connection.startPacket()

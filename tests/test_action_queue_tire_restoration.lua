@@ -242,9 +242,9 @@ for _,choice in ipairs({'new-primary','same-pump-before-fetch'}) do
 end
 end
 end
--- Run/walk Stop clears the native tail. ForceReequip owns only a paid
--- preparation's old hands, with Host cancellation confirmation kept separate
--- from the server's final partial-pressure write.
+-- Run/walk Stop clears the native tail and retains the prepared pump grip.
+-- Host cancellation confirmation is separate from the server's final partial
+-- pressure write; neither authorizes automatic bag or grip restoration.
 local function interrupted(client,editor,force,scenario)
     local f=fixture({client=client,editor=editor,force=force,empty=scenario=='empty',clearSecondary=client})
     local e,p,body=f.env,f.player,f.body
@@ -303,8 +303,7 @@ local function interrupted(client,editor,force,scenario)
         if scenario~='missing-terminal' then f.acknowledge(body,terminal)end
     end
     poll()
-    local restore=force and (scenario=='ordinary' or scenario=='empty')
-        and (not client or terminal=='canceled')
+    local restore=false -- Unfinished native work never earns automatic cleanup.
     for _=1,15 do
         local row=f.queue.current
         if not row then break end

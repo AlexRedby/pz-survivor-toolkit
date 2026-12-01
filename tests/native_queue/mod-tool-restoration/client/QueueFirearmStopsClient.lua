@@ -6,9 +6,10 @@ function C.prepare(s)
  if not F.stopStage(s.ids.case)then current=nil;return end
  current=s
  local force=F.force(s.ids.case)
- PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(force)
- assert(PZSurvivorToolkit.Settings.forceReequip()==force,'firearm stop ForceReequip differs')
- s.evidence.forceReequip=force;s.evidence.cancelReceipts={};s.evidence.stopCommitted=false
+ local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
+ if retired then retired:setValue(false) end
+ assert(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip(),'retired forced restoration is active')
+ s.evidence.forceReequip=false;s.evidence.cancelReceipts={};s.evidence.stopCommitted=false
 end
 Events.OnServerCommand.Add(function(module,command,args)
  local s=current;local receipt=s and s.stopReceipt
@@ -81,7 +82,7 @@ function C.done(s)
  assert(e.canceled and e.nativeStop and e.nativeDrained and e.nativeStopCleanup and not e.stopCommitted and not e.tailProgress,'native firearm stop did not drain without committing or tail ran')
  if isClient()then assert(#e.cancelReceipts==1 and e.cancelReceipts[1].state=='canceled','exact native firearm canceled receipt missing')end
  local after=assert(F.snapshot(s));local stage=F.stopStage(s.ids.case)
- if not F.force(s.ids.case)and stage~='prep'then assert(after.primary==e.cancelBefore.primary and after.secondary==e.cancelBefore.secondary,'ForceReequip off changed exact stopped hands')end
+ assert(after.primary==e.cancelBefore.primary and after.secondary==e.cancelBefore.secondary,'Canceled firearm automatically changed exact stopped hands')
  current=nil
 end
 return C

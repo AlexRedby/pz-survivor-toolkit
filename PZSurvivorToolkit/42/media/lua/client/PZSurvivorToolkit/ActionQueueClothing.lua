@@ -209,7 +209,7 @@ adoptBase=function(name,previous,replacement)
   or ISBaseTimedAction~=base or base[name]~=replacement or baseMethods[name]~=nil and baseMethods[name]~=previous
   or inherited[name]~=nil and inherited[name]~=previous
   or not Proof.closure(previous,'ISBaseTimedAction.lua')or not Proof.closure(replacement,'ActionQueue.lua')then return false end
- if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',1394075537,'PZSurvivorToolkit',true)end
+ if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',3011562985,'PZSurvivorToolkit',true)end
  if not queueSourceSafe then return false end
  if baseMethods[name]~=nil then baseMethods[name]=replacement end
  if inherited[name]~=nil then inherited[name]=replacement end
@@ -621,9 +621,9 @@ installObserver=function()
   {lifecycle.finish,368,'ActionQueueLifecycle.lua','finish'},
   {lifecycle.flush,429,'ActionQueueLifecycle.lua','flush'},
   {lifecycle.reset,406,'ActionQueueLifecycle.lua','reset'},
-  {acks.capture,316,'ActionQueueAcknowledgements.lua','ack-capture'},
-  {acks.observe,358,'ActionQueueAcknowledgements.lua','ack-observe'},
-  {acks.reset,302,'ActionQueueAcknowledgements.lua','ack-reset'}}
+  {acks.capture,321,'ActionQueueAcknowledgements.lua','ack-capture'},
+  {acks.observe,363,'ActionQueueAcknowledgements.lua','ack-observe'},
+  {acks.reset,307,'ActionQueueAcknowledgements.lua','ack-reset'}}
  for _,role in ipairs(roles)do
   if kind(role[1])~='function'or not Proof.closure(role[1],role[3])then bootstrapFailure=bootstrapFailure or 'bootstrap:role:'..role[4];return false end
   local ok,line=protectedCall(firstLine,role[1])
@@ -633,7 +633,7 @@ installObserver=function()
   witnessSourceTrusted=Proof.closure(registerObserver,'ActionQueueLifecycle.lua')
    and Proof.closure(captureAck,'ActionQueueAcknowledgements.lua')and Proof.closure(observeAck,'ActionQueueAcknowledgements.lua')
    and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',2776985897,'PZSurvivorToolkit',true)
-   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',392308481,'PZSurvivorToolkit',true)
+   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',686170070,'PZSurvivorToolkit',true)
  end
  if not witnessSourceTrusted then bootstrapFailure=bootstrapFailure or 'bootstrap:source';return false end
  if not witnessBindings()then bootstrapFailure=bootstrapFailure or 'bootstrap:bindings';return false end

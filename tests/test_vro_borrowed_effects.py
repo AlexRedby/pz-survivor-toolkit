@@ -23,7 +23,7 @@ def fixture(case):
                   ground=[], outputs=[], parts=[dict(id=i, present=True, type=t) for i,t in zip(seed['partIds'], types)],
                   xp=dict(Mechanics=100, MetalWelding=100, Tailoring=100))
     after = copy.deepcopy(before)
-    after.update(primary=seed['primaryId'] if cancel or craft else False, toolSource='root' if cancel else 'bag', toolUses=before['toolUses'] - (0 if cancel or craft else 3 if generic else 10),
+    after.update(primary=seed['toolId'] if cancel else seed['primaryId'] if craft else False, toolSource='root' if cancel else 'bag', toolUses=before['toolUses'] - (0 if cancel or craft else 3 if generic else 10),
                  maskSource=False if craft else 'root' if cancel else 'bag', maskWorn=cancel, removed=salvage,
                  condition=40 if cancel else 76 if generic else 74, hbr=1 if generic else False,
                  parts=copy.deepcopy(before['parts']) if cancel else [dict(id=i,present=False,type=False) for i in seed['partIds']])
@@ -33,7 +33,7 @@ def fixture(case):
         for name in ['Tailoring'] if craft else ['MetalWelding'] if salvage else ['Mechanics','MetalWelding']:
             after['xp'][name] += 5
     seed['baseline'] = before
-    evidence = dict(case=case, after=after, authority=after, editor=not case.endswith('-editor-off'), forceReequip=cancel,
+    evidence = dict(case=case, after=after, authority=after, editor=not case.endswith('-editor-off'), forceReequip=False,
                     cancelled=cancel, bodyPerformed=not cancel, bodyStopped=cancel, nativeStopCleanup=cancel, constructorDuration=seed['duration'], nativeDuration=seed['duration'],
                     noP4=True, menuCallback=True, bodyProgress=True, borrowedAtStart=True,
                     nativePutBack=craft, nativeReturnStarted=craft, recipe='Base.SalvageVehicleSeats' if craft else False)
@@ -64,7 +64,7 @@ class BorrowedEffectsTests(unittest.TestCase):
                 case = base + suffix
                 self.assertIn(case, A.CASES)
                 A.check(*fixture(case))
-                for field, value in [('toolId',99), ('toolSource','other'), ('primary',2), ('bagWorn',False), ('toolUses',-1)]:
+                for field, value in [('toolId',99), ('toolSource','other'), ('primary',999), ('bagWorn',False), ('toolUses',-1)]:
                     seed, after, evidence = fixture(case)
                     after[field] = value
                     with self.subTest(case=case, field=field), self.assertRaises(ValueError):

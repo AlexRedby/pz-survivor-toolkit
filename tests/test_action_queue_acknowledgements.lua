@@ -297,4 +297,30 @@ assert(not acknowledgements.fixtureRecords[first.slot] and acknowledgements.fixt
 currentQueue.current, currentQueue.queue = build, {build}
 assert(currentQueue.current == build and currentQueue.queue[1] == build
     and foreignQueue.current == foreign and foreignQueue.queue[1] == foreign, 'receipt handling mutated native queue')
+-- Optional shear payment stays attached to the exact sealed terminal receipt.
+local shear=action(first,50,'ISShearAnimal')
+local shearQueue=queue(first,shear)
+local shearToken=token()
+deliver(message(first,'started',shearToken,50,'ISShearAnimal'))
+local _,shearRecord=state(shear)
+shearRecord.shearOutcome='completed'
+assert(acknowledgements.shearOutcome(shear,shearRecord)==nil,'a public field minted payment before Done')
+local partial=message(first,'completed',shearToken,50,'ISShearAnimal');partial.shearOutcome='unfinished'
+deliver(partial)
+assert(acknowledgements.shearOutcome(shear,shearRecord)=='unfinished','partial server work lost its terminal result')
+local forged={}
+for key,value in pairs(shearRecord)do forged[key]=value end
+assert(acknowledgements.shearOutcome(shear,forged)==nil,'copied payment seal became transferable')
+local late=message(first,'completed',shearToken,50,'ISShearAnimal');late.shearOutcome='completed'
+deliver(late)
+assert(acknowledgements.shearOutcome(shear,shearRecord)=='unfinished','late duplicate promoted an interrupted result')
+local oldServer=action(first,50,'ISShearAnimal');shearQueue.current,shearQueue.queue=oldServer,{oldServer}
+local oldToken=token()
+deliver(message(first,'started',oldToken,50,'ISShearAnimal'))
+local _,oldRecord=state(oldServer)
+deliver(message(first,'completed',oldToken,50,'ISShearAnimal'))
+oldRecord.shearOutcome='completed'
+assert(acknowledgements.shearOutcome(oldServer,oldRecord)=='unavailable','missing payment evidence fell back to mutable public state')
+acknowledgements.reset(shearQueue)
+assert(acknowledgements.shearOutcome(shear,shearRecord)==nil,'reset retained payment authority')
 print('Action queue acknowledgement checks passed.')

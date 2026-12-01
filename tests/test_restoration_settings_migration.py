@@ -17,7 +17,7 @@ P4 = Path(os.environ.get('PZ_P4_SOURCE', '/nonexistent')) / 'media/lua/client/P4
 TARGET = 'ModOptions.ini'
 RECOVERY = 'PZSurvivorToolkitModOptionsRecovery.ini'
 MAPPING = {
-    'UseContextMenu': 'RestorationContextMenu', 'ForceReequip': 'ForceReequip',
+    'UseContextMenu': 'RestorationContextMenu',
     'RestoreOpeningOutputs': 'RestoreOpeningOutputs',
     'RestoreDismantleOutputs': 'RestoreDismantleOutputs', 'DebugOutput': 'RestorationDebugOutput',
 }
@@ -117,8 +117,8 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
 
     def test_defaults_do_not_write_a_fresh_profile(self):
         lua = self.boot()
-        for key, value in DEFAULTS.items():
-            self.assertEqual(self.value(lua, key), value)
+        for key in MAPPING:
+            self.assertEqual(self.value(lua, key), DEFAULTS[key])
         self.assertEqual(dict(lua.globals().writes.items()), {})
         self.assertTrue(lua.eval('PZSurvivorToolkit.Settings.restorationContextMenu()'))
         self.assertEqual(lua.eval('PZSurvivorToolkit.Settings.restorationDebugLevel()'), 1)
@@ -129,15 +129,15 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
             with self.subTest(values=values):
                 old = self.old_image(**values)
                 lua = self.boot({TARGET: old})
-                for key, value in values.items():
-                    self.assertEqual(self.value(lua, key), value)
+                for key in MAPPING:
+                    self.assertEqual(self.value(lua, key), values[key])
                 for line in old.splitlines():
                     self.assertIn(line, lua.globals().files[TARGET].splitlines())
                 lua.execute('PZAPI.ModOptions:load(); bootEvent()')
                 self.assertEqual(lua.globals().writes[TARGET], 1)
                 restarted = self.boot(self.image(lua))
-                for key, value in values.items():
-                    self.assertEqual(self.value(restarted, key), value)
+                for key in MAPPING:
+                    self.assertEqual(self.value(restarted, key), values[key])
                 self.assertIsNone(restarted.globals().writes[TARGET])
 
     def test_explicit_toolkit_false_and_default_values_win_independently(self):
@@ -147,7 +147,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
                  'combobox|PZSurvivorToolkit|RestorationDebugOutput|1\r\n')
         lua = self.boot({TARGET: text})
         self.assertTrue(self.value(lua, 'UseContextMenu'))
-        self.assertFalse(self.value(lua, 'ForceReequip'))
+        self.assertIsNone(lua.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
         self.assertEqual(self.value(lua, 'DebugOutput'), 1)
         self.assertTrue(self.value(lua, 'RestoreOpeningOutputs'))
         self.assertFalse(self.value(lua, 'RestoreDismantleOutputs'))
@@ -162,10 +162,10 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
                  'tickbox|PZSurvivorToolkit|ForceReequip|false\r\n')
         lua = self.boot({TARGET: text})
         self.assertFalse(self.value(lua, 'UseContextMenu'))
-        self.assertFalse(self.value(lua, 'ForceReequip'))
+        self.assertIsNone(lua.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
         self.assertEqual(self.value(lua, 'DebugOutput'), 3)
         lua.execute('PZAPI.ModOptions:load()')
-        self.assertFalse(self.value(lua, 'ForceReequip'))
+        self.assertIsNone(lua.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
         self.assertEqual(self.value(lua, 'DebugOutput'), 3)
 
     def test_unrelated_registered_and_absent_options_survive_save_and_reload(self):
@@ -185,17 +185,14 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         lua = self.boot({TARGET: self.old_image(ForceReequip=True, DebugOutput=3)})
         lua.execute("""
             local own=PZAPI.ModOptions:getOptions('PZSurvivorToolkit')
-            own:getOption('ForceReequip'):setValue(false)
             own:getOption('RestorationDebugOutput'):setValue(2)
             require('PZSurvivorToolkit/ModOptionsStorage').save({
-                ['tickbox|PZSurvivorToolkit|ForceReequip|']='false',
                 ['combobox|PZSurvivorToolkit|RestorationDebugOutput|']='2'})
         """)
         image = self.image(lua)
         image[TARGET] = '\r\n'.join(line for line in image[TARGET].splitlines() if '|P4TidyUpMeister|' not in line) + '\r\n'
         restarted = self.boot(image)
         restarted.execute('PZAPI.ModOptions:load()')
-        self.assertFalse(restarted.eval('PZSurvivorToolkit.Settings.forceReequip()'))
         self.assertEqual(restarted.eval('PZSurvivorToolkit.Settings.restorationDebugLevel()'), 2)
         self.assertIsNone(restarted.globals().writes[TARGET])
 
@@ -218,7 +215,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
                 self.assertEqual(lua.globals().files[TARGET], old)
                 self.assertGreater(lua.eval('#logs'), 0)
                 restarted = self.boot(self.image(lua))
-                self.assertTrue(self.value(restarted, 'ForceReequip'))
+                self.assertIsNone(restarted.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
                 self.assertEqual(self.value(restarted, 'DebugOutput'), 2)
                 self.assertEqual(restarted.globals().writes[TARGET], 1)
 
@@ -232,7 +229,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         self.assertIn('SEALED|', lua.globals().files[RECOVERY])
         restarted = self.boot(self.image(lua))
         self.assertFalse(self.value(restarted, 'UseContextMenu'))
-        self.assertFalse(self.value(restarted, 'ForceReequip'))
+        self.assertIsNone(restarted.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
         self.assertEqual(self.value(restarted, 'DebugOutput'), 3)
         for line in old.splitlines():
             self.assertIn(line, restarted.globals().files[TARGET].splitlines())

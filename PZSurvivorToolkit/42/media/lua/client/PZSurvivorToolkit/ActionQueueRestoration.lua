@@ -521,6 +521,8 @@ function Restoration.passiveHands(actor,inventory)
 end
 require "PZSurvivorToolkit/ActionQueueFarmingRestoration"
 require "PZSurvivorToolkit/ActionQueueGroundActions"
+require "PZSurvivorToolkit/ActionQueueAnimalCareRestoration"
+require "PZSurvivorToolkit/ActionQueueAnimalRestoration"
 require "PZSurvivorToolkit/ActionQueueConstruction"
 require "PZSurvivorToolkit/ActionQueueTireRestoration"
 require "PZSurvivorToolkit/ActionQueueVehicleParts"

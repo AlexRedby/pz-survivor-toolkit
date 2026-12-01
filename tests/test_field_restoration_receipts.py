@@ -28,8 +28,8 @@ class FieldReceipts(unittest.TestCase):
         before = dict(case='towel-stop', bagId=10, tailId=12, worn=True, input=towel, tool=False,
                       outputs=[], shovelled=False, tailAmount=1, primary=False, secondary=False)
         ids = dict(case=before['case'], bagId=10, inputId=11, tailId=12, outputType='Base.BathTowelWet', baseline=before)
-        after = dict(before, input=dict(towel, uses=8), authority=True)
+        after = dict(before, input=dict(towel, source='root', uses=8), authority=True)
         self.assertEqual([], verifier.seed_errors(ids))
         self.assertEqual([], verifier.result_errors(ids, after, authority=True))
-        for changes in ({'input': towel}, {'tailAmount': 0}, {'input': dict(towel, source='root', uses=8)}):
+        for changes in ({'input': dict(towel, source='root')}, {'tailAmount': 0}, {'input': dict(towel, uses=8)}):
             self.assertTrue(verifier.result_errors(ids, dict(after, **changes), authority=True))

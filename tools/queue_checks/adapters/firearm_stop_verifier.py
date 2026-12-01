@@ -23,7 +23,7 @@ def snapshot(ids, *, primary, secondary):
 
 def result_errors(ids, result, *, authority):
     try:
-        restore = stage(ids['case']) == 'prep' or ids['case'].endswith('-force')
+        restore = stage(ids['case']) == 'prep'
         primary = ids['primaryId'] if restore else ids['gunId']
         secondary = ids['secondaryId'] if restore else result['secondary']
         if not restore and secondary is not False and secondary != ids['secondaryId']:
@@ -50,7 +50,7 @@ def evidence_errors(row, ids, selection):
                 or row['menuExact'] is not True or row['noP4'] is not True or row['jamMultiplier'] != 0
                 or not row['menuSource'].endswith('ActionQueueFirearmRestoration.lua')
                 or not row['bodySource'].endswith('ISInsertMagazine.lua')
-                or row['forceReequip'] is not ids['case'].endswith('-force')
+                or row['forceReequip'] is not False
                 or row['canceled'] is not True or row['cancelStage'] != boundary or row['cancelType'] != kind
                 or row['cancelEntrypoint'] != 'ISBaseTimedAction.forceStop'
                 or not row['cancelStopSource'].endswith(kind + '.lua')
@@ -68,8 +68,8 @@ def evidence_errors(row, ids, selection):
                             secondary=ids['secondaryId'] if prep else stopped['secondary'])
         if stopped != expected:
             errors.append('Native firearm stopped after payment or before exact pickups/grip')
-        if not row['forceReequip'] and any(row['after'][key] != stopped[key] for key in ('primary', 'secondary')):
-            errors.append('ForceReequip off changed the exact native stopped hands')
+        if any(row['after'][key] != stopped[key] for key in ('primary', 'secondary')):
+            errors.append('Canceled firearm automatically changed the exact native stopped hands')
         equip = row['equipNative']; body = row['bodyNative']
         if (equip['type'] != 'ISEquipWeaponAction' or equip['itemId'] != ids['gunId']
                 or equip['started'] is not True or not equip['nativeSource'].endswith('ISEquipWeaponAction.lua')):

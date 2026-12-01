@@ -19,7 +19,8 @@ local transfers,transferRows={},{}
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
-local function clientModule()if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
+local function clientModule()if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
  local expected=config.options.queue_editor_enabled~=false
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
@@ -96,7 +97,7 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- if string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
+ if animalCase() or string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
  else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end
@@ -149,16 +150,21 @@ Events.OnTick.Add(function()
    if delay then delay.poll()end
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1000 then return end
-   if not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
-   if ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
-   if module.done then module.done(state,evidence)end;if delay then delay.complete()end
+   if not animalCase() and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
+   if not animalCase() and ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
+   if module.done and module.done(state,evidence,bodyAction,bodyReceipt)==false then return end;if delay then delay.complete()end
    evidence.diagnostics=diagnostics();raw('SETTLEMENT',{case=ids.case,diagnostics=evidence.diagnostics})
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'mod tool return left blocked debt')
    phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'and receipt then
    local final=F.verify(state);if not final then return end
    final.authority=nil;local copy={};for k,v in pairs(receipt)do if k~='authority'then copy[k]=v end end
-   assert(F.same(final,copy),'mod tool client/authority final receipts differ')
+   if isClient()and bodyAction and bodyAction.Type=='ISShearAnimal'and animalCase()then
+    evidence.shearVisualWool={client=final.wool,authority=copy.wool}
+   end
+   -- Keep both independently observed animal rows. The verifier checks each
+   -- case, so one behavioral failure does not hide the rest of the batch.
+   if not animalCase()then assert(F.same(final,copy),'mod tool client/authority final receipts differ')end
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence)
    if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
