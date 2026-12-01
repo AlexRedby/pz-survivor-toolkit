@@ -25,7 +25,9 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify vanilla vehicle maintenance, starting with tire inflation using a borrowed pump and deflation with empty hands. Check the actual pressure change, pump location and hand intent in the same SP/menu Host run.
+  - Qualify stock vehicle part installation and removal together. Use the shared required-item helpers, verify the mounted or removed part and return the borrowed tool before independent work in SP and menu Host. Preserve later explicit equipment choices.
+  - Check hand restoration after interrupted inflation with ForceReequip enabled. Preserve the pressure already applied.
+  - Qualify the stock gas-station pump callback separately from refueling with a carried can.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries

@@ -35,7 +35,7 @@ def verifier_sources(project, selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
-            root / 'support/QueueEnergyPlacement.lua', root / 'support/QueuePreflight.lua',
+            root / 'support/QueueVehicleServiceLayout.lua', root / 'support/QueueEnergyPlacement.lua', root / 'support/QueuePreflight.lua',
             root / 'health/shared/QueueHealthEvents.lua', Path(__file__), *verifier_sources(project, selection)]
 
 
@@ -45,6 +45,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     root = Path(project) / 'tests/native_queue'
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
+        shutil.copy2(root / 'support/QueueVehicleServiceLayout.lua', lua / 'shared')
         for relative in ('startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua', 'health/shared/QueueHealthEvents.lua'):
             source = root / relative
             shutil.copy2(source, lua / source.parent.name / source.name)

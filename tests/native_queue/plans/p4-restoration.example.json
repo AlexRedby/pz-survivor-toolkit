@@ -50,6 +50,25 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "tires-sp",
+      "suite": "vehicle-tire-restoration",
+      "case": "inflate-bag,deflate-bare",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450
+    },
+    {
+      "id": "tires-host",
+      "suite": "vehicle-tire-restoration",
+      "case": "inflate-bag,deflate-bare",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
@@ -59,15 +78,23 @@
     ],
     "sp": [
       "personal-sp",
-      "vehicles-sp"
+      "vehicles-sp",
+      "tires-sp"
     ],
     "vehicles": [
       "vehicles-sp",
-      "vehicles-host"
+      "vehicles-host",
+      "tires-sp",
+      "tires-host"
     ],
     "host": [
       "personal-host",
-      "vehicles-host"
+      "vehicles-host",
+      "tires-host"
+    ],
+    "tires": [
+      "tires-sp",
+      "tires-host"
     ]
   }
 }

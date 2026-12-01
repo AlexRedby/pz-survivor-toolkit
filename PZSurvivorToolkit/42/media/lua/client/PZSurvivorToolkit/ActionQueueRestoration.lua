@@ -520,6 +520,7 @@ function Restoration.passiveHands(actor,inventory)
     return {primary=left,secondary=right}
 end
 require "PZSurvivorToolkit/ActionQueueFarmingRestoration"
+require "PZSurvivorToolkit/ActionQueueTireRestoration"
 require "PZSurvivorToolkit/ActionQueueWeaponUpgrades"
 require "PZSurvivorToolkit/ActionQueueFirearmRestoration"
 local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"

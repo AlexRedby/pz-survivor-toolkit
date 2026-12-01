@@ -1,0 +1,120 @@
+require 'Vehicles/ISUI/ISVehiclePartMenu'
+require 'Vehicles/ISUI/ISVehicleMechanics'
+require 'Vehicles/TimedActions/ISInflateTire'
+require 'Vehicles/TimedActions/ISDeflateTire'
+require 'PZSurvivorToolkit/ActionQueuePanel'
+local F=require 'QueueVehicleTireRestoration';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection';local T=PZSurvivorToolkit
+local phase,index,since,started,done='layout',1,getTimestampMs(),false,false
+local layout,ids,state,authority,previous,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic
+local seen={}
+local bodies,bodySlots={},{}
+local function raw(name,value)print('[VEHICLE_TIRE_RESTORATION] '..name..' '..J.encode(value))end
+local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
+local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
+local function request(command)
+ local args={case=config.cases[index],layout=layout,proof=proof}
+ if isClient()then sendClientCommand('VehicleTireRestorationTest',command,args)
+ elseif command=='Layout'then layout=F.layout(getPlayer(),args.case);if layout then raw('LAYOUT',layout)end
+ elseif command=='Prepare'then authority=F.prepare(getPlayer(),args.case,layout,proof,previous);previous=nil;ids=authority.ids;raw('PREPARED',ids)
+ else receipt=F.verify(authority);if receipt then raw('AUTHORITY',receipt)end end
+end
+Events.OnServerCommand.Add(function(module,command,args)
+ if module~='VehicleTireRestorationTest'or done then return end
+ if command=='Failed'then print('[QUEUE_TEST] FAIL vehicle-tire-restoration '..tostring(args.error));done=true
+ elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
+end)
+local owners={};local ownerCount=0
+local function owner(action)
+ local operation=action.toolkitQueueOperation;if not operation then return false end
+ if not owners[operation]then ownerCount=ownerCount+1;owners[operation]=ownerCount end;return owners[operation]
+end
+local function scan()
+ local p=getPlayer();local root=p:getInventory();local bag=F.find(p,ids.bagId)
+ for _,action in ipairs(q().queue)do
+  if not seen[action]then
+   seen[action]=true;evidence.actions[#evidence.actions+1]={type=action.Type,itemId=action.item and action.item:getID()or false,duration=action.maxTime,primary=action.primary==true,owner=owner(action),source=action.srcContainer==root and'root'or bag and action.srcContainer==bag:getItemContainer()and'bag'or false,destination=action.destContainer==root and'root'or bag and action.destContainer==bag:getItemContainer()and'bag'or false}
+  end
+  if action.Type==(ids.inflate and'ISInflateTire'or'ISDeflateTire')then
+   assert(action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native tire body selected another target')
+   assert(not ids.inflate or action.item:getID()==ids.pumpId,'native tire body selected another pump')
+   if not bodySlots[action]then assert(#bodies==0,'producer created multiple tire bodies');bodies[#bodies+1]=action;bodySlots[action]=1 end
+   body=body or action
+  end
+ end
+end
+local function produce()
+ local p=getPlayer();PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
+ local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+ evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,producer=ids.inflate and'onInflateTire'or'onDeflateTire',actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
+ phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
+ local existing=getPlayerMechanicsUI(p:getPlayerNum());assert(not existing or not existing:getIsVisible(),'unowned mechanics window visible')
+ local context=getPlayerContextMenu(p:getPlayerNum());assert(not context or not context:getIsVisible(),'unowned context menu visible')
+ local callback=ids.inflate and ISVehiclePartMenu.onInflateTire or ISVehiclePartMenu.onDeflateTire
+ local window=ISVehicleMechanics:new(30,30,p,vehicle);window:initialise();window:addToUIManager();window:setVisible(true);window:doPartContextMenu(part,100,100)
+ local option;for _,candidate in ipairs(assert(window.context).options)do if candidate.onSelect==callback and candidate.target==p and candidate.param1==part then assert(not option,'duplicate native tire menu option');option=candidate end end
+ raw('MENU',{case=ids.case,callback=evidence.producer,found=option~=nil,enabled=option and not option.notAvailable or false,snapshot=F.snapshot(state)})
+ assert(option and not option.notAvailable,'native tire menu option missing or disabled with pump in worn bag')
+ evidence.menu={callback=evidence.producer,enabled=not option.notAvailable,part=option.param1:getId(),playerNum=option.target:getPlayerNum()}
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5)
+ window.context:hideAndChildren();window:close()
+ scan();raw('PRODUCER',{case=ids.case,producer=evidence.producer,actions=evidence.actions})
+end
+local function submitTail()
+ local p=getPlayer();ISInventoryPaneContextMenu.readItem(assert(F.find(p,ids.bookId)),p:getPlayerNum())
+ for _,action in ipairs(q().queue)do if action.Type=='ISReadABook'and action.item:getID()==ids.bookId then tail=action end end
+ assert(tail,'independent native reader absent');evidence.independentTail=true
+ evidence.tailOwner=owner(tail);evidence.bodyOwner=owner(body)
+ raw('TAIL_SUBMITTED',{case=ids.case,bodyOwner=evidence.bodyOwner,tailOwner=evidence.tailOwner})
+end
+assert(T.ActionQueueLifecycle.registerObserver('vehicle-tire-restoration-test',{
+ begin=function()return true end,
+ finish=function(action,boundary,ok)
+  if phase=='running'and bodySlots[action]then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true,itemId=action.item and action.item:getID()or false};if boundary=='complete'and ok then evidence.complete=true end end
+ end,
+}))
+require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
+Events.OnTick.Add(function()
+ if not started or done then return end
+ local ok,error=pcall(function()
+  local p=getPlayer();if not p then return end;assert(getTimestampMs()-since<180000,'phase timeout '..phase)
+  if phase=='layout'then
+   if isClient()~=(config.kind=='mp')or isClient()and(p:getOnlineID()<0 or p:getUsername()~='client1')then return end
+   assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'P4 must be absent');assert(not p:isTimedActionInstant(),'native durations required')
+   p:setGodMod(true);p:setGhostMode(true);p:setAutoDrink(false);getCore():setOptionAutoDrink(false);getCore():setOptionPauseOnFocusloss(false)
+   if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end;assert(empty())
+   if isClient()then phase='layout-wait';request('Layout')else request('Layout');if layout then phase='placement'end end
+  elseif phase=='layout-wait'and layout then phase='placement'
+  elseif phase=='placement'then
+   if isClient()and not getVehicleById(layout.vehicleId)then return end
+   placing=placing or P.beginCentered(p,layout.placement);proof=P.poll(placing);if not proof then return end
+   phase='prepared';since=getTimestampMs();request('Prepare')
+  elseif phase=='prepared'and ids then
+   state=state or F.resolve(p,ids);if not state then
+    if not lastDiagnostic or getTimestampMs()-lastDiagnostic>5000 then raw('BASELINE_WAIT',{case=ids.case,snapshot=F.snapshot({player=p,ids=ids})or false,expected=ids.baseline});lastDiagnostic=getTimestampMs()end
+    return
+   end;produce()
+  elseif phase=='running'then
+   scan()
+   for _,active in ipairs(bodies)do
+    if q().current==active and active.action and active:isStarted()and active:getJobDelta()>0 then
+     local pump=assert(F.find(p,ids.pumpId));local bag=assert(F.find(p,ids.bagId));evidence.bodyProgress=true
+     evidence.body={type=active.Type,duration=active.maxTime,owner=owner(active),itemId=active.item and active.item:getID()or false,vehicleId=active.vehicle:getId(),part=active.part:getId(),psiStart=active.psiStart,psiTarget=active.psiTarget,pressure=active.part:getContainerContentAmount(),pumpSource=pump:getContainer()==p:getInventory()and'root'or pump:getContainer()==bag:getItemContainer()and'bag'or'other',primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
+     if not tail then raw('BODY',evidence.body);submitTail()end
+    end
+   end
+   if tail and q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then
+    evidence.tailProgress=true;if not evidence.tailStart then evidence.tailStart={snapshot=F.snapshot(state),nativeBodies=#bodies};raw('TAIL_START',{case=ids.case,observation=evidence.tailStart})end
+   end
+   if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
+   assert(evidence.bodyProgress and evidence.tailProgress,'actual tire body/reader progress missing');raw('IDLE',{case=ids.case,snapshot=F.snapshot(state),evidence=evidence});phase='receipt';since=getTimestampMs();request('Verify')
+  elseif phase=='receipt'then
+   if not isClient()and not receipt then request('Verify')end;if not receipt then return end;local final=F.verify(state);if not final then return end
+   local copy={};for k,v in pairs(receipt)do if k~='authority'then copy[k]=v end end;final.authority=nil
+   if not F.same(final,copy)then assert(getTimestampMs()-since<5000,'authority/client tire snapshot differs');return end
+   evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);if not isClient()then previous=authority end
+   index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
+   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};owners={};ownerCount=0;phase='layout';since=getTimestampMs()
+  end
+ end)
+ if not ok then done=true;print('[QUEUE_TEST] FAIL vehicle-tire-restoration '..tostring(error));raw('FAILED',{phase=phase,error=tostring(error),evidence=evidence or false,snapshot=state and F.snapshot(state)or false})end
+end)

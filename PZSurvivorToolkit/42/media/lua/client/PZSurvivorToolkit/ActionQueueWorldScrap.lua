@@ -14,6 +14,7 @@ local clientTools={
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
     farming={paid=true,nativeOutcome=true},
+    tire={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
     firearm={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
@@ -844,7 +845,7 @@ local function observe(action)
                 return
             end
             local before
-            if episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' then
+            if episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' then
                 before=Toolkit.ActionQueueEquip.restorationHands(actor)
                     or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
             elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
@@ -858,7 +859,7 @@ local function observe(action)
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
             if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item
-                or (episode.mode=='weaponUpgrade' or episode.mode=='firearm') and member.primary then
+                or (episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire') and member.primary then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -1075,15 +1076,15 @@ local function restoreMember(episode,member,parent,forceOnly)
         if settlement.inheritCleanup(continuation,parent) then ISTimedActionQueue.add(continuation) end
         return
     end
-    local firearmHost=isClient() and episode.mode=='firearm' and not forceOnly and episode.paid
+    local paidHostGrip=isClient() and (episode.mode=='firearm' or episode.mode=='tire') and not forceOnly and episode.paid
     local current=hand(actor,member.primary)
     -- Native magazine and chamber packets can replace the equipped proxy or
     -- clear the temporary grip. Only an earned equip and a paid rack allow an
     -- empty slot to re-enter restoration; explicit later choices still win.
-    local cleared=firearmHost and current==nil and episode.nativeChild~=nil and not member.shared
+    local cleared=paidHostGrip and current==nil and episode.nativeChild~=nil and not member.shared
     local function gripMatches(canonical)
         local held=hand(actor,member.primary)
-        return canonical and (held==canonical or firearmHost and same(held,member.item) or cleared and not held)
+        return canonical and (held==canonical or paidHostGrip and same(held,member.item) or cleared and not held)
     end
     if not member.prepared or not gripMatches(item) then return end
     local releaseOnly=episode.clientTool and episode.clientTool.equip
@@ -1098,7 +1099,7 @@ local function restoreMember(episode,member,parent,forceOnly)
         -- requested grip is already exactly satisfied, B42 complete returns
         -- false and the queue drops its tail. Release only our temporary grip
         -- so that exact pending native equip can complete normally.
-        if (releaseOnly or episode.mode=='firearm') and requested and requested.primary and not requested.twoHands
+        if (releaseOnly or episode.mode=='firearm' or episode.mode=='tire') and requested and requested.primary and not requested.twoHands
             and not same(hand(actor,false),member.item) then
             local function requestedGrip()
                 local _,pending=laterChoice(episode,member)
@@ -1134,7 +1135,7 @@ local function restoreMember(episode,member,parent,forceOnly)
     end
     local function captureGrip()
         local before=ref(hand(actor,member.primary))
-        if firearmHost then return {previous=before} end
+        if paidHostGrip then return {previous=before} end
         return before
     end
     local effect=equipmentReturn(episode,member,parent,action,guard,captureGrip,
@@ -1148,7 +1149,7 @@ local function restoreMember(episode,member,parent,forceOnly)
             if not previousOther then return end
             local function stillAvailable()
                 local canonical=rootItem(episode,member.item)
-                return live(episode) and settlement.earned(effect) and (canonical==item or firearmHost and canonical)
+                return live(episode) and settlement.earned(effect) and (canonical==item or paidHostGrip and canonical)
                     and previousOtherHand(episode,member)==previousOther
                     and (member.twoHands or same(hand(actor,member.primary),member.before))
             end
@@ -1339,27 +1340,31 @@ function Scrap.vroRepair(callback,actor,target,binding,...)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
--- The native crop producer supplies exact selection and paid-result proofs.
-function Scrap.farming(callback, actor, target, binding, ...)
+-- Reviewed native producers share the same equipment/loan pipeline while
+-- retaining their own selected-input and paid-result source proofs.
+local function runBoundTool(mode, source, callback, actor, target, binding, ...)
     if active or binding.callback~=callback or not binding.current() then return callback(...) end
     for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],'ActionQueueFarmingRestoration.lua') then return callback(...) end
+        if not Proof.closure(binding[key],source) then return callback(...) end
     end
     target.binding=binding
-    local ok,episode=pcall(prepare,actor,target,callback,'farming')
+    local ok,episode=pcall(prepare,actor,target,callback,mode)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 
+function Scrap.farming(callback, actor, target, binding, ...)
+    return runBoundTool('farming','ActionQueueFarmingRestoration.lua',callback,actor,target,binding,...)
+end
+
+-- Tire pressure remains owned by the stock body; only its observed native
+-- result releases the shared equipment/borrowed-item restoration.
+function Scrap.tire(callback, actor, target, binding, ...)
+    return runBoundTool('tire','ActionQueueTireRestoration.lua',callback,actor,target,binding,...)
+end
+
 function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
-    if active or binding.callback~=callback or not binding.current() then return callback(...) end
-    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],'ActionQueueWeaponUpgrades.lua') then return callback(...) end
-    end
-    target.binding=binding
-    local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
-    if not ok or not episode then return callback(...) end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+    return runBoundTool('weaponUpgrade','ActionQueueWeaponUpgrades.lua',callback,actor,target,binding,...)
 end
 
 function Scrap.weaponUpgradeBatch(callback,actor,target,binding,producer)

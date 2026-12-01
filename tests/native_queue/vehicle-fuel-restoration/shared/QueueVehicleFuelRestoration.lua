@@ -7,31 +7,9 @@ function F.same(a,b)
 end
 function F.find(p,id)return p:getInventory():getItemById(id)end
 function F.vehicleFor(ids)return(not isClient()and F.vehicle)or getVehicleById(ids.vehicleId)end
-local function spawn(p)
- local x,y=math.floor(p:getX()),math.floor(p:getY());local square
- for radius=4,22 do
-  for dx=-radius,radius do for dy=-radius,radius do if not square and(math.abs(dx)==radius or math.abs(dy)==radius)then
-   local clear=true;for a=-3,3 do for b=-4,4 do local candidate=getCell():getGridSquare(x+dx+a,y+dy+b,0)
-    if not candidate or not candidate:isOutside()or not candidate:isFree(false)or candidate:getVehicleContainer()then clear=false end
-   end end
-   if clear then square=getCell():getGridSquare(x+dx,y+dy,0)end
-  end end end;if square then break end
- end
- assert(square,'no clear native fuel vehicle area')
- local vehicle=assert(addVehicleDebug('Base.CarNormal',IsoDirections.N,nil,square))
- assert(vehicle:getSquare(),'native vehicle spawn rejected');vehicle:setAngles(0,182,0);vehicle:setAngles(0,180,0)
- vehicle:repair();vehicle:setAlarmed(false);vehicle:shutOff();return vehicle
-end
+local Layout=require 'QueueVehicleServiceLayout'
 function F.layout(p,case)
- if not F.vehicle then F.vehicle=spawn(p);F.spawned=getTimestampMs()end
- if getTimestampMs()-F.spawned<750 or isServer()and F.vehicle:getId()<0 then return end
- local part=assert(F.vehicle:getPartById('GasTank'));local area=assert(F.vehicle:getAreaCenter(part:getArea()));local placement
- for radius=2,4 do for dx=-radius,radius do for dy=-radius,radius do if not placement and(math.abs(dx)==radius or math.abs(dy)==radius)then
-  local x,y=math.floor(area:getX())+dx,math.floor(area:getY())+dy;local square=getCell():getGridSquare(x,y,0)
-  if square and square:getFloor()and square:isFree(false)and not square:isVehicleIntersecting()then placement={x=x,y=y,z=0}end
- end end end;if placement then break end end
- assert(placement,'no free native fuel inlet approach square')
- return{case=case,vehicleId=F.vehicle:getId(),script=F.vehicle:getScriptName(),placement=placement,inlet={x=area:getX(),y=area:getY(),z=0}}
+ return Layout.forPart(F,p,case,'GasTank')
 end
 function F.snapshot(state)
  local p,ids=state.player,state.ids;local root=p:getInventory();local bag=F.find(p,ids.bagId);local vehicle=F.vehicleFor(ids)

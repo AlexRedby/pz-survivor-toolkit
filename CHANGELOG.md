@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.71
+
+- After inflating a tire from the Mechanics window, the character returns the borrowed pump to its bag and restores the previous grip. A queued command to keep the pump in hand takes precedence.
+
 ### 0.2.70
 
 - Bulk attachment removal shares the screwdriver and returns borrowed gear after the last selected part. Interrupting attachment work keeps the actual part and inventory changes. ForceReequip restores the hands changed by completed preparation.
