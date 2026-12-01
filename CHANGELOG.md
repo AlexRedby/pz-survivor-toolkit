@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.73
+
+- Stopping tire inflation partway now restores the previous grip when forced re-equipping is enabled. The pump stays in the character's inventory and the tire keeps the pressure already added.
+
 ### 0.2.72
 
 - Installing or removing a vehicle part through the Mechanics window now returns borrowed tools to their bag and restores the previous grip. The game still decides where the removed part goes when pockets are full.

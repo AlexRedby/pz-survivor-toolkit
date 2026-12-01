@@ -154,6 +154,41 @@ def evidence(inflate=True, kind="sp"):
     return seed, authority, observed
 
 
+def stopped_evidence(force=False, kind="sp"):
+    seed, authority, observed = evidence(True, kind)
+    case = "inflate-stop-force-on" if force else "inflate-stop-force-off"
+    seed.update(case=case, interrupted=True, forceReequip=force)
+    for snapshot in (seed["baseline"], authority, observed["after"], observed["tailStart"]["snapshot"]):
+        snapshot["case"] = case
+    seed["baseline"]["pressure"] = 24
+    observed["body"].update(psiStart=24, duration=600)
+    observed["actions"][-1]["duration"] = 600
+    observed.update(case=case, forceReequip=force, canceled=True, nativeDrained=True,
+                    nativeStopCleanup=True, nativeStop=True, bodyCommitted=False,
+                    tailAfterNativeStop=True, cancelEntrypoint="ISBaseTimedAction.forceStop",
+                    cancelStopSource="Vehicles/TimedActions/ISInflateTire.lua", cancelDelta=.6,
+                    cancelNativeRef="native-pump-body", cancelReceipts=[],
+                    boundaries=[dict(phase="stop", succeeded=True)])
+    observed["actions"].pop(2)
+    observed["body"]["pressure"] = 27.1
+    stopped = deepcopy(seed["baseline"])
+    stopped.update(pressure=27.1, primary=seed["pumpId"])
+    stopped["items"][0]["container"] = "root"
+    observed["cancelBefore"] = stopped
+    for snapshot in (authority, observed["after"], observed["tailStart"]["snapshot"]):
+        snapshot.update(pressure=27 if kind == "mp" else 27.1,
+                        primary=seed["oldPrimaryId"] if force else seed["pumpId"])
+        snapshot["items"][0]["container"] = "root"
+    observed["stopped"] = deepcopy(observed["tailStart"]["snapshot"])
+    if kind == "mp":
+        begun = dict(protocol=1, player=0, transaction=1, kind="ISInflateTire",
+                     token="00000000-0000-0000-0000-000000000001", state="started")
+        observed["serverStop"] = dict(case=case, player=0, vehicleId=7, part=seed["part"], pumpId=1, psiStart=24, psiTarget=30, progress=.6, expected=27, pressure=27, source="Vehicles/TimedActions/ISInflateTire.lua")
+        observed["cancelStarted"] = begun
+        observed["cancelReceipts"] = [dict(begun, state="canceled")]
+    return seed, authority, observed
+
+
 class TireEvidence(unittest.TestCase):
     def test_real_effect_and_control_in_sp_and_host(self):
         for kind in ("sp", "mp"):
@@ -240,6 +275,72 @@ class TireEvidence(unittest.TestCase):
 
     def test_one_real_page_must_finish(self):
         self.reject(lambda s, a, e: e["after"]["items"][-1].update(pages=99))
+
+    def test_native_interrupted_inflate_force_off_on_in_sp_and_host(self):
+        for kind in ("sp", "mp"):
+            for force in (False, True):
+                self.assertEqual(check_case(*stopped_evidence(force, kind), kind), [])
+
+    def reject_stop(self, mutate, force=False, kind="sp"):
+        rows = stopped_evidence(force, kind)
+        mutate(*rows)
+        self.assertTrue(check_case(*rows, kind))
+
+    def test_stop_requires_partial_native_progress_and_actual_stop(self):
+        self.reject_stop(lambda s, a, e: e.update(cancelDelta=0))
+        self.reject_stop(lambda s, a, e: e["cancelBefore"].update(pressure=24))
+        self.reject_stop(lambda s, a, e: e.update(nativeDrained=False))
+        self.reject_stop(lambda s, a, e: e.update(bodyCommitted=True))
+        self.reject_stop(lambda s, a, e: e.update(nativeStopCleanup=False))
+        self.reject_stop(lambda s, a, e: e.update(nativeStop=False))
+        for phase in ("complete", "perform"):
+            self.reject_stop(lambda s, a, e: e.update(boundaries=[dict(phase=phase, succeeded=True)]))
+        self.reject_stop(lambda s, a, e: e.update(boundaries=[dict(phase="stop", succeeded=False)]))
+        self.reject_stop(lambda s, a, e: e.update(tailAfterNativeStop=False))
+
+    def test_engine_can_drain_the_stopped_action_without_a_lua_boundary(self):
+        for kind in ("sp", "mp"):
+            rows = stopped_evidence(kind=kind)
+            rows[2]["boundaries"] = []
+            self.assertEqual(check_case(*rows, kind), [])
+
+    def test_stopped_native_body_and_pump_must_never_replay(self):
+        self.reject_stop(lambda s, a, e: e["actions"].append(e["actions"][-1]))
+        self.reject_stop(lambda s, a, e: e["after"].update(pressure=30))
+        self.reject_stop(lambda s, a, e: e["tailStart"]["snapshot"]["items"][0].update(container="bag"))
+        self.reject_stop(lambda s, a, e: e["body"].update(itemId=99))
+        self.reject_stop(lambda s, a, e: e["body"].update(part="TireRearLeft"))
+
+    def test_force_off_retains_stopped_hands_and_force_on_restores(self):
+        self.reject_stop(lambda s, a, e: e["after"].update(primary=s["oldPrimaryId"]))
+        self.reject_stop(lambda s, a, e: e["after"].update(primary=s["pumpId"]), force=True)
+        self.reject_stop(lambda s, a, e: e.update(forceReequip=False), force=True)
+
+    def test_host_stop_requires_matching_cancellation_actor_transaction_and_token(self):
+        for key, value in (("player", 9), ("transaction", 2), ("token", "foreign"), ("state", "completed")):
+            self.reject_stop(lambda s, a, e, k=key, v=value: e["cancelReceipts"][0].update({k: v}), kind="mp")
+        self.reject_stop(lambda s, a, e: e.update(cancelReceipts=[]), kind="mp")
+
+    def test_host_uses_authoritative_server_stop_rounding_not_client_estimate(self):
+        rows = stopped_evidence(kind="mp")
+        self.assertNotEqual(rows[1]["pressure"], rows[2]["cancelBefore"]["pressure"])
+        self.assertEqual(check_case(*rows, "mp"), [])
+        self.reject_stop(lambda s, a, e: e["after"].update(pressure=29.1), kind="mp")
+        self.reject_stop(lambda s, a, e: e["after"].update(pressure=24), kind="mp")
+        self.reject_stop(lambda s, a, e: e["after"].update(pressure=27), kind="sp")
+
+    def test_authoritative_server_stop_cannot_be_reset_or_wrong_integer(self):
+        for pressure in (24, 28):
+            rows = stopped_evidence(kind="mp")
+            seed, authority, observed = rows
+            for snapshot in (authority, observed["after"], observed["stopped"], observed["tailStart"]["snapshot"]):
+                snapshot["pressure"] = pressure
+            self.assertTrue(check_case(*rows, "mp"))
+        self.reject_stop(lambda s, a, e: e["serverStop"].update(pumpId=99), kind="mp")
+        self.reject_stop(lambda s, a, e: e["serverStop"].update(expected=28), kind="mp")
+        rows = stopped_evidence(kind="mp")
+        foreign = dict(rows[2]["serverStop"], progress=.7)
+        self.assertTrue(check_case(*rows, "mp", foreign))
 
     def test_selection_rejects_pack_and_non_menu_host(self):
         selection = dict(

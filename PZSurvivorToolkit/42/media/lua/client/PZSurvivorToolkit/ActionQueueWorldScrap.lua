@@ -880,7 +880,7 @@ local function observe(action)
                     secondary=ref(before.secondary and before.secondary.item)}
                 member.stopPrimaryRevision=revision(actor,true,false)
                 member.stopSecondaryRevision=revision(actor,false,false)
-            elseif member.primary and (episode.mode=='firearm' or episode.mode=='farming' and episode.target.effect=='water') then
+            elseif member.primary and (episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='farming' and episode.target.effect=='water') then
                 member.stopPrimaryRevision=member.revision
                 if member.shared then member.stopPrimaryRevision=revision(actor,true,false) end
                 member.stopSecondaryRevision=member.otherRevision or revision(actor,false,false)
@@ -2093,6 +2093,12 @@ function Scrap.nativeReset(action,queue,nativeStop)
                 or not episode.target.binding.acceptsChild(episode.target,action) then return end
             receipt=episode.childReceipt
         elseif action~=episode.body or episode.completed or episode.performEntered then return end
+    elseif episode.mode=='tire' then
+        -- Native update/serverStop own partial pressure. Only the earned grip
+        -- survives cancellation; no completed tire result or pump return is due.
+        if not nativeStop or episode.invalid or action~=episode.body or not episode.paidSnapshot
+            or episode.completed or episode.performEntered or action.toolkitQueueOperation~=episode.token
+            or not same(action.item,member.item) or not Toolkit.ActionQueueSettlement.earned(member.handle) then return end
     elseif episode.mode=='farming' and episode.target.effect=='water' then
         if not episode.paidSnapshot or episode.completed or episode.performEntered
             or type(action.usesUsed)~='number' or action.usesUsed<1 or not same(action.item,member.item) then return end
@@ -2103,7 +2109,8 @@ function Scrap.nativeReset(action,queue,nativeStop)
     local nativeStops=require 'PZSurvivorToolkit/ActionQueueNativeStops'
     local actor=episode.actor
     return nativeStops.capture(action,queue,{
-        live=function() return live(episode) end,
+        live=function() return live(episode) and rootItem(episode,member.item)==item
+            and (not member.afterOther or rootItem(episode,member.afterOther)==other) end,
         native=function(row) return native(row,episode) end,
         root=function(saved) return rootItem(episode,saved) end,
         revision=function(primary) return revision(actor,primary,false) end,

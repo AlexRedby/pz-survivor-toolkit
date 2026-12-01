@@ -6,6 +6,7 @@ require 'PZSurvivorToolkit/ActionQueuePanel'
 local F=require 'QueueVehicleTireRestoration';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection';local T=PZSurvivorToolkit
 local phase,index,since,started,done='layout',1,getTimestampMs(),false,false
 local layout,ids,state,authority,previous,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic
+local native,stopReceipt,stoppedQuiet
 local seen={}
 local bodies,bodySlots={},{}
 local function raw(name,value)print('[VEHICLE_TIRE_RESTORATION] '..name..' '..J.encode(value))end
@@ -19,8 +20,13 @@ local function request(command)
  else receipt=F.verify(authority);if receipt then raw('AUTHORITY',receipt)end end
 end
 Events.OnServerCommand.Add(function(module,command,args)
+ if module=='PZSurvivorToolkitActions'and command=='State'and stopReceipt then
+  local r=stopReceipt
+  if args.player==getPlayer():getOnlineID()and args.protocol==1 and args.transaction==r.transaction and args.kind==r.kind and args.token==r.token then evidence.cancelReceipts[#evidence.cancelReceipts+1]=args end
+ end
  if module~='VehicleTireRestorationTest'or done then return end
  if command=='Failed'then print('[QUEUE_TEST] FAIL vehicle-tire-restoration '..tostring(args.error));done=true
+ elseif command=='Stopped'then assert(not evidence.serverStop,'duplicate server stop observation');evidence.serverStop=args
  elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
 end)
 local owners={};local ownerCount=0
@@ -36,6 +42,7 @@ local function scan()
   end
   if action.Type==(ids.inflate and'ISInflateTire'or'ISDeflateTire')then
    assert(action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native tire body selected another target')
+   assert(action.character==p,'native tire body selected another actor')
    assert(not ids.inflate or action.item:getID()==ids.pumpId,'native tire body selected another pump')
    if not bodySlots[action]then assert(#bodies==0,'producer created multiple tire bodies');bodies[#bodies+1]=action;bodySlots[action]=1 end
    body=body or action
@@ -44,8 +51,10 @@ local function scan()
 end
 local function produce()
  local p=getPlayer();PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
+ PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(ids.forceReequip)
+ assert(T.Settings.forceReequip()==ids.forceReequip,'tire ForceReequip setting differs')
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
- evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,producer=ids.inflate and'onInflateTire'or'onDeflateTire',actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
+ evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,producer=ids.inflate and'onInflateTire'or'onDeflateTire',forceReequip=ids.forceReequip,cancelReceipts={},bodyCommitted=false,actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
  local existing=getPlayerMechanicsUI(p:getPlayerNum());assert(not existing or not existing:getIsVisible(),'unowned mechanics window visible')
  local context=getPlayerContextMenu(p:getPlayerNum());assert(not context or not context:getIsVisible(),'unowned context menu visible')
@@ -67,7 +76,10 @@ local function submitTail()
  raw('TAIL_SUBMITTED',{case=ids.case,bodyOwner=evidence.bodyOwner,tailOwner=evidence.tailOwner})
 end
 assert(T.ActionQueueLifecycle.registerObserver('vehicle-tire-restoration-test',{
- begin=function()return true end,
+ begin=function(action,boundary)
+  if evidence and bodySlots[action]and(boundary=='perform'or boundary=='complete')then evidence.bodyCommitted=true end
+  return true
+ end,
  finish=function(action,boundary,ok)
   if phase=='running'and bodySlots[action]then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true,itemId=action.item and action.item:getID()or false};if boundary=='complete'and ok then evidence.complete=true end end
  end,
@@ -96,12 +108,39 @@ Events.OnTick.Add(function()
   elseif phase=='running'then
    scan()
    for _,active in ipairs(bodies)do
-    if q().current==active and active.action and active:isStarted()and active:getJobDelta()>0 then
+    if not evidence.canceled and q().current==active and active.action and active:isStarted()and active:getJobDelta()>0 then
      local pump=assert(F.find(p,ids.pumpId));local bag=assert(F.find(p,ids.bagId));evidence.bodyProgress=true
      evidence.body={type=active.Type,duration=active.maxTime,owner=owner(active),itemId=active.item and active.item:getID()or false,vehicleId=active.vehicle:getId(),part=active.part:getId(),psiStart=active.psiStart,psiTarget=active.psiTarget,pressure=active.part:getContainerContentAmount(),pumpSource=pump:getContainer()==p:getInventory()and'root'or pump:getContainer()==bag:getItemContainer()and'bag'or'other',primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
-     if not tail then raw('BODY',evidence.body);submitTail()end
+     if not ids.interrupted then
+      if not tail then raw('BODY',evidence.body);submitTail()end
+     elseif not evidence.canceled and active:getJobDelta()>=.55 then
+      assert(active:getJobDelta()<.85 and evidence.body.pressure>active.psiStart and evidence.body.pressure<active.psiTarget,'inflate stop missed actual partial pressure')
+      local acknowledgements=T.ActionQueueAcknowledgements
+      stopReceipt=acknowledgements.capture(active)
+      if not isClient()or stopReceipt and acknowledgements.observe(active,stopReceipt)=='started'then
+       evidence.cancelBefore=assert(F.snapshot(state));evidence.cancelDelta=active:getJobDelta()
+       evidence.cancelEntrypoint='ISBaseTimedAction.forceStop';native=assert(active.action);evidence.cancelNativeRef=tostring(native)
+       evidence.cancelStopSource=assert(getFilenameOfClosure(active.stop));assert(evidence.cancelStopSource:match('ISInflateTire.lua$'),'foreign tire stop')
+       if isClient()then local r=stopReceipt;evidence.cancelStarted={protocol=1,player=p:getOnlineID(),transaction=r.transaction,kind=r.kind,token=r.token,state=r.state}end
+       evidence.canceled=true;raw('STOP_REQUESTED',{case=ids.case,body=evidence.body,snapshot=evidence.cancelBefore,delta=evidence.cancelDelta})
+       active:forceStop()
+      end
+     end
     end
    end
+   if ids.interrupted and evidence.canceled then
+    evidence.nativeDrained=native==body.action and not p:getCharacterActions():contains(native)and q():indexOf(body)==-1
+    evidence.nativeStopCleanup=evidence.nativeDrained and body.item:getJobDelta()==0
+    evidence.nativeStop=evidence.nativeStopCleanup and not evidence.bodyCommitted
+    local acked=not isClient()or evidence.serverStop and #evidence.cancelReceipts==1 and evidence.cancelReceipts[1].state=='canceled'
+    if not tail and evidence.nativeStop and acked and empty()then
+     stoppedQuiet=stoppedQuiet or getTimestampMs()
+     if getTimestampMs()-stoppedQuiet>=500 and(not isClient()or F.snapshot(state).pressure==evidence.serverStop.pressure)then
+      evidence.stopped=assert(F.snapshot(state));evidence.tailAfterNativeStop=true;submitTail()
+     end
+    elseif not tail then stoppedQuiet=nil end
+   end
+   if ids.interrupted and not tail then quiet=nil;return end
    if tail and q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then
     evidence.tailProgress=true;if not evidence.tailStart then evidence.tailStart={snapshot=F.snapshot(state),nativeBodies=#bodies};raw('TAIL_START',{case=ids.case,observation=evidence.tailStart})end
    end
@@ -113,7 +152,7 @@ Events.OnTick.Add(function()
    if not F.same(final,copy)then assert(getTimestampMs()-since<5000,'authority/client tire snapshot differs');return end
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
-   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};owners={};ownerCount=0;phase='layout';since=getTimestampMs()
+   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;native,stopReceipt,stoppedQuiet=nil,nil,nil;seen={};bodies,bodySlots={},{};owners={};ownerCount=0;phase='layout';since=getTimestampMs()
   end
  end)
  if not ok then done=true;print('[QUEUE_TEST] FAIL vehicle-tire-restoration '..tostring(error));raw('FAILED',{phase=phase,error=tostring(error),evidence=evidence or false,snapshot=state and F.snapshot(state)or false})end

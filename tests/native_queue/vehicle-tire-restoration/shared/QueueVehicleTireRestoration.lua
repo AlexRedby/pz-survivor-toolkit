@@ -1,5 +1,6 @@
 local F={}
 local P=require 'QueueEnergyPlacement'
+function F.interrupted(case)return case=='inflate-stop-force-off'or case=='inflate-stop-force-on'end
 function F.same(a,b)
  if type(a)~=type(b)then return false end;if type(a)~='table'then return a==b end
  for k,v in pairs(a)do if not F.same(v,b[k])then return false end end
@@ -25,7 +26,7 @@ function F.dispose(state)
  local current=assert(F.snapshot(state));local final={};for k,v in pairs(state.final)do if k~='authority'then final[k]=v end end
  assert(F.same(current,final),'verified tire fixture changed before cleanup')
  assert(F.find(p,ids.bagId)==state.bag,'exact fixture bag changed before cleanup')
- local contents=state.bag:getItemContainer():getItems();assert(contents:size()==1 and contents:get(0)==state.refs[ids.pumpId],'foreign source bag contents before cleanup')
+ local contents=state.bag:getItemContainer():getItems();assert(F.interrupted(ids.case)and contents:size()==0 or not F.interrupted(ids.case)and contents:size()==1 and contents:get(0)==state.refs[ids.pumpId],'foreign source bag contents before cleanup')
  for _,id in ipairs(ids.itemIds)do assert(F.find(p,id)==state.refs[id],'exact fixture item changed before cleanup')end
  p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
  local bag=assert(F.find(p,ids.bagId));p:removeWornItem(bag,false)
@@ -35,7 +36,7 @@ end
 function F.prepare(p,case,layout,proof,previous)
  assert(not isClient()and P.atCentered(p,layout.placement),'authority tire placement differs');if previous then F.dispose(previous)end
  local vehicle=assert(F.vehicle);local part=assert(vehicle:getPartById('TireFrontLeft'));assert(part:getInventoryItem()and part:getContainerCapacity()>5,'native tire missing or too small')
- local inflate=case=='inflate-bag';local pressure=inflate and part:getContainerCapacity()-2 or 2
+ local inflate=case~='deflate-bare';local pressure=inflate and part:getContainerCapacity()-(F.interrupted(case)and 6 or 2)or 2
  vehicle:shutOff()
  part:setContainerContentAmount(pressure,true,true)
  if isServer()then
@@ -47,7 +48,7 @@ function F.prepare(p,case,layout,proof,previous)
  local pump=assert(bag:getItemContainer():AddItem('Base.TirePump'));local primary=assert(root:AddItem('Base.Pen'));local secondary=assert(root:AddItem('Base.Pencil'));local book=assert(root:AddItem('Base.BookMechanic1'))
  book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  p:setWornItem(bag:canBeEquipped(),bag);p:setPrimaryHandItem(inflate and primary or nil);p:setSecondaryHandItem(inflate and secondary or nil)
- local ids={case=case,inflate=inflate,pumpId=pump:getID(),bagId=bag:getID(),oldPrimaryId=inflate and primary:getID()or false,oldSecondaryId=inflate and secondary:getID()or false,bookId=book:getID(),itemIds={pump:getID(),primary:getID(),secondary:getID(),book:getID()},vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),placement=layout.placement,placementProof=proof,inlet=layout.inlet}
+ local ids={case=case,inflate=inflate,interrupted=F.interrupted(case),forceReequip=case=='inflate-stop-force-on',pumpId=pump:getID(),bagId=bag:getID(),oldPrimaryId=inflate and primary:getID()or false,oldSecondaryId=inflate and secondary:getID()or false,bookId=book:getID(),itemIds={pump:getID(),primary:getID(),secondary:getID(),book:getID()},vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),placement=layout.placement,placementProof=proof,inlet=layout.inlet}
  local refs={};for _,id in ipairs(ids.itemIds)do refs[id]=assert(F.find(p,id))end
  local state={player=p,ids=ids,bag=bag,refs=refs};ids.baseline=assert(F.snapshot(state))
  if isServer()then sendAddItemToContainer(root,bag);for _,id in ipairs(ids.itemIds)do local item=assert(F.find(p,id));if item:getContainer()==root then sendAddItemToContainer(root,item)end end;sendClothing(p,bag:canBeEquipped(),bag);sendEquip(p)end

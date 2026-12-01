@@ -28,7 +28,7 @@ local function fixture(options)
     local e,p=f.env,f.player
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
-    e.PZSurvivorToolkit.Settings.forceReequip=function()return false end
+    e.PZSurvivorToolkit.Settings.forceReequip=function()return options.force==true end
     local primary=not options.empty and f.tool(2401,'Base.Pen',f.inventory) or nil
     local secondary=not options.empty and f.tool(2402,'Base.Pencil',f.inventory) or nil
     local pump=f.tool(2403,'Base.TirePump',options.held and f.inventory or f.source)
@@ -139,9 +139,12 @@ local function drive(f,stop)
     error('native tire chain failed to settle')
 end
 
-for _,client in ipairs({false,true}) do
-for _,editor in ipairs({false,true}) do
-for _,empty in ipairs({false,true}) do
+for _,clientMode in ipairs({'off','on'}) do
+    local client=clientMode=='on'
+for _,editorMode in ipairs({'off','on'}) do
+    local editor=editorMode=='on'
+for _,emptyMode in ipairs({'off','on'}) do
+    local empty=emptyMode=='on'
     local f=fixture({client=client,editor=editor,empty=empty})
     drive(f,f.body)
     assert(f.queue.current==f.body and f.pump.container==f.inventory and f.player.primary==f.pump
@@ -207,8 +210,10 @@ drive(replicated)
 assert(replicated.part.amount==30 and replicated.pump.container==replicated.source and #replicated.effects==2
     and replicated.player.primary==replicated.primary and replicated.player.secondary==replicated.secondary,
     'Host canonical pump/secondary equipment delivery lost exact restoration')
-for _,client in ipairs({false,true}) do
-for _,editor in ipairs({false,true}) do
+for _,clientMode in ipairs({'off','on'}) do
+    local client=clientMode=='on'
+for _,editorMode in ipairs({'off','on'}) do
+    local editor=editorMode=='on'
 for _,choice in ipairs({'new-primary','same-pump-before-fetch'}) do
     local f=fixture({client=client,editor=editor})
     if choice=='new-primary' then drive(f,f.body) end
@@ -234,6 +239,109 @@ for _,choice in ipairs({'new-primary','same-pump-before-fetch'}) do
     assert(f.finishedActions[explicit] and f.finishedActions[tailAction],
         'explicit tire hand choice discarded its independent native tail')
     if not client then assert(f.player.readCount==1,'explicit tire hand choice discarded its independent tail')end
+end
+end
+end
+-- Run/walk Stop clears the native tail. ForceReequip owns only a paid
+-- preparation's old hands, with Host cancellation confirmation kept separate
+-- from the server's final partial-pressure write.
+local function interrupted(client,editor,force,scenario)
+    local f=fixture({client=client,editor=editor,force=force,empty=scenario=='empty',clearSecondary=client})
+    local e,p,body=f.env,f.player,f.body
+    local tail=f.book(2410,f.inventory)
+    e.ISInventoryPaneContextMenu.readItem(tail,0)
+    local tailAction=f.queue.queue[#f.queue.queue]
+    drive(f,body)
+    f.start(body)
+    e.PZSurvivorToolkit.ActionQueueLifecycle.started(body)
+    if client then
+        body.toolkitNativeTransaction,body.toolkitNativeKind=63,body.Type
+        if scenario~='no-start' then f.acknowledge(body,'started')end
+    end
+    assert(body.stopOnWalk and body.stopOnRun and f.pump.container==f.inventory and p.primary==f.pump,
+        'tire interruption must follow exact native pump pickup and equip')
+    body.action.getJobDelta=function()return .53 end
+    body:update()
+    assert(math.abs(f.part.amount-25.3)<.00001 and f.pressureWrites==1,'native partial inflation did not apply exact progress')
+    local moving=true
+    p.isPlayerMoving=function()return moving end
+    p.pressedMovement=function()return moving end
+    local tickBoundary=#f.events.OnTick
+    body:forceStop();f.stop(body,true)
+    assert(not f.queue.current and #f.queue.queue==0,'native tire stop retained the independent tail')
+    local function poll()
+        f.queue:tick()
+        local callbacks={}
+        for index=tickBoundary+1,#f.events.OnTick do callbacks[#callbacks+1]=f.events.OnTick[index]end
+        for _,callback in ipairs(callbacks)do callback()end
+    end
+    poll()
+    assert(not f.queue.current and p.primary==f.pump,'tire restoration interrupted continuing movement')
+    moving=false
+    local manual
+    if scenario=='manual' or scenario=='same-pump' then
+        manual=scenario=='same-pump' and f.pump or f.tool(2411,'Base.Spoon',f.inventory)
+        e.ISInventoryPaneContextMenu.OnPrimaryWeapon({manual},0)
+    elseif scenario=='missing-baseline' then f.inventory:DoRemoveItem(f.primary)
+    elseif scenario=='missing-pump' then f.inventory:DoRemoveItem(f.pump)
+    elseif scenario=='late-opt-out' then e.PZSurvivorToolkit.Settings.forceReequip=function()return false end end
+    local terminal=scenario=='completed' and 'completed' or scenario=='rejected' and 'rejected' or 'canceled'
+    if client then
+        poll()
+        assert((manual or not f.queue.current) and p.primary==f.pump,'tire hands restored before native cancellation receipt')
+        -- The server owns the terminal pressure. Its native serverStop floors
+        -- progress, which can differ from the latest client update by a fraction.
+        body.netAction={getProgress=function()return .53 end}
+        body:serverStop()
+        assert(f.part.amount==25 and f.pressureWrites==2,'native Host stop did not retain authoritative partial PSI')
+        for _,callback in ipairs(f.events.OnServerCommand)do
+            callback('PZSurvivorToolkitActions','State',{protocol=1,player=p:getOnlineID(),transaction=63,
+                kind=body.Type,token='00000000-0000-0000-0000-000000000002',state='canceled'})
+        end
+        poll()
+        assert((manual or not f.queue.current) and p.primary==f.pump,'foreign tire cancellation restored hands')
+        if scenario~='missing-terminal' then f.acknowledge(body,terminal)end
+    end
+    poll()
+    local restore=force and (scenario=='ordinary' or scenario=='empty')
+        and (not client or terminal=='canceled')
+    for _=1,15 do
+        local row=f.queue.current
+        if not row then break end
+        assert(row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction' or row.Type=='ISQueueActionsAction',
+            'tire cancellation replayed pressure, pump return or independent tail')
+        if scenario=='same-pump' and row.Type=='ISEquipWeaponAction' and row.item==f.pump then
+            assert(row:isAlreadyEquipped() and row:complete()==false,'stock redundant manual equip changed')
+            f.phase(row,'stop');f.remove(row);f.queue:tick()
+        else step(f)end
+    end
+    assert(not f.queue.current,'tire hands-only continuation failed to settle')
+    local expectedPrimary=manual or f.pump
+    if restore then expectedPrimary=f.primary end
+    assert(p.primary==expectedPrimary
+        and p.secondary==f.secondary,'tire cancellation lost paid grip ownership or explicit intent: '..tostring(client)..'/'..tostring(editor)..'/'..scenario)
+    local expectedLocation=f.inventory
+    if scenario=='missing-pump' then expectedLocation=nil end
+    assert(math.abs(f.part.amount-(client and 25 or 25.3))<.00001 and f.pressureWrites==(client and 2 or 1)
+        and f.pump.container==expectedLocation and #f.effects==1,
+        'tire cancellation replayed paid pressure or returned its borrowed pump')
+    assert(not p.readCount and not (f.finishedActions and f.finishedActions[tailAction]),'native tire reset replayed its independent tail')
+    poll()
+    assert(not f.queue.current,'settled tire stop replayed hands')
+end
+for _,clientMode in ipairs({'off','on'})do
+    local client=clientMode=='on'
+for _,editorMode in ipairs({'off','on'})do
+    local editor=editorMode=='on'
+for _,forceMode in ipairs({'off','on'})do
+    local force=forceMode=='on'
+    interrupted(client,editor,force,'ordinary')
+end
+for _,scenario in ipairs({'empty','manual','same-pump','missing-baseline','missing-pump','late-opt-out'})do
+    interrupted(client,editor,true,scenario)
+end
+if client then
+    for _,scenario in ipairs({'missing-terminal','no-start','completed','rejected'})do interrupted(client,editor,true,scenario)end
 end
 end
 end

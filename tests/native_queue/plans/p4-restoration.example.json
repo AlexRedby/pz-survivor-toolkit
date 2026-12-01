@@ -54,7 +54,7 @@
     {
       "id": "tires-sp",
       "suite": "vehicle-tire-restoration",
-      "case": "inflate-bag,deflate-bare",
+      "case": "inflate-bag,deflate-bare,inflate-stop-force-off,inflate-stop-force-on",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 450
@@ -62,7 +62,7 @@
     {
       "id": "tires-host",
       "suite": "vehicle-tire-restoration",
-      "case": "inflate-bag,deflate-bare",
+      "case": "inflate-bag,deflate-bare,inflate-stop-force-off,inflate-stop-force-on",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 450,

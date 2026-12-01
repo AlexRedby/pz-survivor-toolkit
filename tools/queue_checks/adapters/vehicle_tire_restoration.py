@@ -6,7 +6,7 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'vehicle-tire-restoration'
 PREFIX = '[VEHICLE_TIRE_RESTORATION] '
-CASES = ['inflate-bag', 'deflate-bare']
+CASES = ['inflate-bag', 'deflate-bare', 'inflate-stop-force-off', 'inflate-stop-force-on']
 
 
 def definitions():
