@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.65
+
+- After fitting or removing a weapon attachment, restore the previous grip and return the borrowed firearm and screwdriver to their bags. The fitted attachment stays on the firearm and the removed attachment stays in pockets.
+- Recognize the CleanUI inventory pane update with Has Been Read marks so the existing automatic-return hand checks continue to work.
+
 ### 0.2.64
 
 - Borrowed digging tools and remaining compost return to their original bags. In Host the composter publishes the remaining compost charges after applying the native dose.

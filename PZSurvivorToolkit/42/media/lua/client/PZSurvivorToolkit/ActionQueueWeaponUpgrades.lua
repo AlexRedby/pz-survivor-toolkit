@@ -1,0 +1,138 @@
+-- Stock attachment menus choose the items and the timed actions. Settlement
+-- only returns their earned preparations after the exact native part effect.
+require 'TimedActions/ISUpgradeWeapon'
+require 'TimedActions/ISRemoveWeaponUpgrade'
+local Toolkit = PZSurvivorToolkit
+local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Upgrades = {}
+local menuFile = 'ISInventoryPaneContextMenu.lua'
+local menuPath = 'media/lua/client/ISUI/' .. menuFile
+local registrations = {}
+local profiles = {
+    {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3772, 4308},
+    {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3763, 4299},
+}
+
+local function ref(item)
+    return {item=item, id=item:getID(), kind=item:getFullType()}
+end
+
+local function same(item, saved)
+    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
+        and (item==saved.item or isClient())
+end
+
+local function rootItem(target, saved)
+    if not saved then return end
+    local item=target.inventory:getItemById(saved.id)
+    if same(item,saved) and item:getContainer()==target.inventory then return item end
+end
+
+local function selectTool(action, target)
+    local item=action.item
+    if not item or not instanceof(item,'InventoryItem') then return end
+    if same(item,target.weapon) then return 'weapon' end
+    if target.install and same(item,target.part) then return 'part' end
+    if not item:hasTag(ItemTag.SCREWDRIVER) or item:isBroken() then return end
+    if not target.tool then target.tool=ref(item) end
+    if same(item,target.tool) then return 'tool' end
+end
+
+local function preparation(action, target)
+    local kind=action.Type
+    if kind=='ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
+    if kind=='ISInventoryTransferAction' then
+        local policy=Toolkit.ActionQueuePolicy
+        if not policy.isOrdinaryTransfer(action) or action.destContainer~=target.inventory
+            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
+    elseif kind~='ISEquipWeaponAction' or action.twoHands or action.fromHotbar or action.alwaysTurnOn then
+        return
+    end
+    local role=selectTool(action,target)
+    if not role then return end
+    if kind=='ISEquipWeaponAction' and not (role=='tool' and action.primary or role=='part' and not action.primary) then return end
+    return 'gear'
+end
+
+local function matchesBody(action, target)
+    if not same(action.weapon,target.weapon) then return false end
+    if target.install then return same(action.part,target.part) end
+    return action.partType==target.partType
+end
+
+local function observeStarted(_, target)
+    local weapon=rootItem(target,target.weapon)
+    if not weapon then return end
+    local attached=weapon:getWeaponPart(target.partType)
+    if target.install then
+        if attached or not rootItem(target,target.part) then return end
+        return {spent=target.part}
+    end
+    if same(attached,target.part) then return {} end
+end
+
+local function paid(_, target, snapshot)
+    local weapon=rootItem(target,target.weapon)
+    if not weapon then return false end
+    local attached=weapon:getWeaponPart(target.partType)
+    if target.install then
+        return same(attached,snapshot.spent) and not target.inventory:getItemWithIDRecursiv(snapshot.spent.id)
+            and not target.actor:getSecondaryHandItem()
+    end
+    return not attached and rootItem(target,target.part)~=nil
+end
+
+local function carried(actor, item, inventory)
+    if item:getWorldItem() then return false end
+    local source=item:getContainer()
+    return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
+end
+
+local function bind(menu, profile, role)
+    local name,body=profile[1],profile[2]
+    local class,callback=_G[body],menu[name]
+    if registrations[name] or not class or not Proof.closure(callback,menuFile)
+        or getFirstLineOfClosure(callback)~=profile[role]
+        or not Proof.matches('media/lua/shared/TimedActions/'..body..'.lua',profile[3],nil,true) then return end
+    local methods={'new','isValid','start','stop','perform','complete'}
+    for _,key in ipairs(methods) do
+        if not Proof.closure(class[key],body..'.lua') then return end
+    end
+    local watch=Proof.captureBindings({
+        {owner=_G,keys={'ISInventoryPaneContextMenu',body,'getSpecificPlayer','ItemTag'}},
+        {owner=menu,keys={'transferIfNeeded','equipWeapon'}},
+        {owner=class,keys=methods},
+    })
+    if not watch then return end
+    local binding={class=class,body=body,callback=callback,methods=methods,
+        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid}
+    local install=body=='ISUpgradeWeapon'
+    local function wrapper(weapon, part, actor)
+        local scrap=Toolkit.ActionQueueWorldScrap
+        local inventory=actor and actor:getInventory()
+        if not scrap or not inventory or not Toolkit.Settings.automaticRestoration(actor) or not binding.current()
+            or not instanceof(weapon,'HandWeapon') or not instanceof(part,'WeaponPart')
+            or not carried(actor,weapon,inventory) or (install and not carried(actor,part,inventory))
+            or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(weapon,part,actor) end
+        local target={object=weapon,weapon=ref(weapon),part=ref(part),partType=part:getPartType(),
+            install=install,inventory=inventory,actor=actor}
+        return scrap.weaponUpgrade(callback,actor,target,binding,weapon,part,actor)
+    end
+    binding.current=function() return menu[name]==wrapper and watch() end
+    registrations[name]=wrapper
+    menu[name]=wrapper
+end
+
+function Upgrades.install()
+    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+        or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    local menu=ISInventoryPaneContextMenu
+    local role
+    if Proof.matches(menuPath,3980587789) then role=4
+    elseif Proof.matches(menuPath,1708080922) then role=5 end
+    if not role or not Proof.closure(menu.equipWeapon,menuFile) or not Proof.closure(menu.transferIfNeeded,menuFile) then return end
+    for _,profile in ipairs(profiles) do bind(menu,profile,role) end
+end
+
+Events.OnGameStart.Add(Upgrades.install)
+return Upgrades

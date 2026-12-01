@@ -170,8 +170,13 @@ local function installOwnIntent(saved)
     local function selectedSelector()
         local line=firstLine(actual)
         if line==916 then return sourceMatches('media/lua/client/ISUI/ISInventoryPane.lua',3795077573,nil,true)end
-        if not sourceMatches('media/lua/client/ISUI/ISInventoryPane.lua',2870025445,'CleanUI',true)then return false end
-        if line==4014 then return foodAge==nil end
+        local path='media/lua/client/ISUI/ISInventoryPane.lua'
+        local original=sourceMatches(path,2870025445,'CleanUI',true)
+        if line==4014 then
+            -- CleanUI added a Has Been Read drawing callback after the selector.
+            return foodAge==nil and (original or sourceMatches(path,338662150,'CleanUI',true))
+        end
+        if not original then return false end
         -- Exact reviewed Java compiler output (d3824561...), not a line range.
         local update=foodAge and foodAge.updateCollapsedStack
         return line==4016 and foodAge and foodAge.protocol==1
@@ -515,6 +520,7 @@ function Restoration.passiveHands(actor,inventory)
     return {primary=left,secondary=right}
 end
 require "PZSurvivorToolkit/ActionQueueFarmingRestoration"
+require "PZSurvivorToolkit/ActionQueueWeaponUpgrades"
 local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"
 local fishingRestoration = require "PZSurvivorToolkit/ActionQueueFishingRestoration"
 observeNative = function(action)

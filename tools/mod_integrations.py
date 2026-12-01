@@ -198,6 +198,7 @@ INTEGRATIONS = {
             'test_action_queue_ground_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_fishing_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_farming_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_weapon_upgrades.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
             'test_inventory_tags.lua': (CLEAN_PANE,),
             'test_inventory_filter.lua': (CLEAN_PANE, Source('CleanUIInventoryTransferHandlerSource',

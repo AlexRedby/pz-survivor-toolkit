@@ -46,6 +46,7 @@ REQUIRED_INPUTS = {
     "test_action_queue_ground_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_fishing_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_farming_restoration.lua": ("native_action_root", "--game or --native-action-root"),
+    "test_action_queue_weapon_upgrades.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_heavy_pickup.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_lookup.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_magazine.lua": ("native_action_root", "--game or --native-action-root"),
@@ -105,6 +106,7 @@ SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',
  'test_action_queue_ground_restoration.lua': ('source-contract',),
  'test_action_queue_fishing_restoration.lua': ('source-contract',),
  'test_action_queue_farming_restoration.lua': ('source-contract',),
+ 'test_action_queue_weapon_upgrades.lua': ('source-contract',),
  'test_action_queue_compost.lua': ('source-contract',),
  'test_action_queue_device_integration.lua': ('source-contract',),
  'test_action_queue_heavy_pickup.lua': ('native-heavy-transfer',),
@@ -283,6 +285,7 @@ def configure_test_sources(lua, name, args):
                 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
                 'test_action_queue_newmusic_restoration.lua', 'test_action_queue_fishing_restoration.lua',
                 'test_action_queue_farming_restoration.lua',
+                'test_action_queue_weapon_upgrades.lua',
                 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua', 'test_action_queue_consumable_restoration.lua') and (args.game or getattr(args, 'toolkit_source', None)
             or getattr(args, 'native_action_root', None)):
         toolkit = getattr(args, 'toolkit_source', None) or ROOT / 'PZSurvivorToolkit'

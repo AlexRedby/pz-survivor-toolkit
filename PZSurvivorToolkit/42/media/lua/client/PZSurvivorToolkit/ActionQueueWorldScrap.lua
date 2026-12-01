@@ -14,6 +14,7 @@ local clientTools={
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
     farming={paid=true,nativeOutcome=true},
+    weaponUpgrade={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
 local scytheBinding
@@ -757,7 +758,7 @@ local function observe(action)
                 return
             end
             local before
-            if episode.mode=='farming' then
+            if episode.mode=='farming' or episode.mode=='weaponUpgrade' then
                 before=Toolkit.ActionQueueEquip.restorationHands(actor)
                     or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
             elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
@@ -770,7 +771,8 @@ local function observe(action)
             if member.primary then previous,opposite=before.primary,before.secondary end
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
-            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item then
+            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item
+                or episode.mode=='weaponUpgrade' and member.primary then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -925,11 +927,13 @@ local function restoreMember(episode,member,parent,forceOnly)
     if not live(episode) or not settlement.earned(member.handle) then return end
     local item=rootItem(episode,member.item)
     if not item then
-        -- A spent farming input can clear the temporary primary grip. Only
-        -- the paid native outcome and the proven equip may restore that slot.
-        if episode.mode~='farming' or forceOnly or not episode.paid or not member.prepared
+        -- A consumed input can clear a temporary grip. Require the proven
+        -- equip and the exact paid native outcome before occupying that slot.
+        if forceOnly or not episode.paid or not member.prepared
             or member.shared or member.twoHands or not member.before
             or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
+        local spent=episode.paidSnapshot.spent
+        if episode.mode~='farming' and (not spent or not same(member.item.item,spent)) then return end
         local current=hand(actor,member.primary)
         local replacement=episode.paidSnapshot.replacement
         if current and (current~=replacement or current:getContainer()~=episode.root
@@ -1174,6 +1178,17 @@ function Scrap.farming(callback, actor, target, binding, ...)
     end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,'farming')
+    if not ok or not episode then return callback(...) end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
+function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
+    if active or binding.callback~=callback or not binding.current() then return callback(...) end
+    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
+        if not Proof.closure(binding[key],'ActionQueueWeaponUpgrades.lua') then return callback(...) end
+    end
+    target.binding=binding
+    local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
