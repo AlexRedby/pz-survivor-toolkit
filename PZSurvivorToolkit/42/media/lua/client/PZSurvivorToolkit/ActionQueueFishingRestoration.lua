@@ -52,32 +52,9 @@ local function revisions(e,primary)
     if primary then return intent.handRequestRevision(e.actor,false)end
     return intent.secondaryRequestRevision(e.actor)
 end
--- Hand-only restoration is observation, not the generic editor's projected
--- equip permission. A passive book/map/food can occupy a native hand even
--- though the projection helper intentionally admits fewer Java item classes.
-local function passiveHands(e)
-    local actor,inventory=e.actor,e.inventory
-    local function row(item)
-        if not item then return false end
-        if not instanceof(item,'InventoryItem')or item:getContainer()~=inventory
-            or inventory:getItemById(item:getID())~=item or item:getAttachedSlot()~=-1
-            or item:isForceDropHeavyItem()or item:canBeActivated()or item:getWorldItem()
-            or item:getIsCraftingConsumed()or item:hasTag(ItemTag.REPLACE_PRIMARY)
-            or item:hasTag(ItemTag.WEARABLE)or actor:isEquippedClothing(item)
-            or item:isRequiresEquippedBothHands()then return end
-        local weapon=instanceof(item,'HandWeapon')
-        if weapon and item:getSwingAnim()=='Handgun'then return end
-        return {item=item,requiresBoth=false,handWeapon=weapon,handgun=false}
-    end
-    local primary,secondary=actor:getPrimaryHandItem(),actor:getSecondaryHandItem()
-    local left,right=row(primary),row(secondary)
-    if left==nil or right==nil or primary and primary==secondary
-        or actor:getPrimaryHandItem()~=primary or actor:getSecondaryHandItem()~=secondary then return end
-    return {primary=left,secondary=right}
-end
 local function checkpoint(e)
     if e.before then return e.before end
-    local hands=Toolkit.ActionQueueEquip.restorationHands(e.actor)or passiveHands(e)
+    local hands=Toolkit.ActionQueueEquip.restorationHands(e.actor)or Toolkit.ActionQueueRestoration.passiveHands(e.actor,e.inventory)
     if not hands then
         -- The preceding proven fishing body can hold a normal rod in both
         -- slots. This native outcome is not a generic two-hand item trait.

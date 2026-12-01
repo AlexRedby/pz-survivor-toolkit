@@ -1,8 +1,9 @@
 local Medical=require 'QueueMedicalMusicRestoration'
 local Field=require 'QueueFieldRestoration'
 local Fishing=require 'QueueFishingRestoration'
+local Farming=require 'QueueFarmingRestoration'
 local F={find=Medical.find,same=Medical.same}
-function F.module(case)if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
+function F.module(case)if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
 function F.prepare(player,case,target,proof,previous)
  if previous then F.module(previous.ids.case).dispose(previous)end
  return F.module(case).prepare(player,case,target,proof)

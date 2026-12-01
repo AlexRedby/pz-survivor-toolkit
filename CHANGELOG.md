@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.63
+
+- Returning from crop care restores the previous grip and puts remaining borrowed fertilizer, compost, spray or tools back in their original bags. Native actions apply the crop changes and spend the selected item.
+
 ### 0.2.62
 
 - When a fishing tackle action stops after preparation, ForceReequip restores the previous hand items. Fetched gear stays in the main inventory and the interrupted action leaves the tackle untouched.

@@ -7,7 +7,7 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'mod-tool-restoration'
 PREFIX = '[MOD_TOOL_RESTORATION] '
-CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'fishing-force-reequip']
+CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'fishing-force-reequip', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies']
 
 
 def definitions():
@@ -68,7 +68,9 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('field_restoration_verifier.py'),
             Path(project) / 'tests/test_field_restoration_receipts.py',
             Path(__file__).with_name('fishing_restoration_verifier.py'),
-            Path(project) / 'tests/test_fishing_restoration_receipts.py']
+            Path(project) / 'tests/test_fishing_restoration_receipts.py',
+            Path(__file__).with_name('farming_restoration_verifier.py'),
+            Path(project) / 'tests/test_farming_restoration_receipts.py']
 
 
 def verify(root, selection, catalog):

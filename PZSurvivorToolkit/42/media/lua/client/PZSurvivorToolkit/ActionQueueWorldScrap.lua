@@ -13,6 +13,7 @@ local clientTools={
     heaterRepair={paid=true,equip=true},
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
+    farming={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
 local scytheBinding
@@ -121,7 +122,12 @@ local function command(episode,callback)
         if episode.clientTool and episode.clientTool.paid then
             if episode.stopped or episode.invalid or not live(episode) or not episode.completed then return true end
             if episode.paid then return true end
-            if episode.paidSnapshot and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot) then
+            local outcome
+            if episode.clientTool.nativeOutcome and isClient() and episode.receipt then
+                outcome=Toolkit.ActionQueueAcknowledgements.observe(episode.body,episode.receipt)
+                if outcome=='canceled' or outcome=='rejected' then return true end
+            end
+            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and episode.paidSnapshot and episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot) then
                 episode.paid=true;return true
             end
             episode.deadline=episode.deadline or getTimestampMs()+30000
@@ -288,7 +294,7 @@ local function install()
         for actor,queue in pairs(ISTimedActionQueue.queues) do
             local action=queue.current
             local episode=action and action[bodyMarker]
-            if episode and not episode.clientTool and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
+            if episode and (not episode.clientTool or episode.clientTool.nativeOutcome) and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
                 local receipt=Toolkit.ActionQueueAcknowledgements.capture(action)
                 if receipt then episode.receipt=receipt end
             end
@@ -713,7 +719,7 @@ local function observe(action)
     end
     local saved=ref(action.item)
     local member={action=action,item=saved,primary=action.primary==true,kind=kind,
-        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground') and action.twoHands==true}
+        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground' or episode.mode=='farming') and action.twoHands==true}
     if episode.mode=='ground' and kind=='ISEquipWeaponAction' then episode.groundTwo=member.twoHands end
     action[memberMarker]=episode
     local function guard(value)
@@ -751,7 +757,10 @@ local function observe(action)
                 return
             end
             local before
-            if ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
+            if episode.mode=='farming' then
+                before=Toolkit.ActionQueueEquip.restorationHands(actor)
+                    or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
+            elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
             elseif cleaning(episode) then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,nil,rootItem(episode,episode.cleanTool))
             elseif episode.mode=='ground' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,nil,nil,episode.groundBag.item)
             elseif episode.mode=='scythe' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,true)
@@ -761,7 +770,7 @@ local function observe(action)
             if member.primary then previous,opposite=before.primary,before.secondary end
             if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
                 and (not member.twoHands or opposite and opposite.item==item) then return end
-            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground') and opposite and opposite.item==item then
+            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item then
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
@@ -910,7 +919,26 @@ local function restoreMember(episode,member,parent,forceOnly)
     local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
     if not live(episode) or not settlement.earned(member.handle) then return end
     local item=rootItem(episode,member.item)
-    if not item then return end
+    if not item then
+        -- A spent farming input can clear the temporary primary grip. Only
+        -- the paid native outcome and the proven equip may restore that slot.
+        if episode.mode~='farming' or forceOnly or not episode.paid or not member.prepared
+            or member.shared or member.twoHands or hand(actor,member.primary) or not member.before
+            or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
+        local previous=rootItem(episode,member.before)
+        if not previous then return end
+        local equip=ISEquipWeaponAction:new(actor,previous,50,member.primary,false)
+        local function guard()
+            return live(episode) and episode.paid and not hand(actor,member.primary)
+                and rootItem(episode,member.before)==previous and not laterChoice(episode,member)
+                and revision(actor,member.primary,false)==member.revision
+        end
+        if guard() then
+            ownedChild(episode,parent,equip,guard,function() return {} end,
+                function() return hand(actor,member.primary)==previous end)
+        end
+        return
+    end
     if member.kind=='ISWearClothing' then
         if forceOnly or not member.after or laterChoice(episode,member) or not sameWorn(actor,member.after) then return end
         local action=ISUnequipAction:new(actor,item,50)
@@ -1128,6 +1156,18 @@ function Scrap.vroRepair(callback,actor,target,binding,...)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
+-- The native crop producer supplies exact selection and paid-result proofs.
+function Scrap.farming(callback, actor, target, binding, ...)
+    if active or binding.callback~=callback or not binding.current() then return callback(...) end
+    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
+        if not Proof.closure(binding[key],'ActionQueueFarmingRestoration.lua') then return callback(...) end
+    end
+    target.binding=binding
+    local ok,episode=pcall(prepare,actor,target,callback,'farming')
+    if not ok or not episode then return callback(...) end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+end
+
 function Scrap.installVROHeaterRepair()
     return require('PZSurvivorToolkit/ActionQueuePaidVehicleTools').installHeater()
 end
