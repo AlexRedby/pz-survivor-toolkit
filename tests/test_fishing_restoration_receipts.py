@@ -12,8 +12,8 @@ def fixture(case):
              item(3, 'Base.WaterBottle', 'root', amount=1), item(4, 'Base.Book', 'root'), item(5, 'Base.Pencil', 'root')]
     if case != 'fishing-remove':
         ids['inputId'] = 6
-        items.append(item(6, v.TYPES[case], 'other', **({'delta': 1, 'uses': 10, 'useDelta': .10000000149011612} if case == 'fishing-line' else {'hunger': -.2} if case == 'fishing-food' else {})))
-    if case == 'fishing-line': items[1].update(delta=1, uses=10, useDelta=.10000000149011612)
+        items.append(item(6, v.TYPES[case], 'other', **({'delta': 1, 'uses': 10, 'useDelta': .10000000149011612} if (case == 'fishing-line' or case in v.CANCEL) else {'hunger': -.2} if case == 'fishing-food' else {})))
+    if case == 'fishing-line' or case in v.CANCEL: items[1].update(delta=1, uses=10, useDelta=.10000000149011612)
     before = dict(case=case, bagId=90, otherBagId=91, worn=True, otherWorn=True, primary=4, secondary=5,
                   lure='Base.MinnowLure' if case == 'fishing-remove' else False,
                   hook='Base.Paperclip', line='Base.Twine', lineCondition=.5, items=items)
@@ -22,7 +22,7 @@ def fixture(case):
     if case in ('fishing-attach', 'fishing-hook'): after['items'].pop()
     if case in ('fishing-attach', 'fishing-food'): after['lure'] = v.TYPES[case]
     if case == 'fishing-hook': after['hook'] = v.TYPES[case]
-    if case == 'fishing-line':
+    if case == 'fishing-line' or case in v.CANCEL:
         after.update(line=v.TYPES[case], lineCondition=1); after['items'][-1].update(delta=.9000000357627869, uses=9)
     if case == 'fishing-food': after['items'][-1]['hunger'] = -.15
     if case == 'fishing-remove':
@@ -38,6 +38,16 @@ def fixture(case):
                     bodyProgress=True, tailProgress=True, fishingManagerReleased=True, bodyDuration=160, editor=True,
                     editorTicks=3, diagnostics=dict(blocked=[], transfers=transfers), authority=after,
                     after={k:x for k,x in after.items() if k != 'authority'})
+    if case in v.CANCEL:
+        after = v.cancellation_snapshot(ids, force=case == 'fishing-force-reequip'); after['authority'] = True
+        native = dict(nativeRef='LuaTimedActionNew:pickup', performed=True, startedSourceCount=1, startedDestinationCount=0,
+                      finishSourceCount=0, finishDestinationCount=1)
+        evidence.update(tailProgress=False, fishingManagerReleased=case != 'fishing-cancel', forceReequip=case == 'fishing-force-reequip',
+                        canceled=True, cancelDelta=.01, cancelNativeRef='LuaTimedActionNew:fishing',
+                        cancelEntrypoint='ISBaseTimedAction.forceStop', cancelStopSource='shared/TimedActions/Fishing/TimedActions/ISChangeFishingRodEquip.lua', nativeStop=True, nativeDrained=True, nativeStopCleanup=True,
+                        bodyCommitted=False, cancelBefore=v.cancellation_snapshot(ids, force=False), cancelReceipts=[],
+                        diagnostics=dict(blocked=[], transfers=[dict(move(6, 'other', 'root'), **native), dict(move(1, 'bag', 'root'), **native)]),
+                        authority=after, after={k: x for k, x in after.items() if k != 'authority'})
     return ids, after, evidence
 
 
@@ -80,6 +90,48 @@ class FishingReceipts(unittest.TestCase):
             if case == 'fishing-remove': wrong['items'][-1]['container'] = 'bag'
             else: wrong['items'].append(copy.deepcopy(ids['baseline']['items'][-1]))
             self.assertTrue(v.result_errors(ids, wrong, authority=True))
+
+    def test_cancellation_keeps_exact_whole_items_and_only_force_restores_hands(self):
+        for case in v.CANCEL:
+            ids, after, evidence = fixture(case)
+            self.assertEqual([], v.result_errors(ids, after, authority=True))
+            for mutate in (lambda r: r['items'][0].update(container='bag'),
+                           lambda r: r['items'][-1].update(container='other'),
+                           lambda r: r['items'][-1].update(uses=9, delta=.9000000357627869),
+                           lambda r: r.update(line='Base.FishingLine', lineCondition=1),
+                           lambda r: r.update(primary=5), lambda r: r.update(secondary=False),
+                           lambda r: r['items'][2].update(amount=0)):
+                wrong = copy.deepcopy(after); mutate(wrong)
+                self.assertTrue(v.result_errors(ids, wrong, authority=True))
+            for mutate in (lambda r: r.update(cancelDelta=0), lambda r: r.update(cancelDelta=1),
+                           lambda r: r.update(bodyCommitted=True), lambda r: r.update(nativeDrained=False),
+                           lambda r: r.update(nativeStop=False), lambda r: r.update(nativeStopCleanup=False),
+                           lambda r: r.update(cancelStopSource='foreign.lua'),
+                           lambda r: r.update(forceReequip=not r['forceReequip']),
+                           lambda r: r['cancelBefore'].update(secondary=1),
+                           lambda r: r['diagnostics']['transfers'].reverse(),
+                           lambda r: r['diagnostics']['transfers'][0].pop('performed'),
+                           lambda r: r['diagnostics']['transfers'][0].update(finishDestinationCount=0),
+                           lambda r: r['diagnostics']['transfers'].append(copy.deepcopy(r['diagnostics']['transfers'][0]))):
+                wrong = copy.deepcopy(evidence); mutate(wrong)
+                self.assertTrue(v.evidence_errors(wrong, ids, {'options': {}}))
+
+    def test_host_cancellation_requires_exact_admitted_canceled_transaction(self):
+        ids, _, evidence = fixture('fishing-force-reequip')
+        started = dict(protocol=1, player=2, transaction=3, kind=v.BODY[ids['case']],
+                       token='12345678-1234-1234-1234-123456789abc', state='started')
+        evidence['cancelStarted'] = started
+        evidence['cancelReceipts'] = [dict(started, state='canceled')]
+        selection = {'kind': 'mp', 'options': {}}
+        self.assertEqual([], v.evidence_errors(evidence, ids, selection))
+        for mutate in (lambda r: r['cancelReceipts'].clear(),
+                       lambda r: r['cancelStarted'].update(state='completed'),
+                       lambda r: r['cancelReceipts'][0].update(state='completed'),
+                       lambda r: r['cancelReceipts'][0].update(token='foreign'),
+                       lambda r: r['cancelReceipts'][0].update(transaction=4),
+                       lambda r: r['cancelReceipts'][0].update(player=3)):
+            wrong = copy.deepcopy(evidence); mutate(wrong)
+            self.assertTrue(v.evidence_errors(wrong, ids, selection))
 
     def test_native_menu_and_transfers_cannot_be_invented_or_duplicated(self):
         ids, _, evidence = fixture('fishing-line')

@@ -8,7 +8,7 @@ Toolkit.ActionQueueFishingRestoration=FishingReturn
 local active,installed
 local bodyMarker,commandMarker={},{}
 local bindings={}
-local waiting,using={},{}
+local waiting,using,canceled={},{},{}
 local expected
 local specs={addLure={body='AIAttachLureAction',hash=1836422616},
     removeLure={body='AIRemoveLureAction',hash=1193896827},
@@ -350,6 +350,92 @@ local function run(e,callback,...)
     if not results[1]then error(results[2],0)end
     return unpack(results,2)
 end
+local function stopHands(episode)
+    local secondary
+    if episode.method ~= 'removeLure' then secondary = root(episode, episode.item) end
+    return root(episode, episode.rod), secondary
+end
+
+-- Native Base.stop resets the queue, retiring its acknowledgment epoch. Pin
+-- the live body and its transaction first. After reset only its own terminal
+-- cancellation may authorize restoring the previous grip.
+function FishingReturn.nativeReset(action, queue)
+    local episode = action[bodyMarker]
+    if not episode or episode.body ~= action or type(episode.before) ~= 'table'
+        or not episode.snapshot or episode.completed or not action.action
+        or queue.current ~= action or queue.queue[1] ~= action
+        or queue.toolkitCancel or queue.toolkitGroupCancel or queue.toolkitResume
+        or not Toolkit.Settings.forceReequip() or not live(episode) or not native(episode, action) then return end
+    local actor = episode.actor
+    local rod, secondary = stopHands(episode)
+    if not rod or episode.method ~= 'removeLure' and not secondary
+        or actor:getPrimaryHandItem() ~= rod or actor:getSecondaryHandItem() ~= secondary then return end
+
+    local transaction, token, confirmed
+    if isClient() then
+        local acknowledgements = Toolkit.ActionQueueAcknowledgements
+        local receipt = episode.receipt or acknowledgements.capture(action)
+        local state = receipt and acknowledgements.observe(action, receipt)
+        if state ~= 'started' and state ~= 'canceled' then return end
+        transaction, token, confirmed = receipt.transaction, receipt.token, state == 'canceled'
+    else
+        confirmed = true
+    end
+    canceled[actor] = {
+        episode = episode, primary = rod, secondary = secondary, list = queue.queue,
+        generation = (queue.toolkitOperationGeneration or 0) + 1,
+        transaction = transaction, token = token, confirmed = confirmed,
+        deadline = getTimestampMs() + 30000,
+    }
+end
+
+local function cancelReceipt(actor, stop, args)
+    local episode = stop.episode
+    if args.protocol ~= 1 or not live(episode) or not stop.transaction or args.player ~= episode.online
+        or args.kind ~= episode.binding.body or args.transaction ~= stop.transaction or args.token ~= stop.token then return end
+    if args.state == 'canceled' then stop.confirmed = true
+    elseif args.state == 'completed' or args.state == 'rejected' then canceled[actor] = nil end
+end
+
+local function restoreStoppedHands(stop)
+    local episode = stop.episode
+    local actor = episode.actor
+    local primaryAllowed = episode.primaryRevision ~= nil and revisions(episode, true) == episode.primaryRevision
+    local secondaryAllowed = episode.secondaryRevision ~= nil and revisions(episode, false) == episode.secondaryRevision
+    if episode.shared and not (primaryAllowed and secondaryAllowed) then return end
+    if actor:getPrimaryHandItem() ~= stop.primary or actor:getSecondaryHandItem() ~= stop.secondary then return end
+    local function restoreSlot(saved, current, primary)
+        local previous = root(episode, saved)
+        if saved and not previous or previous == current then return end
+        local equip = previous and ISEquipWeaponAction:new(actor, previous, 50, primary, episode.shared)
+            or ISUnequipAction:new(actor, current, 50)
+        if native(episode, equip) then ISTimedActionQueue.add(equip) end
+    end
+    Toolkit.ActionQueueOperations.run(function()
+        if primaryAllowed then restoreSlot(episode.before.primary, stop.primary, true) end
+        if secondaryAllowed and not episode.shared then restoreSlot(episode.before.secondary, stop.secondary, false) end
+    end)
+end
+
+local function pollCanceled()
+    for actor, stop in pairs(canceled) do
+        local episode = stop.episode
+        local queue = episode.queue
+        -- Native tick clears even an idle queue. It can advance the
+        -- generation again while waiting for the canceled packet. Any new
+        -- action start separately revokes the stopped episode.
+        if not live(episode) or not Toolkit.Settings.forceReequip() or queue.queue ~= stop.list
+            or (queue.toolkitOperationGeneration or 0) < stop.generation or queue.current or stop.list[1]
+            or getTimestampMs() >= stop.deadline then
+            canceled[actor] = nil
+        elseif stop.confirmed and not actor:hasTimedActions() and not actor:isPlayerMoving()
+            and not actor:pressedMovement(false) then
+            canceled[actor] = nil
+            restoreStoppedHands(stop)
+        end
+    end
+end
+
 function FishingReturn.install()
     if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')then return false end
     local menu=ISInventoryPaneContextMenu
@@ -360,6 +446,7 @@ function FishingReturn.install()
             inspect=function(a)return {knownInputs=false,items={},targets={[a.character]=true},hands=a.character,equipment=a.character,deferred=true,cancelWaiting=true}end})
         Toolkit.ActionQueueLifecycle.registerObserver('fishing-restoration',{
             started=function(a)
+                canceled[a.character] = nil
                 local prior=waiting[a.character:getOnlineID()]
                 if prior and a~=prior.body and a~=prior.cleanup then waiting[prior.online]=nil end
                 local e=a[bodyMarker]
@@ -396,6 +483,12 @@ function FishingReturn.install()
             end})
         Events.OnServerCommand.Add(function(module,name,args)
             if type(args)~='table'or module~='fishing'and not (module=='PZSurvivorToolkitActions'and name=='State')then return end
+            if module=='PZSurvivorToolkitActions'and args.state~='started' then
+                -- Commonly there is no outstanding stopped transaction.
+                for actor,stop in pairs(canceled)do
+                    if stop.episode.online==args.player then cancelReceipt(actor,stop,args);break end
+                end
+            end
             local e=waiting[args.playerOnlineId or args.player or false]
             if not e then return end
             local actor=e.actor
@@ -422,7 +515,8 @@ function FishingReturn.install()
                 if ISTimedActionQueue.queues[e.actor]~=e.queue or not live(e)then waiting[online]=nil end
             end
         end)
-        Events.OnMainMenuEnter.Add(function()waiting={};using={}end)
+        Events.OnTick.Add(pollCanceled)
+        Events.OnMainMenuEnter.Add(function()waiting={};using={};canceled={}end)
         installed=true
     end
     for method,spec in pairs(specs)do

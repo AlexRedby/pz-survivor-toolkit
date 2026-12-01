@@ -389,5 +389,74 @@ for _,caught in ipairs({false,true})do
         and env.Fishing.ManagerInstances[0]==nil,'native fishing destroy/conditional bait charge changed')
 end
 
+-- Native Stop retires the normal queue receipt. Only the matching Host
+-- terminal packet grants hands-only restoration to the stopped body.
+for _, client in ipairs({false, true}) do
+    for _, scenario in ipairs({'ordinary','force','later-manual'}) do
+        local f = fixture(true, 'changeLine', {client=client})
+        local env, actor = f.env, f.player
+        env.PZSurvivorToolkit.Settings.forceReequip = function() return scenario ~= 'ordinary' end
+        local body
+        for _, row in ipairs(f.queue.queue) do
+            if row.Type == 'ISChangeFishingRodEquip' then body = row end
+        end
+        assert(body)
+        for _ = 1, 25 do
+            local row = assert(f.queue.current)
+            if row == body then break end
+            f.start(row)
+            if row.Type == 'ISQueueActionsAction' then row:update() end
+            if client and row.Type == 'ISInventoryTransferAction' and not row.dontAdd then f.deliver(row) end
+            if client and row.Type == 'ISEquipWeaponAction' then
+                assert(row:complete())
+                f.acknowledge(row, 'completed')
+            end
+            f.dispatch(row, 'perform')
+        end
+        assert(f.queue.current == body and actor.primary == f.rod and actor.secondary == f.item)
+        f.start(body)
+        env.PZSurvivorToolkit.ActionQueueLifecycle.started(body)
+        if client then
+            body.toolkitNativeTransaction, body.toolkitNativeKind = 51, body.Type
+            f.acknowledge(body, 'started')
+        end
+        local oldUses = f.item:getCurrentUses()
+        body:forceStop()
+        f.stop(body, true)
+        local pollStopped = f.events.OnTick[#f.events.OnTick]
+        local function tick()
+            f.queue:tick()
+            pollStopped()
+        end
+        local manual
+        if scenario == 'later-manual' then
+            manual = f.tool(2115, 'Base.Hammer', f.inventory)
+            env.ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0)
+        end
+        if client then
+            for _, callback in ipairs(f.events.OnServerCommand) do
+                callback('PZSurvivorToolkitActions','State',{protocol=1,player=actor:getOnlineID(),
+                    transaction=51,kind=body.Type,token='00000000-0000-0000-0000-000000000002',state='canceled'})
+            end
+            tick()
+            assert(actor.primary == f.rod and actor.secondary == f.item, 'foreign cancellation receipt restored fishing grip')
+            f.acknowledge(body,'canceled')
+        end
+        tick()
+        while f.queue.current do
+            local row = f.queue.current
+            assert(row.Type == 'ISEquipWeaponAction', 'fishing stop tried to replay or return inventory')
+            f.start(row)
+            if client then assert(row:complete()); f.acknowledge(row, 'completed') end
+            f.dispatch(row, 'perform')
+        end
+        assert(actor.primary == (manual or (scenario=='force' and f.primary or f.rod)))
+        assert(actor.secondary == (scenario=='force' and f.secondary or f.item))
+        assert(f.item.container == f.inventory and f.rod.container == f.inventory
+            and f.item:getCurrentUses() == oldUses and not f.md.fishing_LineType,
+            'fishing cancellation changed gear or tackle')
+    end
+end
+
 if TestCoverage then TestCoverage('source-contract','passed','Stock SP/Host fishing menus/actions and client packets; consumed and residual exact IDs, native output, empty hands, delayed packet, continued rod and explicit equip with editor on/off; P4 ownership preserved.')end
 print('Fishing restoration: native menu outcomes, exact residue returns and explicit hand intent passed.')

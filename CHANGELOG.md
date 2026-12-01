@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.62
+
+- When a fishing tackle action stops after preparation, ForceReequip restores the previous hand items. Fetched gear stays in the main inventory and the interrupted action leaves the tackle untouched.
+
 ### 0.2.61
 
 - After bait or tackle changes, automatic restoration returns the borrowed rod and remaining supplies to their original bags and restores the previous hand items. Detached artificial lures go into the main inventory.

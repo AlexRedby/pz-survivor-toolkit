@@ -439,6 +439,8 @@ ISBaseTimedAction.stop = function(action)
         end
         clearStop(queue); queue.toolkitGroupCancel = nil
         if dryReset then pcall(Settlement.nativeDryStopped, action, queue) end
+        local fishing = Toolkit.ActionQueueFishingRestoration
+        if fishing then pcall(fishing.nativeReset, action, queue) end
     end
     return stop(action)
 end

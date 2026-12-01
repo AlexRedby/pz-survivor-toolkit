@@ -1,6 +1,26 @@
 local C={}
+local observed
+function C.cancel(case)return case=='fishing-cancel'or case=='fishing-force-reequip'end
+PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-fishing-body',{
+ begin=function(action,phase)
+  local o=observed
+  if not o or action~=o.body then return false end
+  if phase=='perform'or phase=='complete'then o.evidence.bodyCommitted=true end
+  return true
+ end,
+})
+Events.OnServerCommand.Add(function(module,command,args)
+ local o=observed
+ if not o or not o.receipt or module~='PZSurvivorToolkitActions'or command~='State'or type(args)~='table'then return end
+ local r=o.receipt
+ if args.player==o.state.player:getOnlineID()and args.protocol==1 and args.transaction==r.transaction and args.kind==r.kind and args.token==r.token then
+  o.evidence.cancelReceipts[#o.evidence.cancelReceipts+1]=args
+ end
+end)
 local names={['fishing-food']='addLure',['fishing-attach']='addLure',['fishing-remove']='removeLure',['fishing-hook']='changeHook',['fishing-line']='changeLine'}
+names['fishing-cancel']='changeLine';names['fishing-force-reequip']='changeLine'
 local bodies={['fishing-food']='AIAttachLureAction',['fishing-attach']='AIAttachLureAction',['fishing-remove']='AIRemoveLureAction',['fishing-hook']='ISChangeFishingRodEquip',['fishing-line']='ISChangeFishingRodEquip'}
+bodies['fishing-cancel']='ISChangeFishingRodEquip';bodies['fishing-force-reequip']='ISChangeFishingRodEquip'
 local function find(menu,callback,rod,input)
  local found
  for _,option in ipairs(menu.options)do
@@ -11,9 +31,36 @@ local function find(menu,callback,rod,input)
  end
  return found
 end
--- Passive observations only: no restoration predicates or controller calls.
+-- Observe native preparation and stop through the public action API; no restoration controller calls.
 function C.tick(s,evidence,queue)
- local p=s.player;local rod=p:getInventory():getItemById(s.ids.rodId)
+ local p=s.player
+ if C.cancel(s.ids.case)and observed and observed.state==s then
+  local o=observed;local body=o.body
+  if o.evidence.canceled then
+   o.evidence.nativeDrained=body.action==o.native and not p:getCharacterActions():contains(o.native)and queue:indexOf(body)==-1
+   local rod=p:getInventory():getItemById(s.ids.rodId);local input=p:getInventory():getItemById(s.ids.inputId)
+   o.evidence.nativeStopCleanup=o.evidence.nativeDrained and rod and input and rod:getJobDelta()==0 and input:getJobDelta()==0 or false
+   o.evidence.nativeStop=o.evidence.nativeStopCleanup and not o.evidence.bodyCommitted
+  elseif queue.current==body and body.action and body:isStarted()and body:getJobDelta()>0 then
+   local acknowledgements=PZSurvivorToolkit.ActionQueueAcknowledgements
+   o.receipt=o.receipt or acknowledgements.capture(body)
+   if not isClient()or o.receipt and acknowledgements.observe(body,o.receipt)=='started'then
+    local delta=body:getJobDelta();assert(delta<.25,'fishing cancellation arrived after early native work')
+    local inv=p:getInventory();local rod=assert(inv:getItemById(s.ids.rodId));local input=assert(inv:getItemById(s.ids.inputId))
+    assert(rod:getContainer()==inv and input:getContainer()==inv and p:getPrimaryHandItem()==rod and p:getSecondaryHandItem()==input,'cancel before native fishing pickup and equip')
+    evidence.cancelBefore=require('QueueFishingRestoration').snapshot(s)
+    evidence.cancelDelta=delta;evidence.canceled=true;evidence.cancelEntrypoint='ISBaseTimedAction.forceStop'
+    o.native=body.action;evidence.cancelNativeRef=tostring(o.native)
+    evidence.cancelStopSource=assert(getFilenameOfClosure(body.stop))
+    assert(evidence.cancelStopSource:match('ISChangeFishingRodEquip.lua$'),'fishing stop has foreign source')
+    if isClient()then
+     local r=o.receipt;evidence.cancelStarted={protocol=1,player=p:getOnlineID(),transaction=r.transaction,kind=r.kind,token=r.token,state=r.state}
+    end
+    body:forceStop()
+   end
+  end
+ end
+ local rod=p:getInventory():getItemById(s.ids.rodId)
  local md=rod and rod:getModData()
  local primary,secondary=p:getPrimaryHandItem(),p:getSecondaryHandItem()
  local row={action=queue.current and queue.current.Type or false,
@@ -37,6 +84,11 @@ end
 function C.produce(s,evidence)
  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(s.player))
  local p,ids=s.player,s.ids;local inv=p:getInventory()
+ local force=ids.case=='fishing-force-reequip'
+ PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip'):setValue(force)
+ assert(PZSurvivorToolkit.Settings.forceReequip()==force,'fishing ForceReequip setting differs')
+ evidence.forceReequip=force;evidence.bodyCommitted=false;evidence.cancelReceipts={}
+
  local rod=assert(inv:getItemById(ids.rodId));local input=ids.inputId and assert(inv:getItemById(ids.inputId))or nil
  local callback=assert(ISInventoryPaneContextMenu[names[ids.case]])
  local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{rod},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
@@ -50,6 +102,7 @@ function C.produce(s,evidence)
  local body
  for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do if action.Type==bodies[ids.case]then assert(not body,'duplicate fishing body');body=action end end
  assert(body and body.rod==rod and(not input or(body.item or body.lure)==input),'native fishing body exact inputs differ')
+ observed={state=s,body=body,evidence=evidence}
  return{producer='ISInventoryPaneContextMenu.createMenu/'..names[ids.case],bodyType=bodies[ids.case],
   expectedBodyItemId=ids.inputId or ids.rodId,menuSource=source,menuBoundOriginal=true,menuExact=true,selectedRodId=ids.rodId,selectedInputId=ids.inputId or false}
 end
@@ -57,6 +110,11 @@ function C.done(s,evidence)
  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(s.player))
  local p=s.player;local key=isMultiplayer()and p:getUsername()or p:getPlayerNum()
  evidence.fishingManagerReleased=Fishing.ManagerInstances[key]==nil
- assert(evidence.fishingManagerReleased,'fishing manager survived restored primary hand')
+ if C.cancel(s.ids.case)then
+  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(p))
+  assert(evidence.canceled and evidence.nativeStop and evidence.nativeDrained and evidence.nativeStopCleanup and not evidence.bodyCommitted,'native fishing stop did not drain without committing')
+  if isClient()then assert(#evidence.cancelReceipts==1 and evidence.cancelReceipts[1].state=='canceled','native Host canceled receipt missing')end
+ end
+ assert(evidence.fishingManagerReleased~=(s.ids.case=='fishing-cancel'),'fishing manager does not match final primary hand')
 end
 return C

@@ -1,6 +1,7 @@
 -- Native rod metadata and exact paid inventory receipts, observed on both processes.
 local Base=require 'QueueMedicalMusicRestoration'
 local F={}
+local function cancel(case)return case=='fishing-cancel'or case=='fishing-force-reequip'end
 local types={['Base.FishingRod']=true,['Base.DogfoodOpen']=true,['Base.MinnowLure']=true,['Base.FishingHook']=true,
  ['Base.Paperclip']=true,['Base.Twine']=true,['Base.FishingLine']=true,['Base.Book']=true,['Base.Pencil']=true,['Base.WaterBottle']=true}
 function F.snapshot(s)
@@ -43,9 +44,9 @@ function F.prepare(p,case,at,proof)
  local rod=add('rodId','Base.FishingRod',bag:getItemContainer());local md=rod:getModData()
  md.fishing_Lure=case=='fishing-remove'and'Base.MinnowLure'or nil
  md.fishing_HookType='Base.Paperclip';md.fishing_LineType='Base.Twine';md.fishing_LineCondition=.5
- local kind=case=='fishing-food'and'Base.DogfoodOpen'or case=='fishing-line'and'Base.FishingLine'or case=='fishing-hook'and'Base.FishingHook'or'Base.MinnowLure'
+ local kind=case=='fishing-food'and'Base.DogfoodOpen'or (case=='fishing-line'or cancel(case))and'Base.FishingLine'or case=='fishing-hook'and'Base.FishingHook'or'Base.MinnowLure'
  if case~='fishing-remove'then
-  local input=add('inputId',kind,other:getItemContainer());if case=='fishing-line'then input:setUsedDelta(1)elseif case=='fishing-food'then input:setHungChange(-.2)end
+  local input=add('inputId',kind,other:getItemContainer());if (case=='fishing-line'or cancel(case))then input:setUsedDelta(1)elseif case=='fishing-food'then input:setHungChange(-.2)end
  end
  add('decoyId',kind,bag:getItemContainer())
  local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)
@@ -67,7 +68,20 @@ end
 function F.verify(s)
  local r=F.snapshot(s);if not r then return end
  local ids=s.ids;local before=ids.baseline
- if not r.worn or not r.otherWorn or r.primary~=ids.primaryId or r.secondary~=ids.secondaryId then return end
+ local primary,secondary=ids.primaryId,ids.secondaryId
+ if ids.case=='fishing-cancel'then primary,secondary=ids.rodId,ids.inputId end
+ if not r.worn or not r.otherWorn or r.primary~=primary or r.secondary~=secondary then return end
+ if cancel(ids.case)then
+  local expected={};for key,value in pairs(before)do expected[key]=value end
+  expected.primary,expected.secondary=primary,secondary;expected.items={}
+  for _,item in ipairs(before.items)do
+   local row={};for key,value in pairs(item)do row[key]=value end
+   if row.id==ids.rodId or row.id==ids.inputId then row.container='root'end
+   expected.items[#expected.items+1]=row
+  end
+  if not Base.same(r,expected)then return end
+  r.authority=not isClient();s.final=r;s.verified=true;return r
+ end
  local initial,after={},{};for _,v in ipairs(before.items)do initial[v.id]=v end;for _,v in ipairs(r.items)do after[v.id]=v end
  local consumed=ids.case=='fishing-attach'or ids.case=='fishing-hook'
  for id,item in pairs(initial)do
@@ -101,7 +115,7 @@ function F.verify(s)
 end
 function F.dispose(s)
  assert(s.verified,'unverified fishing cleanup');local p,ids=s.player,s.ids;local inv=p:getInventory()
- assert(p:getPrimaryHandItem()==Base.find(p,ids.primaryId)and p:getSecondaryHandItem()==Base.find(p,ids.secondaryId),'fishing restored hand identity differs')
+ assert((p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false)==s.final.primary and(p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false)==s.final.secondary,'fishing final hand identity differs')
  p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
  for _,id in ipairs({ids.bagId,ids.otherBagId})do local bag=assert(Base.find(p,id));p:removeWornItem(bag,false)
   if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end
