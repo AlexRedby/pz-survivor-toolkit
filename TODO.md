@@ -116,10 +116,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Extend the Host sport capture to held/released appearance at all four scales. Current complete-pack SP/Host combined dashboard runs have clean runtime and exact restored state; reviewed SP footage covers held/released off/low/high at four scales, while reviewed Host footage covers the standard-scale cycle and server power acknowledgements. Keep the VVA-pair coexistence gate below separate; these runs do not establish that pair's compatibility.
 
-### In-cabin vehicle door control
-
-- [ ] Inspect passenger expanded/retracted controls and dashboard scaling in game; the current live scenario covers the stationary driver and programmatic callbacks.
-
 ### Vehicle door clipping
 
 - [ ] Keep the character clear of the driver door on VVA CarNormal and SportsCar. The swinging door clips the stationary driver before entry and after exit. With the door fully open, the head crosses its frame and raised window during CarNormal entry and SportsCar exit. Check the full sequence from the driver side, including interruption, and preserve planted-foot contact on StepVan.
