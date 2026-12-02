@@ -33,7 +33,7 @@ local evidence,actions,tracks,order={},{},{},{}
 local menu,cutMenu,primaryMenu,nativeMethods
 local originReceipt,originRequestedAt,heavyReceipt,heavyRequestedAt
 local observeCancelStop
-local function originCase()return F.sharedCase(ids.case)or ids.case=='full-origin'or ids.case=='unavailable-origin'or ids.case=='keep-return'end
+local function originCase()return F.sharedCase(ids.case)and not F.sharedStepCase(ids.case)or ids.case=='full-origin'or ids.case=='unavailable-origin'or ids.case=='keep-return'end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.encode(row))end
@@ -170,6 +170,10 @@ assert(T.ActionQueueLifecycle.registerObserver('fixture-razor-restoration',{
    evidence.restoreBoundary={at=getTimestampMs(),actionRef=restored.actionRef,nativeRef=tostring(restore.action),
     returnRef=row.actionRef,snapshot=F.snapshot(state)}
    raw('RESTORE_BOUNDARY',{case=ids.case,observation=evidence.restoreBoundary})
+  end
+  if F.sharedStepCase(ids.case)and row.role=='explicitEquip'then
+   evidence.explicitBoundary={at=getTimestampMs(),actionRef=row.actionRef,snapshot=F.snapshot(state),debts=T.ActionQueueSettlement.blockedReturns(getPlayer())}
+   raw('EXPLICIT_BOUNDARY',{case=ids.case,observation=evidence.explicitBoundary})
   end
   if row.role=='tail'then evidence.tailBoundary={at=getTimestampMs(),snapshot=F.snapshot(state),debts=T.ActionQueueSettlement.blockedReturns(getPlayer())}end
  end,
@@ -387,29 +391,61 @@ observeCancelStop=function(boundary,nextAction)
  assert(sample.actionSame and sample.nativeSame and sample.actorSame and sample.queueSame and sample.rootSame and sample.beard==ids.initialBeard,'canceled trim escaped exact native actor/queue/item episode')
  if not sample.member and not sample.current then
   sample.snapshot=F.snapshot(state);assert(F.same(sample.snapshot,control.before),'native cancellation mutated physical appearance or inventory before cleanup')
+  if F.sharedStepCase(ids.case)then
+   local second=assert(actions.second)
+   sample.cleanupRemoved=true
+   for action,tracked in pairs(tracks)do if tracked.role=='command'and tracked.operation==row.operation and q():indexOf(action)~=-1 then sample.cleanupRemoved=false end end
+   sample.secondQueued=q():indexOf(second)>0 and second.toolkitQueueOperation==tracks[second].operation
+   sample.secondUnallocated=not second.action and not second.started;sample.tailQueued=q():indexOf(actions.tail)>0
+   sample.operationCancelled=trim.toolkitQueueOperation.toolkitCancelled==true;sample.debts=T.ActionQueueSettlement.blockedReturns(getPlayer())
+   assert(sample.cleanupRemoved and sample.secondQueued and sample.secondUnallocated and sample.tailQueued and not sample.operationCancelled and #sample.debts==0,
+    'child trim cancel removed independent work or retained unpaid cleanup')
+  end
   control.nativeStop.after=sample;raw('CONTROL',{case=ids.case,observation=control});raw('CANCEL_NATIVE',{case=ids.case,observation=control.nativeStop})
  elseif nextAction and nextAction~=trim then error('razor cleanup/tail admitted before exact canceled native trim disappeared')end
 end
 local function cancelActive(trim,row)
  local panel=ownedPanel();local list=panel.list;list:setYScroll(0)
- local target
+ local target,expansion;local stepOnly=F.sharedStepCase(ids.case)
  for _,entry in ipairs(list.items)do if entry.header and entry.operation==trim.toolkitQueueOperation then assert(not target,'ambiguous razor header');target=entry end end
  target=assert(target,'real active razor operation header missing')
+ if stepOnly then
+  local y=list:topOfItem(target.index)+target.height/2
+  assert(list:rowUnderMouse(7,y)==target,'real expand hit target differs')
+  list:onMouseDown(7,y);assert(list.pressedToggle==trim.toolkitQueueOperation,'real expand press rejected');list:onMouseUp(7,y)
+  assert(panel.expanded[trim.toolkitQueueOperation]==true,'real native operation did not expand')
+  expansion={source='ActionQueuePanel.List',input='programmatic-press-release',expanded=true,operationRef=tostring(trim.toolkitQueueOperation)}
+  target=nil
+  for _,entry in ipairs(list.items)do if not entry.header and entry.item==trim then assert(not target,'ambiguous trim child');target=entry end end
+  target=assert(target,'real active trim child missing after expansion')
+ end
  local x,y=list:cancelX()+1,list:topOfItem(target.index)+target.height/2
  assert(list:rowUnderMouse(x,y)==target,'real cancel hit target differs')
  local before=F.snapshot(state);local token=trim.toolkitQueueOperation
  local control={source='ActionQueuePanel.List',input='programmatic-press-release',at=getTimestampMs(),trimRef=row.actionRef,
-  trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),before=before,header=true,hitTested=true,targetRef=tostring(target.item),operationRef=tostring(token)}
+  trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),before=before,header=not stepOnly,hitTested=true,targetRef=tostring(target.item),operationRef=tostring(token)}
  control.nativeStop={before=cancellationState(trim,row,'before-press')};control.at=control.nativeStop.before.at
  assert(control.nativeStop.before.member and control.nativeStop.before.current,'cancel press missed exact allocated active native trim')
- list:onMouseDown(x,y);control.pressCaptured=list.pressedOperation~=nil and list.pressedOperation.operation==token
- assert(control.pressCaptured,'real active razor header press rejected: '..tostring(list.cancelFeedback and list.cancelFeedback.text))
- local members={};for _,action in ipairs(list.pressedOperation.members)do members[#members+1]=tostring(action)end;control.members=members
+ list:onMouseDown(x,y)
+ control.pressCaptured=stepOnly and list.pressedCancel==trim and list.pressedOperation==nil
+  or not stepOnly and list.pressedOperation~=nil and list.pressedOperation.operation==token
+ assert(control.pressCaptured,'real active razor cancel press rejected: '..tostring(list.cancelFeedback and list.cancelFeedback.text))
+ local members={}
+ if stepOnly then members[1]=row.actionRef;control.expansion=expansion;control.stepOnly=true;control.debtsBefore=T.ActionQueueSettlement.blockedReturns(getPlayer())
+ else for _,action in ipairs(list.pressedOperation.members)do members[#members+1]=tostring(action)end end
+ control.members=members
  evidence.control=control;list:onMouseUp(x,y)
  for _,action in ipairs(q().queue)do track(action)end
  control.accepted=list.cancelFeedback==nil;control.reason=list.cancelFeedback and list.cancelFeedback.reason or false
  control.after=F.snapshot(state);control.tailQueued=false
  for _,action in ipairs(q().queue)do if action==actions.tail then control.tailQueued=true end end
+ if stepOnly then
+  local second=assert(actions.second);control.secondRef=tracks[second].actionRef;control.secondOperation=tostring(second.toolkitQueueOperation)
+  control.secondQueued=q():indexOf(second)>0 and second.toolkitQueueOperation==tracks[second].operation
+  control.secondUnallocated=not second.action and not second.started;control.operationCancelled=token.toolkitCancelled==true
+  control.debtsAfter=T.ActionQueueSettlement.blockedReturns(getPlayer())
+  assert(control.secondQueued and control.secondUnallocated and not control.operationCancelled and #control.debtsBefore==0 and #control.debtsAfter==0,'child cancel altered independent haircut or invalidated whole operation')
+ end
  assert(control.accepted and control.tailQueued,'real active cancel rejected or removed independent tail')
  evidence.control=control;panel:removeFromUIManager();observeCancelStop('after-release')
 end
@@ -510,10 +546,12 @@ local function observe()
  end
  if F.sharedCase(ids.case)and actions.second then
   local second=actions.second;local secondRow=tracks[second]
-  if secondRow.progress and q().current==second and(not isClient()or secondRow.receipt and T.ActionQueueAcknowledgements.state(second,secondRow.receipt)=='started')and not originRequestedAt then
+  if secondRow.progress and q().current==second and(not isClient()or secondRow.receipt and T.ActionQueueAcknowledgements.state(second,secondRow.receipt)=='started')and not evidence.secondBoundary then
    assert(not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after,'second consumer preceded confirmed first cancel')
    originRequestedAt=getTimestampMs();evidence.secondBoundary={at=originRequestedAt,actionRef=secondRow.actionRef,nativeRef=tostring(second.action),snapshot=F.snapshot(state),delta=second:getJobDelta()}
-   raw('SECOND_BOUNDARY',{case=ids.case,observation=evidence.secondBoundary});request('ChangeOrigin')
+   if F.sharedStepCase(ids.case)then evidence.secondBoundary.debts=T.ActionQueueSettlement.blockedReturns(getPlayer())end
+   raw('SECOND_BOUNDARY',{case=ids.case,observation=evidence.secondBoundary})
+   if not F.sharedStepCase(ids.case)then request('ChangeOrigin')end
   end
  end
  if heavyReceipt and not evidence.heavyRemoval then
@@ -547,6 +585,25 @@ local function observe()
   assert(actions.slotDetach and actions.slotAttach and not actions.slotDetach.action and not actions.slotAttach.action)
   evidence.replacement={at=getTimestampMs(),source='ISHotbar.attachItem',before=before,after=F.snapshot(state),trimRef=row.actionRef,trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),detachRef=tracks[actions.slotDetach].actionRef,attachRef=tracks[actions.slotAttach].actionRef}
   raw('REPLACEMENT',{case=ids.case,observation=evidence.replacement})
+ end
+ if F.sharedStepCase(ids.case)then assert(#T.ActionQueueSettlement.blockedReturns(getPlayer())==0,'canceled shared loan created automatic debt')end
+ if F.sharedStepCase(ids.case)and evidence.secondBoundary and q().current==actions.second and not evidence.explicitRequested then
+  local second=actions.second;local secondRow=tracks[second]
+  assert(secondRow.progress and getPlayer():getPrimaryHandItem()==F.find(getPlayer(),ids.items.razor.id),'later primary menu missed actual haircut scissors')
+  local before=T.ActionQueueTidyIntent.primaryRequestRevision(getPlayer());local snapshot=F.snapshot(state)
+  local queued={};for _,action in ipairs(q().queue)do queued[#queued+1]=tracks[action].actionRef end
+  assert(#queued==2 and q().queue[1]==second and q().queue[2]==actions.tail,'child cancel left cleanup or changed native successor order')
+  ISInventoryPaneContextMenu.OnPrimaryWeapon({assert(F.find(getPlayer(),ids.items.replacement.id))},getPlayer():getPlayerNum())
+  for _,action in ipairs(q().queue)do track(action)end
+  local explicit=assert(actions.explicitEquip);local after=T.ActionQueueTidyIntent.primaryRequestRevision(getPlayer())
+  assert(#q().queue==3 and q().queue[1]==second and q().queue[2]==actions.tail and q().queue[3]==explicit and not explicit.action,
+   'native later primary menu reordered successors or inserted work before haircut/reader')
+  assert(type(after)=='number'and after>before and F.same(snapshot,F.snapshot(state)),'later primary menu changed physical hands or lacked accepted intent')
+  evidence.explicitRequested=true;evidence.intent={source='ISInventoryPaneContextMenu.OnPrimaryWeapon',at=getTimestampMs(),before=before,after=after,
+   trimRef=secondRow.actionRef,trimNative=tostring(second.action),trimDelta=second:getJobDelta(),snapshot=snapshot,afterSnapshot=F.snapshot(state),
+   queueBefore=queued,queueAfter={secondRow.actionRef,tracks[actions.tail].actionRef,tracks[explicit].actionRef},
+   explicitActionRef=tracks[explicit].actionRef,explicitUnallocated=true}
+  raw('INTENT',{case=ids.case,observation=evidence.intent})
  end
  if F.intentCase(ids.case)and row.progress and q().current==trim and not evidence.explicitRequested then
   assert(getPlayer():getPrimaryHandItem()==F.find(getPlayer(),ids.items.razor.id),'explicit request missed actual razor held during trim')
@@ -614,7 +671,9 @@ require('QueuePreflight').onTick(Events,function()
    local debts=T.ActionQueueSettlement.blockedReturns(player)
    if F.sharedCase(ids.case)then
     assert(evidence.shared and evidence.secondBoundary and tracks[actions.second].started and tracks[actions.second].progress,'shared exact second consumer did not complete')
-    assert((not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after)and evidence.origin,'shared cancel/origin evidence missing')
+    assert((not F.cancelCase(ids.case)or evidence.control and evidence.control.nativeStop.after)and(F.sharedStepCase(ids.case)or evidence.origin),'shared cancel/origin evidence missing')
+    if F.sharedStepCase(ids.case)then assert(evidence.explicitRequested and actions.explicitEquip and tracks[actions.explicitEquip].progress and evidence.explicitBoundary,
+     'later explicit primary menu did not execute after preserved native haircut/reader')end
     if F.cancelCase(ids.case)then
      assert(not actions.restore and not actions.returned and not evidence.blocked and #debts==0,'canceled first consumer left automatic shared cleanup or debt')
     else

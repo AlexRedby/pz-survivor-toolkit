@@ -1,9 +1,10 @@
 -- Authority-only seeds/interventions; native queue work is never synthesized.
 local F={}
-function F.sharedCase(case)return case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='shared-complete-full-origin'or case=='shared-complete-unavailable-origin'end
+function F.sharedStepCase(case)return case=='shared-step-new-intent'end
+function F.sharedCase(case)return F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='shared-complete-full-origin'or case=='shared-complete-unavailable-origin'end
 function F.unavailableOrigin(case)return case=='unavailable-origin'or case=='shared-unavailable-origin'or case=='shared-complete-unavailable-origin'end
 function F.beltCase(case)return case=='belt-scissors'or case=='belt-scissors-cancel'or case=='belt-scissors-replace'end
-function F.cancelCase(case)return case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
+function F.cancelCase(case)return F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
 function F.beltSnapshot(s)
  if not F.beltCase(s.ids.case)then return end
  local p=s.player;local tool=assert(F.find(p,s.ids.items.razor.id));local replacement=assert(F.find(p,s.ids.items.replacement.id))
@@ -264,7 +265,8 @@ function F.expected(ids,authorityWire)
  if ids.case=='cut-hair-scissors'or F.sharedCase(ids.case)then row.appearance.hair=ids.targetHair;row.appearance.nonAttached=false
   if F.sharedCase(ids.case)then row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  else row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
- if F.cancelCase(ids.case)then row.primary=ids.items.razor.id
+ if F.sharedStepCase(ids.case)then row.primary=ids.items.replacement.id
+ elseif F.cancelCase(ids.case)then row.primary=ids.items.razor.id
  elseif ids.case=='empty-primary'then row.primary=false
  else row.primary=ids.items[ids.handAckDelay and'razor'or F.intentCase(ids.case)and'replacement'or'previous'].id end
  if F.sharedHandCase(ids.case)and(F.intentCase(ids.case)or F.unavailableHeavy(ids.case))then row.secondary=false end

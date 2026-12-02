@@ -66,6 +66,38 @@ def control_observation(case):
     return ids, roles, ev
 
 
+def shared_step_observation(kind='sp'):
+    # Focused cancellation/intent boundary sub-schemas, never a native run pass.
+    ids, roles, _ = control_observation(v.SHARED_STEP_CASE)
+    roles['second'] = [dict(actionRef='second', nativeRef='native-second', operationRef='haircut', admittedAt=3.5, startedAt=4)]
+    roles['explicitEquip'] = [dict(actionRef='explicit', operationRef='new-primary', admittedAt=11, startedAt=12,
+                                  equipPrimary=True, equipTwoHands=False)]
+    before = v.borrowed_snapshot(ids)
+    flags = {key: True for key in ('actionSame', 'nativeSame', 'actorSame', 'queueSame', 'rootSame')}
+    native_before = dict(at=2, actionRef='trim', nativeRef='native', member=True, current=True, beard='LongScruffy', **flags)
+    native_after = dict(native_before, at=3, member=False, current=False, boundary='before-next-admission',
+        snapshot=copy.deepcopy(before), cleanupRemoved=True, secondQueued=True, secondUnallocated=True,
+        tailQueued=True, operationCancelled=False, debts=[])
+    control = dict(source='ActionQueuePanel.List', input='programmatic-press-release', at=2,
+        trimRef='trim', trimNative='native', trimDelta=.4, before=copy.deepcopy(before), after=copy.deepcopy(before),
+        accepted=True, reason=False, targetRef='trim', operationRef='episode', header=False,
+        hitTested=True, pressCaptured=True, tailQueued=True, members=['trim'], stepOnly=True,
+        secondRef='second', secondOperation='haircut', secondQueued=True, secondUnallocated=True, operationCancelled=False, debtsBefore=[], debtsAfter=[],
+        expansion=dict(source='ActionQueuePanel.List', input='programmatic-press-release', expanded=True, operationRef='episode'),
+        nativeStop=dict(before=native_before, after=native_after))
+    intent = dict(source='ISInventoryPaneContextMenu.OnPrimaryWeapon', at=6, before=4, after=5,
+        trimRef='second', trimNative='native-second', trimDelta=.4, explicitActionRef='explicit', explicitUnallocated=True,
+        snapshot=copy.deepcopy(before), afterSnapshot=copy.deepcopy(before),
+        queueBefore=['second', 'tail'], queueAfter=['second', 'tail', 'explicit'])
+    at_explicit = v.expected(ids, kind == 'sp'); at_explicit.pop('authority'); at_explicit['primary']=ids['items']['razor']['id']
+    ev = dict(control=control, initialRevision=4, secondBoundary=dict(at=5, snapshot=copy.deepcopy(before), debts=[]), intent=intent,
+              explicitBoundary=dict(actionRef='explicit', at=11, snapshot=at_explicit, debts=[]), debts=[])
+    if kind == 'mp':
+        roles['trim'][0]['ack'] = [dict(state='started', at=1.5)]
+        roles['second'][0]['ack'] = [dict(state='started', at=4)]
+    return ids, roles, ev
+
+
 def native_equip_observation(role, kind, *, two=False):
     # A focused receipt sub-schema; never a fabricated native gameplay pass.
     row = dict(role=role, type='ISEquipWeaponAction', actionRef=role + '-equip', nativeRef='native-' + role,
@@ -113,6 +145,81 @@ class RazorRestorationTests(unittest.TestCase):
                 self.assertEqual(result['appearance']['beard'], ids['initialBeard'])
                 self.assertEqual(result['appearance']['hair'], ids['targetHair'])
                 self.assertEqual(v.item_types(case)['razor'], 'Base.Scissors')
+
+    def test_shared_step_cancel_requires_exact_expanded_child_and_preserved_successors(self):
+        for kind in ('sp', 'mp'):
+            value = selection(kind); value['cases'] = [v.SHARED_STEP_CASE]; a.validate(value)
+            ids, roles, ev = shared_step_observation(kind)
+            self.assertEqual(v.control_errors(ev, roles, ids, kind), [])
+            for mutate in (lambda e: e['control'].update(header=True),
+                           lambda e: e['control'].update(members=['trim', 'command']),
+                           lambda e: e['control'].update(secondRef='foreign'),
+                           lambda e: e['control'].update(secondOperation='episode'),
+                           lambda e: e['control'].update(secondUnallocated=False),
+                           lambda e: e['control'].update(operationCancelled=True),
+                           lambda e: e['control'].update(debtsAfter=[dict(itemId=73)]),
+                           lambda e: e['control']['expansion'].update(expanded=False),
+                           lambda e: e['control']['nativeStop']['after'].update(debts=[dict(itemId=73)]),
+                           lambda e: e['control']['nativeStop']['after'].update(cleanupRemoved=False),
+                           lambda e: e['control']['nativeStop']['after'].update(secondQueued=False),
+                           lambda e: e['control']['nativeStop']['after'].update(operationCancelled=True)):
+                changed=copy.deepcopy(ev);mutate(changed)
+                self.assertTrue(v.control_errors(changed, roles, ids, kind))
+            value['options']['queue_editor_enabled'] = False
+            with self.assertRaises(ValueError): a.validate(value)
+
+    def test_shared_step_later_native_intent_preserves_haircut_reader_and_actual_hands(self):
+        from queue_checks.adapters import razor_shared_verifier as shared
+        for kind in ('sp', 'mp'):
+            ids, roles, ev = shared_step_observation(kind)
+            self.assertEqual(shared.step_intent_errors(ev, roles, ids, kind), [])
+            for mutate in (lambda e: e['intent'].update(source='fixture-setter'),
+                           lambda e: e['intent'].update(at=3),
+                           lambda e: e['intent'].update(before=3),
+                           lambda e: e['intent'].update(after=4),
+                           lambda e: e['intent'].update(queueBefore=['second']),
+                           lambda e: e['intent'].update(queueAfter=['second', 'explicit', 'tail']),
+                           lambda e: e['intent'].update(explicitUnallocated=False),
+                           lambda e: e['intent']['snapshot'].update(primary=ids['items']['replacement']['id']),
+                           lambda e: e['intent']['afterSnapshot'].update(primary=ids['items']['replacement']['id']),
+                           lambda e: e['secondBoundary'].update(debts=[dict(itemId=73)]),
+                           lambda e: e['secondBoundary']['snapshot']['appearance'].update(beard=ids['targetBeard']),
+                           lambda e: e['explicitBoundary']['snapshot'].update(primary=ids['items']['replacement']['id']),
+                           lambda e: e['explicitBoundary']['snapshot']['appearance'].update(hair=ids['initialHair']),
+                           lambda e: e['explicitBoundary']['snapshot']['tail'].update(pages=ids['items']['tail']['initial']),
+                           lambda e: e['explicitBoundary'].update(debts=[dict(itemId=ids['items']['razor']['id'])]),
+                           lambda e: e.update(debts=[dict(itemId=ids['items']['razor']['id'])])):
+                changed=copy.deepcopy(ev);mutate(changed)
+                self.assertTrue(shared.step_intent_errors(changed, roles, ids, kind))
+            for operation in ('episode', 'haircut', 'independent'):
+                changed=copy.deepcopy(roles);changed['explicitEquip'][0]['operationRef']=operation
+                self.assertTrue(shared.step_intent_errors(ev, changed, ids, kind))
+            if kind == 'mp':
+                for name in ('trim', 'second'):
+                    changed=copy.deepcopy(roles);changed[name][0]['ack']=[]
+                    self.assertTrue(shared.step_intent_errors(ev, changed, ids, kind))
+
+    def test_shared_step_expected_preserves_unfinished_beard_and_later_explicit_primary(self):
+        # Execute the fixture model only; this does not assert native execution.
+        from lupa import LuaRuntime
+        lua=LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().fixturePath=str(PROJECT / 'tests/native_queue/razor-restoration/shared/QueueRazorRestoration.lua')
+        lua.execute("""
+            package.preload.QueueEnergyPlacement=function()return {}end
+            local F=assert(loadfile(fixturePath))()
+            local case='shared-step-new-intent'
+            local ids={case=case,initialBeard='LongScruffy',targetBeard='Moustache',targetHair='Bald',bag={id=42},
+                items={razor={id=73},previous={id=74},replacement={id=75},tail={total=10}},
+                baseline={appearance={beard='LongScruffy',hair='Fabian'},primary=74,secondary=false,worn={{id=42}},
+                    tail={pages=8,characterPages=8},origin={sourceCount=1},items={{id=73,container=42}}}}
+            local result=F.expected(ids)
+            assert(F.sharedStepCase(case)and F.sharedCase(case)and F.cancelCase(case))
+            assert(not F.returnedCase(case)and not F.unavailableOrigin(case)and not F.intentCase(case))
+            assert(result.primary==75 and result.secondary==false and result.origin.sourceCount==0)
+            assert(result.appearance.beard=='LongScruffy'and result.appearance.hair=='Bald')
+            assert(result.items[1].container=='root'and result.tail.pages==10)
+            assert(ids.baseline.primary==74 and ids.baseline.items[1].container==42)
+        """)
 
     def test_belt_receipts_require_exact_root_tool_and_native_newer_slot_request(self):
         # Receipt sub-schema only; never a fabricated successful native run.
@@ -181,7 +288,7 @@ class RazorRestorationTests(unittest.TestCase):
                                   'one-handed-axe', 'one-handed-axe-new-primary-intent',
                                   'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent',
                                   'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable',
-                                  'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin'))
+                                  'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent'))
         for kind in ('sp', 'mp'):
             for cases in (list(a.CASES[:2]), *([case] for case in a.CASES), list(a.CASES[2:])):
                 value = selection(kind); value['cases'] = cases
@@ -591,7 +698,7 @@ assert(ids.baseline.primary==false and ids.baseline.secondary==74 and ids.baseli
             ids, _, _ = control_observation(case)
             before = copy.deepcopy(ids['baseline'])
             result = v.expected(ids, True)
-            self.assertEqual(result['primary'], ids['items']['razor']['id'])
+            self.assertEqual(result['primary'], ids['items']['replacement' if case == v.SHARED_STEP_CASE else 'razor']['id'])
             self.assertEqual(result['appearance']['beard'], ids['initialBeard'])
             self.assertEqual(result['origin']['sourceCount'], 0)
             tool = next(item for item in result['items'] if item['id'] == ids['items']['razor']['id'])

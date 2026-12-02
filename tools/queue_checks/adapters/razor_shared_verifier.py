@@ -8,7 +8,7 @@ def check_case(row, selection, prepared, verified):
     try:
         ids, ev, case = row['ids'], row['evidence'], row['id']
         kind = selection['kind']; canceled = case in base.SHARED_CANCEL_CASES
-        unavailable = 'unavailable' in case
+        unavailable = 'unavailable' in case; step = case == base.SHARED_STEP_CASE
         if (ids != prepared or ids['case'] != case or row.get('status') != 'passed'
                 or row.get('actor') != 'client1' or row.get('kind') != kind or row.get('mode') != 'toolkit'):
             raise ValueError('shared case/process identity differs')
@@ -23,12 +23,13 @@ def check_case(row, selection, prepared, verified):
         if verified.get('heavyTransitions') != []:
             errors.append('Unexpected shared heavy transition')
         if any(ev.get(key) != value for key, value in dict(producer='ISCharacterScreen.onTrimBeard',
-                target='Moustache', installed=True, explicitRequested=False, nativeCallbacksUntouched=True, queueIdle=True).items()):
+                target='Moustache', installed=True, explicitRequested=step, nativeCallbacksUntouched=True, queueIdle=True).items()):
             errors.append('Shared native producer/callback/idle integrity differs')
         errors.extend(base.editor_errors(ev, selection)); errors.extend(base.hand_seed_errors(ev.get('handSeed'), ids))
         roles = {}
         for action in ev['actions']: roles.setdefault(action['role'], []).append(action)
         required = {'pickup', 'preparationEquip', 'trim', 'second', 'tail', 'command'}
+        if step: required.add('explicitEquip')
         if not canceled:
             required.add('restore')
             if not unavailable: required.add('returned')
@@ -42,9 +43,9 @@ def check_case(row, selection, prepared, verified):
         cleanup_start = tail['startedAt'] if canceled else get('restore')['startedAt']
         if canceled: errors.extend(base.canceled_cleanup_errors(roles))
         errors.extend(base.producer_errors(ev, roles, ids))
-        for role in ('pickup', 'preparationEquip', 'trim', 'second', 'tail') + (() if canceled else ('restore',)):
+        for role in ('pickup', 'preparationEquip', 'trim', 'second', 'tail') + (('explicitEquip',) if step else () if canceled else ('restore',)):
             action = get(role)
-            item = 'tail' if role == 'tail' else 'previous' if role == 'restore' else 'razor'
+            item = 'tail' if role == 'tail' else 'previous' if role == 'restore' else 'replacement' if role == 'explicitEquip' else 'razor'
             if (action.get('type') != ('ISCutHair' if role == 'second' else base.ACTION_TYPES[role])
                     or action.get('itemId') != ids['items'][item]['id']
                     or any(action.get(key) is not True for key in ('allocated', 'started', 'progress'))
@@ -78,21 +79,22 @@ def check_case(row, selection, prepared, verified):
                 errors.append('Shared first cancellation followed second admission')
         elif 'control' in ev:
             errors.append('Unrequested cancellation in ordinary completion control')
-        origin = ev['origin']; before = origin['before']; after = origin['after']
-        if (origin.get('authority') is not True or origin.get('case') != case
-                or origin.get('kind') != ('unavailable' if unavailable else 'full')
-                or origin.get('bagId') != ids['bag']['id'] or origin.get('itemId') != ids['items']['razor']['id']
-                or origin.get('itemType') != 'Base.Scissors' or origin.get('requestedAt') != boundary['at']
-                or not boundary['at'] <= origin['at'] <= cleanup_start
-                or origin.get('roomBefore') is not True or origin.get('capacityBefore', 0) <= 0
-                or before['primary'] != ids['items']['razor']['id']
-                or before['appearance']['beard'] != (ids['initialBeard'] if canceled else ids['targetBeard'])):
-            errors.append('Shared source intervention missed exact authoritative second consumer')
-        if unavailable:
-            if after['origin']['container'] != 'unavailable' or after['origin']['worn'] is not False:
-                errors.append('Shared origin removal had no authoritative physical effect')
-        elif origin.get('capacityAfter') != 0 or origin.get('roomAfter') is not False or before != after:
-            errors.append('Shared origin capacity intervention differs')
+        if not step:
+            origin = ev['origin']; before = origin['before']; after = origin['after']
+            if (origin.get('authority') is not True or origin.get('case') != case
+                    or origin.get('kind') != ('unavailable' if unavailable else 'full')
+                    or origin.get('bagId') != ids['bag']['id'] or origin.get('itemId') != ids['items']['razor']['id']
+                    or origin.get('itemType') != 'Base.Scissors' or origin.get('requestedAt') != boundary['at']
+                    or not boundary['at'] <= origin['at'] <= cleanup_start
+                    or origin.get('roomBefore') is not True or origin.get('capacityBefore', 0) <= 0
+                    or before['primary'] != ids['items']['razor']['id']
+                    or before['appearance']['beard'] != (ids['initialBeard'] if canceled else ids['targetBeard'])):
+                errors.append('Shared source intervention missed exact authoritative second consumer')
+            if unavailable:
+                if after['origin']['container'] != 'unavailable' or after['origin']['worn'] is not False:
+                    errors.append('Shared origin removal had no authoritative physical effect')
+            elif origin.get('capacityAfter') != 0 or origin.get('roomAfter') is not False or before != after:
+                errors.append('Shared origin capacity intervention differs')
         debts, blocked = ev['debts'], ev.get('blocked')
         if canceled:
             if debts != [] or blocked is not None or 'keep' in ev:
@@ -109,7 +111,7 @@ def check_case(row, selection, prepared, verified):
                     errors.append('Shared retained tool lacks exact visible blocked reason')
             elif blocked['ui'] != dict(source='disabled-editor', visible=False, id=False, itemId=False, reason=False, tooltip=False):
                 errors.append('Disabled editor control invented visible blocked UI')
-        if not unavailable:
+        if not step and not unavailable:
             replica = ev.get('originReplica')
             if kind == 'mp':
                 if (not isinstance(replica, dict) or replica.get('authorityAt') != origin['at']
@@ -122,10 +124,57 @@ def check_case(row, selection, prepared, verified):
                 errors.append('Shared SP invented capacity replica intervention')
             if not canceled: errors.extend(base.denied_return_errors(get('returned'), ev, ids, kind))
         at_tail = base.expected(ids, kind == 'sp'); at_tail.pop('authority')
+        if step:
+            errors.extend(step_intent_errors(ev, roles, ids, kind))
+            at_tail['primary'] = ids['items']['razor']['id']
         at_tail['tail']['pages'] = at_tail['tail']['characterPages'] = ids['items']['tail']['initial']
         if (ev['tailBoundary']['snapshot'] != at_tail or ev['tailBoundary']['debts'] != debts
                 or operation_key(tail['operationRef']) in (operation_key(first['operationRef']), operation_key(second['operationRef']))):
             errors.append('Independent reader did not start after exact shared effects and blocked return')
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
         errors.append('Malformed shared razor evidence: '+str(error))
+    return errors
+
+
+def step_intent_errors(ev, roles, ids, kind):
+    """Actor-local request, unchanged hands, retained successors and real execution.
+
+    The native menu appends after the existing reader. No test-side insertion
+    between accepted grooming steps or native queue edits are authorized here.
+    """
+    errors = []
+    try:
+        intent = ev['intent']; boundary = ev['explicitBoundary']
+        first, second, tail, explicit = (roles[role][0] for role in ('trim', 'second', 'tail', 'explicitEquip'))
+        during = base.borrowed_snapshot(ids)
+        tokens = [operation_key(action['operationRef']) for action in (first, second, tail, explicit)]
+        before_explicit = base.expected(ids, kind == 'sp'); before_explicit.pop('authority')
+        before_explicit['primary'] = ids['items']['razor']['id']
+        if (intent.get('source') != 'ISInventoryPaneContextMenu.OnPrimaryWeapon'
+                or intent.get('trimRef') != second['actionRef'] or intent.get('trimNative') != second['nativeRef']
+                or intent.get('explicitActionRef') != explicit['actionRef'] or intent.get('explicitUnallocated') is not True
+                or type(intent.get('before')) is not int or type(intent.get('after')) is not int
+                or intent['before'] != ev.get('initialRevision') or intent['after'] <= intent['before']
+                or not number(intent.get('at')) or not number(intent.get('trimDelta')) or not 0 < intent['trimDelta'] < 1
+                or not ev['control']['nativeStop']['after']['at'] <= second['admittedAt'] <= second['startedAt']
+                    <= ev['secondBoundary']['at'] <= intent['at'] <= tail['admittedAt'] <= tail['startedAt']
+                    <= explicit['admittedAt'] <= explicit['startedAt']
+                or ev['secondBoundary']['snapshot'] != during or ev['secondBoundary'].get('debts') != []
+                or intent.get('snapshot') != during or intent.get('afterSnapshot') != during
+                or intent.get('queueBefore') != [second['actionRef'], tail['actionRef']]
+                or intent.get('queueAfter') != [second['actionRef'], tail['actionRef'], explicit['actionRef']]
+                or len(set(tokens)) != len(tokens)):
+            errors.append('Later native primary request changed scissors, canceled-step scope or independent haircut/reader order')
+        if (boundary.get('actionRef') != explicit['actionRef'] or boundary.get('at') != explicit['admittedAt']
+                or boundary.get('snapshot') != before_explicit or boundary.get('debts') != []
+                or ev.get('debts') != [] or any(key in ev for key in ('origin', 'originReplica', 'blocked', 'keep'))
+                or explicit.get('equipPrimary') is not True or explicit.get('equipTwoHands') is not False):
+            errors.append('Later explicit equip lost actual scissors/finished haircut/reader hand boundary or retained canceled debt')
+        if kind == 'mp':
+            for action, at in ((first, ev['control']['at']), (second, intent['at'])):
+                starts = [ack for ack in action.get('ack', []) if ack.get('state') == 'started']
+                if len(starts) != 1 or starts[0]['at'] > at:
+                    errors.append('Shared step control preceded exact Host native grooming admission')
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+        errors.append('Malformed shared-step primary intent: '+str(error))
     return errors

@@ -11,7 +11,8 @@ TYPES = {'razor': 'Base.Razor', 'previous': 'Base.Hammer', 'replacement': 'Base.
 ACTION_TYPES = {'heavyPickup': 'ISInventoryTransferAction', 'pickup': 'ISInventoryTransferAction', 'preparationEquip': 'ISEquipWeaponAction', 'trim': 'ISTrimBeard',
                 'restore': 'ISEquipWeaponAction', 'returned': 'ISInventoryTransferAction', 'tail': 'ISReadABook',
                 'explicitEquip': 'ISEquipWeaponAction', 'command': 'ISQueueActionsAction', 'approach': 'ISQueueActionsAction'}
-SHARED_CANCEL_CASES = {'shared-full-origin', 'shared-unavailable-origin'}
+SHARED_STEP_CASE = 'shared-step-new-intent'
+SHARED_CANCEL_CASES = {'shared-full-origin', 'shared-unavailable-origin', SHARED_STEP_CASE}
 SHARED_CASES = SHARED_CANCEL_CASES | {'shared-complete-full-origin', 'shared-complete-unavailable-origin'}
 BELT_CASES = {'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'}
 CANCEL_CASES = {'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
@@ -110,6 +111,7 @@ def expected(ids, authority, authority_wire=False):
     else:
         row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in CANCEL_CASES else ids['targetBeard']
     row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') or ids['case'] in CANCEL_CASES else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
+    if ids['case'] == SHARED_STEP_CASE: row['primary'] = ids['items']['replacement']['id']
     if ids['case'] in SHARED_HAND_CASES and (ids['case'] in INTENT_CASES or ids['case'] == UNAVAILABLE_HEAVY): row['secondary'] = False
     if ids['case'] == UNAVAILABLE_HEAVY: row['primary'] = ids['items']['razor']['id']
     if ids['case'] in HEAVY_CASES and ids['case'] != 'heavy-stone-anvil':
@@ -384,11 +386,27 @@ def control_errors(ev, roles, ids, kind='sp'):
                 or control.get('after') != control['before'] or control.get('reason') is not False
                 or action_key(control.get('targetRef')) != action_key(trim['actionRef'])
                 or operation_key(control.get('operationRef')) != operation_key(trim['operationRef'])
-                or any(control.get(key) is not True for key in ('header', 'hitTested', 'pressCaptured', 'tailQueued'))
-                or type(members) is not list or [action_key(member) for member in members] != [action_key(trim['actionRef']), action_key(roles['command'][0]['actionRef'])]
+                or control.get('header') is not (case != SHARED_STEP_CASE)
+                or any(control.get(key) is not True for key in ('hitTested', 'pressCaptured', 'tailQueued'))
+                or type(members) is not list or [action_key(member) for member in members] !=
+                    ([action_key(trim['actionRef'])] if case == SHARED_STEP_CASE else [action_key(trim['actionRef']), action_key(roles['command'][0]['actionRef'])])
                 or any(key in ev for key in ('origin', 'originReplica', 'blocked', 'keep'))):
-            errors.append('Real active operation header cancel identity/hit/press/unchanged physical state differs')
+            errors.append('Real active cancel identity/hit/press/unchanged physical state differs')
         errors.extend(cancellation_errors(control, trim, roles['second'][0] if ids['case'] in SHARED_CANCEL_CASES else tail, ids))
+        if case == SHARED_STEP_CASE:
+            second = roles['second'][0]; stopped = control.get('nativeStop', {}).get('after', {})
+            expansion = control.get('expansion', {})
+            if (expansion.get('source') != 'ActionQueuePanel.List' or expansion.get('input') != 'programmatic-press-release'
+                    or expansion.get('expanded') is not True
+                    or operation_key(expansion.get('operationRef')) != operation_key(trim['operationRef'])
+                    or any(control.get(key) is not True for key in ('stepOnly', 'secondQueued', 'secondUnallocated'))
+                    or control.get('secondRef') != second['actionRef']
+                    or operation_key(control.get('secondOperation')) != operation_key(second['operationRef'])
+                    or control.get('operationCancelled') is not False
+                    or any(stopped.get(key) is not True for key in ('cleanupRemoved', 'secondQueued', 'secondUnallocated', 'tailQueued'))
+                    or stopped.get('operationCancelled') is not False
+                    or any(value != [] for value in (control.get('debtsBefore'), control.get('debtsAfter'), stopped.get('debts')))):
+                errors.append('Exact expanded child-row cancel did not preserve independent haircut/reader and retire only unpaid cleanup')
         return errors
     origin = ev.get('origin', {}); unavailable = case == 'unavailable-origin'
     after = borrowed_snapshot(ids)
@@ -1059,7 +1077,7 @@ def verify(root, selection, catalog):
             issues.append('Raw exact native action records differ from published case actions')
         if [value for _, value in intent_rows] != [dict(case=row['id'], observation=row['evidence']['intent']) for _, row in rows if 'intent' in row['evidence']]:
             issues.append('Raw accepted primary intent records differ')
-        for marker, field in (('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary')):
+        for marker, field in (('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary'), ('EXPLICIT_BOUNDARY', 'explicitBoundary')):
             values = records(client, PREFIX + marker + ' ')
             observations = [(row['id'], row['evidence'][field]) for _, row in rows if field in row['evidence']]
             if marker == 'ORIGIN_REPLICA':
@@ -1110,7 +1128,7 @@ def verify(root, selection, catalog):
         if [value for _, value in origins] != wanted_origins or [value for _, value in client_origins] != wanted_origins:
             issues.append('Independent raw authority/client origin intervention observations differ')
         if selection['kind'] == 'mp' and (records(client, PREFIX + 'ORIGIN ') or records(authority, PREFIX + 'ORIGIN_CLIENT ')
-                or any(records(authority, PREFIX + marker + ' ') for marker in ('CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'HAND_AUTHORITY'))):
+                or any(records(authority, PREFIX + marker + ' ') for marker in ('CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'HAND_AUTHORITY', 'EXPLICIT_BOUNDARY'))):
             issues.append('Live razor control/origin evidence emitted by wrong process')
         for position, value in origins:
             index = cases.index(value['case'])
