@@ -848,6 +848,15 @@ assert(observer.read(tracks));observer.reset();assert(observer.read(tracks)==nil
 
 
 class HostHandPointTests(unittest.TestCase):
+    def lua(self, role, selection):
+        from lupa.lua51 import LuaRuntime
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        fixture = PROJECT / 'tests/native_queue/magazine-unload'
+        lua.globals().package.path = ';'.join(str(fixture / directory / '?.lua') for directory in ('shared', role))
+        lua.globals().selection = lua.table_from(selection, recursive=True)
+        lua.execute("package.preload.QueueTestSelection=function()return selection end")
+        return lua
+
     def evidence(self):
         query = dict(segment='reorder-two', player=7, transaction=-126, token='12345678-1234-1234-1234-123456789abc', kind='ISReadABook')
         point = dict(schema=1, scope='server-native-active-action-point', state='accepted', **{k: query[k] for k in ('player', 'transaction', 'token', 'kind')},
@@ -887,15 +896,9 @@ class HostHandPointTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError): adapter.validate(dict(selection, **change))
 
     def test_optional_fixture_waits_for_real_receipt_and_rejects_late_reply(self):
-        from lupa.lua51 import LuaRuntime
-        lua = LuaRuntime(unpack_returned_tuples=True)
-        lua.globals().path = str(PROJECT / 'tests/native_queue/magazine-unload/shared/QueueEquipHostPoint.lua')
+        lua = self.lua('client', dict(kind='mp', cases=['equip-edit'], options=dict(equip_host_observation=True)))
         lua.execute(r"""
-local function event() return {Add=function(fn) receive=fn end} end
-Events={OnServerCommand=event()}
-package.preload.QueueTestSelection=function()return{kind='mp',cases={'equip-edit'},options={equip_host_observation=true}}end
-package.preload.QueueHealthEvents=function()return{}end
-function isServer()return false end
+Events={OnServerCommand={Add=function(fn) assert(not receive); receive=fn end}}
 function isClient()return true end
 function sendClientCommand(module,command,args) sent={module=module,command=command,args=args};calls=(calls or 0)+1 end
 local current={character={getOnlineID=function()return 7 end}}
@@ -903,7 +906,7 @@ local receipt={transaction=-126,token='12345678-1234-1234-1234-123456789abc',kin
 local available=false;local active=true
 PZSurvivorToolkit={ActionQueueAcknowledgements={capture=function(a)assert(a==current);if available then return receipt end end,
  state=function(a,r)assert(a==current and r==receipt);if active then return 'started' end end}}
-local H=dofile(path);local function hands()return{primary=false,secondary=false}end
+local H=require 'QueueEquipHostPointClient';local function hands()return{primary=false,secondary=false}end
 assert(not H.poll(current,'reorder-two',hands)and not sent)
 available=true;assert(not H.poll(current,'reorder-two',hands)and calls==1)
 assert(not H.poll(current,'reorder-two',hands)and calls==1)
@@ -912,6 +915,74 @@ local point={schema=1,scope='server-native-active-action-point',player=7,transac
 receive('EquipEditPointTest','Observed',{segment='reorder-two',query=sent.args,point=point})
 active=false;assert(not pcall(H.poll,current,'reorder-two',hands),'late receipt accepted after native episode changed')
 active=true;assert(H.poll(current,'reorder-two',hands)and H.result().authority==false)
+""")
+
+    def test_server_dispatch_waits_for_native_observation_and_replies_once(self):
+        lua = self.lua('server', dict(kind='mp', cases=['equip-edit'], options=dict(equip_host_observation=True)))
+        lua.execute(r"""
+local callbacks={command={},tick={}}
+Events={OnClientCommand={Add=function(fn)table.insert(callbacks.command,fn)end},
+ OnTick={Add=function(fn)table.insert(callbacks.tick,fn)end}}
+function isServer()return true end
+function isClient()return false end
+function getTimestampMs()return 100 end
+local printed={};function print(value)table.insert(printed,value)end
+local encoded
+package.preload.QueueHealthEvents=function()return{encode=function(value)encoded=value;return 'point-json'end}end
+local player={getUsername=function()return 'client1'end,getOnlineID=function()return 7 end}
+local query={segment='reorder-two',player=7,transaction=-126,token='12345678-1234-1234-1234-123456789abc',kind='ISReadABook'}
+local point={schema=1,scope='server-native-active-action-point',player=7,transaction=-126,token=query.token,kind=query.kind,state='accepted',
+ packetCorrelated=false,rootMembershipVerified=false,effectsVerified=false,editAuthority=false,primaryId=false,secondaryId=false}
+local nativeCalls=0;local available=false
+function toolkitNativeHandState(actor,transaction,token)
+ assert(actor==player and transaction==query.transaction and token==query.token)
+ nativeCalls=nativeCalls+1;if available then return point end
+end
+function toolkitNativeHandStateApiMatches(fn)assert(fn==toolkitNativeHandState);return true end
+local sent={}
+function sendServerCommand(actor,module,command,args)table.insert(sent,{actor=actor,module=module,command=command,args=args})end
+require 'QueueEquipHostPoint'
+assert(#callbacks.command==0 and #callbacks.tick==0,'shared helper registered role callbacks')
+require 'QueueEquipHostPointServer'
+require 'QueueEquipHostPointServer'
+assert(#callbacks.command==1 and #callbacks.tick==1,'server observer not registered exactly once')
+local dispatch,tick=callbacks.command[1],callbacks.tick[1]
+dispatch('EquipEditTest','Observe',player,query)
+dispatch('EquipEditPointTest','Prepare',player,query)
+tick();assert(nativeCalls==0 and #sent==0,'unrelated dispatch scheduled a point')
+dispatch('EquipEditPointTest','Observe',player,query)
+assert(nativeCalls==0 and #sent==0,'dispatch observed before native polling')
+tick();assert(nativeCalls==1 and #sent==0,'missing native point did not remain pending')
+available=true;tick()
+assert(nativeCalls==2 and #sent==1,'native point did not yield one receipt')
+local reply=sent[1]
+assert(reply.actor==player and reply.module=='EquipEditPointTest'and reply.command=='Observed')
+assert(reply.args.segment==query.segment and reply.args.query==query and reply.args.point==point)
+assert(encoded==reply.args and #printed==1 and printed[1]=='[EQUIP_EDIT] HAND_POINT point-json','authority log differs from receipt')
+tick();tick();assert(nativeCalls==2 and #sent==1 and #printed==1,'settled query was observed again')
+""")
+
+    def test_disabled_roles_register_no_callbacks_or_commands(self):
+        selections = [
+            dict(kind='sp', cases=['equip-edit']),
+            dict(kind='mp', cases=['equip-edit'], options={}),
+            dict(kind='mp', cases=['equip-edit'], options=dict(equip_host_observation=False)),
+            dict(kind='mp', cases=['equip-edit'], options=dict(equip_host_observation=1)),
+        ]
+        for role in ('client', 'server'):
+            for selection in selections:
+                with self.subTest(role=role, selection=selection):
+                    lua = self.lua(role, selection)
+                    lua.globals().server_role = role == 'server'
+                    lua.execute(r"""
+-- Leave Events and the native/command APIs absent. Any access fails the test.
+function isServer()return server_role and selection.kind=='mp'end
+local module=server_role and 'QueueEquipHostPointServer'or 'QueueEquipHostPointClient'
+local H=require(module)
+if not server_role then
+ assert(H.poll()==true,'disabled client observer stalled the Equip bank')
+ assert(H.result()==nil,'disabled client observer fabricated evidence')
+end
 """)
 
 

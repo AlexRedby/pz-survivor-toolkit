@@ -9,7 +9,7 @@ if config.options and config.options.equip_prepared==true then require 'TimedAct
 local F=require 'QueueEquipEdit'
 local preparedEnabled=config.options and config.options.equip_prepared==true
 local selectedSegments=F.selectedSegments(preparedEnabled)
-local HostPoint=require 'QueueEquipHostPoint'
+local HostPoint=require 'QueueEquipHostPointClient'
 local P=require 'QueueEnergyPlacement'
 local JSON=require 'QueueHealthEvents'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
