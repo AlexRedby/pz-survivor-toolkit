@@ -5,7 +5,7 @@ import zipfile
 
 from .tv_controls import MODS as SELECTED_MODS
 
-CASES = ('restore-success', 'empty-primary', 'new-primary-intent', 'cancel-active', 'full-origin', 'unavailable-origin', 'keep-return', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'two-handed-axe-new-primary-intent', 'one-handed-axe', 'one-handed-axe-new-primary-intent', 'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent', 'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable', 'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent')
+CASES = ('restore-success', 'empty-primary', 'new-primary-intent', 'cancel-active', 'full-origin', 'unavailable-origin', 'keep-return', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'two-handed-axe-new-primary-intent', 'one-handed-axe', 'one-handed-axe-new-primary-intent', 'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent', 'heavy-stone-anvil', 'heavy-stone-anvil-cancel', 'heavy-stone-anvil-stop-after-pickup', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable', 'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent')
 MODS = [identifier for identifier in SELECTED_MODS if identifier != 'P4TidyUpMeister']
 PREFIX = '[RAZOR_RESTORATION] '
 
@@ -23,7 +23,7 @@ def validate(selection):
     if delay is not None and (type(delay) is not int or delay != 1000 or cases != ['restore-success']
                               or selection.get('kind') != 'mp' or editor is not True):
         raise ValueError('Delayed hand authority requires isolated restore-success, menu Host, editor on and 1000ms')
-    if type(editor) is not bool or not editor and (type(cases) is not list or any(case not in ('restore-success', 'empty-primary', 'trim-scissors', 'cut-hair-scissors', 'shared-complete-full-origin', 'shared-complete-unavailable-origin') for case in cases)):
+    if type(editor) is not bool or not editor and (type(cases) is not list or any(case not in ('heavy-stone-anvil-cancel', 'restore-success', 'empty-primary', 'trim-scissors', 'cut-hair-scissors', 'shared-complete-full-origin', 'shared-complete-unavailable-origin') for case in cases)):
         raise ValueError('queue_editor_enabled must be boolean; editor-off requires ordinary restore cases')
     if (type(cases) is not list or not cases or cases != [case for case in CASES if case in cases]
             or selection.get('kind') not in ('sp', 'mp') or selection.get('mode') != 'toolkit'

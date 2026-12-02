@@ -8,8 +8,9 @@ from .razor_restoration import MODS
 
 SUITE = 'generator-recovery'
 PREFIX = '[GENERATOR_RECOVERY] '
-CASES = ['auto-return', 'new-primary-intent', 'cancel-active', 'peer-pickup', 'owner-pickup-first']
+CASES = ['auto-return', 'new-primary-intent', 'cancel-active', 'stop-after-placement', 'peer-pickup', 'owner-pickup-first']
 PEER_CASES = ['peer-pickup', 'owner-pickup-first']
+STOP_CASES = {'cancel-active', 'stop-after-placement'}
 
 
 def definitions():
@@ -24,6 +25,9 @@ def validate(selection):
     cases = selection.get('cases')
     peer = type(cases) is list and bool(cases) and all(case in PEER_CASES for case in cases)
     options = selection.get('options', {})
+    editor = options.get('queue_editor_enabled', True)
+    if type(editor) is not bool or not editor and cases != ['stop-after-placement']:
+        raise ValueError('Editor-off generator interruption requires isolated stop-after-placement')
     if (type(cases) is not list or not cases or cases != [case for case in CASES if case in cases]
             or any(case in PEER_CASES for case in cases) and not peer
             or selection.get('kind') not in (['mp'] if peer else ['sp', 'mp'])
@@ -72,14 +76,15 @@ def result_errors(row, case, kind):
     try:
         peer = case in PEER_CASES
         peer_wins = case == 'peer-pickup'
-        recovered = case in ('auto-return', 'cancel-active', 'owner-pickup-first')
+        recovered = case in ('auto-return', 'owner-pickup-first')
         output = recovered or peer
+        stopped = case in STOP_CASES
         exact = dict(case=case, authority=True, producer='ISCharacterScreen.onTrimBeard',
             type='Base.Generator', condition=73, fuel=7.5, sourceFavorite=True,
             outputFavorite=False if output else None, originalAbsent=True, decoyPresent=True,
-            targetPresent=case == 'new-primary-intent', ownerBothHands=recovered,
-            ownerHasRazor=peer_wins, ownerHasReplacement=case == 'new-primary-intent',
-            beard='LongScruffy' if case == 'cancel-active' else 'Moustache', tailComplete=True,
+            targetPresent=case == 'new-primary-intent' or stopped, ownerBothHands=recovered,
+            ownerHasRazor=peer_wins or stopped, ownerHasReplacement=case == 'new-primary-intent',
+            beard='LongScruffy' if case in STOP_CASES else 'Moustache', tailComplete=True,
             peerBothHands=peer_wins, razorReturned=recovered, razorInRoot=not recovered, bagCanonical=True)
         for key, value in exact.items():
             if row.get(key) != value or type(row.get(key)) is not type(value):
@@ -102,13 +107,15 @@ def result_errors(row, case, kind):
     return errors
 
 
-def evidence_errors(row, case):
+def evidence_errors(row, case, editor=True):
     errors = []
     try:
+        stopped = case in STOP_CASES
+        recovery = case != 'new-primary-intent' and not stopped
         expected = dict(case=case, producer='ISCharacterScreen.onTrimBeard', nativeCallbacksSame=True,
             producerSameOperation=True, independentTail=True, trimProgress=True,
-            canceled=case == 'cancel-active', explicitIntent=case == 'new-primary-intent',
-            peerPickup=case in PEER_CASES, recoveryProgress=case != 'new-primary-intent',
+            canceled=case in STOP_CASES, explicitIntent=case == 'new-primary-intent',
+            peerPickup=case in PEER_CASES, recoveryProgress=recovery,
             tailProgress=True, tailAfterCleanup=True, noP4=True)
         for key, value in expected.items():
             if row.get(key) != value or type(row.get(key)) is not type(value):
@@ -116,18 +123,42 @@ def evidence_errors(row, case):
         actions = row['actions']
         types = [action['type'] for action in actions]
         transfers = [action for action in actions if action['type'] == 'ISInventoryTransferAction']
-        if len(transfers) != (2 if case in ('auto-return', 'cancel-active', 'owner-pickup-first') else 1):
+        if len(transfers) != (2 if case in ('auto-return', 'owner-pickup-first') else 1):
             errors.append('Borrowed razor pickup/return topology differs')
-        if types.count('ISTrimBeard') != 1 or types.count('ISReadABook') != 1:
+        if types.count('ISTrimBeard') != 1 or types.count('ISReadABook') != (2 if not editor else 1):
             errors.append('Native producer/tail action identity differs')
-        wanted = 0 if case == 'new-primary-intent' else 1
+        wanted = int(recovery)
         if types.count('PZSurvivorToolkitGeneratorRecovery') != wanted:
             errors.append('Automatic generator pickup topology differs')
         if any(type(action.get('ref')) is not str or not action['ref'] for action in actions):
             errors.append('Native action reference missing')
         if len({action['ref'] for action in actions}) != len(actions):
             errors.append('Native action identity duplicated')
+        if stopped:
+            control = row.get('interruption', {})
+            readers = [action for action in actions if action['type'] == 'ISReadABook']
+            canceled_readers = [action for action in readers if action.get('canceledTail') is True]
+            original = readers[0] if editor else canceled_readers[0] if len(canceled_readers) == 1 else {}
+            if (len(canceled_readers) != (0 if editor else 1)
+                    or control.get('originalTailRef') != original.get('ref')
+                    or type(control.get('nativeStoppedAt')) is not int or type(row.get('tailStartedAt')) is not int
+                    or type(control.get('at')) is not int
+                    or not control['at'] <= control['nativeStoppedAt'] <= row['tailStartedAt']
+                    or not editor and (type(row.get('tailResubmittedAt')) is not int
+                        or not control['nativeStoppedAt'] <= row['tailResubmittedAt'] <= row['tailStartedAt'])):
+                errors.append('Interrupted reader ownership/order differs from preserved or newly submitted command')
+            if (row.get('editor') is not editor or row.get('tailResubmitted') is not (not editor)
+                    or control.get('source') != ('ActionQueuePanel.List' if editor else 'ISTrimBeard.forceStop')
+                    or control.get('tailPreserved') is not editor or control.get('nativeDropObserved') is not True
+                    or type(control.get('at')) is not int or type(control.get('delta')) not in (int, float)
+                    or not 0 < control['delta'] < 1 or control.get('before') != control.get('after')
+                    or control.get('nativeStopped') is not True or control.get('cleanupAbsent') is not True):
+                errors.append('Interrupted placed generator lacks exact stop/retention/no-cleanup boundary')
         for action in actions:
+            if action.get('canceledTail') is True:
+                if editor or action['type'] != 'ISReadABook' or action.get('native') or action.get('progress'):
+                    errors.append('Stopped original reader was allocated or progressed')
+                continue
             if action['type'] in ('ISTrimBeard', 'ISReadABook', 'PZSurvivorToolkitGeneratorRecovery'):
                 duration = 300 if action['type'] == 'ISTrimBeard' else 100 if action['type'] == 'PZSurvivorToolkitGeneratorRecovery' else None
                 if duration and action.get('duration') != duration:
@@ -204,7 +235,7 @@ def verify(root, selection, catalog):
             if role == 'client1':
                 if [row.get('case') for row in evidence] != selection['cases']:
                     errors.append('Producer cases missing/reordered/duplicated')
-                for row in evidence: errors.extend(evidence_errors(row, row.get('case')))
+                for row in evidence: errors.extend(evidence_errors(row, row.get('case'), selection.get('options', {}).get('queue_editor_enabled', True)))
             elif evidence:
                 errors.append('Unexpected non-owner producer evidence')
             peer = receipts.records(log, PREFIX, 'PEER_PICKUP')

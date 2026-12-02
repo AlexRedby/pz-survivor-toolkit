@@ -22,35 +22,67 @@ def selection(kind='sp', peer=False):
 
 
 def authority(case):
-    output = case != 'new-primary-intent'
+    output = case != 'new-primary-intent' and case not in a.STOP_CASES
     return dict(case=case, authority=True, producer='ISCharacterScreen.onTrimBeard',
         type='Base.Generator', condition=73, fuel=7.5, sourceFavorite=True,
         outputFavorite=False if output else None, originalAbsent=True, decoyPresent=True,
-        targetPresent=not output, ownerBothHands=case in ('auto-return', 'cancel-active', 'owner-pickup-first'),
-        ownerHasRazor=case == 'peer-pickup', ownerHasReplacement=not output,
-        beard='LongScruffy' if case == 'cancel-active' else 'Moustache', tailComplete=True,
-        peerBothHands=case == 'peer-pickup', razorReturned=case in ('auto-return', 'cancel-active', 'owner-pickup-first'),
-        razorInRoot=case not in ('auto-return', 'cancel-active', 'owner-pickup-first'), bagCanonical=True, originalId=10, razorId=11, replacementId=12,
+        targetPresent=not output, ownerBothHands=case in ('auto-return', 'owner-pickup-first'),
+        ownerHasRazor=case == 'peer-pickup' or case in a.STOP_CASES, ownerHasReplacement=case == 'new-primary-intent',
+        beard='LongScruffy' if case in a.STOP_CASES else 'Moustache', tailComplete=True,
+        peerBothHands=case == 'peer-pickup', razorReturned=case in ('auto-return', 'owner-pickup-first'),
+        razorInRoot=case not in ('auto-return', 'owner-pickup-first'), bagCanonical=True, originalId=10, razorId=11, replacementId=12,
         tailId=13, outputId=20 if output else None, ownerOnlineId=0, pickerOnlineId=1, peerStartedAt=10,
         decoyIndex=5, dropObserved=True, trimStarted=True)
 
 
 def producer(case):
     kinds = ['ISInventoryTransferAction', 'ISEquipWeaponAction', 'ISTrimBeard', 'ISQueueActionsAction']
-    if case != 'new-primary-intent': kinds.append('PZSurvivorToolkitGeneratorRecovery')
-    if case in ('auto-return', 'cancel-active', 'owner-pickup-first'): kinds.append('ISInventoryTransferAction')
+    if case != 'new-primary-intent' and case not in a.STOP_CASES: kinds.append('PZSurvivorToolkitGeneratorRecovery')
+    if case in ('auto-return', 'owner-pickup-first'): kinds.append('ISInventoryTransferAction')
     kinds.append('ISReadABook')
-    return dict(case=case, producer='ISCharacterScreen.onTrimBeard', nativeCallbacksSame=True,
+    row = dict(case=case, producer='ISCharacterScreen.onTrimBeard', nativeCallbacksSame=True,
         producerSameOperation=True, independentTail=True, trimProgress=True,
-        canceled=case == 'cancel-active', explicitIntent=case == 'new-primary-intent',
-        peerPickup=case in a.PEER_CASES, recoveryProgress=case != 'new-primary-intent',
+        canceled=case in a.STOP_CASES, explicitIntent=case == 'new-primary-intent',
+        peerPickup=case in a.PEER_CASES, recoveryProgress=case != 'new-primary-intent' and case not in a.STOP_CASES,
         tailProgress=True, tailAfterCleanup=True, noP4=True,
         actions=[dict(type=kind, ref='action-' + str(i), native=True, progress=True,
             duration=300 if kind == 'ISTrimBeard' else 100 if kind == 'PZSurvivorToolkitGeneratorRecovery' else 60)
             for i, kind in enumerate(kinds)])
+    if case in a.STOP_CASES:
+        row.update(editor=True, tailResubmitted=False, interruption=dict(source='ActionQueuePanel.List',
+            at=10, nativeStoppedAt=11, originalTailRef=row['actions'][-1]['ref'], delta=.2, before=dict(primary=11), after=dict(primary=11), tailPreserved=True,
+            nativeDropObserved=True, nativeStopped=True, cleanupAbsent=True), tailStartedAt=20)
+    return row
 
 
 class GeneratorRecoveryTests(unittest.TestCase):
+    def test_placed_stop_rejects_recovery_grip_restore_and_confused_replacement_tail(self):
+        case = 'stop-after-placement'
+        for kind in ('sp', 'mp'):
+            for editor in (True, False):
+                value = selection(kind); value['cases'] = [case]
+                value['options']['queue_editor_enabled'] = editor
+                a.validate(value)
+        result = authority(case)
+        for key in ('ownerBothHands', 'razorReturned', 'targetPresent', 'ownerHasRazor', 'razorInRoot'):
+            changed = dict(result); changed[key] = not changed[key]
+            self.assertTrue(a.result_errors(changed, case, 'mp'))
+        row = producer(case); row.update(editor=False, tailResubmitted=True, tailResubmittedAt=12)
+        row['interruption'].update(source='ISTrimBeard.forceStop', tailPreserved=False, originalTailRef='old-tail')
+        row['actions'].append(dict(type='ISReadABook', ref='old-tail', canceledTail=True, native=False, progress=False))
+        self.assertEqual(a.evidence_errors(row, case, False), [])
+        for mutate in (lambda e: e.update(tailResubmitted=False),
+                       lambda e: e['interruption'].update(originalTailRef='other'),
+                       lambda e: e.update(tailResubmittedAt=0),
+                       lambda e: e['actions'][-1].update(canceledTail=False),
+                       lambda e: e['interruption'].update(cleanupAbsent=False),
+                       lambda e: e['interruption'].update(nativeDropObserved=False),
+                       lambda e: e['interruption'].update(delta=1),
+                       lambda e: e['interruption'].update(tailPreserved=True),
+                       lambda e: e['actions'][-1].update(progress=True)):
+            changed = copy.deepcopy(row); mutate(changed)
+            self.assertTrue(a.evidence_errors(changed, case, False))
+
     def test_native_bank_supports_batched_sp_host_and_separate_real_peer(self):
         self.assertIs(adapters.get(a.SUITE), a)
         for kind in ('sp', 'mp'):
@@ -80,7 +112,7 @@ class GeneratorRecoveryTests(unittest.TestCase):
                         'targetPresent', 'ownerBothHands', 'ownerHasRazor', 'tailComplete'):
                 bad = copy.deepcopy(row); bad[key] = not bad[key]
                 self.assertTrue(a.result_errors(bad, case, 'mp'), (case, key))
-            if case != 'new-primary-intent':
+            if case != 'new-primary-intent' and case not in a.STOP_CASES:
                 for mutate in [lambda r: r.update(outputId=r['originalId']),
                                lambda r: r.update(outputFavorite=True),
                                lambda r: r.pop('outputId')]:
@@ -97,7 +129,7 @@ class GeneratorRecoveryTests(unittest.TestCase):
                         'trimProgress', 'recoveryProgress', 'tailProgress', 'tailAfterCleanup', 'noP4'):
                 bad = copy.deepcopy(row); bad[key] = not bad[key]
                 self.assertTrue(a.evidence_errors(bad, case), (case, key))
-            if case != 'new-primary-intent':
+            if case != 'new-primary-intent' and case not in a.STOP_CASES:
                 bad = copy.deepcopy(row)
                 bad['actions'] = [action for action in bad['actions'] if action['type'] != 'PZSurvivorToolkitGeneratorRecovery']
                 self.assertTrue(a.evidence_errors(bad, case))

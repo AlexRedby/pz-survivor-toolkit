@@ -10,6 +10,7 @@ local Razor=require 'PZSurvivorToolkit/ActionQueueRazorRestoration'
 local T=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local RECOVERY='PZSurvivorToolkitGeneratorRecovery'
+local editorOff=config.options and config.options.queue_editor_enabled==false
 -- Use the real character-creation callback before the ordinary startup fixture.
 Events.OnPreUIDraw.Add(function()
  if isIngameState()then return end
@@ -23,7 +24,7 @@ end)
 local started,done,ready=false,false,false
 local index,phase,since=1,'layout',0
 local layout,placing,ids,go,result,target,peerGo,advance
-local trim,tail,recovery,explicit,peerAction
+local trim,tail,recovery,explicit,peerAction,stoppedTail
 local evidence,tracks,ordered,methods,menu,primaryMenu
 local preparedAt,verifyAt,trimAnnounced,peerRequested,peerAnnounced,peerFinished,peerDuration,peerDelta
 local traceInstalled
@@ -33,6 +34,9 @@ local function stage(value,extra)
  print('[GENERATOR_RECOVERY] STAGE '..tostring(config.cases[index])..' '..value..(extra and' '..extra or''))
 end
 local function case()return config.cases[index]end
+local function stopped()return case()=='cancel-active'or case()=='stop-after-placement'end
+local function recovered()return case()=='auto-return'or case()=='owner-pickup-first'end
+local function expectsRecovery()return case()~='new-primary-intent'and not stopped()end
 local function name()return config.kind=='sp'and'client1'or getPlayer():getUsername()end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -111,7 +115,9 @@ local function track(action)
  tracks[action]=row;ordered[#ordered+1]=row
  emit('ACTION',{case=case(),type=kind,ref=row.ref,itemId=row.itemId,sourceID=row.sourceID,toolID=row.toolID,episode=row.episode,duration=row.duration})
  if kind=='ISTrimBeard'then assert(not trim or trim==action);trim=action
- elseif kind=='ISReadABook'then assert(not tail or tail==action);tail=action
+ elseif kind=='ISReadABook'then
+  if editorOff and not evidence.tailResubmitted then assert(not stoppedTail or stoppedTail==action);stoppedTail=action;row.canceledTail=true
+  else assert(not tail or tail==action);tail=action end
  elseif kind==RECOVERY then assert(not recovery or recovery==action,'AUTO repeated generator pickup');recovery=action
  elseif kind=='ISEquipWeaponAction'and action.item and ids and action.item:getID()==ids.items.replacement.id then explicit=action end
  return row
@@ -128,15 +134,25 @@ local function observe(action)
  end
  return row
 end
+local function observeInterruption()
+ if not evidence or not evidence.canceled or getPlayer():getCharacterActions():contains(trim.action)or q().current==trim then return end
+ local interruption=evidence.interruption;interruption.nativeStopped=true;interruption.nativeStoppedAt=interruption.nativeStoppedAt or getTimestampMs()
+ interruption.cleanupAbsent=recovery==nil
+ for _,action in ipairs(q().queue)do
+  if action.Type==RECOVERY or action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==ids.items.razor.id then interruption.cleanupAbsent=false end
+ end
+ assert(interruption.cleanupAbsent,'unfinished grooming created AUTO pickup/return')
+end
 assert(T.ActionQueueLifecycle.registerObserver('fixture-generator-recovery',{
  started=function(action)
   if phase~='running'or name()~='client1'or action.character~=getPlayer()then return end
+  observeInterruption()
   local row=track(action);row.admittedAt=getTimestampMs();stage('admitted-'..action.Type);diagnostic('admitted',action)
   if action.Type=='ISReadABook'then
    local cleanup=true
    for _,pending in ipairs(q().queue)do if pending~=action and(pending==recovery or pending==trim)then cleanup=false end end
    local bag=assert(find(ids.bag.id));local returned=item('razor'):getContainer()==bag:getItemContainer()
-   evidence.tailAfterCleanup=cleanup and returned==(case()=='auto-return'or case()=='cancel-active'or case()=='owner-pickup-first')
+   evidence.tailAfterCleanup=cleanup and returned==recovered()
    evidence.tailStartedAt=getTimestampMs()
   end
  end,
@@ -157,8 +173,8 @@ assert(T.ActionQueueLifecycle.registerObserver('fixture-generator-recovery',{
 local function produce()
  assert(empty()and Razor.enabled(),'normal startup did not enable own grooming restoration')
  local player=getPlayer();assert(player:getPrimaryHandItem()==item('original')and player:getSecondaryHandItem()==item('original'),'native generator seed grips differ')
- tracks,ordered={},{};trim,tail,recovery,explicit=nil,nil,nil,nil
- evidence={case=case(),producer='ISCharacterScreen.onTrimBeard',canceled=false,explicitIntent=false,
+ tracks,ordered={},{};trim,tail,recovery,explicit,stoppedTail=nil,nil,nil,nil,nil
+ evidence={case=case(),editor=not editorOff,tailResubmitted=false,producer='ISCharacterScreen.onTrimBeard',canceled=false,explicitIntent=false,
   peerPickup=case()=='peer-pickup'or case()=='owner-pickup-first',noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
  phase='running';stage('normal-grooming-producer')
  ISCharacterScreen.onTrimBeard(player,ids.targetBeard)
@@ -170,10 +186,19 @@ local function produce()
  evidence.producerSameOperation=true
  ISInventoryPaneContextMenu.readItem(assert(item('tail')),player:getPlayerNum())
  for _,action in ipairs(q().queue)do track(action)end
- assert(tail and tail.toolkitQueueOperation~=trim.toolkitQueueOperation,'real reader tail is not independent')
+ assert((tail or stoppedTail)and(tail or stoppedTail).toolkitQueueOperation~=trim.toolkitQueueOperation,'real reader tail is not independent')
  evidence.independentTail=true;diagnostic('producer-complete',trim)
 end
 local function cancel()
+ local player=getPlayer();local before=physical();local delta=trim:getJobDelta()
+ assert(#before.world==2 and #before.outputs==0 and before.razorLocation=='root'and before.primary==ids.items.razor.id and before.secondary==false,
+  'interruption must follow exact native generator placement/paid razor pickup')
+ evidence.interruption={source=editorOff and'ISTrimBeard.forceStop'or'ActionQueuePanel.List',before=before,delta=delta,
+  at=getTimestampMs(),nativeDropObserved=true,tailPreserved=not editorOff,originalTailRef=tracks[tail or stoppedTail].ref}
+ if editorOff then
+  assert(stoppedTail and q():indexOf(stoppedTail)>0,'native original reader missing before stop')
+  trim:forceStop();evidence.canceled=true;evidence.cancelAt=getTimestampMs();evidence.interruption.after=physical();return
+ end
  local panel=T.ActionQueuePanel:new(80,80,460,640);panel.queue,panel.playerNum=q(),getPlayer():getPlayerNum()
  panel:initialise();panel:addToUIManager();panel:update()
  local list=panel.list;local entry
@@ -187,7 +212,7 @@ local function cancel()
  assert(getPlayer():getHumanVisual():getBeardModel()==before,'cancel mutated styling')
  local tailPresent=false;for _,action in ipairs(q().queue)do if action==tail then tailPresent=true end end
  assert(tailPresent,'active cancellation removed independent reader tail')
- evidence.canceled=true;evidence.cancelAt=getTimestampMs();panel:removeFromUIManager()
+ evidence.canceled=true;evidence.cancelAt=getTimestampMs();evidence.interruption.after=physical();panel:removeFromUIManager()
 end
 local function observeOwner()
  assert(callbacksSame(),'fixture replaced a native producer/action callback')
@@ -202,7 +227,7 @@ local function observeOwner()
   end
   if authorityStarted then
    if not trimAnnounced then trimAnnounced=true;stage('trim-progress-after-native-drop');diagnostic('trim-progress',trim);request('TrimStarted')end
-   if case()=='cancel-active'and not evidence.canceled then cancel()end
+   if stopped()and not evidence.canceled then cancel()end
    if case()=='new-primary-intent'and not evidence.explicitIntent then
     local before=T.ActionQueueTidyIntent.primaryRequestRevision(getPlayer())
     ISInventoryPaneContextMenu.OnPrimaryWeapon({assert(item('replacement'))},getPlayer():getPlayerNum())
@@ -235,23 +260,23 @@ local function finishEvidence()
  emit('EVIDENCE',evidence)
  emit('END_STATE',{case=case(),trimProgress=evidence.trimProgress,tailProgress=evidence.tailProgress,
   tailAfterCleanup=evidence.tailAfterCleanup or false,recoveryProgress=evidence.recoveryProgress,
-  recoveryPresent=recovery~=nil,expectedRecovery=case()~='new-primary-intent',physical=physical()})
+  recoveryPresent=recovery~=nil,expectedRecovery=expectsRecovery(),physical=physical()})
  assert(evidence.trimProgress,'native grooming never reached positive progress')
  assert(evidence.tailProgress,'independent native reader never reached positive progress')
- assert(evidence.recoveryProgress==(case()~='new-primary-intent'),case()=='new-primary-intent'and'new explicit primary intent unexpectedly admitted AUTO generator pickup'or'AUTO generator pickup missing or never reached positive progress; see DIAGNOSTIC and END_STATE')
+ assert(evidence.recoveryProgress==expectsRecovery(),case()=='new-primary-intent'and'new explicit primary intent unexpectedly admitted AUTO generator pickup'or'AUTO generator pickup missing or never reached positive progress; see DIAGNOSTIC and END_STATE')
  assert(evidence.tailAfterCleanup,'reader admitted before exact borrowed razor return/retention boundary; see tail-admitted DIAGNOSTIC')
 end
 local function verifyReplica()
- local player=getPlayer();local root=player:getInventory();local recovered=case()=='auto-return'or case()=='cancel-active'or case()=='owner-pickup-first'
+ local player=getPlayer();local root=player:getInventory();local hasRecovered=recovered()
  if root:getItemById(ids.items.original.id)then return end
  if name()=='client1'and player:getHumanVisual():getBeardModel()~=result.beard then return end
  if name()=='client1'and player:getAlreadyReadPages(ids.items.tail.type)~=ids.total then return end
- if name()=='client1'and recovered or name()=='client2'and case()=='peer-pickup'then
+ if name()=='client1'and hasRecovered or name()=='client2'and case()=='peer-pickup'then
   local output=root:getItemById(result.outputId)
   if not output or player:getPrimaryHandItem()~=output or player:getSecondaryHandItem()~=output then return end
   assert(output:getFullType()=='Base.Generator'and output:getCondition()==73 and not output:isFavorite()
    and math.abs((output:getModData().fuel or 0)-7.5)<.01,'client native recovery output differs')
- elseif name()=='client1'and player:getPrimaryHandItem()~=item(case()=='peer-pickup'and'razor'or'replacement')then return
+ elseif name()=='client1'and player:getPrimaryHandItem()~=item((case()=='peer-pickup'or stopped())and'razor'or'replacement')then return
  elseif name()=='client2'and(player:getPrimaryHandItem()or player:getSecondaryHandItem())then return end
  return true
 end
@@ -265,7 +290,7 @@ require('QueuePreflight').onTick(Events,function()
   if not ready then
    assert(not player:isTimedActionInstant(),'native durations required')
    assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'P4 must be absent')
-   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
+   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(not editorOff)
    -- Normal mod startup must install this consumer; the fixture never installs it.
    assert(Razor.enabled(),'normal mod startup failed to install grooming restoration')
    player:setGodMod(true);player:setGhostMode(true);player:setAutoDrink(false)
@@ -289,6 +314,7 @@ require('QueuePreflight').onTick(Events,function()
    end
    ready=true
   end
+  assert(T.Settings.actionQueue()==not editorOff and PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()==not editorOff,'fixture editor configuration changed')
   if not isClient()then A.observe()end
   if phase=='layout'then stage('layout');request('Layout');phase='placement';preparedAt=getTimestampMs();return end
   if phase=='placement'then
@@ -339,7 +365,16 @@ require('QueuePreflight').onTick(Events,function()
    phase='receipt';return
   end
   if phase=='running'then
-   observeOwner();if not empty()then return end
+   observeOwner()
+   observeInterruption()
+   if not empty()then return end
+   if editorOff and not evidence.tailResubmitted then
+    assert(evidence.canceled and evidence.interruption.nativeStopped and stoppedTail and not stoppedTail.action,'native stop failed to clear original tail')
+    evidence.tailResubmitted=true;evidence.tailResubmittedAt=getTimestampMs()
+    ISInventoryPaneContextMenu.readItem(assert(item('tail')),player:getPlayerNum())
+    for _,action in ipairs(q().queue)do track(action)end
+    assert(tail and tail~=stoppedTail,'fresh normal reader missing after stop');return
+   end
    stage('owner-drained-verifying-authority');finishEvidence();request('Verify');phase='receipt';return
   end
   if phase=='receipt'then

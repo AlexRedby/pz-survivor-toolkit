@@ -32,7 +32,7 @@ local state,authority,previous,ids,receipt,placement,placing,placementProof,quie
 local evidence,actions,tracks,order={},{},{},{}
 local menu,cutMenu,primaryMenu,nativeMethods
 local originReceipt,originRequestedAt,heavyReceipt,heavyRequestedAt
-local observeCancelStop
+local observeCancelStop,observePickupStop
 local function originCase()return F.sharedCase(ids.case)and not F.sharedStepCase(ids.case)or ids.case=='full-origin'or ids.case=='unavailable-origin'or ids.case=='keep-return'end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -65,7 +65,7 @@ end
 local function role(action)
  if F.sharedCase(ids.case)and action.Type=='ISCutHair'then return 'second'end
  if action.Type==(ids.case=='cut-hair-scissors'and'ISCutHair'or'ISTrimBeard')then return 'trim'end
- if action.Type=='ISReadABook'then return 'tail'end
+ if action.Type=='ISReadABook'then return editorOff and ids.case=='heavy-stone-anvil-cancel'and not evidence.tailResubmitted and'stoppedTail'or'tail'end
  if F.beltCase(ids.case)and action.Type=='ISDetachItemHotbar'then return 'slotDetach'end
  if F.beltCase(ids.case)and action.Type=='ISAttachItemHotbar'then return 'slotAttach'end
  if F.heavyCase(ids.case)and action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==ids.items.previous.id then return'heavyPickup'end
@@ -141,12 +141,21 @@ local function transferObservation(action,row,boundary)
   row.transfers[#row.transfers+1]=sample;raw('TRANSFER',{case=ids.case,actionRef=row.actionRef,observation=sample})
  end
 end
-local function acknowledge(action,row)
+local function acknowledge(action,row,packet)
  if not isClient()or not action.action or row.role=='pickup'or row.role=='returned'or row.role=='heavyPickup'then return end
  local A=T.ActionQueueAcknowledgements
  if not row.receipt then row.receipt=A.capture(action)end
  if not row.receipt then return end
- local status=A.observe(action,row.receipt)
+ local status
+ if packet then
+  -- A native queue reset retires the live lookup before its server reply can arrive.
+  if packet.protocol~=1 or packet.player~=row.actor:getOnlineID() or packet.kind~=row.receipt.kind
+   or packet.token~=row.receipt.token or packet.transaction~=row.receipt.transaction or packet.state=='started' then return end
+  status=packet.state
+ else
+  if row.lastAck and row.lastAck~='started' then return end
+  status=A.observe(action,row.receipt)
+ end
  if not status or row.lastAck==status then return end
  row.lastAck=status
  local item={at=getTimestampMs(),state=status,transaction=action.toolkitNativeTransaction or false,kind=action.toolkitNativeKind or false,
@@ -154,12 +163,16 @@ local function acknowledge(action,row)
   nativeSame=action.action==row.native,actorSame=action.character==row.actor and getPlayer()==row.actor,
   queueSame=ISTimedActionQueue.queues[row.actor]==row.queue and q()==row.queue,rootSame=row.actor:getInventory()==row.root,
   itemSame=itemIdentity(action,row,'ack').exact,itemCanonical=itemIdentity(action,row,'ack').canonical,operationSame=action.toolkitQueueOperation==row.operation}
+ if packet then
+  item.wire={protocol=packet.protocol,player=packet.player,transaction=packet.transaction,kind=packet.kind,token=packet.token,state=packet.state}
+ end
  row.ack[#row.ack+1]=item;raw('ACK',{case=ids.case,actionRef=row.actionRef,observation=item})
 end
 assert(T.ActionQueueLifecycle.registerObserver('fixture-razor-restoration',{
  started=function(action)
   if phase~='running'or action.character~=getPlayer()then return end
   if observeCancelStop then observeCancelStop('before-next-admission',action)end
+  if observePickupStop then observePickupStop(action)end
   local row=track(action)
   if F.restoreBoundaryCase(ids.case)and row.role=='returned'then
    local restore=assert(actions.restore);acknowledge(restore,assert(tracks[restore]))
@@ -201,6 +214,12 @@ local function request(command)
  else receipt=assert(F.verify(authority),'SP exact physical authority differs');receipt.transfers=authority.transfers or{};receipt.heavyTransitions=authority.heavy or{};raw('VERIFIED',receipt)end
 end
 Events.OnServerCommand.Add(function(module,command,args)
+ if editorOff and not done and phase=='running' and ids and ids.case=='heavy-stone-anvil-cancel'
+  and module=='PZSurvivorToolkitActions' and command=='State' and type(args)=='table' then
+  local trim=actions.trim
+  if trim and evidence.control and tracks[trim].receipt then acknowledge(trim,tracks[trim],args) end
+  return
+ end
  if module~='RazorRestorationTest'or done then return end
  if command=='Failed'then fail(args.error)
  elseif args and args.case==config.cases[index]then
@@ -361,7 +380,8 @@ local function produce()
  if F.sharedCase(ids.case)then return end
  ISInventoryPaneContextMenu.readItem(assert(F.find(getPlayer(),ids.items.tail.id)),getPlayer():getPlayerNum())
  for _,action in ipairs(q().queue)do track(action)end
- assert(actions.tail and actions.tail.toolkitQueueOperation~=actions.trim.toolkitQueueOperation,'native independent reader tail missing')
+ local reader=actions.tail or actions.stoppedTail
+ assert(reader and reader.toolkitQueueOperation~=actions.trim.toolkitQueueOperation,'native independent reader tail missing')
 end
 local function ownedPanel()
  local panel=T.ActionQueuePanel:new(80,80,460,640)
@@ -404,7 +424,53 @@ observeCancelStop=function(boundary,nextAction)
   control.nativeStop.after=sample;raw('CONTROL',{case=ids.case,observation=control});raw('CANCEL_NATIVE',{case=ids.case,observation=control.nativeStop})
  elseif nextAction and nextAction~=trim then error('razor cleanup/tail admitted before exact canceled native trim disappeared')end
 end
+-- The completed pickup and unfinished equip are separate native effects.
+observePickupStop=function(nextAction)
+ local control=evidence.pickupStop
+ if not control or control.after then return end
+ local action=assert(actions.restore);local row=assert(tracks[action]);local player=getPlayer()
+ if not player:getCharacterActions():contains(row.native)and q().current~=action then
+  acknowledge(action,row)
+  local after={at=getTimestampMs(),actionRef=row.actionRef,nativeRef=tostring(action.action),
+   nativeAbsent=true,current=false,snapshot=F.snapshot(state)}
+  assert(F.same(after.snapshot,control.before),'stopped heavy equip mutated paid pickup, hands or completed grooming')
+  control.after=after;raw('PICKUP_STOP',{case=ids.case,observation=control})
+ elseif nextAction and nextAction~=action then error('successor admitted before stopped heavy equip retired')end
+end
+local function stopAfterPickup()
+ if not F.stopAfterPickup(ids.case)then return end
+ if evidence.pickupStop then observePickupStop();return end
+ local action=actions.restore;local row=action and tracks[action]
+ if not row or not row.progress or q().current~=action then return end
+ if isClient()and(not row.receipt or T.ActionQueueAcknowledgements.state(action,row.receipt)~='started')then return end
+ local heavy=assert(actions.heavyPickup);local picked=assert(tracks[heavy]);local snapshot=F.snapshot(state)
+ local previous=assert(F.find(getPlayer(),ids.items.previous.id));local transfer
+ for _,sample in ipairs(picked.transfers)do
+  if sample.physical.sourceCount==0 and sample.physical.destinationCount==1 and(not isClient()or sample.done)then transfer=sample end
+ end
+ assert(snapshot.heavy.state=='root'and snapshot.heavy.rootPresent and not snapshot.heavy.worldPresent
+  and previous:getWorldItem()==nil and previous:getContainer()==getPlayer():getInventory()
+  and snapshot.primary==ids.items.razor.id and snapshot.secondary==false and snapshot.appearance.beard==ids.targetBeard,
+  'heavy equip stop missed exact paid pickup/completed grooming')
+ assert(transfer and transfer.physical.sourceCount==0 and transfer.physical.destinationCount==1
+  and(not isClient()or transfer.done),'heavy pickup has no exact paid transfer outcome')
+ evidence.pickupStop={source='ISEquipWeaponAction.forceStop',input='native-force-stop',at=getTimestampMs(),
+  actionRef=row.actionRef,nativeRef=tostring(action.action),pickupRef=picked.actionRef,pickupNative=tostring(heavy.action),
+  delta=action:getJobDelta(),before=snapshot,nativePresent=getPlayer():getCharacterActions():contains(row.native),
+  transfer=transfer,trimRef=tracks[actions.trim].actionRef}
+ assert(evidence.pickupStop.nativePresent and evidence.pickupStop.delta>0 and evidence.pickupStop.delta<1,
+  'heavy equip native action disappeared or finished before stop')
+ action:forceStop()
+end
 local function cancelActive(trim,row)
+ if editorOff then
+  local control={source='ISTrimBeard.forceStop',input='native-force-stop',at=getTimestampMs(),trimRef=row.actionRef,
+   trimNative=tostring(trim.action),trimDelta=trim:getJobDelta(),before=F.snapshot(state),accepted=true,
+   stoppedTailRef=tracks[assert(actions.stoppedTail)].actionRef,tailQueued=q():indexOf(actions.stoppedTail)>0}
+  control.nativeStop={before=cancellationState(trim,row,'before-force-stop')};control.at=control.nativeStop.before.at
+  assert(control.tailQueued and control.nativeStop.before.member and control.nativeStop.before.current,'native stop missed paid placement/queued tail')
+  evidence.control=control;trim:forceStop();control.after=F.snapshot(state);raw('CONTROL',{case=ids.case,observation=control});return
+ end
  local panel=ownedPanel();local list=panel.list;list:setYScroll(0)
  local target,expansion;local stepOnly=F.sharedStepCase(ids.case)
  for _,entry in ipairs(list.items)do if entry.header and entry.operation==trim.toolkitQueueOperation then assert(not target,'ambiguous razor header');target=entry end end
@@ -508,6 +574,7 @@ local function observe()
   end
  end
  if handAuthority then handAuthority.poll()end
+ stopAfterPickup()
  local trim=actions.trim;local row=tracks[trim]
  -- Local animation can advance before Host admits the timed action.
  -- Use the same current Started receipt required by the grooming cancel policy.
@@ -666,6 +733,14 @@ require('QueuePreflight').onTick(Events,function()
    if available then produce()end
   elseif phase=='running'then
    observe();if not empty()then return end
+   if editorOff and ids.case=='heavy-stone-anvil-cancel'and not evidence.tailResubmitted then
+    assert(evidence.control and evidence.control.nativeStop.after and actions.stoppedTail and not tracks[actions.stoppedTail].allocated,
+     'native stop did not retire active trim and unstarted original reader')
+    evidence.tailResubmitted=true;evidence.tailResubmittedAt=getTimestampMs()
+    ISInventoryPaneContextMenu.readItem(assert(F.find(player,ids.items.tail.id)),player:getPlayerNum())
+    for _,action in ipairs(q().queue)do track(action)end
+    assert(actions.tail and actions.tail~=actions.stoppedTail,'fresh normal reader missing after native stop');return
+   end
    assert(actions.trim and tracks[actions.trim].started and tracks[actions.trim].progress,'real native trim did not progress')
    assert(actions.tail and tracks[actions.tail].started and tracks[actions.tail].progress,'independent native reader did not progress')
    local debts=T.ActionQueueSettlement.blockedReturns(player)
@@ -685,11 +760,15 @@ require('QueuePreflight').onTick(Events,function()
     elseif F.cancelCase(ids.case)then assert(not actions.restore,'unfinished belt grooming restored the old grip')
     else assert(actions.restore,'belt grooming hand restoration missing')end
     if F.cancelCase(ids.case)then assert(evidence.control and evidence.control.nativeStop.after,'belt active cancel lacked native stop')end
+   elseif F.stopAfterPickup(ids.case)then
+    assert(evidence.pickupStop and evidence.pickupStop.after and actions.heavyPickup and actions.restore
+     and not actions.returned and #debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked',
+     'stopped heavy equip replayed pickup/return or lost exact borrowed-tool debt')
    elseif handDelay then
     evidence.handAuthority=handAuthority.complete()
     assert(actions.restore and not actions.returned and #debts==0,'hand Keep constructed a location return or lost debt retirement')
    elseif F.cancelCase(ids.case)then
-    assert(evidence.control and evidence.control.nativeStop.after and not actions.restore and not actions.returned and #debts==0,'unfinished grooming created automatic cleanup or debt')
+    assert(evidence.control and evidence.control.nativeStop.after and not actions.heavyPickup and not actions.restore and not actions.returned and #debts==0,'unfinished grooming created automatic cleanup or debt')
    elseif F.returnedCase(ids.case)then
     assert((not F.heavyCase(ids.case)or actions.heavyPickup)and actions.restore and actions.returned and #debts==0 and not evidence.explicitRequested,'ordinary producer restore/return missing')
    elseif F.unavailableHeavy(ids.case)then

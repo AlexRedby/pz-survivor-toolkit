@@ -15,7 +15,7 @@ SHARED_STEP_CASE = 'shared-step-new-intent'
 SHARED_CANCEL_CASES = {'shared-full-origin', 'shared-unavailable-origin', SHARED_STEP_CASE}
 SHARED_CASES = SHARED_CANCEL_CASES | {'shared-complete-full-origin', 'shared-complete-unavailable-origin'}
 BELT_CASES = {'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'}
-CANCEL_CASES = {'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
+CANCEL_CASES = {'heavy-stone-anvil-cancel', 'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
 ACTION_FIELDS = ('fromHotbar', 'role', 'type', 'actionRef', 'itemId', 'constructorDuration', 'hairStyle', 'equipPrimary', 'equipTwoHands')
 RETURNED_CASES = {'heavy-stone-anvil', 'restore-success', 'empty-primary', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'one-handed-axe', 'mandatory-both-stone-wheel'}
 TWO_HANDED_AXE_CASES = {'two-handed-axe', 'two-handed-axe-new-primary-intent'}
@@ -24,13 +24,14 @@ AXE_CASES = TWO_HANDED_AXE_CASES | ONE_HANDED_AXE_CASES
 MANDATORY_BOTH_TYPES = {'mandatory-both-stone-wheel': 'Base.StoneWheelSmall',
                         'mandatory-both-wood-axe-new-primary-intent': 'Base.WoodAxe'}
 MANDATORY_BOTH_CASES = set(MANDATORY_BOTH_TYPES)
-HEAVY_CASES = {'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable'}
+STOP_AFTER_PICKUP = 'heavy-stone-anvil-stop-after-pickup'
+HEAVY_CASES = {STOP_AFTER_PICKUP, 'heavy-stone-anvil-cancel', 'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable'}
 UNAVAILABLE_HEAVY = 'heavy-stone-anvil-unavailable'
 SHARED_HAND_CASES = TWO_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 EQUIPMENT_CASES = AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 PREPARATION_BOUNDARY_CASES = ONE_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 INTENT_CASES = {'heavy-stone-anvil-new-primary-intent', 'new-primary-intent', 'two-handed-axe-new-primary-intent', 'one-handed-axe-new-primary-intent', 'mandatory-both-wood-axe-new-primary-intent'}
-RESTORE_BOUNDARY_CASES = {'empty-primary'} | (EQUIPMENT_CASES - INTENT_CASES - {UNAVAILABLE_HEAVY})
+RESTORE_BOUNDARY_CASES = {'empty-primary'} | (EQUIPMENT_CASES - INTENT_CASES - CANCEL_CASES - {UNAVAILABLE_HEAVY, STOP_AFTER_PICKUP})
 SCISSORS_CASES = {'trim-scissors', 'cut-hair-scissors'} | SHARED_CASES
 
 
@@ -61,7 +62,7 @@ def heavy_errors(ev, authority, ids, kind):
     if ids['case'] not in HEAVY_CASES:
         return [] if values == [] and 'heavyRemoval' not in ev else ['Unrequested heavy world observations']
     try:
-        phases = ['dropped', 'recovered'] if ids['case'] == 'heavy-stone-anvil' else ['dropped', 'removed'] if ids['case'] == UNAVAILABLE_HEAVY else ['dropped']
+        phases = ['dropped', 'recovered'] if ids['case'] in ('heavy-stone-anvil', STOP_AFTER_PICKUP) else ['dropped', 'removed'] if ids['case'] == UNAVAILABLE_HEAVY else ['dropped']
         if type(values) is not list or [value.get('phase') for value in values] != phases:
             raise ValueError('exact authority drop/recovery/removal sequence differs')
         for value, phase in zip(values, phases):
@@ -94,6 +95,46 @@ def heavy_errors(ev, authority, ids, kind):
         return ['Heavy native world evidence differs: ' + str(error)]
 
 
+def pickup_stop_errors(ev, roles, ids, kind):
+    """A paid exact floor pickup survives the native stop of its later equip."""
+    if ids['case'] != STOP_AFTER_PICKUP:
+        return [] if 'pickupStop' not in ev else ['Unexpected heavy pickup stop']
+    try:
+        control = ev['pickupStop']; restore, pickup, trim, tail = (roles[name][0] for name in ('restore', 'heavyPickup', 'trim', 'tail'))
+        wanted = expected(ids, kind == 'sp'); wanted.pop('authority')
+        wanted['tail']['pages'] = wanted['tail']['characterPages'] = ids['items']['tail']['initial']
+        after = control['after']; transfer = control['transfer']; token = operation_key(trim['operationRef'])
+        if (control.get('source') != 'ISEquipWeaponAction.forceStop' or control.get('input') != 'native-force-stop'
+                or control.get('actionRef') != restore['actionRef'] or control.get('nativeRef') != restore['nativeRef']
+                or control.get('pickupRef') != pickup['actionRef'] or control.get('pickupNative') != pickup['nativeRef']
+                or control.get('trimRef') != trim['actionRef'] or control.get('nativePresent') is not True
+                or not number(control.get('delta')) or not 0 < control['delta'] < 1
+                or not number(control.get('at')) or not trim['startedAt'] <= pickup['startedAt'] <= restore['startedAt'] <= control['at']
+                or control.get('before') != wanted or after.get('snapshot') != wanted
+                or not number(after.get('at')) or not control['at'] <= after['at'] <= tail['admittedAt']
+                or after.get('actionRef') != restore['actionRef'] or after.get('nativeRef') != restore['nativeRef']
+                or after.get('nativeAbsent') is not True or after.get('current') is not False
+                or any(operation_key(action['operationRef']) != token for action in (pickup, restore))
+                or 'returned' in roles):
+            raise ValueError('paid pickup/unfinished equip identity, timing or physical state differs')
+        if transfer not in pickup['transfers'] or transfer['physical'].get('sourceCount') != 0 or transfer['physical'].get('destinationCount') != 1:
+            raise ValueError('paid transfer does not match exact recorded pickup')
+        if kind == 'mp':
+            started = [ack for ack in restore['ack'] if ack.get('state') == 'started']
+            terminal = [ack for ack in restore['ack'] if ack.get('state') == 'canceled']
+            if (transfer.get('done') is not True or len(started) != 1 or len(terminal) != 1
+                    or not started[0]['at'] <= control['at'] <= terminal[0]['at'] <= tail['admittedAt']):
+                raise ValueError('Host stop lacks paid pickup and exact Started/Canceled authority')
+        debts = ev['debts']
+        if (type(debts) is not list or len(debts) != 1 or type(debts[0].get('id')) is not int or debts[0]['id'] <= 0
+                or debts[0].get('itemId') != ids['items']['razor']['id'] or debts[0].get('itemType') != 'Base.Razor'
+                or debts[0].get('state') != 'blocked' or debts[0].get('reason') not in ('cleanup-outcome', 'cleanup-unresolved')):
+            raise ValueError('stopped cleanup lost exact existing borrowed-tool debt')
+        return []
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+        return ['Heavy pickup native stop differs: ' + str(error)]
+
+
 def action_key(value):
     """Kahlua action identity excludes its mutable diagnostic field dump."""
     if isinstance(value, str):
@@ -110,11 +151,11 @@ def expected(ids, authority, authority_wire=False):
         if ids['case'] in SHARED_CASES: row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in SHARED_CANCEL_CASES else ids['targetBeard']
     else:
         row['appearance']['beard'] = ids['initialBeard'] if ids['case'] in CANCEL_CASES else ids['targetBeard']
-    row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') or ids['case'] in CANCEL_CASES else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
+    row['primary'] = ids['items']['razor']['id'] if ids.get('handAckDelay') or ids['case'] in CANCEL_CASES or ids['case'] == STOP_AFTER_PICKUP else False if ids['case'] == 'empty-primary' else ids['items']['replacement' if ids['case'] in INTENT_CASES else 'previous']['id']
     if ids['case'] == SHARED_STEP_CASE: row['primary'] = ids['items']['replacement']['id']
-    if ids['case'] in SHARED_HAND_CASES and (ids['case'] in INTENT_CASES or ids['case'] == UNAVAILABLE_HEAVY): row['secondary'] = False
+    if ids['case'] in SHARED_HAND_CASES and (ids['case'] in INTENT_CASES or ids['case'] in CANCEL_CASES or ids['case'] in (UNAVAILABLE_HEAVY, STOP_AFTER_PICKUP)): row['secondary'] = False
     if ids['case'] == UNAVAILABLE_HEAVY: row['primary'] = ids['items']['razor']['id']
-    if ids['case'] in HEAVY_CASES and ids['case'] != 'heavy-stone-anvil':
+    if ids['case'] in HEAVY_CASES and ids['case'] not in ('heavy-stone-anvil', STOP_AFTER_PICKUP):
         state = 'unavailable' if ids['case'] == UNAVAILABLE_HEAVY else 'world'
         row['heavy'].update(state=state, rootPresent=False, worldPresent=state == 'world')
         for item in row['items']:
@@ -369,6 +410,17 @@ def reader_snapshot_errors(snapshot, ids):
     return [] if snapshot == wanted else ['Exact blocked/Keep inventory, hands, appearance or reader state differs']
 
 
+def reset_trim_wire_matches(acks, player):
+    if len(acks) != 2 or [ack.get('state') for ack in acks] != ['started', 'canceled']:
+        return False
+    start, stop = acks
+    wire = stop.get('wire')
+    return (type(wire) is dict and type(wire.get('protocol')) is int and type(wire.get('player')) is int
+            and type(wire.get('transaction')) is int and wire == dict(protocol=1, player=player, state='canceled',
+                kind='ISTrimBeard', transaction=start.get('transaction'), token=start.get('token'))
+            and all(stop.get(key) == start.get(key) for key in ('kind', 'transaction', 'token', 'nativeRef')))
+
+
 def control_errors(ev, roles, ids, kind='sp'):
     case = ids['case']; control = ev.get('control'); errors = []
     if case not in ORIGIN_CASES and case not in CANCEL_CASES:
@@ -380,6 +432,20 @@ def control_errors(ev, roles, ids, kind='sp'):
             or not number(control.get('trimDelta')) or not 0 < control['trimDelta'] < 1
             or control.get('before') != borrowed_snapshot(ids) or control.get('accepted') is not True):
         return ['Control lacks exact genuinely progressing native trim identity/state']
+    if case == 'heavy-stone-anvil-cancel' and 'stoppedTail' in roles:
+        stopped = roles['stoppedTail'][0]
+        if (control.get('source') != 'ISTrimBeard.forceStop' or control.get('input') != 'native-force-stop'
+                or control.get('after') != control['before'] or control.get('tailQueued') is not True
+                or control.get('stoppedTailRef') != stopped['actionRef'] or ev.get('tailResubmitted') is not True
+                or not number(ev.get('tailResubmittedAt'))
+                or not control['nativeStop']['after']['at'] <= ev['tailResubmittedAt'] <= tail['admittedAt']
+                or operation_key(stopped['operationRef']) == operation_key(trim['operationRef'])
+                or action_key(stopped['actionRef']) == action_key(tail['actionRef'])):
+            errors.append('Native stop must clear original reader and distinguish fresh normal command')
+        if kind == 'mp' and not reset_trim_wire_matches(trim.get('ack', []), ids['heavyActor']):
+            errors.append('Missing exact server cancellation packet after native queue reset')
+        errors.extend(cancellation_errors(control, trim, tail, ids))
+        return errors
     if case in CANCEL_CASES:
         members = control.get('members')
         if (control.get('source') != 'ActionQueuePanel.List' or control.get('input') != 'programmatic-press-release'
@@ -646,7 +712,17 @@ def restore_boundary_errors(ev, roles, ids, kind):
         return ['Native hand restore boundary differs: ' + str(error)]
 
 
-def editor_errors(ev, selection):
+def raw_control_observations(case, control):
+    """Native forceStop emits its request before the observed membership removal."""
+    final = dict(case=case, observation=control)
+    if case != 'heavy-stone-anvil-cancel' or control.get('source') != 'ISTrimBeard.forceStop':
+        return [final]
+    initial = copy.deepcopy(control)
+    del initial['nativeStop']['after']
+    return [dict(case=case, observation=initial), final]
+
+
+def editor_errors(ev, selection, stopped_reader=None):
     """Additional editor-off receipts; all existing native/physical gates still apply."""
     samples = ev.get('editor')
     if selection.get('options', {}).get('queue_editor_enabled', True):
@@ -657,7 +733,7 @@ def editor_errors(ev, selection):
         if len(admitted) != sum('admittedAt' in action for action in actions):
             raise ValueError('duplicate native action identity')
         if any(action_key(action['actionRef']) not in admitted for action in actions
-               if action['role'] not in ('command', 'approach')
+               if action['role'] not in ('command', 'approach') and action is not stopped_reader
                and not (ev.get('shared') and action['role'] == 'returned' and ev.get('blocked', {}).get('returnAttempt', {}).get('started') is False)):
             raise ValueError('native action admission missing')
         if type(samples) is not list or len(samples) != len(admitted) + 2:
@@ -789,7 +865,8 @@ def check_case(row, selection, prepared, verified):
     try:
         case = row['id']; ids = row['ids']; ev = row['evidence']; delayed = ids.get('handAckDelay') is True
         returned_case = case in RETURNED_CASES and not delayed
-        intent_case = case in INTENT_CASES; canceled = case == 'cancel-active'
+        intent_case = case in INTENT_CASES; canceled = case in CANCEL_CASES
+        native_stop = case == 'heavy-stone-anvil-cancel' and selection.get('options', {}).get('queue_editor_enabled') is False
         if (ids != prepared or ids['case'] != case or row.get('status') != 'passed' or row.get('actor') != 'client1'
                 or row.get('kind') != selection['kind'] or row.get('mode') != 'toolkit'):
             raise ValueError('exact native case/process identity differs')
@@ -804,20 +881,23 @@ def check_case(row, selection, prepared, verified):
         if any(ev.get(key) != value for key, value in {'producer': grooming(case)[0], 'target': grooming(case)[2],
                 'installed': True, 'explicitRequested': intent_case, 'nativeCallbacksUntouched': True, 'queueIdle': True}.items()):
             errors.append('Real install/menu producer or native callback integrity differs')
-        errors.extend(editor_errors(ev, selection))
         errors.extend(heavy_errors(ev, verified, ids, selection['kind']))
         actions = ev['actions']; roles = {}
         for action in actions:
             roles.setdefault(action['role'], []).append(action)
         required = {'pickup', 'preparationEquip', 'trim', 'tail', 'command'}
+        if native_stop: required.add('stoppedTail')
         required.update({'explicitEquip'} if intent_case else set() if canceled or case == UNAVAILABLE_HEAVY else {'restore'})
-        if case == 'heavy-stone-anvil': required.add('heavyPickup')
+        if case in ('heavy-stone-anvil', STOP_AFTER_PICKUP): required.add('heavyPickup')
         if not delayed and (case in RETURNED_CASES or case in ('full-origin', 'keep-return')): required.add('returned')
         if 'approach' in roles: required.add('approach')
         command_count = len(roles.get('command', []))
         if (set(roles) != required or command_count != (1 if canceled or intent_case or case == UNAVAILABLE_HEAVY else 2)
                 or any(len(values) != 1 for role, values in roles.items() if role != 'command')):
             raise ValueError('Native producer/cleanup action topology differs')
+        # Only the native stop has a known reader the game discarded before admission.
+        stopped_reader = roles['stoppedTail'][0] if native_stop else None
+        errors.extend(editor_errors(ev, selection, stopped_reader))
         refs = [action['actionRef'] for action in actions]
         if any(type(ref) is not str or not ref for ref in refs) or len(set(refs)) != len(refs):
             raise ValueError('Action identity duplicated/missing')
@@ -825,6 +905,13 @@ def check_case(row, selection, prepared, verified):
         errors.extend(hand_seed_errors(ev.get('handSeed'), ids))
         for role, values in roles.items():
             for action in values:
+                if role == 'stoppedTail':
+                    if (action.get('type') != 'ISReadABook' or action.get('itemId') != ids['items']['tail']['id']
+                            or any(action.get(key) is not False for key in ('allocated', 'started', 'progress'))
+                            or any(action.get(key) != [] for key in ('events', 'ack', 'transfers'))
+                            or any(key in action for key in ('admittedAt', 'startedAt', 'nativeRef'))):
+                        errors.append('Native stop original reader was allocated or progressed')
+                    continue
                 if action.get('type') != (grooming(case)[1] if role == 'trim' else 'ISUnequipAction' if case == 'empty-primary' and role == 'restore' else ACTION_TYPES[role]):
                     raise ValueError('Action native class differs: ' + role)
                 if role in ('command', 'approach'):
@@ -851,7 +938,7 @@ def check_case(row, selection, prepared, verified):
                 if delayed and role == 'restore':
                     errors.extend(hand_restore_lifecycle_errors(action))
                 else:
-                    errors.extend(lifecycle_errors(action, selection['kind'], case == 'cancel-active' and role == 'trim'))
+                    errors.extend(lifecycle_errors(action, selection['kind'], canceled and role == 'trim' or case == STOP_AFTER_PICKUP and role == 'restore'))
                 if role in ('pickup', 'returned', 'heavyPickup'):
                     errors.extend(transfer_errors(action, ids, selection['kind']))
         get = lambda name: roles[name][0]
@@ -886,6 +973,8 @@ def check_case(row, selection, prepared, verified):
                     or any(operation_key(action['operationRef']) != token for action in (restore, returned))
                     or debts != [] or 'intent' in ev):
                 errors.append('Ordinary native restore/return effects or debt differ')
+        elif case == STOP_AFTER_PICKUP:
+            errors.extend(pickup_stop_errors(ev, roles, ids, selection['kind']))
         elif delayed:
             errors.extend(hand_authority_errors(ev, roles, ids))
         elif case == UNAVAILABLE_HEAVY:
@@ -1077,11 +1166,13 @@ def verify(root, selection, catalog):
             issues.append('Raw exact native action records differ from published case actions')
         if [value for _, value in intent_rows] != [dict(case=row['id'], observation=row['evidence']['intent']) for _, row in rows if 'intent' in row['evidence']]:
             issues.append('Raw accepted primary intent records differ')
-        for marker, field in (('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary'), ('EXPLICIT_BOUNDARY', 'explicitBoundary')):
+        for marker, field in (('PICKUP_STOP', 'pickupStop'), ('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary'), ('EXPLICIT_BOUNDARY', 'explicitBoundary')):
             values = records(client, PREFIX + marker + ' ')
             observations = [(row['id'], row['evidence'][field]) for _, row in rows if field in row['evidence']]
             if marker == 'ORIGIN_REPLICA':
                 wanted = [observation for _, observation in observations]
+            elif marker == 'CONTROL':
+                wanted = [value for case, observation in observations for value in raw_control_observations(case, observation)]
             else:
                 wanted = [dict(case=case, observation=observation) for case, observation in observations]
             if [value for _, value in values] != wanted:
@@ -1128,7 +1219,7 @@ def verify(root, selection, catalog):
         if [value for _, value in origins] != wanted_origins or [value for _, value in client_origins] != wanted_origins:
             issues.append('Independent raw authority/client origin intervention observations differ')
         if selection['kind'] == 'mp' and (records(client, PREFIX + 'ORIGIN ') or records(authority, PREFIX + 'ORIGIN_CLIENT ')
-                or any(records(authority, PREFIX + marker + ' ') for marker in ('CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'HAND_AUTHORITY', 'EXPLICIT_BOUNDARY'))):
+                or any(records(authority, PREFIX + marker + ' ') for marker in ('PICKUP_STOP', 'CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'HAND_AUTHORITY', 'EXPLICIT_BOUNDARY'))):
             issues.append('Live razor control/origin evidence emitted by wrong process')
         for position, value in origins:
             index = cases.index(value['case'])

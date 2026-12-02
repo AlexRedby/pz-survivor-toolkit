@@ -8,6 +8,7 @@ local diagnosticInstalled
 local function role(player)return config.kind=='sp'and'client1'or player:getUsername()end
 local function peer()return s.case=='peer-pickup'or s.case=='owner-pickup-first'end
 local function peerWins()return s.case=='peer-pickup'end
+local function stopped()return s.case=='cancel-active'or s.case=='stop-after-placement'end
 local function emit(marker,row)print('[GENERATOR_RECOVERY] '..marker..' '..JSON.encode(row))end
 local function find(player,wanted)
  local function scan(container)
@@ -140,12 +141,12 @@ function A.verify(player,case)
  A.observe();local ids=s.ids;local owner=s.players.client1;local root=owner:getInventory()
  s.razor=assert(find(owner,ids.items.razor.id),'exact borrowed razor lost before authority verification')
  s.bag=assert(find(owner,ids.bag.id),'exact borrowed razor origin lost before authority verification')
- local recovered=case=='auto-return'or case=='cancel-active'or case=='owner-pickup-first';local hasOutput=recovered or peer()
+ local recovered=case=='auto-return'or case=='owner-pickup-first';local hasOutput=recovered or peer()
  local picker=peerWins()and s.players.client2 or owner
  local output=hasOutput and picker:getPrimaryHandItem()or nil
  if hasOutput and(not output or output:getFullType()~='Base.Generator'or s.target:getObjectIndex()~=-1)then return end
  if peer()and not s.peerStarted then return end
- if owner:getHumanVisual():getBeardModel()~=(case=='cancel-active'and ids.initialBeard or ids.targetBeard)then return end
+ if owner:getHumanVisual():getBeardModel()~=(stopped()and ids.initialBeard or ids.targetBeard)then return end
  if owner:getAlreadyReadPages(s.tail:getFullType())~=ids.total then return end
  assert(root:getItemById(s.original:getID())==nil,'original generator inventory identity returned')
  local inventoryGenerators=0
@@ -162,8 +163,12 @@ function A.verify(player,case)
   assert(output~=s.original and output:getID()~=s.original:getID()and output:getCondition()==73 and math.abs((output:getModData().fuel or 0)-7.5)<.01,'native output identity/condition/fuel differs')
   assert(not output:isFavorite()and output:getModData().fixtureAncestry==nil,'native output illegally inherited source favorite/modData');s.output=output
  end
+ if stopped()then
+  assert(s.target:getObjectIndex()>=0 and s.target:getSquare()==s.square and s.target:getGeneratorItemType()=='Base.Generator'
+   and s.target:getCondition()==73 and math.abs(s.target:getFuel()-7.5)<.01,'interrupted native placement moved or changed the exact world generator')
+ end
  if recovered then assert(owner:getPrimaryHandItem()==output and owner:getSecondaryHandItem()==output,'AUTO generator grips differ')
- elseif peerWins()then assert(owner:getPrimaryHandItem()==s.razor and not owner:getSecondaryHandItem(),'owner recovered foreign/deleted generator')
+ elseif peerWins()or stopped()then assert(owner:getPrimaryHandItem()==s.razor and not owner:getSecondaryHandItem(),'owner recovered foreign/deleted generator')
  else assert(owner:getPrimaryHandItem()==s.replacement and not owner:getSecondaryHandItem()and s.target:getObjectIndex()>=0,'new explicit primary request lost priority')end
  assert(find(owner,s.razor:getID())==s.razor and root:getItemById(s.replacement:getID())==s.replacement,'grooming lost independent equipment')
  assert(s.bag:getContainer()==root and owner:getWornItems():contains(s.bag),'borrowed razor origin bag lost canonical worn state')
@@ -173,7 +178,7 @@ function A.verify(player,case)
   ownerOnlineId=owner:getOnlineID(),pickerOnlineId=peer()and s.players.client2:getOnlineID()or nil,outputId=output and output:getID()or nil,
   sourceFavorite=s.original:isFavorite(),outputFavorite=output and output:isFavorite()or nil,
   originalAbsent=true,decoyPresent=true,decoyIndex=s.decoy:getObjectIndex(),targetPresent=s.target:getObjectIndex()>=0,
-  ownerBothHands=recovered,ownerHasRazor=peerWins(),ownerHasReplacement=case=='new-primary-intent',
+  ownerBothHands=recovered,ownerHasRazor=peerWins()or stopped(),ownerHasReplacement=case=='new-primary-intent',
   razorReturned=s.razor:getContainer()==s.bag:getItemContainer(),razorInRoot=s.razor:getContainer()==root,bagCanonical=true,beard=owner:getHumanVisual():getBeardModel(),tailComplete=true,peerStartedAt=s.peerStarted and s.peerStarted.at or nil,peerBothHands=peerWins(),dropObserved=s.dropObserved,trimStarted=s.trimStarted}
  -- Lua false must survive as an explicit field rather than become nil through and/or.
  if output then row.outputFavorite=output:isFavorite()end

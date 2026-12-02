@@ -113,6 +113,149 @@ def native_equip_observation(role, kind, *, two=False):
 
 
 class RazorRestorationTests(unittest.TestCase):
+    def test_heavy_interruption_selection_and_native_stop_preserve_paid_world_state(self):
+        for kind in ('sp', 'mp'):
+            for editor in (True, False):
+                value = selection(kind); value['cases'] = ['heavy-stone-anvil-cancel']
+                value['options']['queue_editor_enabled'] = editor
+                a.validate(value)
+        ids, roles, _ = control_observation('heavy-stone-anvil-cancel')
+        roles['stoppedTail'] = [dict(actionRef='old-reader', operationRef='old-reader-operation')]
+        state = v.borrowed_snapshot(ids)
+        native = dict(at=2, actionRef='trim', nativeRef='native', member=True, current=True,
+            beard=ids['initialBeard'], **{key: True for key in ('actionSame', 'nativeSame', 'actorSame', 'queueSame', 'rootSame')})
+        control = dict(source='ISTrimBeard.forceStop', input='native-force-stop', at=2,
+            trimRef='trim', trimNative='native', trimDelta=.2, before=state, after=copy.deepcopy(state),
+            accepted=True, stoppedTailRef='old-reader', tailQueued=True,
+            nativeStop=dict(before=native, after=dict(native, at=3, boundary='poll', member=False, current=False, snapshot=copy.deepcopy(state))))
+        ev = dict(control=control, tailResubmitted=True, tailResubmittedAt=4)
+        self.assertEqual(v.control_errors(ev, roles, ids), [])
+        for mutate in (lambda e: e.update(tailResubmitted=False),
+                       lambda e: e['control'].update(stoppedTailRef='other'),
+                       lambda e: e['control']['after']['heavy'].update(state='root'),
+                       lambda e: e['control']['nativeStop']['after'].update(member=True)):
+            changed = copy.deepcopy(ev); mutate(changed)
+            self.assertTrue(v.control_errors(changed, roles, ids))
+        authority = dict(heavyTransitions=[dict(case=ids['case'], authority=True, itemSame=True,
+            player=ids['heavyActor'], at=1, phase='dropped', physical=v.heavy_physical(ids, 'world'), snapshot=state)])
+        self.assertEqual(v.heavy_errors({}, authority, ids, 'mp'), [])
+        recovered = copy.deepcopy(authority); recovered['heavyTransitions'].append(dict(authority['heavyTransitions'][0], phase='recovered'))
+        self.assertTrue(v.heavy_errors({}, recovered, ids, 'mp'))
+
+    def test_stop_after_paid_heavy_pickup_preserves_effects_and_blocks_only_razor_return(self):
+        for kind in ('sp', 'mp'):
+            value = selection(kind); value['cases'] = ['heavy-stone-anvil-cancel', v.STOP_AFTER_PICKUP]
+            a.validate(value)
+            value['options']['queue_editor_enabled'] = False
+            with self.assertRaises(ValueError): a.validate(value)
+            ids, _, _ = control_observation(v.STOP_AFTER_PICKUP)
+            self.assertNotIn(v.STOP_AFTER_PICKUP, v.CANCEL_CASES)
+            self.assertNotIn(v.STOP_AFTER_PICKUP, v.RESTORE_BOUNDARY_CASES)
+            before = v.expected(ids, kind == 'sp'); before.pop('authority')
+            before['tail'].update(pages=8, characterPages=8)
+            self.assertEqual(before['appearance']['beard'], ids['targetBeard'])
+            self.assertEqual((before['primary'], before['secondary']), (ids['items']['razor']['id'], False))
+            self.assertEqual(before['heavy'], v.heavy_physical(ids, 'root'))
+            transfer = dict(at=3, done=kind == 'mp', physical=dict(sourceCount=0, destinationCount=1))
+            restore = native_equip_observation('restore', kind, two=True)
+            restore.update(startedAt=4, events=[])
+            restore['ack'] = [dict(state='started', at=4.5), dict(state='canceled', at=6)] if kind == 'mp' else []
+            roles = dict(restore=[restore], heavyPickup=[dict(actionRef='heavy', nativeRef='native-heavy', startedAt=2,
+                         operationRef='episode', transfers=[transfer])], trim=[dict(actionRef='trim', startedAt=1, operationRef='episode')],
+                         tail=[dict(admittedAt=7)])
+            after = dict(at=6.5, actionRef=restore['actionRef'], nativeRef=restore['nativeRef'],
+                         nativeAbsent=True, current=False, snapshot=copy.deepcopy(before))
+            control = dict(source='ISEquipWeaponAction.forceStop', input='native-force-stop', at=5, delta=.2,
+                actionRef=restore['actionRef'], nativeRef=restore['nativeRef'], pickupRef='heavy', pickupNative='native-heavy',
+                trimRef='trim', nativePresent=True, before=before, after=after, transfer=transfer)
+            ev = dict(pickupStop=control, debts=[dict(id=9, itemId=ids['items']['razor']['id'], itemType='Base.Razor',
+                                                   state='blocked', reason='cleanup-outcome')])
+            self.assertEqual(v.pickup_stop_errors(ev, roles, ids, kind), [])
+            mutations = (lambda e: e['pickupStop']['before']['appearance'].update(beard=ids['initialBeard']),
+                         lambda e: e['pickupStop']['after']['snapshot'].update(primary=ids['items']['previous']['id']),
+                         lambda e: e['pickupStop']['after']['snapshot']['heavy'].update(worldPresent=True),
+                         lambda e: e['pickupStop']['after']['snapshot'].update(worn=[]),
+                         lambda e: e['pickupStop'].update(nativePresent=False),
+                         lambda e: e['pickupStop'].update(delta=1),
+                         lambda e: e['pickupStop']['after'].update(at=8),
+                         lambda e: e['pickupStop'].update(pickupRef='other'),
+                         lambda e: e['pickupStop']['transfer']['physical'].update(destinationCount=0),
+                         lambda e: e.update(debts=[]),
+                         lambda e: e['debts'][0].update(itemId=ids['items']['previous']['id']))
+            for mutate in mutations:
+                changed = copy.deepcopy(ev); mutate(changed)
+                self.assertTrue(v.pickup_stop_errors(changed, roles, ids, kind))
+            changed_roles = copy.deepcopy(roles); changed_roles['returned'] = [dict(actionRef='returned')]
+            self.assertTrue(v.pickup_stop_errors(ev, changed_roles, ids, kind))
+            if kind == 'mp':
+                changed = copy.deepcopy(ev); changed['pickupStop']['transfer']['done'] = False
+                self.assertTrue(v.pickup_stop_errors(changed, roles, ids, kind))
+                changed_roles = copy.deepcopy(roles); changed_roles['restore'][0]['ack'][1]['state'] = 'completed'
+                self.assertTrue(v.pickup_stop_errors(ev, changed_roles, ids, kind))
+
+    def test_actual_heavy_pickup_stop_waits_for_paid_transfer_and_native_progress(self):
+        from lupa.lua51 import LuaRuntime
+        source = (PROJECT / 'tests/native_queue/razor-restoration/client/ZZRazorRestoration.lua').read_text()
+        stop = source[source.index('observePickupStop=function(nextAction)'):source.index('local function cancelActive(trim,row)')]
+        for client in (False, True):
+            lua = LuaRuntime()
+            lua.globals().client = client
+            lua.execute("""
+                function clone(v)if type(v)~='table'then return v end;local o={};for k,x in pairs(v)do o[k]=clone(x)end;return o end
+                function equal(a,b)if type(a)~=type(b)then return false end;if type(a)~='table'then return a==b end
+                    for k,v in pairs(a)do if not equal(v,b[k])then return false end end
+                    for k in pairs(b)do if a[k]==nil then return false end end;return true end
+                now=10;function getTimestampMs()now=now+1;return now end
+                function isClient()return client end
+                evidence={};ids={case='heavy-stone-anvil-stop-after-pickup',items={previous={id=74},razor={id=73}},targetBeard='Moustache'}
+                state={};root={};nativePresent=true;status='started';stops=0;emitted={}
+                actor={getInventory=function()return root end,getCharacterActions=function()return{contains=function()return nativePresent end}end}
+                function getPlayer()return actor end
+                previous={getWorldItem=function()return nil end,getContainer=function()return root end}
+                physical={heavy={state='root',rootPresent=true,worldPresent=false},primary=73,secondary=false,appearance={beard='Moustache'}}
+                F={stopAfterPickup=function(c)return c==ids.case end,find=function()return previous end,snapshot=function()return clone(physical)end,same=equal}
+                action={action={},getJobDelta=function()return .25 end,forceStop=function()stops=stops+1 end}
+                heavy={action={}};trim={};actions={restore=action,heavyPickup=heavy,trim=trim}
+                paid={physical={sourceCount=0,destinationCount=1},done=true}
+                tracks={[action]={progress=false,native=action.action,receipt={},actionRef='equip'},
+                        [heavy]={actionRef='pickup',transfers={paid,{physical={sourceCount=0,destinationCount=1},done=false}}},[trim]={actionRef='trim'}}
+                queue={current=action};function q()return queue end
+                T={ActionQueueAcknowledgements={state=function()return status end}}
+                function acknowledge()end
+                function raw(event,value)emitted[#emitted+1]=clone(value)end
+            """)
+            lua.execute(stop + '\n pollStop=stopAfterPickup')
+            lua.execute("""
+                pollStop();assert(stops==0 and not evidence.pickupStop)
+                tracks[action].progress=true
+                if client then status='waiting';pollStop();assert(stops==0);status='started' end
+                pollStop();assert(stops==1 and(not client or evidence.pickupStop.transfer==paid)and evidence.pickupStop.delta==.25)
+                pollStop();assert(stops==1 and not evidence.pickupStop.after)
+                nativePresent=false;queue.current={};observePickupStop(queue.current)
+                assert(evidence.pickupStop.after.nativeAbsent and equal(evidence.pickupStop.after.snapshot,evidence.pickupStop.before))
+                pollStop();assert(stops==1 and #emitted==1)
+            """)
+            lua.globals().fixturePath = str(PROJECT / 'tests/native_queue/razor-restoration/shared/QueueRazorRestoration.lua')
+            lua.execute("""
+                package.preload.QueueEnergyPlacement=function()return {}end
+                local F=assert(loadfile(fixturePath))()
+                local ids={case='heavy-stone-anvil-stop-after-pickup',initialBeard='LongScruffy',targetBeard='Moustache',
+                    bag={id=42},items={razor={id=73},previous={id=74},tail={total=10}},
+                    baseline={appearance={beard='LongScruffy'},primary=74,secondary=74,tail={pages=8,characterPages=8},
+                        heavy={state='root',rootPresent=true,worldPresent=false},origin={sourceCount=1},
+                        items={{id=73,container=42},{id=74,container='root'}}}}
+                local final=F.expected(ids)
+                assert(F.heavyCase(ids.case)and not F.cancelCase(ids.case)and not F.restoreBoundaryCase(ids.case))
+                assert(final.primary==73 and final.secondary==false and final.appearance.beard=='Moustache')
+                assert(final.heavy.state=='root'and final.heavy.rootPresent and not final.heavy.worldPresent)
+                assert(final.origin.sourceCount==0 and final.items[1].container=='root'and final.items[2].container=='root')
+                assert(ids.baseline.primary==74 and ids.baseline.appearance.beard=='LongScruffy')
+            """)
+            # Compile every touched fixture without starting the game or loading its globals.
+            for path in (PROJECT / 'tests/native_queue/razor-restoration').rglob('*.lua'):
+                lua.globals().fixturePath = str(path)
+                lua.execute('assert(loadfile(fixturePath))')
+
     def test_runner_declares_ordered_real_producer_bank(self):
         self.assertEqual(adapters.get('razor-restoration'), a)
         self.assertEqual([row['id'] for row in a.definitions()['razor-restoration']['cases']], list(a.CASES))
@@ -287,7 +430,7 @@ class RazorRestorationTests(unittest.TestCase):
                                   'two-handed-axe', 'two-handed-axe-new-primary-intent',
                                   'one-handed-axe', 'one-handed-axe-new-primary-intent',
                                   'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent',
-                                  'heavy-stone-anvil', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable',
+                                  'heavy-stone-anvil', 'heavy-stone-anvil-cancel', 'heavy-stone-anvil-stop-after-pickup', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable',
                                   'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent'))
         for kind in ('sp', 'mp'):
             for cases in (list(a.CASES[:2]), *([case] for case in a.CASES), list(a.CASES[2:])):
@@ -347,8 +490,41 @@ class RazorRestorationTests(unittest.TestCase):
                            lambda e: e['actions'][0]['events'][0].update(at=11)):
                 changed = copy.deepcopy(ev); mutate(changed)
                 self.assertTrue(v.editor_errors(changed, value))
+        # The scoped native stop can retire precisely one reader before admission.
+        retired = dict(role='stoppedTail', actionRef='old-reader')
+        ev['actions'].append(retired)
+        self.assertTrue(v.editor_errors(ev, value))
+        self.assertEqual(v.editor_errors(ev, value, retired), [])
+        self.assertTrue(v.editor_errors(ev, value, dict(retired)))
         self.assertEqual(v.editor_errors({}, selection()), [])
         self.assertTrue(v.editor_errors(ev, selection()))
+
+    def test_reset_trim_requires_the_server_reply_for_the_started_actor_and_episode(self):
+        start = dict(state='started', kind='ISTrimBeard', token='episode', transaction=7, nativeRef='body')
+        wire = dict(protocol=1, player=0, state='canceled', kind='ISTrimBeard', token='episode', transaction=7)
+        stop = dict(start, state='canceled', wire=wire)
+        self.assertTrue(v.reset_trim_wire_matches([start, stop], 0))
+        self.assertFalse(v.reset_trim_wire_matches([start], 0))
+        for key, wrong in [('player', 1), ('transaction', 8), ('token', 'other'), ('state', 'completed')]:
+            self.assertFalse(v.reset_trim_wire_matches([start, dict(stop, wire=dict(wire, **{key: wrong}))], 0))
+
+    def test_native_force_stop_raw_control_requires_exact_initial_and_final_records(self):
+        # Raw record sub-schema only: never a fabricated successful native run.
+        control = dict(source='ISTrimBeard.forceStop', input='native-force-stop', at=2,
+            trimRef='trim', trimNative='native', before={'primary': 73}, after={'primary': 73},
+            nativeStop=dict(before=dict(member=True, current=True, at=2),
+                            after=dict(member=False, current=False, at=3)))
+        initial = copy.deepcopy(control); initial['nativeStop'].pop('after')
+        expected = [dict(case='heavy-stone-anvil-cancel', observation=value) for value in (initial, control)]
+        self.assertEqual(v.raw_control_observations('heavy-stone-anvil-cancel', control), expected)
+        for changed in (expected[:1], expected[1:], list(reversed(expected)), expected + expected[1:]):
+            self.assertNotEqual(v.raw_control_observations('heavy-stone-anvil-cancel', control), changed)
+        changed = copy.deepcopy(expected); changed[0]['observation']['trimNative']='other'
+        self.assertNotEqual(v.raw_control_observations('heavy-stone-anvil-cancel', control), changed)
+        panel = dict(control, source='ActionQueuePanel.List')
+        self.assertEqual(v.raw_control_observations('heavy-stone-anvil-cancel', panel),
+                         [dict(case='heavy-stone-anvil-cancel', observation=panel)])
+        self.assertEqual(control['nativeStop']['after']['member'], False)
 
     def test_shared_editor_observer_accepts_admitted_unstarted_denial_only(self):
         # Admission receipt sub-schema, never a fabricated native gameplay pass.
@@ -737,17 +913,22 @@ assert(ids.baseline.primary==false and ids.baseline.secondary==74 and ids.baseli
         lua.execute("""
             package.preload.QueueEnergyPlacement=function()return {}end
             local F=assert(loadfile(fixturePath))()
-            for _,case in ipairs({'cancel-active','belt-scissors-cancel','shared-full-origin','shared-unavailable-origin'})do
+            for _,case in ipairs({'heavy-stone-anvil-cancel','cancel-active','belt-scissors-cancel','shared-full-origin','shared-unavailable-origin'})do
                 local ids={case=case,initialBeard='LongScruffy',targetBeard='Moustache',initialHair='Fabian',targetHair='Bald',bag={id=42},
                     items={razor={id=73},previous={id=74},tail={total=10}},
                     baseline={appearance={beard='LongScruffy',hair='Fabian'},primary=74,secondary=false,worn={{id=42}},
                         tail={pages=8,characterPages=8},origin={sourceCount=1},items={{id=73,container=42},{id=42,container='root'}},
                         belt={occupant=73,tool={slot=4}}}}
                 if F.beltCase(case)then ids.baseline.items[1].container='root';ids.baseline.origin.sourceCount=0 end
+                if F.heavyCase(case)then
+                    ids.baseline.secondary=74;ids.baseline.heavy={state='root',rootPresent=true,worldPresent=false}
+                    ids.baseline.items[#ids.baseline.items+1]={id=74,container='root'}
+                end
                 local final=F.expected(ids)
                 assert(F.cancelCase(case)and not F.returnedCase(case)and final.primary==73)
                 assert(final.appearance.beard=='LongScruffy'and final.items[1].container=='root')
                 if F.sharedCase(case)then assert(final.appearance.hair=='Bald')end
+                if F.heavyCase(case)then assert(final.secondary==false and final.heavy.state=='world'and not final.heavy.rootPresent and final.heavy.worldPresent)end
                 if F.beltCase(case)then assert(final.belt.occupant==false and final.belt.tool.slot==4)
                 else assert(final.origin.sourceCount==0)end
                 assert(ids.baseline.primary==74 and ids.baseline.tail.pages==8)
@@ -860,6 +1041,18 @@ assert(ids.baseline.primary==false and ids.baseline.secondary==74 and ids.baseli
                 self.assertEqual(final['primary'], ids['items']['replacement']['id'])
                 self.assertEqual(final['secondary'], borrowed_secondary)
                 self.assertEqual(final['items'][1]['container'], 'root')
+                self.assertEqual(final['origin']['sourceCount'], 0)
+            elif case == v.STOP_AFTER_PICKUP:
+                self.assertEqual(final['primary'], ids['items']['razor']['id'])
+                self.assertFalse(final['secondary'])
+                self.assertEqual(final['heavy']['state'], 'root')
+                self.assertEqual(final['appearance']['beard'], ids['targetBeard'])
+                self.assertEqual(final['origin']['sourceCount'], 0)
+            elif case == 'heavy-stone-anvil-cancel':
+                self.assertEqual(final['primary'], ids['items']['razor']['id'])
+                self.assertFalse(final['secondary'])
+                self.assertEqual(final['heavy']['state'], 'world')
+                self.assertEqual(final['appearance']['beard'], ids['initialBeard'])
                 self.assertEqual(final['origin']['sourceCount'], 0)
             elif case == v.UNAVAILABLE_HEAVY:
                 self.assertEqual(final['primary'], ids['items']['razor']['id'])
@@ -1079,7 +1272,7 @@ objects[1]=nil;value=F.heavySnapshot(state);assert(value.item==item and value.ph
             dropped = dict(case=case, phase='dropped', at=2, authority=True, player=4, itemSame=True,
                            physical=v.heavy_physical(ids, 'world'), snapshot=v.borrowed_snapshot(ids))
             rows = [dropped]; ev = {}
-            if case == 'heavy-stone-anvil':
+            if case in ('heavy-stone-anvil', v.STOP_AFTER_PICKUP):
                 recovered = copy.deepcopy(dropped); recovered.update(phase='recovered', at=5, physical=v.heavy_physical(ids, 'root'))
                 recovered['snapshot']['heavy'] = copy.deepcopy(recovered['physical']); rows.append(recovered)
             elif case == v.UNAVAILABLE_HEAVY:

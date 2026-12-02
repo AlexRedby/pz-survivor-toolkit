@@ -4,7 +4,7 @@ function F.sharedStepCase(case)return case=='shared-step-new-intent'end
 function F.sharedCase(case)return F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='shared-complete-full-origin'or case=='shared-complete-unavailable-origin'end
 function F.unavailableOrigin(case)return case=='unavailable-origin'or case=='shared-unavailable-origin'or case=='shared-complete-unavailable-origin'end
 function F.beltCase(case)return case=='belt-scissors'or case=='belt-scissors-cancel'or case=='belt-scissors-replace'end
-function F.cancelCase(case)return F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
+function F.cancelCase(case)return case=='heavy-stone-anvil-cancel'or F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
 function F.beltSnapshot(s)
  if not F.beltCase(s.ids.case)then return end
  local p=s.player;local tool=assert(F.find(p,s.ids.items.razor.id));local replacement=assert(F.find(p,s.ids.items.replacement.id))
@@ -14,7 +14,8 @@ function F.beltSnapshot(s)
 end
 local P=require 'QueueEnergyPlacement'
 local mandatoryTypes={['mandatory-both-stone-wheel']='Base.StoneWheelSmall',['mandatory-both-wood-axe-new-primary-intent']='Base.WoodAxe'}
-function F.heavyCase(case)return case=='heavy-stone-anvil'or case=='heavy-stone-anvil-new-primary-intent'or case=='heavy-stone-anvil-unavailable'end
+function F.stopAfterPickup(case)return case=='heavy-stone-anvil-stop-after-pickup'end
+function F.heavyCase(case)return F.stopAfterPickup(case)or case=='heavy-stone-anvil-cancel'or case=='heavy-stone-anvil'or case=='heavy-stone-anvil-new-primary-intent'or case=='heavy-stone-anvil-unavailable'end
 function F.unavailableHeavy(case)return case=='heavy-stone-anvil-unavailable'end
 function F.mandatoryType(case)return mandatoryTypes[case]end
 function F.mandatoryCase(case)return mandatoryTypes[case]~=nil end
@@ -25,7 +26,7 @@ function F.equipmentCase(case)return F.axeCase(case)or F.mandatoryCase(case)or F
 function F.sharedHandCase(case)return F.twoHandedCase(case)or F.mandatoryCase(case)or F.heavyCase(case)end
 function F.intentCase(case)return case=='heavy-stone-anvil-new-primary-intent'or case=='new-primary-intent'or case=='two-handed-axe-new-primary-intent'or case=='one-handed-axe-new-primary-intent'or case=='mandatory-both-wood-axe-new-primary-intent'end
 function F.returnedCase(case)return case=='heavy-stone-anvil'or case=='restore-success'or case=='mandatory-both-stone-wheel'or case=='two-handed-axe'or case=='one-handed-axe'or case=='empty-primary'or case=='trim-scissors'or case=='cut-hair-scissors'end
-function F.restoreBoundaryCase(case)return case=='empty-primary'or F.equipmentCase(case)and not F.intentCase(case)and not F.unavailableHeavy(case)end
+function F.restoreBoundaryCase(case)return case=='empty-primary'or F.equipmentCase(case)and not F.intentCase(case)and not F.unavailableHeavy(case)and not F.cancelCase(case)and not F.stopAfterPickup(case)end
 local function id(item)return item and item:getID()or false end
 function F.same(a,b)
  if type(a)~=type(b)then return false end
@@ -266,12 +267,12 @@ function F.expected(ids,authorityWire)
   if F.sharedCase(ids.case)then row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  else row.appearance.beard=F.cancelCase(ids.case)and ids.initialBeard or ids.targetBeard end
  if F.sharedStepCase(ids.case)then row.primary=ids.items.replacement.id
- elseif F.cancelCase(ids.case)then row.primary=ids.items.razor.id
+ elseif F.cancelCase(ids.case)or F.stopAfterPickup(ids.case)then row.primary=ids.items.razor.id
  elseif ids.case=='empty-primary'then row.primary=false
  else row.primary=ids.items[ids.handAckDelay and'razor'or F.intentCase(ids.case)and'replacement'or'previous'].id end
- if F.sharedHandCase(ids.case)and(F.intentCase(ids.case)or F.unavailableHeavy(ids.case))then row.secondary=false end
+ if F.sharedHandCase(ids.case)and(F.intentCase(ids.case)or F.unavailableHeavy(ids.case)or F.cancelCase(ids.case)or F.stopAfterPickup(ids.case))then row.secondary=false end
  if F.unavailableHeavy(ids.case)then row.primary=ids.items.razor.id end
- if F.heavyCase(ids.case)and ids.case~='heavy-stone-anvil'then
+ if F.heavyCase(ids.case)and ids.case~='heavy-stone-anvil'and not F.stopAfterPickup(ids.case)then
   row.heavy.state=F.unavailableHeavy(ids.case)and'unavailable'or'world';row.heavy.rootPresent=false;row.heavy.worldPresent=not F.unavailableHeavy(ids.case)
   for _,item in ipairs(row.items)do if item.id==ids.items.previous.id then item.container=row.heavy.state end end
  end

@@ -1,0 +1,131 @@
+{
+  "game": "/path/to/game/Java",
+  "jdk": "/path/to/jdk",
+  "workshop": [
+    "/path/to/steamapps/workshop/content/108600"
+  ],
+  "options": {
+    "require_native_requests": true,
+    "preload_toolkit_fonts": true,
+    "window_size": [
+      800,
+      600
+    ],
+    "desktop_mode": "auto"
+  },
+  "resources": {
+    "exclusive": true
+  },
+  "jobs": [
+    {
+      "id": "generator-sp-on",
+      "suite": "generator-recovery",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "stop-after-placement",
+      "options": {
+        "queue_editor_enabled": true
+      }
+    },
+    {
+      "id": "anvil-sp-on",
+      "suite": "razor-restoration",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "heavy-stone-anvil-cancel,heavy-stone-anvil-stop-after-pickup",
+      "options": {
+        "queue_editor_enabled": true
+      }
+    },
+    {
+      "id": "generator-sp-off",
+      "suite": "generator-recovery",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "stop-after-placement",
+      "options": {
+        "queue_editor_enabled": false
+      }
+    },
+    {
+      "id": "anvil-sp-off",
+      "suite": "razor-restoration",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "heavy-stone-anvil-cancel",
+      "options": {
+        "queue_editor_enabled": false
+      }
+    },
+    {
+      "id": "generator-mp-on",
+      "suite": "generator-recovery",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "stop-after-placement",
+      "options": {
+        "queue_editor_enabled": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "anvil-mp-on",
+      "suite": "razor-restoration",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "heavy-stone-anvil-cancel,heavy-stone-anvil-stop-after-pickup",
+      "options": {
+        "queue_editor_enabled": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "generator-mp-off",
+      "suite": "generator-recovery",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "stop-after-placement",
+      "options": {
+        "queue_editor_enabled": false,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "anvil-mp-off",
+      "suite": "razor-restoration",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "heavy-stone-anvil-cancel",
+      "options": {
+        "queue_editor_enabled": false,
+        "mp_host": true
+      }
+    }
+  ],
+  "sets": {
+    "sp": [
+      "generator-sp-on",
+      "anvil-sp-on",
+      "generator-sp-off",
+      "anvil-sp-off"
+    ],
+    "host": [
+      "generator-mp-on",
+      "anvil-mp-on",
+      "generator-mp-off",
+      "anvil-mp-off"
+    ],
+    "generator": [
+      "generator-sp-on",
+      "generator-sp-off",
+      "generator-mp-on",
+      "generator-mp-off"
+    ],
+    "anvil": [
+      "anvil-sp-on",
+      "anvil-sp-off",
+      "anvil-mp-on",
+      "anvil-mp-off"
+    ]
+  }
+}
