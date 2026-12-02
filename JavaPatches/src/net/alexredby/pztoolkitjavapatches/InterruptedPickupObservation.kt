@@ -85,7 +85,7 @@ object InterruptedPickupObservation {
         val id = (action.delegate["transactionId"] as? Double)?.takeIf { it.isFinite() && it % 1.0 == 0.0 && it >= -128 && it <= 127 && it != 0.0 }?.toInt()?.toByte() ?: return null
         if (native.table !== action || !actor.characterActions.contains(native) ||
             actor.inventory !== destination || source === destination || actor.isDead ||
-            actor.playerNum !in IsoPlayer.players.indices || IsoPlayer.players[actor.playerNum] !== actor ||
+            IsoPlayer.players.getOrNull(actor.index) !== actor ||
             !NativeTransferRequestsLogic.uniqueWire(connection, id)) return null
         val groups = plain(action.delegate["queueList"]) ?: return null
         val group = plain(groups.delegate[1.0]) ?: return null

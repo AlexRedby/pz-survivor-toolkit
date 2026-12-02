@@ -17,8 +17,6 @@
 
 - [ ] Diagnose the existing B42.22.2 failure in `test_action_queue_wring` for removal of worn clothing. The native Unequip row no longer satisfies the asserted edit contract. Verify the expected contract before changing the test.
 
-- [ ] Update `InterruptedPickupObservation` to use the current local-player slot API. The 42.22.2 Kotlin build warns on `actor.playerNum`; preserve the slot bounds and actor identity check in the interrupted-pickup regression.
-
 - [ ] Replace deprecated `Unsafe.objectFieldOffset`/`putObject` in `EquipEventDispatchChecks`' counterfeit enum fixture while retaining the same-name/different-identity negative control. Focused native builds currently emit Kotlin deprecation warnings for that fixture; verify a warning-free supported construction without weakening enum identity checks.
 
 # Automatic restoration migration

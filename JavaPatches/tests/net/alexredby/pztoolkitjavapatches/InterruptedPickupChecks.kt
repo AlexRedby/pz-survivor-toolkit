@@ -67,8 +67,8 @@ object InterruptedPickupChecks {
             field(IsoPlayer::class.java, "playerIndex").setInt(this, index)
             IsoPlayer.players[index] = this
         }
-        val actor = player(81, 0)
-        val other = player(82, 1)
+        val actor = player(81, 1)
+        val other = player(82, 0)
         IsoPlayer.numPlayers = 2
         val source = other.root
         val destination = actor.root
@@ -107,7 +107,7 @@ object InterruptedPickupChecks {
             value.setState(Transaction.TransactionState.Done)
             (field(Transaction::class.java, "player").get(value) as ConnectionPlayer).set(owner)
             val entryClass = Class.forName("zombie.core.Transaction\$TransactionEntry")
-            val entry = entryClass.getDeclaredConstructor(Integer::class.java).apply { isAccessible = true }.newInstance(itemId)
+            val entry = entryClass.getDeclaredConstructor(Int::class.javaObjectType).apply { isAccessible = true }.newInstance(itemId)
             (field(entryClass, "sourceId").get(entry) as ContainerID).set(routeSource)
             (field(entryClass, "destinationId").get(entry) as ContainerID).set(routeDestination)
             (field(Transaction::class.java, "entries").get(value) as MutableList<Any>).add(entry)
@@ -116,6 +116,12 @@ object InterruptedPickupChecks {
         var wire = connection()
         var native = packet(71)
         var current = action(native)
+        val localSlot = actor.index
+        for (invalidSlot in intArrayOf(other.index, -1, IsoPlayer.players.size)) {
+            actor.playerIndex = invalidSlot
+            check(InterruptedPickupObservation.watch(current) == null) { "pickup accepted invalid actor slot $invalidSlot" }
+        }
+        actor.playerIndex = localSlot
         val called = LuaManager.thread.pcall(LuaManager.env.rawget("pzWatchInterruptedPickup"), arrayOf<Any?>(current))
         check(called.firstOrNull() == true) { "Lua watcher invocation failed" }
         val receipt = called.getOrNull(1) as? InterruptedPickupReceipt ?: error("exact registered pickup was declined")
