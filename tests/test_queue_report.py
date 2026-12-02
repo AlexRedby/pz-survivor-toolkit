@@ -522,6 +522,36 @@ class QueueReportTests(unittest.TestCase):
                         'LOG : Lua > print("ERROR: example")\n')
         self.assertEqual(report.audit_log(path, root / 'client1')[0], [])
 
+    def test_native_duplicate_item_stdout_and_debug_log_mirror_require_review(self):
+        root = self.fixture(kind='mp')
+        path = root / 'client2-launch.log'
+        message = 'Error: Dupe item ID. id = -314'
+        with path.open('a') as log:
+            log.write('LOG  : Network > received packet\n' + (message + '\n') * 2)
+        mirror = root / 'client2/console.txt'
+        mirror.write_text('[12-11-26 13:15:00.000] LOG  : General      f:81> ' + message + '.\n')
+        mirrored, = report.audit_log(mirror, root / 'client2')[0]
+
+        result = report.build_report(root, self.catalog)
+        self.assertEqual(result['functional']['status'], 'passed')
+        self.assertEqual(result['runtime']['status'], 'unclassified-errors')
+        self.assertEqual(result['status'], 'needs-review')
+        audit = result['runtime']['roles']['client2']
+        self.assertEqual(audit['error_count'], 2)
+        self.assertEqual(audit['unclassified_count'], 2)
+        issue, = audit['issues']
+        self.assertEqual(issue['count'], 2)
+        self.assertEqual(issue['fingerprint'], mirrored['fingerprint'])
+        self.assertEqual(issue['category'], 'native')
+        self.assertEqual(issue['message'].rstrip('.'), message)
+        source_line = Path(issue['file']).read_text().splitlines()[issue['line'] - 1]
+        self.assertIn(message, source_line)
+
+        path.write_text(f'LOG : Lua > {message}\n'
+                        f'LOG : General > expected {message}\n'
+                        f'{message} in the test description\n')
+        self.assertEqual(report.audit_log(path, root / 'client2')[0], [])
+
     def test_matching_controls_compare_and_unsafe_or_incomplete_controls_do_not(self):
         current = report.build_report(self.fixture("toolkit"), self.catalog)
         control = report.build_report(self.fixture("native", mode="native"), self.catalog)
