@@ -3330,6 +3330,12 @@ function Settlement.rejectReturnExecution(action, reason, guard)
         itemId = execution.id, itemType = execution.fullType,
         title = action.item:getDisplayName(), reason = reason, state = "blocked"}
     planned.failure, step.state = failure, "blocked"
+    -- Admission can reject before the native settled callback. The optional
+    -- producer and its exact transfer then share this one failure notice.
+    local optional = optionalGenerated[action]
+    if optional and optional.candidate == planned.candidate and optional.record == record then
+        failure.plan, optional.failure, optional.state = optional, failure, "blocked"
+    end
     bucket.entries[#bucket.entries + 1] = failure
     if bucket.activeQueue ~= queue or bucket.activeGeneration ~= execution.generation then
         bucket.activeQueue, bucket.activeGeneration, bucket.activeCount = queue, execution.generation, 0

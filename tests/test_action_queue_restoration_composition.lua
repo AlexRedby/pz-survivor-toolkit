@@ -445,57 +445,66 @@ local function wringCancellation(client,disabled)
             'Host stop advanced before its terminal native receipt')
         f.acknowledge(f.wringBody,'canceled');q:tick()
     end
-    local returned=q.current
-    assert(returned and returned~=f.returned and returned.Type=='ISInventoryTransferAction'
-        and t.ActionQueueSettlement.requiredStep(returned)and t.ActionQueueSettlement.isCleanup(returned)
-        and returned.item==f.borrowed and returned.srcContainer==f.inventory and returned.destContainer==f.source
-        and q.queue[2]==f.tail and #q.queue==2 and not f.returned.action,
-        'active cancellation must replace optional work with exact required earned cleanup before the tail')
-    assert(f.borrowed:getWetness()==80 and #f.effects==1,
-        'native stop replayed the paid pickup or dispatched wring complete')
+    assert(q.current==f.tail and #q.queue==1 and q:indexOf(f.returned)==-1 and not f.returned.action
+        and not settlement.requiredStep(f.tail)and not settlement.isCleanup(f.tail)
+        and f.borrowed.container==f.inventory and f.borrowed:getWetness()==80 and #f.effects==1,
+        'unfinished wring returned its paid pickup, dried it, or lost its independent tail')
+    local failures=t.ActionQueueExecution.blockedReturns(f.player)
     if disabled then
-        local failures=t.ActionQueueExecution.blockedReturns(f.player)
-        assert(#failures==1 and failures[1].itemId==f.borrowed:getID()and failures[1].state=='revoked',
-            'editor invalidation hid the earned debt before required cleanup had an authoritative outcome')
-    end
-    f.start(returned);f.deliver(returned);f.dispatch(returned,'perform')
-    assert(q.current==f.tail and f.borrowed.container==f.source and #f.effects==2,
-        'accepted cancellation lost or duplicated its required return')
-    if not disabled then
-        assert(not tailToken.toolkitCancelled
-            and t.ActionQueueSettlement.operationState(f.wringBody).borrowings[1].state=='completed',
-            'cancellation invalidated independent work or left its earned loan unpaid')
+        -- An explicit editor transition revokes its historical loan notice;
+        -- it neither earns body completion nor grants automatic cleanup.
+        assert(#failures==1 and failures[1].itemId==f.borrowed:getID()and failures[1].state=='revoked'
+            and failures[1].reason=='producer','editor invalidation lost its distinct historical notice')
     else
-        assert(t.ActionQueueSettlement.operationState(f.wringBody)==nil,
-            'completed cancellation cleanup retained an obsolete editor generation')
-        assert(#t.ActionQueueExecution.blockedReturns(f.player)==0,
-            'authoritative required cleanup left a stale revoked optional return debt')
+        assert(#failures==0 and not tailToken.toolkitCancelled,
+            'unfinished wring created return debt or invalidated independent work')
     end
+    assert(not settlement.restorationActive(f.returned),'cancelled optional return retained execution authority')
+    f.start(f.tail)
     if client then assert(f.tail:complete())end
     f.dispatch(f.tail,'perform')
-    assert(#q.queue==0 and f.borrowed:getWetness()==80 and #f.effects==2,
-        'cancellation replayed native body/cleanup or lost its independent tail')
+    assert(#q.queue==0 and f.borrowed.container==f.inventory and f.borrowed:getWetness()==80 and #f.effects==1,
+        'cancellation replayed native body/return or lost its independent tail')
 end
-local function unsettledCancellationDebt(client)
+local function wringExternalStop(client)
+    local f=wringLoan(client);local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+    f.start(f.wringBody)
+    local native=f.wringBody.action;local calls=0
+    -- The Java StopAllActionQueue boundary is explicit offline delivery; all
+    -- native stop/reset callbacks and the private loan ledger remain unchanged.
+    f.player.StopAllActionQueue=function(actor)
+        assert(actor==f.player and q.current==f.wringBody and not q.toolkitCancel,
+            'external stop inherited an editor-cancellation request')
+        calls=calls+1;f.phase(f.wringBody,'stop');f.remove(f.wringBody)
+    end
+    e.ISTimedActionQueue.clear(f.player)
+    assert(calls==1 and native.removed and q.current==nil and #q.queue==0
+        and not f.returned.action and not f.tail.action and f.borrowed.container==f.inventory
+        and f.borrowed:getWetness()==80 and #f.effects==1
+        and #t.ActionQueueSettlement.blockedReturns(f.player)==0,
+        'external stop created completion/return debt or preserved discarded native queue work')
+end
+local function unsettledCompletedReturnDebt(client)
     local f=wringLoan(client);local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
     local original=f.borrowed;local originalId=original:getID()
-    f.start(f.wringBody);assert(t.ActionQueue.cancelOperation(q,f.wringBody))
-    f.setQueueEnabled(false);q:tick();f.stop(f.wringBody,client)
-    if client then f.acknowledge(f.wringBody,'canceled');q:tick()end
-    local required=q.current;assert(t.ActionQueueSettlement.requiredStep(required))
-    f.source.room=false
-    assert(not required:isValid(),'failed-cleanup control did not exercise native source capacity')
-    required.action.removed=true -- Java rejects without starting/moving the item.
-    local warn,expectedWarning=e.DebugType.Action.warn,false
-    e.DebugType.Action.warn=function(_,message,kind)
-        assert(message=='ISTimedActionQueue:tick: bugged action %s, cleared queue'and kind==required.Type,
-            'failed-cleanup control encountered a different native warning')
-        expectedWarning=true
-    end
+    -- A genuinely completed body still owes its refused return. This is
+    -- separate from interruption, which never constructs required cleanup.
+    f.source.room=false;wringComplete(f,client)
+    local returned=q.current
+    assert(returned==f.returned and returned.action and not returned:isValid(),
+        'completed-return failure missed actual native source capacity admission')
+    returned.action.removed=true -- Java rejects without starting/moving the item.
     q:tick()
-    e.DebugType.Action.warn=warn
-    assert(expectedWarning and #q.queue==0 and original.container==f.inventory and #f.effects==1)
-    f.setQueueEnabled(true);q:tick();f.source.room=true
+    local failures=t.ActionQueueExecution.blockedReturns(f.player)
+    assert(q.current==f.tail and not f.tail.toolkitQueueOperation.toolkitCancelled
+        and original.container==f.inventory and original:getWetness()==10 and #f.effects==1
+        and #failures==1 and failures[1].itemId==originalId and failures[1].state=='blocked',
+        'completed body lost its exact refused-return debt or independent tail')
+    f.start(f.tail);if client then assert(f.tail:complete())end;f.dispatch(f.tail,'perform')
+    assert(#q.queue==0)
+    -- Explicit editor invalidation preserves that real failure as history.
+    f.setQueueEnabled(false);t.ActionQueue.updateOperationState(q)
+    f.setQueueEnabled(true);t.ActionQueue.updateOperationState(q);f.source.room=true
     local function retained()
         local failures=t.ActionQueueExecution.blockedReturns(f.player)
         assert(#failures==1 and failures[1].itemId==originalId and failures[1].state=='revoked',
@@ -885,7 +894,8 @@ end
 local function wringRefusal(client)
     wringCancellation(client,false)
     wringCancellation(client,true)
-    unsettledCancellationDebt(client)
+    wringExternalStop(client)
+    unsettledCompletedReturnDebt(client)
     for _,disabled in ipairs({false,true})do
         wringToggle(client,disabled,false)
         if client then wringToggle(client,disabled,true)end
@@ -914,12 +924,15 @@ local function wringRefusal(client)
         f.start(approach);f.dispatch(approach,'perform')
         f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
         local current=assert(f.inventory:getItemById(item:getID()));assert(current~=item and body.item==current)
+        assert(#t.ActionQueueExecution.blockedReturns(f.player)==0 and current:getWetness()==80,
+            'lost staging producer showed a return debt before the native Host body completed')
+        f.borrowed,f.wringBody=current,body;wringComplete(f,client)
         local debts=t.ActionQueueExecution.blockedReturns(f.player)
-        assert(#debts==1 and debts[1].state=='blocked','lost producer after Host replacement did not retain debt')
+        assert(#debts==1 and debts[1].itemId==current:getID()and debts[1].state=='blocked',
+            'completed Host body lost its deferred real producer failure')
         assert(t.ActionQueueExecution.keepReturn(f.player,debts[1].id),'canonical Host debt could not be explicitly kept')
         assert(t.ActionQueueSettlement.operationState(body).borrowings[1].state=='waived')
-        assert(body:complete());f.dispatch(body,'perform')
-        assert(#f.queue.queue==0 and current.container==f.inventory and #f.effects==1)
+        assert(#f.queue.queue==0 and current.container==f.inventory and current:getWetness()==10 and #f.effects==1)
     end
     do
         local f=wringLoan(client);local t=f.env.PZSurvivorToolkit
