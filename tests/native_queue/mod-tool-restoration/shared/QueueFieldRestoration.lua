@@ -54,7 +54,7 @@ function F.snapshot(state)
   outputs=result,tailId=tail:getID(),tailAmount=tail:getFluidContainer():getAmount(),
   primary=p:getPrimaryHandItem() and p:getPrimaryHandItem():getID() or false,
   secondary=p:getSecondaryHandItem() and p:getSecondaryHandItem():getID() or false,
-  shovelled=ids.ground and groundChanged(ids.ground) or false}
+  shovelled=ids.ground and groundChanged(ids.ground) or false,terminal=state.towelTerminal or false}
 end
 function F.prepare(p,case,at,proof)
  local inv=p:getInventory()
@@ -89,16 +89,45 @@ function F.resolve(p,ids)
   and row.input.uses==ids.baseline.input.uses and (not ids.toolId or row.tool and row.tool.source=='bag')
   and (not ids.ground or terrain(ids.ground)==ids.ground.kind) then return state end
 end
+function F.acceptTerminal(state,value)
+ assert(not state.ids.ground and type(value)=='table'and value.source=='chosen-native-drying'and value.inputId==state.ids.inputId
+  and type(value.nativeRef)=='string'and value.nativeRef~=''and type(value.editor)=='boolean'
+  and(value.outcome=='performed'or value.outcome=='stopped')and(value.tailDisposition=='retained'or value.tailDisposition=='removed'),
+  'invalid chosen drying terminal')
+ local keys={source=true,outcome=true,nativeRef=true,inputId=true,outputId=true,tailDisposition=true,editor=true}
+ for key in pairs(value)do assert(keys[key],'unknown drying terminal field')end
+ if state.towelTerminal then
+  for key in pairs(keys)do assert(state.towelTerminal[key]==value[key],'conflicting chosen drying terminal')end
+  return false
+ end
+ state.towelTerminal=value;return true
+end
+function F.publishTerminal(state,terminal)
+ -- The existing Verify request carries this fact alongside its exact scene.
+ return F.acceptTerminal(state,terminal)
+end
 function F.verify(state)
  local r=F.snapshot(state)
  if not r or not r.worn or r.primary or r.secondary then return end
  local ids=state.ids
+ local terminal=state.towelTerminal
+ if not ids.ground then
+  if not terminal then return end
+  local expected=ids.case~='towel-stop'and(terminal.outcome=='performed'or terminal.editor==true)and'retained'or'removed'
+  if terminal.tailDisposition~=expected then return end
+ end
  if ids.case=='towel-stop' then
+  if terminal.outcome~='stopped'or terminal.tailDisposition~='removed'then return end
   if not r.input or r.input.source~='root' or r.input.uses<=0 or r.input.uses>=ids.baseline.input.uses
    or #r.outputs~=0 or r.tailAmount~=ids.baseline.tailAmount then return end
  else
   local output=r.outputs[1]
-  if r.input or #r.outputs~=1 or not output or output.id==ids.inputId or output.source~='bag' or r.tailAmount~=0 then return end
+  local completed=ids.ground or terminal.outcome=='performed'
+  local source=completed and'bag'or'root'
+  local tailAmount=ids.ground or terminal.tailDisposition=='retained'
+  if r.input or #r.outputs~=1 or not output or output.id==ids.inputId or output.source~=source
+   or r.tailAmount~=(tailAmount and 0 or ids.baseline.tailAmount)then return end
+  if not ids.ground and terminal.outputId~=output.id then return end
   if ids.ground and (not r.tool or r.tool.source~='bag' or not r.shovelled or output.uses~=1) then return end
  end
  r.authority=not isClient()
@@ -123,6 +152,10 @@ function F.dispose(state)
   getCell():addToProcessItemsRemove(input)
   inv:Remove(input);if isServer()then sendRemoveItemFromContainer(inv,input)end
  end
+ for _,row in ipairs(state.final.outputs)do if row.source=='root'then
+  local item=assert(inv:getItemById(row.id));assert(item:getFullType()==ids.outputType and not p:isEquipped(item),'interrupted wet towel identity changed')
+  getCell():addToProcessItemsRemove(item);inv:Remove(item);if isServer()then sendRemoveItemFromContainer(inv,item)end
+ end end
  p:removeWornItem(bag,false)
  if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end
  for _,item in ipairs({bag,assert(inv:getItemById(ids.tailId))}) do

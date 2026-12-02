@@ -83,10 +83,13 @@ local function observe()
  end
 end
 local function request(command)
- local args={case=config.cases[index],placement=placement,proof=proof}
+ local args={case=config.cases[index],placement=placement,proof=proof,towelTerminal=state and state.towelTerminal or nil}
  if isClient()then sendClientCommand('ModToolRestorationTest',command,args)
  elseif command=='Prepare'then authority=F.prepare(getPlayer(),args.case,placement,proof,previous);previous=nil;ids=authority.ids;raw('PREPARED',ids)
- else receipt=assert(F.verify(authority),'SP mod tool effects differ');raw('AUTHORITY',receipt)end
+ else
+  if args.towelTerminal then F.module(args.case).acceptTerminal(authority,args.towelTerminal)end
+  receipt=assert(F.verify(authority),'SP mod tool effects differ');raw('AUTHORITY',receipt)
+ end
 end
 Events.OnServerCommand.Add(function(module,command,args)
  if module~='ModToolRestorationTest'or done then return end
@@ -151,7 +154,7 @@ Events.OnTick.Add(function()
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1000 then return end
    if not animalCase() and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
-   if not animalCase() and ids.case~='towel-stop'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
+   if not animalCase() and string.sub(ids.case,1,6)~='towel-'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
    if module.done and module.done(state,evidence,bodyAction,bodyReceipt)==false then return end;if delay then delay.complete()end
    evidence.diagnostics=diagnostics();raw('SETTLEMENT',{case=ids.case,diagnostics=evidence.diagnostics})
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'mod tool return left blocked debt')

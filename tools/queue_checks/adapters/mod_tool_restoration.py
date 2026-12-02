@@ -1,8 +1,10 @@
 """Native selected-mod medical/music and field tool restoration without P4."""
 from pathlib import Path
+import os
 import shutil
+import zipfile
 
-from .. import receipts
+from .. import preparation_process, receipts
 from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'mod-tool-restoration'
@@ -37,8 +39,37 @@ def sources(project, selection):
     return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'animal-fixes/shared/QueueAnimalFixSetup.lua',
             root / 'support/QueueEnergyPlacement.lua',
-            root / 'support/QueuePreflight.lua', Path(__file__), Path(__file__).with_name('razor_restoration.py'),
+            root / 'support/QueuePreflight.lua', *([root / SUITE / 'java/Main.java'] if _towel_cases(selection) else []),
+            Path(__file__), Path(__file__).with_name('razor_restoration.py'),
             *verifier_sources(project, selection)]
+
+
+def _towel_cases(selection):
+    return any(case in ('towel-stop', 'towel-deplete') for case in selection['cases'])
+
+
+def _stage_towel_probe(project, output, game, jdk, runtime):
+    name = 'FieldStopProbe'
+    build = Path(output) / 'towel-stop-probe'
+    classes = build / 'classes'
+    classes.mkdir(parents=True)
+    source = Path(project) / 'tests/native_queue' / SUITE / 'java/Main.java'
+    classpath = os.pathsep.join(str(Path(game) / jar) for jar in ('projectzomboid.jar', 'ZombieBuddy.jar'))
+    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp', classpath,
+                             '-d', str(classes), str(source)], check=True, capture_output=True, text=True, timeout=60)
+    jar = build / (name + '.jar')
+    with zipfile.ZipFile(jar, 'x') as archive:
+        for path in sorted(classes.rglob('*.class')):
+            entry = zipfile.ZipInfo(path.relative_to(classes).as_posix())
+            archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    runtime.setdefault('fixture', {}).setdefault('mods', []).append(name)
+    for role in runtime['roles'].values():
+        layer = Path(role['cache']) / 'mods' / name / '42'
+        (layer / 'media/java').mkdir(parents=True)
+        (layer / 'mod.info').write_text(f'name=Disposable towel stop observation\nid={name}\nversionMin=42.22\n'
+                                       f'require=\\ZombieBuddy\njavaPkgName=net.alexredby.fieldstopprobe\n'
+                                       f'javaJarFile=media/java/{jar.name}\n')
+        shutil.copy2(jar, layer / 'media/java' / jar.name)
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
@@ -49,6 +80,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     if 'ground-fill' in selection['cases']:
         bridges.append('GroundSackSource')
     audit_bridge(locations, bridges)
+    if _towel_cases(selection):
+        _stage_towel_probe(project, output, game, jdk, runtime)
     root = Path(project) / 'tests/native_queue'
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'

@@ -51,7 +51,15 @@ Events.OnClientCommand.Add(function(module,command,player,args)
   if command=='Prepare'then
    assert(not state and args.proof.centered,'mod tool authority seed missing client placement')
    pending={command=command,player=player,case=args.case,target=P.target(args.placement),arrival=P.observeCentered(player,args.placement),since=getTimestampMs()}
-  else assert(command=='Verify'and state and state.player==player,'unexpected mod tool request');pending={command=command,player=player,since=getTimestampMs()}end
+  else
+   assert(command=='Verify'and state and state.player==player,'unexpected mod tool request')
+   if string.sub(state.ids.case,1,6)=='towel-'then assert(args.towelTerminal,'drying Verify lacks its chosen native terminal')end
+   if args.towelTerminal then
+    local module=F.module(state.ids.case);assert(module.acceptTerminal,'non-field Verify carried a drying terminal')
+    module.acceptTerminal(state,args.towelTerminal)
+   end
+   pending={command=command,player=player,since=getTimestampMs()}
+  end
  end)
  if not ok then fail(player,reason)end
 end)

@@ -1,5 +1,6 @@
 local Field=require 'QueueFieldRestoration'
 local C={}
+local Lifecycle=require 'QueueFieldLifecycle'
 function C.produce(state,evidence)
  local p,ids=state.player,state.ids
  local input=p:getInventory():getItemById(ids.inputId)
@@ -30,17 +31,19 @@ function C.produce(state,evidence)
   end
  end
  -- The ground producer materializes its body after approach and equip.
- if not ids.ground then assert(state.body,'drying did not queue its timed action') end
+ if not ids.ground then assert(state.body,'drying did not queue its timed action');Lifecycle.begin(state,evidence)end
  return {producer=producer,bodyType=body,selectedInputId=ids.inputId,
   expectedBodyItemId=ids.ground and ids.inputId or nil}
 end
 function C.tick(state,evidence,q)
  local p,ids=state.player,state.ids
+ if not ids.ground then Lifecycle.tick(state,evidence)end
  if ids.case=='towel-stop' and not evidence.stoppedAfterUses and q.current==state.body and evidence.bodyProgress and state.body:isStarted()then
   local input=p:getInventory():getItemById(ids.inputId)
   if input and input:getContainer()==p:getInventory() and input:getCurrentUses()>0
     and input:getCurrentUses()<ids.baseline.input.uses then
    evidence.stoppedAfterUses=input:getCurrentUses()
+   evidence.nativeDrying.stopRequest='IsoPlayer.StopAllActionQueueWalking'
    p:StopAllActionQueueWalking()
   end
  end
@@ -48,6 +51,7 @@ end
 function C.done(state,evidence)
  if not state.ids.ground then
   evidence.finalWetness=state.player:getStats():get(CharacterStat.WETNESS)
+  return Lifecycle.done(state,evidence)
  end
  return true
 end
