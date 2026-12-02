@@ -114,7 +114,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 ### Cart motion full-pack compatibility
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
-- [ ] Resolve the remaining SP cart visual-equivalence limits during the next coordinated cart run: use matched cart/no-cart injury/healing references to assess subtle mild limp and anatomical side, and views exposing both hands to check hidden contact geometry. Reuse the reviewed 48-scene bank as historical 67-mod evidence; its sampled, single-camera review found no gross failures but did not establish exact native-animation equivalence or hidden geometry. Retain `geometryVerified=false` and `animationEquivalencePass=false` until those specific gates pass.
 - [ ] Qualify the existing menu-Host injury fixture with the complete pack and explicit metal/shopping cart selections. Compare the owner's injury and gait with the joining observer and confirm clean teardown.
 - [ ] Extend the matched-effective-weight cart/no-cart speed controls to menu Host. Compare Walk/Run/Sprint for all three variants with fresh uninjured actors and keep speed measurement separate from visual capture.
 
