@@ -7,11 +7,14 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'consumable-restoration'
 PREFIX = '[CONSUMABLE_RESTORATION] '
-CASES = ['compost', 'food-partial', 'food-consumed', 'fluid-empty']
+STOP_CASES = ['food-stop', 'fluid-empty-stop']
+CASES = ['compost', 'food-partial', 'food-consumed', 'fluid-empty', *STOP_CASES]
 PRODUCERS = {'food-partial': 'ISInventoryPaneContextMenu.onEatItems',
              'food-consumed': 'ISInventoryPaneContextMenu.onEatItems',
              'fluid-empty': 'ISFluidContainerMenu.emptyFluidContainer',
-             'compost': 'ISWorldObjectContextMenu.onGetCompost'}
+             'compost': 'ISWorldObjectContextMenu.onGetCompost',
+             'food-stop': 'ISInventoryPaneContextMenu.onEatItems',
+             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer'}
 
 
 def definitions():
@@ -27,6 +30,7 @@ def validate(selection):
             or selection.get('clients') != 1 or type(selection.get('clients')) is not int
             or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
             or type(options.get('queue_editor_enabled', True)) is not bool
+            or type(options.get('legacy_force_reequip', False)) is not bool
             or options.get('world_template') or options.get('seed_run')
             or selection['kind'] == 'mp' and options.get('mp_host') is not True):
         raise ValueError('Consumable restoration requires ordered fresh SP/menu Host cases, selected pack without P4 and a boolean editor setting')
@@ -68,3 +72,10 @@ def verifier_sources(project, selection):
 def verify(root, selection, catalog):
     from ..provenance import run_verifier
     return run_verifier(Path(__file__).with_name('consumable_restoration_verifier.py'), __package__, root, selection, catalog)
+
+
+def mode_mod_options(selection):
+    if selection.get('options', {}).get('legacy_force_reequip') is True:
+        # The non-default context menu preference proves migration read the legacy profile.
+        return ('tickbox|P4TidyUpMeister|UseContextMenu|false\n'
+                'tickbox|P4TidyUpMeister|ForceReequip|true\n')

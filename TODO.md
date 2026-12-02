@@ -25,11 +25,14 @@
 # Automatic restoration migration
 
 - [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify completion-only returns in the affected grooming, crafting, Fitness and consumable banks. Use the existing grouped cases for interrupted preparation, partial effects and normal completion.
+  - Qualify completion-only returns in crafting and Fitness with the existing grouped cases.
+  - Reconcile towel depletion with the completion-only policy. Confirm how the wet replacement is produced and where native interruption leaves it.
   - Qualify the remaining animal paths in the acceptance table, including knives on the butcher hook, a dung rake and care at the trough or hutch. Preserve partial native effects when interrupted.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries
+
+- [ ] Qualify individual queue cancellation of ongoing eating and fluid emptying after pickup, with an independent action already waiting. Both SP and menu Host rejected the active meal with `edit_unknown` and the active emptying action with `operation_active`. Preserve actual paid use and the pending independent command when admitting these edits.
 
 - [ ] Qualify live-scope retirement for cancelled members with no borrowing link, such as an ordinary root equipment write sharing a P4 scope with a later prepared group. The cancelled task can still conservatively block that later edit until the scope retires. Prove its exact never-started owner and complete scope membership using a cheap lifecycle contract; do not infer retirement from a public cancelled flag or add a persistent actor/scope cache.
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.

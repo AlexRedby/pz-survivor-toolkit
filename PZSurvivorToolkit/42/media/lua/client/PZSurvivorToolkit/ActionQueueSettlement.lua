@@ -177,7 +177,7 @@ function Settlement.invalidateEditor(queue)
     local acknowledgements = Toolkit.ActionQueueAcknowledgements
     -- Explicit editor invalidation revokes optional UI debt; admitted native
     -- cancellation receipts retain their separate generation bridge below.
-    Settlement.resetReturnFailures(queue)
+    Settlement.resetReturnFailures(queue, true)
     if not acknowledgements or acknowledgements.invalidateEditor(queue) ~= true then
         Toolkit.ActionQueueOperations.invalidateQueue(queue)
     end
@@ -2465,10 +2465,12 @@ function Settlement.activeOptionalCancellation(body)
     optionalCancellationBusy = nil
     return ok and valid == true
 end
-local function optionalDebt(plan, reason, revoked)
+local function optionalDebt(plan, reason, revoked, editorInvalidated)
     if plan.failure then return true end
     if plan.candidate.phase == "waived" or plan.candidate.phase == "completed" then return true end
-    -- An unearned pickup is never an unpaid restoration obligation.
+    -- A paid pickup alone does not owe a return. An explicit editor transition
+    -- keeps its historical notice for an existing loan across generations.
+    if not plan.bodySettled and not editorInvalidated then return true end
     if plan.step.state ~= "earned" or plan.candidate.phase ~= "active" then return true end
     local bucket = returnFailures[plan.actor]
     if not bucket then bucket = {count = 0, revision = 0, entries = {}, queue = plan.queue}; returnFailures[plan.actor] = bucket end
@@ -2665,7 +2667,9 @@ optionalReturnSettled = function(action)
     if bodyPlan then
         retargetDryReturn(bodyPlan)
         bodyPlan.bodySettled = true; optionalBodies[action] = nil
-        if bodyPlan.action and bodyPlan.queue:indexOf(bodyPlan.action) == -1 then
+        if not bodyPlan.action then
+            optionalDebt(bodyPlan, "producer")
+        elseif bodyPlan.queue:indexOf(bodyPlan.action) == -1 then
             if bodyPlan.candidate.phase == "waived" or bodyPlan.candidate.phase == "completed" then
                 optionalGenerated[bodyPlan.action] = nil; bodyPlan.state = "retired"
             else optionalDebt(bodyPlan, "producer") end
@@ -2785,26 +2789,26 @@ function Settlement.holdsOptionalReturn(queue, current)
     return plan ~= nil and queue and queue.current == current and queue.queue[1] == current
         and current.action == nil and (plan == false or plan.queue == queue and plan.held == true) or false
 end
-local function resetOptionalReturns(queue)
+local function resetOptionalReturns(queue, editorInvalidated)
     -- A consumed staging attempt can fail before it has a generated action.
     -- Its pending body must not root an obsolete queue after reset/removal.
     for body, plan in pairs(optionalBodies) do
         if plan.queue == queue then
             optionalBodies[body], optionalPlans[plan.pickup] = nil, nil
             plan.consumed, plan.state = true, "revoked"
-            optionalDebt(plan, "producer", true)
+            optionalDebt(plan, "producer", true, editorInvalidated)
         end
     end
     for pickup, plan in pairs(optionalPlans) do
         if plan.queue == queue then
             plan.consumed, plan.state = true, "revoked"; optionalPlans[pickup] = nil
             optionalBodies[plan.body] = nil
-            optionalDebt(plan, "producer", true)
+            optionalDebt(plan, "producer", true, editorInvalidated)
         end
     end
     for action, plan in pairs(optionalGenerated) do
         if plan.queue == queue then
-            optionalDebt(plan, "producer", true); plan.state = "revoked"
+            optionalDebt(plan, "producer", true, editorInvalidated); plan.state = "revoked"
             if not plan.failure then optionalGenerated[action] = nil end
             optionalBodies[plan.body] = nil
         end
@@ -3446,8 +3450,8 @@ function Settlement.blockedReturns(character)
     end
     return result
 end
-function Settlement.resetReturnFailures(queue)
-    if queue then resetOptionalReturns(queue) end
+function Settlement.resetReturnFailures(queue, editorInvalidated)
+    if queue then resetOptionalReturns(queue, editorInvalidated) end
     if requestMethods and queue then requestMethods.reset(queue.character) end
     local bucket = queue and returnFailures[queue.character]
     if not bucket then return end

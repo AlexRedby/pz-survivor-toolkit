@@ -4192,6 +4192,71 @@ do
         assert(s.settlement.planOptionalReturn(s.body,s.lease));s.earn();assert(s.schedule())
         assert(s.settlement.advanceOptionalReturns(s.queue,{}),'unmanaged next body inherited a private return episode fence')
     end
+    -- A failed staging lease is not a completed body. Keep its missing-return
+    -- diagnostic private until the same body actually earns a terminal result.
+    for _,completed in ipairs({true,false})do
+        local s=fixture(false)
+        assert(s.settlement.planOptionalReturn(s.body,s.lease));s.earn();s.live=false
+        assert(not s.schedule()and s.counts()==0 and #s.settlement.blockedReturns(s.player)==0,
+            'failed optional staging published a return debt before its body completed')
+        table.remove(s.queue.queue,1);s.queue.current=s.body;s.body.action={}
+        s.settlement.started(s.body)
+        if completed then s.observer.settled(s.body)
+        else s.settlement.resetReturnFailures(s.queue)end
+        local debts=s.settlement.blockedReturns(s.player)
+        if completed then
+            assert(#debts==1 and debts[1].itemId==s.value:getID()and debts[1].reason=='producer'and debts[1].state=='blocked',
+                'completed body lost its deferred real staging failure')
+        else
+            assert(#debts==0,'interrupted body converted an earlier staging failure into return debt')
+        end
+        assert(s.counts()==0 and s.queue.queue[2]==s.tail and s.value.container==s.root
+            and s.root.items[s.value:getID()]==s.value and s.source.items[s.value:getID()]==nil,
+            'deferred staging failure constructed native work or changed the paid pickup')
+    end
+    -- Queue.cancelQueue revokes the optional ledger before invalidating tokens
+    -- and wiping its native queue. Model that external reset seam directly;
+    -- the reset never sends an editor cancellation or a body completion.
+    for _,outcome in ipairs({'completed','blocked','unfinished'})do
+        local completed=outcome~='unfinished'
+        local s=fixture(false)
+        assert(s.settlement.planOptionalReturn(s.body,s.lease));s.earn()
+        local returned=assert(s.schedule())
+        table.remove(s.queue.queue,1);s.queue.current=s.body;s.body.action={}
+        s.settlement.started(s.body)
+        assert(#s.settlement.blockedReturns(s.player)==0 and s.value.container==s.root
+            and returned.action==nil,'earned pickup invented a body completion or early return debt')
+        local existing
+        -- Completion earns a return even before any admission failure exists.
+        if completed then s.observer.settled(s.body)end
+        if outcome=='blocked'then
+            -- Failed admission creates a real notice before the external reset.
+            s.beginAllowed=false
+            assert(s.settlement.advanceOptionalReturns(s.queue,s.body))
+            table.remove(s.queue.queue,1);s.queue.current=returned
+            local handled,allowed=s.settlement.beginOptionalReturn(returned)
+            assert(handled and not allowed and s.settlement.holdsOptionalReturn(s.queue,returned))
+            local debts=s.settlement.blockedReturns(s.player);existing=debts[1]
+            assert(#debts==1 and existing.itemId==s.value:getID()and existing.state=='blocked'
+                and existing.reason=='producer','completed body failed to retain its real refused-return debt')
+        end
+        s.settlement.resetReturnFailures(s.queue)
+        s.queue.toolkitOperationGeneration=(s.queue.toolkitOperationGeneration or 0)+1
+        s.token.toolkitCancelled=true;s.queue.queue={};s.queue.current=nil
+        -- Repeated native clear/reset must neither mint nor duplicate history.
+        s.settlement.resetReturnFailures(s.queue)
+        local debts=s.settlement.blockedReturns(s.player)
+        if completed then
+            assert(#debts==1 and debts[1].itemId==s.value:getID()and debts[1].reason=='producer'and debts[1].state=='revoked'
+                and(not existing or debts[1].id==existing.id),
+                'external reset erased or duplicated the genuine completed-body return obligation')
+        else
+            assert(#debts==0,'external reset invented producer/revoked debt for an unfinished optional body')
+        end
+        assert(s.value.container==s.root and s.source.items[s.value:getID()]==nil
+            and s.root.items[s.value:getID()]==s.value and returned.action==nil and s.counts()==1,
+            'external reset moved, reconstructed or replayed the exact paid pickup/optional return')
+    end
     for _,change in ipairs({'none','guard','shared-consumer','begin-failure','begin-reentry','reset','fields','copied'})do
         local s=fixture(false);assert(s.settlement.planOptionalReturn(s.body,s.lease));s.earn()
         local returned=assert(s.schedule());s.bodyDone()

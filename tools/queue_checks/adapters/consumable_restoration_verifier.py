@@ -7,7 +7,10 @@ PREFIX = '[CONSUMABLE_RESTORATION] '
 PRODUCERS = {'food-partial': 'ISInventoryPaneContextMenu.onEatItems',
              'food-consumed': 'ISInventoryPaneContextMenu.onEatItems',
              'fluid-empty': 'ISFluidContainerMenu.emptyFluidContainer',
-             'compost': 'ISWorldObjectContextMenu.onGetCompost'}
+             'compost': 'ISWorldObjectContextMenu.onGetCompost',
+             'food-stop': 'ISInventoryPaneContextMenu.onEatItems',
+             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer'}
+STOP_CASES = ('food-stop', 'fluid-empty-stop')
 
 def complete(selection, role, text):
     return role == 'client1' and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
@@ -27,7 +30,7 @@ def row_map(snapshot):
 def seed_errors(ids):
     try:
         case = ids['case']
-        kind = 'Base.EmptySandbag' if case == 'compost' else 'Base.WaterBottle' if case == 'fluid-empty' else 'Base.Cereal'
+        kind = 'Base.EmptySandbag' if case == 'compost' else 'Base.WaterBottle' if case in ('fluid-empty', 'fluid-empty-stop') else 'Base.Cereal'
         wanted = [ids[name] for name in ('bagId', 'inputId', 'decoyId', 'neighborId', 'tailId')]
         baseline = ids['baseline']; rows = row_map(baseline)
         if (case not in PRODUCERS or ids['inputType'] != kind or len(set(wanted)) != len(wanted)
@@ -65,7 +68,19 @@ def result_errors(ids, result, *, authority):
                 or tail['capacity'] != seed_tail['capacity'] or tail['weight'] != seed_tail['weight'] or tail['water'] is not True):
             errors.append('Independent native tail effect differs')
         item, seed = after.get(ids['inputId']), before[ids['inputId']]
-        if case == 'food-partial':
+        if case in STOP_CASES:
+            if (not item or item['type'] != seed['type'] or item['container'] != 'root'
+                    or item['favorite'] != seed['favorite']):
+                errors.append('Interrupted consumable exact remainder/ownership differs')
+            elif case == 'food-stop':
+                fraction = item['hunger'] / seed['hunger']
+                if (not 0 < fraction <= 1 or item['baseHunger'] != seed['baseHunger']
+                        or not close(item['weight'], seed['weight'] * fraction)):
+                    errors.append('Native food stop changed its actual retained portion')
+            elif (not 0 <= item['amount'] <= seed['amount'] or item['capacity'] != seed['capacity']
+                    or item['water'] is not True or item['weight'] != seed['weight']):
+                errors.append('Native bottle stop changed its actual retained fluid')
+        elif case == 'food-partial':
             if (not item or item['type'] != seed['type'] or item['container'] != 'bag'
                     or item['baseHunger'] != seed['baseHunger'] or item['favorite'] != seed['favorite']
                     or not close(item['hunger'], seed['hunger'] * .5) or not close(item['weight'], seed['weight'] * .5)):
@@ -86,15 +101,97 @@ def result_errors(ids, result, *, authority):
         else: errors.append('Unknown consumable case')
         if len(after) != len(before) - (case == 'food-consumed'):
             errors.append('Consumable total item conservation differs')
-    except (KeyError, TypeError, ValueError) as error:
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as error:
         errors.append('Invalid physical consumable receipt: ' + str(error))
     return errors
+
+
+def cancellation_errors(row, ids, selection):
+    if ids['case'] not in STOP_CASES:
+        return ['Unexpected consumable cancellation'] if 'cancellation' in row else []
+    try:
+        proof = row['cancellation']
+        pickup = proof['pickup']
+        baseline = row_map(ids['baseline'])
+        paid = row_map(pickup['snapshot'])
+        before = row_map(proof['before'])
+        idle = row_map(proof['clientIdle'])
+        authority = proof['authorityIdle']
+        authority_rows = row_map(authority)
+        tail = proof['newTailBoundary']
+        new_start = row_map(tail['snapshot'])
+        after = row_map(row['after'])
+        expected_stop = 'ISEatFoodAction.lua' if ids['case'] == 'food-stop' else 'ISFluidEmptyAction.lua'
+        if selection['kind'] == 'mp':
+            started, terminal = proof['wireStarted'], proof['wireTerminal']
+            kind = 'ISEatFoodAction' if ids['case'] == 'food-stop' else 'ISFluidEmptyAction'
+            if (proof.get('terminalMissing') or proof.get('wireConflict')
+                    or type(proof['actorOnline']) is not int or proof['actorOnline'] < 0
+                    or started['protocol'] != 1 or started['player'] != proof['actorOnline']
+                    or started['kind'] != kind or started['state'] != 'started'
+                    or type(started['transaction']) is not int or not -128 <= started['transaction'] <= 127
+                    or started['transaction'] == 0 or not isinstance(started['token'], str)
+                    or len(started['token']) != 36
+                    or terminal != dict(started, state='canceled')):
+                return ['Stopped Host episode lacks the exact real Started/Canceled packet pair']
+        if ('failure' in proof or proof['source'] != 'IsoPlayer.StopAllActionQueue'
+                or proof['requested'] is not True or proof['started'] is not True
+                or proof['tailQueued'] is not True or proof['oldTailStarted'] is not False
+                or proof['originalTailRemoved'] is not True or proof['queueIdle'] is not True
+                or proof['nativeDrained'] is not True or proof['restarted'] is not True
+                or tail['bodyDrained'] is not True or tail['independent'] is not True
+                or tail['afterAuthorityIdle'] is not True or proof['returnStarts'] != 0
+                or type(proof['completions']) is not int or proof['completions'] != 0
+                or not .25 <= proof['progress'] < .8
+                or not proof['stopSource'].endswith('/' + expected_stop)
+                or any(not isinstance(proof[key], str) or proof[key] in ('', 'nil')
+                       for key in ('bodyRef', 'nativeRef', 'oldTailRef', 'newTailRef'))
+                or proof['newTailRef'] in (proof['oldTailRef'], proof['bodyRef'])
+                or tail['actionRef'] != proof['newTailRef']
+                or selection['kind'] == 'mp' and proof.get('terminal') != 'canceled'):
+            return ['Interrupted consumable real Stop All, canceled original tail or new command differs']
+        if (pickup['succeeded'] is not True or pickup['sameOperation'] is not True
+                or pickup['payment'] not in ('settled', 'native-perform-finish')
+                or pickup['itemId'] != ids['inputId'] or pickup['source'] != 'bag'
+                or pickup['destination'] != 'root'
+                or any(not isinstance(pickup[key], str) or pickup[key] in ('', 'nil')
+                       for key in ('actionRef', 'nativeRef'))):
+            return ['Interrupted consumable lacks exact paid native pickup']
+        for snapshot in (pickup['snapshot'], proof['before'], proof['clientIdle'], authority, tail['snapshot']):
+            if (snapshot['case'] != ids['case'] or snapshot['bagId'] != ids['bagId']
+                    or snapshot['worn'] is not True or snapshot['primary'] is not False
+                    or snapshot['secondary'] is not False):
+                return ['Interrupted consumable changed actual native hands or worn bag']
+        if (authority['authority'] is not True or idle != authority_rows
+                or {key: value for key, value in authority.items() if key != 'authority'} != proof['clientIdle']):
+            return ['Stopped native authority and owner idle endpoints differ']
+        expected = dict(baseline[ids['inputId']], container='root')
+        if paid[ids['inputId']] != expected:
+            return ['Interrupted consumable pickup did not preserve exact unspent input']
+        for values in (paid, before, idle, new_start):
+            if (values.keys() != baseline.keys()
+                    or any(values[ident] != baseline[ident]
+                           for ident in baseline.keys() - {ids['inputId']})):
+                return ['Stopped original tail/neighbor was changed before a new command']
+            if values[ids['inputId']]['container'] != 'root':
+                return ['Interrupted consumable returned automatically']
+        if any(idle[ident] != after[ident] or new_start[ident] != idle[ident]
+               for ident in baseline.keys() - {ids['tailId']}):
+            return ['New independent command changed the exact stopped remainder']
+        if ids['case'] == 'food-stop':
+            if before[ids['inputId']] != expected:
+                return ['Food changed before native stop payment']
+        elif authority_rows[ids['inputId']]['amount'] > before[ids['inputId']]['amount'] + .0001:
+            return ['Stopped bottle restored native paid fluid']
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
+        return ['Invalid interrupted consumable evidence']
+    return []
 
 
 def evidence_errors(row, ids, selection):
     errors = []
     case = ids['case']
-    body = 'PZSurvivorToolkitCollectCompost' if case == 'compost' else 'ISFluidEmptyAction' if case == 'fluid-empty' else 'ISEatFoodAction'
+    body = 'PZSurvivorToolkitCollectCompost' if case == 'compost' else 'ISFluidEmptyAction' if case in ('fluid-empty', 'fluid-empty-stop') else 'ISEatFoodAction'
     duration = row.get('bodyDuration')
     if (row.get('case') != case or row.get('producer') != PRODUCERS[case]
             or row.get('inputId') != ids['inputId'] or row.get('before') != ids['baseline']
@@ -105,11 +202,13 @@ def evidence_errors(row, ids, selection):
             or type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 1
             or not row.get('actions')):
         errors.append('Native producer, exact started body, tail or editor control differs')
+    errors.extend(cancellation_errors(row, ids, selection))
     return errors
 
 
 def verify(root, selection, catalog):
-    errors = []
+    errors, common = [], []
+    case_errors = {case: [] for case in selection['cases']}
     try:
         root = Path(root)
         owner = (root / 'client1-launch.log').read_text(errors='replace')
@@ -117,19 +216,34 @@ def verify(root, selection, catalog):
         seeds = receipts.records(authority, PREFIX, 'PREPARED')
         results = receipts.records(authority, PREFIX, 'AUTHORITY')
         evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
-        if not complete(selection, 'client1', owner): errors.append('Native completion missing or duplicated')
+        stopped = receipts.records(authority, PREFIX, 'STOPPED_AUTHORITY')
+        expected_stops = [case for case in selection['cases'] if case in STOP_CASES]
+        if [item.get('case') for item in stopped] != expected_stops:
+            common.append('Stopped authority cases missing, duplicated or reordered')
+        stopped_by_case = {item['case']: item for item in stopped}
+        if not complete(selection, 'client1', owner): common.append('Native completion missing or duplicated')
         for rows in (seeds, results, evidence):
             if [row.get('case') for row in rows] != selection['cases']:
-                errors.append('Consumable cases missing, duplicated or reordered')
-        for ids, result, row in zip(seeds, results, evidence):
-            errors.extend(seed_errors(ids))
-            errors.extend(result_errors(ids, result, authority=True))
-            errors.extend(evidence_errors(row, ids, selection))
-            client = dict(row['after'], authority=False)
-            errors.extend(result_errors(ids, client, authority=False))
-            if row['authority'] != result or row['after'] != {key: value for key, value in result.items() if key != 'authority'}:
-                errors.append('Owner and authority physical receipts differ')
+                common.append('Consumable cases missing, duplicated or reordered')
+        if not common:
+            for ids, result, row in zip(seeds, results, evidence):
+                current = case_errors[ids['case']]
+                try:
+                    current.extend(seed_errors(ids))
+                    current.extend(result_errors(ids, result, authority=True))
+                    current.extend(evidence_errors(row, ids, selection))
+                    if ids['case'] in STOP_CASES and row.get('cancellation', {}).get('authorityIdle') != stopped_by_case[ids['case']]:
+                        current.append('Stopped authority receipt differs from independent process log')
+                    client = dict(row['after'], authority=False)
+                    current.extend(result_errors(ids, client, authority=False))
+                    if row['authority'] != result or row['after'] != {key: value for key, value in result.items() if key != 'authority'}:
+                        current.append('Owner and authority physical receipts differ')
+                except (KeyError, ValueError, TypeError, ZeroDivisionError) as error:
+                    current.append('Invalid consumable case evidence: ' + str(error))
+                errors.extend(current)
     except (OSError, KeyError, ValueError, TypeError) as error:
-        errors.append('Invalid consumable evidence: ' + str(error))
+        common.append('Invalid consumable evidence: ' + str(error))
+    errors.extend(common)
     return dict(issues=errors, outcomes=[dict(actor='client1', case=case,
-        status='failed' if errors else 'passed', reason='; '.join(errors)) for case in selection['cases']])
+        status='failed' if common or case_errors[case] else 'passed',
+        reason='; '.join(common + case_errors[case])) for case in selection['cases']])

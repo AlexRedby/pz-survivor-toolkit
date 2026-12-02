@@ -52,6 +52,7 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 ### 0.2.77
 
 - When Toolkit manages tool returns, interrupting unfinished work leaves items in their current containers and hands. Partial consumption, tool wear and produced items keep their native results. Old ForceReequip preferences no longer trigger a return.
+- Stopping an unfinished action after picking up an item no longer shows a failed return just because the item stayed in your inventory.
 - Animal care and butchering can return the exact surviving tool after a confirmed normal result.
 
 ### 0.2.76

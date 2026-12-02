@@ -13,7 +13,7 @@ Events.OnClientCommand.Add(function(module,command,player,args)
   if command=='Prepare'then
    assert(not state and args.proof.centered,'consumable authority seed missing client placement')
    pending={command=command,player=player,case=args.case,target=P.target(args.placement),arrival=P.observeCentered(player,args.placement),since=getTimestampMs()}
-  else assert(command=='Verify'and state and state.player==player,'unexpected consumable request');pending={command=command,player=player,since=getTimestampMs()}end
+  else assert((command=='Verify'or command=='ObserveStop')and state and state.player==player,'unexpected consumable request');pending={command=command,player=player,since=getTimestampMs()}end
  end)
  if not ok then fail(player,reason)end
 end)
@@ -26,10 +26,15 @@ Events.OnTick.Add(function()
    local proof=P.poll(pending.arrival);if not proof then return end
    state=F.prepare(player,pending.case,pending.target,proof,previous);previous=nil;raw('PREPARED',state.ids);sendServerCommand(player,'ConsumableRestorationTest','Prepared',state.ids);pending=nil
   else
-   local value=F.verify(state)
+   if F.stopCase(state.ids.case)and player:hasTimedActions()then return end
+   local value=F.stopCase(state.ids.case)and F.observeStopped(state)or F.verify(state)
    if not value then
     if not pending.loggedAt or getTimestampMs()-pending.loggedAt>3000 then pending.loggedAt=getTimestampMs();raw('VERIFY_WAIT',{case=state.ids.case,snapshot=F.snapshot(state)})end
     return
+   end
+   if pending.command=='ObserveStop'then
+    assert(F.stopCase(state.ids.case),'unexpected normal consumable stop observation')
+    raw('STOPPED_AUTHORITY',value);sendServerCommand(player,'ConsumableRestorationTest','Stopped',value);pending=nil;return
    end
    raw('AUTHORITY',value);sendServerCommand(player,'ConsumableRestorationTest','Verified',value);previous=state;state=nil;pending=nil;index=index+1
   end

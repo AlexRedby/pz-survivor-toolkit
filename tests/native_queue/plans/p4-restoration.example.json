@@ -107,6 +107,48 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "grooming-sp",
+      "suite": "razor-restoration",
+      "case": "restore-success,cancel-active,belt-scissors,belt-scissors-cancel,shared-full-origin,shared-unavailable-origin,shared-complete-full-origin,shared-step-new-intent",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 900
+    },
+    {
+      "id": "grooming-host",
+      "suite": "razor-restoration",
+      "case": "restore-success,cancel-active,belt-scissors,belt-scissors-cancel,shared-full-origin,shared-unavailable-origin,shared-complete-full-origin,shared-step-new-intent",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "consumables-sp",
+      "suite": "consumable-restoration",
+      "case": "food-partial,fluid-empty,food-stop,fluid-empty-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 520,
+      "options": {
+        "legacy_force_reequip": true
+      }
+    },
+    {
+      "id": "consumables-host",
+      "suite": "consumable-restoration",
+      "case": "food-partial,fluid-empty,food-stop,fluid-empty-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 520,
+      "options": {
+        "mp_host": true,
+        "legacy_force_reequip": true
+      }
     }
   ],
   "sets": {
@@ -119,7 +161,9 @@
       "vehicles-sp",
       "tires-sp",
       "vehicle-parts-sp",
-      "gas-station-sp"
+      "gas-station-sp",
+      "grooming-sp",
+      "consumables-sp"
     ],
     "vehicles": [
       "vehicles-sp",
@@ -136,7 +180,9 @@
       "vehicles-host",
       "tires-host",
       "vehicle-parts-host",
-      "gas-station-host"
+      "gas-station-host",
+      "grooming-host",
+      "consumables-host"
     ],
     "tires": [
       "tires-sp",
@@ -149,6 +195,14 @@
     "gas-station": [
       "gas-station-sp",
       "gas-station-host"
+    ],
+    "grooming": [
+      "grooming-sp",
+      "grooming-host"
+    ],
+    "consumables": [
+      "consumables-sp",
+      "consumables-host"
     ]
   }
 }

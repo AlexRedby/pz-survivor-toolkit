@@ -1,6 +1,8 @@
 -- Authority seeds and exact physical receipts; every gameplay effect stays native.
 local F={}
 local P=require 'QueueEnergyPlacement'
+function F.stopCase(case)return case=='food-stop'or case=='fluid-empty-stop'end
+function F.fluidCase(case)return case=='fluid-empty'or case=='fluid-empty-stop'end
 function F.find(player,id)return player:getInventory():getItemById(id)end
 function F.same(a,b)
  if type(a)~=type(b)then return false end
@@ -40,7 +42,7 @@ function F.snapshot(s)
   compost=compost and compost:getCompost()or false}
 end
 function F.dispose(s)
- assert(s.verified,'unverified consumable fixture cleanup')
+ assert(s.verified or s.cleanupSafe,'unverified consumable fixture cleanup')
  local player=s.player;local bag=assert(F.find(player,s.ids.bagId));local root=player:getInventory()
  assert(not player:getPrimaryHandItem()and not player:getSecondaryHandItem(),'consumable fixture hands did not restore')
  local removing={bag};local owned={[s.ids.inputId]=true,[s.ids.decoyId]=true,[s.ids.neighborId]=true,[s.ids.tailId]=true};local baseline={}
@@ -59,7 +61,7 @@ function F.prepare(player,case,target,proof,previous)
  player:setAutoDrink(false);getCore():setOptionAutoDrink(false)
  local root=player:getInventory();local bag=assert(root:AddItem('Base.Bag_Military'));local source=bag:getItemContainer();source:setExplored(true)
  assert(not player:getWornItem(bag:canBeEquipped()),'consumable fixture bag slot occupied')
- local kind=case=='compost'and'Base.EmptySandbag'or case=='fluid-empty'and'Base.WaterBottle'or'Base.Cereal'
+ local kind=case=='compost'and'Base.EmptySandbag'or F.fluidCase(case)and'Base.WaterBottle'or'Base.Cereal'
  local input=assert(source:AddItem(kind));local decoy=assert(root:AddItem(case=='compost'and'Base.CompostBag'or kind));local neighbor=assert(source:AddItem(kind))
  local tail=assert(root:AddItem('Base.WaterBottle'))
  for _,item in ipairs({input,decoy,neighbor,tail})do
@@ -86,6 +88,34 @@ function F.resolve(player,ids)
  local s={player=player,bag=bag,ids=ids}
  if F.same(F.snapshot(s),ids.baseline)then return s end
 end
+-- A failed functional stop case may publish actual endpoints and continue only
+-- when every remaining item is still an owned seed, the hands are empty and the
+-- caller has proved native/Lua idle. This does not mark its behavior verified.
+function F.observeStopped(s)
+ local value=F.snapshot(s);if not value then return end
+ local ids=s.ids;assert(F.stopCase(ids.case),'endpoint-only observation requires stop case')
+ local before={};for _,item in ipairs(ids.baseline.items)do before[item.id]=item end
+ local found={}
+ for _,item in ipairs(value.items)do
+  assert(before[item.id]and not found[item.id],'unsafe stopped consumable item identity')
+  found[item.id]=item
+ end
+ assert(value.worn and value.primary==false and value.secondary==false,'unsafe stopped consumable bag or hand ownership')
+ assert(F.same(found[ids.decoyId],before[ids.decoyId])and F.same(found[ids.neighborId],before[ids.neighborId]),'unsafe stopped consumable neighbors')
+ local tail=found[ids.tailId];local seed=before[ids.tailId]
+ assert(tail and tail.type==seed.type and tail.container=='root'and tail.favorite==seed.favorite
+  and tail.capacity==seed.capacity and tail.weight==seed.weight and tail.water and tail.amount>=0 and tail.amount<=seed.amount,
+  'unsafe stopped consumable tail ownership')
+ local contents=assert(F.find(s.player,ids.bagId)):getItemContainer():getItems()
+ for i=0,contents:size()-1 do
+  local id=contents:get(i):getID();assert(id==ids.inputId or id==ids.neighborId,'unsafe foreign item in stopped consumable bag')
+ end
+ local input=found[ids.inputId]
+ assert(not input and ids.case=='food-stop'or input and input.type==ids.inputType
+  and(input.container=='root'or input.container=='bag')and input.favorite==before[ids.inputId].favorite,
+  'unsafe stopped consumable input ownership')
+ value.authority=not isClient();s.cleanupSafe=true;s.final=value;return value
+end
 function F.verify(s)
  local value=F.snapshot(s);if not value then return end
  local ids=s.ids;local before={};for _,item in ipairs(ids.baseline.items)do before[item.id]=item end
@@ -94,7 +124,14 @@ function F.verify(s)
  if not F.same(found[ids.decoyId],before[ids.decoyId])or not F.same(found[ids.neighborId],before[ids.neighborId])then return end
  local tail=found[ids.tailId];if not tail or tail.container~='root'or tail.amount~=0 then return end
  local input=found[ids.inputId]
- if ids.case=='food-partial'then
+ if F.stopCase(ids.case)then
+  if not input or input.container~='root'then return end
+  local seed=before[ids.inputId]
+  if ids.case=='food-stop'then
+   local fraction=input.hunger/seed.hunger
+   if fraction<=0 or fraction>1 or math.abs(input.weight-seed.weight*fraction)>.0001 then return end
+  elseif input.amount<0 or input.amount>seed.amount or not input.water then return end
+ elseif ids.case=='food-partial'then
   if not input or input.container~='bag'or math.abs(input.hunger-before[ids.inputId].hunger*.5)>.00001 then return end
  elseif ids.case=='food-consumed'then if input then return end
  elseif ids.case=='fluid-empty'then if not input or input.container~='bag'or input.amount~=0 or not input.water then return end
