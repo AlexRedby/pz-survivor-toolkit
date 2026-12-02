@@ -357,6 +357,7 @@ for _,role in ipairs({'client1','client2'}) do
  local selection={disposable=true,kind='mp',ffmpeg='/owned/ffmpeg',videoRoot={client1='/owned/client1',client2='/owned/client2'},
   options={cart_inventory_equip=true,mp_host=true,cart_inventory_equip_variant='female-empty'}}
  function require(name)
+  if name=='QueuePreflight' then return {onGameStart=function(e,f)e.OnGameStart.Add(f)end,onTick=function(e,f)e.OnTick.Add(f)end} end
   if name=='QueueTestSelection' then return selection end
   if name=='CartMPInventoryEquipProtocol' then return protocol end
   if name=='CartMPJSON' then return {encode=function() return '{}' end} end

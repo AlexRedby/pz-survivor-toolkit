@@ -62,6 +62,7 @@ end,tick=function(p,setup,time)
  assert(role=='client1' and p==owner and setup.cartId==42 and time==now)
 end,done=function() return false end}
 function require(name)
+ if name=='QueuePreflight' then return {onGameStart=function(e,f)e.OnGameStart.Add(f)end,onTick=function(e,f)e.OnTick.Add(f)end} end
  if name=='QueueTestSelection' then return selection end
  if name=='CartMPJSON' then return {encode=function() return '{}' end,emit=function(row)
   assert(row.event~='error',row.reason);assert(row.event~='complete','Unexpected completion')

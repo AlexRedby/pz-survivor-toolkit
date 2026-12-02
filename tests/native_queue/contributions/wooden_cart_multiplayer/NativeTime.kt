@@ -379,7 +379,7 @@ object NativeTime {
                 val type = header.getShort(begin - 2)
                 check(nativeTimePlayerType(type.toInt())) { "Native player header type changed" }
                 send.type = type.toInt()
-                send.typeName = PacketTypes.packetTypes[type]?.name ?: "unavailable"
+                send.typeName = PacketTypes.PacketType.getById(type)?.name ?: "unavailable"
             }
             if (send != null) {
                 send.body = body
@@ -519,7 +519,7 @@ object NativeTime {
                     nativeTimeIdentity(connection, false),
                     mono,
                     type.toInt(),
-                    PacketTypes.packetTypes[type]?.name ?: "unavailable",
+                    PacketTypes.PacketType.getById(type)?.name ?: "unavailable",
                     nativeTimePeer(connection, false),
                     body,
                 )

@@ -13,6 +13,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.LongAdder
+import me.zed_0xff.zombie_buddy.Accessor
 import me.zed_0xff.zombie_buddy.Patch
 import net.alexredby.cartlab.ClockTime.timelineClockRequestFields
 import net.alexredby.cartlab.ClockTime.timelineFlushRequests
@@ -21,6 +22,7 @@ import net.alexredby.cartlab.NativeTime.timelineNativeSnapshot
 import se.krka.kahlua.integration.annotations.LuaMethod
 import zombie.characters.IsoPlayer
 import zombie.core.raknet.UdpConnection
+import zombie.network.fields.character.ConnectionPlayer
 import zombie.network.fields.character.Prediction
 import zombie.network.packets.VariableSyncPacket
 
@@ -605,11 +607,12 @@ object Multiplayer {
     @JvmStatic
     fun timelinePacket(packet: VariableSyncPacket?, event: String?, bytes: Int) {
         try {
-            if (!TIMELINE || packet?.player == null) return
+            if (!TIMELINE || packet == null) return
+            val player = Accessor.tryGet<ConnectionPlayer>(packet, "player", null)?.getPlayer() ?: return
             timelinePose(packet.key, packet.value)?.let {
-                timelineEvent(event, packet.player.getPlayer(), "$it,\"serializedBytes\":$bytes")
+                timelineEvent(event, player, "$it,\"serializedBytes\":$bytes")
             }
-            if (event == "variable-process-server-exit") timelineStats(packet.player.getPlayer())
+            if (event == "variable-process-server-exit") timelineStats(player)
         } catch (error: Throwable) {
             timelineError(error)
         }

@@ -311,19 +311,20 @@ object ClearanceProbe {
         val cartId = table.rawget("cartId")
         if (!(cartId is Number) || (cartId).toInt() <= 0)
             throw IllegalStateException("Native inventory equip has no exact cartId")
-        val networkPlayer =
-            stateField(action, "playerId") as zombie.network.fields.character.PlayerID?
         val transaction = (stateField(action, "transactionId") as Number).toByte()
-        val networkAction = zombie.core.ActionManager.getAction(transaction, networkPlayer)
+        val networkAction = zombie.core.ActionManager.getAction(transaction, player)
+        val networkPlayer = networkAction?.let {
+            me.zed_0xff.zombie_buddy.Accessor.tryGet<zombie.network.fields.character.ConnectionPlayer>(it, "player", null)?.getPlayer()
+        }
         val networkExact =
             (networkAction != null &&
                 networkAction.action === table &&
                 "ISCartEquipAction".equals(networkAction.type) &&
-                networkPlayer!!.getID() == player.getOnlineID())
+                networkPlayer === player)
         val networkDone =
-            networkExact && zombie.core.ActionManager.isDone(networkPlayer, transaction)
+            networkExact && zombie.core.ActionManager.isDone(player, transaction)
         val networkRejected =
-            networkExact && zombie.core.ActionManager.isRejected(networkPlayer, transaction)
+            networkExact && zombie.core.ActionManager.isRejected(player, transaction)
         val primary = player.getPrimaryHandItem()
         val secondary = player.getSecondaryHandItem()
         val row =
@@ -366,7 +367,7 @@ object ClearanceProbe {
                 .append(",\"transactionId\":")
                 .append(transaction)
                 .append(",\"networkOwnerID\":")
-                .append(networkPlayer!!.getID())
+                .append(player.getOnlineID().toInt())
                 .append(",\"networkActionPresent\":")
                 .append(networkAction != null)
                 .append(",\"networkActionExact\":")
