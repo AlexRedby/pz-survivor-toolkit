@@ -21,6 +21,8 @@
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
   - Establish successful lure behavior when an animal reaches the bait. SP stops the action at that point and Host completes it. Preserve the actual bait consumption and distinguish this outcome from a player's early cancellation.
+  - Verify slaughter, the remaining fire and fuel actions, clothing during haircuts and dyeing, and gear used to dismantle a wreck. Reuse an existing case when the producer and item effects match.
+  - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries
