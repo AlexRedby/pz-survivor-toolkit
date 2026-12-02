@@ -538,6 +538,18 @@
       "boundary": "One-client Host road/video lifecycle with authoritative owned-vehicle switching and power acknowledgements."
     },
     {
+      "id": "vva-driving-host",
+      "suite": "vehicle-diagnostics",
+      "case": "driving-vva",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true
+      },
+      "timeout": 900,
+      "boundary": "The Host driver records actual physics samples while the joining client observes VVA actions; both clients leave and return to the same parked vehicle."
+    },
+    {
       "id": "vva-lamps-host",
       "suite": "vehicle-lights",
       "case": "road",
@@ -562,6 +574,15 @@
       },
       "timeout": 1200,
       "boundary": "Standalone forward and reverse lamp placement."
+    },
+    {
+      "id": "vva-pickup-reload-sp",
+      "suite": "vehicle-lights",
+      "case": "pickup-reload",
+      "kind": "sp",
+      "language": "EN",
+      "timeout": 900,
+      "boundary": "Observe the same unoccupied running pickup before and after the single-player world streams its chunk out and back in."
     },
     {
       "id": "door-icon-sp",
@@ -621,7 +642,9 @@
       "dashboard-controls-host",
       "door-icon-sp",
       "vva-lamps-host",
-      "vva-lamps-sp"
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp",
+      "vva-driving-host"
     ],
     "qualification": [
       "inventory-work-sp",
@@ -655,7 +678,8 @@
       "dashboard-controls-sp",
       "door-icon-sp",
       "warehouse-dense-sp",
-      "vva-lamps-sp"
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp"
     ],
     "host": [
       "retention-host",
@@ -677,7 +701,8 @@
       "food-cooling-host",
       "food-age-host",
       "warehouse-dense-host",
-      "vva-lamps-host"
+      "vva-lamps-host",
+      "vva-driving-host"
     ],
     "full": [
       "retention-host",
@@ -720,7 +745,9 @@
       "warehouse-dense-sp",
       "warehouse-dense-host",
       "vva-lamps-host",
-      "vva-lamps-sp"
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp",
+      "vva-driving-host"
     ],
     "vva-lamps": [
       "vva-lamps-host",
@@ -841,11 +868,11 @@
     {
       "id": "vehicle-diagnostics-controls",
       "title": "Vehicle diagnostics controls",
-      "todo": "TODO.md#vehicle-diagnostics-controls",
-      "jobs": [],
-      "gates": [
-        "Extend vehicle-diagnostics/controls to actual driving before acceptance; stationary EN/RU controls were already covered."
-      ]
+      "todo": "tests/native_queue/README.md#driving-diagnostics-and-remote-vehicle-visuals",
+      "jobs": [
+        "vva-driving-host"
+      ],
+      "gates": []
     },
     {
       "id": "winter-base-and-jeep-additions",
@@ -913,11 +940,12 @@
     {
       "id": "vanilla-vehicle-visuals",
       "title": "Vanilla vehicle visuals",
-      "todo": "TODO.md#vanilla-vehicle-visuals",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, inspect interiors with body panels removed, running-engine unload/reload and animations from a second Host client."
-      ]
+      "todo": "tests/native_queue/README.md#driving-diagnostics-and-remote-vehicle-visuals",
+      "jobs": [
+        "vva-driving-host",
+        "vva-pickup-reload-sp"
+      ],
+      "gates": []
     },
     {
       "id": "sandwich-ingredient-consumption-on-a-joining-client",

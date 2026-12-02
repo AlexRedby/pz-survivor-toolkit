@@ -373,6 +373,9 @@ internal object MainSupport {
                 Main.VEHICLE_SUPPORTED +
                 ", vehicleOwnership=" +
                 Main.VEHICLE_OWNERSHIP_SUPPORTED +
+                ", vvaDoorDelta=" +
+                VehicleDoorDeltaAnimationLogic.SUPPORTED +
+                ", vehicle-part-adoption=" + VehiclePartAdoptionLogic.SUPPORTED +
                 ", media=" +
                 Main.MEDIA_SUPPORTED +
                 ", radioInventoryOff=" +

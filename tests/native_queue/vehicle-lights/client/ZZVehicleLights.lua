@@ -1,10 +1,12 @@
 local config=require 'QueueTestSelection'
+if config.cases and config.cases[1]=='pickup-reload' then require 'VehiclePickupReload';return end
 local video=require 'QueueLightsConfig'
 local F=require 'VehicleLightsFixture'
 local phase,since,started,done,requested=0,0,false,false,false
 local vehicle,vehicleId,recordSince,stopSince,nextAt,label,origin
 local originDebug=false
-local inspectionLights,retiredLights,lampStep,passengerStep
+local inspectionLights=F.newInspectionLights()
+local lampStep,passengerStep
 local variantIndex,variantStep,variantSince=1,0,0
 local rotaryScale,rotaryStep=1,0
 local pushHeld
@@ -237,32 +239,10 @@ end
 -- A Host client does not own the server's daylight. Light the lens locally for
 -- inspection, then remove those exact sources for the unassisted night shot.
 local function setInspectionLights(enabled)
- if inspectionLights then
-  for _,source in ipairs(inspectionLights.sources) do
-   inspectionLights.cell:removeLamppost(source)
-  end
-  retiredLights=inspectionLights
-  inspectionLights=nil
- end
- if enabled then
-  local cell=getCell()
-  inspectionLights={cell=cell,sources={}}
-  local x,y,z=math.floor(vehicle:getX()),math.floor(vehicle:getY()),math.floor(vehicle:getZ())
-  for _,offset in ipairs({{4,1},{1,4}}) do
-   local source=IsoLightSource.new(x+offset[1],y+offset[2],z,1,1,1,22)
-   cell:addLamppost(source)
-   table.insert(inspectionLights.sources,source)
-  end
- end
+ inspectionLights:set(vehicle,enabled)
 end
 local function inspectionReady(enabled)
- local rig=enabled and inspectionLights or retiredLights
- if not rig then return not enabled end
- for _,source in ipairs(rig.sources) do
-  if rig.cell:getLamppostPositions():contains(source)~=enabled then return false end
- end
- if not enabled then retiredLights=nil end
- return true
+ return inspectionLights:ready(enabled)
 end
 local function startLampView()
  local spec=F.lampViews[ownedCount]
@@ -303,7 +283,7 @@ Events.OnServerCommand.Add(function(module,command,args)
 end)
 require('QueuePreflight').onGameStart(Events,function() started=true;since=clock() end)
 Events.OnPostUIDraw.Add(function()
- if label then getTextManager():DrawString(UIFont.Medium,25,30,'Vehicle lights | '..config.kind..' | '..label..(originDebug and ' | daylight' or inspectionLights and ' | inspection lights' or ' | 02:00 | 20 July 1993 | Pitch Black / new moon'),1,1,1,1) end
+ if label then getTextManager():DrawString(UIFont.Medium,25,30,'Vehicle lights | '..config.kind..' | '..label..(originDebug and ' | daylight' or inspectionLights.active and ' | inspection lights' or ' | 02:00 | 20 July 1993 | Pitch Black / new moon'),1,1,1,1) end
  if originDebug then
   for _,id in ipairs({'HeadlightLeft','HeadlightRight','HeadlightRearLeft','HeadlightRearRight'}) do
    local x,y=lightsFixtureOriginScreenX(id),lightsFixtureOriginScreenY(id)
@@ -604,7 +584,7 @@ require('QueuePreflight').onTick(Events,function()
  if not started or done or not isIngameState() then return end
  local ok,err=pcall(run)
  if not ok then
-  if inspectionLights then pcall(setInspectionLights,false) end
+  if inspectionLights.active then pcall(setInspectionLights,false) end
   done=true;if lightsFixtureInput then lightsFixtureInput(-1) end
   if recordSince and not stopSince then toolkitVideoStop() end
   log('FAIL '..tostring(err))

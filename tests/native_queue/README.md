@@ -161,6 +161,12 @@ Use the campaign's `--set vva-lamps` to capture a SportsCar and PickUpTruck in S
 
 The same Host session checks the front passenger's dashboard button with both front doors open. The client records the door action and the server verifies that the passenger door closes while the driver door stays open.
 
+### Driving diagnostics and remote vehicle visuals
+
+The `vva-driving-host` campaign job runs `vehicle-diagnostics/driving-vva` on a fresh two-client menu Host. The owner records client and server traces while driving a VVA pickup in both directions. The report matches moving samples from the driver with physics packets accepted by the server while the diagnostics window is closed.
+
+The joining client observes the driver's door and hood actions. Review its animation samples and screenshots, then compare the pickup before and after the panels are removed. Both players leave the area and return. The scenario checks for fresh replicas on both clients while the engine keeps the same pickup active on the Host. In a separate single-player world, the `vva-pickup-reload-sp` job leaves the engine and headlights on with the left door and window removed. It verifies that the pickup and its chunk unload, then finds a fresh vehicle instance with the same database ID. Compare the paired bodywork and nighttime road screenshots alongside the model and lighting observations.
+
 ### Outstanding in-game campaign
 
 The [campaign plan](plans/in-game-campaign.example.json) maps the outstanding TODO blocks and reusable regression scenarios to executable jobs and explicit remaining acceptance gates. Make a local copy and supply the game/JDK, current complete pack lock, prepared Toolkit/Java source paths, patch JAR, FFmpeg/FFprobe and exact mesh inputs for cart injury analysis. Cart sets require a Python runtime with NumPy; confirm `uv run --locked python -c 'import numpy'` in the runtime used for the command. Campaign preflight checks these game, source, media and NumPy inputs before any game profile is prepared. This is still followed by the normal source/hash/runtime guards during preparation and execution.

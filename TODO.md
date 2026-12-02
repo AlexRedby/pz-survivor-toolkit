@@ -116,10 +116,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Keep the character clear of the driver door on VVA CarNormal and SportsCar. The swinging door clips the stationary driver before entry and after exit. With the door fully open, the head crosses its frame and raised window during CarNormal entry and SportsCar exit. Check the full sequence from the driver side, including interruption, and preserve planted-foot contact on StepVan.
 
-### Vehicle diagnostics controls
-
-- [ ] Check trace samples during actual driving with the full selected B42.21 pack in an isolated macOS Host profile. Current EN/RU native checks cover the stationary occupied Base.CarNormal, real client/server toggles, confirmed states, separate files and close/reopen. JVM checks cover rotation and sampling beyond the former limits; native general runtime audits still report the stock font-page loading messages.
-
 ## Selected-mod block with input and installation gates
 
 Prepare fixtures before launch where possible; add them to compatible inventory/vehicle/Host sessions only after their source and installation prerequisites are met. Keep all reload and second-player requirements.
@@ -143,10 +139,6 @@ Prepare fixtures before launch where possible; add them to compatible inventory/
 ### Selected QoL additions
 
 - [ ] After installation is requested, check the two selected additions in isolated full-pack macOS B42.21 SP/Host saves: skill and recipe tooltips alongside the selected trait-description mod, and foraging modifiers/radius. Custom Light Switch is deferred in the mod catalog and excluded from this gate. Author claims do not establish compatibility with this selected set.
-
-### Vanilla vehicle visuals
-
-- [ ] After installation is requested, check the selected VVA/Animated Vehicle Parts Fix pair in isolated full-pack macOS SP/Host saves on the current build. Inspect interiors with the hood and doors removed, unload and reload a running vehicle, and check animation visibility from a second Host client.
 
 ## Reproductions requiring missing inputs or specific peers
 

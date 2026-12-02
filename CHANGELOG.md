@@ -1852,6 +1852,14 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.7
+
+- Fixed removed doors and windows reappearing on a Vanilla Vehicles Animated pickup when it returns to view in single-player.
+
+### 0.2.6
+
+- In multiplayer, other players now see doors and hoods open and close on Vanilla Vehicles Animated models when the server confirms the change.
+
 ### 0.2.5
 
 - Toolkit can recognize a matching server confirmation that arrives after the player interrupts a crafting tool pickup.

@@ -23,7 +23,9 @@ def definitions():
     return {'vehicle-lights': {'status': 'ready', 'clients': 1,
         'default_mods': ['ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit', 'NepHighBeams', 'ReverseDriveLights'],
         'cases': [{'id': 'road', 'producer': 'fixture', 'capability': 'capture',
-                   'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['toolkit']}],
+                   'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['toolkit']},
+                  {'id': 'pickup-reload', 'producer': 'fixture', 'capability': 'capture',
+                   'kinds': ['sp'], 'languages': ['EN'], 'modes': ['toolkit']}],
         'limits': ['dashboard+push+rocker combines sport and truck checks in one isolated road/video lifecycle.',
                    'The night, calendar and power sandbox differs from ordinary inventory and natural-age baselines; no cross-suite shared-session qualification.',
                    'One actual local driver; remote passengers and visual acceptance require separate evidence.']}}
@@ -31,17 +33,23 @@ def definitions():
 
 def validate_selection(selection):
     required = set(definitions()['vehicle-lights']['default_mods'])
-    if (selection['cases'] != ['road'] or selection['kind'] not in ('sp', 'mp')
+    if (selection['cases'] not in (['road'], ['pickup-reload']) or selection['kind'] not in ('sp', 'mp')
             or selection['mode'] != 'toolkit' or selection['clients'] != 1
             or selection['languages'] != ['EN'] or not required <= set(selection['mods'])
             or selection.get('options', {}).get('world_template')):
-        raise ValueError('Vehicle lights requires one EN client, fresh SP/Host, road and both light mods')
+        raise ValueError('Vehicle lights requires one EN client, fresh SP/Host and both light mods')
     if selection['kind'] == 'mp' and not selection.get('options', {}).get('mp_host'):
         raise ValueError('Vehicle lights MP uses native menu Host')
     options = selection['options']
     for key in ('dashboard', 'origins', 'dashboard_compare', 'rotary', 'rocker', 'push', 'lamp_views', 'passenger_proof'):
         if key in options and type(options[key]) is not bool:
             raise ValueError('Vehicle lights ' + key + ' must be boolean')
+    if selection['cases'] == ['pickup-reload']:
+        if (selection['kind'] != 'sp' or not {'VanillaVehiclesAnimated', 'AnimatedVehiclePartsFix'} <= set(selection['mods'])
+                or any(options.get(key) for key in ('mp_host', 'dashboard', 'origins', 'dashboard_compare',
+                                                    'rotary', 'rocker', 'push', 'lamp_views', 'passenger_proof'))):
+            raise ValueError('Pickup reload requires standalone SP with the VVA and Animated Vehicle Parts Fix models')
+        return
     if options.get('lamp_views'):
         if not {'VanillaVehiclesAnimated', 'AnimatedVehiclePartsFix'} <= set(selection['mods']):
             raise ValueError('Lamp views require the selected VVA and Animated Vehicle Parts Fix models')
@@ -66,6 +74,8 @@ def validate_selection(selection):
 
 def validate(selection):
     validate_selection(selection)
+    if selection['cases'] == ['pickup-reload']:
+        return
     for key in ('ffmpeg', 'ffprobe'):
         if not os.access(Path(selection['options'][key]), os.X_OK):
             raise ValueError('Vehicle lights needs an absolute executable ' + key)
@@ -79,19 +89,36 @@ def environment(selection, role, cache):
 
 def sources(project, selection):
     base = Path(project) / 'tests/native_queue'
+    extra = ([base / 'vehicle-lights/PickupReloadProbe.java', Path(__file__).with_name('vehicle_pickup_reload.py')]
+             if selection['cases'] == ['pickup-reload'] else [Path(selection['options'][key]) for key in ('ffmpeg', 'ffprobe')])
     return [*sorted((base / 'vehicle-lights').rglob('*.lua')), base / 'vehicle-lights/Main.java',
-            *sorted((base / 'startup').rglob('*.lua')),
-            *[Path(selection['options'][key]) for key in ('ffmpeg', 'ffprobe')]]
+            *sorted((base / 'startup').rglob('*.lua')), *extra]
+
+
+def stage_helper(project, output, game, jdk, runtime, extra_sources=()):
+    classes = Path(output) / 'vehicle-lights-classes'; classes.mkdir()
+    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp',
+        os.pathsep.join(str(Path(game) / jar) for jar in ('projectzomboid.jar', 'ZombieBuddy.jar')),
+        '-d', str(classes), str(Path(project) / 'tests/native_queue/vehicle-lights/Main.java'), *map(str, extra_sources)],
+        check=True, capture_output=True, text=True, timeout=60)
+    for settings in runtime['roles'].values():
+        cache = Path(settings['cache'])
+        helper = cache / 'mods/VehicleLightsFixture'; jar = helper / '42/media/java/VehicleLightsFixture.jar'
+        jar.parent.mkdir(parents=True)
+        with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
+            for source in sorted(classes.rglob('*.class')):
+                archive.write(source, source.relative_to(classes).as_posix())
+        (helper / '42/mod.info').write_text('name=Disposable vehicle lighting fixture\nid=VehicleLightsFixture\n'
+            'versionMin=42.21\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.vehiclelightsfixture\n'
+            'javaJarFile=media/java/VehicleLightsFixture.jar\n')
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     from ..native import _lua
     validate(selection)
-    classes = Path(output) / 'vehicle-lights-classes'; classes.mkdir()
-    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp',
-        os.pathsep.join(str(Path(game) / jar) for jar in ('projectzomboid.jar', 'ZombieBuddy.jar')),
-        '-d', str(classes), str(Path(project) / 'tests/native_queue/vehicle-lights/Main.java')],
-        check=True, capture_output=True, text=True, timeout=60)
+    pickup = selection['cases'] == ['pickup-reload']
+    probes = [Path(project) / 'tests/native_queue/vehicle-lights/PickupReloadProbe.java'] if pickup else []
+    stage_helper(project, output, game, jdk, runtime, probes)
     for role, settings in runtime['roles'].items():
         cache = Path(settings['cache']); lua = cache / 'mods/ActionQueueTest/42/media/lua'
         for side, name in [('client', 'ZZStartup.lua'), ('server', 'ZZStartupServer.lua')]:
@@ -101,7 +128,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             text = text.replace("getSandboxOptions():getOptionByName('Zombies'):setValue(6);", "getSandboxOptions():getOptionByName('ElecShutModifier'):setValue(0);getSandboxOptions():getOptionByName('NightDarkness'):setValue(1);getSandboxOptions():getOptionByName('StartTime'):setValue(8);getSandboxOptions():getOptionByName('StartYear'):setValue(1);getSandboxOptions():getOptionByName('StartMonth'):setValue(7);getSandboxOptions():getOptionByName('StartDay'):setValue(20);getSandboxOptions():getOptionByName('Zombies'):setValue(6);")
             (lua / side / name).write_text(text)
         (lua / 'shared/QueueLightsConfig.lua').write_text('return ' + _lua({
-            'directory': str(cache / 'videos'), 'ffmpeg': selection['options']['ffmpeg'],
+            'directory': str(cache / 'videos'), 'ffmpeg': selection['options'].get('ffmpeg', ''),
             'dashboard': selection['options'].get('dashboard', False),
             'origins': selection['options'].get('origins', False),
             'dashboardCompare': selection['options'].get('dashboard_compare', False),
@@ -110,15 +137,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             'rotary': selection['options'].get('rotary', False),
             'rocker': selection['options'].get('rocker', False),
             'push': selection['options'].get('push', False)}) + '\n')
-        helper = cache / 'mods/VehicleLightsFixture'; jar = helper / '42/media/java/VehicleLightsFixture.jar'
-        jar.parent.mkdir(parents=True)
-        with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
-            for source in sorted(classes.rglob('*.class')):
-                archive.write(source, source.relative_to(classes).as_posix())
-        (helper / '42/mod.info').write_text('name=Disposable vehicle lighting fixture\nid=VehicleLightsFixture\n'
-            'versionMin=42.21\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.vehiclelightsfixture\n'
-            'javaJarFile=media/java/VehicleLightsFixture.jar\n')
         if role == 'client1':
+            if pickup:
+                (cache / 'pickup-reload-test.txt').write_text('pickup-reload\n')
             settings.setdefault('env', {}).update(
                 {name: str(value) for name, value in environment(selection, role, cache).items()})
     if selection['kind'] == 'mp':
@@ -130,7 +151,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def complete(selection, role, text):
-    return role == 'client1' and text.count(MARKER + 'COMPLETE road') == 1
+    return role == 'client1' and text.count(MARKER + 'COMPLETE ' + selection['cases'][0]) == 1
 
 
 def _lamp_view_issues(root, text, spawned):
@@ -176,6 +197,9 @@ def _lamp_view_issues(root, text, spawned):
 
 def verify(root, selection, catalog):
     root = Path(root); text = (root / 'client1-launch.log').read_text(errors='replace')
+    if selection['cases'] == ['pickup-reload']:
+        from .vehicle_pickup_reload import verify_reload
+        return verify_reload(root, text)
     phases = re.findall(re.escape(MARKER) + r'PHASE (\w+) elapsedMs=(\d+) probe=(.+)', text)
     issues = []
     lamp_views = selection['options'].get('lamp_views', False)

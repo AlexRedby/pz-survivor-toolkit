@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1] ~= 'controls' then return end
 require 'Vehicles/TimedActions/ISEnterVehicle'
 local D = require 'PZSurvivorToolkit/VehicleDiagnosticsClient'
 local Window = require 'PZSurvivorToolkit/VehicleDiagnostics'
