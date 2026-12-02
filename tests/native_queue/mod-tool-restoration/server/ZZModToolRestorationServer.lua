@@ -72,6 +72,10 @@ local function groupedSnapshots()
  state.groupedPaid[ordinal]=row;raw('GROUPED_PAID',row);sendServerCommand(state.player,'ModToolRestorationTest','GroupedPaid',row)
 end
 Events.OnTick.Add(function()
+ if state and state.pollBloodDrain then
+  local ok,reason=pcall(state.pollBloodDrain,state)
+  if not ok then state.pollBloodDrain=nil;fail(state.player,reason);return end
+ end
  if state then local ok,reason=pcall(groupedSnapshots);if not ok then fail(state.player,reason);return end end
  if statDelay and not statDelay.released then local ok,reason=pcall(pollStatDelay);if not ok then fail(statDelay.player,reason);return end end
  if not pending then return end

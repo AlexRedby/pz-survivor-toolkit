@@ -108,16 +108,68 @@ function F.prepare(p,case,at,proof)
     ids.baseline=assert(F.snapshot(state))
     assert(ids.baseline.present and ids.baseline.leather and ids.baseline.head and ids.baseline.parts
         and ids.baseline.source=='bag','native hook or selected bag knife seed differs')
+    if isServer() and F.vessel(case) then
+        state.pollBloodDrain=F.pollBloodDrain
+        state.bloodObserver={hook=hook,animal=animal,vessel=p:getInventory():getItemById(ids.vesselId),lastRemoving=false}
+    end
     return state
 end
 function F.resolve(p,ids)
     local state={player=p,ids=ids}
     if Inventory.same(F.snapshot(state),ids.baseline) then return state end
 end
+-- Host observation only: the native gather may finish before the hook drains
+-- its remaining blood. Never transfer fluid, advance the hook or change yield.
+function F.pollBloodDrain(state)
+    local observer,flow=state.bloodObserver,state.bloodDrain
+    if not observer or flow and flow.settled then return end
+    local hook,animal,vessel=observer.hook,observer.animal,observer.vessel
+    local removing=hook:isRemovingBlood()
+    if not removing and not flow then return end
+    assert(hook:getAnimal()==animal and animal:getAnimalID()==state.ids.targetId
+        and vessel:getID()==state.ids.vesselId and vessel:getContainer()==state.player:getInventory(),
+        'native residual drain lost its exact hook, animal or root vessel')
+    local blood=animal:getModData().BloodQty
+    local fluid=vessel:getFluidContainer()
+    local amount=fluid:getAmount()
+    if not flow then
+        if blood>0 then
+            assert(not observer.lastRemoving and amount>0 and fluid:getPrimaryFluid():getFluidTypeString()=='AnimalBlood'
+                and math.abs(blood+amount-state.ids.baseline.blood)<.0001,
+                'native residual drain did not start with the exact balanced collection')
+            state.bloodDrain={authority=true,targetId=state.ids.targetId,vesselId=state.ids.vesselId,
+                fixtureId=state.ids.tailId,startObserved=true,startBlood=blood,startVessel=amount,
+                steps={},lastBlood=blood,lastRemoving=true,progressObserved=false}
+        end
+        observer.lastRemoving=removing
+        return
+    end
+    assert(amount==flow.startVessel,'native residual drain changed collected blood')
+    if hook:getRemovingBloodProgress()>0 then flow.progressObserved=true end
+    if blood~=flow.lastBlood then
+        assert(flow.lastRemoving and blood==math.max(0,flow.lastBlood-.5),
+            'residual blood debit differs from its native hook tick')
+        flow.steps[#flow.steps+1]={before=flow.lastBlood,after=blood,
+            vesselAmount=amount,removingBefore=flow.lastRemoving,removingAfter=removing}
+        flow.lastBlood=blood
+    end
+    flow.lastRemoving=removing
+    if blood==0 and not removing then
+        flow.finalBlood=blood;flow.finalVessel=amount;flow.settled=true
+    end
+end
 function F.verify(state)
     local row=F.snapshot(state)
     if not row then return end
     if F.blood(state.ids.case) and (type(row.blood)~='number' or row.blood>0 or row.removingBlood) then return end
+    if state.bloodObserver then
+        F.pollBloodDrain(state)
+        if row.vesselAmount<state.ids.baseline.blood then
+            if not state.bloodDrain or not state.bloodDrain.settled then return end
+            row.bloodDrain=state.bloodDrain
+        end
+        state.bloodObserver,state.pollBloodDrain=nil,nil
+    end
     row.authority=not isClient();state.final=row
     return row
 end

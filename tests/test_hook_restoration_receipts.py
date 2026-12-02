@@ -4,6 +4,7 @@ import unittest
 
 from tools.queue_checks.adapters import hook_restoration_verifier as verifier
 from tools.queue_checks.adapters.mod_tool_restoration_verifier import same_physical_rows
+from tools.queue_checks.adapters.mod_tool_restoration_verifier import result_errors as delegated_result_errors
 
 
 def fixture(case='animal-hook-hide', *, host=False):
@@ -60,6 +61,59 @@ def fixture(case='animal-hook-hide', *, host=False):
 
 
 class HookReceipts(unittest.TestCase):
+    def drained_host(self):
+        ids, row = fixture('animal-hook-bleed-vessel', host=True)
+        for key in ('after', 'authority', 'beforeTail'):
+            row[key]['vesselAmount'] = 1.5
+        row['authority']['bloodDrain'] = dict(
+            authority=True, targetId=106, vesselId=107, fixtureId=104,
+            startObserved=True, progressObserved=True, settled=True,
+            startBlood=.5, startVessel=1.5, finalBlood=0, finalVessel=1.5,
+            steps=[dict(before=.5, after=0, vesselAmount=1.5,
+                        removingBefore=True, removingAfter=False)])
+        return ids, row
+
+    def test_host_native_residual_drain_balances_the_same_vessel(self):
+        ids, row = self.drained_host()
+        self.assertEqual(verifier.result_errors(ids, row['authority'], authority=True), [])
+        self.assertEqual(delegated_result_errors(ids, dict(row['after'], authority=False),
+                                               authority=False, native_receipt=row['authority']), [])
+        self.assertEqual(verifier.evidence_errors(row, ids, {}), [])
+        self.assertTrue(same_physical_rows(ids, row['after'], row['authority']))
+        row['after']['vesselAmount'] = 1
+        self.assertFalse(same_physical_rows(ids, row['after'], row['authority']))
+
+    def test_host_deficit_requires_an_exact_native_drain_receipt(self):
+        ids, row = self.drained_host()
+        for key, value in (('authority', False), ('startObserved', False), ('progressObserved', False),
+                           ('settled', False), ('targetId', 999), ('vesselId', 999), ('fixtureId', 999),
+                           ('startBlood', 1), ('startVessel', 1), ('finalBlood', .5),
+                           ('finalVessel', 2), ('steps', [])):
+            with self.subTest(key=key):
+                final = deepcopy(row['authority'])
+                final['bloodDrain'][key] = value
+                self.assertTrue(verifier.result_errors(ids, final, authority=True))
+        final = deepcopy(row['authority'])
+        final.pop('bloodDrain')
+        self.assertTrue(verifier.result_errors(ids, final, authority=True))
+        self.assertTrue(verifier.result_errors(ids, dict(row['after'], authority=False), authority=False))
+
+    def test_drain_cannot_hide_missing_replayed_or_non_native_debits(self):
+        ids, row = self.drained_host()
+        for key, value in (('before', 1), ('after', .25), ('after', float('nan')),
+                           ('vesselAmount', 2), ('removingBefore', False), ('removingAfter', True)):
+            final = deepcopy(row['authority'])
+            final['bloodDrain']['steps'][0][key] = value
+            self.assertTrue(verifier.result_errors(ids, final, authority=True))
+        final = deepcopy(row['authority'])
+        final['bloodDrain']['steps'] *= 2
+        self.assertTrue(verifier.result_errors(ids, final, authority=True))
+        for changed in (dict(vessel=999), dict(vesselFluid='Water'), dict(vesselRoot=False),
+                        dict(blood=.5), dict(removingBlood=True), dict(vesselAmount=2.5)):
+            self.assertTrue(verifier.result_errors(ids, dict(row['authority'], **changed), authority=True))
+        ids['host'] = False
+        self.assertTrue(verifier.result_errors(ids, row['authority'], authority=True))
+
     def test_normal_ui_receipts_and_unpaid_stop_are_distinct(self):
         for case in verifier.PROFILES:
             for host in (False, True):

@@ -1,12 +1,20 @@
 require 'ISUI/ISWorldObjectContextMenu'
-require 'Animal/ISPickDungCursor'
 require 'TimedActions/ISPickupDung'
 local F=require 'QueueRakeRestoration'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local JSON=require 'QueueHealthEvents'
--- Client fixture loads before World's OnGameStart adapter captures this delegate.
-local stockTryBuild=ISBuildingObject.tryBuild
-local stockTryBuildSource=Proof.closure(stockTryBuild,'ISBuildingObject.lua')and getFilenameOfClosure(stockTryBuild)or false
+-- Server-side building classes load after client Lua. Take the native
+-- delegate once the world initializes, before Toolkit wraps it at OnGameStart.
+local stockTryBuild,stockTryBuildSource
+local function captureNativeTryBuild()
+ local method=ISBuildingObject and ISBuildingObject.tryBuild
+ if method and Proof.closure(method,'ISBuildingObject.lua') then
+  stockTryBuild=method
+  stockTryBuildSource=getFilenameOfClosure(method)
+ end
+end
+Events.OnGameBoot.Add(captureNativeTryBuild)
+Events.OnInitWorld.Add(captureNativeTryBuild)
 local C={};local observed
 local methods={'new','isValid','start','update','stop','perform','complete','pickUpDung','getDuration'}
 local function identity(item)return item and item:getID()or false end

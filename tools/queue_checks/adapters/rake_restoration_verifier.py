@@ -74,7 +74,7 @@ def seed_errors(ids):
         return ['Invalid initial rake receipt schema']
 
 
-def _physical(ids, row, *, running=False, before_tail=False):
+def _physical(ids, row, *, running=False, drink_started=False):
     before = ids['baseline']; stopped = ids['case'] == 'animal-rake-stop'
     expected = deepcopy(_seed_map(ids)); picked = not stopped and not running
     if picked:
@@ -91,8 +91,15 @@ def _physical(ids, row, *, running=False, before_tail=False):
              'Rake physical hand grips or original source differ')
     _require(_items(row) == expected and row['dirty'] == _dirty(ids, picked),
              'Native rake exact floor pickup or retained controls differ')
-    _require(close(row['tailAmount'], 1 if running or before_tail or stopped else 0),
-             'Rake independent tail payment differs')
+    remaining = row['tailAmount']
+    if drink_started:
+        # The client samples the first positive drink progress. SP can already
+        # have debited water, while Host can still show the original amount.
+        _require(type(remaining) in (float, int) and 0 < remaining <= before['tailAmount'],
+                 'Rake following drink has invalid remaining water while in progress')
+    else:
+        _require(close(remaining, before['tailAmount'] if running or stopped else 0),
+                 'Rake independent tail payment differs')
     if not running:
         _require(close(row['jobDelta'], 0), 'Rake terminal job progress was not cleared')
 
@@ -150,7 +157,7 @@ def evidence_errors(row, ids, selection):
             _require(len(transfers) == 1 and transfers[0]['itemId'] == ids['toolId'] and transfer_seen(transfers[0]),
                      'Canceled rake did not retain pickup-only native transfer history')
         else:
-            _physical(ids, row['beforeTail'], before_tail=True)
+            _physical(ids, row['beforeTail'], drink_started=True)
         if ids['host']:
             record = row['rakeReceipt']; terminal = 'canceled' if stopped else 'completed'
             _require(record['kind'] == 'ISPickupDung'

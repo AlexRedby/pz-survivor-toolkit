@@ -50,7 +50,6 @@ function F.prepare(p,case,at,proof)
   local sq=getSquare(x,y,area.z)
   local item=assert(sq:AddWorldInventoryItem(kind,.5,.5,0),'rake floor seed failed')
   local world=assert(item:getWorldItem());assert(world:getItem()==item,'rake floor identity missing')
-  if isServer()then world:transmitCompleteItemToClients()end
   ids.rake.seeds[#ids.rake.seeds+1]={id=item:getID(),type=kind,source='floor',x=x,y=y,z=area.z,role=role}
  end
  put('Base.Dung_Cow',area.x,area.y,'pickup')
@@ -63,9 +62,20 @@ function F.prepare(p,case,at,proof)
  assert(ids.baseline.source=='bag'and ids.baseline.jobDelta==0,'rake seed input differs')
  return state
 end
+local waitingIds,waitingSince,reported
 function F.resolve(p,ids)
  local state={player=p,ids=ids}
- if Inventory.same(F.snapshot(state),ids.baseline)then return state end
+ local snapshot=F.snapshot(state)
+ if Inventory.same(snapshot,ids.baseline)then
+  waitingIds,waitingSince,reported=nil,nil,nil
+  return state
+ end
+ if waitingIds~=ids then waitingIds,waitingSince,reported=ids,getTimestampMs(),false end
+ if not reported and getTimestampMs()-waitingSince>5000 then
+  local json=require 'QueueHealthEvents'
+  print('[MOD_TOOL_RESTORATION] RAKE_SEED_WAIT '..json.encode({case=ids.case,observed=snapshot or false}))
+  reported=true
+ end
 end
 function F.verify(state)
  local row=F.snapshot(state);if not row then return end

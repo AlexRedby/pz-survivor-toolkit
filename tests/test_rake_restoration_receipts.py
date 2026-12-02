@@ -66,6 +66,18 @@ class RakeRestorationReceipts(unittest.TestCase):
                 self.assertEqual([], rake.result_errors(ids, dict(row['after'], authority=False), authority=False))
                 self.assertEqual([], rake.evidence_errors(row, ids, {}))
 
+    def test_drink_can_pay_on_its_first_observed_tick(self):
+        ids, _, row = fixture()
+        row['beforeTail']['tailAmount'] = .998
+        self.assertEqual([], rake.evidence_errors(row, ids, {}))
+        for invalid in (0, 1.01, float('nan'), True):
+            with self.subTest(invalid=invalid):
+                row['beforeTail']['tailAmount'] = invalid
+                self.assertTrue(rake.evidence_errors(row, ids, {}))
+        row['beforeTail']['tailAmount'] = .998
+        row['running']['tailAmount'] = .998
+        self.assertTrue(rake.evidence_errors(row, ids, {}))
+
     def test_pickup_identity_and_both_controls_are_strict(self):
         ids, authority, _ = fixture()
         for edit in (lambda r: r['items'][0].update(id=999),

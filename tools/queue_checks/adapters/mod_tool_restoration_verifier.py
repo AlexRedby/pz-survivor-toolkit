@@ -20,6 +20,9 @@ def close(a, b):
 def same_physical_rows(ids, owner, authority):
     actual = {key: value for key, value in owner.items() if key != 'authority'}
     expected = {key: value for key, value in authority.items() if key != 'authority'}
+    if ids.get('host') and ids.get('case') == 'animal-hook-bleed-vessel':
+        # Server-only passive observation; every physical owner field still agrees.
+        expected.pop('bloodDrain', None)
     if ids.get('host') and ids.get('case') in ('animal-shear', 'animal-shear-stress', 'animal-shear-stop'):
         # Only the client visual wool value may lag. Exact floor item identities,
         # gear and the separately verified authoritative debit still must agree.
@@ -102,7 +105,10 @@ def seed_errors(ids):
         return []
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
-def result_errors(ids, result, *, authority):
+def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids['case'].startswith('animal-hook-'):
+        return animal_verifier(ids['case']).result_errors(
+            ids, result, authority=authority, native_receipt=native_receipt)
     if ids.get('case', '').startswith('animal-'):
         return animal_verifier(ids['case']).result_errors(ids, result, authority=authority)
     if ids.get('case', '').startswith('worksite-'):
@@ -193,7 +199,7 @@ def loan_transfer_errors(row, ids, loans):
             errors.append('Native return witness is incomplete or did not move the exact item'); continue
         authority = row.get('authority', {})
         after = row.get('after', {})
-        if (result_errors(ids, authority, authority=True) or result_errors(ids, dict(after, authority=False), authority=False)
+        if (result_errors(ids, authority, authority=True) or result_errors(ids, dict(after, authority=False), authority=False, native_receipt=authority)
                 or not same_physical_rows(ids, after, authority)):
             errors.append('Unsampled return lacks the exact paired physical authority effect')
     return errors
@@ -281,7 +287,7 @@ def verify(root, selection, catalog):
                 if ids['case'] in ('worksite-metal', 'worksite-metal-control'):
                     charges[ids['case']] = ids['baseline']['uses'] - result['uses']
                 problems.extend(seed_errors(ids)); problems.extend(result_errors(ids, result, authority=True)); problems.extend(evidence_errors(row,ids,selection))
-                problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False))
+                problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False, native_receipt=result))
                 if row['authority'] != result or not same_physical_rows(ids, row['after'], result): problems.append('Owner and authority physical receipts differ')
             except (KeyError, TypeError, ValueError) as error:
                 problems.append(f'Malformed case evidence: {error}')
