@@ -2,9 +2,10 @@ import unittest
 from verify import verify
 
 
-def logs(missing=False, timer='shared'):
+def logs(missing=False, timer='shared', engine=None):
     server = 'SERVER COMPLETE\n[AnimalTrailerSyncMPFix] ACTIVE 1.3\n'
-    client = 'CLIENT COMPLETE\nCLIENT INGAME 42.21.0\n' + ('' if missing else 'CLIENT WEAPON_NATIVE_EQUIP\n')
+    engine = engine or ('42.22.2' if missing else '42.21.0')
+    client = 'CLIENT COMPLETE\nCLIENT INGAME ' + engine + '\n' + ('' if missing else 'CLIENT WEAPON_NATIVE_EQUIP\n')
     server += 'SERVER START_POSITION nativeTeleport=true clientAck=true actual=10.5,20.5,0 expected=10.5,20.5,0\nSERVER FIXTURE trailer=7\n'
     client += 'CLIENT START_POSITION nativeTeleport=true serverAck=true actual=10.5,20.5,0 expected=10.5,20.5,0\nCLIENT FIXTURE 7\n'
     for i, kind in enumerate(['hen', 'hen', 'chick'], 1):

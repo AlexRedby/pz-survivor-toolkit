@@ -141,6 +141,42 @@ class AuxiliaryAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'External inventory owners'):
                 adapter.validate(dict(self.selection, mods=self.selection['mods'] + [identifier]))
 
+    def test_animal_host_requires_two_real_clients_and_stages_menu_lifecycle_for_each_role(self):
+        self.selection.update(suite='animal-trailer', cases=['equipment-host'], kind='mp', clients=2,
+                              languages=['EN', 'RU'])
+        self.selection['options']['mp_host'] = True
+        adapter.validate(self.selection)
+        for key, value in [('clients', 1), ('languages', ['EN']), ('options', {'patch_jar': str(self.root / 'patch_jar')})]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                adapter.validate(dict(self.selection, **{key: value}))
+        for role in ('server', 'client2'):
+            cache = self.output / role;cache.mkdir()
+            self.runtime['roles'][role] = {'cache': str(cache)}
+        calls = []
+        def build(game, jdk, patch_jar, output, scenario, *, cases, processes=None):
+            calls.append((scenario, cases))
+            helper = output / 'mods/AnimalTrailerBaseline/42/media/lua/shared'
+            helper.mkdir(parents=True)
+            (helper / 'ZAnimalTrailerConfig.lua').write_text('AnimalTrailerFixtureConfig={cases={"equipment-host"}}\n')
+            (output / 'runtime-manifest.json').write_text(json.dumps({'helper_mod_ids': ['AnimalTrailerBaseline']}))
+        with patch.object(adapter, '_load', return_value=SimpleNamespace(build=build)):
+            self.stage()
+        self.assertEqual(calls, [('equipment', ['equipment-host'])])
+        for role, settings in self.runtime['roles'].items():
+            lua = Path(settings['cache']) / 'mods/AnimalTrailerBaseline/42/media/lua'
+            text = (lua / 'shared/ZAnimalTrailerConfig.lua').read_text()
+            self.assertIn('hostPeers=true', text)
+            self.assertNotIn('.role=', text)
+            self.assertNotIn('.connect=', text)
+            self.assertTrue((lua / 'client/ZZStartup.lua').is_file())
+            self.assertTrue((lua / 'server/ZZStartupServer.lua').is_file())
+            marker = f'[QUEUE_SESSION] COMPLETE case=equipment-host epoch=1 actor={role} cases=1\n'
+            self.assertTrue(adapter.complete(self.selection, role, marker))
+        shared = [Path(settings['cache']) / 'mods/AnimalTrailerBaseline/42/media/lua/shared/ZAnimalTrailerConfig.lua' for settings in self.runtime['roles'].values()]
+        self.assertEqual(len({path.read_bytes() for path in shared}), 1, 'native Lua checksums require identical shared sources')
+        case = next(row for row in adapter.definitions()['animal-trailer']['cases'] if row['id'] == 'equipment-host')
+        self.assertEqual(case['clients'], 2)
+
     def test_animal_stage_uses_exact_builder_and_identical_shared_connect_config(self):
         self.selection.update(suite='animal-trailer', cases=['equipment-fixed'], kind='mp')
         server = self.output / 'server'

@@ -11,7 +11,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def verify(server, client, scenario='combined', timer='shared', hands='held'):
+def verify(server, client, scenario='combined', timer='shared', hands='held', controlled_grants=3):
     starts = []
     for side, text, ack in [('SERVER', server, 'clientAck'), ('CLIENT', client, 'serverAck')]:
         pattern = side + r' START_POSITION nativeTeleport=true ' + ack + r'=true actual=(\S+) expected=(\S+)'
@@ -38,7 +38,8 @@ def verify(server, client, scenario='combined', timer='shared', hands='held'):
     require(len({x[1] for x in seeded}) == len({x[2] for x in seeded}) == 3, 'Duplicate seeded animal identity')
     require([x[0] for x in seeded] == ['hen', 'hen', 'chick'], 'Wrong fixture animals')
     require('CLIENT COMPLETE' in client and 'SERVER COMPLETE' in server, 'Run did not finish')
-    require('CLIENT INGAME 42.21.0' in client, 'Wrong engine build')
+    engine_build = '42.22.2' if scenario == 'equipment' else '42.21.0'
+    require('CLIENT INGAME ' + engine_build in client, 'Wrong engine build for ' + scenario)
     require('KahluaException' not in server + client, 'Lua runtime exception')
     require('CLIENT WEAPON_NATIVE_EQUIP' in client, 'Missing native weapon case')
     retained_items = {}
@@ -82,7 +83,7 @@ def verify(server, client, scenario='combined', timer='shared', hands='held'):
         require(drops == [(str(i + 1), 'true', 'true', str(2 - i)) for i in range(3)], 'Need three exact native live drops and final empty trailer')
         require(re.findall(r'SERVER DROP index=(\d+) found=true handsEmpty=true', server) == ['1', '2', '3'], 'Server live drops not confirmed')
     if scenario in ('equipment', 'combined'):
-        require(len(re.findall(r'CLIENT ORDER_STATUS[^\n]*releases=1\b', client)) == 3 and len(re.findall(r'RELEASE_AFTER item=\d+ inventoryHas=true', client)) == 3, 'Delivery-order probe did not release all grants before assertions')
+        require(len(re.findall(r'CLIENT ORDER_STATUS[^\n]*releases=1\b', client)) == controlled_grants and len(re.findall(r'RELEASE_AFTER item=\d+ inventoryHas=true', client)) == controlled_grants, 'Delivery-order probe did not release all grants before assertions')
         if hands == 'missing':
             require(re.findall(r'RELEASE_AFTER item=(\d+) inventoryHas=true', client) == [retained_items[x[1]] for x in seeded],
                     'Released grant item IDs differ from audited animals')

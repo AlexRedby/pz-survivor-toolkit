@@ -2,7 +2,7 @@ local M={}
 function M.start(cfg,factory,server)
  local create=require 'QueueAnimalSession'
  local factories={};for _,case in ipairs(cfg.cases) do factories[case]=factory end
- local S=create({user=server and 'server' or 'client1',actors={'client1'},cases=cfg.cases,module='AnimalTrailerBaseline'},factories,server)
+ local S=create({user=server and 'server' or cfg.role or 'client1',actors=cfg.hostPeers and {'client1','client2'} or {'client1'},cases=cfg.cases,module='AnimalTrailerBaseline'},factories,server)
  S.configure=function(context) context.quarantine=S.quarantine end
  require('QueuePreflight').onTick(Events,S.tick)
  if server then

@@ -2,9 +2,13 @@
 
 [Development](../../../../docs/DEVELOPMENT.md#native-scenarios) · [Native runner](../../README.md)
 
-Fixture sources for B42.21 multiplayer equipment ordering, trailer membership and animal timer checks. The common adapter owns the native run; `build.py` compiles/stages helpers and `verify.py` checks completed logs. Neither helper launches a game process.
+Fixture sources for multiplayer equipment ordering, trailer membership and animal timer checks. The common adapter owns the native run; `build.py` compiles/stages helpers and `verify.py` checks completed logs. Neither helper launches a game process.
 
-This fixture targets B42.21 with ZombieBuddy 2.3.4 and one client plus a dedicated server. SP, RU, Windows/Linux, physical input, WAN and existing saves are unsupported/unverified. Use fresh disposable saves only; never add these test mods to the production selection.
+Equipment and session helpers target B42.22.2 with ZombieBuddy 2.3.4. The `equipment-host` case passed on macOS arm64 through normal menu Host with an EN owner and a real RU joining observer. Dedicated cases retain one-client setup; SP, Windows/Linux, physical input, WAN and existing saves are unverified. Use fresh disposable saves only; never add these test mods to the production selection.
+
+The 42.22.2 equipment Host check passed ordinary delivery, retained-copy ordering, exact owner/server/observer item and hand state, native live drops and joint owned cleanup with verified snapshots and clean runtime diagnostics. The explicit `preload_toolkit_fonts: true` runner option loaded the selected candidate's early-font bootstrap; without it, gameplay passed but native startup font-page errors prevented acceptance.
+
+Ghost and timer helpers retain only their historical B42.21.0 revision `4a0e9546ec` fingerprints and 42.21 mod bounds. They are refused on 42.22.2. The builder requires every selected helper, including session cleanup, to approve the same exact input profile before compiling or creating output. Mixed equipment/ghost/timer selections, including `combined`, currently have no jointly approved engine profile and are refused. Historical results do not qualify new bytecode.
 
 ## Prepare offline
 
@@ -14,14 +18,14 @@ From the repository root, set `ANIMAL_GAME` to the directory containing your ins
 ANIMAL_RUN=$(mktemp -d)
 python3 tests/native_queue/contributions/animal-trailer/build.py \
   --game "$ANIMAL_GAME" --jdk "$ANIMAL_JDK" --patch-jar "$ANIMAL_PATCH" \
-  --scenario combined --output "$ANIMAL_RUN/fixtures"
+  --scenario equipment --output "$ANIMAL_RUN/fixtures"
 python3 -m unittest discover \
   -s tests/native_queue/contributions/animal-trailer -p 'test_*.py'
 ```
 
-PowerShell: use `py -3`, `$env:ANIMAL_GAME`, `$env:ANIMAL_JDK`, `$env:ANIMAL_PATCH` and a new temporary output path. All CLI paths are explicit. The output must not exist; the builder refuses to merge into a profile. A failed build can leave this new disposable output for inspection. It validates three exact engine class hashes, compiles Java for release 25, and parses the generated Lua with stock Kahlua without executing it. No game, Workshop files, saves, profiles, credentials or JARs are stored in Git.
+PowerShell: use `py -3`, `$env:ANIMAL_GAME`, `$env:ANIMAL_JDK`, `$env:ANIMAL_PATCH` and a new temporary output path. All CLI paths are explicit. The output must not exist; the builder refuses to merge into a profile. A failed build can leave this new disposable output for inspection. It validates every selected probe against its exact engine profile in the manifest, compiles Java for release 25, and parses the generated Lua with stock Kahlua without executing it. No game, Workshop files, saves, profiles, credentials or JARs are stored in Git.
 
-Output contains `mods/` and `runtime-manifest.json` with ordered helper IDs and per-JAR hashes. All Java dependencies are externally supplied. The patch JAR is a compile dependency; it is **not copied or enabled automatically**, allowing the equipment negative control to run without it.
+Output contains `mods/` and `runtime-manifest.json` with the selected engine profile, ordered helper IDs and per-JAR hashes. All Java dependencies are externally supplied. The patch JAR is a compile dependency; it is **not copied or enabled automatically**, allowing the equipment negative control to run without it.
 
 ## Fixture setup contract
 
@@ -33,20 +37,23 @@ Output contains `mods/` and `runtime-manifest.json` with ordered helper IDs and 
 
 | `--scenario` | Helper(s) | Production setup | Pass condition |
 |---|---|---|---|
+| `equipment-host` (common runner case) | AnimalHandsRace + AnimalSessionProbe | Java Patches >=0.1.5, fresh menu Host and EN/RU clients | First grant follows ordinary native delivery, later grants use the retained-copy order probe; the joining observer confirms exact item/animal IDs in both hands and every live drop before the owner continues; both clients confirm owned cleanup |
 | `equipment` | AnimalHandsRace | Fixed: Java Patches >=0.1.5; negative control: omit it | Real Equip processed before the real animal grant, then three exact held animals and live drops; negative control instead proves animals stranded in both inventories with empty hands |
-| `ghost` | AnimalReplayProbe | Java Patches >=0.1.5 | Separate headless JVMs check the original and production-woven decoders. Live replay keeps production patches enabled and repairs membership on repeated location-3 snapshots without changing item/animal IDs, hands, neighbor count or capacity; all three native drops succeed |
-| `timer` | AnimalTimerProbe | Java Patches >=0.1.5 for stable grabs; compare third-party timer mod absent/present | Direct periodic native sends target exactly the three seeded online IDs: baseline `[0,0,N]`, fixed `[N,N,N]`, `N>0`; all three real grabs/drops succeed |
-| `combined` | AnimalHandsRace + AnimalTimerProbe | Same production setup as timer | Both controlled grant ordering and timer criteria, with three successful native grabs/drops |
+| `ghost` (42.21 only) | AnimalReplayProbe | Java Patches >=0.1.5 | Separate headless JVMs check the original and production-woven decoders. Live replay keeps production patches enabled and repairs membership on repeated location-3 snapshots without changing item/animal IDs, hands, neighbor count or capacity; all three native drops succeed |
+| `timer` (42.21 only) | AnimalTimerProbe | Java Patches >=0.1.5 for stable grabs; compare third-party timer mod absent/present | Direct periodic native sends target exactly the three seeded online IDs: baseline `[0,0,N]`, fixed `[N,N,N]`, `N>0`; all three real grabs/drops succeed |
+| `combined` | AnimalHandsRace + AnimalTimerProbe | Refused: equipment and timer currently require different approved engine inputs | Historical criteria retained for log inspection; no current mixed-build admission |
 
-Example result check for the combined fixed run:
+Example result check for a dedicated equipment fixed run:
 
 ```sh
 python3 tests/native_queue/contributions/animal-trailer/verify.py \
   --server-log "$ANIMAL_RUN/server-launch.log" \
-  --client-log "$ANIMAL_RUN/client-launch.log" --scenario combined
+  --client-log "$ANIMAL_RUN/client-launch.log" --scenario equipment
 ```
 
-Use `--timer starved` for a timer/combined run without `AnimalTrailerSyncMPFix`. Use `--scenario equipment --hands missing` for the vanilla equipment negative control. A missing control must still finish all three real attempts and inventory/ground audits. `verify.py` rejects incomplete runs, wrong identities, missing native drops, failed grant-order coverage and timer counts for unrelated animals. Unit tests use synthetic log strings only to test this checker; they are not native-game evidence.
+For historical timer log inspection, use `--timer starved` without `AnimalTrailerSyncMPFix`. Use `--scenario equipment --hands missing` for the vanilla equipment negative control. A missing control must still finish all three real attempts and inventory/ground audits. `verify.py` rejects incomplete runs, wrong identities, missing native drops, failed grant-order coverage and timer counts for unrelated animals. Unit tests use synthetic log strings only to test this checker; they are not native-game evidence.
+
+For `equipment-host`, pass `--suite animal-trailer --kind mp --mode native --cases equipment-host` to the common runner with `mp_host: true` and an explicit `patch_jar` in `--config`. Use the explicit `preload_toolkit_fonts: true` option when qualifying the selected early-font bootstrap; the runner validates its preload metadata. The candidate mod source must match that JAR. The fixture uses the common startup menu lifecycle, restores both players through native server teleport, and bounds observer arrival, state replication and return. It does not construct sockets or serialize fabricated gameplay packets. The isolated Java copy check exercises native field objects without claiming native gameplay coverage.
 
 ## Reproduced problems and gotchas
 

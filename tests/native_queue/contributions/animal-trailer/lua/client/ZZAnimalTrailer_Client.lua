@@ -1,4 +1,9 @@
 local cfg=assert(AnimalTrailerFixtureConfig, "missing generated fixture configuration")
+if cfg.hostPeers then
+ local reader=assert(getFileReader('smoke-user.txt',false),'missing runner client identity')
+ cfg.role=reader:readLine();reader:close()
+ assert(cfg.role=='client1' or cfg.role=='client2','unexpected runner client identity')
+end
 
 local function whereabouts(p,ids)
  local items=p:getInventory():getItems();local inv={}
@@ -15,14 +20,14 @@ require 'ISUI/ISVehicleAnimalUI'
 local connecting,advanced,ingame=false,false,false
 local function log(s) print('[ANIMAL_TRAILER] CLIENT '..s) end
 Events.OnMainMenuEnter.Add(function()
- if connecting or isClient() or not cfg.connect then return end;connecting=true
+ if cfg.hostPeers or connecting or isClient() or not cfg.connect then return end;connecting=true
  local c=cfg.connect
  assert(c.username and c.password and c.port, 'runner must provide fixture login and port')
  ConnectToServer.instance:connect(MainScreen.instance,'Animal trailer test',c.username,c.password,c.host or '127.0.0.1','',tostring(c.port),'',false,true,1)
 end)
 Events.OnConnected.Add(function() connecting=true;log('CONNECTED') end)
 Events.OnPreUIDraw.Add(function()
- if not connecting or advanced or isIngameState() then return end
+ if cfg.hostPeers or not connecting or advanced or isIngameState() then return end
  if MainScreen.instance.charCreationProfession:getIsVisible() or MapSpawnSelect.instance:getIsVisible() then
   advanced=true;MapSpawnSelect.instance:useDefaultSpawnRegion();MapSpawnSelect.instance:setVisible(false)
   MainScreen.instance.charCreationProfession:onOptionMouseDown({internal='NEXT'});MainScreen.instance.charCreationMain:onOptionMouseDown({internal='NEXT'})
@@ -34,6 +39,7 @@ local Events=Session and Session.events or Events
 local sendClientCommand=Session and function(module,command,args) Session.send(command,args) end or sendClientCommand
 local fixture,index,phase,at,lastReady=nil,1,'waiting',0,0
 local equipment=not Session or Session.case:find('equipment') or Session.case:find('combined')
+local function controlled() return equipment and not (cfg.hostPeers and index==1) end
 local ghost=not Session or Session.case=='ghost'
 local movement=require 'QueueAnimalMovement'
 local reset,drainAt,setup
@@ -119,12 +125,12 @@ require('QueuePreflight').onTick(Events,function()
   local entry=movement.entry(v)
   log('QUEUE index='..index..' target='..a:getAnimalID()..' ids='..table.concat(ids,',')
    ..' entryDistance='..math.max(math.abs(p:getX()-entry:getX()),math.abs(p:getY()-entry:getY())))
-  if equipment and animalHandsRaceArm then log('ORDER_ARM '..animalHandsRaceArm(p)) end;ISVehicleAnimalUI.onGrabAnimal({character=p,vehicle=v},a);phase='acting';at=now;drainAt=nil
+  if controlled() and animalHandsRaceArm then log('ORDER_ARM '..animalHandsRaceArm(p)) else if cfg.hostPeers then log('ORDER_ORDINARY index='..index) end end;ISVehicleAnimalUI.onGrabAnimal({character=p,vehicle=v},a);phase='acting';at=now;drainAt=nil
  elseif phase=='dropping' and now-at>cfg.waitAfterDropMs then sendClientCommand('AnimalTrailerBaseline','VerifyDrop',{index=index});phase='dropverifying'
  elseif phase=='acting' then
   if #q.queue~=0 then drainAt=nil;return end
   drainAt=drainAt or now
-  local status=equipment and animalHandsRaceStatus and animalHandsRaceStatus()
+  local status=controlled() and animalHandsRaceStatus and animalHandsRaceStatus()
   if status and not (status:find('armed=false pending=-1 ',1,true) and status:match(' releases=1 ') and status:match(' echoedAnimal=%d+ ')) then
    if now-drainAt>15000 then
     if Session then Session.quarantine('native equip echo/release deadline') else error('native equip echo/release deadline') end
@@ -173,5 +179,5 @@ end
 end
 if cfg.cases then
  local session=require 'QueueAnimalLifecycle'
- session.start(cfg,createFixture,false)
+ session.start(cfg,cfg.hostPeers and cfg.role=='client2' and require('QueueAnimalObserver') or createFixture,false)
 else createFixture(nil) end

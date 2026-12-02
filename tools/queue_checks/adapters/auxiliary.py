@@ -12,6 +12,7 @@ from .. import preparation_process
 
 ANIMAL_CASES = {
     'equipment-fixed': ('equipment', 'shared', 'held'),
+    'equipment-host': ('equipment', 'shared', 'held'),
     'equipment-missing': ('equipment', 'shared', 'missing'),
     'ghost': ('ghost', 'shared', 'held'),
     'timer-shared': ('timer', 'shared', 'held'),
@@ -39,6 +40,9 @@ def definitions():
                          'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
                                     'kinds': [kind], 'languages': languages, 'modes': ['toolkit', 'native']}
                                    for case in cases]}
+    for case in result['animal-trailer']['cases']:
+        if case['id'] == 'equipment-host':
+            case.update(clients=2, languages=['EN', 'RU'])
     result['item-tags']['window_size'] = [1280, 900]
     result['inventory-presentation']['window_size'] = [1280, 900]
     result['smart-deposit']['window_size'] = [1280, 900]
@@ -117,8 +121,9 @@ def validate_selection(selection):
                             or any(selection.get('options', {}).get(key) for key in ('seed_run', 'world_template', 'startup_connection', 'mp_host'))):
         raise ValueError('Storage shared session requires fresh one-client SP with inventory-work first')
     selected_specs = [row for row in spec['cases'] if row['id'] in cases]
-    if any(selection['kind'] not in case['kinds'] or len(selection['languages']) != 1
-           or selection['languages'][0] not in case['languages'] for case in selected_specs):
+    animal_host = suite == 'animal-trailer' and cases == ['equipment-host']
+    if any(selection['kind'] not in case['kinds'] or (selection['languages'] != ['EN', 'RU'] if animal_host else
+           len(selection['languages']) != 1 or selection['languages'][0] not in case['languages']) for case in selected_specs):
         raise ValueError('Unsupported kind/language for ' + suite)
     if suite == 'storage-profile' and cases == ['inventory-food-age'] or suite == 'smart-deposit':
         options = selection.get('options', {})
@@ -143,8 +148,13 @@ def validate_selection(selection):
             _path_value(selection, key)
     if suite == 'animal-trailer':
         _path_value(selection, 'patch_jar')
-        if type(selection.get('clients', 1)) is not int or selection.get('clients', 1) != 1:
-            raise ValueError('Animal fixtures require one actual client')
+        host = cases == ['equipment-host']
+        if (type(selection.get('clients', 1)) is not int or selection.get('clients', 1) != (2 if host else 1)
+                or host and (selection.get('options', {}).get('mp_host') is not True
+                             or any(selection.get('options', {}).get(key) for key in ('seed_run', 'world_template', 'startup_connection')))):
+            raise ValueError('Animal equipment-host requires fresh menu Host and two clients; other animal cases require one actual client')
+        if 'equipment-host' in cases and not host:
+            raise ValueError('Animal equipment-host must run in its own fresh session')
         environments = {case == 'equipment-missing' for case in cases}
         timers = {ANIMAL_CASES[case][0] in ('timer', 'combined') and ANIMAL_CASES[case][1] == 'shared' for case in cases}
         if len(environments) != 1 or len(timers) != 1 or len(cases) > 1 and cases[0] == 'equipment-missing':
@@ -192,8 +202,10 @@ def sources(project, selection):
         paths += [_path(selection, key, executable=True) for key in ('ffmpeg', 'ffprobe')]
     if selection['suite'] == 'animal-trailer':
         paths.append(_path(selection, 'patch_jar'))
-        if len(selection['cases']) > 1:
+        if len(selection['cases']) > 1 or selection['cases'] == ['equipment-host']:
             paths.append(Path(project) / 'tests/native_queue/support/QueueFixtureSession.lua')
+        if selection['cases'] == ['equipment-host']:
+            paths.extend(Path(project) / 'tests/native_queue' / relative for relative in ('startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua', 'health/shared/QueueHealthEvents.lua'))
     if selection['suite'] == 'storage-profile' and len(selection['cases']) > 1:
         paths.append(Path(project) / 'tests/native_queue/support/QueueFixtureSession.lua')
     if (selection['suite'] == 'storage-profile' and selection['cases'] == ['inventory-food-age']
@@ -297,7 +309,7 @@ require('QueuePreflight').onGameStart(Events,function() require('QueuePreflight'
                 raise ValueError('AnimalTrailerSyncMPFix must contain the exact tested 1.3 JAR')
         staged = Path(output) / 'animal-fixtures'
         builder = _load(intake / 'build.py')
-        if len(selection['cases']) > 1:
+        if len(selection['cases']) > 1 or selection['cases'] == ['equipment-host']:
             builder.build(Path(game), Path(jdk), _path(selection, 'patch_jar'), staged, scenario, cases=selection['cases'], processes=preparation_process)
         else:
             builder.build(Path(game), Path(jdk), _path(selection, 'patch_jar'), staged, scenario, processes=preparation_process)
@@ -305,12 +317,22 @@ require('QueuePreflight').onGameStart(Events,function() require('QueuePreflight'
         fixture['mods'] = manifest['helper_mod_ids']
         fixture['server_ready'] = '[ANIMAL_TRAILER] SERVER READY'
         fixture['failure_markers'] = ['[ANIMAL_TRAILER] CLIENT MISSING ']
-        if len(selection['cases']) > 1:
+        if len(selection['cases']) > 1 or selection['cases'] == ['equipment-host']:
             fixture['failure_markers'].append('[QUEUE_SESSION] QUARANTINE ')
-        for cache in caches:
+        for role, settings in runtime['roles'].items():
+            cache = Path(settings['cache'])
             for identifier in fixture['mods']:
                 shutil.copytree(staged / 'mods' / identifier, cache / 'mods' / identifier)
             config = cache / 'mods/AnimalTrailerBaseline/42/media/lua/shared/ZAnimalTrailerConfig.lua'
+            if selection['cases'] == ['equipment-host']:
+                config.write_text(config.read_text() + 'AnimalTrailerFixtureConfig.hostPeers=true\n', encoding='utf-8')
+                lua = cache / 'mods/AnimalTrailerBaseline/42/media/lua'
+                for relative in ('startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua', 'health/shared/QueueHealthEvents.lua'):
+                    source = Path(project) / 'tests/native_queue' / relative
+                    destination = lua / source.parent.name / source.name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination)
+                continue
             username = 'client1' if len(selection['cases']) > 1 else 'animal-fixture'
             config.write_text(config.read_text() + 'AnimalTrailerFixtureConfig.connect={host="127.0.0.1",port=' + str(selection['ports'][0]) + ',username="' + username + '",password="isolated-native-only"}\n', encoding='utf-8')
     for cache in caches:
@@ -327,7 +349,7 @@ def complete(selection, role, text):
     if selection['suite'] == 'storage-profile' and selection['cases'] == ['inventory-food-age']:
         intake = _intake(Path(__file__).resolve().parents[3], 'storage-profile')
         return _load(intake / 'food_age_verify.py').complete(text, selection, role)
-    if selection['suite'] in ('animal-trailer', 'storage-profile') and len(selection['cases']) > 1:
+    if selection['suite'] in ('animal-trailer', 'storage-profile') and (len(selection['cases']) > 1 or selection['cases'] == ['equipment-host']):
         return bool(re.search(r'\[QUEUE_SESSION\] COMPLETE case=' + re.escape(selection['cases'][-1]) + ' epoch=' +
                               str(len(selection['cases'])) + ' actor=' + re.escape(role) + r' cases=' + str(len(selection['cases'])) + r'(?:\s|$)', text))
     marker = {'video-recording': '[VIDEO_TEST] PASSED', 'item-tags': '[QM_SCREEN] COMPLETE',
@@ -480,6 +502,8 @@ def verify(root, selection, catalog):
     suite = selection['suite']
     project = Path(__file__).resolve().parents[3]
     intake = _intake(project, suite)
+    if suite == 'animal-trailer' and selection['cases'] == ['equipment-host']:
+        return _load(intake / 'host_verify.py').verify(root, selection)
     if suite == 'animal-trailer' and len(selection['cases']) > 1:
         return _verify_animal_session(root, selection, intake)
     if suite == 'storage-profile' and len(selection['cases']) > 1:

@@ -1,10 +1,8 @@
 {
   "schema": 1,
   "id": "animal-trailer",
-  "integration": "common-adapter-integrated; fresh native run pending",
+  "integration": "42.22.2 equipment-host native verified; ghost/timer retain historical 42.21-only guards",
   "engine": {
-    "build": "42.21.0",
-    "revision": "4a0e9546ec",
     "jdk_min": 25,
     "bytecode_target": 25,
     "python_min": "3.10",
@@ -48,25 +46,38 @@
       "mod_id": "AnimalSessionProbe",
       "package": "net.alexredby.animalsessionprobe",
       "source": "java/session/Main.java",
-      "effect": "Positions the fixture actor through native server teleport and removes only exact fixture-owned dropped animals through native world removal and synchronization deletion; no production state toggles."
+      "effect": "Positions the fixture actor through native server teleport and removes only exact fixture-owned dropped animals through native world removal and synchronization deletion; no production state toggles.",
+      "engine_inputs": [
+        "42.21.0",
+        "42.22.2"
+      ]
     },
     "equipment": {
       "mod_id": "AnimalHandsRace",
       "package": "net.alexredby.animalhandsrace",
       "source": "java/equipment/Main.java",
-      "effect": "Delays real decoded grant until actual Equip handler exits; copies reused packet fields, preserves packet values and native handlers."
+      "effect": "Retains only real decoded trailer grants until the actual Equip handler exits; copies native ConnectionPlayer fields without re-encoding decoded IDs and preserves handler bodies and values.",
+      "engine_inputs": [
+        "42.22.2"
+      ]
     },
     "ghost": {
       "mod_id": "AnimalReplayProbe",
       "package": "net.alexredby.animalreplayprobe",
       "source": "java/ghost/Main.java",
-      "effect": "Replays late trailer location=2 then authoritative item location=3 through real decoder without changing production flags; verifies exact membership, capacity, repair and identities."
+      "effect": "Replays late trailer location=2 then authoritative item location=3 through real decoder without changing production flags; verifies exact membership, capacity, repair and identities.",
+      "engine_inputs": [
+        "42.21.0"
+      ]
     },
     "timer": {
       "mod_id": "AnimalTimerProbe",
       "package": "net.alexredby.animaltimerprobe",
       "source": "java/timer/Main.java",
-      "effect": "Observation only: counts direct BaseVehicle.update sends, excludes nested animal update sends."
+      "effect": "Observation only: counts direct BaseVehicle.update sends, excludes nested animal update sends.",
+      "engine_inputs": [
+        "42.21.0"
+      ]
     }
   },
   "scenarios": {
@@ -105,12 +116,46 @@
     }
   },
   "source_validation": {
-    "original_sources_native_tested": "2026-10-15",
-    "portable_adaptation_native_retested": false
+    "equipment_host": {
+      "engine": "42.22.2",
+      "native_tested": "2026-12-03",
+      "ordinary_delivery": true,
+      "retained_grant_order": true,
+      "joining_observer_exact_state": true,
+      "joint_owned_cleanup": true,
+      "runtime_clean_with": "explicit preload_toolkit_fonts=true"
+    },
+    "historical_ghost_timer": {
+      "engine": "42.21.0",
+      "original_sources_native_tested": "2026-10-15",
+      "portable_adaptation_native_retested": false,
+      "42.22_admission": false
+    }
   },
-  "class_sha256": {
-    "zombie/vehicles/BaseVehicle.class": "e7ade19e1e6f66450bef2bd37e52b2afccc7377c4e4571d0fa39435ecdb55661",
-    "zombie/characters/NetworkPlayerAI.class": "46df5ede124384e10a848fe9eb6f6ba06cccbb3cc74f51e5e9b0306cd80a628a",
-    "zombie/network/packets/EquipPacket.class": "35e25895c725c3154d0f1e4b3217c7e19795ed1296441dbcea9283026ec5da89"
+  "engine_inputs": {
+    "42.21.0": {
+      "build": "42.21.0",
+      "revision": "4a0e9546ec",
+      "version_min": "42.21",
+      "version_max": "42.21",
+      "class_sha256": {
+        "zombie/vehicles/BaseVehicle.class": "e7ade19e1e6f66450bef2bd37e52b2afccc7377c4e4571d0fa39435ecdb55661",
+        "zombie/characters/NetworkPlayerAI.class": "46df5ede124384e10a848fe9eb6f6ba06cccbb3cc74f51e5e9b0306cd80a628a",
+        "zombie/network/packets/EquipPacket.class": "35e25895c725c3154d0f1e4b3217c7e19795ed1296441dbcea9283026ec5da89"
+      }
+    },
+    "42.22.2": {
+      "build": "42.22.2",
+      "revision": "3d39148846",
+      "version_min": "42.22",
+      "version_max": "42.22",
+      "class_sha256": {
+        "zombie/vehicles/BaseVehicle.class": "354b166db919f8de692a5327b7afd01fefdbfb8021f0c99e2b2b44a3fe606de3",
+        "zombie/characters/NetworkPlayerAI.class": "366bfdcd71006ba898845c504a3482d7aa3665c9ead3c293a349e0bf13be553c",
+        "zombie/network/packets/EquipPacket.class": "4b47f5fe7f60eb5c659291f6f4117a332790d970414e9050109002d851493e17",
+        "zombie/network/packets/character/AnimalCommandPacket.class": "fec0514e2efaf8a036222a069c3eef0ad3c1e7f268ad2237e1513b84cf77449a",
+        "zombie/network/fields/character/ConnectionPlayer.class": "de2a38e738bc7fb888c04432e6a9290d52e7393b43485364c297cb5bf476252b"
+      }
+    }
   }
 }

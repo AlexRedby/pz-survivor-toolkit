@@ -11,7 +11,9 @@ import zombie.inventory.InventoryItem;
 import zombie.inventory.types.AnimalInventoryItem;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
-import zombie.network.fields.character.PlayerID;
+import zombie.network.fields.character.ConnectionPlayer;
+import zombie.network.fields.character.AnimalID;
+import zombie.network.fields.vehicle.VehicleID;
 import zombie.network.packets.EquipPacket;
 import zombie.network.packets.character.AnimalCommandPacket;
 
@@ -30,9 +32,34 @@ public final class Main {
         return "player=" + player.getOnlineID() + " primary=" + id(player.getPrimaryHandItem())
             + " secondary=" + id(player.getSecondaryHandItem());
     }
-    public static IsoPlayer player(EquipPacket packet) {
-        PlayerID field = Accessor.tryGet(packet, "player", (PlayerID)null);
-        return field == null ? null : field.getPlayer();
+    public static <T> T field(Object packet, String name, Class<T> type) {
+        Object value = Accessor.tryGet(packet, name, (Object)null);
+        if (!type.isInstance(value))
+            throw new IllegalStateException("animal equipment fixture expected " + packet.getClass().getName()
+                + "." + name + " as " + type.getName() + "; actual="
+                + (value == null ? "null" : value.getClass().getName()));
+        return type.cast(value);
+    }
+    public static ConnectionPlayer playerField(Object packet) {
+        return field(packet, "player", ConnectionPlayer.class);
+    }
+    public static IsoPlayer player(EquipPacket packet) { return playerField(packet).getPlayer(); }
+    public static AnimalCommandPacket retainedCopy(AnimalCommandPacket packet) {
+        if (packet.type != AnimalCommandPacket.Type.RemoveAndGrabAnimalFromTrailer)
+            throw new IllegalArgumentException("only decoded trailer grants may be retained");
+        var copy = new AnimalCommandPacket();
+        copy.type = packet.type;
+        field(copy, "animalId", AnimalID.class).copy(field(packet, "animalId", AnimalID.class));
+        // ConnectionPlayer.set re-encodes local index/online ID. Copy the native decoded
+        // field instead, retaining both the resolved player and exact received ID.
+        playerField(copy).copy(playerField(packet));
+        var vehicle = field(packet, "vehicleId", VehicleID.class);
+        var retainedVehicle = field(copy, "vehicleId", VehicleID.class);
+        retainedVehicle.set(vehicle.getVehicle());
+        retainedVehicle.setID(vehicle.getID());
+        copy.flags = packet.flags; copy.x = packet.x; copy.y = packet.y; copy.z = packet.z;
+        copy.item = packet.item;
+        return copy;
     }
     @LuaMethod(name="animalHandsRaceArm", global=true)
     public static String arm(IsoPlayer owner) {
@@ -71,15 +98,15 @@ public final class Main {
     public static boolean defer(AnimalCommandPacket packet, UdpConnection connection) {
         if (!GameClient.client || releasing || !armed || pending != null
             || packet.type != AnimalCommandPacket.Type.RemoveAndGrabAnimalFromTrailer
-            || packet.playerId.getPlayer() != target) return false;
-        if (packet.item == null) { log("NULL_INCOMING_ITEM " + state(target)); return false; }
+            || playerField(packet).getPlayer() != target) return false;
+        if (!(packet.item instanceof AnimalInventoryItem)) {
+            log("UNEXPECTED_INCOMING_ITEM type=" + (packet.item == null ? "null" : packet.item.getClass().getName()) + " " + state(target));
+            return false;
+        }
         // Copy parsed fields because IConnection reuses its packet singleton on the next receive.
-        var copy = new AnimalCommandPacket();
-        copy.set(packet.type, packet.animalId.getAnimal(), target, packet.vehicleId.getVehicle(), packet.item);
-        copy.animalId.copy(packet.animalId); copy.playerId.copy(packet.playerId);
-        copy.flags = packet.flags; copy.x = packet.x; copy.y = packet.y; copy.z = packet.z;
+        var copy = retainedCopy(packet);
         pending = copy; pendingConnection = connection;
-        log("DEFER item=" + id(copy.item) + " animal=" + copy.animalId.getID() + " " + state(target));
+        log("DEFER item=" + id(copy.item) + " animal=" + field(copy, "animalId", AnimalID.class).getID() + " " + state(target));
         if (echoedAnimalId == id(copy.item)) {
             // Equip won the race naturally before this command reached its handler.
             log("NATURAL_EQUIP_FIRST item=" + id(copy.item));
