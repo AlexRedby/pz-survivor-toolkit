@@ -17,8 +17,6 @@
 
 - [ ] Diagnose the existing B42.22.2 failure in `test_action_queue_wring` for removal of worn clothing. The native Unequip row no longer satisfies the asserted edit contract. Verify the expected contract before changing the test.
 
-- [ ] Replace deprecated `Unsafe.objectFieldOffset`/`putObject` in `EquipEventDispatchChecks`' counterfeit enum fixture while retaining the same-name/different-identity negative control. Focused native builds currently emit Kotlin deprecation warnings for that fixture; verify a warning-free supported construction without weakening enum identity checks.
-
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.

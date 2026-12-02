@@ -1,5 +1,7 @@
 package net.alexredby.pztoolkitjavapatches
 
+import java.lang.invoke.MethodHandles
+import java.lang.invoke.MethodType
 import java.util.ArrayList
 import sun.misc.Unsafe
 import zombie.characters.IsoPlayer
@@ -235,6 +237,17 @@ object EquipEventDispatchChecks {
         nested=saved
     }
 
+    private fun duplicateScriptType(): ComponentType {
+        val type = ComponentType::class.java
+        val script = ComponentType.Script
+        val signature = MethodType.methodType(
+            Void.TYPE, String::class.java, Integer.TYPE, java.lang.Short.TYPE,
+            Class::class.java, Class::class.java, Integer.TYPE
+        )
+        val constructor = MethodHandles.privateLookupIn(type, MethodHandles.lookup()).findConstructor(type, signature)
+        return constructor.invokeWithArguments(script.name, script.ordinal, script.GetID(), script.GetComponentClass(), null, 0) as ComponentType
+    }
+
     private fun nativeQuietChecks(env: KahluaTableImpl, thread: KahluaThread) {
         val unsafe=Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible=true }.get(null) as Unsafe
         fun set(type: Class<*>, key: String, owner: Any, value: Any?) = type.getDeclaredField(key).apply { isAccessible=true }.set(owner,value)
@@ -298,15 +311,10 @@ object EquipEventDispatchChecks {
         list.add(component);indexed[ComponentType.Script.GetID().toInt()]=component
         check(value()==true) { "native Script-only manager short circuit was not recognized" }
         set(Component::class.java,"owner",component,two);check(value()==false);set(Component::class.java,"owner",component,one)
-        val counterfeit=unsafe.allocateInstance(ComponentType::class.java) as ComponentType
-        val nameOffset=unsafe.objectFieldOffset(Enum::class.java.getDeclaredField("name"))
-        unsafe.putObject(counterfeit,nameOffset,"Script")
-        val fakeId=(ComponentType.Script.GetID()+1).toShort()
-        ComponentType::class.java.getDeclaredField("id").apply { isAccessible=true }.setShort(counterfeit,fakeId)
+        val counterfeit = duplicateScriptType()
+        check(counterfeit !== ComponentType.Script && counterfeit.name == ComponentType.Script.name)
         set(Component::class.java,"componentType",component,counterfeit)
-        indexed[ComponentType.Script.GetID().toInt()]=null;indexed[fakeId.toInt()]=component
         check(value()==false) { "Same-name counterfeit component type borrowed native Script authority" }
-        indexed[fakeId.toInt()]=null;indexed[ComponentType.Script.GetID().toInt()]=component
         set(Component::class.java,"componentType",component,ComponentType.Attributes);check(value()==false)
         set(Component::class.java,"componentType",component,ComponentType.Script)
         list.add(component);check(value()==false);list.size=1
