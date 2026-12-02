@@ -25,7 +25,7 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify the interrupted Fitness workout and the completed workout control with the editor enabled and disabled in SP and menu Host.
+  - Verify interruption after a heavy item has actually been picked up or placed (R06) in SP and menu Host. Preserve its physical location and grip. Check that the stop schedules no additional pickup, return or re-equip.
   - Qualify the knife through the butcher-hook UI (hide, head, meat, bleeding with and without a vessel) and the dung rake through the world menu. Keep the actual products and tool wear after a stop.
   - Test the trough's ordinary pour from a vessel already in the main inventory and hutch floor cleaning with a borrowed mop. Check the actual fluid consumption and remaining dirt if supplies run out.
   - Establish successful lure behavior when an animal reaches the bait. SP stops the action at that point and Host completes it. Preserve the actual bait consumption and distinguish this outcome from a player's early cancellation.
