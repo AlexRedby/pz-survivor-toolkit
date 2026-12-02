@@ -24,7 +24,8 @@
 
 # Automatic restoration migration
 
-- [ ] Finish R10 in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
+- [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
+  - Verify both reading cancellation scopes after pickup from a shelf or worn bag (R04). Cancelling only the reader keeps the native queued return. Cancelling its group leaves the book in the main inventory. Preserve paid pages and independent commands in SP and menu Host.
   - Qualify completion-only returns in crafting and Fitness with the existing grouped cases.
   - Reconcile towel depletion with the completion-only policy. Confirm how the wet replacement is produced and where native interruption leaves it.
   - Qualify the remaining animal paths in the acceptance table, including knives on the butcher hook, a dung rake and care at the trough or hutch. Preserve partial native effects when interrupted.

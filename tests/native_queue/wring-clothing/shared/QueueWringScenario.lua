@@ -12,6 +12,11 @@ function S.control(case)
  if case=='worn-bag-toggle'then return 'toggle'end
  return false
 end
+function S.finalEditor(mode,case)
+ assert(mode=='native'or mode=='toolkit','unknown wring scenario mode')
+ local control=S.control(case)
+ return mode=='toolkit'and control~='cancel-toggle'and control~='toggle-off'
+end
 function S.baseCase(case)return S.control(case)and'worn-bag'or case end
 function S.producer(mode,role)
  assert(mode=='native'or mode=='toolkit','unknown wring scenario mode')

@@ -306,7 +306,7 @@ function F.verify(s)
   local restored=(name=='target'or s.ids.source.kind=='worn-bag'and name=='cancelled')and(s.ids.source.kind=='worn-bag'or s.ids.source.kind=='world')
   if s.ids.restoration and s.ids.mode=='native'and not s.ids.independentRestoration then restored=false end
   local stopped=s.ids.returnControl=='cancel'or s.ids.returnControl=='cancel-toggle'
-  if s.ids.returnControl and name=='target'then restored=stopped and s.ids.mode=='toolkit'or s.ids.independentRestoration and(s.ids.returnControl=='keep'or s.ids.returnControl=='toggle'or s.ids.returnControl=='toggle-off')end
+  if s.ids.returnControl and name=='target'then restored=not stopped and s.ids.independentRestoration and(s.ids.returnControl=='keep'or s.ids.returnControl=='toggle'or s.ids.returnControl=='toggle-off')end
   local expectedRoot=restored and 0 or 1
   local expectedActor=restored and s.ids.source.kind=='world'and 0 or 1
   if s.detachedSource and name=='cancelled'and(s.ids.mode=='toolkit'or s.ids.independentRestoration)then expectedActor=0 end

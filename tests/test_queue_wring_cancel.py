@@ -31,9 +31,12 @@ def active_sample(kind='sp', mode='toolkit', control='cancel'):
     value.update(accepted=True, policyMode='active' if enabled and stopping else False,
                  stopped=stopping, stopEvents=stops,
                  originalReturn=dict(actionRef=generated, allocated=False, events=[]),
-                 requiredRef='required-return' if enabled and stopping else False,
+                 requiredRef=False,
                  tailPreserved=enabled or not stopping, tailRef=tail['actionRef'],
                  lifecycleEvents=copy.deepcopy(events), settings=[], blocked=False, kept=False)
+    if enabled and control=='cancel-toggle':
+        spec = ids['items']['target']
+        value['blocked'] = dict(id=7,itemId=spec['id'],itemType=spec['type'],title=spec['type'],reason='producer',state='revoked')
     if not stopping:
         value['reenabledDuringBody'] = control == 'toggle'
         if enabled:
@@ -54,22 +57,18 @@ def active_sample(kind='sp', mode='toolkit', control='cancel'):
     if stopping:
         for snapshot in (row['client'], row['server'], final):
             snapshot['items']['target'].update(wetness=99, wetWeight=.12475,
-                counts=dict(actor=1, root=0, source=1) if enabled else dict(actor=1, root=1, source=0))
+                counts=dict(actor=1, root=1, source=0))
             if not enabled:
                 snapshot['items']['tail'].update(wetness=99, wetWeight=.12475)
-        if enabled:
-            from tests import test_queue_wring_clothing as fixtures
-            receipt = copy.deepcopy(fixtures.WringClothingRestorationProfileTests().sample('toolkit')[0]['prepared']['returns'][0])
-            receipt.update(actionRef='required-return', bodyStopped=True, bodySettled=False, tailStarted=False, tailRef=tail['actionRef'],
-                           duration=-1 if kind == 'mp' else 50)
-            row['prepared']['returns'] = [receipt]
-        else:
-            row['prepared']['returns']=[receipt for receipt in row['prepared']['returns'] if receipt['actionRef']!='native-return']
+        target_id=ids['items']['target']['id']
+        row['prepared']['returns']=[receipt for receipt in row['prepared']['returns'] if not any(item['id']==target_id for item in receipt['items'])]
+        value.update(returnStarts=0,nativeDrained=True,tailRemoved=True,stopSnapshot=copy.deepcopy(value['before']))
+        if not enabled:
             tail.update(started=False, progress=False)
             tail.pop('startedAt', None); tail.pop('rootAtStart', None)
     last = row['restoration']['samples'][-1]
     if enabled and control == 'cancel':
-        last.update(state='completed', plannedTransfers=0)
+        last.update(state='waived', plannedTransfers=0)
     elif control in ('toggle-off', 'toggle', 'cancel-toggle','cancel'):
         if not enabled and not stopping:
             from tests import test_queue_wring_clothing as fixtures
@@ -84,17 +83,17 @@ def active_sample(kind='sp', mode='toolkit', control='cancel'):
 
 
 class WringActiveControlTests(unittest.TestCase):
-    def test_required_cancel_return_does_not_become_original_body_planned_step(self):
+    def test_interrupted_body_waives_return_and_keeps_paid_root_item(self):
         result = active_sample()
         sample = result[0]['restoration']['samples'][-1]
-        self.assertEqual('completed', sample['state'])
+        self.assertEqual('waived', sample['state'])
         self.assertEqual(0, sample['plannedTransfers'])
         self.assertEqual([], a.check_case(*result))
         sample['plannedTransfers'] = 1
-        self.assertTrue(a.check_case(*result), 'fresh required cleanup cannot rewrite the original operation record')
+        self.assertTrue(a.check_case(*result), 'interrupted work cannot earn a planned cleanup transfer')
 
     def test_editor_toggles_preserve_exact_unpaid_notice_without_keep_or_inferred_return(self):
-        for control in ('toggle-off', 'toggle'):
+        for control in ('toggle-off', 'toggle', 'cancel-toggle'):
             result = active_sample(control=control)
             self.assertEqual([], a.check_case(*result))
             self.assertEqual('revoked', result[0]['returnControl']['blocked']['state'])
@@ -124,7 +123,7 @@ class WringActiveControlTests(unittest.TestCase):
             self.assertTrue(a.check_case(*changed), field)
         self.assertEqual([], a.check_case(*result))
 
-    def test_exact_native_stops_required_cleanup_and_real_editor_transitions(self):
+    def test_exact_native_stops_no_return_and_real_editor_transitions(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
                 for control in ('cancel', 'cancel-toggle', 'toggle-off', 'toggle'):
@@ -214,7 +213,7 @@ class WringActiveControlTests(unittest.TestCase):
             result = active_sample(mode=mode)
             result[0]['client']['items']['target']['counts'] = dict(actor=0, root=0, source=0)
             self.assertTrue(a.check_case(*result))
-        for field, value in (('requiredRef', 'native-return'), ('requiredRef', False), ('stopped', False),
+        for field, value in (('requiredRef', 'native-return'), ('requiredRef', 'invented-second-return'), ('stopped', False),
                              ('tailPreserved', False), ('bodyNative', 'foreign'), ('policyMode', 'pending'),
                              ('bodyUnchanged', False), ('blocked', dict(id=7)), ('kept', True)):
             result = active_sample(); result[0]['returnControl'][field] = value
@@ -222,18 +221,18 @@ class WringActiveControlTests(unittest.TestCase):
         for field, value in (('allocated', True), ('actionRef', 'foreign'), ('events', [dict(phase='perform')])):
             result = active_sample(); result[0]['returnControl']['originalReturn'][field] = value
             self.assertTrue(a.check_case(*result), field)
-        for mutation in ('missing', 'duplicate', 'old-ref', 'not-stopped', 'body-settled', 'tail-started', 'tail-ref', 'callback-replay', 'callback-episode'):
-            result = active_sample(); returns = result[0]['prepared']['returns']
-            if mutation == 'missing': returns.clear()
-            elif mutation == 'duplicate': returns += copy.deepcopy(returns)
-            elif mutation == 'old-ref': returns[0]['actionRef'] = result[0]['returnControl']['generatedRef']
-            elif mutation == 'not-stopped': returns[0]['bodyStopped'] = False
-            elif mutation == 'body-settled': returns[0]['bodySettled'] = True
-            elif mutation == 'tail-started': returns[0]['tailStarted'] = True
-            elif mutation == 'tail-ref': returns[0]['tailRef'] = 'foreign-tail'
-            elif mutation == 'callback-replay': returns[0]['events'] += copy.deepcopy(returns[0]['events'])
-            else: returns[0]['events'][-1]['nativeRef'] = 'foreign-return-episode'
-            self.assertTrue(a.check_case(*result), mutation)
+        from tests import test_queue_wring_clothing as fixtures
+        for control in ('cancel','cancel-toggle'):
+            result = active_sample(control=control)
+            invented = copy.deepcopy(fixtures.WringClothingRestorationProfileTests().sample('toolkit')[0]['prepared']['returns'][0])
+            result[0]['prepared']['returns'].append(invented)
+            self.assertTrue(a.check_case(*result), 'unfinished body cannot acquire any automatic return')
+            for field, value in (('returnStarts',1),('nativeDrained',False),('tailRemoved',False)):
+                result = active_sample(control=control);result[0]['returnControl'][field]=value
+                self.assertTrue(a.check_case(*result),field)
+            result = active_sample(control=control)
+            result[0]['returnControl']['stopSnapshot']['items']['target']['wetness']=10
+            self.assertTrue(a.check_case(*result),'stop callback cannot apply completion wetness')
 
     def test_disabled_editor_requires_actual_generation_transition_and_no_revival(self):
         for control in ('cancel-toggle', 'toggle-off', 'toggle'):
@@ -370,6 +369,66 @@ class WringStopProbeStagingTests(unittest.TestCase):
                     if enabled:
                         self.assertIn('javaPkgName=net.alexredby.wringstopprobe', (layer / 'mod.info').read_text())
                         self.assertEqual(b'probe', (layer / 'media/java/WringStopProbe.jar').read_bytes())
+
+
+def _split_return_sample(kind='sp', control='toggle'):
+    result=active_sample(kind,'native',control)
+    row=result[0];value=row['returnControl']
+    receipt=next(item for item in row['prepared']['returns'] if item['actionRef']==value['generatedRef'])
+    phases=('perform','complete')if kind=='sp'else('perform',)
+    native=receipt['events'][0]['nativeRef']
+    value['originalReturn']['events']=[dict(boundary=boundary,phase=phase,succeeded=boundary=='finish')
+        for phase in phases for boundary in ('begin','finish')]
+    receipt['events']=[dict(boundary='finish',phase=phase,succeeded=True,nativeRef=native)for phase in phases]
+    return result
+
+
+def _split_return_target(result):
+    value=result[0]['returnControl']
+    return next(row for row in result[0]['prepared']['returns'] if row['actionRef']==value['generatedRef'])
+
+
+class WringSplitOriginalReturnTests(unittest.TestCase):
+    def test_exact_native_original_dual_channel_preserves_evidence(self):
+        for kind in ('sp','mp'):
+            for control in ('toggle-off','toggle'):
+                result=_split_return_sample(kind,control);before=copy.deepcopy(result)
+                self.assertEqual([],a.check_case(*result))
+                self.assertEqual([],verify_capture(*capture(result)))
+                self.assertEqual(before,result)
+
+    def test_sparse_generic_channel_requires_both_authentic_complete_channels(self):
+        mutations=[
+            lambda r:r[0]['returnControl']['originalReturn'].update(allocated=False),
+            lambda r:r[0]['returnControl']['originalReturn'].update(actionRef='foreign'),
+            lambda r:r[0]['returnControl']['originalReturn']['events'].clear(),
+            lambda r:r[0]['returnControl']['originalReturn']['events'].append(copy.deepcopy(r[0]['returnControl']['originalReturn']['events'][0])),
+            lambda r:r[0]['returnControl']['originalReturn']['events'][0].update(boundary='finish'),
+            lambda r:r[0]['returnControl']['originalReturn']['events'][-1].update(succeeded=False),
+            lambda r:_split_return_target(r)['events'].pop(),
+            lambda r:_split_return_target(r)['events'].append(copy.deepcopy(_split_return_target(r)['events'][0])),
+            lambda r:_split_return_target(r)['events'][-1].update(succeeded=False),
+            lambda r:_split_return_target(r)['events'][-1].update(phase='stop'),
+            lambda r:_split_return_target(r)['events'][-1].update(nativeRef=False),
+        ]
+        for kind in ('sp','mp'):
+            for control in ('toggle-off','toggle'):
+                for mutation in mutations:
+                    result=_split_return_sample(kind,control);mutation(result)
+                    self.assertTrue(a.check_case(*result),(kind,control,mutation))
+        result=_split_return_sample();_split_return_target(result)['events'][-1]['nativeRef']='another-native'
+        self.assertTrue(a.check_case(*result))
+
+    def test_sparse_unrelated_native_returns_stay_rejected(self):
+        result=_split_return_sample()
+        original=result[0]['returnControl']['generatedRef']
+        other=next(item for item in result[0]['prepared']['returns'] if item['actionRef']!=original)
+        other['events']=[event for event in other['events'] if event['boundary']=='finish']
+        self.assertTrue(a.check_case(*result))
+        for control in ('cancel','cancel-toggle'):
+            result=active_sample('sp','native',control)
+            result[0]['prepared']['returns'][0]['events']=[event for event in result[0]['prepared']['returns'][0]['events'] if event['boundary']=='finish']
+            self.assertTrue(a.check_case(*result))
 
 
 if __name__ == '__main__':

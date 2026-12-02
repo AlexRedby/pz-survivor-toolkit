@@ -564,7 +564,7 @@ require('QueuePreflight').onTick(Events,function()
     local ok,value=pcall(profile.module.cleanupProof,state);if not ok then diagnostic('profile local cleanup sync pending');return end
     cleanupClient=value
    end
-   assert(PZSurvivorToolkit.Settings.actionQueue()==not native,'wring editor setting changed before final proof')
+   assert(PZSurvivorToolkit.Settings.actionQueue()==profile.scenario.finalEditor(config.mode,ids.case),'wring editor setting changed before final proof')
    profile.sample('final')
    local row={event='case',id=config.cases[index],status='passed',ids=ids,clientPlacement=proof,input=state.input,client=client,server=receipt,
     commands=commands,edit=edits,queueIdle=true,settleMilliseconds=now()-quiet}

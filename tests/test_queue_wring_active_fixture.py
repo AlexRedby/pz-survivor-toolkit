@@ -28,13 +28,15 @@ end
 local own=not select(2,...)
 fixtureDebt={id=81,itemId=7,itemType='Base.Socks_Ankle',title='Base.Socks_Ankle',reason='producer',state='revoked'}
 PZSurvivorToolkit.ActionQueueExecution.blockedReturns=function()
- if own and profile and profile.controlEvidence and(state.ids.returnControl=='toggle'or state.ids.returnControl=='toggle-off')then return{fixtureDebt}end
+ if own and profile and profile.controlEvidence and state.ids.returnControl~='cancel'then return{fixtureDebt}end
  return{}
 end
 profile={pendingReturn={body=body,action=returned,ref='original-optional'},
  controlTailRef='saved-tail',activeBodyRow={},activeTailRow={started=false,progress=false}}
 stopDetails=function(returned)return{source='disposable-jvm-stop',probeClass='net.alexredby.wringstopprobe.Main',
  nativeClass='zombie.characters.CharacterTimedActions.LuaTimedActionNew',callbackObserved=returned,callbackSucceeded=returned,callbackUnchanged=true}end
+player.getCharacterActions=function()return{contains=function(_,value)return queue.current==body and value==body.action end}end
+player.StopAllActionQueue=function()body.action.stopRequested=true end
 body.character=player;body.forceStop=function(self)assert(self==body);self.action.stopRequested=true end
 function deliverNativeStop()
  local self=body;assert(self.action.stopRequested);C.active.nativeStop(profile,state,self,self.action,'entry',false,stopDetails(false))
@@ -59,7 +61,7 @@ assert(profile.controlEvidence.stopped)
 assert(not pcall(C.active.nativeStop,profile,state,body,body.action,'returned',true,stopDetails(true)))
 """)
 
-    def test_accepted_cancel_requires_new_return_and_exact_stop(self):
+    def test_accepted_cancel_keeps_exact_root_pickup_and_rejects_all_returns(self):
         lua=self.runtime()
         lua.execute('''
 local original=body.action;C.begin(profile,state,queue,body,false,function()error('authority mutation')end,'saved-body')
@@ -71,15 +73,17 @@ C.active.nativeStop(profile,state,body,body.action,'entry',false,stopDetails(fal
 C.active.nativeStop(profile,state,body,body.action,'returned',true,stopDetails(true))
 assert(e.stopped and #e.stopEvents==2 and #e.lifecycleEvents==0 and profile.activeBodyRow.lifecycleEvents==e.lifecycleEvents)
 local new={Type='ISInventoryTransferAction',srcContainer=root,destContainer=source}
-C.active.started(profile,state,queue,new)
-local captured=C.returnRef(profile,new);new.action={};assert(C.returnRef(profile,new)==captured and captured~='original-optional')
+assert(not pcall(C.active.started,profile,state,queue,new))
+assert(e.returnStarts==1);e.returnStarts=0
+new.destContainer={};assert(not pcall(C.active.started,profile,state,queue,new),'foreign-destination transfer was missed')
+assert(e.returnStarts==1);e.returnStarts=0
 queue.queue={};queue.current=nil
 profile.activeTailRow.started=true;profile.activeTailRow.progress=true
-assert(C.ready(profile,state,queue,false)and e.requiredRef==captured and e.tailPreserved)
+assert(C.ready(profile,state,queue,false)and not e.requiredRef and e.tailPreserved)
 assert(body.action==original and #e.originalReturn.events==0)
 ''')
 
-    def test_native_stop_uses_real_force_stop_seam_and_loses_tail(self):
+    def test_native_stop_uses_real_stop_all_seam_and_loses_tail(self):
         lua=self.runtime(native=True)
         lua.execute('''
 C.begin(profile,state,queue,body,true,function()error('native control used mod cancellation')end,'saved-body')
@@ -156,6 +160,23 @@ C.begin(profile,state,queue,body,false,function()end,'saved-body')
 body.action={};assert(not pcall(C.active.lifecycle,profile,state,body,'finish','stop',true))
 assert(not pcall(C.active.started,profile,state,queue,returned))
 ''')
+
+    def test_live_final_editor_gate_preserves_intentional_disable_and_rejects_wrong_state(self):
+        from pathlib import Path
+        from lupa.lua51 import LuaRuntime, LuaError
+        shared=Path(__file__).parent/'native_queue/wring-clothing/shared'
+        lua=LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().scenario=lua.execute((shared/'QueueWringScenario.lua').read_text())
+        lua.execute("profile={scenario=scenario};config={};ids={};PZSurvivorToolkit={Settings={actionQueue=function()return actual end}}")
+        source=(shared.parent/'client/ZZWringClothing.lua').read_text()
+        gate=next(line.strip()for line in source.splitlines()if 'wring editor setting changed before final proof' in line)
+        for mode in ('native','toolkit'):
+            for case in ('worn-bag','worn-bag-cancel','worn-bag-cancel-toggle','worn-bag-toggle-off','worn-bag-toggle'):
+                expected=mode=='toolkit'and case not in ('worn-bag-cancel-toggle','worn-bag-toggle-off')
+                lua.globals().config.mode=mode;lua.globals().ids.case=case;lua.globals().actual=expected
+                lua.execute(gate)
+                lua.globals().actual=not expected
+                with self.assertRaises(LuaError,msg=(mode,case)):lua.execute(gate)
 
 
 if __name__=='__main__':unittest.main()

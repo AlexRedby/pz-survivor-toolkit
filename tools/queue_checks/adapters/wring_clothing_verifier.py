@@ -35,6 +35,38 @@ def _positive(value):
     return type(value) is int and value > 0
 
 
+def _split_original_return(receipt, row, selection):
+    """One native original return has complementary, separately captured channels.
+
+    ActiveControls owns its begin callback and stores the complete paired cycle.
+    The generic return observer still records its native finish callbacks. Admit
+    only that exact original action, never an arbitrary missing generic begin.
+    """
+    if (selection['mode'] != 'native'
+            or selection.get('options', {}).get('wring_restoration_provider') != 'native-returns'
+            or row['ids'].get('returnControl') not in ('toggle-off', 'toggle')):
+        return False
+    control = row['returnControl']; original = control['originalReturn']
+    if receipt['actionRef'] != control['generatedRef']:
+        return False
+    events = receipt['events']
+    if any(event.get('boundary') == 'begin' for event in events):
+        return False  # Historical fully paired generic receipts keep their strict path.
+    phases = ('perform', 'complete') if selection['kind'] == 'sp' else ('perform',)
+    expected = [dict(boundary=boundary, phase=phase, succeeded=boundary == 'finish')
+                for phase in phases for boundary in ('begin', 'finish')]
+    if (original['actionRef'] != receipt['actionRef'] or original['allocated'] is not True
+            or original['events'] != expected
+            or any(type(event.get('succeeded')) is not bool for event in original['events'])):
+        raise ValueError('split original return lacks its exact paired control callbacks')
+    native = events[0].get('nativeRef') if events else None
+    finishes = [dict(boundary='finish', phase=phase, succeeded=True, nativeRef=native) for phase in phases]
+    if (type(native) is not str or not native or events != finishes
+            or any(event.get('succeeded') is not True for event in events)):
+        raise ValueError('split original return native finish callbacks differ')
+    return True
+
+
 def _prepared(row, selection):
     value = row['prepared']; ids = row['ids']; editing = selection['mode'] == 'toolkit'
     if type(value) is not dict or value['sourceBag'] != ids['source']['bag'] or value['before'] != value['after']:
@@ -129,7 +161,7 @@ def _prepared(row, selection):
     if type(returns) is not list: raise ValueError('native return observation missing')
     target_id = ids['items']['target']['id']
     target_returns = [receipt for receipt in returns if any(item.get('id')==target_id for item in receipt.get('items',[]))]
-    if control in ('unavailable','intent') or control in ('toggle-off','toggle','keep') and editing or independent and control in ('cancel','cancel-toggle'):
+    if control in ('unavailable','intent') or control in ('toggle-off','toggle','keep') and editing or control in ('cancel','cancel-toggle'):
         if target_returns: raise ValueError('fenced unallocated return unexpectedly executed')
         wanted.pop(target_id,None)
     elif control == 'full':
@@ -145,14 +177,8 @@ def _prepared(row, selection):
     returned=set()
     for receipt in returns:
         if native_returns:
-            if _stopping(row) and any(member['id']==target_id for member in receipt['items']):
-                if (receipt.get('bodyStopped') is not True or receipt.get('bodySettled', False) is not False
-                    or receipt.get('tailStarted') is not False or receipt.get('tailRef') != commands[-1]['actionRef']):
-                    raise ValueError('required return started without exact native body stop')
-            elif receipt.get('bodySettled') is not True:
+            if receipt.get('bodySettled') is not True:
                 raise ValueError('generated return started before exact wring body settled')
-        if control in ('cancel', 'cancel-toggle') and not independent and receipt.get('actionRef') != row['returnControl']['requiredRef']:
-            raise ValueError('required cancellation return identity differs')
         if (type(receipt['actionRef']) is not str or not receipt['actionRef'] or receipt['type'] != 'ISInventoryTransferAction'
             or receipt['from'] != 'root' or receipt['toBag'] != value['sourceBag'] or receipt['allowMissing'] is not native_returns
             or not _number(receipt['duration']) or (receipt['duration'] != -1 if selection['kind'] == 'mp' else receipt['duration'] <= 0)):
@@ -166,6 +192,7 @@ def _prepared(row, selection):
         returned.update(item['id'] for item in members)
         events = receipt['events']
         if type(events) is not list or not events: raise ValueError('native P4 return callbacks missing')
+        if _split_original_return(receipt, row, selection): continue
         opened = {}; finished = False
         for event in events:
             key = (event['phase'], event['nativeRef'])
@@ -178,27 +205,7 @@ def _prepared(row, selection):
                 finished = finished or event['phase'] == 'perform'
             else: raise ValueError('unsuccessful/unpaired native P4 return callback')
         if opened or not finished: raise ValueError('native P4 return perform did not finish')
-        if control in ('cancel', 'cancel-toggle') and not independent:
-            _required_callbacks(receipt['events'])
     if returned != set(wanted): raise ValueError('native P4 return omitted exact borrowed identity')
-
-
-def _required_callbacks(events):
-    """A fresh required transfer has one native episode and no replayed phase."""
-    native = None; opened = None; finished = set()
-    for event in events:
-        phase, boundary, episode = event['phase'], event['boundary'], event['nativeRef']
-        if native is not None and episode != native:
-            raise ValueError('required return native episode changed')
-        native = episode
-        if boundary == 'begin' and opened is None and phase not in finished and event.get('succeeded', False) is False:
-            opened = phase
-        elif boundary == 'finish' and opened == phase and event.get('succeeded') is True:
-            opened = None; finished.add(phase)
-        else:
-            raise ValueError('required return replayed, overlapping or incomplete callback')
-    if opened is not None or 'perform' not in finished:
-        raise ValueError('required return never finished native perform')
 
 
 def _restoration(row, selection):
@@ -225,9 +232,7 @@ def _restoration(row, selection):
         if point == 'final' and (control in ('toggle-off','toggle','cancel-toggle') and not independent or independent and control in ('cancel','cancel-toggle')):
             state, planned = False, 0
         if point == 'final' and control == 'cancel' and not independent:
-            # Required cleanup owns a fresh token/record. This sample reads
-            # the original body's steps, whose optional return never ran.
-            planned = 0
+            state, planned = 'waived', 0
         wanted = dict(case=row['ids']['case'], point=point, loaded=False, selected=False, itemId=spec['id'], itemType=spec['type'],
                       state=state if toolkit else False, candidates=1 if toolkit else 0,
                       observedPreparation=toolkit, plannedTransfers=planned if toolkit else 0)
@@ -340,7 +345,7 @@ def _return_control(row, selection):
 
 
 def _active_control(row, selection):
-    """Cancellation earns only its admitted cleanup; a toggle earns none."""
+    """An interrupted body keeps its paid pickup; only completion can return it."""
     ids = row['ids']; value = row['returnControl']; kind = ids['returnControl']
     enabled = selection['mode'] == 'toolkit'; stopping = kind in ('cancel', 'cancel-toggle')
     commands = row['commands']; bodies = [command for command in commands if command['actionRef'] == row['prepared']['target']['body']]
@@ -361,7 +366,7 @@ def _active_control(row, selection):
         or kind == 'toggle-off' and value['reenabledDuringBody'] is not False
         or value['kept'] is not False):
         raise ValueError('active native body/cancellation identity or scope')
-    if enabled and not stopping:
+    if enabled and kind != 'cancel':
         notice = value['blocked']; spec = ids['items']['target']
         if (type(notice) is not dict or not _positive(notice.get('id'))
             or notice != dict(id=notice['id'], itemId=spec['id'], itemType=spec['type'], title=spec['type'],
@@ -375,11 +380,11 @@ def _active_control(row, selection):
         or value['originalReturn']['allocated'] is not (not enabled and not stopping)
         or (value['originalReturn']['events'] != [] if enabled or stopping else not value['originalReturn']['events'])):
         raise ValueError('original optional return allocated, ran or changed identity')
-    if enabled and stopping:
-        if type(required) is not str or not required or required in refs or required == generated:
-            raise ValueError('cancellation lacked a fresh exact required return')
-    elif required is not False:
-        raise ValueError('unadmitted cleanup appeared after editor toggle/native stop')
+    if required is not False:
+        raise ValueError('unfinished wring admitted an automatic cleanup transfer')
+    if stopping and (value.get('returnStarts') != 0 or value.get('nativeDrained') is not True
+                     or value.get('tailRemoved') is not True):
+        raise ValueError('stopped wring transferred the item or retained an undrained episode')
 
     if value['before'] != value['after']:
         raise ValueError('active command request changed physical clothing effects')
@@ -417,6 +422,15 @@ def _active_control(row, selection):
             if event != wanted or any(event[key] is not wanted[key] for key in
                                      ('succeeded', 'callbackObserved', 'callbackSucceeded', 'callbackUnchanged')):
                 raise ValueError('exact JVM stop/Lua callback return evidence differs')
+        stop_snapshot = value['stopSnapshot']
+        if (stop_snapshot['case'] != ids['case'] or stop_snapshot['source'] != ids['source']
+                or set(stop_snapshot['items']) != set(NAMES)):
+            raise ValueError('native stop physical receipt identity differs')
+        target = stop_snapshot['items']['target']; before = snapshot['items']['target']
+        if (any(target[key] != before[key] for key in ('id', 'type', 'counts', 'native', 'worn', 'weight', 'capacityWeight'))
+                or not _number(target['wetness']) or abs(target['wetness'] - before['wetness']) > .01
+                or target['counts'] != dict(actor=1, root=1, source=0)):
+            raise ValueError('native stop changed exact paid root garment or wetness')
     elif stops != []:
         raise ValueError('unrequested native stop after editor toggle')
     phases = set(); opened = None
@@ -1053,7 +1067,7 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
                 expected_counts = _counts(case, name, final)
                 if final and ids.get('returnControl') == 'unavailable' and name == 'cancelled':
                     expected_counts = dict(actor=0, root=0, source=1)
-                if final and ids.get('returnControl') and name == 'target' and not (_stopping(row) and group_editing) and not(ids.get('independentRestoration') and ids.get('returnControl') in ('keep','toggle','toggle-off')):
+                if final and ids.get('returnControl') and name == 'target' and not(ids.get('independentRestoration') and ids.get('returnControl') in ('keep','toggle','toggle-off')):
                     expected_counts = dict(actor=1, root=1, source=0)
                 if (item['id'] != spec['id'] or item['type'] != spec['type'] or item['counts'] != expected_counts
                     or item['native'] != expected_native

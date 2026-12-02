@@ -29,7 +29,7 @@ function A.begin(profile,state,q,body,native,bodyRef)
   requestAt=getTimestampMs()}
  local e={kind=state.ids.returnControl,enabled=not native,bodyRef=bodyRef,bodyNative=tostring(nativeAction),
   generatedRef=pending and pending.ref or false,before=F.snapshot(state),accepted=false,policyMode=false,
-  stopped=false,stopEvents={},lifecycleEvents={},originalReturn=pending and{actionRef=pending.ref,allocated=false,events={}}or false,
+  stopped=false,returnStarts=0,stopEvents={},lifecycleEvents={},originalReturn=pending and{actionRef=pending.ref,allocated=false,events={}}or false,
   requiredRef=false,reenabledDuringBody=false,tailPreserved=false,tailRef=assert(profile.controlTailRef),settings={},blocked=false,kept=false}
  profile.controlEvidence=e;profile.controlBody=body
  assert(profile.activeBodyRow,'active native command row missing').lifecycleEvents=e.lifecycleEvents
@@ -38,7 +38,7 @@ function A.begin(profile,state,q,body,native,bodyRef)
   profile.activeControl.reenable=e.kind=='toggle'and 3 or nil
   e.accepted=true
  elseif native then
-  body:forceStop();e.accepted=true
+  e.accepted=true
  else
   local decision=PZSurvivorToolkit.ActionQueuePolicy.evaluateCancel(q,body,true)
   e.policyMode=decision.mode or false
@@ -47,6 +47,7 @@ function A.begin(profile,state,q,body,native,bodyRef)
   assert(e.accepted,'public active operation cancel rejected')
  end
  if e.kind=='cancel-toggle'then setting(profile,state,q,native,'disable',false)end
+ if native and(e.kind=='cancel'or e.kind=='cancel-toggle')then state.player:StopAllActionQueue()end
  e.after=F.snapshot(state)
  e.bodyUnchanged=body.action==nativeAction and body.toolkitQueueOperation==token
  assert(e.bodyUnchanged,'active request replaced its original native body')
@@ -67,13 +68,12 @@ function A.started(profile,state,q,action)
   e.originalReturn.allocated=true
   if not e.enabled and(e.kind=='toggle'or e.kind=='toggle-off')then return end
  end
- if action.Type=='ISInventoryTransferAction'and action.srcContainer==state.player:getInventory()and action.destContainer==state.source then
+ if action.Type=='ISInventoryTransferAction'then
   local members=F.returnMembers(action,{})
-  if #members==1 and members[1].id==state.ids.items.target.id then
-   assert(e.enabled and e.kind~='toggle'and e.kind~='toggle-off'and action~=active.original and not profile.activeRequired,'unexpected original/duplicate active return')
-   assert(e.stopped,'required return started before exact native stop finished')
-   profile.activeRequired={action=action,ref=tostring(action)};e.requiredRef=profile.activeRequired.ref
-  end
+  for _,member in ipairs(members)do if member.id==state.ids.items.target.id then
+   e.returnStarts=e.returnStarts+1
+   error('unfinished wring scheduled a new automatic transfer')
+  end end
  end
 end
 function A.returnRef(profile,action)
@@ -109,7 +109,7 @@ function A.nativeStop(profile,state,action,nativeAction,boundary,succeeded,detai
  else
   assert(boundary=='returned'and #e.stopEvents==1 and succeeded==true
    and details.callbackObserved==true and details.callbackSucceeded==true,'native stop callback did not return successfully')
-  e.stopped=true
+  e.stopped=true;e.stopSnapshot=F.snapshot(state)
  end
  local event={boundary=boundary,phase='stop',succeeded=succeeded==true,nativeRef=tostring(nativeAction)}
  for key,value in pairs(details)do event[key]=value end
@@ -128,11 +128,17 @@ function A.ready(profile,state,q,native)
   assert((e.kind=='toggle-off'or e.reenabledDuringBody)and not e.stopped,'editor toggle stopped native body')
  else
   assert(e.stopped,'active cancellation did not deliver native stop')
-  assert(native and not e.requiredRef or not native and e.requiredRef,'earned cancellation return observation differs')
+  assert(not e.requiredRef and e.returnStarts==0,'unfinished wring scheduled a cancellation transfer')
+  e.nativeDrained=not state.player:getCharacterActions():contains(active.native)and q:indexOf(active.body)==-1
+  assert(e.nativeDrained,'stopped exact native wring episode did not drain')
  end
  local tail=assert(profile.activeTailRow,'active tail observation missing')
  e.tailPreserved=tail.started==true and tail.progress==true
- local expectedNotice=not native and(e.kind=='toggle'or e.kind=='toggle-off')
+ if e.kind=='cancel'or e.kind=='cancel-toggle'then
+  e.tailRemoved=q:indexOf(state.tailAction)==-1
+  assert(e.tailPreserved==not native and(e.tailPreserved or not tail.nativeStarted),'stopped wring independent tail semantics differ')
+ end
+ local expectedNotice=not native and e.kind~='cancel'
  local notice
  for _,failure in ipairs(PZSurvivorToolkit.ActionQueueExecution.blockedReturns(state.player))do
   if failure.itemId==state.ids.items.target.id then
