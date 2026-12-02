@@ -220,7 +220,8 @@ class BuildChecks(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), 'MEDIA_CHECKS_PASS')
 
     def test_default_and_group_selection_remain_compatible(self):
-        workshop = {'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
+        workshop = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateChecks',
+                    'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
                     'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                     'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                     'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',

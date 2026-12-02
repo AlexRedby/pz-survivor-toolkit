@@ -207,6 +207,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks'] = 'QUEUE_
 CHECKS['net.alexredby.pztoolkitjavapatches.EquipEventDispatchChecks'] = 'EQUIP_EVENT_DISPATCH_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueEquipEventRegistryChecks'] = 'QUEUE_EQUIP_EVENT_REGISTRY_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.LuaCaptureFactsChecks'] = 'LUA_CAPTURE_FACTS_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateChecks'] = 'ANIMAL_MEAT_DELEGATE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.HandEventRecipeSourceChecks'] = 'HAND_EVENT_RECIPE_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueBindingCompilerChecks'] = 'QUEUE_BINDING_COMPILER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueBindingSourceChecks'] = 'QUEUE_BINDING_SOURCE_CHECKS_PASS'
@@ -235,7 +236,8 @@ CHECKS['net.alexredby.pztoolkitjavapatches.VideoChecks'] = 'VIDEO_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.BarricadedDoorPathChecks'] = 'BARRICADED_DOOR_PATH_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.PlayerJoinExtraInfoChecks'] = 'PLAYER_JOIN_EXTRA_INFO_PASS'
 # Workshop-dependent checks require an explicit --test; --check keeps its game-only inputs.
-EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
+EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateChecks',
+                        'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
                         'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
                         'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
@@ -452,7 +454,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.11',
+    'version': '0.2.12',
     'author': 'AlexRedby',
     'versionMin': '42.22',
     'versionMax': '42.22',
@@ -477,7 +479,7 @@ def main(argv=None):
     parser.add_argument('--output', type=Path, help='Build root containing PZToolkitJavaPatches and check logs (default: JavaPatches/build)')
     parser.add_argument('--check', action='store_true', help='Run original-engine versus woven-patch regression')
     parser.add_argument('--check-video', action='store_true', help='Run headless video timeline/FFmpeg regression (PZ_TEST_FFMPEG selects executable)')
-    parser.add_argument('--test', action='append', choices=TEST_NAMES, default=[], metavar='NAME', help='Run only selected regressions; repeat for multiple. WashWaterRuleChecks and QueueOwnershipChecks require PZ_TEST_WORKSHOP with the Workshop content root. Names: ' + ', '.join(TEST_NAMES))
+    parser.add_argument('--test', action='append', choices=TEST_NAMES, default=[], metavar='NAME', help='Run only selected regressions; repeat for multiple. Workshop checks such as WashWaterRuleChecks, QueueOwnershipChecks and AnimalMeatDelegateChecks accept PZ_TEST_WORKSHOP with the Workshop content root. Names: ' + ', '.join(TEST_NAMES))
     parser.add_argument('--test-timeout', type=positive_timeout, default=None, metavar='SECONDS', help='Override timeout for each Java regression invocation (default: 120 seconds; QueueOwnershipChecks: 240 seconds)')
     parser.add_argument('--measure', action='store_true', help='Opt into timing banks in selected checks; requires shared exclusive resource admission')
     parser.add_argument('--resource-wait', type=resource_wait, default=300, metavar='SECONDS', help='Maximum timing admission wait; excluded from each regression timeout')

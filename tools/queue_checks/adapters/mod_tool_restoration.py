@@ -15,6 +15,7 @@ CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop
 CASES += ['worksite-build', 'worksite-grass', 'worksite-plumbing', 'worksite-barricade', 'worksite-grave', 'worksite-ore', 'worksite-demolition', 'worksite-metal-control', 'worksite-metal']
 
 CASES += ['animal-butcher', 'animal-shear', 'animal-shear-stress', 'animal-shear-stop', 'animal-feed', 'animal-water']
+CASES += ['animal-hook-hide', 'animal-hook-head', 'animal-hook-meat', 'animal-hook-bleed', 'animal-hook-bleed-vessel', 'animal-hook-stop', 'animal-rake', 'animal-rake-stop']
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
@@ -107,6 +108,10 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('worksite_restoration_verifier.py'),
             Path(__file__).with_name('worksite_build_verifier.py'),
             Path(__file__).with_name('animal_restoration_verifier.py'),
+            Path(__file__).with_name('hook_restoration_verifier.py'),
+            Path(__file__).with_name('rake_restoration_verifier.py'),
+            Path(project) / 'tests/test_hook_restoration_receipts.py',
+            Path(project) / 'tests/test_rake_restoration_receipts.py',
             Path(project) / 'tests/test_worksite_build_receipts.py',
             Path(project) / 'tests/test_field_restoration_receipts.py',
             Path(__file__).with_name('fishing_restoration_verifier.py'),

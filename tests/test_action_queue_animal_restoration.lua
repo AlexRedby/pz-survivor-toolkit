@@ -25,6 +25,12 @@ local function fixture(kind,client,options)
                 nativeFunction('client/ISUI/Animal/ISButcherHookUI.lua','function ISButcherHookUI:onRemove'..suffix..'(')
                 native('shared/TimedActions/Animals/ISRemove'..suffix..'FromAnimal.lua')
             end
+            for _,kind in ipairs({'ISCutAnimalOnHook','ISGatherBloodFromAnimal'}) do
+                native('shared/TimedActions/Animals/'..kind..'.lua')
+            end
+            for _,method in ipairs({'onBleedAnimal','onSelectBucketForBlood'}) do
+                nativeFunction('client/ISUI/Animal/ISButcherHookUI.lua','function ISButcherHookUI:'..method..'(')
+            end
             e.ISMoveableSpriteProps={}
         end})
     local e,p=f.env,f.player
@@ -83,8 +89,40 @@ local function fixture(kind,client,options)
     hook.getSquare=function()return square end;hook.getObjectIndex=function()return 0 end
     hook.getAnimal=function(self)return self.animal end;hook.getUsingPlayer=function()end
     hook.setLuaHook=function()end
+    hook.setPlayRemovingBloodSound=function()end
+    hook.isRemovingBlood=function(self)return self.draining==true end
+    hook.startRemovingBlood=function(self) self.draining=not options.noDrain end
+    if kind=='bleed' then body.data.BloodQty=2 end
+    if kind=='gather' then body.data.BloodQty=1 end
     local ui={chr=p,animal3D=body,knife=knife,hook=hook,resetCorpse=function()end,
         updateCorpseDatas=function()end,updateProgressBar=function()end}
+    if kind=='gather' then
+        -- Java fluid storage is the boundary; the selected-vessel producer,
+        -- duration, dose timing and both stop paths below execute stock Lua.
+        e.Fluid={AnimalBlood='AnimalBlood'};e.FluidType=e.Fluid
+        local function vessel(id)
+            local item=f.tool(id,'Base.Bucket',f.inventory)
+            local fluid={amount=0,capacity=10}
+            fluid.getAmount=function(self)return self.amount end
+            fluid.getCapacity=function(self)return self.capacity end
+            fluid.getSpecificFluidAmount=function(self,kind)assert(kind==e.Fluid.AnimalBlood);return self.amount end
+            fluid.isFull=function(self)return self.amount>=self.capacity end
+            fluid.addFluid=function(self,kind,amount)
+                assert(kind==e.FluidType.AnimalBlood and amount>0 and self.amount+amount<=self.capacity)
+                self.amount=self.amount+amount
+            end
+            item.getFluidContainer=function()return fluid end
+            item.sendSyncEntity=function()f.bloodPayments=(f.bloodPayments or 0)+1 end
+            return item,fluid
+        end
+        f.vessel,f.fluid=vessel(3510);f.decoy,f.decoyFluid=vessel(3511)
+        ui.getBuckets=function()return f.list({f.vessel,f.decoy})end
+        f.inventory.getFirstAvailableFluidContainer=function(_,kind)
+            assert(kind=='AnimalBlood')
+            if not f.fluid:isFull()then return f.vessel end
+            if not f.decoyFluid:isFull()then return f.decoy end
+        end
+    end
     local restoration=e.require('PZSurvivorToolkit/ActionQueueAnimalRestoration')
     if options.bridge~=false then
         local before=#(f.events.OnGameStart or {})
@@ -101,10 +139,12 @@ local function fixture(kind,client,options)
     assert((restoration.install()==true)==(not options.provider),'incorrect animal provider')
     assert(e.AnimalContextMenu.onButcherAnimalFromInv==inventoryProducer,'inventory drop-only variant gained knife restoration')
     if kind=='ground'then e.AnimalContextMenu.onButcherAnimal(body,p,knife)
+    elseif kind=='bleed' then e.ISButcherHookUI.onBleedAnimal(ui)
+    elseif kind=='gather' then e.ISButcherHookUI.onSelectBucketForBlood(ui,f.vessel)
     else e.ISButcherHookUI['onRemove'..kind](ui)end
     f.body,f.knife,f.primary,f.secondary,f.target,f.hook=body,knife,primary,secondary,body,hook
     f.kind,f.client,f.options=kind,client,options
-    local bodyType=kind=='ground'and'ISButcherAnimal'or'ISRemove'..kind..'FromAnimal'
+    local bodyType=kind=='ground'and'ISButcherAnimal'or kind=='bleed'and'ISCutAnimalOnHook'or kind=='gather'and'ISGatherBloodFromAnimal'or'ISRemove'..kind..'FromAnimal'
     local function findBody()
         for _,row in ipairs(f.queue.queue)do if row.Type==bodyType then f.action=row;return row end end
     end
@@ -173,7 +213,7 @@ local function expireUnpaid(f)
 end
 for _,client in ipairs({false,true})do
     for _,editor in ipairs({false,true})do
-        for _,kind in ipairs({'ground','Leather','Head','Meat'})do
+        for _,kind in ipairs({'ground','Leather','Head','Meat','bleed'})do
             local f=fixture(kind,client,{editor=editor})
             drain(f,true)
             assert(f.action and f.knife.container==f.inventory and f.player.primary==f.knife,
@@ -186,6 +226,7 @@ for _,client in ipairs({false,true})do
                 'paid animal body did not restore exact borrowed knife and prior grip: '..kind..'/'..tostring(client)..'/'..tostring(editor))
             assert(f.bodies==1,'animal cleanup replayed its native body')
             if kind=='ground'then assert(f.target.data.parts==nil and f.target.data.skeleton=='true'and f.invalidations==1)
+            elseif kind=='bleed'then assert(f.hook:isRemovingBlood() and f.target.data.BloodQty==2)
             elseif kind=='Leather'then assert(f.target.data.leather==nil and f.target.data.skinned)
             elseif kind=='Head'then assert(f.target.data.head==nil and f.target.data.headless)
             else assert(f.target.data.parts==nil and f.target.data.BloodQty==0)end
@@ -198,6 +239,10 @@ for _,client in ipairs({false,true})do
     end
     local held=fixture('ground',client,{held=true});drain(held)
     assert(held.knife.container==held.inventory and held.player.primary==held.knife,'already held knife gained a bag return')
+    local noDrain=fixture('bleed',client,{noDrain=true})
+    drain(noDrain,true);noDrain.step();expireUnpaid(noDrain)
+    assert(noDrain.knife.container==noDrain.inventory and noDrain.player.primary==noDrain.knife,
+        'cut with no native drain incorrectly returned the knife')
     local blocked=fixture('ground',client,{unreachable=true});drain(blocked)
     assert(not blocked.bodies and blocked.knife.container==blocked.source,'failed approach borrowed a knife')
     local provider=fixture('ground',client,{provider=true});drain(provider)
@@ -235,5 +280,65 @@ for _,client in ipairs({false,true})do
         assert(f.target.data.parts==true and not f.target.data.skeleton,'cancellation paid or replayed butchery')
     end
 end
+-- SP gathering normally ends inside the stock updateBucket's forceStop. A
+-- manual stop after an earlier paid dose must not acquire that private proof.
+for _,editor in ipairs({false,true})do
+    local function beginGather()
+        local f=fixture('gather',false,{editor=editor})
+        drain(f,true)
+        local action=assert(f.action)
+        assert(action.Type=='ISGatherBloodFromAnimal'and action.bucket==f.vessel
+            and action.body==f.target and action.hook==f.hook,'stock gather changed its selected vessel or corpse')
+        assert(action.maxTime==62 and action.timer==0 and action.lastTimer==0,
+            'stock gather duration or initial timing changed')
+        assert(f.knife.container==f.inventory and f.player.primary==f.knife and f.player.secondary==f.secondary,
+            'cut preparation did not retain the exact borrowed knife for gathering')
+        assert(not f.hook:isRemovingBlood()and f.target.data.BloodQty==1 and f.fluid.amount==0,
+            'the selected-vessel cut drained blood before native gathering')
+        f.start(action);f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(action)
+        return f,action
+    end
+    local function dose(f,action)
+        -- Advance the existing unit-multiplier game clock through one native
+        -- dose period; never call addFluid or debit BloodQty from the test.
+        for _=1,action.timePerLiter do action:update()end
+        assert(f.decoyFluid.amount==0 and f.vessel.container==f.inventory and f.decoy.container==f.inventory,
+            'gathering substituted, moved or filled another ordinary vessel')
+    end
+    local f,action=beginGather()
+    dose(f,action)
+    assert(f.fluid.amount==.5 and f.target.data.BloodQty==.5 and f.bloodPayments==1,
+        'first stock gather dose did not debit the corpse into its exact selected vessel')
+    assert(f.queue.current==action and not f.queue.toolkitCancel and f.knife.container==f.inventory,
+        'partial gathered blood prematurely earned knife restoration')
+    dose(f,action)
+    assert(f.fluid.amount==1 and f.target.data.BloodQty==0 and f.bloodPayments==2,
+        'stock final gather dose was lost or replayed')
+    assert(f.queue.current==action and f.queue.toolkitCancel==action and f.queue.toolkitCancelStopped
+        and f.knife.container==f.inventory and f.player.primary==f.knife,
+        'native SP final update did not classify its synchronous paid stop or returned before native removal')
+    -- Java episode removal is modeled explicitly. Do not invent a native
+    -- forceStop request: this stock class calls base stop synchronously.
+    -- The empty carcass now fails the stock validator. Java may deliver stop
+    -- once more on this same native action before removing it.
+    assert(not action:isValid())
+    action:stop()
+    f.remove(action);f.queue:tick();drain(f)
+    assert(f.knife.container==f.source and f.player.primary==f.primary and f.player.secondary==f.secondary,
+        'normal selected-vessel gather failed to return the same knife and original hands')
+    assert(f.fluid.amount==1 and f.target.data.BloodQty==0 and f.bloodPayments==2 and f.decoyFluid.amount==0,
+        'normal gather cleanup replayed a paid blood dose')
+
+    local interrupted,stopped=beginGather()
+    dose(interrupted,stopped)
+    stopped:forceStop()
+    interrupted.remove(stopped);interrupted.queue:tick();drain(interrupted)
+    assert(interrupted.knife.container==interrupted.inventory and interrupted.player.primary==interrupted.knife
+        and interrupted.player.secondary==interrupted.secondary,
+        'manual gather stop after a paid dose restored the knife or previous grip')
+    assert(interrupted.fluid.amount==.5 and interrupted.target.data.BloodQty==.5 and interrupted.bloodPayments==1
+        and interrupted.decoyFluid.amount==0 and interrupted.vessel.container==interrupted.inventory,
+        'manual gather stop lost or replayed its actual partial blood')
+end
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('Native ground/hook butchery: exact selected knife, paid endpoints, identity, manual intent and unfinished cancellation passed.')
+print('Native ground/hook butchery: exact selected knife/vessel, paid endpoints, native gather stop, manual intent and unfinished cancellation passed.')

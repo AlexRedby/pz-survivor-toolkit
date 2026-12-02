@@ -2086,15 +2086,24 @@ function Scrap.stopped(action,queue)
     -- The server may have removed the target before Done reaches this client.
     -- The admitted body's receipt still protects later actions after opt-out.
     if preserveRemovedTarget(episode,action,queue) then return end
-    -- Stock SP watering signals the last sip through forceStop. Only the
-    -- witnessed natural endpoint may advance the existing cleanup and tail.
-    if episode.mode=='animalCare' and episode.body==action and not episode.stopped
+    -- Stock SP watering and blood collection use stop for their final dose.
+    -- Each binding distinguishes that paid endpoint from player interruption.
+    local reason=episode.mode=='animalCare' and 'animal-watering-finished'
+        or episode.mode=='animal' and episode.target.effect=='gather' and 'animal-gather-finished'
+    -- Gather calls Base.stop inside its last dose. Once BloodQty reaches zero
+    -- Java can deliver stop again on the same invalid body before removal.
+    -- The second notification belongs to the already admitted natural end.
+    if episode.gatherEnd and queue.toolkitStopIntent==episode.gatherEnd
+        and queue.toolkitCancel==action and action==episode.body and episode.paid and episode.completed
+        and not queue.toolkitGroupCancel and not queue.toolkitResume then return end
+    if reason and episode.body==action and not episode.stopped
         and not queue.toolkitCancel and not queue.toolkitGroupCancel and not queue.toolkitResume
         and not queue.toolkitStopIntent and not queue.toolkitOutcomeWait and live(episode) then
         local binding=episode.target.binding
-        if binding.normalStop(action,episode.target,episode.paidSnapshot,queue)
-            and Toolkit.ActionQueueLifecycle.prepareStop(queue,action,'animal-watering-finished','action') then
+        if binding.normalStop and binding.normalStop(action,episode.target,episode.paidSnapshot,queue)
+            and Toolkit.ActionQueueLifecycle.prepareStop(queue,action,reason,'action') then
             episode.paid,episode.completed=true,true
+            if reason=='animal-gather-finished' then episode.gatherEnd=queue.toolkitStopIntent end
             return
         end
     end

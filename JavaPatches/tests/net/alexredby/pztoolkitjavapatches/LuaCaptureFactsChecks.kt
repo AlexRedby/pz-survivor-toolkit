@@ -232,6 +232,25 @@ object LuaCaptureFactsChecks {
         check(read(treeClosure,treeSpec) == true)
         check(LuaPrototypeFingerprint.tree(inner.prototype) == LuaPrototypeFingerprint.leaf(inner.prototype))
 
+        // Vararg captures remain denied unless the recipe explicitly requests
+        // that exact prototype shape; callers using the original schema keep it.
+        val variadic = run("local saved={};return function(actor,...) return saved,actor,... end") as LuaClosure
+        val variadicSpec = recipe(variadic, rule(0,"empty-table"))
+        check(read(variadic,variadicSpec) == null)
+        variadicSpec.delegate["vararg"] = true
+        check(read(variadic,variadicSpec) == true)
+        for (invalid in listOf<Any>("true", 1.0, table())) {
+            variadicSpec.delegate["vararg"] = invalid
+            check(read(variadic,variadicSpec) == null)
+        }
+        variadicSpec.delegate["vararg"] = false
+        check(read(variadic,variadicSpec) == null)
+        variadicSpec.delegate["vararg"] = true
+        variadic.upvalues[0].setValue(table("changed" to true))
+        check(read(variadic,variadicSpec) == false)
+        val ordinaryVararg = recipe(inner).apply { delegate["vararg"] = true }
+        check(read(inner,ordinaryVararg) == null)
+
         // Public prototype arrays and loaded closure environments are never cached.
         val code = inner.prototype.code[0]
         inner.prototype.code[0] = code xor 64; check(read(spec = empty) == null); inner.prototype.code[0] = code

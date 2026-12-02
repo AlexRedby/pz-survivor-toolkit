@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.78
+
+- At the butcher hook, Toolkit can return the borrowed knife after starting a drain or finishing blood collection. Interrupting collection keeps the knife in hand and preserves the blood already collected.
+- Returning the knife after removing meat also works with the selected Wilderness Progression archery mod, which recovers arrows from butchered animals.
+
 ### 0.2.77
 
 - Stopping an unfinished workout with the queue editor off leaves the dumbbell in hand and the dropped bag on the ground. Finishing the selected workout duration still restores eligible gear.
@@ -2061,6 +2066,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.12
+
+- Toolkit can recognize the archery mod’s arrow-recovery callback and its original butchering action before restoring the knife.
 
 ### 0.2.11
 

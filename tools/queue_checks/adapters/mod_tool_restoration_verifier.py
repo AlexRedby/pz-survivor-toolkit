@@ -35,10 +35,19 @@ def row_map(value):
     if len(result) != len(rows): raise ValueError('Duplicate exact item identity')
     return result
 
+def animal_verifier(case):
+    if case.startswith('animal-hook-'):
+        from . import hook_restoration_verifier as verifier
+    elif case.startswith('animal-rake'):
+        from . import rake_restoration_verifier as verifier
+    else:
+        from . import animal_restoration_verifier as verifier
+    return verifier
+
+
 def seed_errors(ids):
     if ids.get('case', '').startswith('animal-'):
-        from .animal_restoration_verifier import seed_errors as check
-        return check(ids)
+        return animal_verifier(ids['case']).seed_errors(ids)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import seed_errors as check
         return check(ids)
@@ -95,8 +104,7 @@ def seed_errors(ids):
 
 def result_errors(ids, result, *, authority):
     if ids.get('case', '').startswith('animal-'):
-        from .animal_restoration_verifier import result_errors as check
-        return check(ids, result, authority=authority)
+        return animal_verifier(ids['case']).result_errors(ids, result, authority=authority)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import result_errors as check
         return check(ids, result, authority=authority)
@@ -192,8 +200,7 @@ def loan_transfer_errors(row, ids, loans):
 
 def evidence_errors(row, ids, selection):
     if ids.get('case', '').startswith('animal-'):
-        from .animal_restoration_verifier import evidence_errors as check
-        return check(row, ids, selection)
+        return animal_verifier(ids['case']).evidence_errors(row, ids, selection)
     if ids.get('case', '').startswith('worksite-'):
         from .worksite_restoration_verifier import evidence_errors as check
         return check(row, ids, selection)

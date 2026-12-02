@@ -20,7 +20,11 @@ local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
-local function clientModule()if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function clientModule()
+    local case=ids.case
+    if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
+    if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
+    if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
  local expected=config.options.queue_editor_enabled~=false
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
@@ -133,7 +137,7 @@ Events.OnTick.Add(function()
   if phase=='prepare'then
    assert(empty());placement=placement or P.choose(player);placing=placing or P.beginCentered(player,placement);proof=P.poll(placing);if not proof then return end
    phase='prepared';request('Prepare')
-  elseif phase=='prepared'and ids then state=F.resolve(player,ids);if state then produce()end
+  elseif phase=='prepared'and ids then state=state or F.resolve(player,ids);if state then produce()end
   elseif phase=='running'then
    observe();evidence.editorTicks=evidence.editorTicks+1
    local action=q().current

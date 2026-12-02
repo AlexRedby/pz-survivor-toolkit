@@ -49,7 +49,7 @@ object LuaCaptureFacts {
         }
     } catch (_: Exception) { null } catch (_: AssertionError) { null }
 
-    private class Recipe(val hash: String, val parameters: Int, val upvalues: Int, val rules: List<Rule>)
+    private class Recipe(val hash: String, val parameters: Int, val upvalues: Int, val vararg: Boolean, val rules: List<Rule>)
     private class Rule(val slot: Int, val predicate: Predicate, val binding: String?, val cell: String?)
     private class Observation {
         val active = IdentityHashMap<LuaClosure, Boolean>()
@@ -106,7 +106,10 @@ object LuaCaptureFacts {
         fun recipe(value: Any?, depth: Int): Recipe? {
             val table = enter(value, depth) ?: return null
             try {
-                if (!keys(table, setOf("fingerprint", "parameters", "upvalues", "captures"))) return null
+                val fields = setOf("fingerprint", "parameters", "upvalues", "captures")
+                val hasVararg = table.delegate.containsKey("vararg")
+                if (!keys(table, fields + if (hasVararg) setOf("vararg") else emptySet())) return null
+                val vararg = if (hasVararg) ownStringValue(table, "vararg") as? Boolean ?: return null else false
                 val hash = ownStringValue(table, "fingerprint") as? String ?: return null
                 if (hash.length != 64 || hash.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
                 val parameters = integer(ownStringValue(table, "parameters"), 255) ?: return null
@@ -134,7 +137,7 @@ object LuaCaptureFacts {
                             rules.add(Rule(slot, predicate(rule, depth + 2, true) ?: return null, binding, cell))
                         } finally { active.remove(rule) }
                     }
-                    return Recipe(hash, parameters, upvalues, rules)
+                    return Recipe(hash, parameters, upvalues, vararg, rules)
                 } finally { active.remove(captures) }
             } finally { active.remove(table) }
         }
@@ -190,7 +193,7 @@ object LuaCaptureFacts {
         if (closure.env !== LuaManager.env || context.active.put(closure, true) != null) return null
         try {
             val p = closure.prototype
-            if (p.numParams != recipe.parameters || p.isVararg || p.numUpvalues != recipe.upvalues ||
+            if (p.numParams != recipe.parameters || p.isVararg != recipe.vararg || p.numUpvalues != recipe.upvalues ||
                 closure.upvalues.size != recipe.upvalues || closure.upvalues.any { it == null } ||
                 p.maxStacksize !in 1..255 || p.code.size !in 1..65536 || p.constants.size > 4096 ||
                 p.prototypes.size > 256) return null

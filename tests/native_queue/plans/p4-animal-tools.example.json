@@ -1,0 +1,39 @@
+{
+  "game": "/path/to/game/Java",
+  "jdk": "/path/to/jdk",
+  "workshop": [
+    "/path/to/steamapps/workshop/content/108600"
+  ],
+  "options": {
+    "require_native_requests": true,
+    "preload_toolkit_fonts": true,
+    "window_size": [
+      800,
+      600
+    ],
+    "desktop_mode": "auto"
+  },
+  "jobs": [
+    {
+      "id": "animals-sp",
+      "suite": "mod-tool-restoration",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "animal-hook-hide,animal-hook-head,animal-hook-meat,animal-hook-bleed,animal-hook-bleed-vessel,animal-hook-stop,animal-rake,animal-rake-stop",
+      "options": {
+        "queue_editor_enabled": true
+      }
+    },
+    {
+      "id": "animals-mp",
+      "suite": "mod-tool-restoration",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "animal-hook-hide,animal-hook-head,animal-hook-meat,animal-hook-bleed,animal-hook-bleed-vessel,animal-hook-stop,animal-rake,animal-rake-stop",
+      "options": {
+        "queue_editor_enabled": true,
+        "mp_host": true
+      }
+    }
+  ]
+}
