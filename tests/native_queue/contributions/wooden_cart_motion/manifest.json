@@ -11,6 +11,7 @@
     "java_advice": "MainAdvice.java",
     "impact_watch_checks": "ImpactWatchChecks.java",
     "test_area": "test-area.lua",
+    "injury_reference": "scenario-injury-reference.lua",
     "bootstrap": "bootstrap.lua",
     "scenario": "scenario-clips.lua",
     "evidence": "evidence/README.md",

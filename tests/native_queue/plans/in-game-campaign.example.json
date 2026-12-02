@@ -302,6 +302,22 @@
       }
     },
     {
+      "id": "wooden-wheelbarrow-injury-reference",
+      "suite": "wooden_cart_motion",
+      "case": "injury-reference",
+      "kind": "sp",
+      "language": "RU",
+      "options": {
+        "cart_variant": "wooden-wheelbarrow"
+      },
+      "timeout": 3600,
+      "boundary": "Film matched bare/cart walks before and after healing from both sides of the actor. Run separately from speed measurements.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 4096
+      }
+    },
+    {
       "id": "wooden-wheelbarrow-speed-parity",
       "suite": "wooden_cart_motion",
       "case": "speed-parity",
@@ -329,6 +345,22 @@
       },
       "timeout": 3600,
       "boundary": "Independent injury/healing or matched-weight speed bank; immutable variant/probes and fresh timing baseline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 4096
+      }
+    },
+    {
+      "id": "metal-wheelbarrow-injury-reference",
+      "suite": "wooden_cart_motion",
+      "case": "injury-reference",
+      "kind": "sp",
+      "language": "RU",
+      "options": {
+        "cart_variant": "metal-wheelbarrow"
+      },
+      "timeout": 3600,
+      "boundary": "Film matched bare/cart walks before and after healing from both sides of the actor. Run separately from speed measurements.",
       "resources": {
         "exclusive": true,
         "heap_mib": 4096
@@ -370,6 +402,22 @@
       },
       "timeout": 3600,
       "boundary": "Independent injury/healing or matched-weight speed bank; immutable variant/probes and fresh timing baseline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 4096
+      }
+    },
+    {
+      "id": "shopping-cart-injury-reference",
+      "suite": "wooden_cart_motion",
+      "case": "injury-reference",
+      "kind": "sp",
+      "language": "RU",
+      "options": {
+        "cart_variant": "shopping-cart"
+      },
+      "timeout": 3600,
+      "boundary": "Film matched bare/cart walks before and after healing from both sides of the actor. Run separately from speed measurements.",
       "resources": {
         "exclusive": true,
         "heap_mib": 4096
@@ -790,10 +838,13 @@
     ],
     "carts": [
       "wooden-wheelbarrow-injury",
+      "wooden-wheelbarrow-injury-reference",
       "wooden-wheelbarrow-speed-parity",
       "metal-wheelbarrow-injury",
+      "metal-wheelbarrow-injury-reference",
       "metal-wheelbarrow-speed-parity",
       "shopping-cart-injury",
+      "shopping-cart-injury-reference",
       "shopping-cart-speed-parity",
       "cart-host-left-mild",
       "cart-host-left-heavy",
@@ -845,10 +896,13 @@
       "food-age-sp",
       "food-cooling-sp",
       "wooden-wheelbarrow-injury",
+      "wooden-wheelbarrow-injury-reference",
       "wooden-wheelbarrow-speed-parity",
       "metal-wheelbarrow-injury",
+      "metal-wheelbarrow-injury-reference",
       "metal-wheelbarrow-speed-parity",
       "shopping-cart-injury",
+      "shopping-cart-injury-reference",
       "shopping-cart-speed-parity",
       "cart-controls-sp",
       "dashboard-controls-sp",
@@ -912,10 +966,13 @@
       "food-cooling-sp",
       "food-cooling-host",
       "wooden-wheelbarrow-injury",
+      "wooden-wheelbarrow-injury-reference",
       "wooden-wheelbarrow-speed-parity",
       "metal-wheelbarrow-injury",
+      "metal-wheelbarrow-injury-reference",
       "metal-wheelbarrow-speed-parity",
       "shopping-cart-injury",
+      "shopping-cart-injury-reference",
       "shopping-cart-speed-parity",
       "cart-host-left-mild",
       "cart-host-left-heavy",
@@ -1012,10 +1069,13 @@
       "todo": "TODO.md#cart-motion-full-pack-compatibility",
       "jobs": [
         "wooden-wheelbarrow-injury",
+        "wooden-wheelbarrow-injury-reference",
         "wooden-wheelbarrow-speed-parity",
         "metal-wheelbarrow-injury",
+        "metal-wheelbarrow-injury-reference",
         "metal-wheelbarrow-speed-parity",
         "shopping-cart-injury",
+        "shopping-cart-injury-reference",
         "shopping-cart-speed-parity",
         "cart-host-left-mild",
         "cart-host-left-heavy",
@@ -1211,10 +1271,13 @@
         "food-cooling-sp",
         "food-cooling-host",
         "wooden-wheelbarrow-injury",
+        "wooden-wheelbarrow-injury-reference",
         "wooden-wheelbarrow-speed-parity",
         "metal-wheelbarrow-injury",
+        "metal-wheelbarrow-injury-reference",
         "metal-wheelbarrow-speed-parity",
         "shopping-cart-injury",
+        "shopping-cart-injury-reference",
         "shopping-cart-speed-parity",
         "cart-host-left-mild",
         "cart-host-left-heavy",

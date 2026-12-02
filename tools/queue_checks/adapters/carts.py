@@ -24,7 +24,7 @@ SP = 'wooden_cart_motion'
 MP = 'wooden_cart_multiplayer'
 MP_CASES = ('owner_observer_motion', 'lease_lifecycle')
 SP_CASES = {'sprint': ('scenario-clips.lua', 16), 'reverse': ('scenario-reverse.lua', 20),
-            'injury': ('scenario-injury.lua', 16),
+            'injury': ('scenario-injury.lua', 16), 'injury-reference': ('scenario-injury-reference.lua', 4),
             'speed-parity': ('scenario-speed-parity.lua', 20),
             'reversal': ('scenario-reversal.lua', 20), 'stop': ('scenario-stop.lua', 24),
             'stop-timing': ('scenario-stop.lua', 4),
@@ -67,8 +67,8 @@ VARIANTS = {'shopping-cart': 'SaucedCarts.ShoppingCart',
             'wooden-wheelbarrow': 'SaucedWheelbarrow.WheelbarrowWood',
             'metal-wheelbarrow': 'SaucedWheelbarrow.WheelbarrowMetal'}
 METAL_SP_CASES = {'interaction', 'interruption', 'interruption-matrix', 'interruption-fast',
-                  'repeat', 'hotkey', 'sprint', 'stop', 'stop-timing', 'stationary', 'injury', 'speed-parity'}
-SHOPPING_SP_CASES = {'interaction', 'repeat', 'wheel', 'injury', 'speed-parity'}
+                  'repeat', 'hotkey', 'sprint', 'stop', 'stop-timing', 'stationary', 'injury', 'speed-parity', 'injury-reference'}
+SHOPPING_SP_CASES = {'interaction', 'repeat', 'wheel', 'injury', 'speed-parity', 'injury-reference'}
 SHOPPING_MODELS = {'ShoppingCartModel', 'ShoppingCartPartialModel', 'ShoppingCartFullModel',
                    'ShoppingCartFlashlightModel', 'ShoppingCartFlashlightPartialModel', 'ShoppingCartFlashlightFullModel'}
 ACTION_SP_CASES = {'interaction', 'interruption', 'interruption-matrix', 'interruption-fast', 'repeat', 'hotkey'}
@@ -95,6 +95,8 @@ CONTROL_POSES = {'forward-0': 0, 'forward-angle': 2.1, 'left-held': 0, 'right-he
 
 
 def scene_names(case):
+    if case == 'injury-reference':
+        return [f'{side}-{view}' for side in ('left', 'right') for view in ('near-left', 'near-right')]
     if case == 'speed-parity':
         return [f'{sex}-{load}-{injury}' for sex in ('male', 'female') for load in ('empty', 'full')
                 for injury in ('healthy', 'left-mild', 'left-heavy', 'right-mild', 'right-heavy')]
@@ -404,7 +406,7 @@ def validate_selection(selection):
         supported = METAL_SP_CASES if variant == 'metal-wheelbarrow' else SHOPPING_SP_CASES
         if selection['cases'][0] not in supported:
             raise ValueError('SP ' + variant + ' cart_variant supports only: ' + ', '.join(sorted(supported)))
-    if suite == SP and variant == 'shopping-cart' and selection['cases'] != ['speed-parity']:
+    if suite == SP and variant == 'shopping-cart' and selection['cases'][0] not in ('speed-parity', 'injury-reference'):
         meshes = options.get('cart_mesh_fbx')
         if not isinstance(meshes, dict) or not meshes or any(model not in SHOPPING_MODELS for model in meshes):
             raise ValueError('shopping-cart requires cart_mesh_fbx mapping exact shopping model names to FBX sources')
@@ -424,7 +426,7 @@ def validate_selection(selection):
             raise ValueError('Explicit candidate options.mod_sources.' + identifier + ' is required')
     for key in ('patch_jar', 'ffmpeg', 'ffprobe'):
         _path_value(selection, key)
-    if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity'):
+    if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
         _path_value(selection, 'mesh_fbx')
 
 
@@ -437,7 +439,7 @@ def validate(selection):
             importlib.import_module('numpy')
         except ImportError as error:
             raise ValueError('MP wall analyzers require working NumPy in ' + sys.executable) from error
-    if suite == SP and options.get('cart_variant', 'wooden-wheelbarrow') == 'shopping-cart' and selection['cases'] != ['speed-parity']:
+    if suite == SP and options.get('cart_variant', 'wooden-wheelbarrow') == 'shopping-cart' and selection['cases'][0] not in ('speed-parity', 'injury-reference'):
         for value in options['cart_mesh_fbx'].values():
             if not Path(value).is_file():
                 raise ValueError('cart_mesh_fbx requires absolute existing FBX files')
@@ -447,7 +449,7 @@ def validate(selection):
             raise ValueError('Explicit candidate options.mod_sources.' + identifier + ' is required')
     for key in ('patch_jar', 'ffmpeg', 'ffprobe'):
         _path(selection, key, executable=key != 'patch_jar')
-    if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity'):
+    if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
         _path(selection, 'mesh_fbx')
         try:
             importlib.import_module('numpy')
@@ -464,9 +466,9 @@ def sources(project, selection):
                   and path.suffix in ('.py', '.lua', '.java', '.kt', '.json', '.md', '.mf')]
     if selection['suite'] == SP:
         paths += [Path(project) / 'tests/native_queue/support/QueueCartStartup.lua']
-        if selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity'):
+        if selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
             paths.append(_path(selection, 'mesh_fbx'))
-        if selection.get('options', {}).get('cart_variant') == 'shopping-cart' and selection['cases'] != ['speed-parity']:
+        if selection.get('options', {}).get('cart_variant') == 'shopping-cart' and selection['cases'][0] not in ('speed-parity', 'injury-reference'):
             paths += [Path(value) for value in selection['options']['cart_mesh_fbx'].values()]
     if selection['suite'] == MP:
         paths.append(Path(project) / 'tests/native_queue/startup/client/ZZStartup.lua')
@@ -524,7 +526,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     sp, mp = _intake(project, SP), _intake(project, MP)
     manual = selection['suite'] == SP and selection['cases'] == ['manual']
     lifecycle = selection['suite'] == MP and selection['cases'] == ['lease_lifecycle']
-    simple = lifecycle or selection['suite'] == SP and selection['cases'][0] in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity')
+    simple = lifecycle or selection['suite'] == SP and selection['cases'][0] in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference')
     controls = selection['suite'] == SP and selection['cases'] == ['controls']
     patch = _path(selection, 'patch_jar')
     if not any(hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(patch.read_bytes()).digest()
@@ -735,8 +737,8 @@ def _videos(root, selection, role, text):
             raise ValueError('Missing, duplicate or reordered natural impact control videos')
         records = controls + records
         expected += 2
-    if selection['suite'] == SP and selection['cases'] == ['controls'] and [row[0] for row in records] != selected_scenes(selection):
-        raise ValueError('Missing, duplicate or reordered controls videos')
+    if selection['suite'] == SP and selection['cases'][0] in ('controls', 'injury-reference') and [row[0] for row in records] != selected_scenes(selection):
+        raise ValueError('Missing, duplicate or reordered ' + selection['cases'][0] + ' videos')
     if len(records) != expected or len({row[2] for row in records}) != expected:
         raise ValueError('Missing/duplicate completed cart clips')
     output = []
@@ -754,6 +756,28 @@ def _videos(root, selection, role, text):
         subprocess.run([str(_path(selection, 'ffmpeg', True)), '-v', 'error', '-xerror', '-i', str(video), '-f', 'null', '-'], check=True, capture_output=True, text=True, timeout=120)
         output.append({'file': str(video), 'frames': int(frames), 'seconds': float(seconds), 'metadata': stream})
     return output
+
+
+def _reference_walks(text, scenes, cart_type):
+    log = text.rsplit('[WOOD_BANK] RUN_STARTED', 1)[-1]
+    walks = []
+    for line in log.splitlines():
+        if '[CART_REFERENCE] WALK ' not in line:
+            continue
+        row = dict(part.split('=', 1) for part in line.split('[CART_REFERENCE] WALK ', 1)[1].split())
+        if row['cart'] != cart_type or int(row['id']) <= 0 or not math.isfinite(float(row['weight'])):
+            raise ValueError('Invalid cart or load in reference walk')
+        walks.append(row)
+    expected = [(scene, mode, phase) for scene in scenes for mode in ('bare', 'cart') for phase in ('injured', 'healed')]
+    if [(r['scene'], r['mode'], r['phase']) for r in walks] != expected:
+        raise ValueError('Missing or out-of-order cart injury reference walk')
+    if len({(r['id'], r['weight']) for r in walks}) != 1:
+        raise ValueError('Reference cart identity or matched load changed')
+    for index in range(0, len(walks), 4):
+        times = [int(r['at']) for r in walks[index:index+4]]
+        if times[0] <= 0 or any(a >= b for a, b in zip(times, times[1:])):
+            raise ValueError('Invalid reference clip timestamps')
+    return walks
 
 
 def _mesh_proof(cache, moving=True):
@@ -1519,6 +1543,15 @@ def verify(root, selection, catalog):
                              'partialCoverage': debug, 'selectedScenes': selected_scenes(selection),
                              'fullSceneCount': 20}}]}
         evidence['videos'] = {role: _videos(root, selection, role, text) for role, text in texts.items()}
+        if selection['suite'] == SP and selection['cases'] == ['injury-reference']:
+            scenes = selected_scenes(selection)
+            variant = selection['options'].get('cart_variant', 'wooden-wheelbarrow')
+            walks = _reference_walks(texts['client1'], scenes, VARIANTS[variant])
+            evidence.update(referenceWalks=walks, selectedScenes=scenes, evidenceComplete=True)
+            return {'issues': [], 'evidence': evidence, 'outcomes': [
+                {'actor': 'client1', 'case': 'injury-reference', 'status': 'captured',
+                 'reason': 'Matched wounded and healed walks recorded for side-by-side visual review',
+                 'outcome': {'evidenceComplete': True, 'geometryVerified': False, 'animationEquivalencePass': False}}]}
         if selection['suite'] == SP and selection['cases'] == ['injury']:
             variant = selection.get('options', {}).get('cart_variant', 'wooden-wheelbarrow')
             report = _load(intake / 'analyze-injury.py').analyze(

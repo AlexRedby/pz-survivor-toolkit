@@ -117,6 +117,18 @@ class CartAdapterTests(unittest.TestCase):
         if lua:
             subprocess.run([lua, '-e', 'assert(loadfile(' + json.dumps(str(self.output / 'client1/Lua/cart-runtime.lua')) + '))'], check=True, capture_output=True)
 
+    def test_reference_walks_require_both_modes_and_healing_at_the_same_load(self):
+        names = ['left-near-right']
+        kind = carts.VARIANTS['metal-wheelbarrow']
+        walks = [
+            f'[CART_REFERENCE] WALK scene={names[0]} mode={mode} phase={phase} cart={kind} id=7 weight=9.5 along=3 at={at}'
+            for mode, phase, at in [('bare', 'injured', 3500), ('bare', 'healed', 7100),
+                                     ('cart', 'injured', 10700), ('cart', 'healed', 14300)]]
+        self.assertEqual(len(carts._reference_walks('\n'.join(walks), names, kind)), 4)
+        for last in ('', walks[2], walks[3].replace('9.5', '12'), walks[3].replace('14300', '7100')):
+            with self.subTest(last=last), self.assertRaises(ValueError):
+                carts._reference_walks('\n'.join([*walks[:3], last]), names, kind)
+
     def test_speed_parity_verification_preserves_selected_native_scope_without_video_or_mesh_claims(self):
         from tests.test_cart_speed_parity import capture
         self.selection['cases'] = ['speed-parity']
@@ -1455,7 +1467,7 @@ print('STARTUP_REJOIN_GUARD_PASS')
 
     def test_stop_and_reversal_stage_their_own_scenarios(self):
         self.assertEqual([case['id'] for case in carts.definitions()[carts.SP]['cases']],
-                         ['sprint', 'reverse', 'injury', 'speed-parity', 'reversal', 'stop', 'stop-timing', 'pivot', 'stationary', 'maneuvers', 'motion-matrix', 'obstacle-matrix', 'collision', 'footprint', 'vehicles', 'brace', 'fast-slide', 'wall-exit', 'wall-manual-exit', 'wall-fast-manual-exit', 'impact', 'wheel', 'interaction', 'approach', 'interruption-fast', 'interruption', 'interruption-matrix', 'repeat', 'hotkey', 'manual', 'path', 'variants', 'controls', 'showcase', 'native-e'])
+                         ['sprint', 'reverse', 'injury', 'injury-reference', 'speed-parity', 'reversal', 'stop', 'stop-timing', 'pivot', 'stationary', 'maneuvers', 'motion-matrix', 'obstacle-matrix', 'collision', 'footprint', 'vehicles', 'brace', 'fast-slide', 'wall-exit', 'wall-manual-exit', 'wall-fast-manual-exit', 'impact', 'wheel', 'interaction', 'approach', 'interruption-fast', 'interruption', 'interruption-matrix', 'repeat', 'hotkey', 'manual', 'path', 'variants', 'controls', 'showcase', 'native-e'])
         for case, count in [('stop', 24), ('stop-timing', 4), ('reversal', 20), ('stationary', 20), ('maneuvers', 32), ('collision', 24), ('footprint', 24), ('brace', 8), ('fast-slide', 16), ('wall-exit', 24), ('wall-manual-exit', 16), ('wall-fast-manual-exit', 32), ('impact', 8), ('wheel', 1), ('interaction', 4), ('approach', 7), ('interruption-fast', 14), ('interruption', 12), ('interruption-matrix', 48), ('repeat', 12), ('path', 24)]:
             with self.subTest(case=case):
                 self.output = self.root / case
