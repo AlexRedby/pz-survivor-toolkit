@@ -472,6 +472,174 @@
       }
     },
     {
+      "id": "metal-wheelbarrow-host-left-mild",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "metal-wheelbarrow",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "left",
+        "cart_injury_severity": "mild"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "metal-wheelbarrow-host-left-heavy",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "metal-wheelbarrow",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "left",
+        "cart_injury_severity": "heavy"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "metal-wheelbarrow-host-right-mild",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "metal-wheelbarrow",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "right",
+        "cart_injury_severity": "mild"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "metal-wheelbarrow-host-right-heavy",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "metal-wheelbarrow",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "right",
+        "cart_injury_severity": "heavy"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "shopping-cart-host-left-mild",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "shopping-cart",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "left",
+        "cart_injury_severity": "mild"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "shopping-cart-host-left-heavy",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "shopping-cart",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "left",
+        "cart_injury_severity": "heavy"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "shopping-cart-host-right-mild",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "shopping-cart",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "right",
+        "cart_injury_severity": "mild"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
+      "id": "shopping-cart-host-right-heavy",
+      "suite": "wooden_cart_multiplayer",
+      "case": "owner_observer_motion",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "shopping-cart",
+        "cart_fast_motion": true,
+        "cart_injury": true,
+        "cart_injury_side": "right",
+        "cart_injury_severity": "heavy"
+      },
+      "timeout": 1800,
+      "boundary": "Two-client injury bank requires this exact injury baseline and independent healing timeline.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 3072
+      }
+    },
+    {
       "id": "cart-controls-sp",
       "suite": "wooden_cart_motion",
       "case": "controls",
@@ -631,6 +799,14 @@
       "cart-host-left-heavy",
       "cart-host-right-mild",
       "cart-host-right-heavy",
+      "metal-wheelbarrow-host-left-mild",
+      "metal-wheelbarrow-host-left-heavy",
+      "metal-wheelbarrow-host-right-mild",
+      "metal-wheelbarrow-host-right-heavy",
+      "shopping-cart-host-left-mild",
+      "shopping-cart-host-left-heavy",
+      "shopping-cart-host-right-mild",
+      "shopping-cart-host-right-heavy",
       "cart-controls-sp",
       "shopping-view-host"
     ],
@@ -696,6 +872,14 @@
       "cart-host-left-heavy",
       "cart-host-right-mild",
       "cart-host-right-heavy",
+      "metal-wheelbarrow-host-left-mild",
+      "metal-wheelbarrow-host-left-heavy",
+      "metal-wheelbarrow-host-right-mild",
+      "metal-wheelbarrow-host-right-heavy",
+      "shopping-cart-host-left-mild",
+      "shopping-cart-host-left-heavy",
+      "shopping-cart-host-right-mild",
+      "shopping-cart-host-right-heavy",
       "shopping-view-host",
       "dashboard-controls-host",
       "food-cooling-host",
@@ -737,6 +921,14 @@
       "cart-host-left-heavy",
       "cart-host-right-mild",
       "cart-host-right-heavy",
+      "metal-wheelbarrow-host-left-mild",
+      "metal-wheelbarrow-host-left-heavy",
+      "metal-wheelbarrow-host-right-mild",
+      "metal-wheelbarrow-host-right-heavy",
+      "shopping-cart-host-left-mild",
+      "shopping-cart-host-left-heavy",
+      "shopping-cart-host-right-mild",
+      "shopping-cart-host-right-heavy",
       "cart-controls-sp",
       "shopping-view-host",
       "dashboard-controls-sp",
@@ -828,12 +1020,20 @@
         "cart-host-left-mild",
         "cart-host-left-heavy",
         "cart-host-right-mild",
-        "cart-host-right-heavy"
+        "cart-host-right-heavy",
+        "metal-wheelbarrow-host-left-mild",
+        "metal-wheelbarrow-host-left-heavy",
+        "metal-wheelbarrow-host-right-mild",
+        "metal-wheelbarrow-host-right-heavy",
+        "shopping-cart-host-left-mild",
+        "shopping-cart-host-left-heavy",
+        "shopping-cart-host-right-mild",
+        "shopping-cart-host-right-heavy"
       ],
       "gates": [
         "Resolve owned-window discovery failure and qualify the full metal-wheelbarrow SP injury bank; preserve rejected attempts and all runtime/timing guards.",
         "Review the recorded motion visuals without treating capture or numerical checks as animation equivalence.",
-        "Host lacks matched-effective-weight speed parity and metal/shopping injury coverage; add and qualify those fixtures before accepting those behaviors."
+        "Qualify the explicit metal/shopping injury selections in a complete-pack Host session and verify matched-effective-weight speed for all three variants."
       ]
     },
     {
@@ -1020,6 +1220,14 @@
         "cart-host-left-heavy",
         "cart-host-right-mild",
         "cart-host-right-heavy",
+        "metal-wheelbarrow-host-left-mild",
+        "metal-wheelbarrow-host-left-heavy",
+        "metal-wheelbarrow-host-right-mild",
+        "metal-wheelbarrow-host-right-heavy",
+        "shopping-cart-host-left-mild",
+        "shopping-cart-host-left-heavy",
+        "shopping-cart-host-right-mild",
+        "shopping-cart-host-right-heavy",
         "cart-controls-sp",
         "shopping-view-host",
         "dashboard-controls-sp",
