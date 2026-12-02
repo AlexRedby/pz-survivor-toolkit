@@ -1397,6 +1397,7 @@ end
 function Scrap.animalCare(callback, actor, target, binding, ...)
     local source='ActionQueueAnimalCareRestoration.lua'
     if binding.body=='ISAddFluidFromItemAction' and binding.effect=='trough' then source='ActionQueueTroughRestoration.lua'
+    elseif binding.body=='ISLureAnimal' and binding.effect=='lure' then source='ActionQueueLureRestoration.lua'
     elseif binding.body=='ISHutchCleanFloor' and binding.effect=='hutch' then source='ActionQueueHutchRestoration.lua' end
     return runBoundTool('animalCare',source,callback,actor,target,binding,...)
 end
@@ -2094,6 +2095,7 @@ function Scrap.stopped(action,queue)
     -- binding that observed the paid endpoint may keep the rest of the queue.
     local reason=episode.mode=='animalCare' and episode.target.effect=='water' and 'animal-watering-finished'
         or episode.mode=='animalCare' and episode.target.effect=='hutch' and 'hutch-cleaning-finished'
+        or episode.mode=='animalCare' and episode.target.effect=='lure' and 'animal-lure-finished'
         or episode.mode=='animal' and episode.target.effect=='gather' and 'animal-gather-finished'
     -- At zero blood or dirt Java can deliver stop again on the same invalid
     -- body before removal. Preserve only the already admitted stop intent.
@@ -2107,7 +2109,7 @@ function Scrap.stopped(action,queue)
         if binding.normalStop and binding.normalStop(action,episode.target,episode.paidSnapshot,queue)
             and Toolkit.ActionQueueLifecycle.prepareStop(queue,action,reason,'action') then
             episode.paid,episode.completed=true,true
-            if reason=='animal-gather-finished' or reason=='hutch-cleaning-finished' then episode.nativeStopIntent=queue.toolkitStopIntent end
+            if reason~='animal-watering-finished' then episode.nativeStopIntent=queue.toolkitStopIntent end
             return
         end
     end

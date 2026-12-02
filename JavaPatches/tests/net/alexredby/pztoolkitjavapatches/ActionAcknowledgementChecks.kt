@@ -35,8 +35,6 @@ object ActionAcknowledgementChecks {
     class Player : IsoPlayer(null) {
         override fun isLocalPlayer(): Boolean = true
 
-        override fun getPrimaryHandItem(): zombie.inventory.InventoryItem? = null
-
         override fun isCurrentState(state: zombie.ai.State?): Boolean = false
     }
 
@@ -417,6 +415,7 @@ object ActionAcknowledgementChecks {
         first.fail = false
         ShearOutcomeChecks.run(player, other, first)
         HutchCleaningOutcomeChecks.run(player, first)
+        LureOutcomeChecks.run(player, first)
         require(
             (field(ActionAcknowledgementLogic::class.java, "tokens").get(null) as Map<*, *>)
                 .isEmpty(),

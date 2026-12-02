@@ -2,6 +2,7 @@ package net.alexredby.pztoolkitjavapatches;
 
 import me.zed_0xff.zombie_buddy.Patch;
 import zombie.characters.IsoGameCharacter;
+import zombie.characters.IsoPlayer;
 import zombie.characters.animals.IsoAnimal;
 import zombie.core.NetTimedAction;
 import zombie.inventory.InventoryItem;
@@ -14,6 +15,7 @@ public final class ShearActionOutcomeHooks {
         public static void enter(@Patch.This NetTimedAction action) {
             try { ShearActionOutcomes.forced(action); } catch (Throwable ignored) { }
             try { HutchCleaningOutcomes.forced(action); } catch (Throwable ignored) { }
+            try { LureActionOutcomes.forced(action); } catch (Throwable ignored) { }
         }
     }
     @Patch(className="zombie.core.NetTimedAction", methodName="animEvent", warmUp=true, strictMatch=true)
@@ -34,6 +36,19 @@ public final class ShearActionOutcomeHooks {
                 @Patch.Thrown Throwable failure) {
             try { HutchCleaningOutcomes.leave(stroke, failure); }
             finally { HutchCleaningOutcomes.swap(previous); ShearActionOutcomes.leave(scope); }
+        }
+    }
+    @Patch(className="zombie.characters.IsoPlayer", methodName="stopLuringAnimals", warmUp=true, strictMatch=true)
+    public static class LureFeeding {
+        @Patch.OnEnter
+        public static void enter(@Patch.This IsoPlayer actor, @Patch.Argument(0) boolean success,
+                @Patch.Local("toolkitBait") LureActionOutcomes.Payment payment) {
+            try { payment = LureActionOutcomes.feeding(actor, success); } catch (Throwable ignored) { payment = null; }
+        }
+        @Patch.OnExit(onThrowable=Throwable.class, suppress=Throwable.class)
+        public static void exit(@Patch.Local("toolkitBait") LureActionOutcomes.Payment payment,
+                @Patch.Thrown Throwable failure) {
+            LureActionOutcomes.fed(payment, failure);
         }
     }
     @Patch(className="zombie.characters.animals.IsoAnimal", methodName="shearAnimal", warmUp=true, strictMatch=true)

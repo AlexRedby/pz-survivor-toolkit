@@ -20,7 +20,6 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Establish successful lure behavior when an animal reaches the bait. SP stops the action at that point and Host completes it. Preserve the actual bait consumption and distinguish this outcome from a player's early cancellation.
   - Verify slaughter, the remaining fire and fuel actions, clothing during haircuts and dyeing, and gear used to dismantle a wreck. Reuse an existing case when the producer and item effects match.
   - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
@@ -202,7 +201,7 @@ These are implementation and verification gaps, not evidence that every action u
 - [ ] Extend the generated edit oracle and existing scenario matrix to native partial completion, cleanup, replaced resources and delayed/duplicate outcomes. Gate each additional consumable/transfer adapter on exact conservation and at-most-once effects, without enumerating every pair of action names.
 - [ ] Replace remaining generic family-specific dependency denials with exact prerequisite/resource details as those adapters acquire verified effect contracts. Preserve independent edits around genuinely unrelated work.
 
-- [ ] Gate remaining animal terminal stops on exact success branches: luring calls `stop` and then `forceStop` in SP and feeds the whole lured list. Milking shares its endpoint with stress and bucket failures. Require source-backed and SP/Host exact-yield/no-replay cases before registration; keep these producers on their native path.
+- [ ] Qualify the native milking endpoint shared by successful milking, stress and bucket failures. Verify actual milk yield and absence of replay in SP and Host before registering this producer.
 
 - [ ] Extend live SP/MP gates for the shared lifecycle to the remaining families: unavailable target, late continuation, exact consumption and independent tail, before replacing their local completion intercepts.
 - [ ] Check the shared outcome protocol with two real MP clients during reset/death/disconnect, byte ID reuse, late and duplicate responses, and network delays; supplement the already completed boundary checks using native Java/Lua fixtures.

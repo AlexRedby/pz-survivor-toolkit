@@ -280,6 +280,9 @@ function Care.install()
         require('PZSurvivorToolkit/ActionQueueHutchRestoration').install()
     end
     if AnimalContextMenu and Proof.matches('media/lua/client/ISUI/Animal/ISAnimalContextMenu.lua',767223807,nil,true) then
+        if ISLureAnimal and AnimalContextMenu.onLure then
+            require('PZSurvivorToolkit/ActionQueueLureRestoration').install()
+        end
         bind(AnimalContextMenu,'onFeedAnimalFood','ISAnimalContextMenu.lua')
         bind(AnimalContextMenu,'onGiveWater','ISAnimalContextMenu.lua')
         bind(AnimalContextMenu,'onShearAnimal','ISAnimalContextMenu.lua')

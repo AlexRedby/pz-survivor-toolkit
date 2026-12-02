@@ -52,6 +52,13 @@ end
 local function fails(fn,text)
  local ok,problem=pcall(fn);assert(not ok and tostring(problem):find(text,1,true),tostring(problem))
 end
+do
+ local f=fixture()
+ local first=f.P.choose(f.player)
+ local selected=f.P.choose(f.player,function(tile)return tile.x~=first.x end)
+ assert(selected.x~=first.x and f.teleports==0,'fixture layout must be selected before any movement')
+ fails(function()f.P.choose(f.player,function()return false end)end,'No loaded placement')
+end
 for _,offset in ipairs({0,.5})do
  local f=fixture();local target=f.P.choose(f.player)
  assert(f.teleports==0,'selection must not move actor')

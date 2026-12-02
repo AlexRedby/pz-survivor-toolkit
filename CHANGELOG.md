@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.80
+
+- Restore the previous grip after an animal approaches and consumes the selected bait. Stopping early leaves the bait in hand.
+
 ### 0.2.79
 
 - Restore the previous grip after pouring from a carried vessel into a feeding trough. Return a borrowed mop after the character finishes cleaning a hutch. Interrupting either action preserves the work and supplies already used.
@@ -2070,6 +2074,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.14
+
+- Report the acting player’s completed bait payment to their Host client when an animal reaches the lure.
 
 ### 0.2.13
 

@@ -48,7 +48,7 @@ function P.atCentered(player,target)
  local ok,validated=pcall(P.target,target)
  return ok and player~=nil and centered(P.snapshot(player),validated)and true or false
 end
-function P.choose(player)
+function P.choose(player,accept)
  local origin=assert(player:getCurrentSquare(),'placement origin is not loaded')
  for radius=2,12 do
   for dx=-radius,radius do for dy=-radius,radius do
@@ -59,11 +59,14 @@ function P.choose(player)
      local sq=getCell():getGridSquare(x+a,y+b,z)
      if not sq or not sq:isFree(false)or sq:getRoom()or sq:getObjects():size()>1 then clear=false end
     end end
-    if clear then return P.target({x=x,y=y,z=z})end
+    if clear then
+     local target=P.target({x=x,y=y,z=z})
+     if not accept or accept(target)then return target end
+    end
    end
   end end
  end
- error('No clear loaded 3x3 native energy fixture area')
+ error(accept and 'No loaded placement matches the selected fixture' or 'No clear loaded 3x3 native energy fixture area')
 end
 local function owns(player)return not isServer()and player:isLocalPlayer()end
 local function state(player,target,mode)

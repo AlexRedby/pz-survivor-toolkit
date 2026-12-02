@@ -40,7 +40,7 @@
       "suite": "mod-tool-restoration",
       "kind": "sp",
       "mode": "toolkit",
-      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short",
+      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short,animal-lure,animal-lure-stop",
       "options": {
         "queue_editor_enabled": true
       }
@@ -50,7 +50,7 @@
       "suite": "mod-tool-restoration",
       "kind": "mp",
       "mode": "toolkit",
-      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short",
+      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short,animal-lure,animal-lure-stop",
       "options": {
         "queue_editor_enabled": true,
         "mp_host": true
