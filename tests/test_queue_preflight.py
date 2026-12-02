@@ -47,6 +47,46 @@ class ClientPreflightTests(unittest.TestCase):
         for role in self.roles:
             self.assertEqual((self.root / role / 'Lua' / RELEASE).read_text(), self.token + '\n')
 
+    def test_advancing_one_client_cannot_extend_a_stalled_required_peer(self):
+        now = [0]
+        self.monitor = ClientPreflight(self.root, self.runtime, self.selection, clock=lambda: now[0])
+        self.monitor.begin(4)
+        logs = {role: 'LOG  : General      f:0> Loading Scripts\n' for role in self.roles}
+        self.monitor.check(logs, self.execution)
+        now[0] = 2
+        logs['client1'] += 'LOG  : General      f:0> Loading Lua\n'
+        self.monitor.check(logs, self.execution)
+        now[0] = 4
+        logs['client1'] += 'LOG  : General      f:0> IsoMetaGrid.Create: begin loading\n'
+        with self.assertRaisesRegex(RuntimeError, '[Rr]eadiness'):
+            self.monitor.check(logs, self.execution)
+        self.assertEqual('client2', self.execution['setup_failure']['role'])
+        self.assertTrue(self.execution['setup_failure']['evidence']['deadline_exceeded'])
+        self.assertEqual(4, self.execution['setup_failure']['evidence']['idle_seconds'])
+        self.assertEqual('scripts-loading', self.execution['setup_failure']['evidence']['last_phase'])
+        self.assertEqual(0, self.execution['setup_failure']['evidence']['last_progress_at'])
+        for role in self.roles:
+            self.assertFalse((self.root / role / 'Lua' / SETUP).exists())
+            self.assertFalse((self.root / role / 'Lua' / RELEASE).exists())
+
+    def test_loading_progress_cannot_substitute_for_any_required_receipt(self):
+        now = [0]
+        self.monitor = ClientPreflight(self.root, self.runtime, self.selection, clock=lambda: now[0])
+        self.monitor.begin(4)
+        logs = {'client1': self.receipt('client1'), 'client2': 'LOG  : General      f:0> Loading Scripts\n'}
+        self.assertFalse(self.monitor.check(logs, self.execution))
+        now[0] = 3
+        logs['client2'] += 'LOG  : General      f:0> STATE: exit zombie.gameStates.GameLoadingState\n'
+        self.assertFalse(self.monitor.check(logs, self.execution))
+        self.assertEqual({'client1'}, self.execution['preflight']['ready'].keys())
+        self.assertFalse((self.root / 'client1/Lua' / SETUP).exists())
+        now[0] = 5
+        logs['client2'] += self.receipt('client2')
+        self.assertFalse(self.monitor.check(logs, self.execution))
+        self.assertTrue((self.root / 'client1/Lua' / SETUP).exists())
+        for role in self.roles:
+            self.assertFalse((self.root / role / 'Lua' / RELEASE).exists())
+
     def test_role_failure_wins_over_readiness_and_later_completion(self):
         logs = {role: self.receipt(role) for role in self.roles}
         logs['client2'] += self.receipt('client2', 'failed', phase='preflight', reason='viewport mismatch')
