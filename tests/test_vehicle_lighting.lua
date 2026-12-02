@@ -35,7 +35,7 @@ function cell:addLamppost(s) assert(not lights[s]);lights[s]=true;count=count+1 
 function cell:removeLamppost(s) assert(lights[s],'must remove owned active source');lights[s]=nil;removed[s]=true;count=count-1 end
 getCell=function() return cell end
 getNumActivePlayers=function() return 1 end
-local p={isDead=function() return false end,getZ=function() return 0 end,getX=function() return 0 end,getY=function() return 0 end}
+local p={getVehicle=function() return nil end,isDead=function() return false end,getZ=function() return 0 end,getX=function() return 0 end,getY=function() return 0 end}
 getSpecificPlayer=function() return p end
 local bulbs={}
 for _,id in ipairs({'HeadlightLeft','HeadlightRight','HeadlightRearLeft','HeadlightRearRight'}) do
@@ -98,6 +98,7 @@ do
  local vehicles, playerReads, scriptReads, listReads = {}, 0, 0, 0
  local players = {{x=0,y=0,z=0}, {x=200,y=0,z=1}}
  for _,player in ipairs(players) do
+  function player:getVehicle() return nil end
   function player:isDead() return self.dead == true end
   function player:getX() playerReads=playerReads+1;return self.x end
   function player:getY() playerReads=playerReads+1;return self.y end
@@ -217,3 +218,87 @@ assert(rear.light.rawDistance==12 and rear.light.rawIntensity==.3)
 ReverseDriveLights.Client.players[0]=nil;ReverseDriveLights.Client.onPlayerUpdate(driver)
 assert(rear.light.y==-1.6 and rear.light.rawDistance==3,'native red tail restoration remains owned by RDL')
 print('PASS mesh lamp origins: asymmetric geometry, loaded scale/offset, normalized coordinates, model changes and reverse restoration')
+
+-- VVA exposes lamps as separate rigid/animated submodels. Its shell name alone
+-- does not qualify a changed lamp or a closed/missing popup assembly.
+do
+ -- The earlier optional-RDL reload installed an old module's wrapper as well.
+ NepHBO7.UpdateLights=current.frontHook
+ local oldName, oldScale, oldOffset = Vehicle.modelName, Vehicle.scale, Vehicle.modelOffset
+ Vehicle.modelName='VVA_Vehicles_Sport';Vehicle.scale=1.82;Vehicle.modelOffset=vec(0,.2473*1.82,0)
+ local profile=originData[Vehicle.modelName]
+ assert(profile and profile.popup and profile.partModels,'generated popup profile')
+ local opened=true
+ local host={item={},getInventoryItem=function(self) return self.item end,
+  getDoor=function() return {isOpen=function() return opened end} end}
+ local modelFiles, partScales, partOffsets, partRotations, partAttachments={},{},{},{},{}
+ local function scriptPart(id)
+  return {getModelById=function(_,modelId)
+   assert(modelId=='Default')
+   return {getFile=function() return modelFiles[id] end,
+    getScale=function() return partScales[id] or 1 end,
+    getAttachmentNameParent=function() return partAttachments[id] and partAttachments[id].parent end,
+    getAttachmentNameSelf=function() return partAttachments[id] and partAttachments[id].self end,
+    getOffset=function() return partOffsets[id] or vec(0,0,0) end,
+    getRotate=function() return partRotations[id] or vec(0,0,0) end}
+  end}
+ end
+ modelFiles.LightsHost=profile.popup
+ host.getScriptPart=function() return scriptPart('LightsHost') end
+ for id,part in pairs(bulbs) do
+  modelFiles[id]=profile.partModels[id]
+  part.getScriptPart=function() return scriptPart(id) end
+  part.getParent=function() return host end
+ end
+ local oldGetPart=Vehicle.getPartById
+ Vehicle.getPartById=function(self,id) if id=='LightsHost' then return host end;return oldGetPart(self,id) end
+ local function origin(id) return current.lampOrigin(Vehicle,id) end
+ local x,y,z=origin('HeadlightLeft')
+ close(x,profile.HeadlightLeft[1]*1.82);close(y,(.2473+profile.HeadlightLeft[2])*1.82)
+ close(z,profile.HeadlightLeft[3]*1.82)
+ assert(z<1.7,'animated raised lens is behind the static bumper lens')
+ opened=false;assert(origin('HeadlightLeft')==nil,'closed popup keeps upstream origin')
+ assert(origin('HeadlightRearLeft')~=nil,'rear lamps do not depend on popup state')
+ opened=true;Vehicle.on=false;assert(origin('HeadlightLeft')==nil,'off popup stays upstream');Vehicle.on=true
+ host.item=nil;assert(origin('HeadlightLeft')==nil,'missing host stays upstream');host.item={}
+ modelFiles.HeadlightLeft='ChangedTuningMesh';assert(origin('HeadlightLeft')==nil,'changed mesh stays upstream')
+ modelFiles.HeadlightLeft=profile.partModels.HeadlightLeft
+ partScales.HeadlightLeft=2;assert(origin('HeadlightLeft')==nil,'part scale stays upstream');partScales.HeadlightLeft=nil
+ partOffsets.HeadlightLeft=vec(.1,0,0);assert(origin('HeadlightLeft')==nil,'part offset stays upstream');partOffsets.HeadlightLeft=nil
+ partRotations.HeadlightLeft=vec(0,15,0);assert(origin('HeadlightLeft')==nil,'part rotation stays upstream');partRotations.HeadlightLeft=nil
+ for _,id in ipairs({'HeadlightLeft','LightsHost'}) do
+  for _,key in ipairs({'parent','self'}) do
+   partAttachments[id]={[key]='changed_attachment'}
+   assert(origin('HeadlightLeft')==nil,'attached lamp or popup host stays upstream: '..id..'/'..key)
+   partAttachments[id]={[key]=''}
+   assert(origin('HeadlightLeft')~=nil,'empty attachment is equivalent to native null: '..id..'/'..key)
+   partAttachments[id]=nil
+  end
+ end
+ local driving=Vehicle
+ p.getVehicle=function() return driving end
+ opts.VehicleLightSpill.value=1;opts.VehicleBeamShape.value=true
+ current.clear();local before=originalCalls
+ current.update();assert(originalCalls==before+1,'new open assembly must refresh actual cone')
+ local cached=current.popupStates[Vehicle]
+ before=originalCalls;current.update()
+ assert(originalCalls==before and current.popupStates[Vehicle]==cached,'disabled spill must retain stable popup witness without allocation')
+ opened=false;current.update();assert(fl.y==2,'closing popup restores upstream constructor')
+ before=originalCalls;current.update();assert(originalCalls==before,'unchanged closed popup is stable')
+ opened=true;current.update();assert(fl.y~=2,'door-open transition refreshes the raised origin')
+ driving=nil;current.update();assert(next(current.popupStates)==nil,'leaving discards local popup witness')
+ driving=Vehicle;before=originalCalls;current.update();assert(originalCalls==before+1,'reentering rechecks popup geometry')
+ opts.VehicleBeamShape.value=false;current.update();assert(fl.y==2,'shape-off restores upstream with spill disabled')
+ opts.VehicleBeamShape.value=true;current.update();assert(fl.y~=2,'shape-on requalifies popup geometry')
+ Vehicle.modelName='VVA_Vehicles_Pickup';local pickup=originData[Vehicle.modelName]
+ for id,value in pairs(pickup.partModels) do modelFiles[id]=value end
+ x,y,z=origin('HeadlightLeft');close(z,pickup.HeadlightLeft[3]*1.82)
+ opened=false;assert(origin('HeadlightRearRight')~=nil,'rigid pickup reverse lens has no popup dependency')
+ partAttachments.HeadlightRearRight={parent='changed_attachment'}
+ assert(origin('HeadlightRearRight')==nil,'attached rigid reverse lens stays upstream')
+ partAttachments.HeadlightRearRight=nil
+ Vehicle.modelName,Vehicle.scale,Vehicle.modelOffset=oldName,oldScale,oldOffset
+ Vehicle.getPartById=oldGetPart;p.getVehicle=function() return nil end
+ opts.VehicleLightSpill.value=3;current.clear()
+ print('PASS VVA lamp geometry: native popup endpoint, part identity/transforms, closed/off/missing fallback, stable spill-off refresh and rigid pickup rear')
+end

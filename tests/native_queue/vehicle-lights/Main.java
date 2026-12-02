@@ -129,6 +129,59 @@ public final class Main {
             + " state=" + player.getCurrentStateName() + " input=" + inputMode;
     }
 
+    @LuaMethod(name="lightsFixtureLampFaceTowardCamera", global=true)
+    public static boolean lampFaceTowardCamera(boolean front) {
+        disposable();
+        BaseVehicle v = IsoPlayer.getInstance().getVehicle();
+        var nose = v.getWorldPos(0, 0, 1, new org.joml.Vector3f());
+        var tail = v.getWorldPos(0, 0, -1, new org.joml.Vector3f());
+        return front == (nose.x + nose.y > tail.x + tail.y);
+    }
+
+    @LuaMethod(name="lightsFixturePopupPose", global=true)
+    public static String popupPose() {
+        disposable();
+        BaseVehicle v = IsoPlayer.getInstance().getVehicle();
+        VehiclePart host = v.getPartById("LightsHost");
+        if (host == null) return "fixed";
+        for (var info : v.models) {
+            if (info.part != host || info.track == null || info.track.getClip() == null) continue;
+            var player = info.modelInstance == null ? null : info.modelInstance.animPlayer;
+            boolean endpoint = player != null && player.isReady()
+                && player.getMultiTrack().getIndexOfTrack(info.track) >= 0
+                && Math.abs(info.track.getCurrentAnimationTime() - info.track.getDuration()) < 0.00001f;
+            return info.track.getClip().name + "/open=" + host.getDoor().isOpen()
+                + "/playing=" + info.track.isPlaying + "/reverse=" + info.track.reverse + "/endpoint=" + endpoint;
+        }
+        return "missing-track/open=" + host.getDoor().isOpen();
+    }
+
+    @LuaMethod(name="lightsFixtureDoorPose", global=true)
+    public static String doorPose(String id) {
+        disposable();
+        BaseVehicle vehicle = IsoPlayer.getInstance().getVehicle();
+        VehiclePart part = vehicle.getPartById(id);
+        if (part == null || part.getDoor() == null) return "missing-door/settled=false";
+        boolean open = part.getDoor().isOpen();
+        var expected = part.getAnimById(open ? "Opened" : "Closed");
+        for (var info : vehicle.models) {
+            if (info.part != part || info.track == null || info.track.getClip() == null) continue;
+            var player = info.modelInstance == null ? null : info.modelInstance.animPlayer;
+            // playPartAnim initializes static tracks at raw time zero. Reverse
+            // maps that to clip duration; non-reverse maps it to the first frame.
+            boolean endpoint = expected != null && Math.abs(info.track.getCurrentAnimationTime()
+                - (expected.reverse ? info.track.getDuration() : 0f)) < 0.00001f;
+            boolean settled = expected != null && !expected.animate && player != null && player.isReady()
+                && !player.isBoneTransformsNeedFirstFrame()
+                && player.getMultiTrack().getIndexOfTrack(info.track) >= 0
+                && info.track.getClip().name.equals(expected.anim) && !info.track.isPlaying
+                && info.track.reverse == expected.reverse && endpoint;
+            return info.track.getClip().name + "/open=" + open + "/playing=" + info.track.isPlaying
+                + "/reverse=" + info.track.reverse + "/endpoint=" + endpoint + "/settled=" + settled;
+        }
+        return "missing-track/open=" + open + "/settled=false";
+    }
+
     @LuaMethod(name="lightsFixtureOriginError", global=true)
     public static double originError(String id, double x, double z) {
         disposable();

@@ -538,12 +538,59 @@
       "boundary": "One-client Host road/video lifecycle with authoritative owned-vehicle switching and power acknowledgements."
     },
     {
+      "id": "vva-driving-host",
+      "suite": "vehicle-diagnostics",
+      "case": "driving-vva",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true
+      },
+      "timeout": 900,
+      "boundary": "The Host driver records actual physics samples while the joining client observes VVA actions; both clients leave and return to the same parked vehicle."
+    },
+    {
+      "id": "vva-lamps-host",
+      "suite": "vehicle-lights",
+      "case": "road",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "lamp_views": true,
+        "passenger_proof": true
+      },
+      "timeout": 1200,
+      "boundary": "Authority verifies the passenger widget and the retained driver door after the lamp sequence."
+    },
+    {
+      "id": "vva-lamps-sp",
+      "suite": "vehicle-lights",
+      "case": "road",
+      "kind": "sp",
+      "language": "EN",
+      "options": {
+        "lamp_views": true
+      },
+      "timeout": 1200,
+      "boundary": "Standalone forward and reverse lamp placement."
+    },
+    {
+      "id": "vva-pickup-reload-sp",
+      "suite": "vehicle-lights",
+      "case": "pickup-reload",
+      "kind": "sp",
+      "language": "EN",
+      "timeout": 900,
+      "boundary": "Observe the same unoccupied running pickup before and after the single-player world streams its chunk out and back in."
+    },
+    {
       "id": "door-icon-sp",
       "suite": "vehicle-doors",
       "case": "close",
       "kind": "sp",
       "language": "EN",
-      "boundary": "Native radial-menu screenshots use their own vehicle/UI setup; no passenger fixture yet."
+      "boundary": "The driver radial-menu screenshots use a separate vehicle and UI setup."
     }
   ],
   "sets": {
@@ -587,10 +634,17 @@
       "cart-controls-sp",
       "shopping-view-host"
     ],
+    "dashboard": [
+      "dashboard-controls-host"
+    ],
     "vehicles": [
       "dashboard-controls-sp",
       "dashboard-controls-host",
-      "door-icon-sp"
+      "door-icon-sp",
+      "vva-lamps-host",
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp",
+      "vva-driving-host"
     ],
     "qualification": [
       "inventory-work-sp",
@@ -623,7 +677,9 @@
       "cart-controls-sp",
       "dashboard-controls-sp",
       "door-icon-sp",
-      "warehouse-dense-sp"
+      "warehouse-dense-sp",
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp"
     ],
     "host": [
       "retention-host",
@@ -644,7 +700,9 @@
       "dashboard-controls-host",
       "food-cooling-host",
       "food-age-host",
-      "warehouse-dense-host"
+      "warehouse-dense-host",
+      "vva-lamps-host",
+      "vva-driving-host"
     ],
     "full": [
       "retention-host",
@@ -685,7 +743,15 @@
       "dashboard-controls-host",
       "door-icon-sp",
       "warehouse-dense-sp",
-      "warehouse-dense-host"
+      "warehouse-dense-host",
+      "vva-lamps-host",
+      "vva-lamps-sp",
+      "vva-pickup-reload-sp",
+      "vva-driving-host"
+    ],
+    "vva-lamps": [
+      "vva-lamps-host",
+      "vva-lamps-sp"
     ]
   },
   "campaign": [
@@ -781,45 +847,32 @@
       "gates": []
     },
     {
-      "id": "vehicle-entry-and-exit-roof-clipping",
-      "title": "Vehicle entry and exit roof clipping",
-      "todo": "TODO.md#vehicle-entry-and-exit-roof-clipping",
+      "id": "vehicle-door-clipping",
+      "title": "Vehicle door clipping",
+      "todo": "TODO.md#vehicle-door-clipping",
       "jobs": [],
       "gates": [
-        "Extend vehicle-pose/transitions to a real second-client view and low-roof/tall-cab geometry; existing one-client Base.CarNormal checks are already covered."
+        "Review driver-side entry, exit and interruption on VVA CarNormal and SportsCar for contact with the swinging door, open frame and raised glass. Preserve StepVan foot contact."
       ]
     },
     {
-      "id": "sport-headlight-push-button-cycle",
-      "title": "Sport headlight push-button cycle",
-      "todo": "TODO.md#sport-headlight-push-button-cycle",
+      "id": "vehicle-dashboard-checks",
+      "title": "Vehicle dashboard checks",
+      "todo": "tests/native_queue/README.md#vehicle-lamp-and-passenger-checks",
       "jobs": [
-        "dashboard-controls-sp",
-        "dashboard-controls-host"
+        "vva-lamps-host",
+        "vva-lamps-sp"
       ],
-      "gates": [
-        "Extend Host sport held/released visual coverage to all four scales; current Host footage covers standard-scale cycling and power acknowledgements. Retain the VVA coexistence acceptance gate."
-      ]
-    },
-    {
-      "id": "in-cabin-vehicle-door-control",
-      "title": "In-cabin vehicle door control",
-      "todo": "TODO.md#in-cabin-vehicle-door-control",
-      "jobs": [
-        "door-icon-sp"
-      ],
-      "gates": [
-        "Add actual passenger expanded/retracted controls and dashboard-scale coverage; stationary driver callbacks do not establish it."
-      ]
+      "gates": []
     },
     {
       "id": "vehicle-diagnostics-controls",
       "title": "Vehicle diagnostics controls",
-      "todo": "TODO.md#vehicle-diagnostics-controls",
-      "jobs": [],
-      "gates": [
-        "Extend vehicle-diagnostics/controls to actual driving before acceptance; stationary EN/RU controls were already covered."
-      ]
+      "todo": "tests/native_queue/README.md#driving-diagnostics-and-remote-vehicle-visuals",
+      "jobs": [
+        "vva-driving-host"
+      ],
+      "gates": []
     },
     {
       "id": "winter-base-and-jeep-additions",
@@ -840,12 +893,12 @@
       ]
     },
     {
-      "id": "open-jackets-and-climb-ladders-selection",
-      "title": "Open Jackets and Climb Ladders selection",
-      "todo": "TODO.md#open-jackets-and-climb-ladders-selection",
+      "id": "open-jackets-selection",
+      "title": "Open Jackets selection",
+      "todo": "TODO.md#open-jackets-selection",
       "jobs": [],
       "gates": [
-        "After the requested installation decision, inspect clothing/insulation integrations and ladder use/occupied exits/movement, reload and second-player synchronization."
+        "After the requested installation decision, inspect clothing and insulation integrations, reload and second-player synchronization."
       ]
     },
     {
@@ -887,11 +940,12 @@
     {
       "id": "vanilla-vehicle-visuals",
       "title": "Vanilla vehicle visuals",
-      "todo": "TODO.md#vanilla-vehicle-visuals",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, inspect the exact VVA/fix pair, removed body panels, running-engine reload, door/light alignment and remote animations."
-      ]
+      "todo": "tests/native_queue/README.md#driving-diagnostics-and-remote-vehicle-visuals",
+      "jobs": [
+        "vva-driving-host",
+        "vva-pickup-reload-sp"
+      ],
+      "gates": []
     },
     {
       "id": "sandwich-ingredient-consumption-on-a-joining-client",

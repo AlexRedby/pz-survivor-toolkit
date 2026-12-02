@@ -113,16 +113,17 @@ def run(root, resource_wait=300):
             execution['processes']['client1'] = {'pid': process.pid}
             write_json(root / 'execution.json', execution)
             print('client1 PID ' + str(process.pid), flush=True)
-            preflight.begin(selection['timeout_seconds'])
+            preflight.begin(selection['timeout_seconds'], host_server=True)
             adapter = adapters.get(selection['suite'])
             while True:
                 coop.mirror_logs(root)
                 text = (root / 'client1-launch.log').read_text(errors='replace')
                 server_log = root / 'server-launch.log'
-                check_fixture_loading(fixture_monitor, {
+                logs = {
                     'client1': text,
                     'server': server_log.read_text(errors='replace') if server_log.is_file() else '',
-                }, execution, 'execution')
+                }
+                check_fixture_loading(fixture_monitor, logs, execution, 'execution')
                 preflight.check({'client1': text}, execution, release=False)
                 case_stages.check({'client1': text}, execution)
                 if '[QUEUE_TEST] HOST_CHILD ' in text and 'server' not in execution['processes']:
@@ -132,7 +133,7 @@ def run(root, resource_wait=300):
                     raise RuntimeError('Native fixture failed; inspect sealed client/server logs')
                 if preflight.pending() and process.poll() is not None:
                     setup_failure(execution, 'client-readiness', 'client1', 'readiness', 'Owned client exited before fixture readiness')
-                preflight.check({'client1': text}, execution)
+                preflight.check(logs if 'server' in execution['processes'] else {'client1': text}, execution)
                 fixture_progress.update({'client1': text}, execution)
                 if not preflight.pending() and adapter.complete(selection, 'client1', text):
                     if 'server' not in execution['processes']:

@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1] ~= 'controls' then return end
 local F = require 'VehicleDiagnosticsFixture'
 local observed = {}
 Events.OnClientCommand.Add(function(module, command, player, args)

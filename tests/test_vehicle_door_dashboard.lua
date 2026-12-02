@@ -125,7 +125,8 @@ local function fixture(class, realistic)
     local door = {open = true, isOpen = function(self) return self.open end}
     local part = {door = door, item = {}, getDoor = function(self) return self.door end,
         getInventoryItem = function(self) return self.item end}
-    local vehicle = {seat = 0, part = part, getSeat = function(self) return self.seat end,
+    local vehicle = {seat = class == YourDashPassengerDashboard and 1 or 0, part = part,
+        getSeat = function(self) return self.seat end,
         getPassengerDoor = function(self, seat) if seat == self.seat then return self.part end end}
     local character = {vehicle = vehicle, getVehicle = function(self) return self.vehicle end,
         isDead = function(self) return self.dead == true end}
@@ -260,7 +261,8 @@ for _, spec in ipairs({{ISVehicleDashboard, false}, {ISVehicleDashboard, true}, 
     hidden(function() part.door = nil end, function() part.door = door end)
     hidden(function() character.vehicle = {} end, function() character.vehicle = vehicle end)
     hidden(function() character.dead = true end, function() character.dead = false end)
-    hidden(function() vehicle.seat = -1 end, function() vehicle.seat = 0 end)
+    local occupiedSeat = vehicle.seat
+    hidden(function() vehicle.seat = -1 end, function() vehicle.seat = occupiedSeat end)
     if spec[1] == YourDashPassengerDashboard then
         hidden(function() dash.__paxRetracted = true end, function() dash.__paxRetracted = false end)
     end
@@ -297,4 +299,57 @@ for _, spec in ipairs({{ISVehicleDashboard, false}, {ISVehicleDashboard, true}, 
     assert(recreated.x >= 720 and dash.width >= recreated.x + recreated.width,
         'placement must follow native render geometry and expand the final mouse hit bounds')
 end
-print('Vehicle door dashboard contracts passed: native/passenger hooks, control lifecycle, state, current target, compact layout and resizing.')
+
+-- RealisticDash's passenger art is smaller than the driver panel, and its
+-- authored shortcut sizes do not equal 33 multiplied by the selected scale.
+-- Model its in-place scale changes and bottom-aligned sidebar at front seat 1.
+for _, family in ipairs({
+    {name = 'standard', widths = {185, 247, 345, 493}, heights = {111, 149, 208, 297}},
+    {name = 'heavy', widths = {175, 233, 327, 466}, heights = {88, 117, 164, 234}},
+    {name = 'sport', widths = {170, 227, 317, 454}, heights = {103, 137, 192, 274}},
+}) do
+    local dash, character, vehicle, part = fixture(YourDashPassengerDashboard, true)
+    dash:createChildren()
+    local button = dash.pzstCloseDoorButton
+    assert(vehicle.seat == 1, 'passenger dashboard fixture must occupy the front passenger seat')
+    for index, scale in ipairs({0.75, 1, 1.4, 2}) do
+        local side, sleep = dash.paxMoveSeatBtn, dash.paxSleepBtn
+        local size = ({24, 33, 44, 64})[index]
+        local gap = math.max(1, math.floor(2 * scale + 0.5))
+        local leftGutter = math.floor(18 * scale + 0.5)
+        dash.backgroundTex:setX(leftGutter)
+        dash.backgroundTex:setWidth(family.widths[index])
+        dash.backgroundTex:setHeight(family.heights[index])
+        local x = leftGutter + family.widths[index] + gap
+        local y = family.heights[index] - size * 2 - gap
+        for row, shortcut in ipairs({side, sleep}) do
+            shortcut:setX(x); shortcut:setY(y + (row - 1) * (size + gap))
+            shortcut:setWidth(size); shortcut:setHeight(size)
+        end
+        -- Native resolution changes reset hit bounds before the Toolkit lays out.
+        dash:setWidth(x + size)
+        dash:setHeight(family.heights[index])
+        assert(frame(dash) == button and button.visible and button.enable,
+            'passenger scale changes must reuse the visible close control')
+        assert(button.width == size and button.height == size and button.x == side.x,
+            'passenger control must follow the actual authored shortcut size and column')
+        assert(button.y >= dash.backgroundTex.y and not overlap(button, side)
+            and not overlap(button, sleep) and not overlap(button, dash.backgroundTex)
+            and button.x + button.width <= dash.width and button.y + button.height <= dash.height,
+            family.name .. ' passenger scale must keep the rendered control inside its native hit bounds')
+        dash.__paxRetracted = true
+        frame(dash)
+        local before = #queued
+        Dashboard.click(dash)
+        assert(not button.visible and not button.enable and #queued == before,
+            'retracted passenger dashboard must hide and reject the close action')
+        dash.__paxRetracted = false
+        frame(dash)
+        button:onMouseDown(); button:onMouseUp()
+        assert(#queued == before + 1 and queued[#queued].character == character
+            and queued[#queued].vehicle == vehicle and queued[#queued].part == part,
+            'expanded passenger control must close its current front passenger door after each scale change')
+        ISTimedActionQueue.queues[character].queue = {}
+    end
+end
+print('Vehicle door dashboard contracts passed: native/passenger hooks, lifecycle, current seat, four-scale passenger layouts, state and resizing.')

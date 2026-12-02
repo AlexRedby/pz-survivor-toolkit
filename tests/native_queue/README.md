@@ -40,6 +40,8 @@ An ordinary exception stack can come from a successfully caught Lua `pcall`, so 
 
 ## Commands
 
+While waiting for server or client readiness, the runner renews the existing wait interval when the owning log reaches a later native startup phase. Repeated messages do not renew it. Each required client has its own wait. On timeout, `execution.json` records the observed phases under `world_loading` and the time since the last advance. The usual readiness receipts still gate fixture setup and gameplay, each with its own deadline.
+
 Preparation uses the project Python 3.14 environment and needs JDK 25+ and installed B42.22 game files. The macOS runner supports the catalogued suites. Windows has a bounded one-client Host launch path for `startup` and `forge`, using the game's bundled Java runtime, explicit ports, isolated loader approvals and a Windows Job Object that owns only the test client and its descendants. A named lease serializes this initial Windows launch path; available-memory and disk guards run before launch. Other Windows suites and physical input automation are not supported by that path. Use the shared project Python: run `uv sync --locked` once, then launch commands through `uv run --locked python` as below. Python 3.14 and the locked NumPy/Lupa dependencies come from the project environment; see [environment setup](../../docs/DEVELOPMENT.md#checks-and-packaging). The core runner itself uses the standard library; cart mesh analyzers use NumPy. Health fixture selfchecks use `luajit` on PATH; existing product Lua regressions separately use `lupa`.
 
 Mod snapshots prefer macOS copy-on-write file clones where the filesystem supports them. Each role has independent file identities and private subsequent writes; unsupported or cross-filesystem copies use ordinary copying. File metadata and source/snapshot hash checks remain in place. Disk admission still budgets for ordinary copies and later private writes, without reducing runtime or peer reserves. Saves, settings and logs keep their existing separate paths.
@@ -154,6 +156,18 @@ Every selected member must use the same suite with a declared `shared_session` c
 For a standalone fresh SP `inventory-work` comparison, set `"inventory_work_renderer": "clean"` or `"vanilla"` in the config (under `options` in a batch job). Each selection retains ten phases: 100/10,000 foods, collapsed/expanded and visible/clipped rows, plus dense collapsed controls with freshness indicators disabled. Run both renderer selections to cover the default twenty-phase matrix without rebuilding both inventory windows over 10,000 items during a mode change. This option is rejected for shared sessions, Host and seeded worlds. Keep baseline/candidate sources matched and use exclusive admission; do not build or stage other tests during measurement.
 
 The disposable inventory probe delegates both real renderer callbacks and counts native zero-argument `Food.updateAge()` entries only inside each measured callback. Timings include observer overhead. Primary and drag summaries are separate; their means describe callback cost, not FPS, and their percentiles cannot be combined into a frame percentile. Natural expiry/regrouping uses the separate [food-age case](contributions/storage-profile/FOOD_AGE.md); appliance transitions and collapsed fridge/freezer tails use the [cooling cases](food-cooling/README.md).
+
+### Vehicle lamp and passenger checks
+
+Use the campaign's `--set vva-lamps` to capture a SportsCar and PickUpTruck in SP and Host. Each vehicle faces the camera in turn from the front and rear. The lens close-up uses temporary inspection lights. The night shot follows their removal, with the headlights on or the car moving in reverse. The fixture compares the native beam origins with the lamp mesh centres on the road plane and checks the raised SportsCar headlight animation. Review the paired screenshots alongside the recording.
+
+The same Host session checks the front passenger's dashboard button with both front doors open. The client records the door action and the server verifies that the passenger door closes while the driver door stays open.
+
+### Driving diagnostics and remote vehicle visuals
+
+The `vva-driving-host` campaign job runs `vehicle-diagnostics/driving-vva` on a fresh two-client menu Host. The owner records client and server traces while driving a VVA pickup in both directions. The report matches moving samples from the driver with physics packets accepted by the server while the diagnostics window is closed.
+
+The joining client observes the driver's door and hood actions. Review its animation samples and screenshots, then compare the pickup before and after the panels are removed. Both players leave the area and return. The scenario checks for fresh replicas on both clients while the engine keeps the same pickup active on the Host. In a separate single-player world, the `vva-pickup-reload-sp` job leaves the engine and headlights on with the left door and window removed. It verifies that the pickup and its chunk unload, then finds a fresh vehicle instance with the same database ID. Compare the paired bodywork and nighttime road screenshots alongside the model and lighting observations.
 
 ### Outstanding in-game campaign
 

@@ -356,6 +356,7 @@ internal object MainSupport {
         val fences = FenceValidation.install(FenceValidation.SUPPORTED)
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
+        val playerJoinExtraInfo = PlayerJoinExtraInfo.install()
         val hostLoader = HostLoader.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
@@ -372,6 +373,9 @@ internal object MainSupport {
                 Main.VEHICLE_SUPPORTED +
                 ", vehicleOwnership=" +
                 Main.VEHICLE_OWNERSHIP_SUPPORTED +
+                ", vvaDoorDelta=" +
+                VehicleDoorDeltaAnimationLogic.SUPPORTED +
+                ", vehicle-part-adoption=" + VehiclePartAdoptionLogic.SUPPORTED +
                 ", media=" +
                 Main.MEDIA_SUPPORTED +
                 ", radioInventoryOff=" +
@@ -414,6 +418,8 @@ internal object MainSupport {
                 itemBatches +
                 ", itemTransactionClock=" +
                 itemClock +
+                ", playerJoinExtraInfo=" +
+                playerJoinExtraInfo +
                 ", actionManager=" +
                 QueueManagerSupport.ACTION_SUPPORTED +
                 ", actionCompletion=" +

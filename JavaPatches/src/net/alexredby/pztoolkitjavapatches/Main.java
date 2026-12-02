@@ -477,6 +477,106 @@ public final class Main {
         }
     }
 
+    @Patch(className="zombie.iso.PlayerCamera", methodName="center", strictMatch=true)
+    public static class VehicleTransitionCameraCenter {
+        @Patch.OnEnter
+        public static void enter(@Patch.This zombie.iso.PlayerCamera camera,
+                @Patch.Local("toolkitCameraDeferredX") float previousX,
+                @Patch.Local("toolkitCameraDeferredY") float previousY) {
+            previousX = camera.deferedX;
+            previousY = camera.deferedY;
+            VehicleTransitionCamera.prepare(camera);
+        }
+
+        @Patch.OnExit(onThrowable=Throwable.class)
+        public static void exit(@Patch.This zombie.iso.PlayerCamera camera,
+                @Patch.Local("toolkitCameraDeferredX") float previousX,
+                @Patch.Local("toolkitCameraDeferredY") float previousY,
+                @Patch.Thrown Throwable failure) {
+            camera.deferedX = previousX;
+            camera.deferedY = previousY;
+            VehicleTransitionCamera.centered(camera, failure == null);
+        }
+    }
+
+    @Patch(className="zombie.iso.PlayerCamera", methodName="copyFrom", strictMatch=true)
+    public static class VehicleTransitionCameraCopy {
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.iso.PlayerCamera camera,
+                @Patch.Argument(0) zombie.iso.PlayerCamera source) {
+            VehicleTransitionCamera.copied(camera, source);
+        }
+    }
+
+    @Patch(className="zombie.iso.PlayerCamera", methodName="calculateModelViewProjection", strictMatch=true)
+    public static class VehicleTransitionCameraProjection {
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.iso.PlayerCamera camera,
+                @Patch.Argument(0) float x, @Patch.Argument(1) float y, @Patch.Argument(2) float z) {
+            VehicleTransitionCamera.project(camera);
+        }
+    }
+
+    @Patch(className="zombie.core.Core", methodName="DoPushIsoStuff", strictMatch=true)
+    public static class VehicleTransitionCameraRenderProjection {
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.core.Core core,
+                @Patch.Argument(0) float x, @Patch.Argument(1) float y, @Patch.Argument(2) float z,
+                @Patch.Argument(3) float angle, @Patch.Argument(4) boolean vehicle) {
+            VehicleTransitionCamera.projectRender(core);
+        }
+    }
+
+    @Patch(className="zombie.core.Core", methodName="DoPushIsoStuff2D", strictMatch=true)
+    public static class VehicleTransitionCameraRenderProjection2D {
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.core.Core core,
+                @Patch.Argument(0) float x, @Patch.Argument(1) float y, @Patch.Argument(2) float z,
+                @Patch.Argument(3) float angle, @Patch.Argument(4) boolean vehicle) {
+            VehicleTransitionCamera.projectRender(core);
+        }
+    }
+
+    @Patch(className="zombie.iso.fboRenderChunk.FBORenderShadows", methodName="render", strictMatch=true)
+    public static class VehicleTransitionCameraShadows {
+        @Patch.OnEnter
+        public static void enter(@Patch.Argument(0) java.util.ArrayList<?> shadows,
+                @Patch.Local("toolkitShadowProjection") VehicleTransitionCamera.ShadowProjectionScope previous) {
+            previous = VehicleTransitionCamera.beginShadows();
+        }
+
+        @Patch.OnExit(onThrowable=Throwable.class)
+        public static void exit(@Patch.Argument(0) java.util.ArrayList<?> shadows,
+                @Patch.Local("toolkitShadowProjection") VehicleTransitionCamera.ShadowProjectionScope previous) {
+            VehicleTransitionCamera.endShadows(previous);
+        }
+    }
+
+    @Patch(className="zombie.core.opengl.MatrixStack", methodName="push", strictMatch=true)
+    public static class VehicleTransitionCameraShadowProjection {
+        @Patch.OnEnter
+        public static void enter(@Patch.This zombie.core.opengl.MatrixStack stack,
+                @Patch.Argument(0) org.joml.Matrix4f matrix) {
+            VehicleTransitionCamera.pushShadowProjection(stack, matrix);
+        }
+    }
+
+    @Patch(className="zombie.vehicles.BaseVehicle", methodName="enterRSync", strictMatch=true)
+    public static class RemoteVehicleEntry {
+        @Patch.OnEnter
+        public static void enter(@Patch.Argument(1) zombie.characters.IsoGameCharacter character,
+                @Patch.Local("toolkitNewRemotePassenger") boolean fresh) {
+            fresh = VehicleTransitionRender.isRemoteArrival(character);
+        }
+
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.vehicles.BaseVehicle vehicle, @Patch.Argument(0) int seat,
+                @Patch.Argument(1) zombie.characters.IsoGameCharacter character, @Patch.Return boolean entered,
+                @Patch.Local("toolkitNewRemotePassenger") boolean fresh) {
+            if (fresh && entered) VehicleTransitionRender.trackRemoteArrival(character, vehicle, seat);
+        }
+    }
+
     @Patch(className="zombie.core.skinnedmodel.model.ModelSlotRenderData", methodName="postRender")
     public static class CartObserverRelease {
         @Patch.OnExit

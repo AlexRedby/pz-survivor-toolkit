@@ -258,6 +258,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.28
 
+- With Vanilla Vehicles Animated, Toolkit aligns headlight and reverse beams with the lamp faces on supported models, including the raised headlights on the SportsCar.
+
 - Without P4, cancelling only a book's return to a nearby shelf keeps it in inventory and lets the character finish reading.
 - Without P4, garments borrowed from a worn bag for wringing return after use even with the queue editor disabled. Two different garments queued in succession can each return. Explicitly equipping a wrung garment keeps it in hand and clears its pending return notice once the equip completes.
 
@@ -2078,9 +2080,13 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.7
 
+- Fixed removed doors and windows reappearing on a Vanilla Vehicles Animated pickup when it returns to view in single-player.
+
 - Expose the item created by the native water, mystery and dented can callbacks to automatic recipe-output placement.
 
 ### 0.2.6
+
+- In multiplayer, other players now see doors and hoods open and close on Vanilla Vehicles Animated models when the server confirms the change.
 
 - Expose the exact lid added by the game's jar-opening recipe so Toolkit can return it with the contents.
 

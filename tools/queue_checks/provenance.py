@@ -62,9 +62,27 @@ def source_roles(project, selection, manifest):
     verifiers = {str(path.resolve()) for path in verifier_sources(project, selection)}
     if not verifiers <= manifest.keys():
         raise ValueError('Verifier inputs must be included in the original source manifest')
-    return dict(schema_version=1, project=str(Path(project).resolve()),
-                runtime={name: value for name, value in manifest.items() if name not in verifiers},
-                verifier={name: value for name, value in manifest.items() if name in verifiers})
+    value = dict(schema_version=1, project=str(Path(project).resolve()),
+                 runtime={name: value for name, value in manifest.items() if name not in verifiers},
+                 verifier={name: value for name, value in manifest.items() if name in verifiers})
+    errors = runtime_symlink_issues(value['runtime'])
+    if errors:
+        raise ValueError('\n'.join(errors))
+    return value
+
+
+def runtime_symlink_issues(paths):
+    """Apply the final runtime input policy before preparation or launch."""
+    return ['Runtime/fixture input symlinks are unsupported: ' + str(path)
+            + '; provide a resolved input path where supported'
+            for path in map(Path, paths) if path.is_symlink()]
+
+
+def prepared_runtime_symlink_issues(root):
+    root = Path(root)
+    if not (root / SOURCE_ROLES).exists():
+        return []
+    return runtime_symlink_issues(_roles(root)['runtime'])
 
 
 def _hashes(value, absolute):

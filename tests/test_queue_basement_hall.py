@@ -1,10 +1,12 @@
 """The live corridor adapter cannot pass from readiness or screenshots alone."""
 import json
+import hashlib
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 import subprocess
+from zipfile import ZipFile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +69,7 @@ class BasementHallTests(unittest.TestCase):
         self.assertIs(adapters.get('basement-hall'), hall)
         hall.validate(self.selection)
         hall.validate(dict(self.selection, cases=['native-control']))
+        hall.validate(dict(self.selection, cases=['current-control']))
         hall.validate(dict(self.selection, cases=['reload'], options=dict(self.selection['options'], world_template='/sealed/template')))
         for change in ({'cases': ['fresh', 'reload']}, {'cases': ['reload']}, {'kind': 'mp'}, {'mode': 'native'},
                        {'languages': ['RU']}, {'clients': True}, {'mods': ['PZSurvivorToolkit']},
@@ -113,6 +116,43 @@ class BasementHallTests(unittest.TestCase):
         self.evidence(native_control=True)
         (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 22]}))
         self.assertTrue(hall.verify(self.root, selection, {})['issues'])
+
+    def test_current_control_requires_unsplit_rooms_and_other_repair_active(self):
+        selection = dict(self.selection, cases=['current-control'])
+        text = self.evidence(native_control=True).replace('"baseIndex": 107', '"baseIndex": 106')
+        text = text.replace('B42.21 patch: basementRooms=true,',
+                            'B42.22.2 patch: basementRooms=true, basementHall=false,')
+        text = text.replace('COMPLETE case=native-control', 'COMPLETE case=current-control')
+        (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 22]}))
+        log = self.root / 'client1-launch.log'
+        log.write_text(text)
+        self.assertEqual([], hall.verify(self.root, selection, {})['issues'])
+        for old, new in (('basementRooms=true', 'basementRooms=false'),
+                         ('basementHall=false', 'basementHall=true'),
+                         ('"baseKey": "c00d3"', '"baseKey": "505a0000000c00d3"'),
+                         ('duplicate RoomDef.metaID', 'unrelated message')):
+            log.write_text(text.replace(old, new))
+            self.assertTrue(hall.verify(self.root, selection, {})['issues'], old)
+
+    def test_current_control_artifact_cannot_be_used_for_candidate_reload(self):
+        patch_root = self.root / 'java-patch'
+        jar = patch_root / '42/media/java/PZToolkitJavaPatches.jar'
+        jar.parent.mkdir(parents=True)
+        control = dict(self.selection, cases=['current-control'])
+        reload = dict(self.selection, cases=['reload'], options=dict(self.selection['options'], world_template='/sealed'))
+        locations = {'PZToolkitJavaPatches': patch_root}
+        runtime = {'game_version': [42, 22], 'roles': {}}
+        with ZipFile(jar, 'w') as archive:
+            archive.writestr(hall.HALL_CLASS, b'candidate')
+        with self.assertRaisesRegex(ValueError, 'split-disabled Java artifact'):
+            hall.stage(ROOT, self.root, Path('/game'), Path('/jdk'), control, locations, runtime)
+        with ZipFile(jar, 'w') as archive:
+            archive.writestr(hall.HALL_CLASS, b'control')
+            archive.writestr(hall.CONTROL_ENTRY, json.dumps(dict(candidate_sha256='0' * 64,
+                replacement_sha256=hashlib.sha256(b'control').hexdigest())))
+        self.assertTrue(hall.control_artifact(jar))
+        with self.assertRaisesRegex(ValueError, 'split-disabled Java artifact'):
+            hall.stage(ROOT, self.root, Path('/game'), Path('/jdk'), reload, locations, runtime)
 
     def test_verifier_requires_native_lookup_traversal_save_and_all_screens(self):
         text = self.evidence()

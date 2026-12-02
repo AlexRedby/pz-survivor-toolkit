@@ -43,6 +43,30 @@ function L.configureReverse()
     ReverseDriveLights.REVERSE_INTENSITY = profile[2]
 end
 
+-- Separate VVA lens meshes are qualified by their actual part model, not just
+-- the chassis name. Changed/tuned parts keep their upstream origin.
+local function matchingPart(vehicle, id, expected)
+    local part = vehicle:getPartById(id)
+    local scriptPart = part and part:getScriptPart()
+    local model = scriptPart and scriptPart:getModelById("Default")
+    if not model or model:getFile() ~= expected or model:getScale() ~= 1 then return end
+    local parentAttachment, selfAttachment = model:getAttachmentNameParent(), model:getAttachmentNameSelf()
+    if parentAttachment and parentAttachment ~= "" or selfAttachment and selfAttachment ~= "" then return end
+    local rotate, offset = model:getRotate(), model:getOffset()
+    if rotate:x() ~= 0 or rotate:y() ~= 0 or rotate:z() ~= 0
+            or offset:x() ~= 0 or offset:y() ~= 0 or offset:z() ~= 0 then return end
+    return part
+end
+
+local function popupOpen(vehicle, id, origins)
+    if not vehicle:getHeadlightsOn() then return false end
+    local part = matchingPart(vehicle, id, origins.partModels[id])
+    local host = matchingPart(vehicle, "LightsHost", origins.popup)
+    local door = host and host:getDoor()
+    return part and part:getInventoryItem() and part:getParent() == host
+        and host:getInventoryItem() and door and door:isOpen() or false
+end
+
 -- Numeric centres of the actual lamp faces, extracted from the current FBX
 -- and shader's separate left/right lamp mask zones. Loaded() already scales
 -- the script extents and model offset; getWorldPos does not scale them again.
@@ -52,6 +76,9 @@ function L.lampOrigin(vehicle, id, script)
     local origins = model and lampOrigins[model:getFile()]
     local anchor = origins and origins[id]
     if not anchor then return end -- unknown models retain their upstream light
+    if origins.partModels and not matchingPart(vehicle, id, origins.partModels[id]) then return end
+    if origins.popup and (id == "HeadlightLeft" or id == "HeadlightRight")
+            and not popupOpen(vehicle, id, origins) then return end
     local rotate = model:getRotate()
     if rotate:x() ~= 0 or rotate:y() ~= 0 or rotate:z() ~= 0 then return end
     local offset, scale, extents = script:getModelOffset(), script:getModelScale(), script:getExtents()
@@ -112,6 +139,35 @@ function L.installBeamHooks()
     end
 end
 
+-- VVA changes its popup door after the headlight-toggle callback. Revisit only
+-- vehicles occupied by local players, even with spill disabled. Native Lua does
+-- not expose evaluated animation tracks: this targets the proven open endpoint;
+-- the short moving-lid interval is not a per-frame optical simulation.
+function L.refreshPopupBeams()
+    if not L.frontHook then return end
+    local seen = {}
+    for i = 0, getNumActivePlayers() - 1 do
+        local player = getSpecificPlayer(i)
+        local vehicle = player and player:getVehicle()
+        if vehicle and not seen[vehicle] then
+            seen[vehicle] = true
+            local model = vehicle:getScript():getModel()
+            local origins = model and lampOrigins[model:getFile()]
+            local previous = L.popupStates and L.popupStates[vehicle]
+            if origins and origins.popup or previous then
+                local left = shape:getValue() and origins and origins.popup and popupOpen(vehicle, "HeadlightLeft", origins) or false
+                local right = shape:getValue() and origins and origins.popup and popupOpen(vehicle, "HeadlightRight", origins) or false
+                if not previous or previous.left ~= left or previous.right ~= right then
+                    NepHBO7.UpdateLights(vehicle)
+                    L.popupStates = L.popupStates or {}
+                    L.popupStates[vehicle] = {left=left, right=right}
+                end
+            end
+        end
+    end
+    for vehicle in pairs(L.popupStates or {}) do if not seen[vehicle] then L.popupStates[vehicle] = nil end end
+end
+
 function L.refreshBeams()
     L.installBeamHooks()
     local cell = getCell()
@@ -127,9 +183,14 @@ local function remove(state)
     for _, entry in pairs(state.lights) do state.cell:removeLamppost(entry.source) end
 end
 
-function L.clear()
+local function clearSpill()
     for _, state in pairs(L.states) do remove(state) end
     L.states = {}
+end
+
+function L.clear()
+    clearSpill()
+    L.popupStates = {}
 end
 
 local function lamp(vehicle, id)
@@ -195,9 +256,10 @@ end
 
 function L.update()
     L.configureReverse()
+    L.refreshPopupBeams()
     local strength = strengths[spill:getValue()] or 1
     local cell = getCell()
-    if not cell or strength == 0 then L.clear(); return end
+    if not cell or strength == 0 then clearSpill(); return end
     local seen = {}
     local positions, registered
     local vehicles = cell:getVehicles()

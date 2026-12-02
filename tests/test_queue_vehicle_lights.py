@@ -49,6 +49,37 @@ class VehicleLightsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'RealisticDash'):
             adapter.validate(selection)
 
+    def test_lamp_views_require_each_active_lens_on_the_owned_model(self):
+        spawned = []
+        rows = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            screenshots = root / 'client1/Screenshots'
+            screenshots.mkdir(parents=True)
+            for vehicle, model in [('SportsCar', 'Sport'), ('PickUpTruck', 'Pickup')]:
+                for face in ('front', 'rear'):
+                    identifier = str(len(spawned) + 1)
+                    spawned.append((identifier, identifier))
+                    rear = face == 'rear'
+                    probe = dict(driver=True, headlights=True, transmission='R' if rear else 'N')
+                    pose = 'Lights_open/open=true/playing=false/reverse=true/endpoint=true' if vehicle == 'SportsCar' else 'fixed'
+                    for view in ('lens', 'beam'):
+                        for side in ('Left', 'Right'):
+                            part = 'Headlight' + ('Rear' if rear else '') + side
+                            probe[part] = dict(active=True, g=1, distance=12 if rear else 36)
+                            rows.append(f'LAMP_ORIGIN script=Base.{vehicle} model=VVA_Vehicles_{model} face={face} view={view} part={part} active=true error=0.0001')
+                        name = f'vehicle-lamps-{vehicle}_{face}_{view}.png'
+                        (screenshots / name).touch()
+                        rows.append(f'LAMP_VIEW script=Base.{vehicle} face={face} view={view} facing=true popup={pose} id={identifier} shot={name} elapsedMs=2000 probe={json.dumps(probe)}')
+            log = '\n'.join(adapter.MARKER + row for row in rows)
+            self.assertEqual(adapter._lamp_view_issues(root, log, spawned), [])
+            for original, altered in [('error=0.0001', 'error=unmapped'), ('facing=true', 'facing=false'),
+                                      ('open=true', 'open=false'), ('id=1', 'id=4'),
+                                      ('model=VVA_Vehicles_Sport', 'model=VVA_Vehicles_Pickup'),
+                                      ('"transmission": "R"', '"transmission": "N"')]:
+                with self.subTest(altered=altered):
+                    self.assertTrue(adapter._lamp_view_issues(root, log.replace(original, altered, 1), spawned))
+
     def test_server_correlates_ack_and_waits_for_empty_owned_vehicle_before_switch(self):
         lua = fixture_runtime()
         lua.execute(r'''
@@ -238,47 +269,86 @@ class VehicleLightsTests(unittest.TestCase):
         run();assert(logs[#logs]=='[VEHICLE_LIGHTS] COMPLETE road')
         ''')
 
+    def verification_logs(self, root, selection):
+        video = root / 'client1/videos/road.mp4'
+        video.parent.mkdir(parents=True)
+        video.touch()
+        rows = ['ENV time=2 nightDarkness=1 ',
+                'POSITION_SETTLED stage=initial generation=0 stableMs=750 samples=16 observed=1,2,0']
+        server = []
+        request = 0
+        generation = 0
+        options = selection['options']
+        families = (['sport' if options.get('push') else 'standard', 'heavy', 'sport']
+                    if selection['kind'] == 'sp' else
+                    (['sport', 'heavy'] if options.get('push') and options.get('rocker') else
+                     ['sport' if options.get('push') else 'heavy']))
+
+        def dashboard(name, family, mode, scale):
+            nonlocal request
+            rows.append(f'DASHBOARD {name} mode={mode} family={family} integration=true scale={scale} ')
+            if selection['kind'] == 'mp':
+                request += 1
+                value = (f'family={family} mode={mode} on={str(mode != "off").lower()} '
+                         f'id=17 generation={generation} request={request}')
+                rows.extend(['POWER_REQUEST ' + value, 'POWER_ACK ' + value])
+                server.append('POWER_ACK ' + value)
+
+        for generation, family in enumerate(families, 1):
+            rows.append(f'OWNED index={generation} id=17')
+            if generation == 1:
+                for name in adapter.PHASES:
+                    high = name in ('high', 'original_high', 'reverse_high')
+                    rear = dict(distance=12 if name.startswith('reverse_') else 3,
+                                intensity=.3, g=1 if name.startswith('reverse_') else .2)
+                    probe = dict(vehicle=True, driver=True, battery=1,
+                                 HeadlightLeft=dict(distance=54 if high else 36), HeadlightRearLeft=rear,
+                                 transmission='R' if name.startswith('reverse_') else 'N')
+                    rows.append(f'PHASE {name} elapsedMs=1 probe=' + json.dumps(probe))
+                if options.get('push'):
+                    rows += ['PUSH_CLICK ' + a + ' ' + b for a, b in
+                             [('off', 'low'), ('low', 'high'), ('high', 'off'), ('off', 'low'), ('low', 'high')]]
+                    for scale in adapter.SCALES:
+                        for mode in ('off', 'low', 'high'):
+                            for prefix, pressed in (('', 'false'), ('pressed_', 'true')):
+                                name = f'sport_scale_{scale}_{prefix}{mode}'
+                                dashboard(name, 'sport', mode, scale)
+                                rows.append(f'PUSH_VIEW {name} pressed={pressed} button=0,0,20,20')
+                    rows += ['PUSH_CLICK ' + a + ' ' + b for a, b in
+                             [('off', 'low'), ('low', 'high'), ('high', 'off')] * len(adapter.SCALES)]
+            if family == 'heavy' and options.get('rocker'):
+                rows += ['ROCKER_CLICK ' + a + ' ' + b for a, b in
+                         [('off', 'low'), ('low', 'high'), ('high', 'low'), ('low', 'off')]]
+                for mode in ('off', 'low', 'high'):
+                    dashboard('heavy_' + mode, 'heavy', mode, '1x')
+                for scale in adapter.SCALES:
+                    dashboard('heavy_scale_' + scale, 'heavy', 'off', scale)
+            if generation == len(families):
+                rows.append('VIDEO_RESULT ' + json.dumps(dict(state='completed', file=str(video), frames=1)))
+            rows.append(f'CLEANUP index={generation} id=17 queueDrained=true removed=true')
+            server.append(f'REMOVED index={generation} id=17')
+        rows += [f'BASELINE_STATE_RESTORED generation={generation} settings=true orientation=true equipment=true',
+                 f'POSITION_SETTLED stage=before generation={generation} stableMs=750 samples=16 observed=3,4,0',
+                 f'POSITION_RESTORE generation={generation} before=target=1,2,0 observed=3,4,0 after=target=1,2,0 observed=1,2,0']
+        if selection['kind'] == 'mp':
+            rows.append(f'BASELINE_RESTORED generation={generation} primaryID=-1 secondaryID=-1 position=true')
+            server += [f'POSITION_SETTLED stage=authority generation={generation} stableMs=750 samples=16 observed=1,2,0',
+                       f'BASELINE_RESTORED generation={generation} primaryID=-1 secondaryID=-1 position=true']
+        rows += [f'POSITION_SETTLED stage=after generation={generation} stableMs=750 samples=16 observed=1,2,0',
+                 'RESTORED queueDrained=true settings=true', 'COMPLETE road']
+        original = '\n'.join(adapter.MARKER + row for row in rows)
+        (root / 'server-launch.log').write_text('\n'.join(adapter.MARKER + row for row in server))
+        (root / 'client1-launch.log').write_text(original)
+        return original
+
     def test_verifier_requires_both_families_authority_and_ordered_cleanup(self):
         selection = self.selection()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            video = root / 'client1/videos/road.mp4'
-            video.parent.mkdir(parents=True)
-            video.touch()
-            rows = ['ENV time=2 nightDarkness=1 ',
-                    'POSITION_SETTLED stage=initial generation=0 stableMs=750 samples=16 observed=1,2,0',
-                    'OWNED index=1 id=17']
-            for name in adapter.PHASES:
-                high = name in ('high', 'original_high', 'reverse_high')
-                rear = dict(distance=12 if name.startswith('reverse_') else 3,
-                            intensity=.3, g=1 if name.startswith('reverse_') else .2)
-                probe = dict(vehicle=True, driver=True, battery=1, HeadlightLeft=dict(distance=54 if high else 36),
-                             HeadlightRearLeft=rear, transmission='R' if name.startswith('reverse_') else 'N')
-                rows.append(f'PHASE {name} elapsedMs=1 probe=' + json.dumps(probe))
-            rows += ['PUSH_CLICK ' + a + ' ' + b for a, b in [('off', 'low'), ('low', 'high'), ('high', 'off'), ('off', 'low'), ('low', 'high')]]
-            rows += ['ROCKER_CLICK ' + a + ' ' + b for a, b in [('off', 'low'), ('low', 'high'), ('high', 'low'), ('low', 'off')]]
-            server = []
-            for number, (family, mode) in enumerate((f, m) for f in ('sport', 'heavy') for m in ('off', 'low', 'high')):
-                value = f'family={family} mode={mode} on={str(mode != "off").lower()} id=17 generation={1 if family == "sport" else 2} request={number + 1}'
-                rows += ['POWER_REQUEST ' + value, 'POWER_ACK ' + value]
-                server.append('POWER_ACK ' + value)
-            rows += ['CLEANUP index=1 id=17 queueDrained=true removed=true', 'OWNED index=2 id=17']
-            rows += [f'DASHBOARD heavy_scale_{scale} mode=off family=heavy integration=true scale={scale} ' for scale in ('0.75x', '1x', '1.4x', '2x')]
-            rows += ['VIDEO_RESULT ' + json.dumps(dict(state='completed', file=str(video), frames=1)),
-                     'CLEANUP index=2 id=17 queueDrained=true removed=true',
-                     'BASELINE_STATE_RESTORED generation=2 settings=true orientation=true equipment=true',
-                     'POSITION_SETTLED stage=before generation=2 stableMs=750 samples=16 observed=3,4,0',
-                     'POSITION_RESTORE generation=2 before=target=1,2,0 observed=3,4,0 after=target=1,2,0 observed=1,2,0',
-                     'BASELINE_RESTORED generation=2 primaryID=-1 secondaryID=-1 position=true',
-                     'POSITION_SETTLED stage=after generation=2 stableMs=750 samples=16 observed=1,2,0',
-                     'RESTORED queueDrained=true settings=true', 'COMPLETE road']
-            server += ['REMOVED index=1 id=17', 'REMOVED index=2 id=17',
-                       'POSITION_SETTLED stage=authority generation=2 stableMs=750 samples=16 observed=1,2,0',
-                       'BASELINE_RESTORED generation=2 primaryID=-1 secondaryID=-1 position=true']
-            original = '\n'.join(adapter.MARKER + row for row in rows)
-            (root / 'server-launch.log').write_text('\n'.join(adapter.MARKER + row for row in server))
-            (root / 'client1-launch.log').write_text(original)
-            self.assertEqual(adapter.verify(root, selection, {})['issues'], [])
+            original = self.verification_logs(root, selection)
+            result = adapter.verify(root, selection, {})
+            self.assertEqual(result['issues'], [])
+            self.assertEqual(json.loads(json.dumps(result)), result)
             for before, after in [('POWER_ACK family=heavy', 'POWER_ACK family=sport'),
                                   ('CLEANUP index=1 id=17', 'CLEANUP index=1 id=18'),
                                   ('stableMs=750', 'stableMs=0'),
@@ -290,6 +360,54 @@ class VehicleLightsTests(unittest.TestCase):
             with (root / 'server-launch.log').open('a') as stream:
                 stream.write('\n' + adapter.MARKER + 'FAIL authority baseline restoration timeout\n')
             self.assertIn('Authority vehicle lighting fixture quarantined', adapter.verify(root, selection, {})['issues'])
+
+    def test_verifier_checks_actual_sport_capture_state_and_complete_scale_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            selection = self.selection()
+            original = self.verification_logs(root, selection)
+            label = 'sport_scale_1.4x_pressed_low'
+            dashboard = f'DASHBOARD {label} mode=low family=sport integration=true scale=1.4x '
+            view = f'PUSH_VIEW {label} pressed=true '
+            mutations = [
+                (dashboard, dashboard.replace('mode=low', 'mode=high')),
+                (dashboard, dashboard.replace('family=sport', 'family=heavy')),
+                (dashboard, dashboard.replace('scale=1.4x', 'scale=1x')),
+                (dashboard, dashboard.replace('integration=true', 'integration=false')),
+                (view, view.replace('pressed=true', 'pressed=false')),
+                (view, view.replace(label, 'sport_scale_1x_pressed_low')),
+                (adapter.MARKER + dashboard, ''),
+            ]
+            for before, after in mutations:
+                (root / 'client1-launch.log').write_text(original.replace(before, after))
+                with self.subTest(after=after):
+                    self.assertTrue(adapter.verify(root, selection, {})['issues'])
+
+    def test_verifier_preserves_sp_and_standalone_host_controls(self):
+        for kind, push, rocker in [('sp', True, True), ('mp', True, False), ('mp', False, True)]:
+            with self.subTest(kind=kind, push=push, rocker=rocker), tempfile.TemporaryDirectory() as tmp:
+                selection = self.selection(kind)
+                selection['options'].update(push=push, rocker=rocker)
+                root = Path(tmp)
+                self.verification_logs(root, selection)
+                self.assertEqual(adapter.verify(root, selection, {})['issues'], [])
+
+    def test_verifier_power_proof_belongs_to_capture_and_owned_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            selection = self.selection()
+            original = self.verification_logs(root, selection)
+            server = (root / 'server-launch.log').read_text()
+            # Preserve matching request/client/server ACK tuples while naming
+            # the other generation; ID reuse must not bypass ownership checks.
+            (root / 'client1-launch.log').write_text(original.replace('id=17 generation=1 request=', 'id=17 generation=2 request='))
+            (root / 'server-launch.log').write_text(server.replace('id=17 generation=1 request=', 'id=17 generation=2 request='))
+            self.assertIn('Power proof outside its owned vehicle/family lifecycle', adapter.verify(root, selection, {})['issues'])
+            (root / 'server-launch.log').write_text(server)
+            # A matching ACK subset cannot stand in for every captured state.
+            (root / 'client1-launch.log').write_text(original.replace('DASHBOARD sport_scale_0.75x_off',
+                'DASHBOARD extra mode=off family=sport integration=true scale=0.75x \n' + adapter.MARKER + 'DASHBOARD sport_scale_0.75x_off'))
+            self.assertIn('Missing ordered server power proof for each dashboard capture', adapter.verify(root, selection, {})['issues'])
 
     def test_local_settings_and_equipment_restore_after_recording_and_refuse_pending_actions(self):
         lua = fixture_runtime()

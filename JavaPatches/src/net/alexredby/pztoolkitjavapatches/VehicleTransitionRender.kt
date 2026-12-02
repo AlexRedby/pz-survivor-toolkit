@@ -1,12 +1,20 @@
 package net.alexredby.pztoolkitjavapatches
 
+import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.WeakHashMap
 import org.joml.Matrix4f
 import org.joml.Vector3f
+import zombie.characters.IsoGameCharacter
+import zombie.characters.IsoPlayer
+import zombie.core.math.PZMath
 import zombie.core.skinnedmodel.ModelManager
 import zombie.core.skinnedmodel.animation.AnimationTrack
 import zombie.core.skinnedmodel.model.ModelSlotRenderData
 import zombie.core.skinnedmodel.model.SkinningData
+import zombie.iso.IsoDepthHelper
+import zombie.network.GameClient
+import zombie.vehicles.BaseVehicle
 
 /**
  * Synchronize the cosmetic seat transfer without moving the reserved passenger or sending packets.
@@ -15,7 +23,16 @@ internal object VehicleTransitionRender {
     const val CLIP = "Bob_ToolkitVehicleEnter"
     const val EXIT_CLIP = "Bob_ToolkitVehicleExit"
     private val references = WeakHashMap<SkinningData, VehicleStepPose.References>()
+    private class Arrival(val vehicle: WeakReference<BaseVehicle>, val seat: Int)
+    private val arrivals = Collections.synchronizedMap(WeakHashMap<IsoGameCharacter, Arrival>())
     private const val BODY_SCALE = 1.5f // Model.CharacterModelCameraBegin
+    private const val LEVEL_HEIGHT = 2.44949f // Core.DoPushIsoStuff
+    private fun cameraField(name: String) =
+        runCatching {
+            ModelSlotRenderData::class.java.getDeclaredField(name).apply { isAccessible = true }
+        }.getOrNull()
+    private val cameraX = cameraField("camCharacterX")
+    private val cameraY = cameraField("camCharacterY")
     @JvmField
     val SUPPORTED =
         BytecodeSupport.supports(
@@ -34,6 +51,45 @@ internal object VehicleTransitionRender {
                 "zombie/core/skinnedmodel/model/Model.class",
                 "3dd5e7b618cecf3c27e216a386e07937b1be694a7fc083b1bc2f7c993cbee3d9",
             )
+
+    @JvmStatic
+    fun isRemoteArrival(player: IsoGameCharacter?): Boolean =
+        SUPPORTED && GameClient.client && player is IsoPlayer && !player.isLocalPlayer &&
+            player.getVehicle() == null
+
+    @JvmStatic
+    fun trackRemoteArrival(player: IsoGameCharacter, vehicle: BaseVehicle, seat: Int) {
+        if (seat >= 0 && vehicle.getCharacter(seat) === player && vehicle.hasRoof(seat)) {
+            arrivals[player] = Arrival(WeakReference(vehicle), seat)
+        }
+    }
+
+    private fun arriving(player: IsoGameCharacter, vehicle: BaseVehicle, seat: Int): Boolean {
+        val arrival = arrivals[player] ?: return false
+        if (arrival.vehicle.get() === vehicle && arrival.seat == seat) return true
+        arrivals.remove(player)
+        return false
+    }
+
+    private fun settleRemoteArrival(
+        slot: ModelSlotRenderData,
+        player: IsoGameCharacter,
+        tracks: List<AnimationTrack>,
+        rootY: Float,
+    ) {
+        val idle = tracks.firstOrNull { it.looping && it.currentClip?.name == "Bob_IdleDriving" }
+        val weight = idle?.getBlendWeight() ?: 0f
+        if (player.isAiming() || player.getVariableBoolean("bSwitchingSeat") ||
+            !weight.isFinite() || weight >= .999f || !rootY.isFinite()) {
+            arrivals.remove(player)
+            return
+        }
+        // The native seat packet places the actor inside before the cached standing root blends out.
+        if (weight > 0f && rootY > 0f) {
+            val height = slot.inVehicleY - BODY_SCALE * rootY
+            if (height.isFinite()) slot.inVehicleY = height
+        }
+    }
 
     /** The same path in reverse keeps the head down until it has cleared the doorway. */
     @JvmStatic
@@ -117,6 +173,61 @@ internal object VehicleTransitionRender {
         return result
     }
 
+    /** The actual rendered origin, expressed in the native car's square-depth coordinates. */
+    internal fun depthPosition(
+        slot: ModelSlotRenderData, origin: Vector3f, out: Vector3f,
+    ): Vector3f {
+        val radians = (Math.PI / 180).toFloat()
+        // Match CharacterModelCameraBegin's captured rotation and native model Z reflection.
+        Matrix4f().rotateZ(slot.vehicleAngleZ * radians).rotateY(slot.vehicleAngleY * radians)
+            .rotateX(slot.vehicleAngleX * radians).rotateY(Math.PI.toFloat())
+            .transformPosition(out.set(origin.x, origin.y, -origin.z))
+        // Core's isometric model view reflects X and then rotates by pi. Model Y is physical
+        // height; depth queries use world levels. The native car COM subtracts its floor height,
+        // whereas the passenger COM does not, so retain that difference in this depth reference.
+        return out.set(
+            slot.x - out.x,
+            slot.y + out.z,
+            (slot.centerOfMassY + BaseVehicle.centerOfMassMagic + out.y) / LEVEL_HEIGHT + slot.z,
+        )
+    }
+
+    internal fun doorwayDepth(
+        movingDepth: Float, nativeDepth: Float, actorGround: Float, seatGround: Float, drivingBlend: Float,
+    ): Float {
+        // The native snapshot follows the logical passenger. On entry that passenger can still
+        // be outside when the rendered driver has reached the seat. Keep the native depth bias
+        // at the inside position when the pose blends into (or out of) the driving animation.
+        val seatedDepth = nativeDepth + (seatGround - actorGround)
+        return PZMath.lerp(movingDepth, seatedDepth, drivingBlend)
+    }
+
+    private fun updateTransitionDepth(
+        slot: ModelSlotRenderData, origin: Vector3f, vehicle: BaseVehicle, player: IsoGameCharacter,
+        inside: Vector3f, drivingBlend: Float,
+    ) {
+        val x = cameraX?.getFloat(slot) ?: return
+        val y = cameraY?.getFloat(slot) ?: return
+        if (!x.isFinite() || !y.isFinite()) return
+        val world = depthPosition(slot, origin, Vector3f())
+        if (!world.isFinite) return
+        // Share the native car's 3D depth frame. Character jitter is a screen alignment
+        // correction, not a displacement of the passenger relative to the opaque car panels.
+        val camX = PZMath.fastfloor(x)
+        val camY = PZMath.fastfloor(y)
+        fun depthAt(wx: Float, wy: Float, wz: Float) =
+            IsoDepthHelper.getSquareDepthData(camX, camY, wx, wy, wz).depthStart
+        var depth = depthAt(world.x, world.y, world.z)
+        if (drivingBlend > 0f) {
+            val seat = vehicle.getPassengerPositionWorldPos(inside.x, inside.y, inside.z, world)
+            depth = doorwayDepth(
+                depth, slot.squareDepth, depthAt(player.getX(), player.getY(), player.getZ()),
+                depthAt(seat.x, seat.y, player.getZ()), drivingBlend,
+            )
+        }
+        if (depth.isFinite()) slot.squareDepth = depth
+    }
+
     /**
      * The synchronized init has copied the native passenger offset; only these draw-local fields
      * change.
@@ -148,16 +259,25 @@ internal object VehicleTransitionRender {
             )
                 chosen = track
         }
+        val arriving = player is IsoPlayer && !player.isLocalPlayer && arriving(player, vehicle, seat)
+        if (chosen == null && !arriving) return
+        val rootIndex = animation.getSkinningBoneIndex("Bip01", -1)
+        if (rootIndex < 0 || rootIndex >= animation.getModelTransformsCount()) return
+        // Native bone-model matrices use the transposed LWJGL storage convention.
+        val rootMatrix = animation.getModelTransformAt(rootIndex)
+        if (arriving) {
+            if (chosen == null && !entering && !exiting) {
+                settleRemoteArrival(slot, player, tracks, rootMatrix.m13)
+                return
+            }
+            arrivals.remove(player)
+        }
         val track = chosen ?: return
         // Use one phase for this immutable draw snapshot, including first-use reference work.
         val phase = track.getCurrentAnimationTime() / track.getDuration()
         val inside = vehicle.getPassengerPosition(seat, "inside")?.getOffset() ?: return
         val outside = vehicle.getPassengerPosition(seat, "outside")?.getOffset() ?: return
         val modelOffset = vehicle.getScript()?.getModel()?.getOffset() ?: return
-        val rootIndex = animation.getSkinningBoneIndex("Bip01", -1)
-        if (rootIndex < 0 || rootIndex >= animation.getModelTransformsCount()) return
-        // Native bone-model matrices use the transposed LWJGL storage convention.
-        val rootMatrix = animation.getModelTransformAt(rootIndex)
         val root = Vector3f(rootMatrix.m03, rootMatrix.m13, rootMatrix.m23)
         var origin =
             fallbackPosition(
@@ -195,5 +315,7 @@ internal object VehicleTransitionRender {
         slot.inVehicleX = origin.x
         slot.inVehicleY = origin.y
         slot.inVehicleZ = origin.z
+        if (entering || exiting)
+            updateTransitionDepth(slot, origin, vehicle, player, inside, VehicleStepPose.drivingBlend(phase, exiting))
     }
 }

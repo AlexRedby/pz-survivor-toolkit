@@ -3,6 +3,9 @@ local video=require 'QueueLightsConfig'
 local pending,awaitingReplacement,request,generation=nil,nil,0,1
 local restorePending,finalRemoval,restored
 local quarantined=false
+if video.passengerProof then
+ require('VehicleLightsPassengerServer').install({vehicle=function() return F.vehicle end,generation=function() return generation end})
+end
 local function quarantine(reason)
  if quarantined then return end
  quarantined=true;restorePending=nil
@@ -17,11 +20,13 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  if quarantined then return end
  assert(player:getUsername()=='client1')
  if command=='prepare' then
-  local v=F.prepare(player,args.x,args.y,args.dir,video.push and 'Base.SportsCar' or video.rocker and 'Base.PickUpTruck' or nil)
+  local script=video.lampViews and F.lampViews[1].script or video.push and 'Base.SportsCar' or video.rocker and 'Base.PickUpTruck' or nil
+  local v=F.prepare(player,args.x,args.y,args.dir,script)
   sendServerCommand(player,module,'vehicle',{id=v:getId(),generation=generation})
  elseif command=='start' then
   local v=assert(F.vehicle);assert(v:isDriver(player),'server driver missing')
-  v:tryStartEngine(true);v:setHeadlightsOn(true)
+  v:tryStartEngine(true)
+  if not video.lampViews then v:setHeadlightsOn(true) end
   print('[VEHICLE_LIGHTS] AUTHORITY driver=true engine-request=true')
  elseif command=='power' then
   local v=assert(F.vehicle);assert(v:isDriver(player),'server driver missing at rocker check')
@@ -34,7 +39,8 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  elseif command=='replace' or command=='remove' then
   assert(not pending and not awaitingReplacement and F.vehicle and args.id==F.vehicle:getId() and args.generation==generation,'duplicate/unowned vehicle cleanup')
   if command=='replace' then
-   assert(video.push and video.rocker and args.script=='Base.PickUpTruck','unsupported Host vehicle replacement')
+   local nextView=video.lampViews and F.lampViews[generation+1]
+   assert(nextView and args.script==nextView.script or video.push and video.rocker and args.script=='Base.PickUpTruck','unsupported Host vehicle replacement')
   end
   pending={player=player,args=args,replace=command=='replace',since=getTimestampMs()}
  elseif command=='removeObserved' then

@@ -26,7 +26,7 @@ class WindowsFixtureFailureTests(unittest.TestCase):
         (self.cache / 'mods/GeneratedFixture/42/mod.info').write_text('name=Generated fixture\nid=GeneratedFixture\n')
         self.selection = {'suite': 'startup', 'kind': 'mp', 'mods': [], 'clients': 1,
                           'timeout_seconds': 5, 'ports': [16761, 16762], 'options': {'mp_host': True}}
-        self.runtime = {'game': str(self.root / 'game'), 'java': 'fake-java',
+        self.runtime = {'game': str(self.root / 'game'), 'game_version': [42, 22], 'java': 'fake-java',
                         'fixture': {'mods': ['GeneratedFixture'], 'preflight': {
                             'version': 2, 'token': self.token, 'roles': ['client1'], 'setup_timeout_seconds': 120}}, 'host_cache': str(self.cache),
                         'roles': {'client1': {'cache': str(self.cache), 'classes': str(self.cache / 'classes')},
@@ -64,9 +64,12 @@ class WindowsFixtureFailureTests(unittest.TestCase):
         self.kernel.GlobalMemoryStatusEx.side_effect = memory
         self.ntdll = SimpleNamespace(NtResumeProcess=Mock(return_value=0))
 
-    def run_fake(self, client, server='', complete=True, *, setup_ready=True, advance=None):
-        client += '[QUEUE_PREFLIGHT] ' + json.dumps({'event': 'ready', 'token': self.token, 'role': 'client1'}) + '\n'
+    def run_fake(self, client, server='', complete=True, *, setup_ready=True, advance=None,
+                 ready_on_launch=True, during_sleep=None):
+        if ready_on_launch:
+            client += '[QUEUE_PREFLIGHT] ' + json.dumps({'event': 'ready', 'token': self.token, 'role': 'client1'}) + '\n'
         expected = [client]
+        setup_written = False
         def popen(command, **kwargs):
             kwargs['stdout'].write(client)
             kwargs['stdout'].flush()
@@ -74,16 +77,23 @@ class WindowsFixtureFailureTests(unittest.TestCase):
 
         def mirror(root):
             if server:
-                (root / 'server-launch.log').write_text(server)
+                (root / 'server-launch.log').write_text(server() if callable(server) else server)
 
         def sleep(seconds):
+            nonlocal setup_written
             if advance is not None:
                 advance(seconds)
-            if setup_ready and (self.cache / 'Lua/queue-preflight-setup.txt').is_file() and len(expected) == 1:
+            addition = during_sleep(seconds) if during_sleep is not None else ''
+            if addition:
+                with (self.root / 'client1-launch.log').open('a') as stream:
+                    stream.write(addition)
+                expected.append(addition)
+            if setup_ready and (self.cache / 'Lua/queue-preflight-setup.txt').is_file() and not setup_written:
                 receipt = '[QUEUE_PREFLIGHT] ' + json.dumps({'event': 'setup-ready', 'token': self.token, 'role': 'client1'}) + '\n'
                 with (self.root / 'client1-launch.log').open('a') as stream:
                     stream.write(receipt)
                 expected.append(receipt)
+                setup_written = True
 
         adapter = SimpleNamespace(complete=Mock(return_value=complete))
         budget = {'memory': 1024**3, 'instances': 2, 'heap_mib': 2048}
@@ -116,7 +126,7 @@ class WindowsFixtureFailureTests(unittest.TestCase):
         self.assertEqual(execution['host_cleanup'], {'remaining_pids': [], 'active_job_processes': 0})
         self.assertEqual((self.root / 'client1-launch.log').read_text(), ''.join(expected))
         if server:
-            self.assertEqual((self.root / 'server-launch.log').read_text(), server)
+            self.assertEqual((self.root / 'server-launch.log').read_text(), server() if callable(server) else server)
         return execution, adapter
 
     def test_client_fixture_failure_wins_over_adapter_completion_and_cleans_owned_job(self):
@@ -139,6 +149,111 @@ class WindowsFixtureFailureTests(unittest.TestCase):
         self.assertEqual(result['processes']['server']['pid'], 124)
         self.assertNotIn('fixture_load_error', result)
         adapter.complete.assert_called_once()
+
+    def test_advancing_client_loading_extends_readiness_without_granting_setup(self):
+        self.selection['timeout_seconds'] = 2
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        now = [0]
+        phases = {1: 'Loading Lua', 2: 'IsoMetaGrid.Create: begin loading',
+                  3: 'WorldDictionary.init() end'}
+        def loading(seconds):
+            now[0] += seconds
+            if now[0] <= 4:
+                self.assertFalse((self.cache / 'Lua/queue-preflight-setup.txt').exists())
+                self.assertFalse((self.cache / 'Lua/queue-preflight-release.txt').exists())
+                if now[0] in phases:
+                    return 'LOG  : General      f:0> ' + phases[now[0]] + '\n'
+                return '[QUEUE_PREFLIGHT] ' + json.dumps(dict(event='ready', token=self.token, role='client1')) + '\n'
+            return ''
+        with patch.object(windows.time, 'monotonic', side_effect=lambda: now[0]):
+            result, adapter = self.run_fake(self.normal + 'LOG  : General      f:0> Loading Scripts\n',
+                                            ready_on_launch=False, during_sleep=loading)
+        self.assertEqual('completed', result['status'])
+        self.assertGreater(now[0], self.selection['timeout_seconds'])
+        self.assertTrue(result['preflight']['released'])
+        adapter.complete.assert_called_once()
+
+    def test_repeated_client_loading_stalls_before_adapter_completion(self):
+        self.selection['timeout_seconds'] = 2
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        now = [0]
+        def stalled(seconds):
+            now[0] += seconds
+            self.assertLessEqual(now[0], 4, 'repeated logging renewed readiness')
+            return 'LOG  : General      f:0> Loading Scripts\nLOG  : General      f:0> heartbeat\n'
+        with patch.object(windows.time, 'monotonic', side_effect=lambda: now[0]):
+            result, adapter = self.run_fake(self.normal + 'LOG  : General      f:0> Loading Scripts\n',
+                                            ready_on_launch=False, during_sleep=stalled)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual(2, now[0])
+        self.assertTrue(result['setup_failure']['evidence']['deadline_exceeded'])
+        self.assertEqual('scripts-loading', result['setup_failure']['evidence']['last_phase'])
+        self.assertEqual(0, result['setup_failure']['evidence']['last_progress_at'])
+        self.assertEqual(2, result['setup_failure']['evidence']['idle_seconds'])
+        self.assertFalse((self.cache / 'Lua/queue-preflight-setup.txt').exists())
+        adapter.complete.assert_not_called()
+
+    def test_only_proven_host_child_progress_can_extend_owner_readiness(self):
+        self.selection['timeout_seconds'] = 2
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        now = [0]
+        server = ['LOG  : Network      f:0> Initialising Server Systems...\n']
+        phases = {1: 'LOG  : General      f:0> LOADING ASSETS: START\n',
+                  2: 'LOG  : General      f:0> LOADING ASSETS: FINISH\n',
+                  3: 'LOG  : Network      f:0> Loading world...\n'}
+        def loading(seconds):
+            now[0] += seconds
+            if now[0] <= 4:
+                self.assertFalse((self.cache / 'Lua/queue-preflight-setup.txt').exists())
+                self.assertFalse((self.cache / 'Lua/queue-preflight-release.txt').exists())
+                server[0] += phases.get(now[0], '')
+                if now[0] == 4:
+                    return '[QUEUE_PREFLIGHT] ' + json.dumps(dict(event='ready', token=self.token, role='client1')) + '\n'
+            return ''
+        with patch.object(windows.time, 'monotonic', side_effect=lambda: now[0]):
+            result, adapter = self.run_fake(self.normal, server=lambda: server[0],
+                                            ready_on_launch=False, during_sleep=loading)
+        self.assertEqual('completed', result['status'])
+        self.assertGreater(now[0], self.selection['timeout_seconds'])
+        self.assertEqual(124, result['processes']['server']['pid'])
+        self.assertEqual('world-loading', result['world_loading']['server']['phase'])
+        self.assertEqual(3, result['world_loading']['server']['last_progress_at'])
+        adapter.complete.assert_called_once()
+
+    def test_unproven_server_log_cannot_extend_host_owner_readiness(self):
+        self.selection['timeout_seconds'] = 2
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        now = [0]
+        server = ['LOG  : Network      f:0> Initialising Server Systems...\n']
+        phases = {1: 'LOADING ASSETS: START', 2: 'LOADING ASSETS: FINISH'}
+        def unproven(seconds):
+            now[0] += seconds
+            self.assertLessEqual(now[0], 2, 'unproven server progress renewed owner readiness')
+            server[0] += 'LOG  : General      f:0> ' + phases[now[0]] + '\n'
+            return ''
+        with patch.object(windows.time, 'monotonic', side_effect=lambda: now[0]):
+            result, adapter = self.run_fake('', server=lambda: server[0],
+                                            ready_on_launch=False, during_sleep=unproven)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual(2, now[0])
+        self.assertTrue(result['setup_failure']['evidence']['deadline_exceeded'])
+        self.assertIsNone(result['setup_failure']['evidence']['last_phase'])
+        self.assertIsNone(result['setup_failure']['evidence']['last_progress_at'])
+        self.assertNotIn('server', result['processes'])
+        self.assertFalse((self.cache / 'Lua/queue-preflight-setup.txt').exists())
+        adapter.complete.assert_not_called()
+
+    def test_process_exit_during_loading_preempts_fresh_client_ready(self):
+        def exited(seconds):
+            self.process.poll.return_value = 7
+            return '[QUEUE_PREFLIGHT] ' + json.dumps(dict(event='ready', token=self.token, role='client1')) + '\n'
+        result, adapter = self.run_fake(self.normal + 'LOG  : General      f:0> Loading Scripts\n',
+                                        ready_on_launch=False, during_sleep=exited)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual('client-readiness', result['setup_failure']['kind'])
+        self.assertFalse((self.cache / 'Lua/queue-preflight-setup.txt').exists())
+        self.assertFalse((self.cache / 'Lua/queue-preflight-release.txt').exists())
+        adapter.complete.assert_not_called()
 
     def test_execution_seal_follows_final_owned_job_cleanup_and_log_mirror(self):
         def seal(root):

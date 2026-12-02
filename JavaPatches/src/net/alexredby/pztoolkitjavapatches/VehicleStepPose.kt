@@ -37,15 +37,21 @@ internal object VehicleStepPose {
         return keys.last()
     }
 
-    /** Body bends after the lead step, then settles into the exact driving endpoint. */
+    fun bodyTime(time: Float, exiting: Boolean): Float {
+        if (!exiting) return time
+        // Let the outward foot establish support before the shoulders follow.
+        val lag = .53f * time * (1f - time)
+        return 1f - (time - lag)
+    }
+
+    /** The upper body follows the same doorway path in either direction. */
     @JvmStatic
     fun chairTime(time: Float, exiting: Boolean): Float =
-        if (exiting) 1f - curve(time, 0f, 0f, .4f, .3f, .65f, .7f, .88f, .94f, 1f, 1f)
-        else curve(time, 0f, 0f, .38f, .2f, .58f, .5f, .84f, .9f, 1f, 1f)
+        curve(bodyTime(time, exiting), 0f, 0f, .38f, .2f, .58f, .5f, .84f, .9f, 1f, 1f)
 
     @JvmStatic
     fun drivingBlend(time: Float, exiting: Boolean): Float =
-        if (exiting) 1f - smooth(0f, .42f, time) else smooth(.58f, 1f, time)
+        smooth(.58f, 1f, bodyTime(time, exiting))
 
     @JvmStatic
     fun world(origin: Vector3f, model: Vector3f): Vector3f =
@@ -84,19 +90,22 @@ internal object VehicleStepPose {
         val firstTrail = if (leadingLeft) firstRight else firstLeft
         val lastLead = if (leadingLeft) lastLeft else lastRight
         val lastTrail = if (leadingLeft) lastRight else lastLeft
-        val travel: Float
-        val height: Float
+        // Keep the head in the same doorway corridor. The exit steps below keep their own timing.
+        val body = bodyTime(time, exiting)
+        val travel = curve(body, 0f, 0f, .12f, -.025f, .38f, .14f, .58f, .27f, .88f, .98f, 1f, 1f)
+        val height =
+            if (end.y < start.y)
+                // Duck below the seated height until the head clears the edge of the roof.
+                curve(body, 0f, 0f, .12f, .025f, .38f, .40f, .61f, 1.28f, .74f, 1.32f, .96f, 1f)
+            else curve(body, 0f, 0f, .12f, .025f, .38f, .25f, .58f, .65f, .84f, 1f, 1f, 1f)
+        val pelvis = Vector3f(start).lerp(end, travel)
+        pelvis.y = start.y + (end.y - start.y) * height
+        pelvis.z += .02f * Math.sin(Math.PI * body).toFloat()
         val lead: Vector3f
         val trail: Vector3f
         val leadRotation: Float
         val trailRotation: Float
-        val pelvis: Vector3f
         if (!exiting) {
-            travel = curve(time, 0f, 0f, .12f, -.025f, .38f, .27f, .58f, .5f, .84f, .98f, 1f, 1f)
-            height = curve(time, 0f, 0f, .12f, .025f, .38f, .25f, .58f, .65f, .84f, 1f, 1f, 1f)
-            pelvis = Vector3f(start).lerp(end, travel)
-            pelvis.y = start.y + (end.y - start.y) * height
-            pelvis.z += .02f * Math.sin(Math.PI * time).toFloat()
             val threshold = Vector3f(firstLead).fma(.42f, inward).add(0f, 0f, .12f)
             threshold.y = lastLead.y
             leadRotation = smooth(.67f, .97f, time)
@@ -108,11 +117,6 @@ internal object VehicleStepPose {
         } else {
             // Exit has a separate support sequence: the near-side foot lands outside
             // before the far foot lifts. Reversing entry would overlap both swings.
-            travel = curve(time, 0f, 0f, .1f, .03f, .4f, .52f, .65f, .83f, .88f, .98f, 1f, 1f)
-            height = curve(time, 0f, 0f, .1f, 0f, .4f, .05f, .65f, .55f, .88f, .98f, 1f, 1f)
-            pelvis = Vector3f(end).lerp(start, travel)
-            pelvis.y = end.y + (start.y - end.y) * height
-            pelvis.z += .1f * Math.sin(Math.PI * time).toFloat()
             val leadSwing = smooth(.08f, .4f, time)
             val trailSwing = smooth(.42f, .86f, time)
             lead = swing(lastLead, firstLead, leadSwing, .12f)

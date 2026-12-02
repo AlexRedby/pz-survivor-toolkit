@@ -11,7 +11,8 @@ from .report import events, execution_issues, read_json, verify_manifest, write_
 from . import adapters, admission, pack, worlds, coop, desktop, glfw, provenance, setup_diagnostics, progress
 from .native import font_preload, mode_mod_options
 from .fixture_errors import FixtureLoadMonitor, check_fixture_loading
-from .preflight import ClientPreflight, fail as setup_failure
+from .preflight import ClientPreflight, check_loading_deadline, fail as setup_failure
+from .world_loading import WorldLoadingProgress
 from .case_stages import CaseStages
 
 
@@ -114,6 +115,9 @@ def _verify_initial_settings(root, selection, runtime):
 
 
 def _verify_live_inputs(root, selection, runtime):
+    symlink_issues = provenance.prepared_runtime_symlink_issues(root)
+    if symlink_issues:
+        raise ValueError('\n'.join(symlink_issues))
     _verify_initial_settings(root, selection, runtime)
     locked = selection.get('options', {}).get('pack_lock')
     if locked:
@@ -264,8 +268,10 @@ def run(root, resource_wait=300):
                 signal.signal(sig, interrupted)
             guard = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
             if selection["kind"] == "mp":
-                launch('client1' if hosted else 'server')
-                deadline = time.monotonic() + (180 if hosted else 120)
+                owner = 'client1' if hosted else 'server'
+                launch(owner)
+                server_loading = WorldLoadingProgress('server', time.monotonic())
+                wait_seconds = 180 if hosted else 120
                 while True:
                     current = {role: text(role) for role in processes}
                     if hosted:
@@ -275,11 +281,16 @@ def run(root, resource_wait=300):
                         setup_failure(execution, 'host-child-startup', 'client1', 'readiness', launcher_failure[1])
                     check_fixture_loading(fixture_monitor, current, execution, 'readiness')
                     preflight.check(current, execution, release=False)
+                    now = time.monotonic()
+                    server_loading.observe(current['server'], now)
+                    execution['world_loading'] = {'server': server_loading.evidence(now)}
+                    if processes[owner].poll() is not None:
+                        setup_failure(execution, 'server-readiness', owner, 'readiness',
+                                      'Owned process exited before server readiness: ' + owner)
                     if (runtime.get('fixture', {}).get('server_ready', '[QUEUE_TEST] SERVER_READY') in current['server']
                             and (not hosted or '[QUEUE_TEST] HOST_CHILD ' in current['client1'])):
                         break
-                    if processes['client1' if hosted else 'server'].poll() is not None or time.monotonic() >= deadline:
-                        setup_failure(execution, 'server-readiness', 'client1' if hosted else 'server', 'readiness', 'Server readiness failed')
+                    check_loading_deadline(execution, owner, 'server', wait_seconds, server=True)
                     time.sleep(1)
                 if hosted:
                     execution['processes']['server'] = {'pid': coop.child(text('client1'), processes['client1'].pid),

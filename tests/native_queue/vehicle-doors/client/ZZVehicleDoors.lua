@@ -1,6 +1,10 @@
 local F = require 'VehicleDoorsFixture'
 local Doors = require 'PZSurvivorToolkit/VehicleDoors'
 local selection = require 'QueueTestSelection'
+if selection.options and selection.options.passenger_ui then
+    require('VehicleDoorPassengerUI').start()
+    return
+end
 local IdleUI = selection.options and selection.options.idle_ui and require 'SidebarIdleUI'
 local stage, id, requested, authority, command, nextAt, failed = 0, nil, false, false, nil, 0, false
 Events.OnServerCommand.Add(function(module, name, args)

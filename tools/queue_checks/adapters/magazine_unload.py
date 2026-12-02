@@ -13,15 +13,18 @@ from .tv_controls import MODS
 
 CASES = ('direct', 'bulk')
 EQUIP_CASES = ('equip-edit',)
+# 42.22 moves ordinary equip sound to perform and keeps the menu's Equip,
+# transfer and unload producers intact. Both scenario banks use these sources.
+EQUIP_ACTION_CRC = 3948461313
+INVENTORY_MENU_CRC = 3597525846
 EQUIP_NATIVE_CRC = {
-    # 42.22 moves ordinary equip sound to perform; hand writes and completion
-    # are unchanged. Transfer removes only the LastStand duration multiplier.
-    'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': 3948461313,
+    'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': EQUIP_ACTION_CRC,
     'media/lua/shared/TimedActions/ISReadABook.lua': 916973327,
+    # 42.22 removes only the LastStand duration multiplier.
     'media/lua/client/TimedActions/ISInventoryTransferAction.lua': 4278128391,
 }
 EQUIP_PREPARED_NATIVE_CRC = {
-    'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': 2574700613,
+    'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': INVENTORY_MENU_CRC,
     'media/lua/client/TimedActions/ISQueueActionsAction.lua': 733678136,
     'media/lua/shared/luautils.lua': 3574606238,
     'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua': 1929797533,
@@ -36,9 +39,10 @@ PRODUCERS = dict(direct='native ISInventoryPaneContextMenu.onUnloadBulletsFromMa
 NATIVE_CRC = {
     'media/lua/shared/TimedActions/ISUnloadBulletsFromMagazine.lua': 641621167,
     'media/lua/shared/TimedActions/ISUnloadBulletsFromFirearm.lua': 3496344359,
-    'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': 3528902511,
-    'media/lua/shared/TimedActions/ISReloadWeaponAction.lua': 547021931,
-    'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': 2574700613,
+    'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': EQUIP_ACTION_CRC,
+    # The new magazine-tag check affects native reload speed. Unload effects still run on native animation events.
+    'media/lua/shared/TimedActions/ISReloadWeaponAction.lua': 1558116224,
+    'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': INVENTORY_MENU_CRC,
 }
 # Current CleanUI keeps equip/unload/transfer helpers unchanged. Its new
 # per-action wear guard is outside this direct-constructor equipment bank.

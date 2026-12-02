@@ -31,6 +31,7 @@ MODULES['vehicle-part-restoration'] = 'vehicle_part_restoration'
 MODULES['floor-book'] = 'floor_book'
 MODULES['generator-drop'] = 'generator_drop'
 MODULES['generator-recovery'] = 'generator_recovery'
+MODULES['extra-info-join'] = 'extra_info_join'
 
 
 def get(suite):

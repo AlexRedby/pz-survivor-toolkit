@@ -14,7 +14,7 @@ Use the [combined installation guide](../MOD_INSTALL.md) for the complete mod se
 | Food freshness | Correct the reviewed CleanUI helper so visible collapsed stacks refresh every member instead of only the first 50. Native ageing and events remain in control; Workshop files are unchanged. Unknown CleanUI versions retain their original code. |
 | Vehicle salvage settings | Correct the reviewed VRO B42 reader to honor the declared full-salvage toggle and part-recipe times, retaining legacy settings only as absent-value fallbacks. Workshop files, saved settings and whole-vehicle duration are unchanged; unknown sources keep upstream behavior. |
 | Animals | Trailer reconciliation and early equipment-delivery guards. These do not restore previously lost animals. [Scope](../docs/reference/JAVA_PATCHES.md#animal-trailer-reconciliation). |
-| Vehicles and carts | Recover the confirmed driver-authority handoff race; support Toolkit cart control and rendering. This does not fix every desync. [Cart limits](../docs/features/VEHICLES.md#saucedcarts). |
+| Vehicles and carts | Recover driver authority after a collision handoff and support Toolkit cart control and rendering. For Vanilla Vehicles Animated, synchronize remote door and hood animations and keep removed panels hidden when a running vehicle returns to view in single-player. [Cart limits](../docs/features/VEHICLES.md#saucedcarts). |
 | Media | Server VHS handling and macOS mod-video paths. [Playback setup](../MOD_INSTALL.md#tv--radio-reinvented). |
 | Engine data and assets | Guarded corrections for properties, fluids, fences, fonts, a recipe icon and the stock basement hall. [Full patch reference](../docs/reference/JAVA_PATCHES.md). |
 

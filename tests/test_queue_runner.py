@@ -61,6 +61,7 @@ class NativeRunnerTests(unittest.TestCase):
         self.handlers = {}
         self.signal_changes = []
         self.complete = True
+        self.ready_on_launch = True
         self.sample_error = None
         self.host_save = lambda process, pid, read_text: {'pid': pid, 'exit_code': 0}
         self.manifest_errors = []
@@ -77,7 +78,8 @@ class NativeRunnerTests(unittest.TestCase):
             role = Path(kwargs['stdout'].name).name.removesuffix('-launch.log')
             if role != 'server':
                 self.client_streams[role] = kwargs['stdout']
-                kwargs['stdout'].write(self.preflight_receipt(role, 'ready'))
+                if self.ready_on_launch:
+                    kwargs['stdout'].write(self.preflight_receipt(role, 'ready'))
             if self.complete:
                 kwargs["stdout"].write(self.content)
             kwargs["stdout"].flush()
@@ -187,6 +189,67 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertTrue(result['preflight']['released'])
         self.assertEqual(self.runtime['fixture']['preflight']['token'] + '\n',
                          (self.root / 'client1/Lua/queue-preflight-release.txt').read_text())
+
+    def test_advancing_sp_loading_outlives_initial_readiness_interval_without_early_release(self):
+        self.selection['timeout_seconds'] = 4
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        self.ready_on_launch = False
+        self.content = 'LOG  : General      f:0> Loading Scripts\n' + self.content
+        phases = {2: 'Loading Lua', 4: 'IsoMetaGrid.Create: begin loading',
+                  6: 'WorldDictionary.init() end'}
+        now = [0]
+        def loading(seconds):
+            now[0] += seconds
+            stream = self.client_streams['client1']
+            if now[0] <= 8:
+                self.assertFalse((self.root / 'client1/Lua/queue-preflight-setup.txt').exists())
+                self.assertFalse((self.root / 'client1/Lua/queue-preflight-release.txt').exists())
+                stream.write('LOG  : General      f:0> ' + phases[now[0]] + '\n' if now[0] in phases
+                             else self.preflight_receipt('client1', 'ready'))
+                stream.flush()
+        with patch.object(runner.time, 'monotonic', side_effect=lambda: now[0]):
+            result, _ = self.invoke(sleep=loading)
+        self.assertEqual('completed', result['status'])
+        self.assertGreater(now[0], self.selection['timeout_seconds'])
+        self.assertTrue(result['preflight']['released'])
+        self.assertEqual('dictionary-loaded', result['world_loading']['client1']['phase'])
+        self.assertEqual(6, result['world_loading']['client1']['last_progress_at'])
+
+    def test_repeated_sp_loading_and_unrelated_chatter_cannot_renew_readiness(self):
+        self.selection['timeout_seconds'] = 4
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        self.ready_on_launch = False
+        self.content = 'LOG  : General      f:0> Loading Scripts\n' + self.content
+        now = [0]
+        def stalled(seconds):
+            now[0] += seconds
+            self.assertLessEqual(now[0], 8, 'repeated logging renewed the readiness deadline')
+            self.client_streams['client1'].write('LOG  : General      f:0> Loading Scripts\nLOG  : General      f:0> heartbeat\n')
+            self.client_streams['client1'].flush()
+        with patch.object(runner.time, 'monotonic', side_effect=lambda: now[0]):
+            result, _ = self.invoke(sleep=stalled)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual(4, now[0])
+        self.assertTrue(result['setup_failure']['evidence']['deadline_exceeded'])
+        self.assertEqual('scripts-loading', result['setup_failure']['evidence']['last_phase'])
+        self.assertEqual(0, result['setup_failure']['evidence']['last_progress_at'])
+        self.assertEqual(4, result['setup_failure']['evidence']['elapsed_seconds'])
+        self.assertEqual(4, result['setup_failure']['evidence']['idle_seconds'])
+        self.assertFalse((self.root / 'client1/Lua/queue-preflight-setup.txt').exists())
+
+    def test_process_exit_preempts_fresh_client_readiness_during_loading(self):
+        self.ready_on_launch = False
+        self.content = 'LOG  : General      f:0> Loading Scripts\n' + self.content
+        def exited(seconds):
+            self.client_streams['client1'].write(self.preflight_receipt('client1', 'ready'))
+            self.client_streams['client1'].flush()
+            self.processes[1].returncode = 7
+        result, _ = self.invoke(sleep=exited)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual('client-readiness', result['setup_failure']['kind'])
+        self.assertIn('exited', result['setup_failure']['reason'])
+        self.assertFalse((self.root / 'client1/Lua/queue-preflight-setup.txt').exists())
+        self.assertFalse((self.root / 'client1/Lua/queue-preflight-release.txt').exists())
 
     def test_no_setup_ticks_fail_early_with_owned_diagnostics_before_cleanup(self):
         self.selection.update(timeout_seconds=90, options={'fixture_setup_timeout_seconds': 3})
@@ -782,6 +845,57 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual({'pid': 555, 'parent_role': 'client1', 'cache': str((self.root / 'client1').resolve()), 'exit_code': 0}, result['processes']['server'])
         self.assertEqual([101], [call.args[0] for call in kills if call.args[1] != 0])
         self.assertEqual('[QUEUE_TEST] SERVER_READY\n', (self.root / 'server-launch.log').read_text())
+
+    def test_advancing_host_child_loading_outlives_initial_server_interval(self):
+        self.prepare_host(proof='')
+        server = self.root / 'client1/coop-console.txt'
+        server.write_text('LOG  : Network      f:0> Initialising Server Systems...\n')
+        now = [0]
+        phases = {60: 'LOADING ASSETS: START', 120: 'LOADING ASSETS: FINISH',
+                  180: 'Loading world...', 240: '*** SERVER STARTED ****'}
+        def loading(seconds):
+            if now[0] < 300:
+                now[0] += 60
+                self.assertFalse((self.root / 'client1/Lua/queue-preflight-setup.txt').exists())
+                self.assertFalse((self.root / 'client1/Lua/queue-preflight-release.txt').exists())
+                with server.open('a') as log:
+                    channel = 'General' if now[0] in (60, 120) else 'Network'
+                    log.write('LOG  : ' + channel + '      f:0> ' + phases[now[0]] + '\n' if now[0] in phases
+                              else '[QUEUE_TEST] SERVER_READY\n')
+                if now[0] == 300:
+                    self.client_streams['client1'].write('[QUEUE_TEST] HOST_CHILD pid=555 parent=101\n')
+                    self.client_streams['client1'].flush()
+            else:
+                now[0] += seconds
+        with patch.object(runner.time, 'monotonic', side_effect=lambda: now[0]):
+            result, _ = self.invoke(sleep=loading)
+        self.assertEqual('completed', result['status'])
+        self.assertGreater(now[0], 180)
+        self.assertEqual(555, result['processes']['server']['pid'])
+        self.assertTrue(result['preflight']['released'])
+        self.assertEqual('server-started', result['world_loading']['server']['phase'])
+        self.assertEqual(240, result['world_loading']['server']['last_progress_at'])
+
+    def test_owner_client_progress_cannot_extend_a_stalled_host_child(self):
+        self.prepare_host(proof='')
+        (self.root / 'client1/coop-console.txt').write_text('LOG  : Network      f:0> Initialising Server Systems...\n')
+        now = [0]
+        phases = iter(('Loading Scripts', 'Loading Lua', 'IsoMetaGrid.Create: begin loading'))
+        def stalled(seconds):
+            now[0] += 60
+            self.assertLessEqual(now[0], 180, 'owner progress renewed child readiness')
+            self.client_streams['client1'].write('LOG  : General      f:0> ' + next(phases) + '\n')
+            self.client_streams['client1'].flush()
+        with patch.object(runner.time, 'monotonic', side_effect=lambda: now[0]):
+            result, _ = self.invoke(sleep=stalled)
+        self.assertEqual('failed', result['status'])
+        self.assertEqual(180, now[0])
+        self.assertEqual('server-readiness', result['setup_failure']['kind'])
+        self.assertTrue(result['setup_failure']['evidence']['deadline_exceeded'])
+        self.assertEqual('server-systems', result['setup_failure']['evidence']['last_phase'])
+        self.assertEqual(0, result['setup_failure']['evidence']['last_progress_at'])
+        self.assertEqual(180, result['setup_failure']['evidence']['idle_seconds'])
+        self.assertFalse((self.root / 'client1/Lua/queue-preflight-setup.txt').exists())
 
     def test_host_save_failure_is_failed_even_after_completed_fixture_and_still_cleans_group(self):
         self.prepare_host()

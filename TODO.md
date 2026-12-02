@@ -2,12 +2,9 @@
 
 - [ ] Requalify current Project Cook evolved-recipe edits against `PJCK_EvoPanel` strict-instance/physical-ID versus logical-group selection and the current ingredient, first-addition and return protocol. Preserve the independently verified HandCraftPanel start/stop balance repair and native execution while the full edit gate remains closed.
 - [ ] Qualify CleanUI's new per-action MP wear `isValid` closure before admitting those clothing edits. Prove the exact body/origin, owner, root-presence and stale-item checks; retain native execution and conservative handling of unknown overrides.
-- [ ] Resolve old-world map-state qualification before claiming complete 42.21-to-42.22 preservation. A copied Host world retained its character, item IDs, equipment and position, but native `IsoMetaGrid.load` rejected room/building meta IDs removed by changed stock `.lotheader` geometry (notably cell `29,45`); normal saving dropped those records. Matching records retained their flags, while unmatched lighting and building-key state was not transferred. Preserve pristine originals, define acceptable handling of changed areas, then close the remaining saved-world roundtrip gate; do not silently ignore the diagnostics or invent mappings for deleted rooms.
 - [ ] Add an explicit native get-up producer and stage witness before claiming live Fitness cancellation during `ISWaitWhileGettingUp`. Preserve paid preparation, pending restoration and the independent tail; source-contract checks and active-exercise cancellation do not prove this separate animation stage.
-- [ ] Fix or qualify native ExtraInfo join ordering. During menu-Host `engine-peers/peer-cancel`, the new client receives its own forced ExtraInfo before ConnectedPlayer registers the actor: `receivePlayerConnect` marks it connected before the connection loop, while `sendPlayerExtraInfo` ignores its target and broadcasts. Native validation drops that update with `Player.isConsistent: player is not found`. ConnectedPlayer supplies actor mapping/role and some flags, but successful repeated ExtraInfo and complete nondefault-flag convergence still need authoritative receipts before repair or background classification.
-- [ ] Replace the basement-hall fixture's historical native control with an explicit current-engine comparison. Its old Java Patches artifact targets 42.21 and is rejected on 42.22; preserve that refusal and the existing split-key save compatibility until a current native/control pair proves room identity and persistent flags.
 - [ ] Port the test-only `base-walking-profile` capture gates to the new engine before using it for measurements. Its reviewed GameWindow/chunk/loot/render/UI and optional discovery fingerprints still target the old build; review the actual captured methods and retain exact unsupported-input refusal.
-- [ ] Close the Host runtime review for the Fitness storage walk-away check after the ExtraInfo join-order investigation above. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client.
+- [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client.
 - [ ] Port the remaining optional native diagnostics before using them on the new engine: the `queue-transfer-peers` transaction-owner observer, animal equipment-delivery reorder helper and visual-sync trace still read old `PlayerID`/`playerId` layouts. Preserve exact unsupported-source refusal and qualify native owner identity, packet copies and receipt/cleanup behavior instead of widening their fingerprints alone.
 
 # Build checks
@@ -19,6 +16,8 @@
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
 
 - [ ] Diagnose the existing B42.22.2 failure in `test_action_queue_wring` for removal of worn clothing. The native Unequip row no longer satisfies the asserted edit contract. Verify the expected contract before changing the test.
+
+- [ ] Update `InterruptedPickupObservation` to use the current local-player slot API. The 42.22.2 Kotlin build warns on `actor.playerNum`; preserve the slot bounds and actor identity check in the interrupted-pickup regression.
 
 - [ ] Replace deprecated `Unsafe.objectFieldOffset`/`putObject` in `EquipEventDispatchChecks`' counterfeit enum fixture while retaining the same-name/different-identity negative control. Focused native builds currently emit Kotlin deprecation warnings for that fixture; verify a warning-free supported construction without weakening enum identity checks.
 
@@ -94,13 +93,14 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 
 ## Preparation and fewer-launch execution
 
+- [ ] Review the current WashFix inventory-menu callbacks in `WMI_WashingSubmenus.lua` against the source accepted by `ActionQueueCompat.lua`. The updated Workshop file fails the source check, so the selected-mod integration test stops at `selected source not installed: WS`. Verify the wash callbacks before updating the checksum and rerun `test_action_queue_compat` with the selected Workshop sources.
+
 - [ ] Update the source-coverage consumer regression to recognize the restoration composition bank's finite `entry[1]` receipt producer. `python -m unittest tests.test_lua_coverage.CoverageConsumerTests.test_declared_source_checks_compile_and_have_required_outcomes` currently fails on the unchanged `test_action_queue_restoration_composition.lua` even though its native-source execution emits the declared receipts. Preserve strict ID/state validation and rejection of unsupported dynamic producers; do not replace missing runtime receipts with printed output.
 
 - [ ] Extend sealed-observation `reanalyze` to `magazine-unload/equip-edit`; the CLI currently opts in only `book-controls`. Verifier-only changes currently need direct functional reevaluation without the common provenance envelope. Preserve the original execution/control seals and produce a separate current-verifier result without relaunching or converting diagnostic/denial evidence into edit coverage.
 
 - [ ] Qualify preserved wring prefix cases independently before automatic targeted retries can omit them. The adapter retains validated case outcomes and `evidence.completedPrefix`, while the common matrix correctly rejects a failed session as a whole. Bind actual run/cleanup boundaries to sealed execution and unchanged source/selection inputs, audit relevant case failures, then teach retry selection to reuse only accepted case evidence. Never manufacture a successful reduced-selection report from a failed bank.
 
-- [ ] Classify native `Error: Dupe item ID.` log entries in the common runtime audit. A Host Equip fixture emitted this for a duplicated nested seed while the auditor reported zero errors; preserve the packet evidence and require review or failure rather than a clean verdict for unclassified duplicate-item diagnostics.
 - [ ] Execute the resolved sets from `tests/native_queue/plans/in-game-campaign.example.json` after the remaining fixture compatibility gates are resolved, retaining its campaign coverage report. Group by exact source lock, SP/Host topology, language, sandbox, control mode and world lifecycle; record actual launch count and reasons for splits. Run setup checks first, stop dependent phases after setup/cleanup failures, and rerun only failed or newly affected phases. Preserve ordinary action durations, independent native/queue-disabled controls, desktop ownership and full runtime-log auditing; functional success alone does not close a gate.
 
 | Session group | Combine after fixture qualification | Required separate boundaries |
@@ -131,21 +131,9 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 - [ ] Resolve the remaining SP cart visual-equivalence limits during the next coordinated cart run: use matched cart/no-cart injury/healing references to assess subtle mild limp and anatomical side, and views exposing both hands to check hidden contact geometry. Reuse the reviewed 48-scene bank as historical 67-mod evidence; its sampled, single-camera review found no gross failures but did not establish exact native-animation equivalence or hidden geometry. Retain `geometryVerified=false` and `animationEquivalencePass=false` until those specific gates pass.
 - [ ] Add and qualify complete-pack menu-Host injury banks for metal/shopping carts and matched-effective-weight cart/no-cart Walk/Run/Sprint speed comparisons for all three variants. The current Host injury fixture covers the wooden variant only.
 
-### Vehicle entry and exit roof clipping
+### Vehicle door clipping
 
-- [ ] Verify entry/exit from a second Host client's view and on low-roof/tall-cab vehicles with the full selected B42.21 pack. Current isolated macOS SP checks with 55 mods and menu-Host checks with 67 mods cover stationary Base.CarNormal driver/passenger transitions and both cancellations, separate lead-foot steps for entry/exit, measured support-foot contacts, pelvis transfer, body/clothing agreement, clean HUD-free video review and authoritative seat occupancy. They do not establish second-client or other vehicle geometry coverage.
-
-### Sport headlight push-button cycle
-
-- [ ] Extend the Host sport capture to held/released appearance at all four scales. Current complete-pack SP/Host combined dashboard runs have clean runtime and exact restored state; reviewed SP footage covers held/released off/low/high at four scales, while reviewed Host footage covers the standard-scale cycle and server power acknowledgements. Keep the VVA-pair coexistence gate below separate; these runs do not establish that pair's compatibility.
-
-### In-cabin vehicle door control
-
-- [ ] Inspect passenger expanded/retracted controls and dashboard scaling in game; the current live scenario covers the stationary driver and programmatic callbacks.
-
-### Vehicle diagnostics controls
-
-- [ ] Check trace samples during actual driving with the full selected B42.21 pack in an isolated macOS Host profile. Current EN/RU native checks cover the stationary occupied Base.CarNormal, real client/server toggles, confirmed states, separate files and close/reopen. JVM checks cover rotation and sampling beyond the former limits; native general runtime audits still report the stock font-page loading messages.
+- [ ] Keep the character clear of the driver door on VVA CarNormal and SportsCar. The swinging door clips the stationary driver before entry and after exit. With the door fully open, the head crosses its frame and raised window during CarNormal entry and SportsCar exit. Check the full sequence from the driver side, including interruption, and preserve planted-foot contact on StepVan.
 
 ## Selected-mod block with input and installation gates
 
@@ -163,14 +151,6 @@ Prepare fixtures before launch where possible; add them to compatible inventory/
 
 - [ ] After installation is requested, check clothing open/roll/restore, insulation/protection and Better Clothing Info/Tidy Up Meister interaction, reload and second-player synchronization in isolated full-pack macOS B42.22 SP/Host saves. Selection and author support claims do not establish runtime compatibility.
 
-### Peek a View and native visibility
-
-- [ ] During the coordinated B42.22 visual run, compare native and Peek a View vehicle tree fading while driving forward and reversing past large trees; inspect wall/doorway cutaways and stairs with Zombie Visibility Fix. Keep `fixB42Adjacency` off because its installed optional branch uses a removed native API. Start with `treeFadeActiveInVehicle=false`; a fully vanilla rendering control needs a launch without PeekAView because its layer-depth hook remains active even with the master toggle off. Source/ABI review and successful loading do not establish visual equivalence or which driving presentation is better.
-
-### Vehicle aim roof fix verification
-
-- [ ] Use CarRoofFix from the current complete source lock to verify RMB look-around, release, seat switching and armed aiming in isolated macOS B42.21 SP/Host with the full selected pack, including a second player's view. Check the unmodified heavy/spear/chainsaw aim nodes separately; metadata/XML and selection checks do not establish gameplay compatibility.
-
 ### Nick's Turn Off Fridges selection
 
 - [ ] After installation is requested, check unplug/replug, cooling/thawing, generator fuel demand, reload persistence and second-player state in isolated full-pack macOS B42.21 SP/Host saves. Plug all test appliances back in before removing the mod. Author Host support and reported fixes do not establish compatibility with this set.
@@ -178,10 +158,6 @@ Prepare fixtures before launch where possible; add them to compatible inventory/
 ### Selected QoL additions
 
 - [ ] After installation is requested, check the two selected additions in isolated full-pack macOS B42.21 SP/Host saves: skill and recipe tooltips alongside the selected trait-description mod, and foraging modifiers/radius. Custom Light Switch is deferred in the mod catalog and excluded from this gate. Author claims do not establish compatibility with this selected set.
-
-### Vanilla vehicle visuals
-
-- [ ] After installation is requested, check the selected VVA/Animated Vehicle Parts Fix pair on macOS B42.21 in isolated full-pack SP/Host saves: removed hood/door interiors, running-engine unload/reload, Toolkit door controls and headlight/reverse-light alignment, plus a second Host player’s animation visibility. The fix rebuilds the native light list and VVA replaces vehicle models; static source review does not establish visual compatibility or MP animation synchronization.
 
 ## Reproductions requiring missing inputs or specific peers
 

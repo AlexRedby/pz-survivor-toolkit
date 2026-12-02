@@ -5,10 +5,13 @@ import net.bytebuddy.jar.asm.ClassReader
 import net.bytebuddy.jar.asm.ClassVisitor
 import net.bytebuddy.jar.asm.MethodVisitor
 import net.bytebuddy.jar.asm.Opcodes
+import org.joml.Matrix4f
 import org.joml.Vector3f
 import zombie.core.skinnedmodel.animation.AnimationClip
 import zombie.core.skinnedmodel.animation.AnimationTrack
 import zombie.core.skinnedmodel.model.ModelSlotRenderData
+import zombie.iso.IsoDepthHelper
+import zombie.vehicles.BaseVehicle
 
 object VehicleTransitionRenderTest {
     private fun check(value: Boolean, message: String) {
@@ -140,10 +143,80 @@ object VehicleTransitionRenderTest {
         check(fallbackCalls == 1 && solveCalls == 1, "phase regression omitted a draw path")
     }
 
+    private fun sharedVehicleDepth() {
+        val slot = ModelSlotRenderData()
+        val radians = (Math.PI / 180).toFloat()
+        val levelHeight = 2.44949f
+        // The real Core.DoPushIsoStuff projection and basis, before per-object transforms.
+        val projection = Matrix4f().setOrtho(-1f, 1f, -1f, 1f, -10f, 10f)
+        val coreScale = (Math.sqrt(2.0) / 2.0 / 10.0 / 1.5).toFloat()
+        val base = Matrix4f().scaling(coreScale).rotateX(Math.PI.toFloat() / 6f)
+            .rotateY(3f * Math.PI.toFloat() / 4f).scale(-1f, 1f, 1f)
+            .rotateY(Math.PI.toFloat())
+        for (floor in listOf(-1f, 0f, 2f)) for (side in listOf(-1f, 1f)) {
+            slot.x = 10588f
+            slot.y = 9278f
+            slot.z = floor
+            slot.centerOfMassY = floor * levelHeight + .28f
+            for (yaw in listOf(0f, 45f, 180f, 270f)) for (tilt in listOf(-12f, 0f, 9f)) {
+                slot.vehicleAngleX = tilt
+                slot.vehicleAngleY = yaw
+                slot.vehicleAngleZ = tilt * .4f
+                val car = Matrix4f(projection).mul(base)
+                    .translate(0f, slot.centerOfMassY - floor * levelHeight, 0f)
+                val carDepth = IsoDepthHelper.getSquareDepthData(
+                    10589, 9278, slot.x, slot.y,
+                    (slot.centerOfMassY + BaseVehicle.centerOfMassMagic) / levelHeight,
+                ).depthStart
+                val targetCar = carDepth - (car.m32() + 1f) * .5f + .5f
+                // Include approach, ducking, seated and outward landing origins on either side.
+                for (origin in listOf(
+                    Vector3f(side * 1.13f, -.26f, .22f),
+                    Vector3f(side * .75f, -.31f, .28f),
+                    Vector3f(side * .32f, .24f, .16f),
+                    Vector3f(side * 1.14f, -.25f, .21f),
+                )) {
+                    val unchanged = Vector3f(origin)
+                    val actor = Matrix4f(projection).mul(base)
+                        .translate(0f, slot.centerOfMassY, 0f)
+                        .rotateZ(slot.vehicleAngleZ * radians).rotateY(slot.vehicleAngleY * radians)
+                        .rotateX(slot.vehicleAngleX * radians).rotateY(Math.PI.toFloat())
+                        .translate(origin.x, origin.y, -origin.z).scale(1.5f)
+                    val world = VehicleTransitionRender.depthPosition(slot, origin, Vector3f())
+                    val depth = IsoDepthHelper.getSquareDepthData(
+                        10589, 9278, world.x, world.y, world.z,
+                    ).depthStart
+                    val targetActor = depth - (actor.m32() + 1f) * .5f + .5f - .0001f
+                    close(targetCar, targetActor + .0001f,
+                        "passenger/car shader anchors differ at floor=$floor yaw=$yaw tilt=$tilt origin=$origin")
+                    check(origin == unchanged, "depth query changed the immutable draw origin")
+                }
+            }
+        }
+    }
+
+    private fun seatedDepthHandoff() {
+        fun ground(x: Float, y: Float) = IsoDepthHelper.getSquareDepthData(10588, 9278, x, y, 0f).depthStart
+        val seat = ground(10588.27f, 9277.69f)
+        val outside = ground(10589.01f, 9277.74f)
+        val nativeBias = .00001f
+        val moving = seat - .00046f
+        for (exiting in listOf(false, true)) {
+            val actor = if (exiting) seat else outside
+            fun sample(phase: Float) = VehicleTransitionRender.doorwayDepth(
+                moving, actor + nativeBias, actor, seat, VehicleStepPose.drivingBlend(phase, exiting),
+            )
+            close(seat + nativeBias, sample(if (exiting) 0f else 1f), "seat handoff changed native occlusion")
+            close(moving, sample(if (exiting) 1f else 0f), "driving depth affected the open doorway")
+        }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         nativeSnapshotBoundary()
         immutablePhaseSnapshot()
+        sharedVehicleDepth()
+        seatedDepthHandoff()
         check(VehicleTransitionRender.SUPPORTED, "supported native bytecode changed")
         val inside = Vector3f(.18f, -.14f, .09f)
         val outside = Vector3f(.62f, -.41f, .12f)

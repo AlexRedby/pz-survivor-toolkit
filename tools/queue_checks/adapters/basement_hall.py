@@ -1,5 +1,6 @@
 """Disposable SP corridor traversal through the shared native runner."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,9 @@ from .auxiliary import _load, _path, _path_value
 MODS = ['ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit']
 WORLD = 'QueueBasementHall'
 MARKER = '[BASEMENT_HALL] '
+CONTROL_ENTRY = 'META-INF/pztoolkit-basement-hall-control.json'
+HALL_CLASS = 'net/alexredby/pztoolkitjavapatches/BasementHallKey.class'
+CASES = ('fresh', 'reload', 'native-control', 'current-control')
 
 
 def definitions():
@@ -24,16 +28,16 @@ def definitions():
                             'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'],
             'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
                        'kinds': ['sp'], 'languages': ['EN'], 'modes': ['toolkit'],
-                       'control_reason': 'Historical B42.21 native-control uses JavaPatches 0.1.17; current fresh/reload cases require the candidate'}
-                      for case in ('fresh', 'reload', 'native-control')]}}
+                       'control_reason': 'Use the explicit same-engine current-control with the isolated split-disabled Java artifact'}
+                      for case in CASES]}}
 
 
 def validate_selection(selection):
-    if (selection.get('cases') not in (['fresh'], ['reload'], ['native-control']) or selection.get('kind') != 'sp'
+    if (selection.get('cases') not in tuple([case] for case in CASES) or selection.get('kind') != 'sp'
             or selection.get('mode') != 'toolkit' or selection.get('languages') != ['EN']
             or type(selection.get('clients', 1)) is not int or selection.get('clients', 1) != 1
             or not set(MODS) <= set(selection.get('mods', []))):
-        raise ValueError('Basement hall requires fresh/reload/native-control, toolkit SP, one EN client and the Java patch')
+        raise ValueError('Basement hall requires a single supported case, toolkit SP, one EN client and Java Patches')
     template = selection.get('options', {}).get('world_template')
     if bool(template) != (selection['cases'] == ['reload']):
         raise ValueError('Basement hall reload requires a sealed world_template; fresh must create its own world')
@@ -61,6 +65,23 @@ def sources(project, selection):
                *[_path(selection, key, executable=True) for key in ('ffmpeg', 'ffprobe')]])
 
 
+def control_artifact(jar):
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        if CONTROL_ENTRY not in names:
+            return False
+        if len(names) != len(set(names)):
+            raise ValueError('Ambiguous basement hall control artifact')
+        receipt = json.loads(archive.read(CONTROL_ENTRY))
+        if (not isinstance(receipt, dict) or set(receipt) != {'candidate_sha256', 'replacement_sha256'}
+                or not isinstance(receipt['candidate_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', receipt['candidate_sha256'])
+                or HALL_CLASS not in names
+                or hashlib.sha256(archive.read(HALL_CLASS)).hexdigest() != receipt['replacement_sha256']):
+            raise ValueError('Invalid split-disabled Java artifact receipt')
+        return True
+
+
 def stage(project, output, game, jdk, selection, locations, runtime):
     from ..native import _lua, _metadata
     validate(selection)
@@ -70,6 +91,15 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         info = Path(locations['PZToolkitJavaPatches']) / '42/mod.info'
         if _metadata(info).get('version') != '0.1.17':
             raise ValueError('Basement hall native-control requires sealed JavaPatches 0.1.17')
+    if selection['cases'] == ['current-control'] and runtime_version(runtime) != (42, 22):
+        raise ValueError('Basement hall current-control requires the reviewed B42.22 engine')
+    patch = locations.get('PZToolkitJavaPatches')
+    if patch is not None and selection['cases'] != ['native-control']:
+        jar = Path(patch) / '42/media/java/PZToolkitJavaPatches.jar'
+        if control_artifact(jar) != (selection['cases'] == ['current-control']):
+            raise ValueError('Use the split-disabled Java artifact only with basement current-control')
+    elif selection['cases'] == ['current-control']:
+        raise ValueError('Basement hall current-control requires the split-disabled Java artifact')
     intake = Path(project) / 'tests/native_queue/contributions/basement-hall'
     classes = Path(output) / 'basement-hall-classes'
     classes.mkdir()
@@ -162,15 +192,23 @@ def verify(root, selection, catalog):
         activation = r'\[PZToolkitJavaPatches\] Experimental B' + label + r'(?:\.\d+)? patch:[^\r\n]*\bbasementHall=true(?:,|\s|$)'
         separated = ('[PZToolkitJavaPatches] Basement hall key separated: original=' + str(base_index) + ', key='
                      + str(0x505A0000000C00D3) + ', accessKey=786643')
-        native_control = selection['cases'] == ['native-control']
+        historical_control = selection['cases'] == ['native-control']
+        current_control = selection['cases'] == ['current-control']
+        native_control = historical_control or current_control
         duplicate = 'duplicate RoomDef.metaID for room at 10707,9484,0'
-        if native_control:
+        if historical_control:
             if version != (42, 21):
                 issues.append('Historical native-control cannot qualify the current engine')
             old_activation = r'\[PZToolkitJavaPatches\] Experimental B42\.21 patch:[^\r\n]*\bbasementRooms=true(?:,|\s|$)'
             if (len(re.findall(old_activation, text)) != 1 or re.search(activation, text)
                     or '[PZToolkitJavaPatches] Basement hall key separated:' in text or text.count(duplicate) != 1):
                 issues.append('Native control did not reproduce the unseparated hall collision with the old patch')
+        elif current_control:
+            control_activation = (r'\[PZToolkitJavaPatches\] Experimental B42\.22(?:\.\d+)? patch:'
+                                  r'[^\r\n]*\bbasementRooms=true, basementHall=false(?:,|\s|$)')
+            if (version != (42, 22) or len(re.findall(control_activation, text)) != 1 or re.search(activation, text)
+                    or '[PZToolkitJavaPatches] Basement hall key separated:' in text or text.count(duplicate) != 1):
+                issues.append('Current control did not reproduce the collision with only the split key disabled')
         else:
             if len(re.findall(activation, text)) != 1 or text.count(separated) != 1:
                 issues.append('Candidate patch did not activate and separate the exact hall key once')

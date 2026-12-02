@@ -6,6 +6,7 @@ import time
 
 from . import adapters
 from .report import STAMP
+from .world_loading import WorldLoadingProgress
 
 
 PREFIX = '[QUEUE_PREFLIGHT] '
@@ -31,6 +32,21 @@ def fail(execution, kind, role, phase, reason, **evidence):
     raise RuntimeError(str(reason))
 
 
+def check_loading_deadline(execution, role, log_role, timeout, *, server=False):
+    observed = execution['world_loading'][log_role]
+    idle = observed['idle_seconds']
+    if idle < timeout:
+        return
+    phase = observed['phase']
+    label = 'Server' if server else 'Required client'
+    reason = (f'{label} readiness deadline expired. Last observed loading phase: {phase or "none"}. '
+              f'No loading progress for {idle:.1f}s.')
+    fail(execution, 'server-readiness' if server else 'client-preflight', role,
+         'readiness' if server else 'preflight', reason, deadline_exceeded=True,
+         log_role=log_role, last_phase=phase, last_progress_at=observed['last_progress_at'],
+         elapsed_seconds=observed['elapsed_seconds'], idle_seconds=idle, timeout_seconds=timeout)
+
+
 class ClientPreflight:
     def __init__(self, root, runtime, selection, *, clock=None):
         self.root, self.runtime = Path(root), runtime
@@ -46,7 +62,8 @@ class ClientPreflight:
         self.setup_released, self.released = False, False
         self.clock = clock or time.monotonic
         self.setup_timeout_seconds = config['setup_timeout_seconds']
-        self.readiness_at = self.setup_at = self.gameplay_at = None
+        self.loading = {}
+        self.setup_at = self.gameplay_at = None
         self.run_timeout_seconds = None
         for role in self.roles:
             for name in (SETUP, RELEASE):
@@ -61,13 +78,17 @@ class ClientPreflight:
             raise ValueError('Client preflight cache must belong to its run role: ' + role)
         return cache / 'Lua' / name
 
-    def begin(self, timeout_seconds):
+    def begin(self, timeout_seconds, *, host_server=False):
         """Start bounded readiness after launch; gameplay gets its own complete budget."""
-        if self.readiness_at is not None:
+        if self.loading:
             raise RuntimeError('Client readiness deadline already started')
         if type(timeout_seconds) is not int or timeout_seconds <= 0:
             raise ValueError('Client readiness/gameplay timeout must be a positive integer')
-        self.run_timeout_seconds, self.readiness_at = timeout_seconds, self.clock()
+        self.run_timeout_seconds = timeout_seconds
+        now = self.clock()
+        self.loading = {role: WorldLoadingProgress('client', now) for role in self.roles}
+        if host_server:
+            self.loading['server'] = WorldLoadingProgress('server', now)
 
     def check(self, logs, execution, *, release=True):
         ready, setup, started = {}, {}, {}
@@ -110,7 +131,7 @@ class ClientPreflight:
                 else:
                     ready[role] = {'line': number}
         if release:
-            self.check_deadline(execution)
+            self.check_deadline(execution, logs, ready)
         if release and not self.setup_released and len(ready) == len(self.roles):
             self.grant(SETUP)
             self.setup_at = self.clock()
@@ -128,7 +149,7 @@ class ClientPreflight:
             gameplay_elapsed_seconds=None if self.gameplay_at is None else now - self.gameplay_at)
         return self.released
 
-    def check_deadline(self, execution):
+    def check_deadline(self, execution, logs, ready):
         now = self.clock()
         if self.released:
             if self.run_timeout_seconds is not None and now - self.gameplay_at >= self.run_timeout_seconds:
@@ -142,8 +163,21 @@ class ClientPreflight:
                      'Fixture setup deadline expired', deadline_exceeded=True,
                      elapsed_seconds=elapsed, timeout_seconds=self.setup_timeout_seconds,
                      pending_roles=missing, setup_started=barrier.get('setup_started', {}))
-        elif self.readiness_at is not None and now - self.readiness_at >= self.run_timeout_seconds:
-            self.failure(execution, 'Required client readiness deadline expired')
+        elif self.loading:
+            observations = execution.setdefault('world_loading', {})
+            for role, tracker in self.loading.items():
+                if role in logs:
+                    tracker.observe(logs[role], now)
+                observations[role] = tracker.evidence(now)
+            for role in self.roles:
+                if role in ready:
+                    continue
+                log_role = role
+                # Windows waits for the owner's preflight while its proven child loads.
+                if (role == 'client1' and 'server' in self.loading and 'server' in logs
+                        and observations['server']['idle_seconds'] < observations[role]['idle_seconds']):
+                    log_role = 'server'
+                check_loading_deadline(execution, role, log_role, self.run_timeout_seconds)
 
     def grant(self, name):
         # The Lua readers require the complete token line. Atomic rename
@@ -159,12 +193,6 @@ class ClientPreflight:
 
     def pending(self):
         return not self.released
-
-    def failure(self, execution, reason):
-        phase = 'fixture-setup' if self.setup_released else 'preflight'
-        receipts = execution.get('preflight', {}).get('fixture_setup' if self.setup_released else 'ready', {})
-        role = next((role for role in self.roles if role not in receipts), self.roles[0])
-        fail(execution, 'fixture-setup' if self.setup_released else 'client-preflight', role, phase, reason)
 
     def record_exception(self, execution, error):
         if not self.pending() or isinstance(error, KeyboardInterrupt) or execution.get('fixture_load_error'):

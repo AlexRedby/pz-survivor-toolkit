@@ -1,4 +1,49 @@
 local F={}
+-- removeLamppost(source) expires a source; native lighting removes it later.
+-- Keep every retired rig until the cell confirms removal, even across views.
+function F.newInspectionLights(offsets)
+ local rig={active=nil,retired={}}
+ function rig:set(vehicle,enabled)
+  if self.active then
+   for _,source in ipairs(self.active.sources) do self.active.cell:removeLamppost(source) end
+   self.retired[#self.retired+1]=self.active;self.active=nil
+  end
+  if enabled then
+   local cell=getCell()
+   self.active={cell=cell,sources={}}
+   local x,y,z=math.floor(vehicle:getX()),math.floor(vehicle:getY()),math.floor(vehicle:getZ())
+   for _,offset in ipairs(offsets or {{4,1},{1,4}}) do
+    local source=IsoLightSource.new(x+offset[1],y+offset[2],z,1,1,1,22)
+    cell:addLamppost(source);self.active.sources[#self.active.sources+1]=source
+   end
+  end
+ end
+ function rig:ready(enabled)
+  if (self.active~=nil)~=enabled then return false end
+  for _,retired in ipairs(self.retired) do
+   for _,source in ipairs(retired.sources) do
+    if retired.cell:getLamppostPositions():contains(source) then return false end
+   end
+  end
+  self.retired={}
+  if self.active then
+   for _,source in ipairs(self.active.sources) do
+    if not self.active.cell:getLamppostPositions():contains(source) then return false end
+   end
+  end
+  return true
+ end
+ return rig
+end
+F.lampViews={
+ {script='Base.SportsCar',face='front'}, {script='Base.SportsCar',face='rear'},
+ {script='Base.PickUpTruck',face='front'}, {script='Base.PickUpTruck',face='rear'},
+}
+function F.lampDirection(road, face)
+ local horizontal=road=='W' or road=='E'
+ if face=='front' then return horizontal and 'E' or 'S' end
+ return horizontal and 'W' or 'N'
+end
 F.settleMilliseconds=750
 F.settleSamples=15
 function F.newPositionSettlement(target)

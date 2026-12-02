@@ -1,9 +1,12 @@
 local config=require 'QueueTestSelection'
+if config.cases and config.cases[1]=='pickup-reload' then require 'VehiclePickupReload';return end
 local video=require 'QueueLightsConfig'
 local F=require 'VehicleLightsFixture'
 local phase,since,started,done,requested=0,0,false,false,false
 local vehicle,vehicleId,recordSince,stopSince,nextAt,label,origin
 local originDebug=false
+local inspectionLights=F.newInspectionLights()
+local lampStep,passengerStep
 local variantIndex,variantStep,variantSince=1,0,0
 local rotaryScale,rotaryStep=1,0
 local pushHeld
@@ -13,6 +16,7 @@ local baselineAck=false
 local initialSettlement,initialSince,beforeSettlement,afterSettlement
 local variants={{script="Base.PickUpTruck",family="heavy"},{script="Base.SportsCar",family="sport"}}
 if config.kind=='mp' then variants=video.push and video.rocker and {{script='Base.PickUpTruck',family='heavy'}} or {} end
+if video.lampViews then variants=F.lampViews end
 local function log(text) print('[VEHICLE_LIGHTS] '..text) end
 local function clock() return getTimestampMs() end
 local function owned() ownedCount=ownedCount+1;log('OWNED index='..ownedCount..' id='..vehicle:getId()) end
@@ -61,7 +65,11 @@ local function restoreNonPositionBaseline(p)
  for _,entry in ipairs(baseline.panes) do entry.pane:setVisible(entry.visible) end
  if baseline.guide then assert(SurvivalGuide.instance==baseline.guide,'survival guide replaced');baseline.guide:setVisible(baseline.guideVisible) end
  if baseline.mhp then baseline.mhp:setValue(baseline.mhpValue);if TwisTonFire_MHP_RefreshModOptions then TwisTonFire_MHP_RefreshModOptions() end end
- if baseline.scale then require('YourDash/DashboardCore').SetTextureSizeIndex(assert(({['0.75x']=1,['1x']=2,['1.4x']=3,['2x']=4})[baseline.scale])) end
+ if baseline.scale then
+  local dashboard=require('YourDash/DashboardCore')
+  dashboard.SetTextureSizeIndex(assert(({['0.75x']=1,['1x']=2,['1.4x']=3,['2x']=4})[baseline.scale]))
+  assert(dashboard.GetScaleKey()==baseline.scale,'dashboard scale restoration failed')
+ end
  lightsFixtureRestore()
  assert(p:isGodMod()==baseline.god and p:isGhostMode()==baseline.ghost and p:getAutoDrink()==baseline.auto,'actor flags restoration failed')
  assert(p:getPrimaryHandItem()==baseline.primary and p:getSecondaryHandItem()==baseline.secondary,'equipment restoration failed')
@@ -99,10 +107,10 @@ local function hideUI()
   option:setValue(true)
   if TwisTonFire_MHP_RefreshModOptions then TwisTonFire_MHP_RefreshModOptions() end
  end
- if video.dashboard then
+ if video.dashboard or phase==35 then
   if not ISUIHandler.allUIVisible then ISUIHandler.toggleUI() end
   local dash=getPlayerVehicleDashboard(0)
-  if dash and getPlayer() and getPlayer():getVehicle() then dash:setVisible(true) end
+  if phase~=35 and dash and getPlayer() and getPlayer():getVehicle() then dash:setVisible(true) end
  else
   if ISUIHandler.allUIVisible then ISUIHandler.toggleUI() end
  end
@@ -112,10 +120,11 @@ local function hideUI()
  end
 end
 local function climate()
- getGameTime():setTimeOfDay(originDebug and 12 or 2)
+ local daylight=originDebug
+ getGameTime():setTimeOfDay(daylight and 12 or 2)
  local manager=getClimateManager()
  for _,spec in ipairs({{ClimateManager.FLOAT_AMBIENT,1},{ClimateManager.FLOAT_DAYLIGHT_STRENGTH,1},{ClimateManager.FLOAT_NIGHT_STRENGTH,0}}) do
-  local value=manager:getClimateFloat(spec[1]);value:setEnableAdmin(originDebug);value:setAdminValue(spec[2])
+  local value=manager:getClimateFloat(spec[1]);value:setEnableAdmin(daylight);value:setAdminValue(spec[2])
  end
  local c=getClimateManager()
  for _,index in ipairs({ClimateManager.FLOAT_FOG_INTENSITY,ClimateManager.FLOAT_PRECIPITATION_INTENSITY,ClimateManager.FLOAT_CLOUD_INTENSITY}) do
@@ -227,6 +236,23 @@ local function headlights(value)
  vehicle:setHeadlightsOn(value)
  if isClient() then sendClientCommand(getPlayer(),'vehicle','setHeadlightsOn',{vehicle=vehicle:getId(),on=value}) end
 end
+-- A Host client does not own the server's daylight. Light the lens locally for
+-- inspection, then remove those exact sources for the unassisted night shot.
+local function setInspectionLights(enabled)
+ inspectionLights:set(vehicle,enabled)
+end
+local function inspectionReady(enabled)
+ return inspectionLights:ready(enabled)
+end
+local function startLampView()
+ local spec=F.lampViews[ownedCount]
+ label=spec.script..' '..spec.face
+ lampStep=require('VehicleLampViews').start(vehicle,spec,{
+  inspect=setInspectionLights,inspectionReady=inspectionReady,log=log,
+  elapsed=function() return clock()-recordSince end,
+ })
+ phase=34
+end
 Events.OnServerCommand.Add(function(module,command,args)
  if module=='VehicleLightsTest' and command=='vehicle' then assert(args.generation==1,'invalid initial vehicle generation');vehicleId=args.id end
  if module=='VehicleLightsTest' and command=='replacement' then
@@ -257,7 +283,7 @@ Events.OnServerCommand.Add(function(module,command,args)
 end)
 require('QueuePreflight').onGameStart(Events,function() started=true;since=clock() end)
 Events.OnPostUIDraw.Add(function()
- if label then getTextManager():DrawString(UIFont.Medium,25,30,'Vehicle lights | '..config.kind..' | '..label..(originDebug and ' | 12:00 geometry diagnostic (not night comparison)' or ' | 02:00 | 20 July 1993 | Pitch Black / new moon'),1,1,1,1) end
+ if label then getTextManager():DrawString(UIFont.Medium,25,30,'Vehicle lights | '..config.kind..' | '..label..(originDebug and ' | daylight' or inspectionLights.active and ' | inspection lights' or ' | 02:00 | 20 July 1993 | Pitch Black / new moon'),1,1,1,1) end
  if originDebug then
   for _,id in ipairs({'HeadlightLeft','HeadlightRight','HeadlightRearLeft','HeadlightRearRight'}) do
    local x,y=lightsFixtureOriginScreenX(id),lightsFixtureOriginScreenY(id)
@@ -281,7 +307,9 @@ local function run()
   p:setGodMod(true);p:setGhostMode(true);p:setAutoDrink(false)
   assert(not p:hasTrait(CharacterTrait.NIGHT_VISION),'Fixture must not have night vision')
   local x,y,dir=F.position(p);origin={x=x,y=y,dir=dir}
-  if isClient() then sendClientCommand('VehicleLightsTest','prepare',origin) else vehicle=F.prepare(p,x,y,dir,video.push and 'Base.SportsCar' or nil) end
+  local initialDir=video.lampViews and F.lampDirection(dir,F.lampViews[1].face) or dir
+  if isClient() then sendClientCommand('VehicleLightsTest','prepare',{x=x,y=y,dir=initialDir})
+  else vehicle=F.prepare(p,x,y,initialDir,(video.lampViews or video.push) and 'Base.SportsCar' or nil) end
   p:teleportTo(x+2,y+2,0)
   phase=1;since=clock()
  elseif phase==1 then
@@ -296,7 +324,7 @@ local function run()
   if video.dashboard then require('YourDash/DashboardCore').SetTextureSizeIndex(2) end
   assert(NepHBO7 and ReverseDriveLights and ReverseDriveLights.Client and PZSurvivorToolkit.VehicleLighting,'lighting modules required')
   local opts=PZAPI.ModOptions:getOptions('PZSurvivorToolkit')
-  opts:getOption('VehicleBeamShape'):setValue(false)
+  opts:getOption('VehicleBeamShape'):setValue(video.lampViews==true)
   PZSurvivorToolkit.VehicleLighting.refreshBeams()
   opts:getOption('VehicleReverseLight'):setValue(2)
   opts:getOption('VehicleLightSpill'):setValue(3)
@@ -315,6 +343,7 @@ local function run()
   assert(c:getNightStrength()>.95 and c:getDayLightStrength()<.01,'Climate is not deep night')
   assert(getClimateMoon():getMoonFloat()==0,'Moonless night required')
   recordSince=clock();phase=3;since=clock()
+  if video.lampViews then startLampView() end
  elseif phase==3 and clock()-since>2500 then
   capture('off');if video.push then pushClick('low') elseif video.rotary then rotaryClick('low') elseif video.rocker and isClient() then rockerClick('low',true) else headlights(true);NepHBO7.deactivateHighBeams(vehicle) end;label='original_low';phase=20;since=clock()
  elseif phase==20 and clock()-since>3000 then
@@ -365,22 +394,22 @@ local function run()
   headlights(false);label='off_after';phase=14;since=clock()
  elseif phase==14 and clock()-since>2500 then
   capture('off_after');lightsFixtureInput(0)
-  if video.dashboard and not isClient() then
-   if video.rotary or video.push then
-    require('YourDash/DashboardCore').SetTextureSizeIndex(1)
-    phase=32;rotaryScale=1;rotaryStep=0;label=(video.push and 'sport' or 'standard')..'_scale_0.75x_off';since=clock()
-   elseif video.origins then
+  if video.push or (video.rotary and not isClient()) then
+   require('YourDash/DashboardCore').SetTextureSizeIndex(1)
+   phase=32;rotaryScale=1;rotaryStep=0;label=(video.push and 'sport' or 'standard')..'_scale_0.75x_off';since=clock()
+  elseif video.dashboard and not isClient() then
+   if video.origins then
     headlights(true);NepHBO7.deactivateHighBeams(vehicle);lightsFixtureCamera(1.2)
     originDebug=true;label='standard_geometry';phase=31;since=clock()
    else phase=30;variantStep=0 end
-  elseif video.dashboard and video.push and video.rocker then phase=30;variantStep=0
   else assert(toolkitVideoStop());stopSince=clock();phase=11 end
  elseif phase==32 and clock()-since>1800 then
   local scales={'0.75x','1x','1.4x','2x'}
   local mode=({'off','low','high'})[rotaryStep+1]
   dashboardCapture((video.push and 'sport' or 'standard')..'_scale_'..scales[rotaryScale]..'_'..mode)
   if video.push then
-   pushHeld=pushDown();phase=33;since=clock();return
+   pushHeld=pushDown();label='sport_scale_'..scales[rotaryScale]..'_pressed_'..mode
+   phase=33;since=clock();return
   end
   if rotaryStep<2 then
    rotaryClick(rotaryStep==0 and 'low' or 'high');rotaryStep=rotaryStep+1
@@ -409,21 +438,38 @@ local function run()
   since=clock()
  elseif phase==31 and clock()-since>2500 then
   dashboardCapture('standard_geometry');headlights(false);originDebug=false;phase=30;variantStep=0
+ elseif phase==34 then
+  if not lampStep() then return end
+  lampStep=nil
+  variantIndex=ownedCount+1;variantStep=0;since=clock()
+  if not variants[variantIndex] and video.passengerProof then
+   setInspectionLights(true)
+   if not ISUIHandler.allUIVisible then ISUIHandler.toggleUI() end
+   label='Passenger door'
+   passengerStep=require('VehicleLightsPassengerProof').start({
+    vehicle=vehicle,generation=ownedCount,clock=clock,log=log,
+    capture=function(name) label='Passenger door';log('PASSENGER_VIEW '..name..' elapsedMs='..(clock()-recordSince)) end,
+   })
+   phase=35
+  else phase=30 end
+ elseif phase==35 then
+  if passengerStep:tick() then passengerStep=nil;setInspectionLights(false);phase=30 end
  elseif phase==30 then
   local spec=variants[variantIndex]
   if not spec then assert(toolkitVideoStop());stopSince=clock();phase=11;return end
   if variantStep==0 then
    if not drained() then assert(clock()-since<15000,'native queue/power acknowledgements did not drain');return end
    headlights(false);vehicle:exit(p);triggerEvent('OnExitVehicle',p)
-   local x,y=origin.x,origin.y+(variantIndex-1)*10
+   local x,y=origin.x,video.lampViews and origin.y or origin.y+(variantIndex-1)*10
+   local dir=video.lampViews and F.lampDirection(origin.dir,spec.face) or origin.dir
    p:teleportTo(x+2,y+2,0)
    cleanupId=vehicle:getId()
    if isClient() then
-    sendClientCommand('VehicleLightsTest','replace',{id=cleanupId,generation=ownedCount,x=x,y=y,dir=origin.dir,script=spec.script})
+    sendClientCommand('VehicleLightsTest','replace',{id=cleanupId,generation=ownedCount,x=x,y=y,dir=dir,script=spec.script})
     variantSince=clock();variantStep=15;return
    end
    F.remove(vehicle);cleaned()
-   vehicle=F.prepare(p,x,y,origin.dir,spec.script);owned()
+   vehicle=F.prepare(p,x,y,dir,spec.script);owned()
    variantStep=16
   elseif variantStep==15 then
    if not removed or getVehicleById(cleanupId) then assert(clock()-variantSince<15000,'owned Host removal did not replicate');return end
@@ -437,14 +483,17 @@ local function run()
   elseif variantStep==16 then
    vehicle:enter(0,p);vehicle:setCharacterPosition(p,0,'inside');vehicle:transmitCharacterPosition(0,'inside')
    triggerEvent('OnEnterVehicle',p)
-   getPlayerVehicleDashboard(0):setVehicle(vehicle)
-   require('YourDash/DashboardCore').SetTextureSizeIndex(2)
+   if video.dashboard then
+    getPlayerVehicleDashboard(0):setVehicle(vehicle)
+    require('YourDash/DashboardCore').SetTextureSizeIndex(2)
+   end
    if video.origins then lightsFixtureCamera(1.2) end
    if isClient() then sendClientCommand('VehicleLightsTest','start',{}) else vehicle:tryStartEngine(true) end
    variantSince=clock();variantStep=1
   elseif variantStep==1 then
    if not vehicle:isEngineRunning() then assert(clock()-variantSince<18000,'variant engine start');return end
    NepHBO7.deactivateHighBeams(vehicle)
+   if video.lampViews then startLampView();return end
    if spec.family=='heavy' and video.rocker then
     headlights(false);label='heavy_initial_off';variantSince=clock();variantStep=8
    else headlights(true);label=spec.family..'_low';variantSince=clock();variantStep=2 end
@@ -535,6 +584,7 @@ require('QueuePreflight').onTick(Events,function()
  if not started or done or not isIngameState() then return end
  local ok,err=pcall(run)
  if not ok then
+  if inspectionLights.active then pcall(setInspectionLights,false) end
   done=true;if lightsFixtureInput then lightsFixtureInput(-1) end
   if recordSince and not stopSince then toolkitVideoStop() end
   log('FAIL '..tostring(err))
