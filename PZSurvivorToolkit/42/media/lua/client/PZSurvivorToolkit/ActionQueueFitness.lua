@@ -16,6 +16,7 @@ Equipment.install(ISFitnessUI)
 local records,nativeRecords={},{}
 local activationEpisodes={}
 local nativePanelScope,naturalStopScope
+local observeNativeWorkout,discardNativeWorkout
 local Lifecycle=Toolkit.ActionQueueLifecycle
 local function pack(...) return {n=select("#",...),...} end
 local native,classes,exercises={},{},{}
@@ -486,20 +487,31 @@ local function prepare(player,saved)
  saved.activationAnchor=restoration
  Settlement.cleanupAfter(restoration,saved.handles)
 end
+local function interruptNative(record)
+ record.finished=false;record.stopRequested=true
+end
 function Fitness.onClick(panel,button,...)
  if not enabled() or not unchanged() or not Settlement.preparationAvailable() then
   if button.internal=='CANCEL' then
    local queue=ISTimedActionQueue.queues[panel.player]
    local action=queue and queue.current
    local record=action and validNative(action)
-   if record then Lifecycle.invalidateStop(queue,action) end
+   if record then interruptNative(record);Lifecycle.invalidateStop(queue,action) end
   end
   local previous=nativePanelScope
   if not enabled() and unchanged() and button.internal=='OK' then
    nativePanelScope={panel=panel,exercise=panel.selectedExe,minutes=tonumber(panel.exeTime:getInternalText()),data=panel.exeData}
   else nativePanelScope=nil end
   local result=pack(pcall(click,panel,button,...))
+  local context=nativePanelScope
   nativePanelScope=previous
+  if result[1] and context and context.action then
+   local action=context.action
+   local record=nativeRecords[action]
+   if record and observeNativeWorkout then observeNativeWorkout(action,panel,function()
+    return record.finished==true and not record.ownerLost and unchanged()
+   end) end
+  end
   if not result[1] then error(result[2],0) end
   return unpack(result,2,result.n)
  end
@@ -519,6 +531,7 @@ function Fitness.onClick(panel,button,...)
  return click(panel,button,...)
 end
 ui.onClick=Fitness.onClick
+observeNativeWorkout,discardNativeWorkout=Equipment.bindWorkoutObserver(Fitness.onClick)
 local function preserve(action,pendingStart)
  local record=validRecord(action)
  if not record or action.Type~='ISFitnessAction' or not enabled() then return false end
@@ -542,6 +555,7 @@ class.new=function(self,character,exercise,timeToExe,exeData,exeDataType)
   and type(minutes)=='number' and minutes>=10 and minutes<=60 then
   nativeRecords[action]={saved={player=player,exercise=exercise,minutes=minutes,data=data},panel=context.panel,
    fitnessState=action.fitness:getCurrentExe()}
+  context.action=action
  end
  return action
 end
@@ -549,6 +563,9 @@ end
 if not trusted then class.new=native.new end
 
 class.stop=function(action,...)
+ local record=validNative(action)
+ -- Java input/engine stops bypass the Lua forceStop callback entirely.
+ if record and not record.stopRequested then interruptNative(record) end
  return Lifecycle.runStop(action,native.stop,...)
 end
 class.start=function(action)
@@ -562,9 +579,11 @@ end
 class.forceStop=function(action)
  local managed=validRecord(action)
  local record=managed or validNative(action)
- if record and not managed and naturalStopScope==action and not record.stopRequested
-  and nativeCanEnd(action.character)
-  and action.character:getMoodles():getMoodleLevel(MoodleType.ENDURANCE)<=ISFitnessUI.enduranceLevelThreshold then
+ if record and not managed then
+  record.finished=naturalStopScope==action and not record.stopRequested and nativeCanEnd(action.character)
+   and action.character:getMoodles():getMoodleLevel(MoodleType.ENDURANCE)<=ISFitnessUI.enduranceLevelThreshold
+ end
+ if record and not managed and record.finished and Lifecycle.hasNativeStopBridge() then
   local queue=ISTimedActionQueue.queues[action.character]
   local cleanup,release,restorationValid=Equipment.deferRestoration(action,record.panel)
   if cleanup then
@@ -745,6 +764,7 @@ local function retireNative(action,record)
   and getSpecificPlayer(record.saved.player:getPlayerNum())==record.saved.player
   and action.fitnessUI==record.panel and record.panel.currentExercice==record.saved.data.type
   and action.fitness:getCurrentExe()==record.fitnessState then action.fitness:setCurrentExercise(nil) end
+ if discardNativeWorkout and (not record.finished or record.ownerLost) then discardNativeWorkout(action,record.panel) end
  nativeRecords[action]=nil
 end
 Events.OnTick.Add(function()

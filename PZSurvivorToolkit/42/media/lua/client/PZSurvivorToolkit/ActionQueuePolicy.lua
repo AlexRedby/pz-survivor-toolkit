@@ -1040,7 +1040,7 @@ local function pendingPreparation(action)
 end
 -- A verified producer can supply stronger complete-operation facts without
 -- creating a second native Equip matcher or widening ordinary pending edits.
-local fitnessEquipment={line=692,source=2153828113,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
+local fitnessEquipment={line=711,source=1659716915,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
  reader=getModFileReader,call=pcall,origin=Proof and Proof.closure,matches=Proof and Proof.matches,capture=Proof and Proof.captureBindings}
 function fitnessEquipment.inspect(action)
  if action.Type~='ISEquipWeaponAction' or type(Proof)~='table'

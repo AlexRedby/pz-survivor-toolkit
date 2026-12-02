@@ -51,6 +51,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.77
 
+- Stopping an unfinished workout with the queue editor off leaves the dumbbell in hand and the dropped bag on the ground. Finishing the selected workout duration still restores eligible gear.
+
 - When Toolkit manages tool returns, interrupting unfinished work leaves items in their current containers and hands. Partial consumption, tool wear and produced items keep their native results. Old ForceReequip preferences no longer trigger a return.
 - Stopping an unfinished action after picking up an item no longer shows a failed return just because the item stayed in your inventory. Switching the queue editor off and on keeps a single notice for a return that actually failed.
 - Animal care and butchering can return the exact surviving tool after a confirmed normal result.

@@ -464,6 +464,26 @@ local function reset()
     frameClock.offset=0;frameClock.manual=false;frameClock.ms=0;frameClock.now=now;frameClock.id=frameClock.id+1
 end
 
+-- Equipment fixtures still use the real native UI constructor and earned
+-- selected duration; clearing Fitness.currentExe alone is an interruption.
+local function beginNativeEquipment(window)
+    window:onClick({internal='OK'})
+    local queue=ISTimedActionQueue.queues[window.player]
+    local wait=queue.queue[#queue.queue]
+    local body=wait and wait.Type=='ISWaitWhileGettingUp' and wait.onCompleteArgs.p1
+    if not body then return false end
+    window.fixtureNativeBody=body
+    table.remove(queue.queue,#queue.queue) -- These equipment units drive the native body separately.
+    return true
+end
+local function completeNativeEquipment(window)
+    local body=assert(window.fixtureNativeBody)
+    local previous=receipt
+    if client then receipt={state='started',action=body} end
+    body.action=nativeAction();body:start();endNaturally(body)
+    receipt=previous
+end
+
 -- Queue-off Fitness restores each original hand through the stock UI. The
 -- second slot must be visited even when the primary hand was empty.
 for _, power in ipairs({'off', 'on'}) do
@@ -1403,7 +1423,7 @@ reset();enabled=false
 backpack=item('Bag_BigHikingBag',nil,'BACK');backpack.favorite=true
 packed=item('WaterBottle',backpack.inner);player.worn.BACK=backpack
 q=f.queue(head());window=panel('squats',10)
-assert(window:equipItems(),'native preparation with queue edits off rejected storage')
+assert(beginNativeEquipment(window),'native preparation with queue edits off rejected storage')
 local preparationCount=#q.queue
 assert(not window:equipItems() and #q.queue==preparationCount,'repeated native preparation queued duplicate storage placement')
 window.currentExercice='squats';fitness:setCurrentExercise('squats')
@@ -1411,7 +1431,7 @@ removeCurrent(q)
 for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
 assert(not player.worn.BACK and backpack:getWorldItem() and not player.inventory:contains(backpack,true),
     'native queue-disabled preparation left storage in carried inventory')
-q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil)
+q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window)
 equipmentTick() -- No window update: this also covers closing the fitness window.
 local restorationCount=#q.queue
 equipmentTick();window:update()
@@ -1423,11 +1443,11 @@ assert(player.worn.BACK==backpack and backpack:isFavorite() and packed:getContai
 
 reset();enabled=false
 backpack=item('Bag_BigHikingBag',nil,'BACK');player.worn.BACK=backpack
-q=f.queue(head());window=panel('squats',10);assert(window:equipItems())
+q=f.queue(head());window=panel('squats',10);assert(beginNativeEquipment(window))
 window.currentExercice='squats';fitness:setCurrentExercise('squats');removeCurrent(q)
 for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
 currentSquare=setmetatable({x=20,y=20,z=0},{__index=here})
-q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil);equipmentTick();removeCurrent(q)
+q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window);equipmentTick();removeCurrent(q)
 for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
 assert(backpack:getWorldItem() and not player.worn.BACK,'native queue-disabled cleanup teleported distant storage')
 
@@ -1449,7 +1469,7 @@ for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','h
  local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
  local prop=item('DumbBell',bag.inner)
  q=f.queue(head());window=panel('bicepscurl',10)
- assert(window:equipItems());window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl')
+ assert(beginNativeEquipment(window));window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl')
  assert(player.primary==torch,'native borrowed prop producer hid the original held-light menu')
  if mode~='sp-captured-off' then
   ISInventoryPaneContextMenu.onActivateItem(torch,player:getPlayerNum())
@@ -1458,7 +1478,7 @@ for _,mode in ipairs({'sp-captured-off','sp-explicit-off','host-explicit-off','h
  removeCurrent(q)
  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
  assert(player.primary==prop,'native exercise prop did not replace the original light')
- q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil)
+ q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window)
  if mode=='sp-optout'then optedOut[player]=true end
  equipmentTick();removeCurrent(q)
  local powerReturn
@@ -1497,7 +1517,7 @@ for _,mode in ipairs({'sp','host-replica','host-prop-replica','host-wrong-member
  local handPackets=0;local updateHands=player.updateHandEquips
  player.updateHandEquips=function()handPackets=handPackets+1 end
  q=f.queue(head());window=panel('bicepscurl',10)
- assert(window:equipItems())
+ assert(beginNativeEquipment(window))
  assert(handPackets==(client and mode~='empty-hands'and 1 or 0) and not player.secondary,'native immediate secondary clear was not synchronized exactly once')
  player.updateHandEquips=updateHands
  window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
@@ -1537,7 +1557,7 @@ for _,mode in ipairs({'sp','host-replica','host-prop-replica','host-wrong-member
  -- Native stop can legitimately advance generation; the already earned pickup
  -- remains an obligation, without authorizing a second pickup or another prop.
  q.toolkitOperationGeneration=(q.toolkitOperationGeneration or 0)+1
- fitness:setCurrentExercise(nil)
+ completeNativeEquipment(window)
  q.queue[1]=head();q.current=q.queue[1]
  local nativeMatches=policy.matchesNative
  if mode=='changed-callback'then policy.matchesNative=function()return true end end
@@ -1586,6 +1606,36 @@ enabled=true
 print('PASS native disabled Fitness observed pickup/Host hand sync, fresh carrier and failed/stale/missing-source guards')
 
 
+-- An unbound producer and P4 keep the historical native UI path. The new
+-- completion-only authority applies only to the exact observed no-P4 episode.
+for _,mode in ipairs({'direct-equipment','foreign-constructor','p4-selected','p4-global'})do
+ reset();enabled=false
+ if mode=='p4-selected'then p4GeneralOwned=true end
+ if mode=='p4-global'then P4TidyUpMeister={} end
+ local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
+ local prop=item('DumbBell',bag.inner);local primary,secondary=item('Hammer'),item('Screwdriver')
+ player.primary,player.secondary=primary,secondary
+ q=f.queue(head());window=panel('bicepscurl',10)
+ local constructor=ISFitnessAction.new
+ if mode=='foreign-constructor'then ISFitnessAction.new=function(...)return constructor(...)end end
+ if mode=='direct-equipment'then
+  assert(window:equipItems());window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl')
+ else assert(beginNativeEquipment(window))end
+ ISFitnessAction.new=constructor
+ removeCurrent(q)
+ for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ assert(player.primary==prop and bag:getWorldItem(),'fallback fixture did not prepare real equipment')
+ q.queue[1]=head();q.current=q.queue[1]
+ if window.fixtureNativeBody then
+  local body=window.fixtureNativeBody;body.action=nativeAction();body:start();body:forceStop()
+ else fitness:setCurrentExercise(nil)end
+ window:update();equipmentTick();removeCurrent(q)
+ for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
+ assert(player.primary==primary and player.secondary==secondary and player.worn.BACK==bag
+  and prop:getContainer()==bag.inner and not bag:getWorldItem(),'unbound/P4 native fallback behavior changed: '..mode)
+end
+print('PASS unbound native producer, delegating constructor and selected/loaded P4 retain historical UI restoration')
+
 -- Personal opt-out applies to Toolkit additions, not the workout/native UI.
 for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
  for _,when in ipairs({'before','after-pickup'})do
@@ -1599,7 +1649,7 @@ for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
    local requestAction;requestAction,q,window=request('bicepscurl',10);expand(requestAction,q);body=reachExercise(q)
    assert(fitnessQueue.isManaged(body),'personal setting invalidated the native managed workout')
   else
-   q=f.queue(head());window=panel('bicepscurl',10);assert(window:equipItems())
+   q=f.queue(head());window=panel('bicepscurl',10);assert(beginNativeEquipment(window))
    window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
    for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
   end
@@ -1609,7 +1659,7 @@ for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
    assert(fitnessQueue.isManaged(body),'late personal opt-out invalidated running body authority')
    finish(q,body)
   else
-   q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil);equipmentTick();removeCurrent(q)
+   q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window);equipmentTick();removeCurrent(q)
    for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
   end
   assert(bag:getWorldItem()and not player.worn.BACK and prop:getContainer()==player.inventory,
@@ -1629,10 +1679,10 @@ for _,managed in ipairs({true,false})do
  if managed then
   pending,q,window=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q);finish(q,workout)
  else
-  q=f.queue(head());window=panel('bicepscurl',10);assert(window:equipItems())
+  q=f.queue(head());window=panel('bicepscurl',10);assert(beginNativeEquipment(window))
   window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
   for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
-  q.queue[1]=head();q.current=q.queue[1];fitness:setCurrentExercise(nil);equipmentTick();removeCurrent(q)
+  q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window);equipmentTick();removeCurrent(q)
   for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
  end
  assert(player.primary==original and player.worn.BACK==bag and prop:getContainer()==bag.inner and not bag:getWorldItem(),
@@ -2056,6 +2106,86 @@ do
   assert(nativeStops==stopsBefore+1,'native terminal replayed exercise stop/effects')
   window:update();equipmentTick();assert(#q.queue==1,'native restoration episode replayed after release')
  end
+ -- Native CANCEL and engine input call Java forceStop directly, bypassing
+ -- ISFitnessAction.forceStop. Real post-preparation equipment must survive every
+ -- subsequent UI/pruning tick; an unfinished body never earns a return.
+ for _,host in ipairs({false,true})do
+  for _,cause in ipairs({'cancel','java-stop','lua-stop','move','aim','climb','sit','exhaustion'})do
+   reset();enabled=false;client=host
+   local bag=item('Bag_Schoolbag',nil,'BACK');bag.favorite=true;player.worn.BACK=bag
+   local prop=item('DumbBell',bag.inner);prop.favorite=true
+   local light,secondary=item('Torch'),item('Screwdriver')
+   light.canBeActivated=function()return true end;light.active=true
+   player.primary,player.secondary=light,secondary
+   local body=nativeWorkout('bicepscurl',10)
+   if host then receipt={state='started',action=body};body:update()end
+   now=now+60000;body:update()
+   assert(fitnessQueue.timing(body).elapsed<10,'interruption fixture already completed')
+   local primary,second,active=player.primary,player.secondary,light:isActivated()
+   local square,world=bag:getWorldItem():getSquare(),bag:getWorldItem()
+   local restore
+   if cause=='cancel'then window:onClick({internal='CANCEL'})
+   elseif cause=='java-stop'then body.action:forceStop()
+   elseif cause=='lua-stop'then body:forceStop()
+   else
+    local method=cause=='move'and'pressedMovement'or cause=='aim'and'isAiming'
+     or cause=='climb'and'isClimbing'or cause=='sit'and'isSittingOnFurniture'or'getMoodles'
+    restore={method=method,callback=player[method]}
+    player[method]=cause=='exhaustion'and function()return {getMoodleLevel=function()return 4 end}end or function()return true end
+    body:update()
+   end
+   body:stop();activeNative=nil
+   if restore then player[restore.method]=restore.callback end
+   local nativeAdd=ISTimedActionQueue.add
+   ISTimedActionQueue.add=function()error('unfinished native workout attempted automatic equipment return: '..cause)end
+   now=now+600000;body:update() -- A late update cannot turn an interrupted body into completion.
+   for _=1,3 do window:update();equipmentTick();fitnessPrune()end
+   ISTimedActionQueue.add=nativeAdd
+   assert(#q.queue==0 and q.current==nil,'native interruption appended restoration: '..cause)
+   assert(player.primary==primary and player.secondary==second and light:isActivated()==active
+    and not player.worn.BACK and bag:getWorldItem()==world and world:getSquare()==square and #worlds==1
+    and prop:getContainer()==player.inventory and light:getContainer()==player.inventory
+    and secondary:getContainer()==player.inventory and bag:isFavorite()and prop:isFavorite(),
+    'native interruption changed real hand/power/storage/prop disposition: '..cause)
+   assert(window.currentExercice==nil and next(window.itemsToReequip)==nil,'interrupted native snapshot remained armed')
+   -- A subsequent identical exercise owns only its new snapshot. The old bag
+   -- and original Torch must not be resurrected by its successful completion.
+   local later,reader=nativeWorkout('bicepscurl',10)
+   q.toolkitOperationsInvalid=true;later.toolkitQueueOperation.toolkitCancelled=true
+   if host then
+    later.toolkitNativeTransaction=95;later.toolkitNativeKind='ISFitnessAction'
+    receipt={state='started',action=later};later:update()
+   end
+   now=now+600000;later:update();assert(q.toolkitCancel==later,'later native stop missing: '..cause..':'..tostring(host)..':'..tostring(fitnessQueue.timing(later).elapsed));later:stop();activeNative=nil
+   if host then receipt.state='canceled'end
+   q:tick()
+   for _=1,20 do if q.queue[1]==reader then break end;runCurrent(q)end
+   for _=1,3 do window:update();equipmentTick();fitnessPrune()end
+   assert(q.queue[1]==reader and #q.queue==1 and player.primary==primary and player.secondary==second
+    and bag:getWorldItem()==world and not player.worn.BACK and prop:getContainer()==player.inventory
+    and light:isActivated()==active,'later same-kind completion revived an interrupted native snapshot')
+  end
+ end
+ for _,stage in ipairs({'before-pickup','after-pickup','after-placement'})do
+  reset();enabled=false
+  local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
+  local prop=item('DumbBell',bag.inner);local light=item('Torch');player.primary=light
+  q=f.queue(head());window=panel('bicepscurl',10);window:onClick({internal='OK'});removeCurrent(q)
+  if stage~='before-pickup'then runCurrent(q)end
+  if stage=='after-placement'then
+   for _=1,20 do if bag:getWorldItem()then break end;runCurrent(q)end
+  end
+  local primary,secondary,worn,world,source=player.primary,player.secondary,player.worn.BACK,bag:getWorldItem(),prop:getContainer()
+  q:resetQueue();fitnessPrune()
+  for _=1,3 do window:update();equipmentTick();fitnessPrune()end
+  assert(#q.queue==0 and not currentExercise and window.currentExercice==nil and next(window.itemsToReequip)==nil
+   and player.primary==primary and player.secondary==secondary and player.worn.BACK==worn
+   and bag:getWorldItem()==world and prop:getContainer()==source,'native preparation cancellation restored unfinished equipment: '..stage)
+  q.queue[1]=head();q.current=q.queue[1]
+  window:onClick({internal='OK'})
+  assert(currentExercise=='bicepscurl','retired native preparation blocked a later same-kind workout')
+ end
+ print('PASS native UI/Java/engine interruptions and canceled preparation retain real equipment across repeated ticks and later same-kind completion')
  for _,cause in ipairs({'move','aim','climb','sit','exhaustion','cancel','cancel-after-expiry','cancel-after-stop','cancel-after-stop-new-panel'})do
   reset();enabled=false;client=true
   local body,reader=nativeWorkout('squats',10)

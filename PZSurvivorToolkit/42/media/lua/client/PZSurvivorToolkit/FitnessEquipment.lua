@@ -6,7 +6,7 @@ local Toolkit = PZSurvivorToolkit
 local Equipment = {}
 Toolkit.FitnessEquipment = Equipment
 local Proof = require 'PZSurvivorToolkit/SourceProof'
-local nativeRestoration
+local nativeRestoration, nativeWorkoutObserver, nativeWorkoutDiscard
 local activationActors, activationReturns = {}, {}
 local nativeActivate, activationCallback, activationOwner
 local function activationLive(episode)
@@ -426,6 +426,38 @@ function Equipment.install(ui)
         end,
     }) then return false end
     local updateHook
+    local function ownsSnapshot(panel, episode)
+        if panel.player ~= episode.player or panel.itemsToReequip ~= episode.items
+            or panel.currentExercice ~= episode.exercise then return false end
+        for key, item in pairs(episode.snapshot) do if episode.items[key] ~= item then return false end end
+        for key, item in pairs(episode.items) do if episode.snapshot[key] ~= item then return false end end
+        return true
+    end
+    local function discard(panel, handle, episode)
+        if panels[panel] ~= handle or episodes[handle] ~= episode then return end
+        panels[panel] = nil
+        retire(handle)
+        -- Relinquish this exact UI snapshot without issuing any equipment work.
+        -- A later panel/snapshot, including another workout of the same kind, wins.
+        if ownsSnapshot(panel, episode) then
+            panel.itemsToReequip, panel.currentExercice = {}, nil
+        end
+    end
+    nativeWorkoutObserver = function(action, panel, finished)
+        local handle = panels[panel]
+        local episode = handle and episodes[handle]
+        -- P4 and unproved/delegating producers retain their existing UI behavior.
+        -- Only this exact observed no-P4 native workout opts into completion-only cleanup.
+        if P4TidyUpMeister ~= nil or getActivatedMods():contains('P4TidyUpMeister') then return end
+        if not episode or episode.workout or action.character ~= episode.player or action.fitnessUI ~= panel
+            or panel.currentExercice ~= action.exeData.type or type(finished) ~= 'function' then return end
+        episode.workout, episode.finished = action, finished
+    end
+    nativeWorkoutDiscard = function(action, panel)
+        local handle = panels[panel]
+        local episode = handle and episodes[handle]
+        if episode and episode.workout == action then discard(panel, handle, episode) end
+    end
 
     local transfers, observe = Toolkit.ActionQueueTransfers, Toolkit.ActionQueueTransfers and Toolkit.ActionQueueTransfers.observeTransfers
     local observing
@@ -449,7 +481,9 @@ function Equipment.install(ui)
         if isClient() and player:isLocalPlayer() and getSpecificPlayer(player:getPlayerNum()) == player
             and secondary ~= player:getSecondaryHandItem() then player:updateHandEquips() end
         do
-            local handle, episode = {}, {player = player, queue = queue, refs = refs, activation = activation}
+            local snapshot = {}; for key, item in pairs(panel.itemsToReequip) do snapshot[key] = item end
+            local handle, episode = {}, {player = player, queue = queue, refs = refs, activation = activation,
+                items = panel.itemsToReequip, exercise = panel.exeData.type, snapshot = snapshot}
             episodes[handle], panels[panel] = episode, handle
             activationActors[player] = #activation > 0 and episode or nil
             if transfers and transfers == Toolkit.ActionQueueTransfers and transfers.observeTransfers == observe then
@@ -487,6 +521,13 @@ function Equipment.install(ui)
         -- its stop packet/receipt has finished; UI ticks cannot append it behind the tail.
         if episode and episode.hold then return end
         if refs and panel.currentExercice and not panel.player:getFitness():getCurrentExe() then
+            if episode.workout and (not episode.finished() or episode.workout.fitnessUI ~= panel
+                or not ownsSnapshot(panel, episode)
+                or ISTimedActionQueue.queues[episode.player] ~= episode.queue
+                or getSpecificPlayer(episode.player:getPlayerNum()) ~= episode.player) then
+                discard(panel, handle, episode)
+                return
+            end
             panels[panel] = nil
             episode.cleanupGeneration = (ISTimedActionQueue.queues[panel.player].toolkitOperationGeneration or 0)
             -- Native UI still restores ordinary hand items. Storage is resolved by ID
@@ -508,22 +549,31 @@ function Equipment.install(ui)
     nativeRestoration = function(action, panel)
         local handle = panels[panel]
         local episode = handle and episodes[handle]
-        if not episode or episode.player ~= action.character or episode.hold
+        if not episode or episode.workout and (episode.workout ~= action or not episode.finished())
+            or episode.player ~= action.character or episode.hold
             or panel.player ~= action.character or panel.currentExercice ~= action.exeData.type
             or ui.update ~= updateHook or ui.equipItems ~= equipHook then return end
         local exercise, items = panel.currentExercice, panel.itemsToReequip
-        local snapshot = {}; for key, item in pairs(items) do snapshot[key] = item end
+        local snapshot = episode.workout and episode.snapshot or {}
+        if not episode.workout then for key, item in pairs(items) do snapshot[key] = item end end
+        local function ownsTerminal()
+            if episode.workout then return ownsSnapshot(panel, episode) end
+            if panel.player ~= episode.player or panel.currentExercice ~= exercise or panel.itemsToReequip ~= items then return false end
+            for key, item in pairs(snapshot) do if items[key] ~= item then return false end end
+            for key, item in pairs(items) do if snapshot[key] ~= item then return false end end
+            return true
+        end
         episode.hold = action
+        local completed = false
         local function release()
             if episode.hold == action then episode.hold = nil end
+            if not completed and episode.workout then discard(panel, handle, episode); return end
             if ISTimedActionQueue.queues[episode.player] ~= episode.queue
                 or getSpecificPlayer(episode.player:getPlayerNum()) ~= episode.player then
                 if panels[panel] ~= handle or episodes[handle] ~= episode then return end
                 panels[panel] = nil
                 retire(handle)
-                if panel.player ~= episode.player or panel.currentExercice ~= exercise or panel.itemsToReequip ~= items then return end
-                for key, item in pairs(snapshot) do if items[key] ~= item then return end end
-                for key, item in pairs(items) do if snapshot[key] ~= item then return end end
+                if not ownsTerminal() then return end
                 -- This detached panel no longer owns restoration into the new
                 -- queue. Leave every real item where the native effects put it.
                 panel.itemsToReequip, panel.currentExercice = {}, nil
@@ -531,14 +581,12 @@ function Equipment.install(ui)
         end
         local function valid()
             if panels[panel] ~= handle or episodes[handle] ~= episode or episode.hold ~= action
-                or ui.update ~= updateHook or ui.equipItems ~= equipHook or panel.player ~= episode.player
-                or panel.currentExercice ~= exercise or panel.itemsToReequip ~= items then return false end
-            for key, item in pairs(snapshot) do if items[key] ~= item then return false end end
-            for key, item in pairs(items) do if snapshot[key] ~= item then return false end end
+                or ui.update ~= updateHook or ui.equipItems ~= equipHook or not ownsTerminal() then return false end
             return true
         end
         local function cleanup()
             if not valid() then release(); return end
+            completed = true
             release()
             updateHook(panel)
         end
@@ -567,6 +615,14 @@ end
 
 -- Only the source-proven native UI producer has an episode in this registry.
 -- The returned callbacks retain no public action-field capability.
+local workoutObserverBound
+function Equipment.bindWorkoutObserver(callback)
+    if workoutObserverBound or not Proof.closure(callback, 'ActionQueueFitness.lua')
+        or ISFitnessUI.onClick ~= callback then return end
+    workoutObserverBound = true
+    return nativeWorkoutObserver, nativeWorkoutDiscard
+end
+
 function Equipment.deferRestoration(action, panel)
     if nativeRestoration then return nativeRestoration(action, panel) end
 end

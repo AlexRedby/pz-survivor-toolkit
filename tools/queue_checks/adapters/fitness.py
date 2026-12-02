@@ -848,16 +848,16 @@ def _case(case, row, prep, receipt, selection, mutation=None):
         for record in records:
             if not _ground_conservation(dict(storage=record.get('startStorage'), inventory=record.get('startEquipment')), prep):
                 issues.append('Fitness authoritative workout lacked exact world bag/content conservation: ' + case)
-    if case in BORROWED_CASES and not no_forced_return:
-        final_activation = prep['activation']
-        if case == 'active-cancel-restore' and selection.get('options', {}).get('fitness_switch_off_during_pickup'):
-            switch = command.get('switchOff')
-            if (not _matches(switch, dict(item=items['hammer'], pickup=items['dumbbell'], held=True, active=False))
-                    or not _number(switch.get('progress')) or not 0 < switch['progress'] <= 1):
-                issues.append('Fitness exact held Torch did not receive Turn Off during the real borrowed pickup')
-            final_activation = {**final_activation, str(items['hammer']): False}
-        # Natural empty-queue restoration owes the exact gear before the reader
-        # in both modes; explicit native cancellation controls retain their evidence.
+    final_activation = prep.get('activation')
+    if case == 'active-cancel-restore' and selection.get('options', {}).get('fitness_switch_off_during_pickup'):
+        switch = command.get('switchOff')
+        if (not _matches(switch, dict(item=items['hammer'], pickup=items['dumbbell'], held=True, active=False))
+                or not _number(switch.get('progress')) or not 0 < switch['progress'] <= 1):
+            issues.append('Fitness exact held Torch did not receive Turn Off during the real borrowed pickup')
+        final_activation = {str(items['hammer']): False}
+    if case in BORROWED_CASES:
+        # Exact initial gear and native preparation evidence also apply when
+        # interruption preserves the current physical endpoints.
         lit_torch = case in RESTORATION_CASES or (case == 'empty-restore' and selection.get('options', {}).get('fitness_restoration_provider') == 'native-returns')
         expected_types = dict(front='Base.BookCarpentry1', tail='Base.BookFirstAid1', bag='Base.Bag_Schoolbag',
                               hammer='Base.Torch' if lit_torch else 'Base.Hammer', screwdriver='Base.Screwdriver', dumbbell='Base.DumbBell')
@@ -872,6 +872,27 @@ def _case(case, row, prep, receipt, selection, mutation=None):
                 or not (isinstance(before_tail.get('activation'), dict) or before_tail.get('activation') == [])
                 or case in RESTORATION_CASES and not _matches(command, dict(cancelCallback='ISFitnessUI:CANCEL' if native else 'ActionQueue.cancelOperation'))):
             issues.append('Fitness independent tail boundary/native cancel callback missing: ' + case)
+        placements = receipt.get('placements')
+        placement_expected = native or case != 'pickup-cancel-restore'
+        if (not isinstance(placements, list) or len(placements) != int(placement_expected)
+                or any(not _matches(value, dict(callback='ISDropWorldItemAction.complete', succeeded=True))
+                       or not _number(value.get('nativeClock')) or not _ground_conservation(value, prep) for value in placements)):
+            issues.append('Fitness native bag placement callback/world contents differ: ' + case)
+    if case == 'active-cancel-restore' and not native:
+        steps = command.get('preparationAtCancel', {}).get('steps', [])
+        observed = [step for step in steps if step.get('observedPreparation') is True]
+        expected_preparation = [('ISInventoryTransferAction', items['dumbbell'], 'Base.DumbBell'),
+                                ('ISUnequipAction', items['hammer'], 'Base.Torch'),
+                                ('ISUnequipAction', items['screwdriver'], 'Base.Screwdriver'),
+                                ('ISUnequipAction', items['bag'], 'Base.Bag_Schoolbag'),
+                                ('ISDropWorldItemAction', items['bag'], 'Base.Bag_Schoolbag'),
+                                ('ISEquipWeaponAction', items['dumbbell'], 'Base.DumbBell')]
+        if (command.get('confirmedPickup') is not True or command.get('propEquipObserved') is not True
+                or command.get('confirmedPreparation') is not True or len(observed) != 6
+                or [(step.get('kind'), step.get('itemId'), step.get('itemType')) for step in observed] != expected_preparation
+                or any(not _matches(step, dict(state='earned', started=True)) for step in observed)):
+            issues.append('Fitness active cancellation preceded confirmed preparation: ' + case)
+    if case in BORROWED_CASES and not no_forced_return:
         if (not _storage(receipt.get('storage'), prep, 'root', False)
                 or not _storage(command.get('clientStorage'), prep, 'root', False)
                 or not _same(command.get('clientActivation'), final_activation)
@@ -897,19 +918,6 @@ def _case(case, row, prep, receipt, selection, mutation=None):
                     or not _same(before_tail.get('activation'), final_activation)
                     or not _storage(before_tail.get('storage'), prep, 'root', False)):
                 issues.append('Fitness borrowed equipment lacked confirmed pickup/return or exact restoration before reader: ' + case)
-            if case == 'active-cancel-restore':
-                steps = command.get('preparationAtCancel', {}).get('steps', [])
-                observed = [step for step in steps if step.get('observedPreparation') is True]
-                expected_preparation = [('ISInventoryTransferAction', items['dumbbell'], 'Base.DumbBell'),
-                                        ('ISUnequipAction', items['hammer'], 'Base.Torch'),
-                                        ('ISUnequipAction', items['screwdriver'], 'Base.Screwdriver'),
-                                        ('ISUnequipAction', items['bag'], 'Base.Bag_Schoolbag'),
-                                        ('ISDropWorldItemAction', items['bag'], 'Base.Bag_Schoolbag'),
-                                        ('ISEquipWeaponAction', items['dumbbell'], 'Base.DumbBell')]
-                if (command.get('confirmedPreparation') is not True or len(observed) != 6
-                        or [(step.get('kind'), step.get('itemId'), step.get('itemType')) for step in observed] != expected_preparation
-                        or any(not _matches(step, dict(state='earned', started=True)) for step in observed)):
-                    issues.append('Fitness active cancellation preceded confirmed preparation: ' + case)
             if case in EARLY_CANCEL_CASES and command.get('propEquipObserved') is not False:
                 issues.append('Fitness canceled pickup still equipped workout prop: ' + case)
         if case in EARLY_CANCEL_CASES and not native:
@@ -932,12 +940,6 @@ def _case(case, row, prep, receipt, selection, mutation=None):
                                        or not _same(tail_start['activation'], final_activation)
                                        or not _storage(tail_start.get('storage'), prep, 'root', False))):
                 issues.append('Fitness authoritative reader callback lacked restored live Host replicas: ' + case)
-        placements = receipt.get('placements')
-        placement_expected = native or case != 'pickup-cancel-restore'
-        if (not isinstance(placements, list) or len(placements) != int(placement_expected)
-                or any(not _matches(value, dict(callback='ISDropWorldItemAction.complete', succeeded=True))
-                       or not _number(value.get('nativeClock')) or not _ground_conservation(value, prep) for value in placements)):
-            issues.append('Fitness native bag placement callback/world contents differ: ' + case)
         if not native:
             recovery = command.get('recoveryStarts')
             recovered = case != 'pickup-cancel-restore'

@@ -389,7 +389,11 @@ class FitnessAdapterTests(unittest.TestCase):
         if not game or not (Path(game)/'media/lua/client/ISUI/ISFitnessUI.lua').is_file():
             self.skipTest('PZ_GAME with current native Lua sources is required')
         fixture=(ROOT/'tests/test_action_queue_fitness.lua').read_text()
-        prefix=fixture[:fixture.index('-- The admitted cancellation must drain')]
+        prefix=fixture[:fixture.index('-- Queue-off Fitness restores each original hand')]
+        # Keep the fixture's production Queue completion wrapper with its modeled
+        # native advancement; Java action construction is outside this regression.
+        start=fixture.index('local coreSource=read(')
+        prefix+=fixture[start:fixture.index('ISInventoryPaneContextMenu.getContainers=',start)]
         start=fixture.index('local function runCurrent(q)')
         executor=fixture[start:fixture.index('local function expand(',start)].replace('local function runCurrent(q)','local function runSettled(q)',1)
         # Reuse its native transfer/receipt model, then exercise production
@@ -402,9 +406,6 @@ class FitnessAdapterTests(unittest.TestCase):
             "    nativePresent[action.action]=nil\n"
             "    assert(lifecycle.flush(q)=='completed','paid native transfer did not reach settled observation')\n"
             "    return action")
-        client=(ROOT/'tests/native_queue/fitness/client/ZZFitnessQueue.lua').read_text()
-        start=client.index('local function editorToggle()')
-        collector=client[start:client.index('local function editorBoundary(',start)].replace('local function ','function ')
         lua=LuaRuntime();lua.globals().ProjectRoot=str(ROOT);lua.globals().NativeActionRoot=str(Path(game)/'media/lua')
         lua.globals()['print']=lambda *values:None
         lua.execute(prefix+"\ndo\nlocal nativePresent={}\n"+executor+"""
@@ -416,45 +417,47 @@ class FitnessAdapterTests(unittest.TestCase):
             local optionalScope=settlement.deferred(player,body.toolkitQueueOperation)
             assert(settlement.remember(optionalScope,body,{knownInputs=true,items={}}))
             local optionalContext=assert(settlement.context(optionalScope))
-            assert(core.cancelOperation(owner,body));enabled=false;settlement.invalidateEditor(owner);owner.toolkitOperationsInvalid=true
+            -- Only a genuinely completed workout earns automatic restoration.
+            endNaturally(body)
             player.getCharacterActions=function()return {contains=function(_,a)return nativePresent[a]==true end}end
-            native=false;T=PZSurvivorToolkit;Settlement=settlement
-            config={options={fitness_editor_toggles={['active-cancel-restore']='off-after-cancel'}}}
-            case=function()return 'active-cancel-restore'end;queue=function()return owner end
-            state={player=player,ids={items={bag=carrier:getID(),dumbbell=prop:getID()}}}
-            requests={requestAction};command={settledLedgers={}};recoveryProofs={};returnSeen={};recoverySeen={};rawRows={}
-            O={clock=function()return now end};raw=function(marker,row)assert(marker=='SETTLED_LEDGER');rawRows[#rawRows+1]=row end
-        """+collector+"""
+            local snapshots={}
             local recovery
             assert(lifecycle.registerObserver('fitness-terminal-proof-regression',{
                 started=function(a)
-                    if a.Type=='ISInventoryTransferAction'and a.item==carrier then recoverySeen[a]=true;recovery=a end
-                    if a.Type=='ISInventoryTransferAction'and a.item==prop then returnSeen[a]=true end
+                    if a.Type=='ISInventoryTransferAction'and a.item==carrier then recovery=a end
                 end,
                 settled=function(a)
                     assert(owner.current==a and owner.queue[1]==a and not nativePresent[a.action])
-                    observeSettled(a)
+                    if a.Type~='ISInventoryTransferAction'or (a.item~=carrier and a.item~=prop)then return end
+                    assert(settlement.completionState(owner,a)=='ready','unconfirmed native effect reached settled')
+                    local original=assert(settlement.operationState(requestAction))
+                    local completed=assert(settlement.operationState(a))
+                    snapshots[#snapshots+1]={role=a.item==carrier and 'carrier-recovery'or 'borrowed-return',
+                        originalState=original,actionState=completed}
                 end}))
-            owner:onCompleted(body)
+            removeCurrent(owner) -- Model the stopped workout leaving the native queue.
             for _=1,20 do
                 local action=assert(owner.current);if action==ending then break end
                 if action.Type=='ISInventoryTransferAction'then runSettled(owner)else runCurrent(owner)end
             end
             assert(owner.current==ending and prop:getContainer()==carrier.inner and player.worn.BACK==carrier)
-            assert(#command.settledLedgers==2 and #rawRows==2 and command.confirmedReturn==true,
-                'real terminal DTOs were not captured before cleanup retirement')
-            assert(command.settledLedgers[1].role=='carrier-recovery'and command.settledLedgers[2].role=='borrowed-return')
-            assert(command.settlement.borrowings[1].state=='completed','completed loan was fabricated from an inventory snapshot')
+            assert(#snapshots==2,'real terminal DTOs were not captured before cleanup retirement')
+            assert(snapshots[1].role=='carrier-recovery'and snapshots[2].role=='borrowed-return')
+            local returned=snapshots[2].originalState.borrowings
+            assert(#returned==1 and returned[1].id==prop:getID()and returned[1].fullType=='Base.DumbBell'
+                and returned[1].state=='completed','completed loan was fabricated from an inventory snapshot')
             local earned=0
-            for _,step in ipairs(recoveryProofs[recovery].steps)do
+            for _,step in ipairs(snapshots[1].actionState.steps)do
                 if step.plannedTransfer and step.transferDirection=='pickup'and step.itemId==carrier:getID()
                     and step.state=='earned'and step.started then earned=earned+1 end
             end
             assert(earned==1,'exact native carrier receipt was not earned before snapshot')
+            -- Invalidate only after all naturally earned work has completed.
+            enabled=false;settlement.invalidateEditor(owner);owner.toolkitOperationsInvalid=true
             assert(settlement.operationState(requestAction)==nil and settlement.operationState(recovery)==nil,
                 'regression did not cross the old live-API retirement boundary')
             enabled=true;assert(not settlement.isLive(optionalContext),'terminal observation revived stale optional permission')
-            assert(command.settlement.borrowings[1].state=='completed'and recoveryProofs[recovery]~=nil,
+            assert(returned[1].state=='completed'and snapshots[1].actionState.steps~=nil,
                 'immutable value snapshots disappeared with their live capabilities')
         end
         """)
@@ -510,6 +513,43 @@ class FitnessAdapterTests(unittest.TestCase):
         broken = copy.deepcopy(row)
         broken['command']['returnStarts'] = [{}]
         self.assertTrue(fitness._case('active-cancel-restore', broken, prep, broken['receipt'], selection))
+
+        for path, wrong in [
+                (('command', 'confirmedPreparation'), False),
+                (('command', 'confirmedPickup'), False),
+                (('command', 'propEquipObserved'), False),
+                (('command', 'preparationAtCancel', 'steps'), []),
+                (('command', 'preparationAtCancel', 'steps', 0, 'itemId'), prep['items']['bag']),
+                (('command', 'preparationAtCancel', 'steps', 0, 'state'), 'waiting'),
+                (('command', 'cancelCallback'), 'ISFitnessUI:CANCEL'),
+                (('command', 'beforeTail', 'callback'), 'synthetic'),
+                (('receipt', 'placements'), []),
+                (('receipt', 'placements', 0, 'succeeded'), False),
+                (('receipt', 'placements', 0, 'callback'), 'synthetic')]:
+            broken = copy.deepcopy(row)
+            target = broken
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = wrong
+            with self.subTest(evidence=path):
+                self.assertTrue(fitness._case('active-cancel-restore', broken, prep, broken['receipt'], selection))
+        broken_prep = copy.deepcopy(prep)
+        broken_prep['activation'][str(prep['items']['hammer'])] = False
+        self.assertTrue(fitness._case('active-cancel-restore', row, broken_prep, receipt, selection),
+                        'final Torch off cannot replace the original lit Torch setup')
+
+        selection['options']['fitness_switch_off_during_pickup'] = True
+        self.assertTrue(fitness._case('active-cancel-restore', row, prep, receipt, selection),
+                        'final Torch off cannot replace the requested explicit Turn Off witness')
+        command['switchOff'] = dict(item=prep['items']['hammer'], pickup=prep['items']['dumbbell'],
+                                    progress=.5, held=True, active=False)
+        self.assertEqual([], fitness._case('active-cancel-restore', row, prep, receipt, selection))
+        for field, wrong in [('item', prep['items']['screwdriver']), ('pickup', prep['items']['bag']),
+                             ('progress', 0), ('progress', 1.1), ('held', False), ('active', True)]:
+            broken = copy.deepcopy(row)
+            broken['command']['switchOff'][field] = wrong
+            with self.subTest(switchOff=field, value=wrong):
+                self.assertTrue(fitness._case('active-cancel-restore', broken, prep, broken['receipt'], selection))
 
     def test_editor_toggle_selection_is_explicit_and_restricted(self):
         self.selection['cases']=list(fitness.RESTORATION_CASES)
