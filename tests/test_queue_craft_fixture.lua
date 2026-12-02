@@ -21,6 +21,18 @@ local function item(c,id,kind)
  function value:getCondition()return self.condition end
  c.items[#c.items+1]=value;return value
 end
+local function move(value, destination)
+ local items = value:getContainer().items
+ for i, current in ipairs(items) do
+  if current == value then
+   table.remove(items, i)
+   destination.items[#destination.items + 1] = value
+   value.container = destination
+   return
+  end
+ end
+ error('test inventory does not contain the item being moved')
+end
 local root=container()
 local state={root=root,player={getInventory=function() return root end},bags={},tools={},outputs=0}
 for i,kind in ipairs({'Base.Hammer','Base.Saw'}) do
@@ -60,16 +72,19 @@ state.case='cancel-pickup';state.outputs=1
 state.materialCondition,state.materialUses=10,0
 state.toolMeta={}
 for i,tool in ipairs(state.tools)do state.toolMeta[i]={id=tool:getID(),kind=tool:getFullType(),condition=10,uses=0}end
-local plank=item(root,20,'Base.Plank')
+getActivatedMods=function()return {contains=function()return false end}end
+item(root,20,'Base.Plank')
+for _,tool in ipairs(state.tools)do move(tool,root)end
 local aborted=assert(Fixture.verify(state,true))
-assert(aborted.consumed==0 and aborted.removed==0 and aborted.outputs==0 and aborted.materialPresent and aborted.toolsReturned==2)
+assert(aborted.consumed==0 and aborted.removed==0 and aborted.outputs==0 and aborted.materialPresent and aborted.toolsReturned==0)
 state.tools[1].condition=9;assert(not Fixture.verify(state,true),'abort must conserve tool condition');state.tools[1].condition=10
 local firstSource=state.bags[1]:getItemContainer()
-table.remove(firstSource.items,1);root.items[#root.items+1]=state.tools[1];state.tools[1].container=root
+move(state.tools[1],firstSource)
+local wrongReturn,returnReason=Fixture.verify(state,true)
+assert(not wrongReturn and returnReason=='abort exact tool endpoint differs')
 state.book.pages=99
 aborted=assert(Fixture.verify(state,false));assert(not aborted.tailRead and aborted.toolsReturned==1)
-assert(not Fixture.verify(state,true),'Toolkit abort requires exact early borrowed returns')
-table.remove(root.items);firstSource.items[#firstSource.items+1]=state.tools[1];state.tools[1].container=firstSource
+move(state.tools[1],root)
 state.case='missing-input'
 assert(not Fixture.verify(state,false),'missing-input requires actual authority removal')
 function root:Remove(value)for i,entry in ipairs(self.items)do if entry==value then table.remove(self.items,i);return end end end
@@ -80,7 +95,7 @@ assert(not pcall(Fixture.removeInput,state),'removal cannot be acknowledged twic
 aborted=assert(Fixture.verify(state,false));assert(aborted.removed==1 and not aborted.materialPresent and not aborted.tailRead)
 assert(not Fixture.verify(state,true),'Toolkit abort requires completed independent reading')
 state.book.pages=100
-aborted=assert(Fixture.verify(state,true));assert(aborted.tailRead and aborted.toolsReturned==2)
+aborted=assert(Fixture.verify(state,true));assert(aborted.tailRead and aborted.toolsReturned==0)
 item(root,24,'Base.WoodenStick2');assert(not Fixture.verify(state,true),'aborted craft must not produce an output')
 print('Craft abort authority: exact tools, preserved/removed inputs, zero outputs and native negative reading passed.')
 
@@ -114,6 +129,7 @@ item(root,20,'Base.Plank')
 local active=assert(Fixture.verify(state,true))
 assert(active.consumed==nil and active.outputs==0 and active.accountedPlanks==0 and #active.outputIds==0)
 state.case='late-input'
+for i,tool in ipairs(state.tools)do move(tool,state.bags[i]:getItemContainer())end
 Fixture.removeInput(state)
 active=assert(Fixture.verify(state,true))
 assert(active.removed==1 and active.outputs==0 and active.accountedPlanks==0,'no output must not invent native accounting')
@@ -172,19 +188,23 @@ for _,case in ipairs({'walk-editor-pinned-tools','walk-editor-keep-saw'})do
  for i,kind in ipairs({'Base.Saw','Base.HandDrill'})do
   local bag=item(inventory,90+i,'Base.Bag_Schoolbag');bag.bag=true
   local source=container();bag.getItemContainer=function()return source end
-  local tool=item(case=='walk-editor-keep-saw'and i==1 and inventory or source,100+i,kind)
+  local tool=item(inventory,100+i,kind)
   walkState.bags[i],walkState.tools[i]=bag,tool
   walkState.toolMeta[i]={id=tool:getID(),kind=kind,condition=10,uses=0}
  end
  local receipt=assert(Fixture.verify(walkState,true))
  assert(receipt.consumed==0 and receipt.materialPresent and receipt.outputs==0 and #receipt.outputIds==0)
- assert(receipt.toolsReturned==(case=='walk-editor-keep-saw'and 1 or 2))
- assert(receipt.resources[2].sourceId==92 and receipt.resources[2].sourceCount==1 and receipt.resources[2].rootCount==0)
- assert(receipt.resources[1].rootCount==(case=='walk-editor-keep-saw'and 1 or 0))
+ assert(receipt.toolsReturned==0)
+ for i,resource in ipairs(receipt.resources)do
+  assert(resource.sourceId==90+i and resource.sourceCount==0 and resource.rootCount==1)
+ end
  walkState.material.condition=9;assert(not Fixture.verify(walkState,true),'walking must preserve exact material');walkState.material.condition=10
  spare.condition=9;assert(not Fixture.verify(walkState,true),'walking must preserve spare inputs');spare.condition=10
- local drill=walkState.tools[2];drill.container=inventory
- assert(not Fixture.verify(walkState,true),'recursive lookup cannot prove original drill endpoint');drill.container=walkState.bags[2]:getItemContainer()
+ local drill=walkState.tools[2]
+ move(drill,walkState.bags[2]:getItemContainer())
+ local wrongReturn,returnReason=Fixture.verify(walkState,true)
+ assert(not wrongReturn and returnReason=='interrupted craft changed an exact tool endpoint')
+ move(drill,inventory)
  item(inventory,110,'Base.WoodenStick2');assert(not Fixture.verify(walkState,true),'walking cancellation cannot create output')
 end
-print('Walking craft authority: exact material, zero output, original returns and explicit saw retention passed.')
+print('Walking craft authority: exact material, zero output, both borrowed tools retained after interruption passed.')
