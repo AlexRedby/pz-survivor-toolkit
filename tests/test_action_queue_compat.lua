@@ -393,7 +393,7 @@ require = function(module)
     local source = read(NativeWishlistWorkshopRoot .. '/' .. paths[id] .. '/media/lua/' .. branch .. module .. '.lua')
     -- Fixture exports expose private state only; the executed action/callback bodies remain upstream.
     if module == 'ISUI/WMI_WashingSubmenus' then
-        source = source .. '\nWS.WMI_BuildWashMenu = function(menu, items, character, sink) return menu:addOption("Wash", character, onWashClothing3, sink, {}, items, nil, true, nil) end\nWS.WMI_TestOriginalWashCallback=onWashClothing3\nWS.WMI_TestAggregateWashCallback=WMI_OnWashAll\nWS.WMI_TestBodyWashCallback=_onWashYourselfAndClose\n'
+        source = source .. '\nWS.WMI_TestOriginalWashCallback=onWashClothing3\nWS.WMI_TestAggregateWashCallback=WMI_OnWashAll\nWS.WMI_TestBodyWashCallback=_onWashYourselfAndClose\n'
     elseif module == 'P4TidyUpMeister' then source = source .. '\nTidyFixture = P4TidyUpMeister\n' end
     local result = assert(loadstring(source, (module == 'Project_Cook/PJCK_Config' or module:match('^Project_Cook/EvolvedRecipePanel/')
         or module:match('^Project_Cook/HandCraftPanel/') or module == 'ISUI/WMI_WashingSubmenus') and '@'..module..'.lua' or module))()
@@ -493,6 +493,7 @@ local square = {getX = function() return 0 end, getY = function() return 0 end, 
     canReachTo=function() return true end,has=function()return false end}
 getCell=function()return{getGridSquare=function()return square end}end
 local player = {class = 'IsoPlayer', getInventory = function() return inventory end, getPlayerNum = function() return 0 end,
+    getOnlineID = function() return isClient() and 101 or -1 end,
     isDead = function() return dead end, isAsleep = function() return false end, isLocalPlayer = function() return true end,
     isDraggingCorpse = function() return false end, isFarming = function() return false end, getSquare = function() return square end,
     isPlayerMoving=function() return false end, pressedMovement=function() return false end,
@@ -710,7 +711,10 @@ do
  require,rawget=savedRequire,savedRawget;setmetatable(base,meta);base.derive=owned
 end
 local function wash(value)
-    menu.options = {}; WS.WMI_BuildWashMenu(menu, {value}, player, sink)
+    menu.options = {}
+    compat.fixtureScoped({id='WashFix'},function()
+        menu:addOption('Wash', player, WS.WMI_TestOriginalWashCallback, sink, {}, {value}, nil, true, nil)
+    end)
     local option = menu.options[1]; option.callback(option.target, unpack(option.args,1,10))
     -- Deep source cases begin at the transfer boundary. Execute a genuine head
     -- approach when it is ready; keep deferred preparation behind other work.
@@ -928,6 +932,106 @@ do
   elseif action.Type=='ISWashClothing'then containerCount=containerCount+1;assert(producer(action)~='compat.wash-clothing','generic All borrowed clothing rights')end
  end
  assert(bodyCount==1 and containerCount==1,'generic washable All discarded its native body sibling')
+ -- Build the real upstream menu: tagged generic items enter both inventory paths,
+ -- existing category items occur once, and medical transforms stay dedicated.
+ do
+  reset()
+  local getNew,addSubMenu,tooltip=ISContextMenu.getNew,ISContextMenu.addSubMenu,ISWorldObjectContextMenu.addToolTip
+  local category,recurse,equipped=inventory.getItemsFromCategory,inventory.getAllTypeRecurse,player.isEquipped
+  local bodyWater,fluid=ISWashYourself.GetRequiredWater,sink.getFluidAmount
+  ISContextMenu.getNew=function()return setmetatable({options={}},{__index=ISContextMenu})end
+  ISContextMenu.addSubMenu=function(_,option,submenu)option.fixtureSubmenu=submenu end
+  ISWorldObjectContextMenu.addToolTip=function()return{description=''}end
+  ISWashYourself.GetRequiredWater=function()return 0 end
+  sink.getFluidAmount=function()return 100 end
+  local function menuItem(id,container,class,tag,soiled,fullType)
+   local result=item(container,id);result.class=class
+   result.hasTag=function(_,name)return name=='CanBeWashed'and tag or false end
+   result.hasBlood=function()return soiled end;result.hasDirt=function()return false end
+   result.getBloodLevel=function()return soiled and 1 or 0 end;result.getDirtiness=function()return 0 end
+   result.IsClothing=function()return class=='Clothing'end
+   result.IsWeapon=function()return false end
+   result.IsInventoryContainer=function()return class=='InventoryContainer'end
+   result.getDisplayName=function()return tostring(id)end
+   if fullType then result.getFullType=function()return fullType end end
+   return result
+  end
+  local carried=menuItem(28210,inventory,'Clothing',true,true)
+  local generic=menuItem(28211,inventory,nil,true,false)
+  local packed=menuItem(28212,bag,'Clothing',true,true)
+  local packedGeneric=menuItem(28213,bag,nil,true,false)
+  local bandage=menuItem(28214,inventory,nil,true,false,'Base.BandageDirty')
+  bandage.getItemAfterCleaning=function()return 'Base.Bandage'end
+  local backpack=menuItem(28215,inventory,'InventoryContainer',false,false)
+  local bagValues={packed,packedGeneric}
+  backpack.getInventory=function()return{getItems=function()return list(bagValues)end}end
+  inventory.values={carried,generic,bandage,backpack}
+  inventory.getItemsFromCategory=function(_,kind)
+   return list(kind=='Clothing'and{carried}or kind=='Container'and{backpack}or{})
+  end
+  inventory.getAllTypeRecurse=function(_,kind)return list(kind=='Base.BandageDirty'and{bandage}or{})end
+  player.isEquipped=function(_,value)return value==backpack end
+  local function build()
+   local root=ISContextMenu:getNew()
+   WS.WMI_BuildWashMenu(root,{},player,sink,nil)
+   local main=assert(root.options[1]and root.options[1].fixtureSubmenu,'actual Wash menu was not built')
+   local all
+   local individual={}
+   local function visit(context)
+    for _,option in ipairs(context.options)do
+     if option.itemForTexture then
+      assert(not individual[option.itemForTexture],'upstream menu duplicated an existing category item')
+      individual[option.itemForTexture]=option
+     end
+     if context==main and option.name=='ContextMenu_All'then all=option end
+     if option.fixtureSubmenu then visit(option.fixtureSubmenu)end
+    end
+   end
+   visit(main)
+   return assert(all,'actual aggregate All option was not built'),individual
+  end
+  local all,individual=build()
+  local selected=all.args[3];local seen={}
+  for _,value in ipairs(selected.regularItems)do
+   assert(not seen[value],'actual All input repeated a washable');seen[value]=true
+  end
+  assert(seen[carried]and seen[generic]and seen[packed]and seen[packedGeneric]and not seen[bandage]
+   and #selected.regularItems==4 and selected.cleanBandages,
+   'actual All input lost tagged washables or included a dedicated medical transform')
+  assert(individual[generic]and individual[packedGeneric]and not individual[bandage],
+   'tagged generic items or dedicated medical exclusions did not reach actual individual menus')
+  local function invoke(option)
+   option.callback(option.target,unpack(option.args,1,10))
+   local approach=queue.queue[1]
+   if sharedApproach.isAction(approach)then approach:begin();approach:start();approach:perform()end
+  end
+  invoke(individual[packedGeneric])
+  local pickup=queue.queue[1]
+  assert(pickup.Type=='ISInventoryTransferAction'and pickup.item==packedGeneric and producer(pickup)~='compat.wash-clothing',
+   'actual generic bag option did not enqueue its native pickup')
+  pickup:perform()
+  assert(queue.queue[1].Type=='ISWashClothing'and queue.queue[1].item==packedGeneric
+   and producer(queue.queue[1])~='compat.wash-clothing'and producer(queue.queue[2])~='compat.wash-clothing',
+   'generic pickup continuation gained ordinary clothing wash/return authority')
+  reset();packedGeneric.container=bag
+  inventory.values={carried,generic,backpack}
+  inventory.getAllTypeRecurse=function()return list({})end
+  all=build();invoke(all)
+  local washes,pickups=0,0
+  for _,action in ipairs(queue.queue)do
+   assert(producer(action)~='compat.wash-clothing','mixed All borrowed ordinary clothing completion authority')
+   if action.Type=='ISWashClothing'then washes=washes+1
+   elseif action.Type=='ISInventoryTransferAction'then pickups=pickups+1 end
+  end
+  assert(washes==2 and pickups==2,'actual mixed All did not retain inventory and equipped-bag washables')
+  reset();inventory.values={carried,generic,backpack}
+  all,individual=build();invoke(assert(individual[packed]))
+  assert(queue.queue[1].item==packed and producer(queue.queue[1])=='compat.wash-clothing',
+   'ordinary bag clothing lost its reviewed pickup through the public menu')
+  ISContextMenu.getNew,ISContextMenu.addSubMenu,ISWorldObjectContextMenu.addToolTip=getNew,addSubMenu,tooltip
+  inventory.getItemsFromCategory,inventory.getAllTypeRecurse,player.isEquipped=category,recurse,equipped
+  ISWashYourself.GetRequiredWater,sink.getFluidAmount=bodyWater,fluid
+ end
  reset();enabled=false;value=garment(28203)
  mixed={washYourself=true,regularItems={value},cleanBandages=false}
  choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},mixed,false,nil},function()value.container=inventory end)

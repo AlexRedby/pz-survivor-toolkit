@@ -69,7 +69,7 @@ local sourceFiles = {
         {"client/SaucedCarts/CartState/VisualUpdateQueue.lua", 2627823607},
     },
     WashFix = {
-        {"client/ISUI/WMI_WashingSubmenus.lua", 3809430929},
+        {"client/ISUI/WMI_WashingSubmenus.lua", 1917747221},
         {"client/ISUI/WMI_CleanBandagesContext.lua", 2564019136},
         {"shared/TimedActions/WMI_PatchWashClothing.lua", 2935848012},
     },

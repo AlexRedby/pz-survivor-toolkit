@@ -417,11 +417,12 @@ print('actual body selector passed')
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for actual body lifecycle bridge')
     def test_body_observer_requests_native_scope_off_without_granting_shared_ownership(self):
         script = r'''
+package.path=arg[1]..'/client/?.lua;'..arg[1]..'/shared/?.lua;'..package.path
 for _,name in ipairs({'TimedActions/ISQueueActionsAction','PZSurvivorToolkit/ActionQueueOperations','TimedActions/ISWashYourself','QueueWashingBodyFixture','QueueHealthEvents'})do package.loaded[name]={}end
 ISQueueActionsAction={start=function()end}
 PZSurvivorToolkit={Settings={actionQueue=function()return false end},ActionQueueOperations={deferCompletion=function()return false end,adoptCommandLifecycle=function()end}}
 ISTimedActionQueue={queues={}}
-local L=assert(loadfile(arg[1]))();assert(loadfile(arg[2]))()
+local L=require 'PZSurvivorToolkit/ActionQueueLifecycle';assert(loadfile(arg[2]))()
 local function up(fn,key,value)
  for i=1,100 do local name,current=debug.getupvalue(fn,i);if not name then break end
   if name==key then if value~=nil then debug.setupvalue(fn,i,value)end;return current end
@@ -441,7 +442,7 @@ assert(L.begin(action,'unknown')==false,'unknown phase requested body scope')
 print('actual body bridge scope passed')
 '''
         result=subprocess.run([shutil.which('luajit'),'-',
-            str(ROOT/'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua'),
+            str(ROOT/'PZSurvivorToolkit/42/media/lua'),
             str(ROOT/'tests/native_queue/washing/client/QueueWashingBody.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
