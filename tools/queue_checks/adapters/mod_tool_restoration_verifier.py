@@ -41,6 +41,10 @@ def row_map(value):
 def animal_verifier(case):
     if case.startswith('animal-hook-'):
         from . import hook_restoration_verifier as verifier
+    elif case.startswith('animal-trough'):
+        from . import trough_restoration_verifier as verifier
+    elif case.startswith('animal-hutch'):
+        from . import hutch_restoration_verifier as verifier
     elif case.startswith('animal-rake'):
         from . import rake_restoration_verifier as verifier
     else:

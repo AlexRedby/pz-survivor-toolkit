@@ -272,6 +272,10 @@ local function receive(module, command, args)
                             and (args.shearOutcome == 'completed' or args.shearOutcome == 'unfinished'
                                 or args.shearOutcome == 'unavailable') then
                             captured.shearOutcome = args.shearOutcome
+                        elseif args.state == 'completed' and args.kind == 'ISHutchCleanFloor'
+                            and (args.hutchOutcome == 'completed' or args.hutchOutcome == 'unfinished'
+                                or args.hutchOutcome == 'unavailable') then
+                            captured.hutchOutcome = args.hutchOutcome
                         end
                     end
                     transactions[args.transaction] = nil
@@ -385,6 +389,12 @@ function Acknowledgements.shearOutcome(action, record)
     local captured = identity(action, record)
     if captured and captured.observed and captured.state == 'completed' and captured.kind == 'ISShearAnimal' then
         return captured.shearOutcome or 'unavailable'
+    end
+end
+function Acknowledgements.hutchOutcome(action, record)
+    local captured = identity(action, record)
+    if captured and captured.observed and captured.state == 'completed' and captured.kind == 'ISHutchCleanFloor' then
+        return captured.hutchOutcome or 'unavailable'
     end
 end
 return Acknowledgements

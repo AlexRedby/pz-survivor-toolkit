@@ -416,6 +416,7 @@ object ActionAcknowledgementChecks {
         )
         first.fail = false
         ShearOutcomeChecks.run(player, other, first)
+        HutchCleaningOutcomeChecks.run(player, first)
         require(
             (field(ActionAcknowledgementLogic::class.java, "tokens").get(null) as Map<*, *>)
                 .isEmpty(),

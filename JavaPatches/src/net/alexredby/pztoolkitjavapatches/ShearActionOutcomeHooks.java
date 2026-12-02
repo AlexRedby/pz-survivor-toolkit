@@ -13,18 +13,27 @@ public final class ShearActionOutcomeHooks {
         @Patch.OnEnter
         public static void enter(@Patch.This NetTimedAction action) {
             try { ShearActionOutcomes.forced(action); } catch (Throwable ignored) { }
+            try { HutchCleaningOutcomes.forced(action); } catch (Throwable ignored) { }
         }
     }
     @Patch(className="zombie.core.NetTimedAction", methodName="animEvent", warmUp=true, strictMatch=true)
     public static class Event {
         @Patch.OnEnter
         public static void enter(@Patch.This NetTimedAction action, @Patch.Argument(0) String event,
-                @Patch.Local("toolkitShearEvent") ShearActionOutcomes.Scope scope) {
+                @Patch.Local("toolkitShearEvent") ShearActionOutcomes.Scope scope,
+                @Patch.Local("toolkitHutchStroke") HutchCleaningOutcomes.Stroke stroke,
+                @Patch.Local("toolkitPreviousStroke") HutchCleaningOutcomes.Stroke previous) {
+            try { stroke = HutchCleaningOutcomes.enter(action, event); } catch (Throwable ignored) { stroke = null; }
+            previous = HutchCleaningOutcomes.swap(stroke);
             try { scope = ShearActionOutcomes.enter(action, event); } catch (Throwable ignored) { ShearActionOutcomes.abort(); scope = null; }
         }
         @Patch.OnExit(onThrowable=Throwable.class, suppress=Throwable.class)
-        public static void exit(@Patch.Local("toolkitShearEvent") ShearActionOutcomes.Scope scope) {
-            ShearActionOutcomes.leave(scope);
+        public static void exit(@Patch.Local("toolkitShearEvent") ShearActionOutcomes.Scope scope,
+                @Patch.Local("toolkitHutchStroke") HutchCleaningOutcomes.Stroke stroke,
+                @Patch.Local("toolkitPreviousStroke") HutchCleaningOutcomes.Stroke previous,
+                @Patch.Thrown Throwable failure) {
+            try { HutchCleaningOutcomes.leave(stroke, failure); }
+            finally { HutchCleaningOutcomes.swap(previous); ShearActionOutcomes.leave(scope); }
         }
     }
     @Patch(className="zombie.characters.animals.IsoAnimal", methodName="shearAnimal", warmUp=true, strictMatch=true)

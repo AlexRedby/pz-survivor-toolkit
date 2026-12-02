@@ -23,6 +23,8 @@ local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
+    if case:match('^animal%-trough') then return require 'QueueTroughRestorationClient' end
+    if case:match('^animal%-hutch') then return require 'QueueHutchRestorationClient' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
     if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
@@ -38,6 +40,8 @@ local function diagnostics()
   body=bodyAction and{type=bodyAction.Type,native=bodyAction.action~=nil,started=bodyAction.action and bodyAction:isStarted()or false,delta=bodyAction.action and bodyAction:getJobDelta()or false}or false,transfers=transferRows}
 end
 local function actionItem(action)
+ if action.Type=='ISAddFluidFromItemAction' then return action.itemFrom end
+ if action.Type=='ISHutchCleanFloor' then return action.mop end
  if action.Type=='ISShovelGround' then return action.emptyBag end
  if action.Type=='ISDisinfect' then return action.alcohol end
  local item=action.item or action.lure or action.rod or action.weapon or action.gun

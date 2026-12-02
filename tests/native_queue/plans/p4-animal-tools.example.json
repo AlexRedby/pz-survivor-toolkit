@@ -34,6 +34,27 @@
         "queue_editor_enabled": true,
         "mp_host": true
       }
+    },
+    {
+      "id": "husbandry-sp",
+      "suite": "mod-tool-restoration",
+      "kind": "sp",
+      "mode": "toolkit",
+      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short",
+      "options": {
+        "queue_editor_enabled": true
+      }
+    },
+    {
+      "id": "husbandry-mp",
+      "suite": "mod-tool-restoration",
+      "kind": "mp",
+      "mode": "toolkit",
+      "case": "animal-trough,animal-trough-stop,animal-hutch,animal-hutch-stop,animal-hutch-water-short,animal-hutch-cleaner-short",
+      "options": {
+        "queue_editor_enabled": true,
+        "mp_host": true
+      }
     }
   ]
 }

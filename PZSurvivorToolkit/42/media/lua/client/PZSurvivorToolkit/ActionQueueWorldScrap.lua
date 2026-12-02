@@ -1383,6 +1383,7 @@ local function runBoundTool(mode, source, callback, actor, target, binding, ...)
     for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
+    if binding.normalStop and not Proof.closure(binding.normalStop,source) then return callback(...) end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,mode)
     if not ok or not episode then return callback(...) end
@@ -1394,7 +1395,10 @@ function Scrap.animal(callback, actor, target, binding, ...)
 end
 
 function Scrap.animalCare(callback, actor, target, binding, ...)
-    return runBoundTool('animalCare','ActionQueueAnimalCareRestoration.lua',callback,actor,target,binding,...)
+    local source='ActionQueueAnimalCareRestoration.lua'
+    if binding.body=='ISAddFluidFromItemAction' and binding.effect=='trough' then source='ActionQueueTroughRestoration.lua'
+    elseif binding.body=='ISHutchCleanFloor' and binding.effect=='hutch' then source='ActionQueueHutchRestoration.lua' end
+    return runBoundTool('animalCare',source,callback,actor,target,binding,...)
 end
 
 function Scrap.groundAction(callback, actor, target, binding, ...)
@@ -2086,14 +2090,14 @@ function Scrap.stopped(action,queue)
     -- The server may have removed the target before Done reaches this client.
     -- The admitted body's receipt still protects later actions after opt-out.
     if preserveRemovedTarget(episode,action,queue) then return end
-    -- Stock SP watering and blood collection use stop for their final dose.
-    -- Each binding distinguishes that paid endpoint from player interruption.
-    local reason=episode.mode=='animalCare' and 'animal-watering-finished'
+    -- Stock SP can stop after the final dose or cleaning stroke. Only the
+    -- binding that observed the paid endpoint may keep the rest of the queue.
+    local reason=episode.mode=='animalCare' and episode.target.effect=='water' and 'animal-watering-finished'
+        or episode.mode=='animalCare' and episode.target.effect=='hutch' and 'hutch-cleaning-finished'
         or episode.mode=='animal' and episode.target.effect=='gather' and 'animal-gather-finished'
-    -- Gather calls Base.stop inside its last dose. Once BloodQty reaches zero
-    -- Java can deliver stop again on the same invalid body before removal.
-    -- The second notification belongs to the already admitted natural end.
-    if episode.gatherEnd and queue.toolkitStopIntent==episode.gatherEnd
+    -- At zero blood or dirt Java can deliver stop again on the same invalid
+    -- body before removal. Preserve only the already admitted stop intent.
+    if episode.nativeStopIntent and queue.toolkitStopIntent==episode.nativeStopIntent
         and queue.toolkitCancel==action and action==episode.body and episode.paid and episode.completed
         and not queue.toolkitGroupCancel and not queue.toolkitResume then return end
     if reason and episode.body==action and not episode.stopped
@@ -2103,7 +2107,7 @@ function Scrap.stopped(action,queue)
         if binding.normalStop and binding.normalStop(action,episode.target,episode.paidSnapshot,queue)
             and Toolkit.ActionQueueLifecycle.prepareStop(queue,action,reason,'action') then
             episode.paid,episode.completed=true,true
-            if reason=='animal-gather-finished' then episode.gatherEnd=queue.toolkitStopIntent end
+            if reason=='animal-gather-finished' or reason=='hutch-cleaning-finished' then episode.nativeStopIntent=queue.toolkitStopIntent end
             return
         end
     end

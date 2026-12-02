@@ -16,6 +16,7 @@ CASES += ['worksite-build', 'worksite-grass', 'worksite-plumbing', 'worksite-bar
 
 CASES += ['animal-butcher', 'animal-shear', 'animal-shear-stress', 'animal-shear-stop', 'animal-feed', 'animal-water']
 CASES += ['animal-hook-hide', 'animal-hook-head', 'animal-hook-meat', 'animal-hook-bleed', 'animal-hook-bleed-vessel', 'animal-hook-stop', 'animal-rake', 'animal-rake-stop']
+CASES += ['animal-trough', 'animal-trough-stop', 'animal-hutch', 'animal-hutch-stop', 'animal-hutch-water-short', 'animal-hutch-cleaner-short']
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
@@ -110,6 +111,10 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('animal_restoration_verifier.py'),
             Path(__file__).with_name('hook_restoration_verifier.py'),
             Path(__file__).with_name('rake_restoration_verifier.py'),
+            Path(__file__).with_name('trough_restoration_verifier.py'),
+            Path(project) / 'tests/test_trough_restoration_receipts.py',
+            Path(__file__).with_name('hutch_restoration_verifier.py'),
+            Path(project) / 'tests/test_hutch_restoration_receipts.py',
             Path(project) / 'tests/test_hook_restoration_receipts.py',
             Path(project) / 'tests/test_rake_restoration_receipts.py',
             Path(project) / 'tests/test_worksite_build_receipts.py',

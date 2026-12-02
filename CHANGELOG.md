@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.79
+
+- Restore the previous grip after pouring from a carried vessel into a feeding trough. Return a borrowed mop after the character finishes cleaning a hutch. Interrupting either action preserves the work and supplies already used.
+
 ### 0.2.78
 
 - At the butcher hook, Toolkit can return the borrowed knife after starting a drain or finishing blood collection. Interrupting collection keeps the knife in hand and preserves the blood already collected.
@@ -2066,6 +2070,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.13
+
+- Host reports whether the acting player paid for the final hutch cleaning stroke so Toolkit can distinguish a clean floor from a stop caused by running out of water.
 
 ### 0.2.12
 

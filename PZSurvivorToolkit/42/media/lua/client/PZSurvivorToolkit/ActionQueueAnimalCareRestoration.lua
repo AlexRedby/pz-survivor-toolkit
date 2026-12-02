@@ -273,6 +273,12 @@ function Care.install()
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(ISWorldObjectContextMenu.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
+    if ISAddFluidFromItemAction and ISWorldObjectContextMenu.onAddFluidFromItem then
+        require('PZSurvivorToolkit/ActionQueueTroughRestoration').install()
+    end
+    if ISHutchUI and ISHutchCleanFloor then
+        require('PZSurvivorToolkit/ActionQueueHutchRestoration').install()
+    end
     if AnimalContextMenu and Proof.matches('media/lua/client/ISUI/Animal/ISAnimalContextMenu.lua',767223807,nil,true) then
         bind(AnimalContextMenu,'onFeedAnimalFood','ISAnimalContextMenu.lua')
         bind(AnimalContextMenu,'onGiveWater','ISAnimalContextMenu.lua')
