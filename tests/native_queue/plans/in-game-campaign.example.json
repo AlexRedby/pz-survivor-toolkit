@@ -795,11 +795,11 @@
     {
       "id": "item-catalogue-test-world",
       "title": "Item catalogue test world",
-      "todo": "TODO.md#item-catalogue-test-world",
+      "todo": "tests/native_queue/SCENARIOS.md#item-catalogue-test-world",
       "jobs": [],
       "gates": [
-        "Use item-catalog/browse in an explicitly attended manual session; inspect aisle access, tags and clipboard menus.",
-        "Quit normally, export the stopped world with save-world, reopen the sealed copy and inspect persistence; this requires a real restart."
+        "Use item-catalog/browse with verify_browse=true and inspect the native inventory and copy-menu screenshots.",
+        "Export the clean, stopped seed with save-world. Reopen the sealed copy under the same pack lock and compare the persistence evidence."
       ]
     },
     {

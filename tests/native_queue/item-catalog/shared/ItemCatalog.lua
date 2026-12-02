@@ -1,4 +1,4 @@
--- Test-only planning; no world or inventory writes in this module.
+-- Test-only planning and native item preparation; no world writes in this module.
 local Catalog = {world = 'PZSTItemCatalog', version = 1, perCrate = 80}
 
 function Catalog.list(scripts)
@@ -50,6 +50,70 @@ end
 
 function Catalog.tsv(value)
     return tostring(value or ''):gsub('[\t\r\n]', ' ')
+end
+
+function Catalog.scriptType(item)
+    -- Moveable.load may replace the instance type with a world sprite on reload.
+    local script = item:getScriptItem()
+    return script and script:getFullName() or item:getFullType()
+end
+
+function Catalog.itemForCrate(fullType, crate)
+    local ok, item = pcall(instanceItem, fullType)
+    if not ok or not item then return nil, tostring(item) end
+    -- AddItem bypasses the native transfer rules. A bare live-animal carrier,
+    -- for example, cannot go in a crate and cannot serialize without its animal.
+    if not crate:isItemAllowed(item) then return nil, 'native crate rejects item' end
+    -- A bare native corpse is a runtime placeholder, not a complete saved item.
+    -- Food.load initializes animal icons by loading its corpse byteData. Without
+    -- it, that loader creates a new animal and calls Lua setAnimalBodyData on the
+    -- World Streamer thread. Materialize native corpse state here on the main
+    -- fixture tick. A nil square keeps the body out of the world. The native
+    -- predicates cover human placeholders too, without hardcoding full types.
+    if (item:isAnimalCorpse() or item:isHumanCorpse()) and not item:getByteData() then
+        local prepared, body = pcall(item.createAndStoreDefaultDeadBody, item, nil)
+        if not prepared or not body or not item:getByteData() then
+            return nil, 'native corpse initialization failed: ' .. tostring(body)
+        end
+    end
+    return item
+end
+
+-- Cardinal connectivity uses the engine's actual standing/collision checks.
+-- The adapter also lets offline tests reject disconnected, apparently free aisles.
+function Catalog.access(record, startX, startY, squareAt)
+    local function key(x, y) return x .. ',' .. y end
+    local function inside(x, y)
+        return x >= record.minX and y >= record.minY
+            and x < record.minX + record.width and y < record.minY + record.height
+    end
+    local start = assert(squareAt(startX, startY), 'Catalogue start tile absent')
+    assert(start:canStand() and start:isFree(false), 'Catalogue start tile blocked')
+    local visited, queue, cursor = {[key(startX, startY)] = true}, {{x = startX, y = startY, square = start}}, 1
+    local offsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+    while queue[cursor] do
+        local point = queue[cursor]; cursor = cursor + 1
+        for _, offset in ipairs(offsets) do
+            local x, y = point.x + offset[1], point.y + offset[2]
+            if inside(x, y) and not visited[key(x, y)] then
+                local square = squareAt(x, y)
+                if square and square:canStand() and square:isFree(false)
+                    and not point.square:isBlockedTo(square) and not square:isBlockedTo(point.square) then
+                    visited[key(x, y)] = true
+                    queue[#queue + 1] = {x = x, y = y, square = square}
+                end
+            end
+        end
+    end
+    local targets = {}
+    for i, crate in ipairs(record.crates) do
+        for _, offset in ipairs(offsets) do
+            local x, y = crate.x + offset[1], crate.y + offset[2]
+            if visited[key(x, y)] then targets[i] = {x = x, y = y}; break end
+        end
+        assert(targets[i], 'Catalogue crate has no connected aisle: ' .. tostring(crate.name))
+    end
+    return targets, #queue
 end
 
 return Catalog

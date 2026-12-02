@@ -2,6 +2,8 @@ local config = require 'QueueTestSelection'
 local Catalog = require 'ItemCatalog'
 local Categories = require 'PZSurvivorToolkit/ItemCategories'
 local Tags = require 'PZSurvivorToolkit/ItemTags'
+local Persistence = require 'ItemCatalogPersistence'
+local Browse = require 'ItemCatalogBrowse'
 require 'ISUI/ISPanel'
 
 assert(config.suite == 'item-catalog' and config.kind == 'sp', 'Disposable catalogue selection required')
@@ -10,7 +12,7 @@ local phase, cursor, scripts, groups, crates, record, indexFile = 'items', 1, ni
 local created, skipped = 0, 0
 local originX, originY, level = 10825, 10142, 7
 local minX, minY, width, height, floorCursor, crateCursor
-local hud, readyFrames = nil, 0
+local hud, crateRules, readyFrames = nil, nil, 0
 local function tr(key) return getText('UI_PZST_ItemCatalog' .. key) end
 local function guarded()
     assert(not isClient() and not isServer() and getWorld():getWorld() == Catalog.world,
@@ -31,7 +33,7 @@ end
 local function itemDescription(item)
     local ids, names = Tags.forItem(item), {}
     for _, id in ipairs(ids) do names[#names + 1] = Tags.label(id) end
-    return item:getDisplayName() .. ' | ' .. item:getFullType() .. ' | '
+    return item:getDisplayName() .. ' | ' .. Catalog.scriptType(item) .. ' | '
         .. (item:getDisplayCategory() or '') .. ' | ' .. table.concat(names, ', ')
 end
 
@@ -64,6 +66,8 @@ local function finish()
     getPlayerLoot(0):refreshBackpacks()
     if getPlayerInfoPanel(0) then getPlayerInfoPanel(0):setVisible(false) end
     ready = true
+    Persistence.ready(config, record)
+    Browse.start(config, record, level)
     print('[ITEM_CATALOG] READY items=' .. record.items .. ' crates=' .. #record.crates .. ' skipped=' .. record.skipped)
 end
 
@@ -73,21 +77,27 @@ local function initialize()
     player:setGodMod(true); player:setGhostMode(true)
     getGameTime():setTimeOfDay(12)
     if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false) end
-    hud = ISPanel:new(65, 35, math.min(1100, getCore():getScreenWidth() - 90), 62)
+    local instructions = tr('Instructions')
+    local hudWidth = math.max(getTextManager():MeasureStringX(UIFont.Small, instructions),
+        getTextManager():MeasureStringX(UIFont.Small, tr('Ready'))) + 20
+    hud = ISPanel:new(10, getCore():getScreenHeight() - 72, math.min(hudWidth, getCore():getScreenWidth() - 20), 62)
     hud:initialise(); hud:addToUIManager()
     hud.message = tr('Preparing')
     hud.prerender = function(self)
         self:drawRect(0, 0, self.width, self.height, .85, .06, .06, .06)
         self:drawText(self.message, 10, 6, 1, 1, 1, 1, UIFont.Small)
-        self:drawText(tr('Instructions'), 10, 32, .8, .8, .8, 1, UIFont.Small)
+        self:drawText(instructions, 10, 32, .8, .8, .8, 1, UIFont.Small)
     end
     local saved = ModData.get('PZSTItemCatalog')
+    Persistence.requireSaved(config, saved)
     if saved then
         assert(saved.version == Catalog.version and saved.complete, 'Incomplete catalogue save; create a fresh stand')
         record = saved
         minX, minY, width, height = saved.minX, saved.minY, saved.width, saved.height
         finish()
     else
+        crateRules = ItemContainer.new()
+        crateRules:setType('crate')
         scripts, skipped = Catalog.list(getScriptManager():getAllItems())
         -- Native Lua file IO permits only its allowlisted extensions. The launcher
         -- exports these tab-separated contents as .tsv outside the game process.
@@ -129,8 +139,8 @@ local function populate()
             local entry = scripts[cursor]
             if not entry then progress(cursor - 1, #scripts); preflightPlatform(); return end
             cursor = cursor + 1
-            local ok, item = pcall(instanceItem, entry.fullType)
-            if ok and item then
+            local item, reason = Catalog.itemForCrate(entry.fullType, crateRules)
+            if item then
                 Categories.prepareItem(item)
                 local category = item:getDisplayCategory() or 'Generic'
                 groups[category] = groups[category] or {}
@@ -138,7 +148,7 @@ local function populate()
                 created = created + 1
             else
                 skipped = skipped + 1
-                print('[ITEM_CATALOG] SKIP item=' .. entry.fullType .. ' reason=' .. tostring(item))
+                print('[ITEM_CATALOG] SKIP item=' .. entry.fullType .. ' reason=' .. reason)
             end
         end
         status(tr('Items') .. ' ' .. (cursor - 1) .. '/' .. #scripts)
@@ -177,14 +187,16 @@ local function populate()
         data.container_0_customContainerName = name
         square:AddSpecialObject(obj)
         for _, item in ipairs(spec.items) do
+            assert(container:isItemAllowed(item), 'Scripted crate rejects ' .. item:getFullType())
             container:AddItem(item)
             assert(item:getContainer() == container, 'Catalogue item did not enter its crate')
             local ids = Tags.forItem(item)
             indexFile:write(crateCursor .. '\t' .. Catalog.tsv(item:getDisplayName()) .. '\t'
-                .. Catalog.tsv(item:getFullType()) .. '\t' .. Catalog.tsv(spec.category) .. '\t'
+                .. Catalog.tsv(Catalog.scriptType(item)) .. '\t' .. Catalog.tsv(spec.category) .. '\t'
                 .. Catalog.tsv(table.concat(ids, ',')) .. '\n')
         end
         record.crates[#record.crates + 1] = {x = square:getX(), y = square:getY(), name = name}
+        Persistence.captureCrate(record, record.crates[#record.crates], obj)
         crateCursor = crateCursor + 1
         status(tr('Crates') .. ' ' .. #record.crates .. '/' .. #crates)
         progress(#record.crates, #crates)
@@ -215,8 +227,9 @@ Events.OnFillInventoryObjectContextMenu.Add(function(playerNum, context, items)
     if not ready or getWorld():getWorld() ~= Catalog.world then return end
     local unique, lines = {}, {}
     local function add(item)
-        if item and not unique[item:getFullType()] then
-            unique[item:getFullType()] = true; lines[#lines + 1] = itemDescription(item)
+        local fullType = item and Catalog.scriptType(item)
+        if fullType and not unique[fullType] then
+            unique[fullType] = true; lines[#lines + 1] = itemDescription(item)
         end
     end
     for _, value in ipairs(items) do

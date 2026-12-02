@@ -154,6 +154,79 @@ class WorldTemplateTests(unittest.TestCase):
         self.assertIsNone(value['server_settings'])
         worlds.verify_settings(value, output, runtime)
 
+    def test_export_refuses_logged_save_failure_despite_completed_zero_exit_run(self):
+        self.execution['processes']['client1']['exit_code'] = 0
+        report.write_json(self.run / 'execution.json', self.execution)
+        failure = ('ERROR: General      f:2024> GameWindow.save> Exception thrown\n'
+                   'java.io.IOException: failed to write saved world\n'
+                   '\tat zombie.GameWindow.save(Unknown Source)\n'
+                   'LOG  : General      f:2024> Saving GlobalModData\n')
+        for name in ('client1-launch.log', 'client1-stderr.log', 'client1/console.txt',
+                     'client1/Logs/session_DebugLog.txt'):
+            path = self.run / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            stamp = '[02-12-26 22:24:29.903] ' if 'DebugLog' in name else ''
+            path.write_text(stamp + failure)
+            before = native.hashes(self.run)
+            output = self.root / ('rejected-' + name.replace('/', '-'))
+            with self.subTest(log=name):
+                with self.assertRaisesRegex(ValueError, 'Native world save failed in GameWindow.save') as raised:
+                    self.export(output)
+                self.assertIn(f'{name}:1', str(raised.exception))
+                self.assertFalse(output.exists())
+                self.assertEqual(before, native.hashes(self.run))
+            path.unlink()
+
+    def test_export_accepts_clean_save_with_unrelated_error_logs(self):
+        self.execution['processes']['client1']['exit_code'] = 0
+        report.write_json(self.run / 'execution.json', self.execution)
+        (self.run / 'client1-launch.log').write_text(
+            'ERROR: General      f:12> unrelated optional resource failed\n'
+            'java.lang.RuntimeException: unrelated startup failure\n'
+            '\tat example.OptionalResource.load(Unknown Source)\n'
+            'LOG  : General      f:2024> Saving GlobalModData\n')
+        (self.run / 'client1/console.txt').write_text(
+            'LOG  : Lua          f:20> Example: GameWindow.save> Exception thrown\n'
+            'LOG  : General      f:2024> GameWindow.save() took 100 ms\n')
+        before = native.hashes(self.run)
+        value = self.export()
+        worlds.validate(self.template, self.selection, self.game)
+        self.assertIn('client1/Saves/Sandbox/owned/map.bin', value['files'])
+        self.assertEqual(before, native.hashes(self.run))
+
+    def test_mp_export_refuses_logged_authority_save_failure(self):
+        self.mp_source()
+        (self.run / 'server-launch.log').write_text(
+            'ERROR: General      f:2024> ServerMap.QueuedSaveAll> Exception thrown\n'
+            'java.io.IOException: failed to write saved world\n'
+            '\tat zombie.network.ServerMap.QueuedSaveAll(Unknown Source)\n')
+        before = native.hashes(self.run)
+        with self.assertRaisesRegex(ValueError, 'save'):
+            self.export()
+        self.assertFalse(self.template.exists())
+        self.assertEqual(before, native.hashes(self.run))
+
+    def test_host_export_refuses_mirrored_child_save_failure_despite_save_ack(self):
+        self.host_source()
+        log = self.run / 'server/Logs/session_DebugLog-server.txt'
+        log.parent.mkdir(parents=True)
+        log.write_text(
+            'ERROR: General      f:2024> ServerMap.QueuedSaveAll> Exception thrown\n'
+            'java.io.IOException: failed to write saved world\n'
+            '\tat zombie.network.ServerMap.QueuedSaveAll(Unknown Source)\n')
+        before = native.hashes(self.run)
+        with self.assertRaisesRegex(ValueError, 'save'):
+            self.export()
+        self.assertFalse(self.template.exists())
+        self.assertEqual(before, native.hashes(self.run))
+
+    def test_server_chunk_writer_errors_in_native_log_formats(self):
+        for method in ('SaveChunkThread.run', 'ServerChunkLoader$SaveChunkThread.addLoadedJob',
+                       'SaveGameTimeTask.save'):
+            line = f'[02-12-26 22:24:29.903] ERROR: General at {method}    > Exception thrown.'
+            with self.subTest(method=method):
+                self.assertEqual(report.world_save_error(['first line', line]), (2, method))
+
     def test_sp_template_requires_same_suite_and_allows_selected_case_subset(self):
         self.selection['cases'] = ['nativeStop', 'bandageApply']
         report.write_json(self.run / 'selection.json', self.selection)

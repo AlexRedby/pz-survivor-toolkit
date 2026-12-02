@@ -14,6 +14,10 @@ GENERAL_ERROR = re.compile(r"^\s*LOG\s*:\s*General\b[^>\r\n]*>\s*ERROR\s*:")
 # AddInventoryItemToContainerPacket prints directly to stdout, also mirrored by DebugLog.General.
 DUPE_ITEM = re.compile(r"\s*(?:LOG\s*:\s*General\b[^>\r\n]*>\s*)?Error: Dupe item ID\. id = -?[0-9]+\.?\s*")
 STAMP = re.compile(r"^\s*\[\d{2}-\d{2}-\d{2,4}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\]\s*")
+WORLD_SAVE_EXCEPTION = re.compile(
+    r"^\s*ERROR\s*:\s*(?:[^>\r\n]*>\s*|[^>\r\n]*\bat\s+)?"
+    r"(GameWindow\.save|ServerMap\.QueuedSaveAll|(?:ServerChunkLoader\$)?"
+    r"(?:SaveChunkThread\.(?:run|addLoadedJob)|SaveGameTimeTask\.save))\s*>\s*Exception thrown\.*\s*$")
 MIC = ("System create record sound", "initialisedRecDev=true", "fmodRecordSound=", "Microphone was not disabled")
 RECEIPT = re.compile(r"HEALTH_AUTH_RECEIPT (\S*) phase=(\w+) ok=(true|false) patient=(\S*) error=([^\n]+)")
 HEALTH_COMPLETION_CASES = {'bandageApply', 'glassHands', 'stitchApply', 'expandedCancel', 'missingChildSupply', 'nativeStop', 'miniReplaceBag'}
@@ -184,6 +188,16 @@ def log_paths(root, role):
     paths += [path for path in sorted((root / role / "Logs").rglob("*DebugLog*.txt"))
               if role != 'client1' or not path.name.endswith('DebugLog-server.txt')]
     return [path for path in paths if path.is_file()]
+
+
+def world_save_error(lines):
+    """Return the first native save exception's line and method, including in archived debug logs."""
+    for number, line in enumerate(lines, 1):
+        if 'Exception thrown' in line:
+            match = WORLD_SAVE_EXCEPTION.match(STAMP.sub('', line))
+            if match:
+                return number, match[1]
+    return None
 
 
 def background_profile(root, selection, verified):

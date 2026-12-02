@@ -112,12 +112,6 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 
 - [ ] Verify Standardized Experience with all seven features at upstream defaults and the complete B42.21 pack in isolated SP/menu Host saves: actual physical/movement XP, Aiming and Reloading replacement rewards below/above level 5, Host settings after reopening/reloading, and joining-client synchronization.
 
-## Inventory, crafting, food and storage block
-
-### Item catalogue test world
-
-- [ ] Inspect catalogue aisle access, native inventory tags and clipboard context-menu details during manual browsing; then quit normally and verify sealed-world export/reopen with the complete current source lock. Current full-pack macOS population produced 5,490 distinct item types in 222 crates, matching the generated index, with clean runtime audits. That controlled run was interrupted after readiness to qualify exclusive resource waiting; it does not establish manual aisle/context-menu review or normal quit/export/reopen. Russian HUD readability was previously checked with a partial pack.
-
 ## Vehicle and cart block
 
 Group compatible visual checks around prepared vehicles. Keep speed/healing measurements free of leftover injuries, load or capture overhead; put destructive salvage and persistent environment changes after checks needing the original state. Remote-view gates require an actual second client.

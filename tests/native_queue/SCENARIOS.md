@@ -211,6 +211,14 @@ Use a fresh lock for the current selected sources and the runner's normal config
 
 Each of four cells contains seven samples; the first is explicitly first-measured after setup, not a cold game start. Other samples in the same process are correlated. Timing includes observer overhead; nested inclusive spans must not be added together. Missing executed mapper/presentation spans or mismatched identity fail evidence qualification. A successful capture establishes only costs for this generated stock and callback path, not FPS, input latency, a player-reported stall, optimization benefit or Host coverage. Registration, offline tests and compilation alone do not qualify a native capture; inspect the run's execution, runtime and source audit.
 
+## Item catalogue test world
+
+`item-catalog/browse` builds an SP world with one example of each eligible script item in labelled crates. The crate's native admission rules apply. The default mode leaves the world open for browsing.
+
+Set `verify_browse` to `true` in the suite config to check connected aisles, walk to representative crates, open the loot pane, read its tags and exercise the item and crate copy actions. Review the inventory and menu screenshots for readability. The test captures the text passed to the clipboard callback and leaves the system clipboard untouched.
+
+After a clean seed report, use `save-world` to export the stopped world. Run the same case with the same pack lock and `--world-template` pointing to the export. Compare the item and crate counts and persistence digest across the reports. The reopened world must retain each physical item ID, script type and crate assignment. Moveable items may acquire their world sprite's name at load time. The fixture checks their saved sprite and keeps their script ID in the index and copy action.
+
 ## Inventory retention and classification
 
 `item-retention/trunk` uses two EN/RU menu-Host clients with `{"mp_host":true}` and the selected pack without organizedCategories. Both clients protect different exact truck items through actual context-menu callbacks. Authority and both clients check that Distribute Loot transfers only the ordinary screwdriver, that the protected screwdriver can be deliberately picked up and released, and that a legacy Stick-marked fuel can stays in the trunk. The fixture stages the manual pickup at the native trunk access area; it does not certify vehicle pathfinding. Inspect both saved menu screenshots. Export the completed, stopped run with `save-world RUN TEMPLATE`, then select `item-retention/reload` with `--world-template TEMPLATE` to verify the same item IDs and legacy/new protection after a real Host save and restart. Both cases require matching mods/settings; the user's profiles remain untouched.

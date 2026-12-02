@@ -1,4 +1,5 @@
 """Focused evidence contract for the manually browsed item catalogue."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -37,6 +38,34 @@ class ItemCatalogAdapterTests(unittest.TestCase):
         self.assertEqual(runtime['fixture']['failure_markers'], ['[ITEM_CATALOG] FAIL '])
         self.assertFalse(item_catalog.complete(self.selection, 'client1', '[ITEM_CATALOG] READY items=1 crates=1 skipped=0'))
 
+    def test_checked_browse_requires_native_ui_identity_and_quit_receipts(self):
+        opts = self.selection['options']
+        opts['verify_browse'] = 'true'
+        with self.assertRaisesRegex(ValueError, 'boolean'):
+            item_catalog.validate(self.selection)
+        opts['verify_browse'] = True
+        ui = dict(connectedTiles=6, accessibleCrates=2, walkedCrates=2,
+                  nativeWalk=True, nativeInventory=True, tagRows=True, copyMenu=True,
+                  copyCallback=True, menuGesture='ISContextMenu.onMouseUp', osClipboard=False,
+                  itemFullType='Base.Pen', itemTags=['Writing'], crateCopy='002 | Office')
+        world = dict(phase='seed', items=3, crates=2, aliases=0, digest='12:31', identityVerified=True, regenerated=False)
+        quit_event = dict(phase='seed', native=True)
+        def verify(receipts):
+            lines = ['[ITEM_CATALOG] READY items=3 crates=2 skipped=0']
+            lines.extend(f'[ITEM_CATALOG] {name} {json.dumps(value)}' for name, value in receipts)
+            (self.output / 'client1-launch.log').write_text('\n'.join(lines))
+            return item_catalog.verify(self.output, self.selection, {})['outcomes'][0]['status']
+        receipts = [('BROWSE_VERIFIED', ui), ('PERSISTENCE', world), ('QUIT', quit_event)]
+        self.assertEqual(verify(receipts), 'passed')
+        self.assertEqual(verify(receipts[:-1]), 'failed')
+        self.assertEqual(verify(receipts + receipts[:1]), 'failed')
+        self.assertEqual(verify([('BROWSE_VERIFIED', dict(ui, itemTags=[])), *receipts[1:]]), 'failed')
+        self.assertEqual(verify([receipts[0], ('PERSISTENCE', dict(world, crates=1)), receipts[2]]), 'failed')
+        opts['world_template'] = str(self.root / 'world')
+        self.assertEqual(verify(receipts), 'failed')
+        world['phase'] = quit_event['phase'] = 'reload'
+        self.assertEqual(verify(receipts), 'passed')
+
     def test_verify_requires_one_positive_ready_receipt_and_no_failure(self):
         log = self.output / 'client1-launch.log'
         log.write_text('LOG : Lua      f:0, t:1, st:0> [ITEM_CATALOG] READY items=420 crates=18 skipped=2\n')
@@ -54,6 +83,7 @@ class ItemCatalogAdapterTests(unittest.TestCase):
                      'LOG : Lua f:0, t:1> [ITEM_CATALOG] READY items=x crates=1 skipped=0\n',
                      '[ITEM_CATALOG] READY items=0 crates=1 skipped=0\n',
                      '[ITEM_CATALOG] READY items=1 crates=0 skipped=0\n',
+                     '[ITEM_CATALOG] READY items=1 crates=1 skipped=0\nERROR: GameWindow.save> Exception thrown\n',
                      '[ITEM_CATALOG] READY items=1 crates=1 skipped=0\n[ITEM_CATALOG] FAIL broken\n'):
             log.write_text(text)
             result = item_catalog.verify(self.output, self.selection, {})

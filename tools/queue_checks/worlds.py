@@ -196,6 +196,16 @@ def export(run, output):
             pass
         else:
             raise ValueError('World source PID is still alive; export refused')
+    # Native save handlers can log a serialization failure and still exit successfully.
+    for role in roles:
+        for path in report.log_paths(run, role):
+            if path.resolve() != path:
+                raise ValueError('World source log cannot be a symlink: ' + str(path.relative_to(run)))
+            with path.open(encoding='utf-8', errors='replace') as lines:
+                failure = report.world_save_error(lines)
+            if failure:
+                number, method = failure
+                raise ValueError(f'Native world save failed in {method} ({path.relative_to(run)}:{number})')
     changed = report.verify_manifest(run, 'snapshot-hashes.json')
     if changed:
         raise ValueError('World source snapshot changed: ' + '\n'.join(changed))
