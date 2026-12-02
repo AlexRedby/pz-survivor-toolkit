@@ -5,7 +5,9 @@
 - [ ] Add an explicit native get-up producer and stage witness before claiming live Fitness cancellation during `ISWaitWhileGettingUp`. Preserve paid preparation, pending restoration and the independent tail; source-contract checks and active-exercise cancellation do not prove this separate animation stage.
 - [ ] Port the test-only `base-walking-profile` capture gates to the new engine before using it for measurements. Its reviewed GameWindow/chunk/loot/render/UI and optional discovery fingerprints still target the old build; review the actual captured methods and retain exact unsupported-input refusal.
 - [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client.
-- [ ] Port the remaining optional native diagnostics before using them on the new engine: the `queue-transfer-peers` transaction-owner observer, animal equipment-delivery reorder helper and visual-sync trace still read old `PlayerID`/`playerId` layouts. Preserve exact unsupported-source refusal and qualify native owner identity, packet copies and receipt/cleanup behavior instead of widening their fingerprints alone.
+- [ ] Port the visual-sync trace to the 42.22.2 packet player. Compare native and traced matching/mismatched visual lists, the player's identity and the untouched read cursor. Keep live medical reproduction separate.
+- [ ] Port the animal equipment-delivery reorder helper to the 42.22.2 packet player. Verify retained packet state, both delivery orders, exact item/hand identity, peer observation and cleanup.
+- [ ] Port the optional `queue-transfer-peers` transaction-owner observer from its old player layout. Preserve exact unsupported-source refusal and qualify owner identity, packet copies and receipt/cleanup.
 
 # Build checks
 
@@ -115,7 +117,8 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
 - [ ] Resolve the remaining SP cart visual-equivalence limits during the next coordinated cart run: use matched cart/no-cart injury/healing references to assess subtle mild limp and anatomical side, and views exposing both hands to check hidden contact geometry. Reuse the reviewed 48-scene bank as historical 67-mod evidence; its sampled, single-camera review found no gross failures but did not establish exact native-animation equivalence or hidden geometry. Retain `geometryVerified=false` and `animationEquivalencePass=false` until those specific gates pass.
-- [ ] Add and qualify complete-pack menu-Host injury banks for metal/shopping carts and matched-effective-weight cart/no-cart Walk/Run/Sprint speed comparisons for all three variants. The current Host injury fixture covers the wooden variant only.
+- [ ] Qualify the existing menu-Host injury fixture with the complete pack and explicit metal/shopping cart selections. Compare the owner's injury and gait with the joining observer and confirm clean teardown.
+- [ ] Extend the matched-effective-weight cart/no-cart speed controls to menu Host. Compare Walk/Run/Sprint for all three variants with fresh uninjured actors and keep speed measurement separate from visual capture.
 
 ### Vehicle door clipping
 
