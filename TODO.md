@@ -25,7 +25,6 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Verify both reading cancellation scopes after pickup from a shelf or worn bag (R04). Cancelling only the reader keeps the native queued return. Cancelling its group leaves the book in the main inventory. Preserve paid pages and independent commands in SP and menu Host.
   - Qualify completion-only returns in crafting and Fitness with the existing grouped cases.
   - Qualify the knife through the butcher-hook UI (hide, head, meat, bleeding with and without a vessel) and the dung rake through the world menu. Keep the actual products and tool wear after a stop.
   - Test the trough's ordinary pour from a vessel already in the main inventory and hutch floor cleaning with a borrowed mop. Check the actual fluid consumption and remaining dirt if supplies run out.

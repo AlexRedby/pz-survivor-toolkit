@@ -36,7 +36,8 @@ local function deviceOnly()if not ids then return false end;local _,_,_,value=F.
 local function capacityLost()if not ids then return false end;local _,lost=F.parseControl(ids.control);return lost end
 local function favoriteWorld()if not ids then return false end;local _,_,favorite=F.parseControl(ids.control);return favorite end
 local function favoriteUnmoved()return favoriteWorld()and not isClient()end
-local function failedReturnExpected()return capacityLost()or favoriteUnmoved()end
+local function returnRetired()return restorationProfile and not native and ids.source~='root'and control()=='header-cancel'end
+local function failedReturnExpected()return not returnRetired()and(capacityLost()or favoriteUnmoved())end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()and getPlayer():getCharacterActions():isEmpty()end
 local function raw(marker,value)print('[BOOK_CONTROLS] '..marker..' '..JSON.encode(value))end
@@ -139,6 +140,11 @@ local function restorationSample(point)
  end
  local sample={case=case(),point=point,loaded=loaded,selected=selected,itemId=ids.front.id,itemType=ids.front.type,
   state=found and found.state or false,candidates=#candidates,observedPreparation=observed}
+ if point=='final'and returnRetired()then
+  local token=front.toolkitQueueOperation;local absent=true
+  for _,action in ipairs(queue().queue)do if action.toolkitQueueOperation==token then absent=false end end
+  sample.operation=tokenID(token);sample.operationCancelled=token.toolkitCancelled==true;sample.operationAbsent=absent
+ end
  restorationEvidence.samples[#restorationEvidence.samples+1]=sample;raw('RESTORATION',sample)
 end
 local function intact()
@@ -737,7 +743,7 @@ local function finish()
    if not metric.decisionStable then failure='unstable read-only decision: '..result.queueCount..'/'..metric.name;break end end end
  end
  if not failure then
-  local expected=F.expected(state,boundary,native)
+  local expected=F.expected(state,boundary,native,restorationProfile)
   if not F.same(actual,expected)or not F.same(authorityFinal,expected)then failure='native final effect/inventory/Pen intent differs from exact requested result' end
  end
  if not failure and not native and performance and not performance.probe32.authorityAllowed then failure='Toolkit32 intended edit denied'end
@@ -845,8 +851,8 @@ require('QueuePreflight').onTick(Events,function()
   elseif phase=='drain'then
    if not empty()then quiet=nil;return end
    quiet=quiet or now();if now()-quiet<1500 then return end
+   if capacityLost()and not capacityReceipt then return end
    if failedReturnExpected()then
-    if capacityLost()and not capacityReceipt then return end
     if not native and not failureUI and not keepBlocked()then return end
     if native then
      local execution=T.ActionQueueExecution;local info=execution and execution.blockedReturnInfo(state.player)

@@ -121,11 +121,12 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         return dict(suite='book-controls', cases=list(adapter.CASES), kind=kind, mode=mode, clients=1,
                     languages=['EN'], mods=list(adapter.MODS), options=dict(book_controls=True, **({'mp_host': True} if kind == 'mp' else {})))
 
-    def evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit'):
+    def evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit', restoration=False):
         source, original_control = case.split('.', 1); control = a.base_control(original_control); lost = a.capacity_case(original_control); favorite_unmoved = a.favorite_case(original_control) and kind == 'sp'
         device = a.device_only(original_control)
         demote = control == 'demote-reader'
         enabled = mode == 'toolkit'; moving = enabled and (control.startswith('move-') or demote); keep = enabled and control == 'return-child-cancel'
+        retired = restoration and enabled and source != 'root' and control == 'header-cancel'
         spec = dict(case=case, source=source, control=original_control, actor=0, targetVolume=.25, initialVolume=.5,
                     front=dict(id=101, type='Base.BookCarpentry1', total=220, initial=218),
                     tail=dict(id=102, type='Base.BookCooking1', total=220, initial=219), pen=dict(id=103, type='Base.Pen'),
@@ -183,8 +184,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         else: resume = False
         admission = [dict(sequence=r['sequence'], role=r['role'], type=r['type'], token=r['token'], actionRef=r['actionRef'], nativeRef=False, current=r is original, **({'approach':copy.deepcopy(r['approach'])} if 'approach' in r else {})) for r in (original, equip, approach, volume, tail) if r is not None]
         if source != 'root':
-            pickup = record(6, 'pickup', 101, 10); returned = record(7, 'return', 101, 10, started=not keep and not lost)
-            if lost and kind == 'mp':
+            pickup = record(6, 'pickup', 101, 10); returned = record(7, 'return', 101, 10, started=not keep and not retired and not lost)
+            if lost and kind == 'mp' and not retired:
                 returned.update(started=True,progress=True,nativeRef='java:7',startedAt=17,allocatedAt=16,transaction=7,transactionDone=False,transactionRejected=True,finishes=[dict(phase='stop',at=19)])
                 returned['nativeStopEntry'] = dict(case=case, sequence=7, actor=spec['actor'], item=spec['front']['id'], itemType=spec['front']['type'],
                     actionRef=returned['actionRef'], nativeRef=returned['nativeRef'], transaction=7, at=18, point='entry',
@@ -192,7 +193,7 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
                 returned['nativeStopReturned'] = dict(case=case, sequence=7, actor=spec['actor'], item=spec['front']['id'], itemType=spec['front']['type'],
                     actionRef=returned['actionRef'], nativeRef=returned['nativeRef'], transaction=0 if enabled else 7, at=19, point='returned', returned=True, sameNative=True)
             admission.insert(0, dict(sequence=6, role='pickup', type=pickup['type'], token=pickup['token']))
-            admission.insert(2, dict(sequence=7, role='return', type=returned['type'], token=returned['token']))
+            admission.insert(2, dict(sequence=7, role='return', type=returned['type'], token=returned['token'], actionRef=returned['actionRef'], nativeRef=False))
             if device and enabled: admission[2].update(actionRef=returned['actionRef'],nativeRef=False,current=False)
         starts = [1, 2, 5, 3, 4] if moving and control == 'move-equip' else [1, 3, 5, 2, 4] if moving else [1] if lost and not enabled else [1, 2, 3, 4]
         if device: starts = [sequence for sequence in starts if sequence != 2]; b['equipPending'] = False
@@ -214,21 +215,21 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
             b['ui']['waiverIdentity'] = dict(schema=1, case=case, actor=0, source=source,
                 actionRef=returned['actionRef'], token=returned['token'], beforeAt=9, previewCheckedAt=10, afterAt=10, groupUnchangedAfterCommit=True,
                 before=copy.deepcopy(identity), after=copy.deepcopy(identity), previewUnchanged=True, actualReplicaReplacement=False)
-        final = a.expected(spec, enabled, b, kind)
+        final = a.expected(spec, enabled, b, kind, restoration=restoration)
         row = dict(event='case', suite='book-controls', kind=kind, mode=mode, actor='client1', id=case, status='passed', reason=False, ids=spec, clientPlacement=placement_proof('local',spec['origin']),
                    baseline=copy.deepcopy(seed), authorityBaseline=copy.deepcopy(seed), boundary=b, records=records, starts=starts,
                    resume=resume, tailSnapshot=copy.deepcopy(final), volumeSnapshot=copy.deepcopy(before), equipSnapshot=False if device else copy.deepcopy(before),
                    client=copy.deepcopy(final), server=copy.deepcopy(final), nativeMethodsUnchanged=True, finishedAt=99, reset=False,replicaGaps=[],capacity=False,blockedReturn=False,failureUI=False)
         if lost:
-            row['returnSucceeded'] = False
+            if not retired: row['returnSucceeded'] = False
             row['capacity'] = dict(case=case, actor=0, source=source, itemId=101, itemType=spec['front']['type'], before=40,roomBefore=True,frontFavorite=source != 'world', after=0, roomAfter=False, bookRoot=True, requestedAt=11, acceptedAt=10 if enabled else False, at=12, authority=True)
-            if enabled:
+            if enabled and not retired:
                 row['blockedReturn'] = dict(id=501, itemId=101, itemType=spec['front']['type'], title='Carpentry', reason='server' if kind == 'mp' else 'admission', state='blocked')
                 row['failureUI'] = dict(case=case, source='ActionQueuePanel.KeepReturn',input='programmatic-press-callback', id=501,itemId=101,revision=1,count=1,visible=True,idle=True,bookRoot=True,at=20,pressCaptured=True,cleared=True,bookRetained=True)
-            else: row['tailSnapshot'] = False; row['nativeDebtAbsent'] = True
-        if favorite_unmoved:
+            elif not enabled: row['tailSnapshot'] = False; row['nativeDebtAbsent'] = True
+        if favorite_unmoved and not retired:
             row['returnSucceeded'] = False
-            if enabled:
+            if enabled and not retired:
                 row['blockedReturn'] = dict(id=501,itemId=101,itemType=spec['front']['type'],title='Carpentry',reason='unmoved',state='blocked')
                 row['failureUI'] = dict(case=case,source='ActionQueuePanel.KeepReturn',input='programmatic-press-callback',id=501,itemId=101,revision=1,count=1,visible=True,idle=True,bookRoot=True,at=20,pressCaptured=True,cleared=True,bookRetained=True)
             else: row['nativeDebtAbsent'] = True
@@ -254,9 +255,10 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         drain = dict(case=case, reader=b['reader'], native=b['native'], at=b['drainedAt'], oldNativeAbsent=True)
         return row, spec, copy.deepcopy(seed), copy.deepcopy(final), [admitted], [raw_b], [drain], acks
 
-    def check(self, evidence, kind='mp', mode='toolkit'):
+    def check(self, evidence, kind='mp', mode='toolkit', restoration=False):
         row, spec, baseline, final, admissions, boundaries, drains, acks = evidence
-        return a.check_case(row, row['id'], self.selection(kind, mode), spec, baseline, final, admissions, boundaries, drains, acks, row.get('capacity') if row.get('capacity') is not False else None,
+        selection = self.restoration_selection(kind, mode) if restoration else self.selection(kind, mode)
+        return a.check_case(row, row['id'], selection, spec, baseline, final, admissions, boundaries, drains, acks, row.get('capacity') if row.get('capacity') is not False else None,
                             [r['stopReturned'] for r in row['records'] if 'stopReturned' in r])
 
     def test_all_sources_controls_and_native_controls_qualify(self):
@@ -391,6 +393,118 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         errors=self.check(evidence)
         self.assertTrue(any('Fixture case failed: frozen timing' in e for e in errors))
         self.assertFalse(any('Exact source, seeded IDs' in e for e in errors))
+
+    def test_header_scope_stays_profile_specific_for_effects_requests_and_raw_banks(self):
+        cases = ['worn-bag.header-cancel', 'worn-bag.reader-child-cancel',
+                 'world.header-cancel', 'world.reader-child-cancel']
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                for restoration in (False, True):
+                    selection, client, server = self.log_bank(kind=kind, mode=mode, cases=cases,
+                                                               restoration=restoration, requests=True)
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        (root / 'client1-launch.log').write_text(client)
+                        (root / 'server-launch.log').write_text(server)
+                        self.assertEqual(a.verify(root, selection, {})['issues'], [], (kind, mode, restoration))
+                    row = self.request_evidence('world.header-cancel', kind, mode, restoration=restoration)[0]
+                    self.assertEqual(row['client']['books']['front']['container'],
+                                     'root' if restoration and mode == 'toolkit' else 'world')
+                    request = next(r for r in row['records'] if r['role'] == 'return')
+                    submitted = any(v['observation'] is not False for v in request['requestStates'])
+                    self.assertIs(submitted, kind == 'mp' and mode == 'toolkit' and not restoration)
+
+    def test_selected_header_keeps_historical_original_and_fresh_return_distinction(self):
+        for kind in ('sp', 'mp'):
+            evidence = self.evidence('worn-bag.header-cancel', kind)
+            row = evidence[0]
+            original = next(r for r in row['records'] if r['role'] == 'return')
+            fresh = copy.deepcopy(original)
+            fresh.update(sequence=70, actionRef='fresh:return', nativeRef='fresh:native', token=71)
+            original.update(started=False, progress=False, finishes=[], receipts=[])
+            for field in ('nativeRef', 'startedAt', 'allocatedAt', 'performedAt', 'transaction', 'transactionDone', 'transactionRejected'):
+                original.pop(field, None)
+            row['records'].append(fresh)
+            self.assertEqual(self.check(evidence, kind), [])
+            selected_final = row['client']['books']['front']
+            self.assertEqual(selected_final['container'], 'worn-bag')
+            self.assertEqual(selected_final['pages'], 219)
+            self.add_restoration(evidence)
+            self.assertTrue(self.check(evidence, kind, restoration=True))
+
+    def test_shared_expected_receives_explicit_profile_in_client_and_authority_roles(self):
+        lua = shutil.which('luajit')
+        if not lua: self.skipTest('LuaJIT not installed')
+        source = r"""
+local F=assert(loadfile(arg[1]))()
+for _,client in ipairs({false,true})do
+ isClient=function()return client end;isServer=function()return not client end
+ for _,native in ipairs({false,true})do for _,profile in ipairs({false,true})do
+  local baseline={books={front={pages=218,characterPages=218,container='world'},tail={pages=219,characterPages=219}},
+   items={{id=1,container='world'}},hands={primary=false},volume=.5}
+  local state={ids={control='header-cancel',baseline=baseline,front={id=1,total=220},tail={total=220,initial=219},pen={id=3},initialVolume=.5,targetVolume=.25}}
+  local boundary={before={books={front={pages=219}}}}
+  local result=F.expected(state,boundary,native,profile)
+  assert(result.books.front.container==(profile and not native and'root'or'world'))
+  assert(result.books.front.pages==(native and 220 or 219))
+  assert(F.expected(state,boundary,native).books.front.container=='world','absent profile changed selected semantics')
+  state.ids.control='reader-child-cancel'
+  assert(F.expected(state,boundary,native,profile).books.front.container=='world')
+ end end
+end
+os.exit(0)
+"""
+        subprocess.run([lua, '-e', OFFLINE_FIXTURE_EVENTS + source, '--', 'unused',
+                        str(ROOT / 'tests/native_queue/book-controls/shared/QueueBookControls.lua')], check=True)
+        client = (ROOT / 'tests/native_queue/book-controls/client/ZZBookControls.lua').read_text()
+        self.assertIn('F.expected(state,boundary,native,restorationProfile)', client)
+        self.assertIn('return restorationProfile and not native', client)
+
+    def test_header_and_reader_child_cancel_preserve_distinct_native_return_scope(self):
+        for kind in ('sp', 'mp'):
+            for source in ('worn-bag', 'world'):
+                for control in ('header-cancel', 'reader-child-cancel'):
+                    case = source + '.' + control
+                    for mode in ('native', 'toolkit'):
+                        evidence = self.add_restoration(self.evidence(case, kind, mode, restoration=True), mode)
+                        self.assertEqual(self.check(evidence, kind, mode, restoration=True), [])
+                        book = evidence[0]['client']['books']['front']
+                        retired = mode == 'toolkit' and control == 'header-cancel'
+                        self.assertEqual(book['container'], 'root' if retired else source)
+                        self.assertEqual(book['pages'], 219 if mode == 'toolkit' else 220)
+                        returned = next(r for r in evidence[0]['records'] if r['role'] == 'return')
+                        self.assertIs(returned['started'], not retired)
+                    evidence = self.add_restoration(self.evidence(case, kind, restoration=True))
+                    mutations = (
+                        lambda e: next(r for r in e[0]['records'] if r['role'] == 'return').update(actionRef='replacement:return'),
+                        lambda e: next(r for r in e[4][0]['queue'] if r['role'] == 'return').update(actionRef='foreign:return'),
+                        lambda e: next(r for r in e[0]['boundary']['queue'] if r['role'] == 'return').update(nativeRef='premature:native'),
+                        lambda e: e[0]['client']['books']['front'].update(pages=218),
+                        lambda e: e[0]['client']['hands'].update(primary=False),
+                    )
+                    for mutate in mutations:
+                        changed = copy.deepcopy(evidence); mutate(changed)
+                        self.assertTrue(self.check(changed, kind, restoration=True), (kind, case))
+                    changed = copy.deepcopy(evidence)
+                    returned = next(r for r in changed[0]['records'] if r['role'] == 'return')
+                    if control == 'header-cancel': returned.update(started=True, progress=True, nativeRef='unexpected:native')
+                    else: returned.pop('performedAt'); returned['finishes'] = []
+                    self.assertTrue(self.check(changed, kind, restoration=True), (kind, case))
+
+    def test_cancelled_group_capacity_loss_never_creates_false_return_debt(self):
+        for kind in ('sp', 'mp'):
+            for source in ('worn-bag', 'world'):
+                evidence = self.add_restoration(self.evidence(source + '.header-cancel-capacity-lost', kind, restoration=True))
+                self.assertEqual(self.check(evidence, kind, restoration=True), [])
+                self.assertIs(evidence[0]['blockedReturn'], False)
+                self.assertIs(evidence[0]['failureUI'], False)
+                for mutate in (
+                    lambda r: r['capacity'].update(acceptedAt=12, requestedAt=11),
+                    lambda r: r.update(blockedReturn={'state': 'blocked'}),
+                    lambda r: next(v for v in r['records'] if v['role'] == 'return').update(transaction=7),
+                ):
+                    changed = copy.deepcopy(evidence); mutate(changed[0])
+                    self.assertTrue(self.check(changed, kind, restoration=True))
 
     def test_optional_return_cross_keeps_reader_and_retires_only_its_exact_return(self):
         for source in ('worn-bag', 'world'):
@@ -638,8 +752,8 @@ os.exit(0)
                 for key in ('p95BudgetMs','p99BudgetMs','passed'):metric.pop(key,None)
         return evidence
 
-    def precise_evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit', requests=False):
-        evidence=self.current_measurements((self.request_evidence if requests else self.evidence)(case,kind,mode));row=evidence[0]
+    def precise_evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit', requests=False, restoration=False):
+        evidence=self.current_measurements((self.request_evidence if requests else self.evidence)(case,kind,mode,restoration=restoration));row=evidence[0]
         for value in (row['performance'],row['performance']['probe32']):
             value.update(timer='System.nanoTime',coarse=False,clockEvidence=copy.deepcopy(a.CLOCK_INFO),**a.PERFORMANCE_SCOPE)
             for index,metric in enumerate(value['metrics']):
@@ -1104,14 +1218,17 @@ os.exit(0)
         enabled = mode == 'toolkit'
         points = [('admission', 'prepare'), ('boundary', 'active')]
         lost = row['id'] in adapter.CAPACITY_CASES
-        if enabled and lost: points.append(('blocked', 'active'))
+        retired = enabled and a.base_control(ids['control']) == 'header-cancel'
+        if enabled and lost and not retired: points.append(('blocked', 'active'))
         kept = lost or a.base_control(ids['control']) == 'return-child-cancel'
-        points.append(('final', 'waived' if kept else 'completed'))
+        points.append(('final', 'active' if retired else 'waived' if kept else 'completed'))
         row['performance'] = False
         row['restoration'] = dict(provider='native-returns', samples=[
             dict(case=row['id'], point=point, loaded=False, selected=False, itemId=ids['front']['id'],
                  itemType=ids['front']['type'], state=state if enabled else False,
                  candidates=1 if enabled else 0, observedPreparation=enabled) for point, state in points])
+        if retired:
+            row['restoration']['samples'][-1].update(operation=row['boundary']['token'], operationCancelled=True, operationAbsent=True)
         for record in admissions[0]['queue']:
             if record['role'] in ('pickup', 'return'):
                 original = next(value for value in row['records'] if value['role'] == record['role'])
@@ -1157,7 +1274,7 @@ os.exit(0)
                 ('mods', self.restoration_selection()['mods'][:-1]),
                 ('mods', list(reversed(self.restoration_selection()['mods']))),
                 ('cases', list(reversed(adapter.RESTORATION_CASES))),
-                ('cases', ['root.move-volume']), ('cases', ['worn-bag.header-cancel']), ('cases', [])):
+                ('cases', ['root.move-volume']), ('cases', ['worn-bag.move-equip']), ('cases', [])):
             selection = self.restoration_selection(); selection[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError): adapter.validate(selection)
         selection = self.selection(); selection['options']['book_restoration_provider'] = 'selected'
@@ -1170,7 +1287,7 @@ os.exit(0)
             for mode in ('native', 'toolkit'):
                 for case in adapter.RESTORATION_CASES:
                     with self.subTest(kind=kind, mode=mode, case=case):
-                        evidence = self.add_restoration(self.evidence(case, kind, mode), mode)
+                        evidence = self.add_restoration(self.evidence(case, kind, mode, restoration=True), mode)
                         row, ids, baseline, final, admissions, boundaries, drains, acks = evidence
                         selection = self.restoration_selection(kind, mode)
                         args = (row, case, selection, ids, baseline, final, admissions, boundaries, drains, acks,
@@ -1201,6 +1318,20 @@ os.exit(0)
                         for receipt in (False, None, {}, [], dict(provider='selected', samples=[])):
                             changed = dict(row, restoration=receipt)
                             self.assertTrue(a.restoration_errors(changed, case, selection, admissions))
+
+    def test_header_history_is_paid_pickup_on_removed_cancelled_operation(self):
+        for source in ('world', 'worn-bag'):
+            evidence = self.add_restoration(self.evidence(source + '.header-cancel', restoration=True))
+            row, ids, _, _, admissions = evidence[:5]
+            selection = self.restoration_selection()
+            self.assertEqual(a.restoration_errors(row, row['id'], selection, admissions), [])
+            self.assertEqual(row['restoration']['samples'][-1]['state'], 'active')
+            for field, value in (('state', 'waived'), ('state', 'completed'), ('operation', 999),
+                                 ('operationCancelled', False), ('operationAbsent', False)):
+                changed = copy.deepcopy(row); changed['restoration']['samples'][-1][field] = value
+                self.assertTrue(a.restoration_errors(changed, row['id'], selection, admissions), field)
+            child = self.add_restoration(self.evidence(source + '.reader-child-cancel', restoration=True))
+            self.assertEqual(child[0]['restoration']['samples'][-1]['state'], 'completed')
 
     def test_restoration_raw_stream_is_complete_ordered_and_type_exact(self):
         for kind in ('sp', 'mp'):
@@ -1358,11 +1489,11 @@ os.exit(0)
         selection['cases'] = ['foreign.case']
         with self.assertRaises(ValueError): adapter.validate(selection)
 
-    def request_evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit'):
-        evidence = self.evidence(case, kind, mode)
+    def request_evidence(self, case='worn-bag.move-equip', kind='mp', mode='toolkit', restoration=False):
+        evidence = self.evidence(case, kind, mode, restoration=restoration)
         row, ids = evidence[:2]
         source, name = case.split('.', 1)
-        negative = mode == 'native' or kind != 'mp' or source == 'root' or a.base_control(name) == 'return-child-cancel' or a.capacity_case(name)
+        negative = mode == 'native' or kind != 'mp' or source == 'root' or a.base_control(name) == 'return-child-cancel' or restoration and a.base_control(name) == 'header-cancel' or a.capacity_case(name)
         targets = [r for r in row['records'] if r['role'] == ('front' if source == 'root' else 'return')]
         for record in targets:
             def sample(point, at, observation=False, current=False, transaction=0, allocated=False):
@@ -1379,7 +1510,7 @@ os.exit(0)
                 state['paired']=True
                 record['requestStates'].append(sample('perform-finish',4,state,False,0,True))
             record['requestStates'].append(sample('terminal',5))
-        if kind=='mp' and a.capacity_case(name):
+        if kind=='mp' and a.capacity_case(name) and not (restoration and mode=='toolkit' and a.base_control(name)=='header-cancel'):
             record=next(r for r in row['records'] if r['role']=='return')
             if mode=='native':
                 record.update(started=True,startedAt=17,allocatedAt=16,nativeRef='java:7',transaction=7,transactionDone=False,transactionRejected=True)
@@ -2521,7 +2652,7 @@ os.exit(0)
         if active:
             setup=json.loads(client[0].split(' ', 1)[1]);setup['activeEditObserved']=True;client[0]=event(setup)
         for case in cases:
-            evidence=self.precise_evidence(case,kind,mode,requests=requests)if precise else(self.request_evidence if requests else self.evidence)(case,kind,mode)
+            evidence=self.precise_evidence(case,kind,mode,requests=requests,restoration=restoration)if precise else(self.request_evidence if requests else self.evidence)(case,kind,mode,restoration=restoration)
             if current:evidence=self.current_measurements(evidence)
             if sample_ms is not None:
                 for bank in (evidence[0]['performance'],evidence[0]['performance']['probe32']):

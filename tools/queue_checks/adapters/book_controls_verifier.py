@@ -99,14 +99,18 @@ def favorite_case(control):
     return control.endswith('-favorite')
 
 
-def expected(ids, enabled, boundary, kind='mp'):
+def native_returns(selection):
+    return selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
+
+
+def expected(ids, enabled, boundary, kind='mp', restoration=False):
     value = copy.deepcopy(ids['baseline'])
     control = base_control(ids['control']); lost = capacity_case(ids['control']); favorite_unmoved = favorite_case(ids['control']) and kind == 'sp'
     cancelled = enabled and control in ('header-cancel', 'reader-child-cancel')
     for name in ('front', 'tail'):
         pages = boundary['before']['books']['front']['pages'] if name == 'front' and cancelled else ids['tail']['initial'] if name == 'tail' and lost and not enabled else ids[name]['total']
         value['books'][name]['pages'] = value['books'][name]['characterPages'] = pages
-    if lost or favorite_unmoved or enabled and control == 'return-child-cancel':
+    if lost or favorite_unmoved or enabled and (control == 'return-child-cancel' or restoration and control == 'header-cancel'):
         value['books']['front']['container'] = 'root'
         for entry in value['items']:
             if entry['id'] == ids['front']['id']: entry['container'] = 'root'
@@ -199,7 +203,8 @@ def native_request_errors(row, case, selection, ids):
     errors = []
     source, control_name = case.split('.', 1)
     negative = (selection['mode'] == 'native' or selection['kind'] != 'mp'
-                or source == 'root' or base_control(control_name) == 'return-child-cancel')
+                or source == 'root' or base_control(control_name) == 'return-child-cancel'
+                or native_returns(selection) and base_control(control_name) == 'header-cancel')
     failed = capacity_case(control_name)
     candidates = [r for r in row.get('records', []) if r.get('role') == ('front' if source == 'root' else 'return')]
     if not candidates:
@@ -361,7 +366,8 @@ def native_transfer_stop_errors(row, case, selection, ids):
             errors.append('Pickup stop acquired an earned-return request owner')
         if record.get('role') == 'return' and entry['rejected'] is True and entry['done'] is False:
             rejected = True
-    if selection['kind'] == 'mp' and capacity_case(case.split('.', 1)[1]) and not rejected:
+    if (selection['kind'] == 'mp' and capacity_case(case.split('.', 1)[1]) and not rejected
+            and not (native_returns(selection) and selection['mode'] == 'toolkit' and base_control(case.split('.', 1)[1]) == 'header-cancel')):
         errors.append('Capacity loss lacks native rejection before transaction removal')
     return errors
 
@@ -564,15 +570,19 @@ def restoration_errors(row, case, selection, admissions):
     errors = []
     enabled = selection['mode'] == 'toolkit'
     lost = case in CAPACITY_CASES
-    final = 'waived' if lost or base_control(case.split('.', 1)[1]) == 'return-child-cancel' else 'completed'
+    retired = enabled and base_control(case.split('.', 1)[1]) == 'header-cancel'
+    # Cancelled-group history retains its paid pickup; this is not a live debt or a Keep waiver.
+    final = 'active' if retired else 'waived' if lost or base_control(case.split('.', 1)[1]) == 'return-child-cancel' else 'completed'
     points = [('admission', 'prepare'), ('boundary', 'active')]
-    if enabled and lost:
+    if enabled and lost and not retired:
         points.append(('blocked', 'active'))
     points.append(('final', final))
     book = row.get('ids', {}).get('front', {})
     expected = [dict(case=case, point=point, loaded=False, selected=False,
                      itemId=book.get('id'), itemType=book.get('type'), state=state if enabled else False,
                      candidates=1 if enabled else 0, observedPreparation=enabled) for point, state in points]
+    if retired:
+        expected[-1].update(operation=row.get('boundary', {}).get('token'), operationCancelled=True, operationAbsent=True)
     wanted = dict(provider='native-returns', samples=expected)
     if not _exact(receipt, wanted):
         errors.append('Missing or inexact P4-free restoration provider, identity, preparation or loan-state evidence')
@@ -599,6 +609,8 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
         source, original_control = case.split('.', 1)
         control = base_control(original_control); lost = capacity_case(original_control); favorite_unmoved = favorite_case(original_control) and selection['kind'] == 'sp'
         keep = enabled and control == 'return-child-cancel'
+        retired = native_returns(selection) and enabled and source != 'root' and control == 'header-cancel'
+        failed_return = (lost or favorite_unmoved) and not retired
         device = device_only(original_control)
         demote = control == 'demote-reader'
         ids, boundary, records = row['ids'], row['boundary'], row['records']
@@ -644,7 +656,7 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
             errors.append('Native Pen must start with empty authority hands')
         if ids['baseline']['books']['front'].get('container') != source or ids['baseline']['books']['front'].get('favorite') is not (source != 'world' or favorite_case(original_control)) or ids['baseline']['books']['tail'].get('favorite') is not True:
             errors.append('Exact favorite/native world-return eligibility or source container changed before producer')
-        required = expected(ids, enabled, boundary, selection['kind'])
+        required = expected(ids, enabled, boundary, selection['kind'], restoration=native_returns(selection))
         if row.get('client') != required or row.get('server') != required:
             errors.append('Exact inventory/container conservation, paid pages, TV volume, Pen hand intent or untouched equipment/appearance failed')
         if lost:
@@ -657,9 +669,9 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
                     or not _number(capacity.get('before')) or capacity['before'] <= 0
                     or not _number(capacity.get('requestedAt')) or not _number(capacity.get('at'))
                     or not boundary.get('at', float('inf')) <= capacity['requestedAt'] <= capacity['at']
-                    or row.get('returnSucceeded') is not False):
+                    or not retired and row.get('returnSucceeded') is not False):
                 errors.append('Missing exact authority capacity loss after the accepted edit/native control boundary')
-        if lost or favorite_unmoved:
+        if failed_return:
             if row.get('returnSucceeded') is not False:
                 errors.append('Failed return falsely claims actual movement')
             if enabled:
@@ -675,14 +687,14 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
                         or any(ui.get(k) is not True for k in ('visible', 'idle', 'bookRoot', 'pressCaptured', 'cleared', 'bookRetained'))
                         or not _number(ui.get('at')) or not _number(after) or ui['at'] < after):
                     errors.append('Failed return was not retained visibly with exact identity and explicitly kept through the real idle footer')
-                if lost and (capacity.get('acceptedAt') != boundary.get('ui', {}).get('acceptedAt')
-                        or not _number(capacity.get('acceptedAt')) or capacity['acceptedAt'] > capacity['requestedAt']):
-                    errors.append('Capacity intervention preceded exact accepted gesture')
             elif (row.get('blockedReturn') is not False or row.get('failureUI') is not False or row.get('nativeDebtAbsent') is not True
                     or lost and capacity.get('acceptedAt') is not False):
                 errors.append('Queue-off failed return acquired editor debt/Keep UI')
         elif row.get('blockedReturn') not in (None, False) or row.get('failureUI') not in (None, False):
             errors.append('Successful normal return acquired failed-return debt')
+        if lost and enabled and (capacity.get('acceptedAt') != boundary.get('ui', {}).get('acceptedAt')
+                or not _number(capacity.get('acceptedAt')) or capacity['acceptedAt'] > capacity['requestedAt']):
+            errors.append('Capacity intervention preceded exact accepted gesture')
         if not lost and row.get('capacity') not in (None, False):
             errors.append('Noncapacity case acquired a capacity intervention')
         if (len(admissions) != 1 or admissions[0].get('producer') != 'ISInventoryPaneContextMenu.onLiteratureItems/readItem'
@@ -791,11 +803,35 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
         for record in records:
             errors.extend(_record_errors(record, selection['kind'], case, ids['actor'], acks, lost))
         returns = [r for r in records if r.get('role') == 'return']
-        if favorite_unmoved and not any(r.get('item') == ids['front']['id'] and _number(r.get('performedAt'))
+        if native_returns(selection) and enabled and source != 'root' and control in ('header-cancel', 'reader-child-cancel'):
+            admitted_returns = [r for r in admission if r.get('role') == 'return']
+            pending_returns = [r for r in boundary.get('queue', []) if r.get('role') == 'return']
+            returned = returns[0] if len(returns) == 1 else {}
+            if (len(admitted_returns) != 1 or len(pending_returns) != 1 or len(returns) != 1
+                    or returned.get('item') != ids['front']['id'] or returned.get('token') != original.get('token')
+                    or returned.get('sequence') != admitted_returns[0].get('sequence')
+                    or returned.get('sequence') != pending_returns[0].get('sequence')
+                    or not _same_action(returned.get('actionRef'), admitted_returns[0].get('actionRef'))
+                    or not _same_action(returned.get('actionRef'), pending_returns[0].get('actionRef'))
+                    or pending_returns[0].get('nativeRef') is not False):
+                errors.append('Cancellation lost the exact originally visible pending native return')
+            if retired:
+                if (returned.get('started') is not False or returned.get('progress') is not False
+                        or returned.get('finishes') != [] or returned.get('receipts') != []
+                        or any(returned.get(k) is not None for k in ('nativeRef', 'performedAt', 'startedAt', 'allocatedAt'))
+                        or returned.get('transaction') not in (None, False)
+                        or row.get('blockedReturn') is not False or row.get('failureUI') is not False):
+                    errors.append('Whole-group cancel ran its retired return or created false return debt')
+            elif (returned.get('started') is not True or returned.get('progress') is not True
+                    or not _number(returned.get('performedAt'))
+                    or [c.get('phase') for c in returned.get('finishes', [])] != (['perform'] if selection['kind'] == 'mp' else ['perform', 'complete'])
+                    or any(c.get('succeeded') is not True for c in returned.get('finishes', []))):
+                errors.append('Reader-child cancel did not complete its retained original native return')
+        if favorite_unmoved and not retired and not any(r.get('item') == ids['front']['id'] and _number(r.get('performedAt'))
                 and [c.get('phase') for c in r.get('finishes', [])] == ['perform', 'complete']
                 and all(c.get('succeeded') is True for c in r['finishes']) for r in returns):
             errors.append('Favorite refusal lacks actual source-bound successful callbacks plus exact unmoved final item')
-        if lost and enabled:
+        if lost and enabled and not retired:
             reason = row.get('blockedReturn', {}).get('reason')
             attempted = [r for r in returns if r.get('item') == ids['front']['id']]
             if reason == 'server' and not any(r.get('transactionRejected') is True for r in attempted):
@@ -1471,7 +1507,7 @@ def verify(root, selection, catalog):
         timing_rows = raw(text, 'PERFORMANCE')
         if [r.get('case') for r in timing_rows] != ([] if restoration else cases): issues.append('Timing evidence missing, duplicated or reordered')
         debts, failure_uis = raw(text, 'BLOCKED_RETURN'), raw(text, 'FAILURE_UI')
-        expected_failures = [case for case in cases if case in CAPACITY_CASES or selection['kind'] == 'sp' and case in FAVORITE_CASES] if selection['mode'] == 'toolkit' else []
+        expected_failures = [case for case in cases if not (native_returns(selection) and base_control(case.split('.', 1)[1]) == 'header-cancel') and (case in CAPACITY_CASES or selection['kind'] == 'sp' and case in FAVORITE_CASES)] if selection['mode'] == 'toolkit' else []
         if [r.get('case') for r in debts] != expected_failures or [r.get('case') for r in failure_uis] != expected_failures:
             issues.append('Exact blocked-return and actual footer evidence missing, duplicated or reordered')
         for i, case in enumerate(cases):
@@ -1532,5 +1568,5 @@ def verify(root, selection, catalog):
         'Policy timings cover isolated calls; panelUpdate excludes hover rebuilds. Durations and 20-sample quantiles are diagnostic observations, not design acceptance criteria or complete input/frame cost.',
         'Optional monotonic handler timings observe one actual press/release pair after the diagnostic call bank, without replay; they exclude human pause, rendering and asynchronous settlement.',
         'Performance remains not-assessed until correctness, useful-work cost, complexity, scaling and actual runtime impact are reviewed; a functional pass is not performance approval.',
-        'Root singleton cross has no fabricated header; bag/world exercise actual operation/reader/optional-return controls. Four after-edit capacity failures retain an exact visible optional-return obligation, then explicitly Keep the item. Queue-off controls retain native rejected-return/tail-reset behavior.',
+        'Root singleton cross has no fabricated header; bag/world exercise actual operation/reader/optional-return controls. The P4-free native-returns profile keeps the book without a return debt on group cancellation, and preserves its exact pending native return on reader-child cancellation. The selected profile retains its original restoration protocol. Capacity failures on retained returns require an exact visible obligation and explicit Keep. Queue-off controls retain native rejected-return/tail-reset behavior.',
         'World normal/capacity books are nonfavorite to isolate eligible return; separate favorite-world SP no-effect/Host native-success probes preserve native protection. No magazine/comic or older-build claim.']})

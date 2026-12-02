@@ -61,6 +61,34 @@ local function nativeReturn(client,shelf)
         'native return must pay the earned loan once without a second restoration producer')
     if not client then assert(f.player.readCount==1,'offline SP native reading body must execute once')end
 end
+local function cancelReading(shelf,wholeGroup)
+    local f=loan(false,shelf)
+    local e,q=f.env,f.queue
+    local toolkit=e.PZSurvivorToolkit
+    e.ISInventoryPaneContextMenu.readItem(f.book(603,f.inventory),0)
+    local tail=q.queue[#q.queue]
+    f.start(f.reading)
+    local cancel=wholeGroup and toolkit.ActionQueue.cancelOperation or toolkit.ActionQueue.cancel
+    local ok,reason=cancel(q,f.reading)
+    assert(ok,'active reader cancellation refused: '..tostring(reason))
+    f.stop(f.reading)
+    if wholeGroup then
+        assert(q.current==tail and q:indexOf(f.returned)==-1 and not f.returned.action,
+            'whole book cancellation started its discarded return')
+    else
+        assert(q.current==f.returned and q.queue[2]==tail,
+            'reader-only cancellation discarded the pre-existing return or replaced it')
+        f.start(f.returned);f.deliver(f.returned);f.dispatch(f.returned,'perform')
+    end
+    assert(q.current==tail and #toolkit.ActionQueueSettlement.blockedReturns(f.player)==0,
+        'cancelling reading lost the independent tail or created a false return failure')
+    f.dispatch(tail,'perform')
+    local state=toolkit.ActionQueueSettlement.operationState(f.reading)
+    assert(state.borrowings[1].state==(wholeGroup and 'active' or 'completed'),
+        'the cancelled group retains its paid pickup history, and a completed native return settles it')
+    assert(#q.queue==0 and f.borrowed.container==(wholeGroup and f.inventory or f.source)
+        and #f.effects==(wholeGroup and 1 or 2),'book cancellation changed the wrong physical transfer')
+end
 local function pendingKeep(client,shelf)
     local f=loan(client,shelf);local t=f.env.PZSurvivorToolkit;local token=f.reading.toolkitQueueOperation
     local kept,reason=t.ActionQueue.cancel(f.queue,f.returned)
@@ -1000,6 +1028,13 @@ for _,entry in ipairs({{'native-return',nativeReturn},{'pending-keep',pendingKee
     for _,client in ipairs({false,true})do
         entry[2](client)
         if entry[1]=='native-return'or entry[1]=='pending-keep'or entry[1]=='return-failure'then entry[2](client,true)end
+    end
+    if entry[1]=='pending-keep' then
+        -- The native Host cancellation and acknowledgement use the book-controls game fixture.
+        for _,shelf in ipairs({false,true})do
+            cancelReading(shelf,false)
+            cancelReading(shelf,true)
+        end
     end
     if TestCoverage then TestCoverage(entry[1],'passed')end
 end

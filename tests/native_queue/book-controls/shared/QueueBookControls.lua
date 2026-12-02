@@ -252,7 +252,7 @@ function F.resolve(player,ids)
  end
  if F.same(F.snapshot(s),ids.baseline)then return s end
 end
-function F.expected(s,boundary,native)
+function F.expected(s,boundary,native,restorationProfile)
  local function copy(value)
   if type(value)~='table'then return value end
   local result={};for k,v in pairs(value)do result[k]=copy(v)end;return result
@@ -264,7 +264,7 @@ function F.expected(s,boundary,native)
   local pages=name=='front'and cancelled and boundary.before.books.front.pages or name=='tail'and native and lost and s.ids.tail.initial or s.ids[name].total
   result.books[name].pages=pages;result.books[name].characterPages=pages
  end
- if lost or favoriteUnmoved or not native and base=='return-child-cancel'then
+ if lost or favoriteUnmoved or not native and(base=='return-child-cancel'or restorationProfile and base=='header-cancel')then
   result.books.front.container='root'
   for _,entry in ipairs(result.items)do if entry.id==s.ids.front.id then entry.container='root'end end
  end
