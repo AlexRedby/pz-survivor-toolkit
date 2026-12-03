@@ -1574,21 +1574,29 @@ def verify(root, selection, catalog):
         for text in texts.values():
             if any(marker in text for marker in ('[WOOD_PROTOTYPE] BOOTSTRAP_FAIL', '[WOOD_BANK] FAIL', '[CART_VARIANT] FAIL', '[CART_SHOWCASE] FAIL', '[CART_CONTROLS] FAIL', '[CART_NATIVE_E] FAIL', '[QUEUE_TEST] FAIL', '[CLEARANCE_PROBE] ERROR', '[CLEARANCE_PROBE] ATLAS ERROR', '[SHOPPING_WHEEL_PROBE] ERROR', '[GRIP_POSE_PROBE] ERROR', '[WOOD_WHEEL_NATIVE_PROBE] ERROR', '[CART_TIMELINE] ERROR')):
                 raise ValueError('Cart capture contains fixture/probe errors')
-        if selection['suite'] == MP and selection['cases'] == ['speed-parity']:
+        if speed_host:
             report = _load(intake / 'analyze-speed-parity.py').analyze(root)
             _write(analysis / 'mp-speed-parity.json', json.dumps(report, indent=2, allow_nan=False))
             evidence.update(speedParity=report, speedParityEvaluated=report.get('ownerSpeedParityEvaluated', False), analysis=str(analysis), evidenceComplete=True)
-            if report.get('speedParityVerified') is not True:
-                owner = report.get('roleVerdicts', {}).get('client1', {})
+            owner_verified = report['ownerSpeedParityVerified']
+            if owner_verified:
+                evidence.pop('failureStage', None)
+            else:
+                owner = report['roleVerdicts']['client1']
                 evidence['failureStage'] = 'parity' if owner.get('status') == 'failed' else 'measurement'
-                raise ValueError('Host equal-encumbrance speed comparison: ' + str(owner))
-            evidence.pop('failureStage', None)
-            return {'issues': [], 'evidence': evidence, 'outcomes': [
-                {'actor': role, 'case': 'speed-parity', 'status': 'captured',
-                 'reason': 'Native bare/cart Walk/Run/Sprint cruises at equal effective weight with owner, observer and authority identities and cleanup',
-                 'outcome': {'speedParityVerified': True, 'evidenceComplete': True, 'geometryVerified': False,
-                             'animationEquivalencePass': False, 'healthyControlsOnly': True}}
-                for role in roles]}
+                issues.append('Host equal-encumbrance speed comparison: ' + str(owner))
+            outcomes = []
+            for role in roles:
+                verdict = report['roleVerdicts'][role]['status']
+                outcomes.append({
+                    'actor': role, 'case': 'speed-parity',
+                    'status': 'failed' if role == 'client1' and not owner_verified else 'captured',
+                    'reason': f'{role} matched-weight Walk/Run/Sprint comparison: {verdict}',
+                    'outcome': {'speedParityVerified': verdict == 'passed', 'speedParityStatus': verdict,
+                                'evidenceComplete': True, 'geometryVerified': False,
+                                'animationEquivalencePass': False, 'healthyControlsOnly': True},
+                })
+            return {'issues': issues, 'evidence': evidence, 'outcomes': outcomes}
         if selection['suite'] == MP and selection['cases'] == ['lease_lifecycle']:
             lifecycle = _load(intake / 'analyze-lease-lifecycle.py').analyze(root)
             if lifecycle.get('evidenceComplete') is not True:

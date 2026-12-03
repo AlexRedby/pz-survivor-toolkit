@@ -94,6 +94,12 @@ class HostSpeedTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);self.root=Path(temp.name);self.logs=capture(self.root)
 
+    def verify_streams(self, logs):
+        for role, stream in logs.items():
+            (self.root / (role + '-launch.log')).write_text(stream + '\n[QUEUE_CHECK] {"event":"complete"}\n')
+        selection = json.loads((self.root / 'selection.json').read_text())
+        return adapter_fixture.carts.verify(self.root, selection, {})
+
     def test_all_variants_measure_native_gaits_and_keep_no_video_scope(self):
         for variant in speed.SCALAR.TYPES:
             report=speed.analyze(self.root,capture(self.root,variant));self.assertTrue(report['speedParityVerified'],report['failures'])
@@ -149,6 +155,11 @@ class HostSpeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'gait not reached'):speed.analyze(self.root,logs)
         logs=mutate(self.logs,'client1','SAMPLE',lambda r:r.update(walkSpeed=.7) if r['mode']=='cart' else None)
         self.assertFalse(speed.analyze(self.root,logs)['speedParityVerified'])
+        result = self.verify_streams(logs)
+        self.assertTrue(result['issues'])
+        owner, observer = result['outcomes']
+        self.assertEqual(owner['status'], 'failed')
+        self.assertEqual(observer['outcome']['speedParityStatus'], 'passed')
 
     def test_network_verdicts_preserve_differences_and_incomparability_independently(self):
         logs=mutate(self.logs,'client2','SAMPLE',lambda r:r.update(run=False,sprint=False) if r['mode']=='cart' else None)
@@ -157,6 +168,12 @@ class HostSpeedTests(unittest.TestCase):
         self.assertEqual(report['roleVerdicts']['client2']['status'],'inconclusive')
         self.assertFalse(report['roleVerdicts']['client2']['allPairsComparable'])
         self.assertTrue(all(pair['pass_'] is None for scene in report['scenes'] for pair in scene['pairs'] if pair['actor']=='client2' and pair['gait']!='walk'))
+        result = self.verify_streams(logs)
+        self.assertFalse(result['issues'])
+        owner, observer = [row['outcome'] for row in result['outcomes']]
+        self.assertTrue(owner['speedParityVerified'])
+        self.assertFalse(observer['speedParityVerified'])
+        self.assertEqual(observer['speedParityStatus'], 'inconclusive')
         logs=mutate(self.logs,'server','SAMPLE',lambda r:r.update(walkSpeed=.7) if r['mode']=='cart' else None)
         report=speed.analyze(self.root,logs)
         self.assertTrue(report['ownerSpeedParityVerified']);self.assertEqual(report['roleVerdicts']['server']['status'],'failed')
@@ -199,21 +216,15 @@ class HostSpeedTests(unittest.TestCase):
         self.assertFalse(result['evidence']['speedParityEvaluated']);self.assertEqual(result['evidence']['failureStage'],'fixture')
         self.assertNotIn('speedParity',result['evidence'])
         logs=mutate(capture(self.root),'client1','SAMPLE',lambda r:r.update(run=False,sprint=False) if r['mode']=='cart' else None)
-        for role,text in logs.items():
-            (self.root/(role+'-launch.log')).write_text(text+'\n[QUEUE_CHECK] {"event":"complete"}\n')
-        result=adapter_fixture.carts.verify(self.root,selection,{})
+        result=self.verify_streams(logs)
         self.assertFalse(result['evidence']['speedParityEvaluated']);self.assertEqual(result['evidence']['failureStage'],'evidence-validation')
         self.assertIn('gait not reached',' '.join(result['issues']))
         logs=mutate(capture(self.root),'client1','SAMPLE',lambda r:r.update(x=r['x']-.3*((r['elapsed']-3200)/1000)**2,y=r['y']-.3*((r['elapsed']-3200)/1000)**2) if r['phase']=='cruise' else None)
-        for role,text in logs.items():
-            (self.root/(role+'-launch.log')).write_text(text+'\n[QUEUE_CHECK] {"event":"complete"}\n')
-        result=adapter_fixture.carts.verify(self.root,selection,{})
+        result=self.verify_streams(logs)
         self.assertFalse(result['evidence']['speedParityEvaluated']);self.assertEqual(result['evidence']['failureStage'],'measurement')
         self.assertEqual(result['evidence']['speedParity']['roleVerdicts']['client1']['status'],'inconclusive')
         logs=capture(self.root,ratio=1.04)
-        for role,text in logs.items():
-            (self.root/(role+'-launch.log')).write_text(text+'\n[QUEUE_CHECK] {"event":"complete"}\n')
-        result=adapter_fixture.carts.verify(self.root,selection,{})
+        result=self.verify_streams(logs)
         self.assertTrue(result['evidence']['speedParityEvaluated']);self.assertEqual(result['evidence']['failureStage'],'parity')
         self.assertFalse(result['evidence']['speedParity']['speedParityVerified'])
 
