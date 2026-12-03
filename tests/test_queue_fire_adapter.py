@@ -99,6 +99,17 @@ class FireAdapterTests(unittest.TestCase):
         client, authority = self.logs(evidence or self.evidence())
         return self.verify_logs(client + '\n' + extra, authority)
 
+    def test_petrol_restoration_option_must_be_boolean(self):
+        for value in (None, 0, 1, 'true', [], {}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fire.validate(dict(self.selection, options={'petrol_restoration': value}))
+        for value in (False, True):
+            fire.validate(dict(self.selection, options={'petrol_restoration': value}))
+        with self.assertRaises(ValueError):
+            fire.validate(dict(self.selection, mods=self.selection['mods'] + ['P4TidyUpMeister'],
+                               options={'petrol_restoration': True}))
+        fire.validate(dict(self.selection, mods=self.selection['mods'] + ['P4TidyUpMeister']))
+
     def test_toolkit_sp_mp_and_native_fuel_success(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):

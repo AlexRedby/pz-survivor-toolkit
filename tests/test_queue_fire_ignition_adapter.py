@@ -23,8 +23,13 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                    'bbq-petrol': ('ISBBQLightFromPetrol', 20), 'bbq-kindle': ('ISBBQLightFromKindle', 1500),
                    'fireplace-fuel': ('ISBBQAddFuel', 100), 'fireplace-literature': ('ISBBQLightFromLiterature', 100),
                    'fireplace-petrol': ('ISBBQLightFromPetrol', 20), 'fireplace-kindle': ('ISBBQLightFromKindle', 1500)}
+        classes.update({'petrol-stop': ('ISLightFromPetrol', 20),
+                        'bbq-petrol-stop': ('ISBBQLightFromPetrol', 20),
+                        'fireplace-petrol-stop': ('ISBBQLightFromPetrol', 20)})
         action, duration = classes[case]
-        stopped = case == 'kindle-stop'
+        stopped = case == 'kindle-stop' or case in ignition.PETROL_STOPS
+        restoration = (self.selection['mode'] == 'toolkit' and
+                       self.selection.get('options', {}).get('petrol_restoration') is True)
         def resource(role, kind, uses=0, amount=0, debit=0, fluid=0, consumed=False, optional=False,
                      returned=False, source='crate'):
             return dict(role=role, kind=kind, condition=100, initialUses=uses, initialAmount=amount,
@@ -32,7 +37,7 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         optionalConsume=optional, returnToSource=returned, source=source)
         if case in ('bbq-fuel', 'fireplace-fuel'):
             resources = [resource('fuel', 'Base.Log', consumed=True)]
-        elif stopped:
+        elif case == 'kindle-stop':
             resources = [resource('plank', 'Base.PercedWood'), resource('stick', 'Base.WoodenStick2')]
         elif case in ('kindle-retry', 'bbq-kindle', 'fireplace-kindle'):
             resources = [resource('plank', 'Base.PercedWood', returned=True),
@@ -44,9 +49,10 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                          resource('starter', 'Base.Matches', uses=2, debit=1, returned=True)]
         else:
             last = case in ('last-match', 'bbq-petrol', 'fireplace-petrol')
-            resources = [resource('starter', 'Base.Matches', uses=1 if last else 2, debit=1,
-                                  consumed=last, returned=True),
-                         resource('petrol', 'Base.PetrolCan', amount=2, fluid=0.1)]
+            resources = [resource('starter', 'Base.Matches', uses=1 if last else 2, debit=0 if stopped else 1,
+                                  consumed=last, returned=not stopped),
+                         resource('petrol', 'Base.PetrolCan', amount=2, fluid=0 if stopped else 0.1,
+                                  returned=restoration and not stopped)]
         prepared, receipts = [], []
         lit = case not in ('bbq-fuel', 'fireplace-fuel') and not stopped
         target = 'fireplace' if case.startswith('fireplace-') else 'bbq' if case.startswith('bbq-') else 'campfire'
@@ -72,14 +78,23 @@ class FireIgnitionVerifierTests(unittest.TestCase):
         result = dict(receipts[-1], id=case, actionType=action, nativeDuration=duration,
                       attempts=2 if case == 'kindle-retry' else 1, expanded=True, actionProgress=True, tokenCancelled=False,
                       pickupProgress=True, tailProgress=not stopped, returnedBeforeTail=not stopped,
-                      petrolBeforeTail=True, tidyReturns=[],
+                      petrolBeforeTail=not restoration, tidyReturns=[], petrolReturns=[],
                       retryBeforeReturns=case == 'kindle-retry', status='passed', reason=None,
                       pickupIds=[row['id'] for row in prepared[-1]['resources'] if row['source'] == 'crate'],
                       returnIds=[row['id'] for row in receipts[-1]['resources'] if row['sourceCount']])
         del result['case']
+        if case in ignition.PETROL_STOPS:
+            result['tokenCancelled'] = self.selection['mode'] == 'toolkit'
+        if restoration and case in ignition.PETROL_CASES:
+            petrol = next(row for row in receipts[-1]['resources'] if row['role'] == 'petrol')
+            result['petrolReturns'] = [dict(id=petrol['id'], nativeTransfer=True, fromRoot=True, toSource=True,
+                groupCleanup=True, progress=True, afterIgnition=True, beforeTail=True, transferCount=1)]
+        if restoration and case in ignition.PETROL_CASES and self.selection['kind'] == 'mp':
+            result['petrolAuthority'] = dict(transaction=7, kind=action, token='01234567-89ab-cdef-0123-456789abcdef',
+                                            completed=True, petrolOutcome='completed', nativeRemoved=True)
         if stopped:
             result['stopDelta'] = .02
-        if case == 'kindle-retry':
+        if case == 'kindle-retry' or restoration and case in ignition.PETROL_CASES:
             count = result['attempts'] if self.selection['mode'] == 'toolkit' else 0
             result['nativeCompletion'] = dict(perform=count, complete=count if self.selection['kind'] == 'sp' else 0, flush=count)
         return copy.deepcopy((result, prepared, receipts))
@@ -102,7 +117,83 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         self.assertEqual(outcome['outcome']['targetKind'], self.evidence(case)[0]['targetKind'])
                         self.assertEqual(outcome['outcome']['nativeDuration'], 1500 if case in
                                          ('kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle') else 20 if case in
-                                         ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol') else 100)
+                                         ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', *ignition.PETROL_STOPS) else 100)
+
+    def test_completion_owned_petrol_return_requires_native_order_once_and_exact_authority(self):
+        self.selection['options'] = {'petrol_restoration': True}
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            for case in ignition.PETROL_CASES:
+                evidence = self.evidence(case)
+                with self.subTest(kind=kind, case=case):
+                    self.assertEqual(self.verify(evidence)[0], [])
+                for key, value in (('nativeTransfer', False), ('fromRoot', False), ('toSource', False),
+                                   ('groupCleanup', False), ('progress', False), ('afterIgnition', False),
+                                   ('beforeTail', False), ('transferCount', 0), ('transferCount', 2),
+                                   ('transferCount', True), ('id', True)):
+                    mutated = copy.deepcopy(evidence)
+                    mutated[0]['petrolReturns'][0][key] = value
+                    with self.subTest(kind=kind, case=case, key=key, value=value):
+                        self.assertTrue(self.verify(mutated)[0])
+                for change in ('missing', 'duplicate', 'root', 'authority-root', 'tail-order', 'completion', 'return-id'):
+                    mutated = copy.deepcopy(evidence)
+                    result, _, receipts = mutated
+                    if change == 'missing': result.pop('petrolReturns')
+                    elif change == 'duplicate': result['petrolReturns'] *= 2
+                    elif change in ('root', 'authority-root'):
+                        receipts[-1]['resources'][-1].update(sourceCount=0, rootCount=1)
+                        if change == 'root': result['resources'][-1].update(sourceCount=0, rootCount=1)
+                    elif change == 'tail-order': result['returnedBeforeTail'] = False
+                    elif change == 'completion':
+                        if kind == 'sp': result['nativeCompletion']['flush'] = 0
+                        else: result['petrolAuthority']['petrolOutcome'] = 'unfinished'
+                    else: result['returnIds'].remove(result['petrolReturns'][0]['id'])
+                    with self.subTest(kind=kind, case=case, change=change): self.assertTrue(self.verify(mutated)[0])
+
+    def test_host_petrol_return_requires_correlated_terminal_payment_and_native_removal(self):
+        self.selection.update(kind='mp', mods=list(fire.MODS), options={'petrol_restoration': True})
+        evidence = self.evidence('last-match')
+        # Host may use its protected native stop instead of client perform.
+        evidence[0].pop('nativeCompletion')
+        self.assertEqual(self.verify(evidence)[0], [])
+        for key, value in (('transaction', 0), ('transaction', True), ('transaction', 128),
+                           ('transaction', -129), ('kind', 'ISBBQLightFromPetrol'), ('token', ''),
+                           ('token', 'x' * 36), ('completed', False), ('completed', 1),
+                           ('petrolOutcome', 'unfinished'), ('petrolOutcome', 'unavailable'),
+                           ('nativeRemoved', False), ('nativeRemoved', 1)):
+            mutated = copy.deepcopy(evidence)
+            mutated[0]['petrolAuthority'][key] = value
+            with self.subTest(key=key, value=value): self.assertTrue(self.verify(mutated)[0])
+        for value in (None, {}, [], True):
+            mutated = copy.deepcopy(evidence)
+            mutated[0]['petrolAuthority'] = value
+            with self.subTest(value=value): self.assertTrue(self.verify(mutated)[0])
+
+    def test_petrol_stop_preserves_both_exact_borrowed_items_and_has_no_effect_or_tail(self):
+        self.selection['options'] = {'petrol_restoration': True}
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                self.selection.update(kind=kind, mode=mode)
+                for case in ignition.PETROL_STOPS:
+                    evidence = self.evidence(case)
+                    with self.subTest(kind=kind, mode=mode, case=case): self.assertEqual(self.verify(evidence)[0], [])
+                    for change in ('lit', 'fuel', 'match', 'petrol', 'returned', 'tail', 'stop', 'return-transfer'):
+                        mutated = copy.deepcopy(evidence)
+                        result, _, receipts = mutated
+                        if change == 'lit': result['lit'] = receipts[-1]['lit'] = True
+                        elif change == 'fuel': result['fuel'] = receipts[-1]['fuel'] = 359
+                        elif change == 'match':
+                            result['resources'][0]['uses'] = receipts[-1]['resources'][0]['uses'] = 1
+                        elif change == 'petrol':
+                            result['resources'][1]['amount'] = receipts[-1]['resources'][1]['amount'] = 1.9
+                        elif change == 'returned':
+                            result['resources'][1].update(sourceCount=1, rootCount=0)
+                            receipts[-1]['resources'][1].update(sourceCount=1, rootCount=0)
+                        elif change == 'tail': result['tailRead'] = receipts[-1]['tailRead'] = True
+                        elif change == 'stop': result['stopDelta'] = .2
+                        else: result['petrolReturns'] = [{'id': 101}]
+                        with self.subTest(kind=kind, mode=mode, case=case, change=change):
+                            self.assertTrue(self.verify(mutated)[0])
 
     def test_kindle_stop_requires_pre_effect_boundary_and_no_returns(self):
         for stop_delta in (None, 0, .2):
@@ -637,6 +728,15 @@ class FirePlacementTimelineTests(unittest.TestCase):
                     self.assertEqual(self.verify(self.evidence())['issues'], [])
         self.selection.update(cases=list(fire.FUEL_CASES), mode='native')
         self.assertEqual(self.verify(self.evidence())['issues'], ['native-missing-target'])
+
+    def test_restoration_profile_in_grouped_sp_and_host_report(self):
+        self.selection.update(mods=list(fire.MODS), options={'petrol_restoration': True},
+                              cases=list(ignition.PETROL_CASES + ignition.PETROL_STOPS))
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            with self.subTest(kind=kind):
+                fire.validate(self.selection)
+                self.assertEqual(self.verify(self.evidence())['issues'], [])
 
     def test_missing_duplicate_foreign_trial_and_actor_placements_fail(self):
         self.selection['cases'] = ['kindle-retry']

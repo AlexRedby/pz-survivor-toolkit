@@ -1,17 +1,22 @@
 """Exact native ignition trials; expected vanilla queue failures remain per case."""
 import math
+import re
 
 CASES = ['literature', 'petrol', 'last-match', 'bbq-fuel', 'bbq-literature', 'bbq-petrol', 'bbq-kindle',
-         'fireplace-fuel', 'fireplace-literature', 'fireplace-petrol', 'fireplace-kindle', 'kindle-retry', 'kindle-stop']
+         'fireplace-fuel', 'fireplace-literature', 'fireplace-petrol', 'fireplace-kindle', 'kindle-retry', 'kindle-stop', 'petrol-stop', 'bbq-petrol-stop', 'fireplace-petrol-stop']
 ACTIONS = {'literature': ('ISLightFromLiterature', 100), 'petrol': ('ISLightFromPetrol', 20),
            'last-match': ('ISLightFromPetrol', 20), 'kindle-stop': ('ISLightFromKindle', 1500),
            'kindle-retry': ('ISLightFromKindle', 1500),
            'bbq-fuel': ('ISBBQAddFuel', 100), 'bbq-literature': ('ISBBQLightFromLiterature', 100),
            'bbq-petrol': ('ISBBQLightFromPetrol', 20), 'bbq-kindle': ('ISBBQLightFromKindle', 1500),
            'fireplace-fuel': ('ISBBQAddFuel', 100), 'fireplace-literature': ('ISBBQLightFromLiterature', 100),
+           'petrol-stop': ('ISLightFromPetrol', 20), 'bbq-petrol-stop': ('ISBBQLightFromPetrol', 20),
+           'fireplace-petrol-stop': ('ISBBQLightFromPetrol', 20),
            'fireplace-petrol': ('ISBBQLightFromPetrol', 20), 'fireplace-kindle': ('ISBBQLightFromKindle', 1500)}
 RESOURCE_FIELDS = {'role', 'id', 'kind', 'sourceCount', 'rootCount', 'condition', 'uses', 'amount', 'consumed'}
 PETROL_CASES = ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol')
+PETROL_STOPS = ('petrol-stop', 'bbq-petrol-stop', 'fireplace-petrol-stop')
+RETURN_FIELDS = {'id', 'nativeTransfer', 'fromRoot', 'toSource', 'groupCleanup', 'progress', 'afterIgnition', 'beforeTail', 'transferCount'}
 TIDY_FIELDS = {'id', 'sessionId', 'nativeTransfer', 'fromRoot', 'toSource', 'groupCleanup', 'progress', 'tailRead', 'tokenCancelled'}
 
 
@@ -41,7 +46,7 @@ def _same_resources(left, right):
     return True
 
 
-def _profile(case, roles):
+def _profile(case, roles, restoration=False):
     # kind, initial uses, amount, use debit, fluid debit, consumed, optional, return, source
     if case in ('bbq-fuel', 'fireplace-fuel'):
         return {'fuel': ('Base.Log', 0, 0, 0, 0, True, False, False, 'crate')}
@@ -58,12 +63,15 @@ def _profile(case, roles):
             return {}
         result.update({role: ('Base.WoodenStick2', 0, 0, 0, 0, False, True, False, 'root') for role in reserves})
         return result
+    if case in PETROL_STOPS:
+        return {'starter': ('Base.Matches', 2, 0, 0, 0, False, False, False, 'crate'),
+                'petrol': ('Base.PetrolCan', 0, 2, 0, 0, False, False, False, 'crate')}
     last = case in ('last-match', 'bbq-petrol', 'fireplace-petrol')
     result = {'starter': ('Base.Matches', 1 if last else 2, 0, 1, 0, last, False, True, 'crate')}
     if case in ('literature', 'bbq-literature', 'fireplace-literature'):
         result['tinder'] = ('Base.SheetPaper2', 0, 0, 0, 0, True, False, False, 'crate')
     else:
-        result['petrol'] = ('Base.PetrolCan', 0, 2, 0, 0.1, False, False, False, 'crate')
+        result['petrol'] = ('Base.PetrolCan', 0, 2, 0, 0.1, False, False, restoration, 'crate')
     return result
 
 
@@ -74,7 +82,7 @@ def _tidy_ids(case, prepared, ids):
     return not ids or case in PETROL_CASES and ids == petrol
 
 
-def _resources(case, prepared, received, enabled, tidy_return_ids, failed_kindle=False):
+def _resources(case, prepared, received, enabled, tidy_return_ids, failed_kindle=False, restoration=False):
     issues = []
     if not isinstance(prepared, list) or not isinstance(received, list):
         return ['Ignition resources must be arrays']
@@ -83,7 +91,7 @@ def _resources(case, prepared, received, enabled, tidy_return_ids, failed_kindle
     roles = [row.get('role') for row in prepared]
     if any(not isinstance(role, str) for role in roles) or len(set(roles)) != len(roles):
         return ['Missing or duplicate ignition resource role']
-    profile = _profile(case, roles)
+    profile = _profile(case, roles, restoration)
     if set(roles) != set(profile) or not profile:
         return ['Ignition resource profile differs']
     if not _ids([row.get('id') for row in prepared]) or not _ids([row.get('id') for row in received]):
@@ -115,7 +123,7 @@ def _resources(case, prepared, received, enabled, tidy_return_ids, failed_kindle
         if not gone:
             tidy_return = role == 'petrol' and spec.get('id') in tidy_return_ids
             must_source = enabled and returned and not failed_kindle or tidy_return
-            must_root = case == 'kindle-stop' or failed_kindle or source == 'root' or role == 'petrol' and not tidy_return
+            must_root = case in ('kindle-stop', *PETROL_STOPS) or failed_kindle or source == 'root' or role == 'petrol' and not restoration and not tidy_return
             if must_source and (actual['sourceCount'], actual['rootCount']) != (1, 0):
                 issues.append('Ignition borrowed resource was not returned: ' + role)
             if must_root and (actual['sourceCount'], actual['rootCount']) != (0, 1):
@@ -143,7 +151,9 @@ def verify_case(case, selection, result, preparedList, receiptsList):
             or [row.get('trial') for row in receipts] != expected_trials):
         return ['Ignition trials are missing, duplicated or out of order'], outcome, None
     enabled = selection.get('mode') == 'toolkit'
-    interrupted = case == 'kindle-stop'
+    restoration = enabled and selection.get('options', {}).get('petrol_restoration') is True
+    petrol_restoration = restoration and case in PETROL_CASES
+    interrupted = case == 'kindle-stop' or case in PETROL_STOPS
     action, duration = ACTIONS[case]
     target_kind = 'fireplace' if case.startswith('fireplace-') else 'bbq' if case.startswith('bbq-') else 'campfire'
     if result.get('targetKind') != target_kind:
@@ -152,14 +162,14 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         issues.append('Ignition action type/duration differs')
     if type(result.get('attempts')) is not int or result['attempts'] < (2 if case == 'kindle-retry' else 1):
         issues.append('Ignition native attempt count does not prove the case')
-    if case == 'kindle-retry':
+    if case == 'kindle-retry' or petrol_restoration and selection.get('kind') == 'sp':
         completion = result.get('nativeCompletion')
         count = result.get('attempts') if enabled else 0
         expected = {'perform': count, 'complete': count if selection.get('kind') == 'sp' else 0, 'flush': count}
         if (not isinstance(completion, dict) or set(completion) != set(expected)
                 or any(type(completion.get(key)) is not int or completion[key] != value for key, value in expected.items())):
             issues.append('Ignition native Kindle completion phases differ')
-    if type(result.get('petrolBeforeTail')) is not bool or enabled and case in PETROL_CASES and result.get('petrolBeforeTail') is not True:
+    if type(result.get('petrolBeforeTail')) is not bool or enabled and case in PETROL_CASES and result.get('petrolBeforeTail') is not (not petrol_restoration):
         issues.append('Ignition retained petrol before reader proof differs')
     final = receipts[-1]
     final_resources = final.get('resources')
@@ -167,6 +177,8 @@ def verify_case(case, selection, result, preparedList, receiptsList):
                    and final.get('lit') is False and isinstance(final_resources, list)
                    and any(isinstance(row, dict) and row.get('role') == 'stick' and row.get('consumed') is True
                            for row in final_resources))
+    if case in PETROL_STOPS and enabled and result.get('tokenCancelled') is not True:
+        issues.append('Interrupted petrol operation was not cancelled')
     if interrupted and (result.get('attempts') != 1 or not _number(result.get('stopDelta'))
                         or not 0 < result['stopDelta'] < .1 or result.get('tailProgress') is not False
                         or result.get('returnedBeforeTail') is not False):
@@ -206,12 +218,12 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         if not _tidy_ids(case, resources, tidy_ids):
             issues.append('Ignition authoritative Tidy return IDs differ')
             tidy_ids = []
-        issues.extend(_resources(case, resources, receipt.get('resources'), enabled, tidy_ids, kindle_stop))
+        issues.extend(_resources(case, resources, receipt.get('resources'), enabled, tidy_ids, kindle_stop, restoration))
         if isinstance(resources, list) and any(isinstance(row, dict) and row.get('id') == spec.get('book') for row in resources):
             issues.append('Ignition reader and resource IDs overlap')
         initial, expected_fuel = spec.get('initialFuel'), spec.get('expectedFuel')
         if (not _number(initial) or initial < 0 or not _number(expected_fuel) or expected_fuel <= 0
-                or case in ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', 'kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle') and not _close(initial, expected_fuel)
+                or case in ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', 'kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle', *PETROL_STOPS) and not _close(initial, expected_fuel)
                 or case in ('literature', 'bbq-literature', 'fireplace-literature', 'bbq-fuel', 'fireplace-fuel') and _number(initial) and _number(expected_fuel) and expected_fuel <= initial):
             issues.append('Ignition prepared fuel effect differs')
         exhausted = case == 'kindle-retry' and receipt.get('lit') is False
@@ -231,7 +243,7 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         unlit_kindle = case in ('bbq-kindle', 'fireplace-kindle') and receipt.get('lit') is False
         if unlit_kindle and (not _close(receipt.get('effectFuel'), initial) or not _close(receipt.get('fuel'), initial)):
             issues.append('Unlit Kindle trial changed the initial fuel')
-        lit = case not in ('bbq-fuel', 'fireplace-fuel', 'kindle-stop') and not exhausted and not unlit_kindle
+        lit = case not in ('bbq-fuel', 'fireplace-fuel', 'kindle-stop', *PETROL_STOPS) and not exhausted and not unlit_kindle
         if type(receipt.get('lit')) is not bool or receipt['lit'] != lit or not _close(receipt.get('effectFuel'), expected_fuel):
             issues.append('Ignition authoritative lit/first fuel effect differs')
         final_fuel = receipt.get('fuel')
@@ -256,6 +268,8 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         issues.append('Ignition Tidy return proof IDs differ')
     if tidy_returns and (not isinstance(selection.get('mods'), list) or 'P4TidyUpMeister' not in selection['mods']):
         issues.append('Ignition Tidy return requires the selected P4 mod')
+    if petrol_restoration and tidy_returns:
+        issues.append('Completion-owned petrol return cannot use a post-reader P4 restore')
     for proof in tidy_returns:
         if (set(proof) != TIDY_FIELDS or type(proof.get('sessionId')) is not int or proof['sessionId'] <= 0
                 or any(proof.get(key) is not True for key in ('nativeTransfer', 'fromRoot', 'toSource', 'progress'))
@@ -264,13 +278,34 @@ def verify_case(case, selection, result, preparedList, receiptsList):
                 or type(proof.get('tokenCancelled')) is not bool or proof['tokenCancelled'] != result.get('tokenCancelled')
                 or enabled and (proof.get('tailRead') is not True or proof.get('tokenCancelled') is not False)):
             issues.append('Ignition exact native Tidy return provenance differs')
+    if petrol_restoration and selection.get('kind') == 'mp':
+        proof = result.get('petrolAuthority')
+        if (not isinstance(proof, dict) or set(proof) != {'transaction', 'kind', 'token', 'completed', 'petrolOutcome', 'nativeRemoved'}
+                or type(proof.get('transaction')) is not int or not -128 <= proof['transaction'] <= 127 or proof['transaction'] == 0
+                or proof.get('kind') != action or type(proof.get('token')) is not str
+                or re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', proof['token']) is None
+                or proof.get('completed') is not True or proof.get('petrolOutcome') != 'completed'
+                or proof.get('nativeRemoved') is not True):
+            issues.append('Ignition correlated Host petrol authority completion differs')
+    if petrol_restoration:
+        petrol_ids = [row.get('id') for row in final_spec.get('resources', [])
+                      if isinstance(row, dict) and row.get('role') == 'petrol'] if isinstance(final_spec.get('resources'), list) else []
+        returns = result.get('petrolReturns')
+        if (not isinstance(returns, list) or len(returns) != 1 or not isinstance(returns[0], dict)
+                or set(returns[0]) != RETURN_FIELDS or [returns[0].get('id')] != petrol_ids
+                or type(returns[0].get('id')) is not int
+                or any(returns[0].get(key) is not True for key in RETURN_FIELDS - {'id', 'transferCount'})
+                or type(returns[0].get('transferCount')) is not int or returns[0]['transferCount'] != 1):
+            issues.append('Ignition exact completion-owned petrol return proof differs')
+    elif case in PETROL_STOPS and (result.get('petrolReturns') != [] or result.get('tidyReturns') != []):
+        issues.append('Interrupted petrol must not have return transfers')
     for key in ('bookId', 'lit', 'tailRead'):
         if type(result.get(key)) is not type(final.get(key)) or result.get(key) != final.get(key):
             issues.append('Ignition client differs from authoritative receipt: ' + key)
     for key in ('effectFuel', 'fuel'):
         if not _close(result.get(key), final.get(key)):
             issues.append('Ignition client differs from authoritative receipt: ' + key)
-    issues.extend(_resources(case, final_spec.get('resources'), result.get('resources'), enabled, tidy_ids, kindle_stop))
+    issues.extend(_resources(case, final_spec.get('resources'), result.get('resources'), enabled, tidy_ids, kindle_stop, restoration))
     if not _same_resources(result.get('resources'), final.get('resources')):
         issues.append('Ignition client resources differ from the final receipt')
     specs = final_spec.get('resources', [])
@@ -296,8 +331,12 @@ def verify_case(case, selection, result, preparedList, receiptsList):
     outcome['outcome'] = {key: result.get(key) for key in ('trial', 'targetKind', 'actionType', 'nativeDuration', 'attempts', 'bookId', 'resources',
                           'lit', 'effectFuel', 'fuel', 'tailRead', 'returnedBeforeTail', 'retryBeforeReturns', 'pickupIds', 'returnIds',
                           'tokenCancelled', 'petrolBeforeTail', 'tidyReturnIds', 'tidyReturns')}
+    if petrol_restoration and selection.get('kind') == 'mp':
+        outcome['outcome']['petrolAuthority'] = result.get('petrolAuthority')
+    if petrol_restoration or case in PETROL_STOPS:
+        outcome['outcome']['petrolReturns'] = result.get('petrolReturns')
     if interrupted:
         outcome['outcome']['stopDelta'] = result.get('stopDelta')
-    if case == 'kindle-retry':
+    if case == 'kindle-retry' or petrol_restoration and selection.get('kind') == 'sp':
         outcome['outcome']['nativeCompletion'] = result.get('nativeCompletion')
     return issues, outcome, reason

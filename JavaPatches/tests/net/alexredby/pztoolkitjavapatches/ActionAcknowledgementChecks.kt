@@ -44,8 +44,13 @@ object ActionAcknowledgementChecks {
         lateinit var order: ArrayList<String>
         var fail = false
         var canceled = 0
+        var stats = 0
 
         override fun isFullyConnected(): Boolean = true
+
+        override fun getPacket(type: PacketTypes.PacketType): zombie.network.packets.INetworkPacket =
+            if (type == PacketTypes.PacketType.ItemStats) zombie.network.packets.ItemStatsPacket()
+            else super.getPacket(type)
 
         override fun startPacket(): ByteBufferWriter {
             bytes.clear()
@@ -57,14 +62,16 @@ object ActionAcknowledgementChecks {
         }
 
         override fun endPacket(priority: Int, reliability: Int, channel: Byte) {
-            require(
-                reliability == 3 && channel.toInt() == 1,
-                "receipt/native action lost ordered channel 1",
-            )
             bytes.flip()
             val reader = ByteBufferReader(bytes)
             reader.getByte()
             val type = reader.getShort()
+            if (type == PacketTypes.PacketType.ItemStats.id) {
+                require(reliability == 3 && channel.toInt() == 0, "native item stats lost ordered channel 0")
+                stats++
+                return
+            }
+            require(reliability == 3 && channel.toInt() == 1, "receipt/native action lost ordered channel 1")
             if (type == PacketTypes.PacketType.ClientCommand.id) {
                 val module = reader.getUTF()
                 val command = reader.getUTF()
@@ -416,6 +423,7 @@ object ActionAcknowledgementChecks {
         ShearOutcomeChecks.run(player, other, first)
         HutchCleaningOutcomeChecks.run(player, first)
         LureOutcomeChecks.run(player, first)
+        PetrolIgnitionOutcomeChecks.run(player, other, first)
         require(
             (field(ActionAcknowledgementLogic::class.java, "tokens").get(null) as Map<*, *>)
                 .isEmpty(),

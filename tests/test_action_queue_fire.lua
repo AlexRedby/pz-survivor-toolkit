@@ -609,6 +609,71 @@ for _, mp in ipairs({false,true}) do
     assert(math.abs(petrol.fluid.amount-0.9)<0.00001 and starter.used==1 and camp.isLit)
 end
 client=false
+-- Capture the existing settlement binding at the real Fire producer boundary.
+-- Stock complete runs once. A false payment or a stale Host replica earns no return.
+do
+    local toolkit = PZSurvivorToolkit
+    local captured
+    toolkit.Settings.automaticRestoration = function() return true end
+    toolkit.ActionQueueWorldScrap = {petrol=function(callback, _, targetState, binding, ...)
+        targetState.binding=binding
+        captured = {target=targetState, binding=binding}
+        return callback(...)
+    end}
+    local witness
+    toolkit.ActionQueueAcknowledgements = {petrolOutcome=function() return witness end}
+    Fluid = Fluid or {Petrol={}}
+    for _, scenario in ipairs({'paid', 'already-lit', 'missing-debit', 'stopped', 'host', 'editor-off'}) do
+        client, enabled = scenario == 'host', scenario ~= 'editor-off'
+        reset()
+        local camp = fire()
+        local crate = container();containers=list({inventory,crate})
+        local starter, can = item('Matches',crate), item('Petrol',crate)
+        local fluid = {amount=1, contains=function(_, kind) return kind == Fluid.Petrol end,
+            getAmount=function(self) return self.amount end,
+            adjustAmount=function(self,value) if scenario~='missing-debit' then self.amount=value end end}
+        can.fluid=fluid
+        captured=nil
+        ISCampingMenu.onLightFromPetrol(player,starter,can,camp,ISLightFromPetrol)
+        if enabled then expand(q.queue[2]) end
+        local body, pickup, lighterReturn
+        for _,queued in ipairs(q.queue) do
+            if queued.Type=='ISLightFromPetrol' then body=queued end
+            if queued.item==can then pickup=queued end
+            if queued.item==starter and queued.srcContainer==inventory then lighterReturn=queued end
+        end
+        local binding, targetState = captured.binding, captured.target
+        assert(binding.matchesBody(body,targetState))
+        assert(binding.preparation(pickup,targetState)=='gear' and binding.preparation(lighterReturn,targetState)=='native-return')
+        pickups()
+        if scenario=='already-lit' then camp.isLit=true end
+        local snapshot=binding.observeStarted(body,targetState)
+        if scenario=='already-lit' then assert(snapshot==nil)
+        elseif client then
+            assert(snapshot)
+            camp.isLit=true
+            witness='completed'
+            assert(not binding.paid(body,targetState,snapshot,'completed',{}),'stale client volume cannot be returned')
+            fluid.amount=.9
+            assert(not binding.paid(body,targetState,snapshot,'canceled',{}),'canceled Host receipt granted payment')
+            witness=nil
+            assert(not binding.paid(body,targetState,snapshot,'completed',{}),'plain Done cannot prove payment')
+            witness='completed'
+            assert(binding.paid(body,targetState,snapshot,'completed',{}),'authenticated Host payment and sync were lost')
+        elseif scenario=='stopped' then
+            assert(snapshot and not binding.paid(body,targetState,snapshot),'started body cannot earn a refund')
+        else
+            assert(snapshot)
+            binding.observeCompleting(body,targetState,snapshot)
+            local success=body:complete()
+            binding.observeCompleted(body,targetState,snapshot,success)
+            assert(binding.paid(body,targetState,snapshot)==(scenario=='paid' or scenario=='editor-off'))
+            assert(camp.isLit and starter.used==1)
+        end
+    end
+    client, enabled=false,true
+    toolkit.Settings.automaticRestoration,toolkit.ActionQueueWorldScrap,toolkit.ActionQueueAcknowledgements=nil,nil,nil
+end
 -- Campfire native completion and missing native target/input skip predicates.
 reset();local camp=fire();log=item('Log');ISCampingMenu.onAddFuel(player,camp,'Base.Log',ISAddFuelAction,20);command=q.queue[2];expand(command)
 local action=q.queue[#q.queue];assert(api.supports(action) and not api.canSkip(action));action:complete();assert(camp.fuelAmt==100)

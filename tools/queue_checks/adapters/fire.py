@@ -20,6 +20,10 @@ def definitions():
 
 
 def validate(selection):
+    if type(selection.get('options', {}).get('petrol_restoration', False)) is not bool:
+        raise ValueError('Fire petrol_restoration must be boolean')
+    if selection.get('options', {}).get('petrol_restoration') is True and 'P4TidyUpMeister' in selection.get('mods', []):
+        raise ValueError('Fire petrol_restoration requires Toolkit ownership without P4')
     cases = selection.get('cases')
     if (not isinstance(cases, list) or not cases or cases != [case for case in CASES if case in cases]
             or selection.get('kind') not in ('sp', 'mp') or selection.get('mode') not in ('native', 'toolkit')

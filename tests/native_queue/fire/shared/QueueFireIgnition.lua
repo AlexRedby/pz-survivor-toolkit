@@ -2,6 +2,9 @@ local Test={cases={
  literature={mode='literature',class='ISLightFromLiterature',duration=100},
  petrol={mode='petrol',class='ISLightFromPetrol',duration=20},
  ['last-match']={mode='petrol',class='ISLightFromPetrol',duration=20,lastMatch=true},
+ ['petrol-stop']={mode='petrol',class='ISLightFromPetrol',duration=20,stop=true},
+ ['bbq-petrol-stop']={mode='petrol',class='ISBBQLightFromPetrol',duration=20,bbq=true,stop=true},
+ ['fireplace-petrol-stop']={mode='petrol',class='ISBBQLightFromPetrol',duration=20,bbq=true,fireplace=true,stop=true},
  ['kindle-stop']={mode='kindle',class='ISLightFromKindle',duration=1500,stop=true},
  ['kindle-retry']={mode='kindle',class='ISLightFromKindle',duration=1500,retry=true},
  ['bbq-fuel']={mode='fuel',class='ISBBQAddFuel',duration=100,bbq=true},
@@ -16,6 +19,7 @@ local Test={cases={
 local selection=require 'QueueTestSelection'
 local JSON=require 'QueueHealthEvents'
 local sessions,trials={},{}
+local restoration=selection.mode=='toolkit' and selection.options and selection.options.petrol_restoration==true
 local function count(container,id)
  local n=0
  for i=0,container:getItems():size()-1 do
@@ -69,7 +73,7 @@ function Test.prepare(player,case,target,proof,trial)
   if options.uses then item:setCurrentUses(options.uses) end
   if role=='petrol' then local fluid=assert(item:getFluidContainer());fluid:Empty();fluid:addFluid(Fluid.Petrol,2) end
   local resource={role=role,id=item:getID(),kind=kind,condition=item:getCondition(),initialUses=uses(item),initialAmount=amount(item),
-   expectedUse=options.use or 0,expectedAmountDelta=role=='petrol' and ZomboidGlobals.LightFromPetrolAmount or 0,
+   expectedUse=options.use or 0,expectedAmountDelta=role=='petrol' and not spec.stop and ZomboidGlobals.LightFromPetrolAmount or 0,
    consumed=options.consumed==true,optionalConsume=options.optional==true,returnToSource=options.returns==true,
    source=options.root and 'root' or 'crate'}
   state.resources[#state.resources+1]=resource
@@ -82,8 +86,8 @@ function Test.prepare(player,case,target,proof,trial)
   primary=add('tinder','Base.SheetPaper2',{consumed=true})
   add('starter','Base.Matches',{uses=2,use=1,returns=true})
  elseif spec.mode=='petrol' then
-  add('starter','Base.Matches',{uses=spec.lastMatch and 1 or 2,use=1,consumed=spec.lastMatch,returns=true})
-  add('petrol','Base.PetrolCan')
+  add('starter','Base.Matches',{uses=spec.lastMatch and 1 or 2,use=spec.stop and 0 or 1,consumed=spec.lastMatch,returns=not spec.stop})
+  add('petrol','Base.PetrolCan',{returns=restoration and not spec.stop})
  else
   add('plank','Base.PercedWood',{returns=not spec.stop})
   add('stick','Base.WoodenStick2',{optional=not spec.stop,returns=not spec.stop})
@@ -153,7 +157,7 @@ function Test.verify(player,case,tidyReturnIds)
     return nil,'ignition exact resource delta differs '..entry.role
    end
    local wantedSource=entry.source=='crate' and entry.returnToSource and enabled and not failedKindle or tidied[entry.id]
-   if wantedSource and sc~=1 or (state.spec.stop or failedKindle or entry.source=='root' or entry.role=='petrol' and not tidied[entry.id]) and rc~=1 then return nil,'ignition exact return differs '..entry.role..' source='..sc..' root='..rc end
+   if wantedSource and sc~=1 or (state.spec.stop or failedKindle or entry.source=='root' or entry.role=='petrol' and not entry.returnToSource and not tidied[entry.id]) and rc~=1 then return nil,'ignition exact return differs '..entry.role..' source='..sc..' root='..rc end
   end
   if entry.optionalConsume and not consumed then exhausted=false end
   resources[#resources+1]={role=entry.role,id=entry.id,kind=entry.kind,sourceCount=sc,rootCount=rc,
@@ -162,7 +166,8 @@ function Test.verify(player,case,tidyReturnIds)
  -- Native controls must report cancelled attempts even with unused reserve sticks.
  local unlitKindle=state.spec.mode=='kindle' and not lit(state) and fuel(state)==state.ids.initialFuel
   and (not enabled or not state.spec.retry or exhausted)
- if state.spec.stop and (lit(state) or fuel(state)~=state.ids.initialFuel) then return nil,'interrupted Kindle changed the fire' end
+ if state.spec.stop and (lit(state) or fuel(state)~=state.ids.initialFuel) then return nil,'interrupted ignition changed the fire' end
+ if state.spec.stop then state.effectFuel=state.ids.initialFuel end
  if unlitKindle then state.effectFuel=state.ids.initialFuel end
  if (lit(state)~=wantedLit and not unlitKindle) or state.effectFuel~=state.ids.expectedFuel then
   return nil,'native ignition/fuel effect differs lit='..tostring(lit(state))..' effectFuel='..tostring(state.effectFuel)
@@ -171,7 +176,7 @@ function Test.verify(player,case,tidyReturnIds)
  local book=root:getItemById(state.ids.book)
  if not book or book:getContainer()~=root then return nil,'ignition reader identity lost' end
  local read=book:getAlreadyReadPages()==book:getNumberOfPages()
- if state.spec.stop and read then return nil,'interrupted Kindle ran the queued reader' end
+ if state.spec.stop and read then return nil,'interrupted ignition ran the queued reader' end
  if enabled and not state.spec.stop and not read then return nil,'ignition independent reader incomplete' end
  local result={case=case,trial=state.ids.trial,bookId=state.ids.book,targetKind=targetKind(state),resources=resources,lit=lit(state),
   effectFuel=state.effectFuel,fuel=fuel(state),tailRead=read,tidyReturnIds=tidyReturnIds}

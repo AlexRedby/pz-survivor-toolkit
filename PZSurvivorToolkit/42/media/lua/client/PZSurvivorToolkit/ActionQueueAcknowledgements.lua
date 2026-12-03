@@ -250,7 +250,8 @@ local function current(queue, action)
         and getSpecificPlayer(character:getPlayerNum()) == character and not character:isDead()
 end
 
-local outcomeFields = {ISShearAnimal = 'shearOutcome', ISHutchCleanFloor = 'hutchOutcome', ISLureAnimal = 'lureOutcome'}
+local outcomeFields = {ISShearAnimal = 'shearOutcome', ISHutchCleanFloor = 'hutchOutcome', ISLureAnimal = 'lureOutcome',
+    ISLightFromPetrol = 'petrolOutcome', ISBBQLightFromPetrol = 'petrolOutcome'}
 local function receive(module, command, args)
     if module ~= 'PZSurvivorToolkitActions' or command ~= 'State' or not isClient()
         or type(args) ~= 'table' or args.protocol ~= 1 or type(args.player) ~= 'number'
@@ -391,4 +392,8 @@ end
 function Acknowledgements.shearOutcome(action, record) return effectOutcome(action, record, 'ISShearAnimal') end
 function Acknowledgements.hutchOutcome(action, record) return effectOutcome(action, record, 'ISHutchCleanFloor') end
 function Acknowledgements.lureOutcome(action, record) return effectOutcome(action, record, 'ISLureAnimal') end
+function Acknowledgements.petrolOutcome(action, record)
+    local kind = action and action.Type
+    if kind == 'ISLightFromPetrol' or kind == 'ISBBQLightFromPetrol' then return effectOutcome(action, record, kind) end
+end
 return Acknowledgements

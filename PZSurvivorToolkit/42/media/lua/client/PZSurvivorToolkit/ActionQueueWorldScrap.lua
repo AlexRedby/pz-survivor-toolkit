@@ -19,6 +19,7 @@ local clientTools={
     groundAction={paid=true,nativeOutcome=true,workTool=true},
     construction={paid=true,nativeOutcome=true,workTool=true},
     tire={paid=true,nativeOutcome=true},
+    petrol={paid=true,nativeOutcome=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
     firearm={paid=true,nativeOutcome=true},
@@ -284,7 +285,13 @@ local function install()
             -- Host replication may already contain the paid amount by client
             -- perform. Its start snapshot plus authenticated terminal owns the
             -- result; SP also checks the dose immediately before native payment.
-            if not isClient() and phase=='complete' then observeCleaner(action);observeGround(action) end
+            if not isClient() and phase=='complete' then
+                observeCleaner(action);observeGround(action)
+                local episode=action[bodyMarker]
+                if episode and episode.mode=='petrol' and episode.paidSnapshot and not episode.stopped then
+                    episode.target.binding.observeCompleting(action,episode.target,episode.paidSnapshot)
+                end
+            end
             return action[bodyMarker]~=nil or action[childMarker]~=nil
         end,
         finish=function(action,phase,succeeded)
@@ -294,8 +301,9 @@ local function install()
             end
             local episode=action[bodyMarker]
             if episode and episode.clientTool then
-                if phase=='complete' and succeeded==true and episode.mode=='vehiclePart' and episode.paidSnapshot then
-                    episode.target.binding.observeCompleted(action,episode.target,episode.paidSnapshot)
+                if phase=='complete' and (episode.mode=='vehiclePart' or episode.mode=='petrol') and episode.paidSnapshot
+                    and (succeeded==true or episode.mode=='petrol') then
+                    episode.target.binding.observeCompleted(action,episode.target,episode.paidSnapshot,succeeded)
                 end
                 if phase=='perform' and action==episode.body and succeeded==true then
                     episode.completed=(not episode.clientTool.paid or episode.paidSnapshot~=nil) and (not episode.clientTool.vehicle or (action.part==episode.target.object
@@ -579,6 +587,11 @@ local function observe(action)
     local toolBody=tool and kind==(tool.body or episode.target.binding.body)
     if tool and tool.paid and not toolBody then
         local disposition=episode.target.binding.preparation(action,episode.target)
+        if disposition=='native-return' and episode.mode=='petrol' and episode.body
+            and not episode.trailingReturn and action.toolkitQueueOperation==episode.body.toolkitQueueOperation then
+            episode.trailingReturn=action
+            return
+        end
         if disposition=='ignore' then
             if episode.mode=='vehiclePart' and kind=='ISCloseVehicleDoor' and episode.body then episode.trailingClose=action end
             return
@@ -805,7 +818,7 @@ local function observe(action)
             or not policy.isOrdinaryTransfer(action) or actor:isEquipped(item) then return end
         local worldParent,worldSquare
         if not policy.isCarriedContainer(source,actor) then
-            if episode.mode~='vehiclePart' then return end
+            if episode.mode~='vehiclePart' and episode.mode~='petrol' then return end
             worldParent=episode.target.binding.worldSource(source,actor)
             if not worldParent then return end
             worldSquare=worldParent:getSquare()
@@ -1206,6 +1219,8 @@ local function restoreMember(episode,member,parent)
     return effect
 end
 local function notEquipped(episode,loan)
+    -- The stock petrol producer already owns the starter's return.
+    if episode.mode=='petrol' and loan.item.id~=episode.target.can.id then return false end
     if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
     if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
@@ -1307,7 +1322,7 @@ local function finish(episode)
     if head and head._isAddingActions and type(head._numAddedActions)=="number" then last = 1 + head._numAddedActions end
     if episode.previous then
         if queue.current~=episode.previous or queue.queue[1]~=episode.previous or queue:indexOf(body)<2 then return end
-    elseif queue.queue[last]~=(episode.trailingClose or episode.bodyGate or body) then return end
+    elseif queue.queue[last]~=(episode.trailingClose or episode.trailingReturn or episode.bodyGate or body) then return end
     local parent
     parent=command(episode,function()
         if episode.attachmentRemaining then
@@ -1425,6 +1440,14 @@ function Scrap.vehiclePart(callback,actor,target,binding,...)
     if not Proof.closure(binding.observeCompleted,'ActionQueueVehicleParts.lua')
         or not Proof.closure(binding.worldSource,'ActionQueueVehicleParts.lua') then return callback(...) end
     return runBoundTool('vehiclePart','ActionQueueVehicleParts.lua',callback,actor,target,binding,...)
+end
+
+function Scrap.petrol(callback,actor,target,binding,...)
+    local source='ActionQueueFire.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted','worldSource','resultVisible'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('petrol',source,callback,actor,target,binding,...)
 end
 
 function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
@@ -2025,6 +2048,10 @@ local function removedTarget(episode,action)
         return bag~=nil and episode.groundAmount~=nil and episode.groundDose~=nil
             and math.abs(bag:getCurrentUsesFloat()-episode.groundAmount-episode.groundDose)<0.000001
     end
+    if episode.mode=='petrol' then
+        return action==episode.body and episode.paidSnapshot and native(action,episode)
+            and episode.target.binding.resultVisible(action,episode.target)
+    end
     if cleaning(episode) then
         -- A last-dose ItemStats packet can precede both the cleaned square and
         -- Done. Preserve only this started native action while its exact
@@ -2084,7 +2111,13 @@ local function preserveRemovedTarget(episode,action,queue)
     -- another stop, perform the body, or grant generic cancellation/edit rights.
     if not lifecycle.prepareStop(queue,action,'scrap-target-completion','action') then return false end
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
-    return episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
+    local waiting=episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
+    if waiting and episode.mode=='petrol' then
+        -- The client may stop on replicated ignition/last-match consumption
+        -- before seeing Done. The same receipt still has to prove real payment.
+        episode.completed=true
+    end
+    return waiting
 end
 function Scrap.stopped(action,queue)
     local episode=action[bodyMarker] or action[memberMarker] or action[childMarker]

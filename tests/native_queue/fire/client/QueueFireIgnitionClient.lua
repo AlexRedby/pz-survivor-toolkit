@@ -11,28 +11,31 @@ local priorTailFailure=false
 local enabled=selection.mode=='toolkit'
 local hasP4=false
 for _,mod in ipairs(selection.mods) do if mod=='P4TidyUpMeister' then hasP4=true end end
+local restoration=enabled and selection.options and selection.options.petrol_restoration==true
+local function restoring()return restoration and state and Test.cases[state.case].mode=='petrol' and not Test.cases[state.case].stop end
 local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
 local begin,finish,flush=lifecycle.begin,lifecycle.finish,lifecycle.flush
 local function observed(action)
- return state and state.case=='kindle-retry' and action and action.Type=='ISLightFromKindle'
+ return state and action and (state.case=='kindle-retry' and action.Type=='ISLightFromKindle'
+  or restoring() and selection.kind=='sp' and action.Type==Test.cases[state.case].class)
 end
 lifecycle.begin=function(action,phase)
  local active=begin(action,phase)
  if not observed(action) then return active end
- assert(active==enabled,'wrong native Kindle completion boundary mode')
+ assert(active==enabled,'wrong native ignition completion boundary mode')
  if not active then return active end
  local queue=ISTimedActionQueue.queues[action.character]
  assert(action.character==getPlayer() and queue and queue.current==action and queue.queue[1]==action
-  and lifecycle.current(action.character)==action and action.action,'native Kindle completion ownership missing')
+  and lifecycle.current(action.character)==action and action.action,'native ignition completion ownership missing')
  local record=state.completionActions[action]
  if phase=='perform' then
-  assert(not record,'duplicate native Kindle perform boundary')
+  assert(not record,'duplicate native ignition perform boundary')
   record={native=action.action};state.completionActions[action]=record
  else
   assert(phase=='complete' and selection.kind=='sp' and record and record.perform=='finished',
-   'native Kindle complete preceded perform or ran on the client')
+   'native ignition complete preceded perform or ran on the client')
  end
- assert(record.native==action.action and not record[phase],'duplicate or replaced native Kindle completion phase')
+ assert(record.native==action.action and not record[phase],'duplicate or replaced native ignition completion phase')
  record[phase]='begun'
  return active
 end
@@ -40,7 +43,7 @@ lifecycle.finish=function(action,phase,succeeded)
  finish(action,phase,succeeded)
  if not observed(action) or not enabled then return end
  local record=state.completionActions[action]
- assert(record and record[phase]=='begun' and succeeded,'native Kindle completion phase did not finish once')
+ assert(record and record[phase]=='begun' and succeeded,'native ignition completion phase did not finish once')
  record[phase]='finished';state.nativeCompletion[phase]=state.nativeCompletion[phase]+1
 end
 lifecycle.flush=function(queue)
@@ -51,18 +54,27 @@ lifecycle.flush=function(queue)
  local outcome,finished=flush(queue)
  if record and outcome=='completed' then
   assert(finished==action and not record.flushed and absent and record.perform=='finished'
-   and (selection.kind=='mp' or record.complete=='finished'),'native Kindle flushed before completion/removal or twice')
-  assert(not tailStarted,'independent reader started before native Kindle completion')
+   and (selection.kind=='mp' or record.complete=='finished'),'native ignition flushed before completion/removal or twice')
+  assert(not tailStarted,'independent reader started before native ignition completion')
   record.flushed=true;state.nativeCompletion.flush=state.nativeCompletion.flush+1
  end
  return outcome,finished
 end
 local function completionSettled()
- if state.case~='kindle-retry' then return end
+ if restoring() and selection.kind=='mp' then
+  local ack=PZSurvivorToolkit.ActionQueueAcknowledgements
+  local receipt=assert(state.petrolReceipt,'petrol native Started receipt absent')
+  assert(ack.petrolOutcome(state.first,receipt)=='completed','petrol correlated authority completion absent')
+  assert(not state.first.character:getCharacterActions():contains(receipt.native),'petrol native body remains before return')
+  state.petrolAuthority={transaction=receipt.transaction,kind=receipt.kind,token=receipt.token,
+   completed=true,petrolOutcome='completed',nativeRemoved=true}
+  return
+ end
+ if state.case~='kindle-retry' and not restoring() then return end
  local count=enabled and state.attempts or 0
  assert(state.nativeCompletion.perform==count and state.nativeCompletion.complete==(selection.kind=='sp' and count or 0)
-  and state.nativeCompletion.flush==count,'native Kindle completion counts differ from real attempts')
- for _,record in pairs(state.completionActions) do assert(record.flushed,'native Kindle completion did not settle before reader') end
+  and state.nativeCompletion.flush==count,'native ignition completion counts differ from real attempts')
+ for _,record in pairs(state.completionActions) do assert(record.flushed,'native ignition completion did not settle before reader') end
 end
 function Client.response(command,value)
  if not state then return end
@@ -85,7 +97,7 @@ local function reset(case)
  trials[case]=(trials[case] or 0)+1
  state={case=case,trial=trials[case],since=getTimestampMs(),phase='prepare',pickup={},returns={},actions={},attempts=0,
   completionActions={},nativeCompletion={perform=0,complete=0,flush=0},
-  expanded=false,actionProgress=false,tailProgress=false,returnedBeforeTail=false,retryBeforeReturns=true,tidyReturns={},petrolBeforeTail=false}
+  expanded=false,actionProgress=false,tailProgress=false,returnedBeforeTail=false,retryBeforeReturns=true,tidyReturns={},petrolBeforeTail=false,petrolReturns={},returnActions={}}
 end
 local function locate(player)
  local ids=state.ids;local square=getCell():getGridSquare(ids.x,ids.y,ids.z)
@@ -121,6 +133,23 @@ local function enqueue(player)
  ISTimedActionQueue.add(state.tail)
  change('running')
 end
+local function snapshot(player)
+ local resources={};local root=player:getInventory()
+ for _,entry in ipairs(state.ids.resources) do
+  local sourceItem=state.source:getItemById(entry.id);local rootItem=root:getItemById(entry.id)
+  local item=sourceItem or rootItem
+  local fluid=item and item:getFluidContainer()
+  resources[#resources+1]={role=entry.role,id=entry.id,kind=item and item:getFullType() or entry.kind,
+   sourceCount=sourceItem and 1 or 0,rootCount=rootItem and 1 or 0,
+   condition=item and item:getCondition() or entry.condition,
+   uses=item and instanceof(item,'DrainableComboItem') and item:getCurrentUses() or 0,
+   amount=fluid and fluid:getAmount() or 0,consumed=item==nil}
+ end
+ return resources
+end
+local function restoreSettings(player)
+ if state.settingsOverridden then player:getModData().P4TidyUpMeister=state.originalP4 end
+end
 local function recordTransfer(action,player)
  if action.Type~='ISInventoryTransferAction' or not action:isStarted() or action:getJobDelta()<=0 then return end
  local dest=action.srcContainer==state.source and action.destContainer==player:getInventory() and state.pickup
@@ -131,12 +160,32 @@ local function recordTransfer(action,player)
   for _,entry in ipairs(state.ids.resources) do
    if item:getID()==entry.id then
     local restore=Tidy.restore(player,entry.id)
+    if restoring() and entry.role=='petrol' and dest==state.returns and not state.returnActions[action] then
+     state.returnActions[action]=true;completionSettled()
+     local targetLit
+     if Test.cases[state.case].bbq then targetLit=state.target:isLit()
+     else
+      local fire=state.target:getIsoObject()
+      targetLit=fire and fire:getModData().isLit==true
+     end
+     local settlement=PZSurvivorToolkit.ActionQueueSettlement
+     -- requiredStep covers this borrowed return during progress. The separate
+     -- return cursor describes transaction attempts at the native perform boundary.
+     local owned=settlement and settlement.requiredStep(action)
+      and action.toolkitQueueOperation==state.first.toolkitQueueOperation
+     local previous=state.petrolReturns[entry.id]
+     state.petrolReturns[entry.id]={id=entry.id,nativeTransfer=getmetatable(action)==ISInventoryTransferAction,
+      fromRoot=true,toSource=true,groupCleanup=owned==true,progress=true,
+      afterIgnition=targetLit==true,beforeTail=not state.tail:isStarted(),transferCount=(previous and previous.transferCount or 0)+1}
+     assert(targetLit and not state.tail:isStarted() and not restore and owned==true,
+      'completion-owned petrol return differs '..JSON.encode(state.petrolReturns[entry.id]))
+    end
     if not (entry.role=='petrol' and dest==state.returns and restore) then dest[entry.id]=true end
     if entry.role=='petrol' and dest==state.returns and not state.petrolReturnDiagnosed then
      state.petrolReturnDiagnosed=true
      local book=player:getInventory():getItemById(state.ids.book)
      print('[FIRE_TEST] PETROL_RETURN '..JSON.encode({case=state.case,trial=state.ids.trial,id=entry.id,
-      groupCleanup=action.toolkitQueueReturn~=nil,p4Planned=restore~=nil,p4Session=restore and tostring(restore.sessionId) or '',
+      groupCleanup=state.petrolReturns[entry.id]~=nil or action.toolkitQueueReturn~=nil,p4Planned=restore~=nil,p4Session=restore and tostring(restore.sessionId) or '',
       tokenCancelled=state.first and state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled==true or false,
       tailProgress=state.tailProgress,readerFinished=book and book:getAlreadyReadPages()==book:getNumberOfPages() or false}))
     end
@@ -151,6 +200,7 @@ local function observeTidy(player,q)
  local items=action.queueList and action.queueList[1] and action.queueList[1].items or {action.item}
  for _,item in ipairs(items) do for _,entry in ipairs(state.ids.resources) do
   if entry.role=='petrol' and item:getID()==entry.id then
+   if restoring() then return end
    local restore=Tidy.restore(player,entry.id)
    assert(restore and not action.toolkitQueueReturn,'unproven petrol restore')
    local book=assert(player:getInventory():getItemById(state.ids.book))
@@ -177,6 +227,13 @@ function Client.tick(player,case)
   state.clientPlacement=P.poll(state.placementState);if not state.clientPlacement then return end
   assert(P.atCentered(player,state.placementTarget),'ignition client left final centered placement')
   print('[FIRE_TEST] CLIENT_PLACEMENT '..JSON.encode({case=case,trial=state.trial,actor='client1',target=state.placementTarget,proof=state.clientPlacement}))
+  if not hasP4 and spec.mode=='petrol' then
+   local data=player:getModData()
+   state.originalP4=data.P4TidyUpMeister;state.settingsOverridden=true
+   local settings={}
+   for key,value in pairs(data.P4TidyUpMeister or {}) do settings[key]=value end
+   settings.doNotReequip=not restoration;data.P4TidyUpMeister=settings
+  end
   Tidy.reset(player);send('Prepare');change('ready');return
  end
  if state.phase=='ready' then
@@ -205,6 +262,13 @@ function Client.tick(player,case)
     local duration=spec.class=='ISLightFromPetrol' and action.maxTimeInit or action:getDuration()
     assert(duration==spec.duration,'native ignition action duration changed')
     state.expanded=true
+    if restoring() and selection.kind=='mp' and q.current==action then
+     local receipt=PZSurvivorToolkit.ActionQueueAcknowledgements.capture(action)
+     if receipt then
+      assert(not state.petrolReceipt or state.petrolReceipt==receipt,'petrol native receipt changed')
+      state.petrolReceipt=receipt
+     end
+    end
     if enabled then assert(PZSurvivorToolkit.ActionQueueFire.supports(action),'ignition action not audited') end
     if not state.first then state.first=action end
     if action~=state.first then
@@ -238,8 +302,9 @@ function Client.tick(player,case)
      if not state.actions[action] then state.actions[action]=true;state.attempts=state.attempts+1 end
      if spec.stop and not state.stopDelta then
       local progress=action:getJobDelta()
-      assert(not state.target.isLit and progress<.1,'Kindle interruption missed the pre-effect boundary')
-      assert(state.tail and not state.tail:isStarted(),'Kindle reader started before interruption')
+      local targetLit=spec.bbq and state.target:isLit() or not spec.bbq and state.target.isLit
+      assert(not targetLit and progress<.1,'ignition interruption missed the pre-effect boundary')
+      assert(state.tail and not state.tail:isStarted(),'ignition reader started before interruption')
       state.stopDelta=progress
       action:forceStop()
       return
@@ -267,7 +332,11 @@ function Client.tick(player,case)
    if enabled then
     if not failedKindle then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition was cancelled before reader') end
     for _,entry in ipairs(state.ids.resources) do
-     if entry.role=='petrol' then assert(player:getInventory():getItemById(entry.id),'completed ignition returned retained petrol before reader') end
+     if entry.role=='petrol' then
+      if restoring() then assert(state.source:getItemById(entry.id) and not player:getInventory():getItemById(entry.id),
+       'completed ignition did not return exact petrol before reader')
+      else assert(player:getInventory():getItemById(entry.id),'completed ignition returned retained petrol before reader') end
+     end
     end
    end
    state.tailProgress=true;local returned=true
@@ -288,10 +357,10 @@ function Client.tick(player,case)
   end
   if enabled and not state.failedKindle and not spec.stop then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition operation was cancelled') end
   if spec.stop then
-   assert(state.stopDelta and state.attempts==1 and not state.tailProgress,'Kindle did not stop in its first attempt')
+   assert(state.stopDelta and state.attempts==1 and not state.tailProgress,'ignition did not stop in its first attempt')
    for _,entry in ipairs(state.ids.resources) do
     assert(not state.returns[entry.id] and player:getInventory():getItemById(entry.id)
-     and not state.source:getItemById(entry.id),'interrupted Kindle returned or removed a borrowed tool')
+     and not state.source:getItemById(entry.id),'interrupted ignition returned or removed a borrowed tool')
    end
   end
   local locations={}
@@ -313,6 +382,7 @@ function Client.tick(player,case)
    assert(state.source:getItemById(id) and not player:getInventory():getItemById(id),'P4 transfer did not commit')
   end
   print('[FIRE_TEST] TIDY_SETTLED '..JSON.encode({case=case,trial=state.ids.trial,tidyReturnIds=sorted(state.tidyReturns)}))
+  if spec.mode=='petrol' then state.clientResources=snapshot(player) end
   send('Verify');change('receipt');return
  end
  if state.phase=='receipt' then
@@ -327,7 +397,7 @@ function Client.tick(player,case)
   priorTailFailure=priorTailFailure or not receipt.tailRead
   if spec.retry and state.attempts<2 then
    assert(receipt.trial<8,'natural Kindle retry evidence absent after eight valid trials')
-   reset(case);return
+   restoreSettings(player);reset(case);return
   end
   local reason
   if not enabled and not spec.stop then
@@ -340,11 +410,15 @@ function Client.tick(player,case)
    pickupProgress=true,pickupIds=sorted(state.pickup),returnIds=sorted(state.returns),tailProgress=state.tailProgress,
    returnedBeforeTail=state.returnedBeforeTail,retryBeforeReturns=state.retryBeforeReturns,
    tokenCancelled=state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled==true or false,
-   tidyReturns={},petrolBeforeTail=state.petrolBeforeTail}
+   tidyReturns={},petrolBeforeTail=state.petrolBeforeTail,petrolReturns={}}
   if spec.stop then result.stopDelta=state.stopDelta end
-  if case=='kindle-retry' then result.nativeCompletion=state.nativeCompletion end
+  if case=='kindle-retry' or restoring() and selection.kind=='sp' then result.nativeCompletion=state.nativeCompletion end
+  if restoring() and selection.kind=='mp' then result.petrolAuthority=assert(state.petrolAuthority) end
+  for _,id in ipairs(sorted(state.petrolReturns)) do result.petrolReturns[#result.petrolReturns+1]=state.petrolReturns[id] end
   for _,id in ipairs(sorted(state.tidyReturns)) do result.tidyReturns[#result.tidyReturns+1]=state.tidyReturns[id] end
   for key,value in pairs(receipt) do if key~='case' then result[key]=value end end
+  if spec.mode=='petrol' then result.resources=assert(state.clientResources,'ignition client resource snapshot absent') end
+  restoreSettings(player)
   state=nil;priorTailFailure=false;return result
  end
 end

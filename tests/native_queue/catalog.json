@@ -789,7 +789,10 @@
         {"id": "fireplace-petrol", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
         {"id": "fireplace-kindle", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
         {"id": "kindle-retry", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
-        {"id": "kindle-stop", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]}
+        {"id": "kindle-stop", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
+        {"id": "petrol-stop", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
+        {"id": "bbq-petrol-stop", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]},
+        {"id": "fireplace-petrol-stop", "producer": "fixture", "capability": "effect", "kinds": ["sp", "mp"], "languages": ["EN"], "modes": ["native", "toolkit"]}
       ]
     },
     "farming": {

@@ -372,6 +372,128 @@ local function addReturn(character, saved, item, entry)
         end
     end
 end
+local function petrolLit(target)
+    if target.class == ISLightFromPetrol then
+        local state = target.object:getModData()
+        return state and state.isLit == true
+    end
+    return target.object:isLit()
+end
+
+local function samePetrolInput(item, selected)
+    return item == selected.item or isClient() and instanceof(item,"InventoryItem")
+        and item:getID() == selected.id and item:getFullType() == selected.kind
+end
+
+local function matchesPetrolBody(action, target)
+    local class = target.class
+    if not target.binding.current() or getmetatable(action) ~= class or action.Type ~= class.Type
+        or action.character ~= target.actor or action.onStartFunc or action.onCompleteFunc
+        or action.onCancelFunc or action.retriggerLastAction or action.item ~= nil
+        or not samePetrolInput(action.lighter, target.lighter) or not samePetrolInput(action.petrol, target.can)
+        or (action.campfire or action.bbq) ~= target.target then return false end
+    for name, method in pairs(classes[class].methods) do if action[name] ~= method then return false end end
+    return true
+end
+
+local function petrolPreparation(action, target)
+    if action.Type == "ISPathFindAction" or action.Type == "ISWalkToTimedAction" or action.Type == "ISQueueActionsAction" then
+        return "ignore"
+    end
+    if action.Type ~= "ISInventoryTransferAction" then return end
+    if action.item == target.can.item and action.srcContainer == target.can.source and action.destContainer == target.root then
+        return "gear"
+    end
+    if action.item ~= target.lighter.item then return end
+    -- Native merges consecutive pickups from the same container. Observe the
+    -- starter as well so the merge can carry the can's exact loan proof.
+    if action.srcContainer == target.lighter.source and action.destContainer == target.root then return "gear" end
+    if action.srcContainer == target.root and action.destContainer == target.lighter.source and nativeReturn(action) then
+        return "native-return"
+    end
+end
+
+local function petrolFluid(action, target)
+    if not matchesPetrolBody(action, target) then return end
+    local item = target.root:getItemById(target.can.id)
+    if item ~= action.petrol or item:getContainer() ~= target.root or target.actor:isEquipped(item) then return end
+    return item:getFluidContainer()
+end
+
+local function observePetrolStarted(action, target)
+    if target.started then return end
+    target.started = true
+    local fluid = petrolFluid(action, target)
+    local dose = ZomboidGlobals.LightFromPetrolAmount
+    if not fluid or petrolLit(target) or type(dose) ~= "number" or dose <= 0
+        or not fluid:contains(Fluid.Petrol) or fluid:getAmount() < dose then return end
+    return {fluid=fluid, before=fluid:getAmount(), dose=dose}
+end
+
+local function observePetrolCompleting(action, target, snapshot)
+    local fluid = petrolFluid(action, target)
+    snapshot.completing = fluid == snapshot.fluid and not petrolLit(target)
+        and fluid:getAmount() == snapshot.before and ZomboidGlobals.LightFromPetrolAmount == snapshot.dose
+end
+
+local function petrolDebited(fluid, snapshot)
+    return fluid and math.abs(fluid:getAmount() - (snapshot.before - snapshot.dose)) < 0.00001
+end
+
+local function observePetrolCompleted(action, target, snapshot, succeeded)
+    local fluid = snapshot.completing and petrolFluid(action, target)
+    snapshot.paid = succeeded == true and fluid == snapshot.fluid and petrolLit(target) and petrolDebited(fluid, snapshot)
+end
+
+local function petrolPaid(action, target, snapshot, outcome, receipt)
+    if not isClient() then return snapshot.paid == true, true end
+    if not target.binding.current() then return false, true end
+    local ack = Toolkit.ActionQueueAcknowledgements
+    if outcome ~= "completed" or not ack or not ack.petrolOutcome or ack.petrolOutcome(action, receipt) ~= "completed" then
+        return false, outcome == "completed"
+    end
+    -- The authority has sent ItemStats before Done. Wait for the synchronized
+    -- debit before a native transfer can send or display the borrowed item.
+    return petrolLit(target) and petrolDebited(petrolFluid(action, target), snapshot), false
+end
+
+local function petrolResultVisible(action, target)
+    return not action:isValid() and (petrolLit(target)
+        or target.root:getItemById(target.lighter.id) == nil)
+end
+
+local function petrolWorldSource(source, actor)
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    local chain = adapters and adapters.worldContainer and adapters.worldContainer(source, actor)
+    return chain and #chain == 1 and source:getParent()
+end
+
+local function withPetrolRestoration(callback, character, saved, lighter, can, ...)
+    local scrap = Toolkit.ActionQueueWorldScrap
+    local restoration = Toolkit.Settings.automaticRestoration
+    if not scrap or not scrap.petrol or not restoration or not restoration(character)
+        or can:getContainer() == character:getInventory() or not can:getContainer() then return callback(...) end
+    local target = {actor=character, root=character:getInventory(), object=saved.object, target=saved.target,
+        square=saved.square, class=saved.class, lighter=resource(lighter), can=resource(can)}
+    local binding = {class=saved.class, methods=lifecycle, body=saved.class.Type, callback=callback,
+        preparation=petrolPreparation, matchesBody=matchesPetrolBody, observeStarted=observePetrolStarted,
+        observeCompleting=observePetrolCompleting, observeCompleted=observePetrolCompleted, paid=petrolPaid,
+        worldSource=petrolWorldSource, resultVisible=petrolResultVisible}
+    binding.current = function()
+        return helpersSafe() and unchanged(target.class) and worldObject(target.target,target.class) == target.object
+            and target.object:getSquare() == target.square and target.object:getObjectIndex() ~= -1
+    end
+    return scrap.petrol(callback, character, target, binding, ...)
+end
+
+local function expandPetrol(character, saved, lighter, can)
+    ISCampingMenu.toPlayerInventory(character, lighter)
+    ISCampingMenu.toPlayerInventory(character, can)
+    if not ISCampingMenu.walkToCampfire(character, saved.square) then return end
+    add(character, saved, saved.target, lighter, can, 20)
+    addReturn(character, saved, lighter, saved.items[1])
+end
+
 local function expand(character, saved)
     if expanded[saved] or not snapshots[saved] or not snapshotUnchanged(saved, snapshots[saved]) or not helpersSafe() or not equipmentSafe(saved) or not unchanged(saved.class) or worldObject(saved.target, saved.class) ~= saved.object
         or saved.object:getObjectIndex() == -1 or saved.object:getSquare() ~= saved.square then return end
@@ -385,6 +507,9 @@ local function expand(character, saved)
     local predicate = saved.fuel and ISCampingMenu.isValidFuel or saved.mode == "onLightFromLiterature" and ISCampingMenu.isValidTinder
     if predicate then for _, entry in ipairs(items) do if (saved.fuel or entry == first) and not predicate(entry.item) then return end end end
     expanded[saved] = true
+    if saved.mode == "onLightFromPetrol" then
+        return withPetrolRestoration(expandPetrol,character,saved,first.item,second.item,character,saved,first.item,second.item)
+    end
     for _, entry in ipairs(items) do ISCampingMenu.toPlayerInventory(character, entry.item) end
     if not ISCampingMenu.walkToCampfire(character, saved.square) then return end
     if saved.fuel then
@@ -405,9 +530,6 @@ local function expand(character, saved)
     elseif saved.mode == "onLightFromLiterature" then
         add(character, saved, first.item, second.item, saved.target, ISCampingMenu.getFuelDurationForItem(first.item))
         addReturn(character, saved, second.item, saved.items[2])
-    elseif saved.mode == "onLightFromPetrol" then
-        add(character, saved, saved.target, first.item, second.item, 20)
-        addReturn(character, saved, first.item, saved.items[1])
     else
         add(character, saved, first.item, second.item, saved.target)
         addReturn(character, saved, second.item, saved.items[2])
@@ -430,7 +552,15 @@ for _, mode in ipairs({"onAddFuel", "onAddAllFuel", "onAddMultipleFuel", "onLigh
     trusted = trusted and nativeClosure(callback, "ISCampingMenu.lua")
     local entry = {mode = mode, native = callback}
     local wrapper = function(character, ...)
-        if not enabled() then return callback(character, ...) end
+        if not enabled() then
+            if mode == "onLightFromPetrol" and helpersSafe() then
+                local saved = snapshot(character, mode, ...)
+                if saved then
+                    return withPetrolRestoration(callback,character,saved,saved.items[1].item,saved.items[2].item,character,...)
+                end
+            end
+            return callback(character, ...)
+        end
         local result, reason = enqueue(character, entry, ...)
         if reason == "unsupported" then return callback(character, ...) end
         return result
@@ -445,6 +575,9 @@ ISTimedActionQueue.queueActions = function(character, callback, ...)
         local result, reason = enqueue(character, entry, ...)
         if reason == "unsupported" then return queueActions(character, entry.native, ...) end
         return result
+    end
+    if entry and entry.mode == "onLightFromPetrol" and ISCampingMenu[entry.mode] == entry.wrapper then
+        return queueActions(character, entry.wrapper, ...)
     end
     return queueActions(character, callback, ...)
 end

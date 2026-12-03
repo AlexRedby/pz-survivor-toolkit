@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.83
+
+- Return the borrowed petrol can after a completed campfire, charcoal barbecue or fireplace ignition spends fuel. The native starter return still runs. Early cancellation leaves the borrowed items in the main inventory.
+
 ### 0.2.82
 
 - Complete single-player kindling actions when they light a charcoal barbecue or fireplace, allowing the queue to return the borrowed tools before the next action.
@@ -2082,6 +2086,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.16
+
+- Report completed petrol ignition in Host only after the native action lights its target and spends the expected fuel. Sync the can’s authoritative fluid amount through native item stats.
 
 ### 0.2.15
 
