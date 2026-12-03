@@ -25,6 +25,7 @@ local function clientModule()
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
     if case:match('^animal%-trough') then return require 'QueueTroughRestorationClient' end
     if case:match('^animal%-lure') then return require 'QueueLureRestorationClient' end
+    if case:match('^animal%-slaughter') then return require 'QueueSlaughterRestorationClient' end
     if case:match('^animal%-hutch') then return require 'QueueHutchRestorationClient' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
     if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
@@ -154,9 +155,11 @@ Events.OnTick.Add(function()
     if action.Type==evidence.bodyType then
      local item=actionItem(action)
      if not evidence.bodyProgress then
-      local expected=evidence.expectedBodyItemId or evidence.bodyItemId
-      if expected then assert(item and item:getID()==expected,'first progressed native body exact input differs')end
-      evidence.bodyDuration=action.maxTime;evidence.bodyItemId=item and item:getID()or false
+      local expected=evidence.expectedBodyItemId
+      if expected==nil then expected=evidence.bodyItemId end
+      local itemId=item and item:getID()or false
+      if expected~=nil then assert(itemId==expected,'first progressed native body exact input differs')end
+      evidence.bodyDuration=action.maxTime;evidence.bodyItemId=itemId
      end
      evidence.bodyProgress=true
     end

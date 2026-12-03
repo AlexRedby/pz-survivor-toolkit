@@ -9,6 +9,7 @@ function F.module(case)
     if case:match('^animal%-hook%-') then return require 'QueueHookRestoration' end
     if case:match('^animal%-trough') then return require 'QueueTroughRestoration' end
     if case:match('^animal%-lure') then return require 'QueueLureRestoration' end
+    if case:match('^animal%-slaughter') then return require 'QueueSlaughterRestoration' end
     if case:match('^animal%-hutch') then return require 'QueueHutchRestoration' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestoration' end
     if string.sub(case,1,7)=='animal-'then return require 'QueueAnimalRestoration' end;if string.sub(case,1,9)=="worksite-" then return require "QueueWorksiteRestoration" end;if string.sub(case,1,8)=='firearm-'then return Firearms end;if string.sub(case,1,8)=='upgrade-'then return Upgrades end;if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end

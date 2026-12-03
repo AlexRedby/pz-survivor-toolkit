@@ -283,6 +283,9 @@ function Care.install()
         if ISLureAnimal and AnimalContextMenu.onLure then
             require('PZSurvivorToolkit/ActionQueueLureRestoration').install()
         end
+        if ISKillAnimal and AnimalContextMenu.onKillAnimalConfirm then
+            require('PZSurvivorToolkit/ActionQueueKillRestoration').install()
+        end
         bind(AnimalContextMenu,'onFeedAnimalFood','ISAnimalContextMenu.lua')
         bind(AnimalContextMenu,'onGiveWater','ISAnimalContextMenu.lua')
         bind(AnimalContextMenu,'onShearAnimal','ISAnimalContextMenu.lua')

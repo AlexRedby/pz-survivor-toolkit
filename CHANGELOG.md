@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.81
+
+- Restore the previous grip after completing the world-menu slaughter action with a temporarily equipped tool. Early cancellation leaves the tool in hand.
+
 ### 0.2.80
 
 - Restore the previous grip after an animal approaches and consumes the selected bait. Stopping early leaves the bait in hand.

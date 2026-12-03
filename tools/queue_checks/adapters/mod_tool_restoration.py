@@ -18,6 +18,7 @@ CASES += ['animal-butcher', 'animal-shear', 'animal-shear-stress', 'animal-shear
 CASES += ['animal-hook-hide', 'animal-hook-head', 'animal-hook-meat', 'animal-hook-bleed', 'animal-hook-bleed-vessel', 'animal-hook-stop', 'animal-rake', 'animal-rake-stop']
 CASES += ['animal-trough', 'animal-trough-stop', 'animal-hutch', 'animal-hutch-stop', 'animal-hutch-water-short', 'animal-hutch-cleaner-short']
 CASES += ['animal-lure', 'animal-lure-stop']
+CASES += ['animal-slaughter', 'animal-slaughter-stop', 'animal-slaughter-unarmed']
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
@@ -116,6 +117,8 @@ def verifier_sources(project, selection):
             Path(project) / 'tests/test_trough_restoration_receipts.py',
             Path(__file__).with_name('lure_restoration_verifier.py'),
             Path(project) / 'tests/test_lure_restoration_receipts.py',
+            Path(__file__).with_name('slaughter_restoration_verifier.py'),
+            Path(project) / 'tests/test_slaughter_restoration_receipts.py',
             Path(__file__).with_name('hutch_restoration_verifier.py'),
             Path(project) / 'tests/test_hutch_restoration_receipts.py',
             Path(project) / 'tests/test_hook_restoration_receipts.py',

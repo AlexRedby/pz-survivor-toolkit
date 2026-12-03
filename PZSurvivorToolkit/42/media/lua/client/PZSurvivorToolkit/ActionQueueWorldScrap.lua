@@ -1398,6 +1398,7 @@ function Scrap.animalCare(callback, actor, target, binding, ...)
     local source='ActionQueueAnimalCareRestoration.lua'
     if binding.body=='ISAddFluidFromItemAction' and binding.effect=='trough' then source='ActionQueueTroughRestoration.lua'
     elseif binding.body=='ISLureAnimal' and binding.effect=='lure' then source='ActionQueueLureRestoration.lua'
+    elseif binding.body=='ISKillAnimal' and binding.effect=='kill' then source='ActionQueueKillRestoration.lua'
     elseif binding.body=='ISHutchCleanFloor' and binding.effect=='hutch' then source='ActionQueueHutchRestoration.lua' end
     return runBoundTool('animalCare',source,callback,actor,target,binding,...)
 end

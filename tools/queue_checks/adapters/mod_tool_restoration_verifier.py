@@ -58,6 +58,8 @@ def animal_verifier(case):
         from . import hook_restoration_verifier as verifier
     elif case.startswith('animal-trough'):
         from . import trough_restoration_verifier as verifier
+    elif case.startswith('animal-slaughter'):
+        from . import slaughter_restoration_verifier as verifier
     elif case.startswith('animal-lure'):
         from . import lure_restoration_verifier as verifier
     elif case.startswith('animal-hutch'):
