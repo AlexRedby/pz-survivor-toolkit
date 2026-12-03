@@ -22,7 +22,9 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Start fire and fuel with the existing `fire` suite. Check the stock return from `ISCampingMenu.onLightFromKindle` on completion and cancellation before adding any Toolkit handler. Reuse cases for the same producer and item effects.
+  - Return the surviving borrowed petrol can after confirmed ignition and actual fuel use. Group campfire, charcoal BBQ and fireplace in the existing `fire` suite with last-match consumption and early cancellation. Check pickup, paid use, the native return and the next action in SP and menu Host without P4.
+  - Qualify the other fire and fuel paths in menu Host without P4.
+  - Check Kindle with the editor disabled. Stock campfire retry appends behind already queued returns and can encounter the plank after it has moved.
   - Verify clothing during haircuts and dyeing, and gear used to dismantle a wreck.
   - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.

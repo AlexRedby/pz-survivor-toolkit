@@ -651,6 +651,38 @@ end
 reset();a=target();item('Log');ISCampingMenu.onAddFuel(player,a,'Base.Log',ISBBQAddFuel,20);command=q.queue[2];expand(command)
 action=q.queue[#q.queue];q.queue={action};q.current=action;action.action={finished=function() return false end,isForceComplete=function() return false end,isStarted=function() return true end}
 assert(policy.cancelOperationReason(q,action)=='operation_active')
+-- The installed BBQ update makes the next stock validity check false after
+-- lighting. Only its own SP transition may request native completion now.
+do
+    local oldRand, oldTime, oldStats, oldFace, oldSound = ZombRand, getGameTime, player.getStats, player.faceThisObject, player.playSound
+    player.getStats = function() return {remove=function() end} end
+    player.faceThisObject = function() end
+    player.playSound = function() end
+    getGameTime = function() return {getMultiplier=function() return 1 end} end
+    for _, scenario in ipairs({'ignited', 'already-lit', 'broken-stick', 'explicit-stop', 'host'}) do
+        client = scenario == 'host'
+        reset()
+        local bbq = target('IsoBarbecue')
+        local plank, stick = item('PercedWood'), item('WoodenStick2')
+        ISCampingMenu.onLightFromKindle(player,plank,stick,bbq,ISBBQLightFromKindle)
+        local command = q.queue[2]; expand(command)
+        local body = assert(q.queue[#q.queue]); q.queue, q.current = {body}, body
+        assert(api.supports(body))
+        local completed, rolls = 0, 0
+        body.action = {forceComplete=function() completed = completed + 1 end}
+        body.getJobDelta = function() return .4 end
+        ZombRand = function() rolls = rolls + 1; return scenario == 'broken-stick' and rolls == 1 and 1 or 0 end
+        if scenario == 'already-lit' then bbq.lit = true end
+        if scenario == 'explicit-stop' then q.toolkitCancel = body end
+        body:update()
+        assert(completed == (scenario == 'ignited' and 1 or 0), 'wrong BBQ completion: '..scenario)
+        if scenario == 'ignited' then assert(bbq.lit and bbq.changes == 1) end
+        if scenario == 'broken-stick' then assert(not bbq.lit and not inventory:contains(stick)) end
+        if scenario == 'host' then assert(not bbq.lit and rolls == 0) end
+    end
+    client, ZombRand, getGameTime = false, oldRand, oldTime
+    player.getStats, player.faceThisObject, player.playSound = oldStats, oldFace, oldSound
+end
 -- Execution's real singleton guard must not hide native tool returns from a retry.
 do
  local priorSettlement=PZSurvivorToolkit.ActionQueueSettlement

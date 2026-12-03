@@ -17,12 +17,14 @@ class FireIgnitionVerifierTests(unittest.TestCase):
 
     def evidence(self, case='literature', trials=1):
         classes = {'literature': ('ISLightFromLiterature', 100), 'petrol': ('ISLightFromPetrol', 20),
-                   'last-match': ('ISLightFromPetrol', 20), 'kindle-retry': ('ISLightFromKindle', 1500),
+                   'last-match': ('ISLightFromPetrol', 20), 'kindle-stop': ('ISLightFromKindle', 1500),
+                   'kindle-retry': ('ISLightFromKindle', 1500),
                    'bbq-fuel': ('ISBBQAddFuel', 100), 'bbq-literature': ('ISBBQLightFromLiterature', 100),
                    'bbq-petrol': ('ISBBQLightFromPetrol', 20), 'bbq-kindle': ('ISBBQLightFromKindle', 1500),
                    'fireplace-fuel': ('ISBBQAddFuel', 100), 'fireplace-literature': ('ISBBQLightFromLiterature', 100),
                    'fireplace-petrol': ('ISBBQLightFromPetrol', 20), 'fireplace-kindle': ('ISBBQLightFromKindle', 1500)}
         action, duration = classes[case]
+        stopped = case == 'kindle-stop'
         def resource(role, kind, uses=0, amount=0, debit=0, fluid=0, consumed=False, optional=False,
                      returned=False, source='crate'):
             return dict(role=role, kind=kind, condition=100, initialUses=uses, initialAmount=amount,
@@ -30,6 +32,8 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         optionalConsume=optional, returnToSource=returned, source=source)
         if case in ('bbq-fuel', 'fireplace-fuel'):
             resources = [resource('fuel', 'Base.Log', consumed=True)]
+        elif stopped:
+            resources = [resource('plank', 'Base.PercedWood'), resource('stick', 'Base.WoodenStick2')]
         elif case in ('kindle-retry', 'bbq-kindle', 'fireplace-kindle'):
             resources = [resource('plank', 'Base.PercedWood', returned=True),
                          resource('stick', 'Base.WoodenStick2', optional=True, returned=True)]
@@ -44,13 +48,13 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                                   consumed=last, returned=True),
                          resource('petrol', 'Base.PetrolCan', amount=2, fluid=0.1)]
         prepared, receipts = [], []
-        lit = case not in ('bbq-fuel', 'fireplace-fuel')
+        lit = case not in ('bbq-fuel', 'fireplace-fuel') and not stopped
         target = 'fireplace' if case.startswith('fireplace-') else 'bbq' if case.startswith('bbq-') else 'campfire'
         for trial in range(1, trials + 1):
             specs = copy.deepcopy(resources)
             for n, row in enumerate(specs): row['id'] = trial * 100 + n
-            initial = 360 if lit else 0
-            effect = initial + (1.5 if case == 'literature' else 1 if case in ('bbq-literature', 'fireplace-literature') else 360 if not lit else 0)
+            initial = 360 if lit or stopped else 0
+            effect = initial + (1.5 if case == 'literature' else 1 if case in ('bbq-literature', 'fireplace-literature') else 360 if not lit and not stopped else 0)
             prep = dict(case=case, trial=trial, targetKind=target, book=trial * 100 + 90, actionType=action, nativeDuration=duration,
                         x=20, y=30, z=0, objectIndex=2, crateX=20, crateY=30, crateZ=0, crateIndex=1,
                         initialFuel=initial, expectedFuel=effect, resources=specs)
@@ -63,16 +67,18 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                     uses=spec['initialUses'] - spec['expectedUse'], amount=spec['initialAmount'] - spec['expectedAmountDelta'],
                     consumed=gone))
             receipt = dict(case=case, trial=trial, targetKind=target, bookId=prep['book'], resources=actual,
-                           lit=lit, effectFuel=effect, fuel=effect - 1 if lit else effect, tailRead=True, tidyReturnIds=[])
+                           lit=lit, effectFuel=effect, fuel=effect - 1 if lit else effect, tailRead=not stopped, tidyReturnIds=[])
             prepared.append(prep); receipts.append(receipt)
         result = dict(receipts[-1], id=case, actionType=action, nativeDuration=duration,
                       attempts=2 if case == 'kindle-retry' else 1, expanded=True, actionProgress=True, tokenCancelled=False,
-                      pickupProgress=True, tailProgress=True, returnedBeforeTail=True,
+                      pickupProgress=True, tailProgress=not stopped, returnedBeforeTail=not stopped,
                       petrolBeforeTail=True, tidyReturns=[],
                       retryBeforeReturns=case == 'kindle-retry', status='passed', reason=None,
                       pickupIds=[row['id'] for row in prepared[-1]['resources'] if row['source'] == 'crate'],
                       returnIds=[row['id'] for row in receipts[-1]['resources'] if row['sourceCount']])
         del result['case']
+        if stopped:
+            result['stopDelta'] = .02
         if case == 'kindle-retry':
             count = result['attempts'] if self.selection['mode'] == 'toolkit' else 0
             result['nativeCompletion'] = dict(perform=count, complete=count if self.selection['kind'] == 'sp' else 0, flush=count)
@@ -95,8 +101,18 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         self.assertEqual(outcome['case'], case)
                         self.assertEqual(outcome['outcome']['targetKind'], self.evidence(case)[0]['targetKind'])
                         self.assertEqual(outcome['outcome']['nativeDuration'], 1500 if case in
-                                         ('kindle-retry', 'bbq-kindle', 'fireplace-kindle') else 20 if case in
+                                         ('kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle') else 20 if case in
                                          ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol') else 100)
+
+    def test_kindle_stop_requires_pre_effect_boundary_and_no_returns(self):
+        for stop_delta in (None, 0, .2):
+            evidence = self.evidence('kindle-stop')
+            evidence[0]['stopDelta'] = stop_delta
+            self.assertTrue(self.verify(evidence)[0])
+        evidence = self.evidence('kindle-stop')
+        for result in (evidence[0], evidence[2][0]):
+            result['resources'][0].update(sourceCount=1, rootCount=0)
+        self.assertTrue(self.verify(evidence)[0])
 
     def test_native_real_failures_have_ordered_per_case_reasons(self):
         self.selection['mode'] = 'native'
@@ -312,6 +328,10 @@ class FireIgnitionVerifierTests(unittest.TestCase):
         result, prepared, receipts = evidence
         if broken:
             receipts[0]['resources'][1].update(sourceCount=0, rootCount=0, consumed=True)
+        failed_sp = broken and not lit and self.selection['kind'] == 'sp' and self.selection['mode'] == 'toolkit'
+        if failed_sp:
+            receipts[0]['resources'][0].update(sourceCount=0, rootCount=1)
+            result['returnedBeforeTail'] = False
         initial = prepared[0]['initialFuel']
         receipts[0].update(lit=lit, effectFuel=initial, fuel=initial - 1 if lit else initial)
         result.update(receipts[0], tokenCancelled=cancelled,
@@ -334,14 +354,14 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                             self.assertEqual(outcome['outcome']['attempts'], 1)
                             self.assertEqual(outcome['outcome']['targetKind'], case.split('-')[0])
 
-    def test_single_kindle_native_sp_stop_is_allowed_only_after_lighting_or_breakage(self):
+    def test_single_kindle_toolkit_stop_is_allowed_only_after_sp_breakage(self):
         for case in ('bbq-kindle', 'fireplace-kindle'):
             for kind in ('sp', 'mp'):
                 self.selection['kind'] = kind
                 for lit, broken in ((True, False), (False, True), (False, False)):
                     evidence = self.single_kindling(case, lit, broken, cancelled=True)
                     with self.subTest(case=case, kind=kind, lit=lit, broken=broken):
-                        self.assertEqual(not self.verify(evidence)[0], kind == 'sp' and (lit or broken))
+                        self.assertEqual(not self.verify(evidence)[0], kind == 'sp' and broken and not lit)
             self.selection['kind'] = 'sp'
             for value in (1, 'true', None):
                 evidence = self.single_kindling(case, lit=True)

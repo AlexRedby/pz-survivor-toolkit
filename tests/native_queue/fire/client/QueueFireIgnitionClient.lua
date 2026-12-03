@@ -236,6 +236,14 @@ function Client.tick(player,case)
     if q.current==action and action:isStarted() and action:getJobDelta()>0 then
      state.actionProgress=true
      if not state.actions[action] then state.actions[action]=true;state.attempts=state.attempts+1 end
+     if spec.stop and not state.stopDelta then
+      local progress=action:getJobDelta()
+      assert(not state.target.isLit and progress<.1,'Kindle interruption missed the pre-effect boundary')
+      assert(state.tail and not state.tail:isStarted(),'Kindle reader started before interruption')
+      state.stopDelta=progress
+      action:forceStop()
+      return
+     end
     end
    end
   end
@@ -244,6 +252,10 @@ function Client.tick(player,case)
   observeTidy(player,q)
   if current==state.tail and state.tail:isStarted() and state.tail:getJobDelta()>0 then
    completionSettled()
+   local failedKindle = nativeSPKindle and not state.target:isLit()
+    and not state.source:getItemById(state.items.stick:getID())
+    and not player:getInventory():getItemById(state.items.stick:getID())
+   state.failedKindle=failedKindle
    if not state.tailProgress then
     for _,entry in ipairs(state.ids.resources) do if entry.role=='petrol' then
      state.petrolBeforeTail=player:getInventory():getItemById(entry.id)~=nil
@@ -253,7 +265,7 @@ function Client.tick(player,case)
     end end
    end
    if enabled then
-    if not nativeSPKindle then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition was cancelled before reader') end
+    if not failedKindle then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition was cancelled before reader') end
     for _,entry in ipairs(state.ids.resources) do
      if entry.role=='petrol' then assert(player:getInventory():getItemById(entry.id),'completed ignition returned retained petrol before reader') end
     end
@@ -266,7 +278,7 @@ function Client.tick(player,case)
     end
    end
    state.returnedBeforeTail=returned
-   if enabled then assert(returned,'ignition reader preceded exact borrowed returns') end
+   if enabled and not failedKindle then assert(returned,'ignition reader preceded exact borrowed returns') end
   end
   if #q.queue>0 or player:hasTimedActions() then return end
   assert(state.expanded and state.actionProgress,'native ignition action progress absent')
@@ -274,7 +286,14 @@ function Client.tick(player,case)
   for _,entry in ipairs(state.ids.resources) do
    if entry.source=='crate' then assert(state.pickup[entry.id],'native ignition pickup evidence absent '..entry.role) end
   end
-  if enabled and not nativeSPKindle then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition operation was cancelled') end
+  if enabled and not state.failedKindle and not spec.stop then assert(not (state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled),'completed ignition operation was cancelled') end
+  if spec.stop then
+   assert(state.stopDelta and state.attempts==1 and not state.tailProgress,'Kindle did not stop in its first attempt')
+   for _,entry in ipairs(state.ids.resources) do
+    assert(not state.returns[entry.id] and player:getInventory():getItemById(entry.id)
+     and not state.source:getItemById(entry.id),'interrupted Kindle returned or removed a borrowed tool')
+   end
+  end
   local locations={}
   for _,entry in ipairs(state.ids.resources) do
    locations[#locations+1]={id=entry.id,role=entry.role,source=state.source:getItemById(entry.id)~=nil,
@@ -311,7 +330,7 @@ function Client.tick(player,case)
    reset(case);return
   end
   local reason
-  if not enabled then
+  if not enabled and not spec.stop then
    if priorTailFailure then reason='native-independent-tail-not-preserved'
    elseif not state.returnedBeforeTail then reason='native-returns-not-before-tail'
    elseif spec.retry and not state.retryBeforeReturns then reason='native-retry-not-before-returns' end
@@ -322,6 +341,7 @@ function Client.tick(player,case)
    returnedBeforeTail=state.returnedBeforeTail,retryBeforeReturns=state.retryBeforeReturns,
    tokenCancelled=state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled==true or false,
    tidyReturns={},petrolBeforeTail=state.petrolBeforeTail}
+  if spec.stop then result.stopDelta=state.stopDelta end
   if case=='kindle-retry' then result.nativeCompletion=state.nativeCompletion end
   for _,id in ipairs(sorted(state.tidyReturns)) do result.tidyReturns[#result.tidyReturns+1]=state.tidyReturns[id] end
   for key,value in pairs(receipt) do if key~='case' then result[key]=value end end

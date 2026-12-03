@@ -531,6 +531,30 @@ for _, class in ipairs({ISAddFuelAction, ISLightFromLiterature, ISLightFromPetro
     end
     classes[class].methods.start = class.start
 end
+-- Stock SP BBQ update lights the object, but leaves completion unset.
+-- The next native validity check sees the newly lit object and stops the body.
+-- Recognize only the transition inside this exact update, before that check.
+local updateBBQKindle = ISBBQLightFromKindle.update
+ISBBQLightFromKindle.update = function(action)
+    local record, native = records[action], action.action
+    if not record or not native or isClient() or isServer() then return updateBBQKindle(action) end
+    local bbq = record.saved.object
+    local wasLit = bbq:isLit()
+    local result = updateBBQKindle(action)
+    if not wasLit and bbq:isLit() and action.action == native and Fire.supports(action)
+        and not record.token.toolkitCancelled then
+        local queue = ISTimedActionQueue.queues[action.character]
+        if queue and queue.current == action and queue.queue[1] == action
+            and not queue.toolkitCancel and not queue.toolkitGroupCancel then
+            -- The engine calls update only while neither terminal flag is set.
+            -- It uses the validity sampled before this update to finish the body.
+            native:forceComplete()
+        end
+    end
+    return result
+end
+classes[ISBBQLightFromKindle].methods.update = ISBBQLightFromKindle.update
+
 function Fire.canSkip(action)
     if not Fire.supports(action) then return false end
     if action.action and (action.action:finished() or action.action:isForceComplete()) then return false end

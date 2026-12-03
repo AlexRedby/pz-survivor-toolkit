@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.82
+
+- Complete single-player kindling actions when they light a charcoal barbecue or fireplace, allowing the queue to return the borrowed tools before the next action.
+
 ### 0.2.81
 
 - Restore the previous grip after completing the world-menu slaughter action with a temporarily equipped tool. Early cancellation leaves the tool in hand.
