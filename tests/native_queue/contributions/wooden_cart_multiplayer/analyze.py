@@ -437,7 +437,8 @@ def analyze(profile):
     logs = {role: (profile / (role + '-launch.log')).read_text() for role in ROLES}
     for role, text in logs.items():
         require('[CLEARANCE_PROBE] ERROR' not in text and '[GRIP_POSE_PROBE] ERROR' not in text, role + ': probe error')
-        require('[QUEUE_TEST] FAIL' not in text, role + ': fixture failure')
+        failure=next((line.split('[QUEUE_TEST] FAIL',1)[1] for line in text.splitlines() if '[QUEUE_TEST] FAIL' in line),None)
+        require(failure is None, role + ': injury fixture failure: '+str(failure) if injury else role + ': fixture failure')
     epochs = re.findall(r'\[CART_MP\] START epoch=(\d+)', logs['server'])
     require(len(epochs) == 1, 'Exactly one server scenario epoch required')
     epoch = int(epochs[0])

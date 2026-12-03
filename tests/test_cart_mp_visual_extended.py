@@ -422,6 +422,7 @@ local function boot(role)
   command('ActionBegin',players.client1,args);held=not grounds[actionIndex];command('ActionCheck',players.client1,args)
  end
  env.require=function(name)
+  if name=='QueuePreflight' then return {onGameStart=function(e,f)e.OnGameStart.Add(f)end,onTick=function(e,f)e.OnTick.Add(f)end} end
   if name=='QueueTestSelection' then return config end
   if name=='CartMPVisualExtended' then return visual end
   if name=='CartMPJSON' then return {encode=function() return '{}' end,emit=function(row) assert(row.event~='error',row.reason) end} end

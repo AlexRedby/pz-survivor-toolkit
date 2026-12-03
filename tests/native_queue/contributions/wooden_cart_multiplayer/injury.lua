@@ -14,9 +14,81 @@ local Injury={duration=45000,steps={
  {34800,5,1,'injury-run'}, {37200,8,2,'injury-sprint'},
  {39600,1,0,'injury-moving'}, {41000,1,0,'injury-heal'}, {43000,0,0,'injury-stop'},
 }}
-local originalGod,started,finished,lastSample,current=nil,false,false,0,nil
+function Injury.at(p,x,y,z)
+ return p and math.abs(p:getX()-x)<=.15 and math.abs(p:getY()-y)<=.15 and math.abs(p:getZ()-z)<.01
+end
+function Injury.canArm(p,observed,setup,user)
+ local ownerX,ownerY=setup.x-(user=='client2' and 2 or 0),setup.y-(user=='client2' and 3 or 0)
+ local item=observed and observed:getPrimaryHandItem()
+ return Injury.at(p,setup.x,setup.y,setup.z) and Injury.at(observed,ownerX,ownerY,setup.z)
+  and item and item:getID()==setup.cartId and observed:getSecondaryHandItem()==item
+end
+local originalGod,started,finished,current=nil,false,false,nil
 local pending,acknowledged=nil,{}
 local function emit(kind,row) print('[CART_MP_INJURY] '..kind..' '..J.encode(row)) end
+local function position(p)
+ return p and {id=p:getOnlineID(),x=p:getX(),y=p:getY(),z=p:getZ()} or nil
+end
+function Injury.positions(p,setup,user)
+ local ownerX,ownerY=setup.x-(user=='client2' and 2 or 0),setup.y-(user=='client2' and 3 or 0)
+ local actors={};local online=getOnlinePlayers()
+ for i=0,online:size()-1 do local current=online:get(i);actors[current:getUsername()]=current end
+ return {owner=position(actors.client1),observer=position(actors.client2),localActor=position(p),
+  ready=Injury.at(actors.client1,ownerX,ownerY,setup.z) and Injury.at(actors.client2,ownerX+2,ownerY+3,setup.z)}
+end
+local function warmup(p,setup,now,state)
+ if not state then
+  assert(not p:getPrimaryHandItem() and not p:getSecondaryHandItem(),'Native staging walk requires empty hands')
+  assert(#ISTimedActionQueue.getTimedActionQueue(p).queue==0 and p:getCharacterActions():size()==0 and not p:hasPath(),'Native staging walk requires idle actor')
+  if not p:isExistInTheWorld() or not Injury.at(p,setup.x,setup.y,setup.z) then return nil end
+  require 'TimedActions/WalkToTimedAction'
+  state={phase='out',completed=false,started=now}
+  local square=assert(getCell():getGridSquare(math.floor(setup.x)+2,math.floor(setup.y),setup.z),'Native walk target unloaded')
+  assert(square:TreatAsSolidFloor(),'Native walk target has no floor')
+  local action=ISWalkToTimedAction:new(p,square)
+  action:setOnComplete(function()state.completed=true end);ISTimedActionQueue.add(action)
+  emit('WARMUP_WALK',{actor=p:getUsername(),phase='out',wall=now,x=p:getX(),y=p:getY(),z=p:getZ()})
+  return state
+ end
+ assert(now-state.started<30000,'Native staging walk/return deadline')
+ if not state.completed or #ISTimedActionQueue.getTimedActionQueue(p).queue~=0 or p:getCharacterActions():size()~=0 or p:hasPath() then return state end
+ if state.phase=='out' then
+  assert(Injury.at(p,setup.x+2,setup.y,setup.z),'Native walk did not reach outbound target')
+  state.phase='return';state.completed=false
+  local square=assert(getCell():getGridSquare(math.floor(setup.x),math.floor(setup.y),setup.z),'Native walk return unloaded')
+  local action=ISWalkToTimedAction:new(p,square)
+  action:setOnComplete(function()state.completed=true end);ISTimedActionQueue.add(action)
+  emit('WARMUP_WALK',{actor=p:getUsername(),phase='return',wall=now,x=p:getX(),y=p:getY(),z=p:getZ()})
+ elseif not state.done then
+  assert(Injury.at(p,setup.x,setup.y,setup.z),'Native walk did not return to exact start')
+  state.done=true;state.phase='returned'
+  emit('WARMUP_RETURNED',{actor=p:getUsername(),wall=now,x=p:getX(),y=p:getY(),z=p:getZ(),emptyHands=not p:getPrimaryHandItem() and not p:getSecondaryHandItem()})
+ end
+ return state
+end
+function Injury.prepare(p,setup,user,now,state,send)
+ if not state.injuryStageSent then
+  state.injuryStageSent=now;send('InjuryStage',{padFloors=setup.size*setup.size,padVersion=setup.bankVersion});return false
+ end
+ local poses=Injury.positions(p,setup,user)
+ local pending={actor=user,wall=now,phase=state.injuryWarmup and state.injuryWarmup.phase or 'teleport',nativeTeleport=state.injuryStageIssued==true,
+  positions=poses,observedSent=state.injuryObservedSent==true,confirmed=state.injuryPositionsConfirmed==true}
+ if not state.injuryPendingAt or now-state.injuryPendingAt>=1000 then state.injuryPendingAt=now;emit('PENDING_POSITION',pending) end
+ assert(now-state.injuryStageSent<60000,'Native injury staging deadline '..J.encode(pending))
+ if not state.injuryStageIssued then return false end
+ if not state.injuryPublishedAt or now-state.injuryPublishedAt>=500 then
+  if cartMPInjuryPublish(p,p:getOnlineID(),state.injuryStageRequest) then state.injuryPublishedAt=now end
+ end
+ state.injuryWarmup=warmup(p,setup,now,state.injuryWarmup)
+ if not state.injuryWarmup or not state.injuryWarmup.done or not poses.ready then return false end
+ if not state.injuryObservedSent then
+  assert(not p:getPrimaryHandItem() and not p:getSecondaryHandItem(),'Staging equipped before joint native position confirmation')
+  state.injuryPoseReceipt=poses;state.injuryObservedSent=true
+  send('InjuryPositionsObserved',{request=state.injuryStageRequest,owner=poses.owner,observer=poses.observer})
+  emit('POSITIONS_OBSERVED',{actor=user,wall=now,owner=poses.owner,observer=poses.observer})
+ end
+ return state.injuryPositionsConfirmed==true
+end
 local function owner(p)
  assert(p==getPlayer() and p:isLocalPlayer() and p:getUsername()=='client1' and isClient() and not isServer(),
   'BodyDamage request requires exact local fixture owner')
@@ -53,8 +125,10 @@ function Injury.phase(p,name,now,epoch)
   authority='server-request',mutation=name=='injury-apply' and 'injure' or name=='injury-heal' and 'heal' or 'none',drive=current[2],gait=current[3],x=p:getX(),y=p:getY()})
 end
 function Injury.sample(p,setup,now,elapsed)
- if not started or finished or now-lastSample<100 then return end
- owner(p);lastSample=now
+ -- Preserve each actual native tick in this bounded injury bank. A fixed
+ -- throttle can discard the last input before a slow frame in a short phase.
+ if not started or finished then return end
+ owner(p)
  if pending then assert(now-pending.wall<=1000,'Native injury acknowledgement deadline') end
  local item=assert(p:getPrimaryHandItem(),'Injury owner cart missing')
  local count=0;local items=p:getInventory():getItems()

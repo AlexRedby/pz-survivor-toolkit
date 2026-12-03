@@ -31,6 +31,12 @@ if visual then actionPhases[#actionPhases+1]='control-release';actionGround[#act
 local endpointAudit=hotkey or visual~=nil and visual~=false
 local cartSession,actionIndex,pendingAction,actionStarted,actionsDone=nil,1,nil,false,false
 local injuryIndex,injuryCleaned=1,false
+local injuryStageIssued={}
+local injuryStageSerial=0
+local injuryPositionsObserved,injuryPositionsConfirmed={},false
+local function injuryAt(p,target)
+ return p and target and math.abs(p:getX()-target.x)<=.15 and math.abs(p:getY()-target.y)<=.15 and math.abs(p:getZ()-target.z)<.01
+end
 local injuryPhases={{'injury-healthy',26000},{'injury-apply',28000},{'injury-heal',41000}}
 local function injuryMutation(p,args,cleanup)
  assert(config.options.cart_injury==true and config.options.mp_host==true and config.options.cart_fast_motion==true
@@ -135,7 +141,7 @@ Events.OnClientCommand.Add(function(module,command,p,args)
  local ok,e=pcall(function()
   local user=p:getUsername();assert(user=='client1' or user=='client2','unknown test actor')
   if command=='Ready' then
-   if visual and user=='client2' and not cartSession then return end
+   if (visual or config.options.cart_injury) and user=='client2' and not cartSession then return end
    if not players[user] then
     if not p:getCurrentSquare() then return end
     local inventorySource
@@ -172,7 +178,7 @@ Events.OnClientCommand.Add(function(module,command,p,args)
      if inventoryMode then inventoryState.emit('server','unheld',p,cart,inventorySource) end
      sendAddItemToContainer(p:getInventory(),cart)
     end
-    if visual then state.cartId=cartSession.id end
+    if visual or config.options.cart_injury then state.cartId=cartSession.id end
     if not origin.elevated then p:teleportTo(math.floor(state.x),math.floor(state.y),state.z) end
     players[user]=p;ready[user]=state
    end
@@ -181,12 +187,38 @@ Events.OnClientCommand.Add(function(module,command,p,args)
     print('[CART_MP] SPRINTING_SEED level='..p:getPerkLevel(Perks.Sprinting)..' wall='..getTimestampMs())
    end
    sendServerCommand(p,module,'Setup',ready[user])
+  elseif command=='InjuryStage' then
+   assert(config.options.cart_injury==true and players[user]==p and ready[user] and not injuryStageIssued[user]
+    and type(args)=='table' and args.padFloors==origin.size*origin.size and args.padVersion==origin.bankVersion,
+    'Unexpected native injury staging request')
+   local target=ready[user]
+   assert(cartMPInjuryTeleport(p,target.x,target.y,target.z)=='issued','Native injury staging failed')
+   injuryStageSerial=injuryStageSerial+1;injuryStageIssued[user]=injuryStageSerial
+   print('[CART_MP_INJURY] NATIVE_TELEPORT '..J.encode({actor=user,wall=getTimestampMs(),x=target.x,y=target.y,z=target.z}))
+   sendServerCommand(p,module,'InjuryStageIssued',{nativeTeleport=true,x=target.x,y=target.y,z=target.z,actorId=p:getOnlineID(),request=injuryStageSerial})
+  elseif command=='InjuryPositionsObserved' then
+   assert(config.options.cart_injury==true and players[user]==p and injuryStageIssued[user]==args.request
+    and not injuryPositionsObserved[user] and not injuryPositionsConfirmed,'Unexpected joint injury position observation')
+   for _,actor in ipairs({'client1','client2'}) do
+    local row=assert(args[actor=='client1' and 'owner' or 'observer'],'Missing native peer position')
+    local actual=assert(players[actor]);local target=assert(ready[actor])
+    assert(row.id==actual:getOnlineID() and math.abs(row.x-target.x)<=.15 and math.abs(row.y-target.y)<=.15 and math.abs(row.z-target.z)<.01,
+     'Observed native injury actor/position differs')
+   end
+   injuryPositionsObserved[user]=true
+   print('[CART_MP_INJURY] POSITIONS_OBSERVED '..J.encode({actor=user,wall=getTimestampMs(),owner=args.owner,observer=args.observer}))
   elseif command=='Armed' then
+   if config.options.cart_injury then
+    assert(injuryStageIssued[user] and injuryPositionsConfirmed and args.injuryPositionReady==true,'Joint native injury positions were not confirmed')
+    local target=ready[user]
+    if math.abs(p:getX()-target.x)>.15 or math.abs(p:getY()-target.y)>.15 or math.abs(p:getZ()-target.z)>=.01 then return end
+    if not armed[user] then print('[CART_MP_INJURY] POSITION_CONFIRMED '..J.encode({actor=user,wall=getTimestampMs(),x=p:getX(),y=p:getY(),z=p:getZ()})) end
+   end
    if origin and origin.elevated and not armed[user] then
     assert(type(args)=='table' and args.padFloors==origin.size*origin.size and args.padVersion==origin.bankVersion and (not wallSide or args.padWalls==49),'Client did not observe every native elevated floor')
     if wallSide then print('[CART_MP_WALL] ARMED '..J.encode({actor=user,wall=getTimestampMs(),floors=args.padFloors,walls=args.padWalls,bankVersion=args.padVersion})) end
     local target=ready[user]
-    p:teleportTo(math.floor(target.x),math.floor(target.y),target.z)
+    if not config.options.cart_injury then p:teleportTo(math.floor(target.x),math.floor(target.y),target.z) end
    end
    if user=='client1' and (type(args)~='table' or args.sprintLevel~=10 or p:getPerkLevel(Perks.Sprinting)~=10) then
     cartMPSeedSprinting(p);return
@@ -293,6 +325,12 @@ Events.OnClientCommand.Add(function(module,command,p,args)
 end)
 Events.OnTick.Add(function()
  local now=getTimestampMs()
+ if config.options.cart_injury and not injuryPositionsConfirmed and injuryPositionsObserved.client1 and injuryPositionsObserved.client2
+  and injuryAt(players.client1,ready.client1) and injuryAt(players.client2,ready.client2) then
+  injuryPositionsConfirmed=true
+  local receipt={cartId=cartSession.id,ownerId=players.client1:getOnlineID(),observerId=players.client2:getOnlineID(),wall=now}
+  print('[CART_MP_INJURY] POSITIONS_CONFIRMED '..J.encode(receipt));broadcast('InjuryPositionsConfirmed',receipt)
+ end
  if visualSetup and not visualEpoch then
   local ok,e=pcall(function()
    assert(now-visualSetupAt<visual.setupDuration,'Native control setup acknowledgement deadline')

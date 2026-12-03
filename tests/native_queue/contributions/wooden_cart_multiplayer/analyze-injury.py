@@ -155,7 +155,12 @@ def analyze(profile, selection, base_report):
                 require(all((r[key]>(5 if severity=='mild' else 20) and r[other+'Scratch']==0 and r[other+'Fracture']==0)
                             if injured else all(r[k]<=.01 for k in FOOT) for r in selected),name+'/'+role+': real owner BodyDamage differs')
             if role!='server':
-                for row in selected: track_check(row,injured,drive!=0,gait,name+'/'+role)
+                # Drive is the owner's requested input. A remote native actor can
+                # finish interpolation and enter Idle between movement snapshots.
+                # Its native movement state, rather than that request, owns gait.
+                require(all(type(row.get('nativeMoving')) is bool for row in selected),
+                        name+'/'+role+': missing native movement state')
+                for row in selected: track_check(row,injured,row['nativeMoving'],gait,name+'/'+role)
                 require(all(r['motion'] and r.get('visualEnabled') is True for r in selected),name+'/'+role+': cart animation stopped')
                 if role=='client1': require(all(r['enabled'] for r in selected),name+': owner steering disabled')
                 if injured and drive and not all(r['sprint'] for r in selected):
@@ -185,7 +190,9 @@ def analyze(profile, selection, base_report):
                         and math.hypot(tail[-1]['x']-tail[0]['x'],tail[-1]['y']-tail[0]['y'])<=.025,
                         role+': injured/healed cart did not settle')
             phase['roles'][role]={'samples':len(selected),'distance':distance,'yaw':yaw,
-                                  'actualRun':any(r['run'] for r in selected),'actualSprint':any(r['sprint'] for r in selected)}
+                                  'actualRun':any(r['run'] for r in selected),'actualSprint':any(r['sprint'] for r in selected),
+                                  'nativeMovingSamples':sum(r.get('nativeMoving') is True for r in selected),
+                                  'nativeIdleSamples':sum(r.get('nativeMoving') is False for r in selected)}
             if role!='server':
                 frames=coverage(poses[role],'wallTimeMillis',epoch,role_window,name+'/'+role+'/render')
                 require(all(r['id']==identity and r['primary']==r['secondary']==cart
@@ -195,7 +202,7 @@ def analyze(profile, selection, base_report):
                     # Render probes retain the exact native tracks plus matrices in the same row.
                     nearest=min(selected,key=lambda r:abs(r['wall']-row['wallTimeMillis']))
                     require(abs(nearest['wall']-row['wallTimeMillis'])<=350,name+'/'+role+': render lacks nearby native gait')
-                    track_check(dict(row,run=nearest['run'],sprint=nearest['sprint']),injured,drive!=0,gait,name+'/'+role+'/render')
+                    track_check(dict(row,run=nearest['run'],sprint=nearest['sprint']),injured,nearest['nativeMoving'],gait,name+'/'+role+'/render')
                 phase['roles'][role]['renderFrames']=len(frames)
         summaries.append(phase)
     server_progress=coverage(states['server'],'wall',epoch,(26500,DURATION-500),'injury/server/progress')

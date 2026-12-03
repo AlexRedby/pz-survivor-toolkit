@@ -114,6 +114,43 @@ object Multiplayer {
         }
     }
 
+    private var injuryPublisher: IsoPlayer? = null
+    private var injuryPublisherConnection: Any? = null
+    private var injuryPublisherRequest = 0
+
+    @JvmStatic
+    @LuaMethod(name = "cartMPInjuryPublish", global = true)
+    fun injuryPublish(p: IsoPlayer?, actorId: Int, request: Int): Boolean {
+        check(zombie.network.GameClient.client && !zombie.network.GameServer.server && p != null &&
+            p === IsoPlayer.getInstance() && p.isLocalPlayer() && p.getUsername() in setOf("client1", "client2") &&
+            p.getOnlineID().toInt() == actorId && actorId >= 0 && !p.isDead() && zombie.network.GameClient.connection != null &&
+            request > 0 && request >= injuryPublisherRequest) {
+            "Current exact local injury actor and native staging request required"
+        }
+        check(injuryPublisher == null || injuryPublisher === p &&
+            injuryPublisherConnection === zombie.network.GameClient.connection) {
+            "Native injury publisher actor/connection changed"
+        }
+        if (!p.isExistInTheWorld() || p.getCurrentSquare() == null) return false
+        injuryPublisher = p; injuryPublisherConnection = zombie.network.GameClient.connection; injuryPublisherRequest = request
+        // Mark only the real local actor dirty; the normal native sender owns serialization.
+        zombie.network.GameClient.instance.sendPlayer(p)
+        return true
+    }
+
+    @JvmStatic
+    @LuaMethod(name = "cartMPInjuryTeleport", global = true)
+    fun injuryTeleport(p: IsoPlayer?, x: Float, y: Float, z: Float): String {
+        check(zombie.network.GameServer.server && !zombie.network.GameClient.client && p != null &&
+            p.getUsername() in setOf("client1", "client2") && !p.isDead() &&
+            zombie.network.GameServer.getConnectionFromPlayer(p) != null &&
+            p.getNetworkCharacterAI() != null && x.isFinite() && y.isFinite() && z == 7f) {
+            "Connected injury fixture actor and native elevated target required"
+        }
+        zombie.network.GameServer.sendTeleport(p, x, y, z)
+        return "issued"
+    }
+
     @JvmStatic
     @LuaMethod(name = "cartMPSeedSprinting", global = true)
     fun seedSprinting(p: IsoPlayer?): Int {

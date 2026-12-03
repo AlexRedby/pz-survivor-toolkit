@@ -50,7 +50,7 @@ def capture(root,side='left',severity='mild',variant='wooden-wheelbarrow'):
             row=dict(base,wall=100000+t,x=x,y=-1,heading=heading,run=bool(gait and severity=='mild'),sprint=False,
                      walkInjury=scalar,walkSpeed=1.,motion=True,visualEnabled=True,stepY=1 if drive else 0,
                      inventoryCount=0 if role=='client2' else 1,primaryInInventory=role!='client2',worldID=-1,
-                     characterActions=0,hasPath=False,performing=False,injuryProbeVersion=1,god=False,dead=False,
+                     characterActions=0,hasPath=False,performing=False,nativeMoving=bool(drive),injuryProbeVersion=1,god=False,dead=False,
                      tracks=clip+'=.8@1;',trackProgress=[dict(name=clip,time=(t%1000)/1000,duration=1,weight=1)],
                      leftScratch=0,rightScratch=0,leftFracture=0,rightFracture=0)
             if injured:row[side+('Scratch' if severity=='mild' else 'Fracture')]=8 if severity=='mild' else 35
@@ -136,6 +136,30 @@ class CartMPInjuryTests(unittest.TestCase):
             if 128500<=row['wallTimeMillis']<129900:row['tracks']='Bob_Walk=.8@1;'
         path.write_text('\n'.join(map(json.dumps,rows))+'\n')
         with self.assertRaisesRegex(ValueError,'limp blend'):self.analyze()
+
+    def test_observer_native_idle_uses_idle_gait_while_phase_keeps_moving(self):
+        def idle(row,time):
+            if 131000<=time<131200:
+                row.update(nativeMoving=False,tracks='Bob_Cart_Idle=.8@1;')
+        self.mutate('client2','[CART_MP_STATE] ',lambda row:idle(row,row['wall']))
+        path=self.root/'client2/body-clearance.jsonl';rows=[json.loads(line) for line in path.read_text().splitlines()]
+        for row in rows:idle(row,row['wallTimeMillis'])
+        path.write_text('\n'.join(map(json.dumps,rows))+'\n')
+        report=self.analyze()['injury']
+        phase=next(row for row in report['phases'] if row['phase']=='injury-left')['roles']['client2']
+        self.assertGreater(phase['nativeMovingSamples'],0)
+        self.assertEqual(phase['nativeIdleSamples'],2)
+
+    def test_observer_entire_idle_phase_cannot_claim_advancing_limp(self):
+        def idle(row):
+            if 130000<=row['wall']<132400:
+                row.update(nativeMoving=False,tracks='Bob_Cart_Idle=.8@1;',trackProgress=[dict(name='Bob_Cart_Idle',time=0,duration=1,weight=1)])
+        self.mutate('client2','[CART_MP_STATE] ',idle)
+        with self.assertRaisesRegex(ValueError,'frozen'):self.analyze()
+
+    def test_missing_native_movement_evidence_is_rejected(self):
+        self.mutate('client2','[CART_MP_STATE] ',lambda row:row.pop('nativeMoving',None))
+        with self.assertRaisesRegex(ValueError,'native movement state'):self.analyze()
 
     def test_observer_limp_clock_must_advance(self):
         self.mutate('client2','[CART_MP_STATE] ',lambda row:row.update(trackProgress=[dict(name='Bob_WalkLightLimpR',time=0,duration=1,weight=1)]))
@@ -228,6 +252,104 @@ class CartMPInjuryTests(unittest.TestCase):
         path=self.root/'client2/body-clearance.jsonl';rows=[json.loads(line) for line in path.read_text().splitlines()]
         path.write_text('\n'.join(json.dumps(r) for r in rows if not 130000<=r['wallTimeMillis']<132400)+'\n')
         with self.assertRaisesRegex(ValueError,'injury-left/client2/render'):self.analyze()
+
+    def test_native_walk_returns_before_joint_position_confirmation_and_equipment(self):
+        lua=shutil.which('luajit') or shutil.which('lua')
+        if not lua:self.skipTest('Lua unavailable')
+        code='''
+package.preload.QueueTestSelection=function()return {disposable=true,options={mp_host=true,cart_fast_motion=true,cart_injury=true,cart_injury_side='left',cart_injury_severity='heavy'}}end
+package.preload.CartMPJSON=function()return {encode=function()return '{}'end}end
+package.preload['TimedActions/WalkToTimedAction']=function()return true end
+local now=1000;local queued,commands={},{}
+local function actor(name,id,x,y,z)return {name=name,id=id,x=x,y=y,z=z,
+ getUsername=function(p)return p.name end,getOnlineID=function(p)return p.id end,
+ getX=function(p)return p.x end,getY=function(p)return p.y end,getZ=function(p)return p.z end,
+ getPrimaryHandItem=function()return nil end,getSecondaryHandItem=function()return nil end,
+ getCharacterActions=function()return {size=function()return 0 end}end,
+ hasPath=function()return false end,isExistInTheWorld=function()return true end}end
+local owner=actor('client1',0,10.5,20.5,7);local peer=actor('client2',4,12.5,23.5,0)
+getOnlinePlayers=function()return {size=function()return 2 end,get=function(_,i)return i==0 and owner or peer end}end
+getCell=function()return {getGridSquare=function(_,x,y,z)return {x=x,y=y,z=z,TreatAsSolidFloor=function()return true end}end}end
+ISTimedActionQueue={getTimedActionQueue=function()return {queue=queued}end,add=function(action)queued[#queued+1]=action end}
+ISWalkToTimedAction={new=function(_,p,square)return {actor=p,square=square,setOnComplete=function(action,fn)action.callback=fn end}end}
+cartMPInjuryPublish=function(p,id,request)assert(p==owner and id==0 and request==1);return true end
+local bank=dofile(%s);local state={};local setup={x=10.5,y=20.5,z=7,size=63,bankVersion=5,cartId=42}
+local function send(name,row)commands[#commands+1]={name=name,row=row}end
+local function step()now=now+100;return bank.prepare(owner,setup,'client1',now,state,send)end
+local function nativeComplete()
+ local action=assert(queued[1]);queued={}
+ action.actor.x=action.square.x+.5;action.actor.y=action.square.y+.5;action.actor.z=action.square.z;action.callback()
+end
+assert(not step() and commands[1].name=='InjuryStage')
+state.injuryStageIssued=true;state.injuryStageRequest=1
+assert(not step() and #queued==1 and not state.injuryObservedSent)
+nativeComplete();assert(owner.x==12.5);assert(not step() and #queued==1 and not state.injuryObservedSent)
+nativeComplete();assert(owner.x==10.5);assert(not step() and state.injuryWarmup.done and not state.injuryObservedSent)
+peer.z=7;assert(not step() and state.injuryObservedSent and commands[2].name=='InjuryPositionsObserved')
+assert(commands[2].row.owner.id==0 and commands[2].row.observer.id==4 and #queued==0)
+state.injuryPositionsConfirmed=true;assert(step() and #commands==2,'Prepared before joint authority or enqueued a fake movement')
+''' % json.dumps(str(SOURCE/'injury.lua'))
+        result=subprocess.run([lua,'-e',code],text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_staging_waits_for_exact_native_owner_and_observer_positions(self):
+        lua=shutil.which('luajit') or shutil.which('lua')
+        if not lua:self.skipTest('Lua unavailable')
+        code='''
+package.preload.QueueTestSelection=function()return {disposable=true,options={mp_host=true,cart_fast_motion=true,cart_injury=true,cart_injury_side='left',cart_injury_severity='heavy'}}end
+package.preload.CartMPJSON=function()return {encode=function()return '{}'end}end
+local bank=dofile(%s)
+local item={getID=function()return 42 end};local z=0;local x=10.5
+local owner={getX=function()return x end,getY=function()return 20.5 end,getZ=function()return z end,
+ getPrimaryHandItem=function()return item end,getSecondaryHandItem=function()return item end}
+local observer={getX=function()return 12.5 end,getY=function()return 23.5 end,getZ=function()return 7 end}
+local setup={x=12.5,y=23.5,z=7,cartId=42}
+assert(not bank.canArm(observer,owner,setup,'client2'),'Remote owner still at spawn was accepted')
+z=7;assert(bank.canArm(observer,owner,setup,'client2'))
+x=10.8;assert(not bank.canArm(observer,owner,setup,'client2'),'Position drift accepted before native arrival')
+x=10.5;setup.cartId=43;assert(not bank.canArm(observer,owner,setup,'client2'),'Wrong exact held cart accepted')
+''' % json.dumps(str(SOURCE/'injury.lua'))
+        result=subprocess.run([lua,'-e',code],text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_input_evidence_preserves_actual_ticks_before_a_slow_frame(self):
+        lua=shutil.which('luajit') or shutil.which('lua')
+        if not lua:self.skipTest('Lua unavailable')
+        code='''
+local cfg={disposable=true,options={mp_host=true,cart_fast_motion=true,cart_injury=true,cart_injury_side='left',cart_injury_severity='heavy'}}
+local samples={};local now=126000;local god=true
+package.preload.QueueTestSelection=function()return cfg end
+package.preload.CartMPJSON=function()return {encode=function(row)
+ if row.inventoryCount then samples[#samples+1]=row.elapsed end;return '{}'
+end}end
+isClient=function()return true end;isServer=function()return false end
+local function list(values)return {size=function()return #values end,get=function(_,i)return values[i+1]end}end
+local cargo={getID=function()return 99 end};local inventory
+local item={getID=function()return 42 end,getFullType=function()return 'Cart' end,
+ getContainer=function()return inventory end,getWorldItem=function()return nil end,
+ getInventory=function()return {getItems=function()return list({cargo})end,getCapacityWeight=function()return 40 end}end}
+inventory={getItems=function()return list({item})end}
+local p={isLocalPlayer=function()return true end,getUsername=function()return 'client1'end,
+ isGodMod=function()return god end,setGodMod=function(_,v)god=v end,isDead=function()return false end,
+ getX=function()return 1 end,getY=function()return 2 end,getPrimaryHandItem=function()return item end,
+ getSecondaryHandItem=function()return item end,getInventory=function()return inventory end,
+ getCharacterActions=function()return list({})end,hasPath=function()return false end}
+getPlayer=function()return p end;toolkitCartInjurySupported=function()return true end
+getTimestampMs=function()return now end;sendClientCommand=function()end
+ISTimedActionQueue={getTimedActionQueue=function()return {queue={}}end}
+local bank=dofile(%s)
+local ticks={40108,40114,40150,40174,40219,40228,40237,40242,40523,40628,40682,40692,40700,40709,40725,40801}
+bank.sample(p,{},now,26000);assert(#samples==0,'Unstarted input evidence emitted')
+bank.phase(p,'injury-healthy',now,100000)
+bank.command({phase='injury-healthy',id=42,source='NetworkPlayerAI.syncDamage',side='left',severity='heavy',wall=now})
+now=139632;bank.phase(p,'injury-moving',now,100000)
+for _,elapsed in ipairs(ticks)do now=100000+elapsed;bank.sample(p,{cartId=42,cartType='Cart'},now,elapsed)end
+assert(#samples==#ticks,'Actual native input ticks discarded')
+for i,elapsed in ipairs(ticks)do assert(samples[i]==elapsed,'Synthetic or retimed input evidence')end
+bank.finish(p);bank.sample(p,{},now,45000);assert(#samples==#ticks,'Finished bank kept sampling')
+''' % json.dumps(str(SOURCE/'injury.lua'))
+        result=subprocess.run([lua,'-e',code],text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_native_local_only_injury_mutation_and_uninterrupted_input(self):
         lua=shutil.which('luajit') or shutil.which('lua')

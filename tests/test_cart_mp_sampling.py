@@ -17,7 +17,7 @@ COARSE_TICKS = [5509, 5629, 5744, 5844, 5959, 6070, 6212, 6314,
 
 @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT required')
 class CartMPSamplingTests(unittest.TestCase):
-    def run_client(self, ticks, *, role='client1', legacy=False):
+    def run_client(self, ticks, *, role='client1', legacy=False, complete=False):
         source = (SOURCE / 'client.lua').read_text()
         if legacy:
             guard = 'if elapsed<=duration or now-lastSample>=100 then'
@@ -26,7 +26,7 @@ class CartMPSamplingTests(unittest.TestCase):
         # Load the complete current script, preserving its setup, phases, action
         # bank and error handling. Only the game/native API surface is mocked.
         script = r'''
-local source,role,ticks,epoch=%s,%s,{%s},%s
+local source,role,ticks,epoch,completing=%s,%s,{%s},%s,%s
 local now=epoch-10000
 local handlers={}
 local noOp=function() end
@@ -55,7 +55,7 @@ local owner=player('client1',7)
 local observer=player('client2',8)
 local localPlayer=role=='client1' and owner or observer
 local selection={disposable=true,mode='toolkit',cases={'owner_observer_motion'},ffmpeg='/owned/ffmpeg',
- videoRoot={client1='/owned/client1',client2='/owned/client2'},options={cart_actions=true}}
+ videoRoot={client1='/owned/client1',client2='/owned/client2'},options={cart_actions=not completing}}
 local actions={sample=function(p,user)
  assert(p==owner and user==role);print('ACTION '..now)
 end,tick=function(p,setup,time)
@@ -65,7 +65,11 @@ function require(name)
  if name=='QueuePreflight' then return {onGameStart=function(e,f)e.OnGameStart.Add(f)end,onTick=function(e,f)e.OnTick.Add(f)end} end
  if name=='QueueTestSelection' then return selection end
  if name=='CartMPJSON' then return {encode=function() return '{}' end,emit=function(row)
-  assert(row.event~='error',row.reason);assert(row.event~='complete','Unexpected completion')
+  assert(row.event~='error',row.reason)
+  if completing and row.event=='case' then
+   assert(row.cartActions==false and row.cartInjury==false and row.cartVisualExtended==false,'Disabled evidence bank reported as captured')
+   print('CASE_FLAGS false false false')
+  elseif row.event=='complete' then assert(completing,'Unexpected completion') end
  end} end
  if name=='CartMPActions' then return actions end
  assert(name=='SaucedCarts/Core' or name=='SaucedCarts/CartVisuals','Unexpected require '..name)
@@ -83,7 +87,7 @@ function getOnlinePlayers() return {size=function() return 2 end,get=function(_,
 end} end
 function getTimestampMs() return now end
 function getCore() return {setOptionPauseOnFocusloss=noOp,setOptionAutoDrink=noOp,
- getZoom=function() return role=='client1' and .25 or 1 end} end
+ getZoom=function() return role=='client1' and .25 or 1 end,TakeFullScreenshot=noOp} end
 function sendClientCommand(module,command,args)
  assert(module=='CartMP' and command=='Armed','Unexpected client command '..tostring(command))
  print('SEND '..command..' '..now)
@@ -95,17 +99,21 @@ cartMPHideUI=noOp
 function cartMPState(p) return now..' '..p.id end
 function cartMPTraffic() return '{}' end
 function toolkitVideoStart() return true end
-function toolkitVideoStatus() return {file='/owned/video.mp4',state='recording'} end
+local videoState='recording'
+function toolkitVideoStop() videoState='completed';return true end
+function toolkitVideoStatus() return {file='/owned/video.mp4',state=videoState} end
 assert(loadstring(source,'@client.lua'))()
 handlers.OnGameStart()
 handlers.OnServerCommand('CartMP','Setup',{variant='wooden-wheelbarrow',
  cartType='SaucedWheelbarrow.WheelbarrowWood',cartId=42,x=10.5,y=20.5,z=0})
 handlers.OnServerCommand('CartMP','Start',{epoch=epoch})
 for _,elapsed in ipairs(ticks) do now=epoch+elapsed;handlers.OnTick() end
-''' % (json.dumps(source), json.dumps(role), ','.join(map(str, ticks)), EPOCH)
+''' % (json.dumps(source), json.dumps(role), ','.join(map(str, ticks)), EPOCH, str(complete).lower())
         result = subprocess.run([shutil.which('luajit'), '-'], input=script,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        if complete:
+            self.assertEqual(result.stdout.count('CASE_FLAGS false false false'), 1)
         states, actions, sends = [], [], []
         for line in result.stdout.splitlines():
             if line.startswith('[CART_MP_STATE] '):
@@ -124,6 +132,11 @@ for _,elapsed in ipairs(ticks) do now=epoch+elapsed;handlers.OnTick() end
     def turn_coverage(self, rows):
         return COVERAGE([row for row in rows if row['id'] == 7], 'wall', EPOCH,
                         (5500, 7500), 'owner/turn')
+
+    def test_completed_native_capture_reports_disabled_optional_banks_as_false(self):
+        for role in ('client1', 'client2'):
+            with self.subTest(role=role):
+                self.run_client([15000], role=role, complete=True)
 
     def test_intervening_native_tick_closes_recorded_trailing_edge(self):
         for role in ('client1', 'client2'):

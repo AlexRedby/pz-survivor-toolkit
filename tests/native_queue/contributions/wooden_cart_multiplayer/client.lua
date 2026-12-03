@@ -21,7 +21,7 @@ local function inventoryRow(event,row)
  row.actor='client1';row.event=event;row.phase=0;row.owner=getPlayer():getOnlineID();row.wall=getTimestampMs()
  print('[CART_LEASE_INVENTORY] '..J.encode(row))
 end
-local visual=config.options and config.options.cart_visual_extended==true and require 'CartMPVisualExtended'
+local visual=config.options and config.options.cart_visual_extended==true and require 'CartMPVisualExtended' or nil
 if visual then visual.validate(config) end
 local vc={stage=-1,ready=false,done=false,sent=false,drive=0,turns={}}
 local wallSide=config.options and config.options.cart_wall_exit
@@ -50,6 +50,19 @@ Events.OnServerCommand.Add(function(module,command,args)
  if command=='Setup' then setup=args;print('[CART_MP] SETUP '..J.encode(args))
  elseif wallSide and command=='WallCleanup' then wallCleanup=args.wall
  elseif command=='Start' then epoch=args.epoch;print('[CART_MP] START epoch='..epoch)
+ elseif injury and command=='InjuryStageIssued' then
+  local ok,e=pcall(function()
+   assert(vc.injuryStageSent and not vc.injuryStageIssued and args.nativeTeleport==true
+    and args.x==setup.x and args.y==setup.y and args.z==setup.z and args.actorId==getPlayer():getOnlineID()
+    and type(args.request)=='number' and args.request>0,'Unexpected native injury stage receipt')
+   vc.injuryStageIssued=true;vc.injuryStageRequest=args.request
+  end);if not ok then fail(e) end
+ elseif injury and command=='InjuryPositionsConfirmed' then
+  local ok,e=pcall(function()
+   assert(vc.injuryObservedSent and not vc.injuryPositionsConfirmed and args.cartId==setup.cartId
+    and args.ownerId==vc.injuryPoseReceipt.owner.id and args.observerId==vc.injuryPoseReceipt.observer.id,'Unexpected joint native injury positions receipt')
+   vc.injuryPositionsConfirmed=true
+  end);if not ok then fail(e) end
  elseif injury and command=='InjuryAck' then local ok,e=pcall(injury.command,args);if not ok then fail(e) end
  elseif visual and command=='VisualControlSetup' then
   local ok,e=pcall(function()
@@ -165,7 +178,9 @@ require('QueuePreflight').onTick(Events,function()
      padReady=true
     end
    end
-   position(p,setup.x,setup.y,setup.z)
+   if injury then
+    if not injury.prepare(p,setup,user,now,vc,setupCommand) then return end
+   else position(p,setup.x,setup.y,setup.z) end
    if user=='client1' then
     local cart=p:getInventory():getItemById(setup.cartId);if not cart then return end
     assert(cart:getFullType()==cartType,'Exact fixture cart type differs')
@@ -198,12 +213,12 @@ require('QueuePreflight').onTick(Events,function()
    assert(now-skillSince<10000,'Authoritative Sprinting snapshot deadline')
    if now-lastReady>1000 then lastReady=now;setupCommand('Ready',{}) end
   else skillSince=nil end
-  if skillReady and (not armed or not epoch and now-lastArm>1000) and owner and owner:getPrimaryHandItem() and owner:getPrimaryHandItem():getFullType()==cartType and owner:getSecondaryHandItem()==owner:getPrimaryHandItem() then
+  if skillReady and (not injury or injury.canArm(p,owner,setup,user)) and (not armed or not epoch and now-lastArm>1000) and owner and owner:getPrimaryHandItem() and owner:getPrimaryHandItem():getFullType()==cartType and owner:getSecondaryHandItem()==owner:getPrimaryHandItem() then
    if inventoryMode and not inventoryHeld then
     if not owner:getCharacterActions():isEmpty() or owner:hasPath() then return end
     inventoryState.emit(user,'held',owner,owner:getPrimaryHandItem(),assert(cartLeaseCurrent()));inventoryHeld=true
    end
-   setupCommand('Armed',{sprintLevel=p:getPerkLevel(Perks.Sprinting),padFloors=padReady and setup.size*setup.size or 0,padWalls=wallSide and 49 or 0,padVersion=setup.bankVersion});armed=true;lastArm=now
+   setupCommand('Armed',{sprintLevel=p:getPerkLevel(Perks.Sprinting),padFloors=padReady and setup.size*setup.size or 0,padWalls=wallSide and 49 or 0,padVersion=setup.bankVersion,injuryPositionReady=injury and true or nil});armed=true;lastArm=now
    print('[CART_MP] ARMED '..user..' sprintLevel='..p:getPerkLevel(Perks.Sprinting))
   end
   if user=='client2' and owner and not vc.sent then
