@@ -1,11 +1,16 @@
 package net.alexredby.pztoolkitjavapatches
 
 import sun.misc.Unsafe
+import java.util.Stack
+import zombie.ZomboidFileSystem
+import zombie.characters.CharacterTimedActions.BaseAction
 import zombie.characters.IsoGameCharacter
 import zombie.characters.IsoPlayer
+import zombie.characters.NetworkPlayerAI
 import zombie.inventory.InventoryItem
 import zombie.inventory.ItemContainer
 import zombie.inventory.types.InventoryContainer
+import zombie.network.GameServer
 import zombie.scripting.objects.CharacterTrait
 import zombie.scripting.objects.Item
 
@@ -14,28 +19,39 @@ object CartSpeedParityTest {
     private class Player : IsoPlayer(null, null, 0, 0, 0) {
         @JvmField var primary: InventoryItem? = null
         @JvmField var secondary: InventoryItem? = null
-        @JvmField var inventory: ItemContainer? = null
+        @JvmField var ownedInventory: ItemContainer? = null
         @JvmField var active = false
         @JvmField var local = true
-        @JvmField var dead = false
+        @JvmField var fixtureDead = false
         @JvmField var npc = false
         @JvmField var path = false
         @JvmField var reaction = false
+        @JvmField var sneakingInFixture = false
+        @JvmField var cartPose: String? = null
+        @JvmField var peerAI: NetworkPlayerAI? = null
+        lateinit var nativeStack: Stack<BaseAction>
 
         override fun getPrimaryHandItem(): InventoryItem? = primary
 
         override fun getSecondaryHandItem(): InventoryItem? = secondary
 
-        override fun getInventory(): ItemContainer? = inventory
+        override fun getInventory(): ItemContainer? = ownedInventory
 
         override fun getVariableBoolean(name: String?): Boolean =
             active && name == "ToolkitCartMotion"
 
+        override fun getVariableString(name: String?): String? =
+            if (name == CartMotionSync.KEY) cartPose else null
+
         override fun isLocalPlayer(): Boolean = local
 
-        override fun isDead(): Boolean = dead
+        override fun isDead(): Boolean = fixtureDead
 
         override fun isNpc(): Boolean = npc
+
+        override fun isAiming(): Boolean = false
+
+        override fun isSneaking(): Boolean = sneakingInFixture
 
         override fun hasHitReaction(): Boolean = reaction
 
@@ -52,6 +68,10 @@ object CartSpeedParityTest {
         override fun hasPath(): Boolean = path
 
         override fun getPathFindBehavior2(): zombie.pathfind.PathFindBehavior2? = null
+
+        override fun getNetworkCharacterAI(): NetworkPlayerAI? = peerAI
+
+        override fun getCharacterActions(): Stack<BaseAction> = nativeStack
 
         override fun isCurrentState(state: zombie.ai.State?): Boolean = false
 
@@ -82,7 +102,11 @@ object CartSpeedParityTest {
         val unsafe = field.get(null) as Unsafe
         val player = unsafe.allocateInstance(Player::class.java) as Player
         player.local = true
-        player.inventory = ItemContainer()
+        player.ownedInventory = ItemContainer()
+        player.nativeStack = Stack()
+        player.peerAI = unsafe.allocateInstance(NetworkPlayerAI::class.java) as NetworkPlayerAI
+        val pastAction = BaseAction(player)
+        player.peerAI!!.setAction(pastAction)
         val penalty =
             IsoGameCharacter::class
                 .java
@@ -112,10 +136,13 @@ object CartSpeedParityTest {
                 inventory.getItems().add(ballast)
             }
             result.setItemContainer(inventory)
-            result.setContainer(player.inventory)
+            result.setContainer(player.ownedInventory)
             return result
         }
         check(Main.CART_SUPPORTED, "native bytecode must support the cart boundary")
+        val mods = ZomboidFileSystem.instance.modIDs
+        mods.add("SaucedCarts")
+        mods.add("PZSurvivorToolkit")
         for (type in
             arrayOf(
                 "SaucedWheelbarrow.WheelbarrowWood",
@@ -148,19 +175,47 @@ object CartSpeedParityTest {
                     close(
                         native(cart),
                         original,
-                        "remote/server native calculation stays unchanged",
+                        "another client's replica keeps its native calculation",
                     )
+                    GameServer.server = true
+                    try {
+                        player.active = false // A headless server never runs the owner animator.
+                        player.cartPose = null
+                        close(native(cart), original, "a held cart without an active controller stays native")
+                        player.cartPose = "1,${cart.getID() + 1},1,0,0,0,1,1,0,0,0,0,0"
+                        close(native(cart), original, "a different cart's controller cannot remove the penalty")
+                        player.cartPose = "1,${cart.getID()},2,0,0,0,1,1,0,0,0,0,0"
+                        close(native(cart), 0f, "a completed network action does not penalize the held cart")
+                        player.nativeStack.push(pastAction)
+                        close(native(cart), original, "a queued action keeps the native penalty")
+                        player.nativeStack.pop()
+                        player.sneakingInFixture = true
+                        close(native(cart), original, "sneaking disables the controller")
+                        player.sneakingInFixture = false
+                        player.setPerformingAnAction(true)
+                        close(native(cart), original, "an action keeps the native penalty")
+                        player.setPerformingAnAction(false)
+                        player.secondary = null
+                        close(native(cart), original, "server requires the exact item in both hands")
+                        player.secondary = cart
+                        mods.remove("PZSurvivorToolkit")
+                        close(native(cart), original, "a server without the controller stays native")
+                        mods.add("PZSurvivorToolkit")
+                    } finally {
+                        GameServer.server = false
+                        player.active = true
+                    }
                     player.local = true
-                    player.dead = true
+                    player.fixtureDead = true
                     close(native(cart), original, "dead actor stays native")
-                    player.dead = false
+                    player.fixtureDead = false
                     player.npc = true
                     close(native(cart), original, "NPC stays native")
                     player.npc = false
                     player.reaction = true
                     close(native(cart), original, "native reaction keeps its fallback")
                     player.reaction = false
-                    val owner = player.inventory
+                    val owner = player.ownedInventory
                     cart.setContainer(ItemContainer())
                     close(native(cart), original, "foreign cart owner stays native")
                     cart.setContainer(owner)

@@ -98,8 +98,13 @@ internal object CartSteeringHooks {
     fun enabled(player: IsoPlayer?): Boolean {
         val owner = player ?: throw NullPointerException()
         return owner.isLocalPlayer() &&
-            !owner.isNpc() &&
             owner.getVariableBoolean("ToolkitCartMotion") &&
+            canControlHeldCart(owner)
+    }
+
+    internal fun canControlHeldCart(owner: IsoPlayer): Boolean =
+        supportedCart(owner) &&
+            !owner.isNpc() &&
             !owner.isDead() &&
             !owner.hasHitReaction() &&
             !owner.isKnockedDown() &&
@@ -108,10 +113,7 @@ internal object CartSteeringHooks {
             !owner.isBeingGrappled() &&
             !owner.isRagdollSimulationActive() &&
             !owner.isCurrentState(CollideWithWallState.instance()) &&
-            supportedCart(owner) &&
-            (!pathMode(owner) || wooden(owner)) &&
-            owner.getPrimaryHandItem() is InventoryContainer
-    }
+            (!pathMode(owner) || wooden(owner))
 
     @JvmStatic
     private fun pathMode(player: IsoPlayer): Boolean {
