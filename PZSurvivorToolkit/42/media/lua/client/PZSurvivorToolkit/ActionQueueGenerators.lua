@@ -169,6 +169,83 @@ local function liveItem(character, saved)
     local fluid = item and item:getFluidContainer()
     if item and item:getFullType() == saved.kind and fluid and fluid:contains(Fluid.Petrol) and fluid:getAmount() > 0 then return item end
 end
+local fuelMethods = {"new", "isValid", "waitToStart", "update", "start", "stop", "perform", "complete", "getDuration"}
+local function sameCan(item, target)
+    return item and item:getID() == target.id and item:getFullType() == target.kind
+        and (isClient() or item == target.can)
+end
+local function selectedGenerator(target)
+    return target.object:getObjectIndex() >= 0 and target.object:getSquare() == target.square
+end
+local function fuelBody(action, target)
+    if not target.binding.current() or getmetatable(action) ~= target.binding.class or action.Type ~= "ISAddFuel"
+        or action.character ~= target.actor or action.generator ~= target.object or not sameCan(action.petrol, target)
+        or (action.fluidCont ~= target.fluid and (not isClient() or action.fluidCont ~= action.petrol:getFluidContainer()))
+        or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
+    for _, key in ipairs(fuelMethods) do if action[key] ~= target.binding.class[key] then return false end end
+    return true
+end
+local function fuelWorldSource(source, actor)
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    local chain = adapters and adapters.worldContainer and adapters.worldContainer(source, actor)
+    return chain and #chain == 1 and source:getParent()
+end
+local function fuelPreparation(action, target)
+    if action.Type == "ISPathFindAction" or action.Type == "ISWalkToTimedAction" or action.Type == "ISQueueActionsAction" then return "ignore" end
+    if not sameCan(action.item, target) then return end
+    if action.Type == "ISInventoryTransferAction" then
+        if action.srcContainer ~= target.source or action.destContainer ~= target.root or not Policy.isOrdinaryTransfer(action)
+            or not (Policy.isCarriedContainer(action.srcContainer, target.actor) or fuelWorldSource(action.srcContainer, target.actor)) then return end
+    elseif action.Type ~= "ISEquipWeaponAction" or action.primary ~= true or action.twoHands or action.fromHotbar or action.alwaysTurnOn then return end
+    return "gear"
+end
+local function currentCan(target)
+    local item = target.root:getItemById(target.id)
+    if sameCan(item, target) and item:getContainer() == target.root then return item end
+end
+local function fuelStarted(action, target)
+    local item = currentCan(target)
+    local fluid = item and item:getFluidContainer()
+    if not fuelBody(action, target) or not selectedGenerator(target) or not fluid or (not isClient() and fluid ~= target.fluid)
+        or not sameCan(target.actor:getPrimaryHandItem(), target) or not fluid:contains(Fluid.Petrol) then return end
+    local before, amount, maximum = target.object:getFuel(), fluid:getAmount(), target.object:getMaxFuel()
+    local dose = math.min(amount, maximum - before)
+    if dose <= 0 then return end
+    return {before = before, amount = amount, maximum = maximum, dose = dose, fluid = fluid}
+end
+local function fuelPaid(action, target, snapshot, outcome)
+    if not snapshot or not fuelBody(action, target) or not selectedGenerator(target) or isClient() and outcome ~= "completed" then return false end
+    local item = currentCan(target)
+    local fluid = item and item:getFluidContainer()
+    return fluid ~= nil and (isClient() or fluid == snapshot.fluid)
+        and target.object:getMaxFuel() == snapshot.maximum
+        and math.abs(target.object:getFuel() - snapshot.before - snapshot.dose) < 0.000001
+        and math.abs(snapshot.amount - fluid:getAmount() - snapshot.dose) < 0.000001
+end
+local function fuelResultVisible(action, target, snapshot)
+    -- This only delays invalidation while native Done is in flight. Settlement
+    -- still requires its authenticated terminal receipt before earning cleanup.
+    return target.object:getFuelPercentage() >= 100 and fuelPaid(action, target, snapshot, "completed")
+end
+local function withFuelRestoration(callback, character, object, selected, ...)
+    local scrap, settings = Toolkit.ActionQueueWorldScrap, Toolkit.Settings
+    if not scrap or not scrap.deviceFuel or not settings.automaticRestoration or not settings.automaticRestoration(character)
+        or P4TidyUpMeister or getActivatedMods():contains("P4TidyUpMeister") or #selected ~= 1
+        or not nativeClosure(callback, "ISWorldObjectContextMenu.lua")
+        or not unchanged("ISAddFuel", character) or ISWorldObjectContextMenu.doAddFuelGenerator ~= bindings.doAddFuelGenerator then return callback(...) end
+    local item = selected[1]
+    local target = {actor = character, object = object, square = object:getSquare(), root = character:getInventory(),
+        can = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer(), fluid = item:getFluidContainer()}
+    local binding = {callback = callback, class = ISAddFuel, methods = fuelMethods, body = "ISAddFuel",
+        preparation = fuelPreparation, matchesBody = fuelBody, observeStarted = fuelStarted, paid = fuelPaid,
+        worldSource = fuelWorldSource, resultVisible = fuelResultVisible}
+    binding.current = function()
+        return not P4TidyUpMeister and not getActivatedMods():contains("P4TidyUpMeister")
+            and unchanged("ISAddFuel", character) and ISWorldObjectContextMenu.doAddFuelGenerator == bindings.doAddFuelGenerator
+    end
+    target.binding = binding
+    return scrap.deviceFuel(callback, character, target, binding, ...)
+end
 local function execute(character, target)
     local object = target.object
     if object:getObjectIndex() == -1 or object:getSquare() ~= target.square
@@ -181,6 +258,9 @@ local function execute(character, target)
             if item then live[#live + 1] = item end
         end
         if #live == 0 then return end
+        if #target.selected == 1 then
+            return withFuelRestoration(target.callback, character, object, live, target.args[1], object, live, nil, target.args[5])
+        end
         return target.callback(target.args[1], object, live, nil, target.args[5])
     end
     local queue, before
@@ -436,7 +516,13 @@ function Generators.install()
                 local args = {n = select("#", ...), ...}
                 local playerIndex, objectIndex = name == "doAddFuelGenerator" and 5 or (name == "onActivateGenerator" and 4 or 3), name == "onActivateGenerator" and 3 or 2
                 local character, object = getSpecificPlayer(args[playerIndex]), args[objectIndex]
-                if not pending(character) or not object or not object:getSquare() then return Operations.run(callback, ...) end
+                if not pending(character) or not object or not object:getSquare() then
+                    if name == "doAddFuelGenerator" and character and object and object:getSquare() then
+                        local items = args[3] and #args[3] > 0 and args[3] or {args[4]}
+                        return Operations.run(withFuelRestoration, callback, character, object, items, ...)
+                    end
+                    return Operations.run(callback, ...)
+                end
                 local selected
                 if name == "doAddFuelGenerator" then
                     selected = {}

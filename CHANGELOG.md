@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.84
+
+- Restore the previous grip after filling one petrol can at a fuel pump or refueling a generator. A borrowed can returns to its bag after completion. Early stops keep the can in hand and retain the fuel already moved.
+
 ### 0.2.83
 
 - Return the borrowed petrol can after a completed campfire, charcoal barbecue or fireplace ignition spends fuel. The native starter return still runs. Early cancellation leaves the borrowed items in the main inventory.

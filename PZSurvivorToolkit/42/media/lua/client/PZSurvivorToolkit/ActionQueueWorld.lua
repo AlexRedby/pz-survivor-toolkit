@@ -382,6 +382,7 @@ local function install()
     if VRO and VRO.DoFixAction then require('PZSurvivorToolkit/ActionQueueVRORepair').install() end
     installAppliances()
     installFuel()
+    if ISTakeFuel then require('PZSurvivorToolkit/ActionQueuePumpRestoration').install() end
     installWrecks()
     installDevices()
     nativeTryBuild = ISBuildingObject.tryBuild

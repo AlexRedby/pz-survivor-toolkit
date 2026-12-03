@@ -30,26 +30,62 @@ Events.OnServerCommand.Add(function(module,command,args)
  if command=='Failed'then print('[QUEUE_TEST] FAIL vehicle-fuel-restoration '..tostring(args.error));done=true
  elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
 end)
+local function bodyType()
+ if ids.device=='pump' then return 'ISTakeFuel' end
+ if ids.device=='generator' then return 'ISAddFuel' end
+ return ids.station and 'ISRefuelFromGasPump' or ids.siphon and 'ISTakeGasolineFromVehicle' or 'ISAddGasolineToVehicle'
+end
+local function bodyItem(action)
+ if action.Type=='ISTakeFuel' then return action.petrolCan end
+ if action.Type=='ISAddFuel' then return action.petrol end
+ return action.item
+end
 local function scan()
  local p=getPlayer();local root=p:getInventory();local bag=F.find(p,ids.bagId)
  for _,action in ipairs(q().queue)do
   if not seen[action]then
    seen[action]=true;evidence.actions[#evidence.actions+1]={type=action.Type,owner=owner(action),itemId=action.item and action.item:getID()or false,duration=action.maxTime,primary=action.primary==true,source=action.srcContainer==root and'root'or bag and action.srcContainer==bag:getItemContainer()and'bag'or false,destination=action.destContainer==root and'root'or bag and action.destContainer==bag:getItemContainer()and'bag'or false}
   end
-  if action.Type==(ids.station and'ISRefuelFromGasPump'or ids.siphon and'ISTakeGasolineFromVehicle'or'ISAddGasolineToVehicle')then
+  if action.Type==bodyType()then
+   if ids.device then
+    local item=bodyItem(action)
+    assert(item and item:getID()==ids.canId and (action.fuelStation or action.generator)==F.deviceObject(ids),
+      'native device selected another can or target')
+   else
    local id=action.item and action.item:getID()or false;assert((ids.station and not id and action.fuelStation==Station.object(ids)or id==ids.canId or ids.batch and id==ids.can2Id)and action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native fuel body selected another can/pump/target')
+   end
    assert(action.character==p,'native fuel body selected another actor')
    if not bodySlots[action]then assert(ids.batch or #bodies==0,'single-can producer created multiple fuel bodies');bodies[#bodies+1]=action;bodySlots[action]=#bodies end
    body=body or action
   end
  end
 end
+local function deviceMenu(p)
+ local menu=ISWorldObjectContextMenu
+ local object,can=assert(F.deviceObject(ids)),assert(F.find(p,ids.canId))
+ local root=ISContextMenu.get(p:getPlayerNum(),0,0)
+ if ids.device=='pump' then menu.doFillFuelMenu(object,p:getPlayerNum(),root)
+ else menu.onAddFuelGenerator(nil,can,object,p:getPlayerNum(),root) end
+ local driver=ids.device=='pump' and menu.onTakeFuelNew or menu.doAddFuelGenerator
+ assert(#root.options==1 and not root.options[1].notAvailable,'enabled device option absent')
+ local child=assert(root:getSubMenu(root.options[1].subOption))
+ local option
+ for _,candidate in ipairs(child.options) do
+  if candidate.param1==driver and candidate.param3==object and candidate.param5==can and not candidate.notAvailable then
+   assert(not option,'duplicate native device option');option=candidate
+  end
+ end
+ assert(option,'stock take-one/add-one menu is missing')
+ evidence.producer=ids.device=='pump' and 'onTakeFuelNew' or 'doAddFuelGenerator'
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6)
+end
 local function produce()
- local p=getPlayer();PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(ids.editor)
+ local p=getPlayer()
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodies={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
- if ids.station then
+ if ids.device then deviceMenu(p)
+ elseif ids.station then
   local options={};local slice={addSlice=function(_,text,texture,callback,target,selectedPart)options[#options+1]={callback=callback,target=target,part=selectedPart}end}
   ISVehicleMenu.FillPartMenu(p:getPlayerNum(),nil,slice,vehicle)
   local option;for _,candidate in ipairs(options)do if candidate.callback==ISVehiclePartMenu.onPumpGasoline and candidate.target==p and candidate.part==part then assert(not option,'duplicate native pump option');option=candidate end end
@@ -80,6 +116,10 @@ Events.OnTick.Add(function()
   if phase=='layout'then
    if isClient()~=(config.kind=='mp')or isClient()and(p:getOnlineID()<0 or p:getUsername()~='client1')then return end
    assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'P4 must be absent');assert(not p:isTimedActionInstant(),'native durations required')
+   -- Enter the selected mode before placement and the get-up menu producer.
+   -- Toggling the editor with an action already starting is a separate case.
+   local editor=not config.cases[index]:find('editor-off',1,true)
+   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
    p:setGodMod(true);p:setGhostMode(true);p:setAutoDrink(false);getCore():setOptionAutoDrink(false);getCore():setOptionPauseOnFocusloss(false)
    if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end;assert(empty())
    if isClient()then phase='layout-wait';request('Layout')else request('Layout');if layout then phase='placement'end end
@@ -108,6 +148,16 @@ Events.OnTick.Add(function()
    end
    for _,active in ipairs(bodies)do
     if q().current==active and active.action and active:isStarted()and active:getJobDelta()>0 then
+     if ids.device then
+      local item=assert(bodyItem(active))
+      evidence.bodyProgress=true;evidence.duration=active.maxTime
+      local observation={id=item:getID(),type=active.Type,amount=item:getFluidContainer():getAmount(),
+       progress=active:getJobDelta(),snapshot=F.snapshot(state)}
+      evidence.body=observation;evidence.bodies[bodySlots[active]]=observation
+      if ids.stop and not evidence.interrupted and observation.progress>0.25 then
+       evidence.interrupted=true;active:forceStop()
+      end
+     else
      local item=active.item and assert(F.find(p,active.item:getID()))or nil;local bag=assert(F.find(p,ids.bagId));local hose=ids.hoseId and F.find(p,ids.hoseId);evidence.bodyProgress=true;evidence.duration=active.maxTime
      local row={type=active.Type,owner=owner(active),duration=active.maxTime,hoseId=hose and hose:getID()or false,hoseTagged=hose and hose:hasTag(ItemTag.SIPHON_GAS)or false,hoseSource=hose and(hose:getContainer()==p:getInventory()and'root'or hose:getContainer()==bag:getItemContainer()and'bag'or'other')or false,itemId=active.item and active.item:getID()or false,vehicleId=active.vehicle:getId(),part=active.part:getId(),tankStart=active.tankStart,tankTarget=active.tankTarget,itemStart=active.itemStart,itemTarget=active.itemTarget,source=item and(item:getContainer()==p:getInventory()and'root'or item:getContainer()==bag:getItemContainer()and'bag'or'other')or false,primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
      if ids.station then
@@ -117,6 +167,7 @@ Events.OnTick.Add(function()
       row.borrowings=operation and operation.borrowings or false
      end
      evidence.body=row;evidence.bodies[bodySlots[active]]=row
+     end
     end
    end
    if tail and q().current==tail and tail.action and tail:isStarted()and tail:getJobDelta()>0 then
@@ -124,7 +175,7 @@ Events.OnTick.Add(function()
    end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
    if ids.batch then assert(#bodies==2 and evidence.bodies[1]and evidence.bodies[2],'both stock continuation bodies must make real progress')end
-   assert(evidence.bodyProgress and evidence.tailProgress,'actual fuel body/reader progress missing');raw('IDLE',{case=ids.case,snapshot=F.snapshot(state),evidence=evidence});phase='receipt';since=getTimestampMs();request('Verify')
+   assert(evidence.bodyProgress and (ids.stop and evidence.interrupted or evidence.tailProgress),'actual fuel body/reader progress missing');raw('IDLE',{case=ids.case,snapshot=F.snapshot(state),evidence=evidence});phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'then
    if not isClient()and not receipt then request('Verify')end;if not receipt then return end;local final=F.verify(state);if not final then return end
    local copy={};for k,v in pairs(receipt)do if k~='authority'then copy[k]=v end end;final.authority=nil

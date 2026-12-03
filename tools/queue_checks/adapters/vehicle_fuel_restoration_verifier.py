@@ -13,6 +13,8 @@ def close(left, right):
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
+    if seed.get('device'):
+        return check_device_case(seed, authority, evidence, kind)
     if case.startswith('station-'):
         return check_station_case(seed, authority, evidence, kind)
     if '-all-' in case:
@@ -106,6 +108,83 @@ def check_case(seed, authority, evidence, kind):
             issues.append('Siphon hose pickup differs from the actual menu contract')
         if menu == 'context' and hose_equips:
             issues.append('Context siphon introduced a non-native hose equip')
+    return issues
+
+
+def check_device_case(seed, authority, evidence, kind):
+    device = seed['device']
+    stopped = seed['stop']
+    before, after = seed['baseline'], evidence['after']
+    body = evidence['body']
+    can, primary, secondary, book = (seed[key] for key in ('canId', 'oldPrimaryId', 'oldSecondaryId', 'bookId'))
+    initial = {row['id']: row for row in before['items']}
+    final = {row['id']: row for row in after['items']}
+    running = {row['id']: row for row in body['snapshot']['items']}
+    original_grip = primary, secondary
+    work_grip = (primary, can) if device == 'pump' else (can, secondary)
+    grip = after['primary'], after['secondary']
+    issues = []
+    expected = 'ISTakeFuel' if device == 'pump' else 'ISAddFuel'
+    producer = 'onTakeFuelNew' if device == 'pump' else 'doAddFuelGenerator'
+    if (device not in ('pump', 'generator') or evidence['producer'] != producer
+            or evidence['editor'] is not seed['editor'] or not evidence['noP4']
+            or not evidence['bodyProgress'] or not evidence['independentTail']
+            or evidence['bodies'] != [body] or body['type'] != expected
+            or body['id'] != can or not 0 < body['progress'] <= 1 or evidence['duration'] <= 1):
+        issues.append('Selected device menu, exact can or native body progress differs')
+    if (before['primary'], before['secondary']) != original_grip or (
+            body['snapshot']['primary'], body['snapshot']['secondary']) != work_grip:
+        issues.append('Stock fuel body did not borrow its expected hand')
+    if (set(initial) != {can, primary, secondary, book} or set(final) != set(initial)
+            or set(running) != set(initial) or initial[can]['container'] != 'bag'
+            or running[can]['container'] != 'root' or initial[can]['capacity'] != final[can]['capacity']
+            or not before['bagWorn'] or not after['bagWorn']):
+        issues.append('Original item identity, bag or can pickup differs')
+    if authority != dict(after, authority=True) or evidence['authority'] != authority:
+        issues.append('Client does not match server fuel, inventory or grip')
+    pickup = [row for row in evidence['actions'] if row['type'] == 'ISInventoryTransferAction'
+              and row['itemId'] == can and row['source'] == 'bag' and row['destination'] == 'root']
+    returns = [row for row in evidence['actions'] if row['type'] == 'ISInventoryTransferAction'
+               and row['itemId'] == can and row['source'] == 'root' and row['destination'] == 'bag']
+    if len(pickup) != 1 or len(returns) != (0 if stopped and device == 'generator' else 1):
+        issues.append('Can pickup or return was missing or duplicated')
+    if stopped:
+        if (not evidence.get('interrupted') or evidence['tailProgress'] or grip != work_grip
+                or final[can]['container'] != 'root' or final[book]['pages'] != initial[book]['pages']):
+            issues.append('Interrupted fuel action restored gear or ran the cleared tail')
+    else:
+        tail = evidence['tailStart']['snapshot']
+        if (grip != original_grip or (tail['primary'], tail['secondary']) != original_grip
+                or not evidence['tailProgress'] or final[can]['container'] != 'bag'
+                or next(row for row in tail['items'] if row['id'] == can)['container'] != 'bag'
+                or final[book]['pages'] != final[book]['totalPages']):
+            issues.append('Normal completion did not restore gear before independent reading')
+        if kind == 'sp' and not evidence.get('complete'):
+            issues.append('Successful native SP completion missing')
+    if device == 'pump':
+        dose = final[can]['amount'] - initial[can]['amount']
+        debit = before['pump']['fuel'] - after['pump']['fuel']
+        stock_debit = close(debit, dose)
+        if kind == 'mp' and not stopped and not stock_debit:
+            # B42.22.2 ISTakeFuel.updateUse subtracts each timed increment.
+            # Its complete() adds the last residual to both the can and the
+            # pump. Bound that correction by the last observed funded update.
+            funded = running[can]['amount'] - initial[can]['amount']
+            funded_debit = before['pump']['fuel'] - body['snapshot']['pump']['fuel']
+            residual = (dose - debit) / 2
+            stock_debit = (0 < debit and close(funded_debit, funded)
+                           and 0 < residual <= dose - funded and close(residual, round(residual)))
+        if (not before['pump']['powered'] or not after['pump']['powered'] or not stock_debit
+                or (not 0 <= dose < initial[can]['capacity'] if stopped else not close(dose, initial[can]['capacity']))):
+            issues.append('Finite pump result differs from the native timed debit and completion')
+    else:
+        dose = initial[can]['amount'] - final[can]['amount']
+        if (before['generator']['active'] or after['generator']['active']
+                or not close(after['generator']['fuel'] - before['generator']['fuel'], dose)
+                or not close(dose, 0 if stopped else initial[can]['amount'])):
+            issues.append('Generator fill and exact can debit disagree')
+    if seed['case'].endswith('-editor-off') is seed['editor']:
+        issues.append('Wrong editor control state')
     return issues
 
 

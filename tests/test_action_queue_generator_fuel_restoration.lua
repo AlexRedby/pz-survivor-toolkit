@@ -1,0 +1,237 @@
+-- Stock generator fuel producer/body with shared loan settlement. Java item,
+-- generator and Host synchronization are explicit state doubles; no game starts.
+if not NativeActionRoot then
+    if TestCoverage then TestCoverage('source-contract','skipped','Generator restoration requires installed game Lua.') end
+    return
+end
+local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
+local function fixture(options)
+    options=options or {}
+    local f=create(options.client,{p4=false,p4Selected=options.provider,carried=not options.world,anchored=options.world,queue=options.editor~=false,
+        cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        beforeQueueLoad=function(e,native,nativeFunction)
+            e.triggerEvent=function()end;e.sendEquip=function()end
+            e.ISMoveableSpriteProps={}
+            nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+            nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function predicateNotBroken(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
+            nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doAddFuelGenerator = function(')
+            if not CleanUIInventoryContextMenuSource then
+                nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            native('client/TimedActions/ISGeneratorInfoAction.lua')
+            for _,name in ipairs({'ISPlugGenerator','ISActivateGenerator','ISFixGenerator','ISAddFuel','ISTakeGenerator'})do
+                native('shared/TimedActions/'..name..'.lua')
+            end
+        end})
+    local e,p=f.env,f.player
+    e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+    e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    e.Fluid={Petrol='Petrol'}
+    e.IsoFlagType={collideW='collideW',collideN='collideN'}
+    f.origin.has=function()return false end
+    f.adjacent.has=function()return false end
+    p.getX=function(self)return self:getSquare():getX()+.5 end;p.getY=function()return .5 end
+    p.getCurrentSquare=p.getSquare
+    p.isEquipped=function(self,item)return self.primary==item or self.secondary==item end
+    p.isPrimaryHandItem=function(self,item)return self.primary==item end
+    p.isSecondaryHandItem=function(self,item)return self.secondary==item end
+    p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
+    p.faceThisObject=function()end;p.shouldBeTurning=function()return false end
+    p.stopOrTriggerSound=function()end
+    local primary=not options.empty and f.tool(2501,'Base.Pen',f.inventory) or nil
+    local secondary=not options.empty and f.tool(2502,'Base.Pencil',f.inventory) or nil
+    local can=f.tool(2503,'Base.PetrolCan',options.held and f.inventory or f.source)
+    local fluid={amount=options.amount or 10}
+    fluid.getAmount=function(self)return self.amount end
+    fluid.contains=function(self,kind)return kind==e.Fluid.Petrol and self.amount>0 end
+    fluid.adjustAmount=function(self,value)self.amount=value end
+    can.getFluidContainer=function()return fluid end
+    can.syncItemFields=function()f.canSync=(f.canSync or 0)+1 end
+    f.inventory.getFirstEvalRecurse=function(_,predicate)
+        if (can.container==f.inventory or can.container==f.source)and predicate(can)then return can end
+    end
+    f.source.getFirstEvalRecurse=function(_,predicate)if can.container==f.source and predicate(can)then return can end end
+    p.primary,p.secondary=options.held and can or primary,secondary
+    local object={fuel=options.fuel or 20}
+    object.getSquare=function()return options.world and f.adjacent or f.origin end
+    object.getObjectIndex=function(self)return self.removed and -1 or 0 end
+    object.getFuel=function(self)return self.fuel end
+    object.getFuelPercentage=object.getFuel
+    object.getMaxFuel=function()return 100 end
+    object.setFuel=function(self,value)self.fuel=value;f.fuelWrites=(f.fuelWrites or 0)+1 end
+    object.sync=function()f.generatorSync=(f.generatorSync or 0)+1 end
+    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueGenerators.lua'
+    local chunk=assert(loadfile(path));setfenv(chunk,e)
+    local generators=chunk();generators.install()
+    if options.deferred then
+        local lead=f.book(2504,f.inventory)
+        e.ISInventoryPaneContextMenu.readItem(lead,0)
+    end
+    local selection={can}
+    if options.multiple then
+        local other=f.tool(2507,'Base.PetrolCan',f.source)
+        local otherFluid={amount=3,getAmount=function(self)return self.amount end,
+            contains=function(self,kind)return kind==e.Fluid.Petrol and self.amount>0 end,
+            adjustAmount=function(self,value)self.amount=value end}
+        other.getFluidContainer=function()return otherFluid end;other.syncItemFields=function()end
+        selection[2]=other;f.otherCan=other
+    end
+    e.ISWorldObjectContextMenu.doAddFuelGenerator(nil,object,selection,nil,0)
+    f.bodyType='ISAddFuel'
+    f.options,f.can,f.fluid,f.object,f.primary,f.secondary=options,can,fluid,object,primary,secondary
+    return f
+end
+local function replaceCan(f,action)
+    local old=f.can
+    old.container=nil
+    local canonical=f.tool(old:getID(),'Base.PetrolCan',f.inventory)
+    local fluid={amount=f.fluid.amount,
+        getAmount=function(self)return self.amount end,
+        contains=function(self,kind)return kind==f.env.Fluid.Petrol and self.amount>0 end,
+        adjustAmount=function(self,value)self.amount=value end}
+    canonical.getFluidContainer=function()return fluid end
+    canonical.syncItemFields=old.syncItemFields
+    f.player.primary,action.petrol,f.can,f.fluid=canonical,canonical,canonical,fluid
+    return fluid
+end
+local function step(f)
+    local action=assert(f.queue.current)
+    if action.Type=='ISInventoryTransferAction'then f.advance(1000)end
+    for attempt=1,3 do
+        if not action:waitToStart()then break end
+        if f.options.expire then f.advance(30001)end
+        assert(attempt<3,'generator cleanup remained blocked: '..action.Type)
+    end
+    if action.Type=='ISWalkToTimedAction'then
+        action.action.setPathfinding=function()end;action.action.setAllowedWhileDraggingCorpses=function()end
+    end
+    if f.options.rebindBefore and action.Type=='ISAddFuel' then
+        local hand=f.player.primary
+        action.fluidCont=replaceCan(f,action)
+        f.player.primary=hand
+    end
+    f.start(action)
+    if f.options.client then
+        if action.Type=='ISInventoryTransferAction'then
+            if action.transactionId~=0 then f.deliver(action)end
+        elseif action.Type=='ISEquipWeaponAction'then
+            assert(action:complete());f.acknowledge(action,'completed')
+        elseif action.Type=='ISUnequipAction'or action.Type=='ISAddFuel'then
+            action.toolkitNativeTransaction,action.toolkitNativeKind=action.Type=='ISAddFuel'and 71 or 72,action.Type
+            f.acknowledge(action,'started')
+            assert(action:complete())
+            if action.Type=='ISAddFuel'and f.options.rebind then replaceCan(f,action)end
+            if not f.options.noDone then f.acknowledge(action,'completed')end
+        end
+    end
+    f.dispatch(action,'perform')
+end
+local function drive(f,body)
+    for _=1,50 do
+        if not f.queue.current or body and f.queue.current.Type=='ISAddFuel'then return end
+        step(f)
+    end
+    error('generator chain failed to settle: '..tostring(f.options.client)..'/'..tostring(f.options.editor)..'/'..tostring(f.options.empty)..' current='..tostring(f.queue.current and f.queue.current.Type))
+end
+for _,client in ipairs({false,true})do
+for _,editor in ipairs({false,true})do
+for _,empty in ipairs({false,true})do
+    local f=fixture({client=client,editor=editor,empty=empty})
+    drive(f,true)
+    assert(f.queue.current.Type=='ISAddFuel'and f.can.container==f.inventory and f.player.primary==f.can,
+        'generator preparation lost native can pickup/equip')
+    local state=assert(f.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(f.queue.current))
+    assert(#state.borrowings==1 and state.borrowings[1].state=='active','generator can did not earn a shared loan')
+    drive(f)
+    assert(f.object.fuel==30 and f.fluid.amount==0 and f.canSync==1 and f.generatorSync==1
+        and f.fuelWrites==1 and f.can.container==f.source and f.player.primary==f.primary
+        and f.player.secondary==f.secondary and #f.effects==2,'generator payment or exact can/grip restoration differs')
+end
+end
+end
+for _,client in ipairs({false,true})do
+    local deferred=fixture({client=client,deferred=true})
+    drive(deferred)
+    assert(deferred.object.fuel==30 and deferred.can.container==deferred.source
+        and deferred.player.primary==deferred.primary,'deferred generator producer did not use shared restoration')
+    local provider=fixture({client=client,provider=true})
+    drive(provider)
+    assert(provider.object.fuel==30 and provider.can.container==provider.inventory and provider.player.primary==provider.can,
+        'selected restoration provider was overridden')
+    local changed=fixture({client=client})
+    drive(changed,true);step(changed)
+    changed.object.fuel=31
+    local cleanup=assert(changed.queue.current)
+    assert(cleanup:waitToStart(),'unpaired generator result earned cleanup')
+    changed.options.expire=true;changed.advance(30001);drive(changed)
+    assert(changed.can.container==changed.inventory and changed.player.primary==changed.can
+        and changed.fuelWrites==1,'unpaired result returned the can or replayed native fuel')
+    local held=fixture({client=client,held=true})
+    drive(held)
+    assert(held.object.fuel==30 and held.can.container==held.inventory and held.player.primary==held.can,
+        'an already held can acquired a return debt')
+    local full=fixture({client=client,fuel=98})
+    drive(full)
+    assert(full.object.fuel==100 and full.fluid.amount==8 and full.can.container==full.source
+        and full.player.primary==full.primary and full.fuelWrites==1,'full generator changed native capped dose or return')
+    local world=fixture({client=client,world=true})
+    drive(world)
+    assert(world.object.fuel==30 and world.can.container==world.source and world.player.primary==world.primary,
+        'direct world-container can lost its shared source return')
+    local multiple=fixture({client=client,multiple=true})
+    drive(multiple)
+    assert(multiple.object.fuel==33 and multiple.can.container==multiple.inventory
+        and multiple.otherCan.container==multiple.inventory and multiple.player.primary==multiple.otherCan,
+        'Fill All changed stock can/grip behavior')
+    local stopped=fixture({client=client})
+    stopped.env.PZSurvivorToolkit.Settings.forceReequip=function()return false end
+    drive(stopped,true)
+    local body=stopped.queue.current
+    stopped.start(body)
+    if client then
+        body.toolkitNativeTransaction,body.toolkitNativeKind=73,body.Type
+        stopped.acknowledge(body,'started')
+    end
+    body:forceStop();stopped.stop(body);drive(stopped)
+    assert(stopped.object.fuel==20 and stopped.fluid.amount==10 and stopped.fuelWrites==nil
+        and stopped.can.container==stopped.inventory and stopped.player.primary==stopped.can,
+        'interrupted generator action paid fuel or earned ordinary automatic cleanup')
+end
+local rebound=fixture({client=true,rebind=true})
+drive(rebound)
+assert(rebound.object.fuel==30 and rebound.fluid.amount==0 and rebound.can.container==rebound.source
+    and rebound.player.primary==rebound.primary and rebound.player.secondary==rebound.secondary,
+    'canonical Host petrol proxy lost its paid can/grip restoration')
+local preStartReplica=fixture({client=true,rebindBefore=true})
+drive(preStartReplica)
+assert(preStartReplica.object.fuel==30 and preStartReplica.fluid.amount==0
+    and preStartReplica.can.container==preStartReplica.source and preStartReplica.player.primary==preStartReplica.primary,
+    'Host pickup replaced the can wrapper before native Started and lost restoration')
+local noDone=fixture({client=true,noDone=true})
+drive(noDone,true);step(noDone)
+assert(noDone.queue.current:waitToStart(),'Host client perform/state without native Done released generator cleanup')
+noDone.options.expire=true;noDone.advance(30001);drive(noDone)
+assert(noDone.object.fuel==30 and noDone.can.container==noDone.inventory and noDone.player.primary==noDone.can,
+    'missing native Done earned generator cleanup')
+for _,client in ipairs({false,true})do
+    for _,sameCan in ipairs({false,true})do
+        local f=fixture({client=client})
+        if not sameCan then drive(f,true)end
+        local choice=sameCan and f.can or f.tool(2505,'Base.Spoon',f.inventory)
+        f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({choice},0)
+        local explicit=f.queue.queue[#f.queue.queue]
+        local tail=f.book(2506,f.inventory)
+        f.env.ISInventoryPaneContextMenu.readItem(tail,0)
+        drive(f)
+        assert(f.player.primary==choice and f.player.secondary==f.secondary and f.fuelWrites==1
+            and f.can.container==(sameCan and f.inventory or f.source),
+            'generator cleanup replaced explicit hand choice or returned its selected can')
+        if not client then assert(f.player.readCount==1,'generator cleanup lost independent reading tail')end
+        assert(explicit.item==choice,'explicit generator hand action retargeted')
+    end
+end
+print('Generator fuel restoration passed: stock SP/Host producer, exact fuel/can payment, shared loan/grips, deferred dispatch and refusal.')
+if TestCoverage then TestCoverage('source-contract','passed')end

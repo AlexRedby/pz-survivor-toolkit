@@ -199,6 +199,7 @@ INTEGRATIONS = {
             'test_action_queue_fishing_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_farming_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_tire_restoration.lua': CLEAN_RESTORATION_SOURCES,
+            'test_action_queue_generator_fuel_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_vehicle_part_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_construction.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_animal_restoration.lua': CLEAN_RESTORATION_SOURCES,
@@ -397,6 +398,7 @@ def configure(args, project, requested):
     version = game_version(args.game)
     if checks.intersection({'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
                             'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
+                            'test_action_queue_generator_fuel_restoration.lua',
                             'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua',
                             'test_action_queue_vso_paid.lua'}):
         if 'PZSurvivorToolkit' not in locations:

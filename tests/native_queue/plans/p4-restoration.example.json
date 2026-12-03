@@ -92,7 +92,7 @@
     {
       "id": "gas-station-sp",
       "suite": "vehicle-fuel-restoration",
-      "case": "station-editor-on,station-editor-off",
+      "case": "station-editor-on,station-editor-off,pump-can-bag,pump-can-bag-editor-off,pump-can-stop,generator-can-bag,generator-can-bag-editor-off,generator-can-stop",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 450
@@ -100,7 +100,7 @@
     {
       "id": "gas-station-host",
       "suite": "vehicle-fuel-restoration",
-      "case": "station-editor-on,station-editor-off",
+      "case": "station-editor-on,station-editor-off,pump-can-bag,pump-can-bag-editor-off,pump-can-stop,generator-can-bag,generator-can-bag-editor-off,generator-can-stop",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 450,
