@@ -9,6 +9,8 @@
 
 # Build checks
 
+- [ ] For the B42.22.2 Host client missing-object error at animal death, identify the incoming object change and check whether it leaves a visible difference in the corpse. It also reproduces with the stock slaughter menu on Toolkit 0.2.80. Keep the error visible in the log audit.
+
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
 
 - [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Run its queue-cancellation and editor-toggle checks with the installed game sources.
@@ -20,8 +22,9 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Verify the trough's world-menu pour (`onAddFluidFromItem`) with a vessel already in the main inventory. Check the native fluid debit and previous grip on completion and after a partial pour. For `ISHutchUI:onCleanFloor`, return the borrowed mop only after normal cleaning; compare dirt, water and cleaning fluid after interruption or depleted supplies. Group both in SP and menu Host.
-  - Establish successful lure behavior when an animal reaches the bait. SP stops the action at that point and Host completes it. Preserve the actual bait consumption and distinguish this outcome from a player's early cancellation.
+  - Start fire and fuel with the existing `fire` suite. Check the stock return from `ISCampingMenu.onLightFromKindle` on completion and cancellation before adding any Toolkit handler. Reuse cases for the same producer and item effects.
+  - Verify clothing during haircuts and dyeing, and gear used to dismantle a wreck.
+  - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 
 # Next queue deliveries
@@ -201,7 +204,7 @@ These are implementation and verification gaps, not evidence that every action u
 - [ ] Extend the generated edit oracle and existing scenario matrix to native partial completion, cleanup, replaced resources and delayed/duplicate outcomes. Gate each additional consumable/transfer adapter on exact conservation and at-most-once effects, without enumerating every pair of action names.
 - [ ] Replace remaining generic family-specific dependency denials with exact prerequisite/resource details as those adapters acquire verified effect contracts. Preserve independent edits around genuinely unrelated work.
 
-- [ ] Gate remaining animal terminal stops on exact success branches: luring calls `stop` and then `forceStop` in SP and feeds the whole lured list; milking shares its endpoint with stress and bucket failures; hutch cleaning checks missing water before zero dirt. Require source-backed and SP/Host exact-yield/no-replay cases before registration; keep these producers on their native path.
+- [ ] Qualify the native milking endpoint shared by successful milking, stress and bucket failures. Verify actual milk yield and absence of replay in SP and Host before registering this producer.
 
 - [ ] Extend live SP/MP gates for the shared lifecycle to the remaining families: unavailable target, late continuation, exact consumption and independent tail, before replacing their local completion intercepts.
 - [ ] Check the shared outcome protocol with two real MP clients during reset/death/disconnect, byte ID reuse, late and duplicate responses, and network delays; supplement the already completed boundary checks using native Java/Lua fixtures.

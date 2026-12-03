@@ -23,6 +23,10 @@ local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
+    if case:match('^animal%-trough') then return require 'QueueTroughRestorationClient' end
+    if case:match('^animal%-lure') then return require 'QueueLureRestorationClient' end
+    if case:match('^animal%-slaughter') then return require 'QueueSlaughterRestorationClient' end
+    if case:match('^animal%-hutch') then return require 'QueueHutchRestorationClient' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
     if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function editor()
@@ -38,6 +42,8 @@ local function diagnostics()
   body=bodyAction and{type=bodyAction.Type,native=bodyAction.action~=nil,started=bodyAction.action and bodyAction:isStarted()or false,delta=bodyAction.action and bodyAction:getJobDelta()or false}or false,transfers=transferRows}
 end
 local function actionItem(action)
+ if action.Type=='ISAddFluidFromItemAction' then return action.itemFrom end
+ if action.Type=='ISHutchCleanFloor' then return action.mop end
  if action.Type=='ISShovelGround' then return action.emptyBag end
  if action.Type=='ISDisinfect' then return action.alcohol end
  local item=action.item or action.lure or action.rod or action.weapon or action.gun
@@ -135,19 +141,25 @@ Events.OnTick.Add(function()
   end
   editor();assert(getTimestampMs()-since<120000,'mod tool phase timeout '..phase)
   if phase=='prepare'then
-   assert(empty());placement=placement or P.choose(player);placing=placing or P.beginCentered(player,placement);proof=P.poll(placing);if not proof then return end
+   assert(empty())
+   if not placement then placement=P.choose(player,F.module(config.cases[index]).hasLane)end
+   placing=placing or P.beginCentered(player,placement);proof=P.poll(placing);if not proof then return end
    phase='prepared';request('Prepare')
   elseif phase=='prepared'and ids then state=state or F.resolve(player,ids);if state then produce()end
   elseif phase=='running'then
    observe();evidence.editorTicks=evidence.editorTicks+1
    local action=q().current
-   if action and action:isStarted()and action:getJobDelta()>0 then
+   -- An active lure has no progress bar or deadline.
+   if action and action:isStarted() and (action:getJobDelta()>0 or
+     (action==bodyAction and action.Type=='ISLureAnimal' and action.maxTime==-1)) then
     if action.Type==evidence.bodyType then
      local item=actionItem(action)
      if not evidence.bodyProgress then
-      local expected=evidence.expectedBodyItemId or evidence.bodyItemId
-      if expected then assert(item and item:getID()==expected,'first progressed native body exact input differs')end
-      evidence.bodyDuration=action.maxTime;evidence.bodyItemId=item and item:getID()or false
+      local expected=evidence.expectedBodyItemId
+      if expected==nil then expected=evidence.bodyItemId end
+      local itemId=item and item:getID()or false
+      if expected~=nil then assert(itemId==expected,'first progressed native body exact input differs')end
+      evidence.bodyDuration=action.maxTime;evidence.bodyItemId=itemId
      end
      evidence.bodyProgress=true
     end

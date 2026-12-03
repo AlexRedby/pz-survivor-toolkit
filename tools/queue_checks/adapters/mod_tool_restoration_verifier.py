@@ -20,6 +20,21 @@ def close(a, b):
 def same_physical_rows(ids, owner, authority):
     actual = {key: value for key, value in owner.items() if key != 'authority'}
     expected = {key: value for key, value in authority.items() if key != 'authority'}
+    if ids.get('case', '').startswith('animal-lure'):
+        # Position, hunger and acceptance change between native ticks, even in SP.
+        # The case verifier checks the feeding effects at each authoritative observation.
+        for snapshot in (actual, expected):
+            animal = snapshot.get('animal')
+            if not isinstance(animal, dict):
+                return False
+            snapshot['animal'] = {key: value for key, value in animal.items() if key not in ('distance', 'hunger', 'acceptance')}
+        # Stock Host perform leaves the client's last registered cow in its local
+        # list. The server has already released it in stopLuringAnimals(true).
+        if ids.get('host') and ids['case'] == 'animal-lure':
+            client, server = actual['animal'], expected['animal']
+            if (client.get('lured') is True and client.get('luredCount') == 1
+                    and server.get('lured') is False and server.get('luredCount') == 0):
+                client.update(lured=False, luredCount=0)
     if ids.get('host') and ids.get('case') == 'animal-hook-bleed-vessel':
         # Server-only passive observation; every physical owner field still agrees.
         expected.pop('bloodDrain', None)
@@ -41,6 +56,14 @@ def row_map(value):
 def animal_verifier(case):
     if case.startswith('animal-hook-'):
         from . import hook_restoration_verifier as verifier
+    elif case.startswith('animal-trough'):
+        from . import trough_restoration_verifier as verifier
+    elif case.startswith('animal-slaughter'):
+        from . import slaughter_restoration_verifier as verifier
+    elif case.startswith('animal-lure'):
+        from . import lure_restoration_verifier as verifier
+    elif case.startswith('animal-hutch'):
+        from . import hutch_restoration_verifier as verifier
     elif case.startswith('animal-rake'):
         from . import rake_restoration_verifier as verifier
     else:

@@ -70,7 +70,15 @@ internal object ActionAcknowledgementLogic {
                     else -> continue
                 }
             val token = tokens.remove(action)
-            if (token != null) send(action, token, outcome, ShearActionOutcomes.take(action, token, outcome))
+            if (token != null) {
+                val detail = when ((action as? NetTimedAction)?.type) {
+                    "ISShearAnimal" -> ShearActionOutcomes.take(action, token, outcome)?.let { "shearOutcome" to it }
+                    "ISHutchCleanFloor" -> HutchCleaningOutcomes.take(action, token, outcome)?.let { "hutchOutcome" to it }
+                    "ISLureAnimal" -> LureActionOutcomes.take(action, token, outcome)?.let { "lureOutcome" to it }
+                    else -> null
+                }
+                send(action, token, outcome, detail)
+            }
         }
     }
 
@@ -92,7 +100,7 @@ internal object ActionAcknowledgementLogic {
         return result
     }
 
-    private fun send(action: Any, token: String, state: String, shearOutcome: String? = null) {
+    private fun send(action: Any, token: String, state: String, detail: Pair<String, String>? = null) {
         val owner = Accessor.tryGet<ConnectionPlayer>(action, "player", null)
         val transaction = Accessor.tryGet<Byte>(action, "id", null)
         if (
@@ -109,7 +117,7 @@ internal object ActionAcknowledgementLogic {
         args.rawset("transaction", transaction.toDouble())
         args.rawset("token", token)
         args.rawset("state", state)
-        if (shearOutcome != null) args.rawset("shearOutcome", shearOutcome)
+        if (detail != null) args.rawset(detail.first, detail.second)
         args.rawset("kind", if (action is BuildAction) "build" else (action as NetTimedAction).type)
         try {
             val writer = connection.startPacket()

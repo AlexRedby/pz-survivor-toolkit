@@ -250,6 +250,7 @@ local function current(queue, action)
         and getSpecificPlayer(character:getPlayerNum()) == character and not character:isDead()
 end
 
+local outcomeFields = {ISShearAnimal = 'shearOutcome', ISHutchCleanFloor = 'hutchOutcome', ISLureAnimal = 'lureOutcome'}
 local function receive(module, command, args)
     if module ~= 'PZSurvivorToolkitActions' or command ~= 'State' or not isClient()
         or type(args) ~= 'table' or args.protocol ~= 1 or type(args.player) ~= 'number'
@@ -268,10 +269,10 @@ local function receive(module, command, args)
                 if captured and captured.online == args.player then
                     if captured.state == 'started' then
                         captured.state, record.state = args.state, args.state
-                        if args.state == 'completed' and args.kind == 'ISShearAnimal'
-                            and (args.shearOutcome == 'completed' or args.shearOutcome == 'unfinished'
-                                or args.shearOutcome == 'unavailable') then
-                            captured.shearOutcome = args.shearOutcome
+                        local field = outcomeFields[args.kind]
+                        local value = field and args[field]
+                        if args.state == 'completed' and (value == 'completed' or value == 'unfinished' or value == 'unavailable') then
+                            captured[field] = value
                         end
                     end
                     transactions[args.transaction] = nil
@@ -381,10 +382,13 @@ end
 
 -- Only the source-owned terminal receipt can admit this optional payment fact.
 -- Old servers and absent/unsupported evidence earn no automatic return.
-function Acknowledgements.shearOutcome(action, record)
+local function effectOutcome(action, record, kind)
     local captured = identity(action, record)
-    if captured and captured.observed and captured.state == 'completed' and captured.kind == 'ISShearAnimal' then
-        return captured.shearOutcome or 'unavailable'
+    if captured and captured.observed and captured.state == 'completed' and captured.kind == kind then
+        return captured[outcomeFields[kind]] or 'unavailable'
     end
 end
+function Acknowledgements.shearOutcome(action, record) return effectOutcome(action, record, 'ISShearAnimal') end
+function Acknowledgements.hutchOutcome(action, record) return effectOutcome(action, record, 'ISHutchCleanFloor') end
+function Acknowledgements.lureOutcome(action, record) return effectOutcome(action, record, 'ISLureAnimal') end
 return Acknowledgements
