@@ -440,6 +440,60 @@
       }
     },
     {
+      "id": "wooden-wheelbarrow-host-speed-parity",
+      "suite": "wooden_cart_multiplayer",
+      "case": "speed-parity",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "wooden-wheelbarrow"
+      },
+      "timeout": 600,
+      "boundary": "Isolated full-pack menu Host healthy bare/cart Walk/Run/Sprint cruises at equal effective weight; native menu transitions and owner/observer/server identity, no video, injury qualification remains separate.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 2304,
+        "native_mib": 768
+      }
+    },
+    {
+      "id": "metal-wheelbarrow-host-speed-parity",
+      "suite": "wooden_cart_multiplayer",
+      "case": "speed-parity",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "metal-wheelbarrow"
+      },
+      "timeout": 600,
+      "boundary": "Isolated full-pack menu Host healthy bare/cart Walk/Run/Sprint cruises at equal effective weight; native menu transitions and owner/observer/server identity, no video, injury qualification remains separate.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 2304,
+        "native_mib": 768
+      }
+    },
+    {
+      "id": "shopping-cart-host-speed-parity",
+      "suite": "wooden_cart_multiplayer",
+      "case": "speed-parity",
+      "kind": "mp",
+      "language": "EN",
+      "options": {
+        "mp_host": true,
+        "cart_variant": "shopping-cart"
+      },
+      "timeout": 600,
+      "boundary": "Isolated full-pack menu Host healthy bare/cart Walk/Run/Sprint cruises at equal effective weight; native menu transitions and owner/observer/server identity, no video, injury qualification remains separate.",
+      "resources": {
+        "exclusive": true,
+        "heap_mib": 2304,
+        "native_mib": 768
+      }
+    },
+    {
       "id": "cart-host-left-mild",
       "suite": "wooden_cart_multiplayer",
       "case": "owner_observer_motion",
@@ -845,6 +899,9 @@
       "metal-wheelbarrow-speed-parity",
       "shopping-cart-injury",
       "shopping-cart-injury-reference",
+      "wooden-wheelbarrow-host-speed-parity",
+      "metal-wheelbarrow-host-speed-parity",
+      "shopping-cart-host-speed-parity",
       "shopping-cart-speed-parity",
       "cart-host-left-mild",
       "cart-host-left-heavy",
@@ -922,6 +979,9 @@
       "wishlist-host-control",
       "wishlist-host",
       "container-ui-host",
+      "wooden-wheelbarrow-host-speed-parity",
+      "metal-wheelbarrow-host-speed-parity",
+      "shopping-cart-host-speed-parity",
       "cart-host-left-mild",
       "cart-host-left-heavy",
       "cart-host-right-mild",
@@ -973,6 +1033,9 @@
       "metal-wheelbarrow-speed-parity",
       "shopping-cart-injury",
       "shopping-cart-injury-reference",
+      "wooden-wheelbarrow-host-speed-parity",
+      "metal-wheelbarrow-host-speed-parity",
+      "shopping-cart-host-speed-parity",
       "shopping-cart-speed-parity",
       "cart-host-left-mild",
       "cart-host-left-heavy",
@@ -1076,6 +1139,9 @@
         "metal-wheelbarrow-speed-parity",
         "shopping-cart-injury",
         "shopping-cart-injury-reference",
+        "wooden-wheelbarrow-host-speed-parity",
+        "metal-wheelbarrow-host-speed-parity",
+        "shopping-cart-host-speed-parity",
         "shopping-cart-speed-parity",
         "cart-host-left-mild",
         "cart-host-left-heavy",
@@ -1278,6 +1344,9 @@
         "metal-wheelbarrow-speed-parity",
         "shopping-cart-injury",
         "shopping-cart-injury-reference",
+        "wooden-wheelbarrow-host-speed-parity",
+        "metal-wheelbarrow-host-speed-parity",
+        "shopping-cart-host-speed-parity",
         "shopping-cart-speed-parity",
         "cart-host-left-mild",
         "cart-host-left-heavy",

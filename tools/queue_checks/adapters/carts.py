@@ -22,7 +22,7 @@ MODS = ['ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit',
         'SaucedCarts', 'saucedwheelbarrow']
 SP = 'wooden_cart_motion'
 MP = 'wooden_cart_multiplayer'
-MP_CASES = ('owner_observer_motion', 'lease_lifecycle')
+MP_CASES = ('owner_observer_motion', 'lease_lifecycle', 'speed-parity')
 SP_CASES = {'sprint': ('scenario-clips.lua', 16), 'reverse': ('scenario-reverse.lua', 20),
             'injury': ('scenario-injury.lua', 16), 'injury-reference': ('scenario-injury-reference.lua', 4),
             'speed-parity': ('scenario-speed-parity.lua', 20),
@@ -206,6 +206,10 @@ def environment(selection, role, cache):
     """Resolve the exact opt-in fixture flags admitted for this role."""
     options = selection.get('options', {})
     allowed_env = set()
+    if selection.get('suite') == MP and selection.get('cases') == ['speed-parity']:
+        validate_selection(selection)
+        if role in ('server', 'client1', 'client2'):
+            allowed_env.add('PZ_CART_SPEED_PARITY')
     if (selection['suite'] == 'wooden_cart_multiplayer' and selection['kind'] == 'mp'
             and selection.get('cases') == ['owner_observer_motion'] and options.get('mp_host') is True
             and options.get('cart_inventory_equip') is True and options.get('cart_lease_inventory', False) is False
@@ -281,6 +285,12 @@ def validate_selection(selection):
     suite = selection['suite']
     options = selection.get('options', {})
     _kotlin_home(selection)
+    speed_host = suite == MP and selection['cases'] == ['speed-parity']
+    if speed_host:
+        if (options.get('mp_host') is not True or type(selection.get('clients', 2)) is not int
+                or selection.get('clients', 2) != 2 or options.get('cart_variant') not in VARIANTS
+                or any(key.startswith('cart_') and key != 'cart_variant' for key in options)):
+            raise ValueError('Host speed-parity requires isolated two-client menu Host, exact cart_variant and no other cart bank options')
     if 'cart_controls_extended' in options:
         if (suite != SP or selection['cases'] != ['controls'] or type(options['cart_controls_extended']) is not bool
                 or options['cart_controls_extended'] and options.get('cart_scenes') != ['shopping-cart']):
@@ -424,7 +434,7 @@ def validate_selection(selection):
         value = overrides.get(identifier)
         if not isinstance(value, str) or not Path(value).is_absolute():
             raise ValueError('Explicit candidate options.mod_sources.' + identifier + ' is required')
-    for key in ('patch_jar', 'ffmpeg', 'ffprobe'):
+    for key in (('patch_jar',) if speed_host else ('patch_jar', 'ffmpeg', 'ffprobe')):
         _path_value(selection, key)
     if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
         _path_value(selection, 'mesh_fbx')
@@ -447,7 +457,7 @@ def validate(selection):
     for identifier in ('PZSurvivorToolkit', 'PZToolkitJavaPatches'):
         if not Path(overrides[identifier]).is_dir():
             raise ValueError('Explicit candidate options.mod_sources.' + identifier + ' is required')
-    for key in ('patch_jar', 'ffmpeg', 'ffprobe'):
+    for key in (('patch_jar',) if suite == MP and selection['cases'] == ['speed-parity'] else ('patch_jar', 'ffmpeg', 'ffprobe')):
         _path(selection, key, executable=key != 'patch_jar')
     if suite == SP and selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
         _path(selection, 'mesh_fbx')
@@ -461,9 +471,15 @@ def sources(project, selection):
     paths = [Path(__file__), Path(__file__).with_name('auxiliary.py'),
              Path(project)/'tools/cart_jvm.py', Path(project)/'JavaPatches/build.py',
              Path(project)/'JavaPatches/tools/RelocateKotlin.java']
-    for suite in (SP, MP) if selection['suite'] == MP else (SP,):
-        paths += [path for path in _intake(project, suite).rglob('*') if path.is_file()
-                  and path.suffix in ('.py', '.lua', '.java', '.kt', '.json', '.md', '.mf')]
+    if selection['suite'] == MP and selection['cases'] == ['speed-parity']:
+        paths += [_intake(project, SP)/name for name in ('Main.kt', 'MainAdvice.java', 'analyze-speed-parity.py')]
+        paths += [_intake(project, MP)/name for name in ('SpeedParity.kt', 'SpeedParityCheck.kt', 'speed-parity.lua',
+                  'speed-pad.lua', 'speed-menu.lua', 'speed-parity-client.lua', 'speed-parity-server.lua',
+                  'json.lua', 'manifest.json', 'analyze-speed-parity.py')]
+    else:
+        for suite in (SP, MP) if selection['suite'] == MP else (SP,):
+            paths += [path for path in _intake(project, suite).rglob('*') if path.is_file()
+                      and path.suffix in ('.py', '.lua', '.java', '.kt', '.json', '.md', '.mf')]
     if selection['suite'] == SP:
         paths += [Path(project) / 'tests/native_queue/support/QueueCartStartup.lua']
         if selection['cases'][0] not in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference'):
@@ -474,7 +490,8 @@ def sources(project, selection):
         paths.append(Path(project) / 'tests/native_queue/startup/client/ZZStartup.lua')
         if 'cart_wall_exit' in selection.get('options', {}):
             paths.append(Path(project) / 'JavaPatches/src/net/alexredby/pztoolkitjavapatches/CartMotionSync.kt')
-    paths += [_path(selection, key, key != 'patch_jar') for key in ('patch_jar', 'ffmpeg', 'ffprobe')]
+    media_inputs = ('patch_jar',) if selection['suite'] == MP and selection['cases'] == ['speed-parity'] else ('patch_jar', 'ffmpeg', 'ffprobe')
+    paths += [_path(selection, key, key != 'patch_jar') for key in media_inputs]
     return paths
 
 
@@ -498,6 +515,17 @@ def runtime_sources(sp, mp=None):
                     'EquipmentLifetime', 'ActionAdmission', 'ActionInvalidation', 'ObserverAssociation', 'ObserverParams', 'ObserverParamsBootstrap')]
         sources += sorted(mp.glob('*Advice.java'))
     return sources
+
+
+def _speed_check(jdk, game, classes, classpath, output):
+    command = [Path(jdk)/'bin/java', '-Djava.awt.headless=true', '-Duser.home=' + str(output/'check-home'),
+               '-cp', os.pathsep.join([str(classes), classpath]), 'net.alexredby.cartlab.SpeedParityCheck']
+    env = {key: value for key, value in os.environ.items()
+           if key not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'PZ_CART_SPEED_PARITY')}
+    result = subprocess.run(list(map(str, command)), cwd=game, text=True, capture_output=True, timeout=60, env=env)
+    (output/'speed-fence-check.log').write_text(result.stdout + result.stderr)
+    if result.returncode or 'SPEED_PARITY_NATIVE_FENCE_PASS' not in result.stdout:
+        raise ValueError('Native speed owner/request fence check failed: ' + result.stdout + result.stderr)
 
 
 def main_source(base, multiplayer):
@@ -526,7 +554,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     sp, mp = _intake(project, SP), _intake(project, MP)
     manual = selection['suite'] == SP and selection['cases'] == ['manual']
     lifecycle = selection['suite'] == MP and selection['cases'] == ['lease_lifecycle']
-    simple = lifecycle or selection['suite'] == SP and selection['cases'][0] in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference')
+    speed_host = selection['suite'] == MP and selection['cases'] == ['speed-parity']
+    simple = speed_host or lifecycle or selection['suite'] == SP and selection['cases'][0] in ('variants', 'controls', 'showcase', 'native-e', 'speed-parity', 'injury-reference')
     controls = selection['suite'] == SP and selection['cases'] == ['controls']
     patch = _path(selection, 'patch_jar')
     if not any(hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(patch.read_bytes()).digest()
@@ -536,9 +565,12 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     build = output / 'cart-build'
     build.mkdir()
     source = build / 'Main.kt'
-    source.write_text(main_source(sp/'Main.kt', selection['suite'] == MP), encoding='utf-8')
-    inputs = runtime_sources(sp, mp if selection['suite'] == MP else None)
+    source.write_text(main_source(sp/'Main.kt', selection['suite'] == MP and not speed_host), encoding='utf-8')
+    inputs = ([sp/'Main.kt', sp/'MainAdvice.java', mp/'SpeedParity.kt', mp/'SpeedParityCheck.kt'] if speed_host else
+              runtime_sources(sp, mp if selection['suite'] == MP else None))
     _compile(jdk, classpath, build / 'lab-classes', [source, *inputs[1:]], kotlin_home=kotlin_home)
+    if speed_host:
+        _speed_check(jdk, game, build/'lab-classes', classpath, build)
     _jar(build / 'CartLab.jar', build / 'lab-classes')
     evidence = sp / 'evidence'
     variant_probes = selection['suite'] == SP and selection.get('options', {}).get('cart_variant') in ('metal-wheelbarrow', 'shopping-cart')
@@ -568,9 +600,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     fixture['attach'] = {}
     if manual:
         fixture['manual'] = True
-    fixture['failure_markers'] = ['[WOOD_PROTOTYPE] BOOTSTRAP_FAIL', '[WOOD_BANK] FAIL', '[CART_VARIANT] FAIL', '[CART_SHOWCASE] FAIL', '[CART_CONTROLS] FAIL', '[CART_NATIVE_E] FAIL', '[CART_LEASE] ERROR', '[CART_LEASE_LIFETIME] ERROR', '[CART_ADMISSION] ERROR', '[CART_ACTION_INVALIDATION] ERROR', '[CART_OBSERVER] ERROR', '[CART_LIFECYCLE] ERROR']
+    fixture['failure_markers'] = ['[WOOD_PROTOTYPE] BOOTSTRAP_FAIL', '[WOOD_BANK] FAIL', '[CART_VARIANT] FAIL', '[CART_SHOWCASE] FAIL', '[CART_CONTROLS] FAIL', '[CART_NATIVE_E] FAIL', '[CART_LEASE] ERROR', '[CART_LEASE_LIFETIME] ERROR', '[CART_ADMISSION] ERROR', '[CART_ACTION_INVALIDATION] ERROR', '[CART_OBSERVER] ERROR', '[CART_LIFECYCLE] ERROR', '[CART_MP_SPEED] ERROR']
     videos = {role: str(Path(config['cache']) / 'videos') for role, config in runtime['roles'].items() if role != 'server'}
-    config = dict(selection, port=selection['ports'][0], disposable=True, ffmpeg=str(_path(selection, 'ffmpeg', True)), videoRoot=videos)
+    config = dict(selection, port=selection['ports'][0], disposable=True)
+    if not speed_host:
+        config.update(ffmpeg=str(_path(selection, 'ffmpeg', True)), videoRoot=videos)
     for role, spec in runtime['roles'].items():
         cache = Path(spec['cache'])
         mod = cache / 'mods/CartLab'
@@ -587,7 +621,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         if selection['suite'] == MP:
             if role != 'server':
                 _write(lua / 'client/QueueCartMPStartup.lua', (project / 'tests/native_queue/startup/client/ZZStartup.lua').read_text())
-            for origin, target in [('client.lua', 'client/ZZCartMP.lua'), ('actions.lua', 'client/CartMPActions.lua'), ('injury.lua', 'client/CartMPInjury.lua'), ('server.lua', 'server/ZZCartMP_Server.lua'),
+            mp_lua = [('client.lua', 'client/ZZCartMP.lua'), ('actions.lua', 'client/CartMPActions.lua'), ('injury.lua', 'client/CartMPInjury.lua'), ('server.lua', 'server/ZZCartMP_Server.lua'),
                                    ('placement.lua', 'shared/CartMPPlacement.lua'), ('wall.lua', 'shared/CartMPWall.lua'),
                                    ('visual-extended.lua', 'shared/CartMPVisualExtended.lua'),
                                    ('wall-input.lua', 'client/CartMPWallInput.lua'), ('json.lua', 'shared/CartMPJSON.lua'),
@@ -599,7 +633,14 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                                    ('lease-menu-actions.lua', 'client/CartLeaseMenuActions.lua'),
                                    ('action-invalidation.lua', 'shared/CartActionInvalidation.lua'),
                                    ('lease-inventory-state.lua', 'shared/CartLeaseInventoryState.lua'),
-                                   ('lease-lifecycle.lua', 'shared/CartLeaseLifecycle.lua')]:
+                                   ('lease-lifecycle.lua', 'shared/CartLeaseLifecycle.lua')]
+            if speed_host:
+                mp_lua = [('speed-parity-client.lua', 'client/ZZCartMPSpeed.lua'),
+                          ('speed-parity-server.lua', 'server/ZZCartMPSpeed.lua'),
+                          ('speed-parity.lua', 'shared/CartMPSpeed.lua'), ('speed-pad.lua', 'shared/CartMPSpeedPad.lua'),
+                          ('speed-menu.lua', 'client/CartMPSpeedMenu.lua'),
+                          ('json.lua', 'shared/CartMPJSON.lua')]
+            for origin, target in mp_lua:
                 # PZ auto-loads client Lua files even when ZZCartMP never requires them.
                 # Bank-specific guards must only enter the selected disposable profile.
                 if origin == 'visual-extended.lua' and selection.get('options', {}).get('cart_visual_extended') is not True:
@@ -695,6 +736,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def complete(selection, role, text):
+    if selection['suite'] == MP and selection['cases'] == ['speed-parity']:
+        return ('[CART_MP_SPEED] ' in text and '"event":"COMPLETE"' in text.replace(' ', '')
+                and '"event":"complete"' in text.replace(' ', '') and '[QUEUE_TEST] FAIL' not in text)
     if selection['suite'] == MP and selection['cases'] == ['lease_lifecycle']:
         return '[CART_LIFECYCLE] COMPLETE actor=' + role in text and '"event":"complete"' in text.replace(' ', '')
     if selection['suite'] == SP and selection['cases'] == ['manual']:
@@ -1503,19 +1547,48 @@ def verify(root, selection, catalog):
     roles = ['client1'] if selection['suite'] == SP else ['client1', 'client2']
     debug = selection['suite'] == SP and 'cart_scenes' in selection.get('options', {})
     issues, evidence = [], {}
+    speed_host = selection['suite'] == MP and selection['cases'] == ['speed-parity']
+    if speed_host:
+        evidence.update(speedParityEvaluated=False, failureStage='evidence-validation')
     parent = root / 'analysis'; parent.mkdir(exist_ok=True)
     analysis = Path(tempfile.mkdtemp(prefix='cart-', dir=parent))
     try:
         logs = {}
         for role in roles:
             launch, console = root / (role + '-launch.log'), root / role / 'console.txt'
-            logs[role] = launch if selection['suite'] == SP and launch.is_file() else console if console.is_file() else launch
+            logs[role] = launch if (selection['suite'] == SP or speed_host) and launch.is_file() else console if console.is_file() else launch
         texts = {role: path.read_text(errors='replace') for role, path in logs.items()}
+        if speed_host:
+            errors = []
+            for role, text in texts.items():
+                for line in text.splitlines():
+                    if '[CART_MP_SPEED] ' in line:
+                        row = json.loads(line.split('[CART_MP_SPEED] ', 1)[1])
+                        if row.get('event') == 'ERROR':
+                            errors.append({'actor': role, 'reason': row.get('reason')})
+            if errors:
+                evidence.update(failureStage='fixture', fixtureErrors=errors)
+                raise ValueError('Host speed fixture failed before parity evaluation: ' + str(errors))
         if any(not complete(selection, role, text) for role, text in texts.items()):
             raise ValueError('Cart capture did not complete')
         for text in texts.values():
             if any(marker in text for marker in ('[WOOD_PROTOTYPE] BOOTSTRAP_FAIL', '[WOOD_BANK] FAIL', '[CART_VARIANT] FAIL', '[CART_SHOWCASE] FAIL', '[CART_CONTROLS] FAIL', '[CART_NATIVE_E] FAIL', '[QUEUE_TEST] FAIL', '[CLEARANCE_PROBE] ERROR', '[CLEARANCE_PROBE] ATLAS ERROR', '[SHOPPING_WHEEL_PROBE] ERROR', '[GRIP_POSE_PROBE] ERROR', '[WOOD_WHEEL_NATIVE_PROBE] ERROR', '[CART_TIMELINE] ERROR')):
                 raise ValueError('Cart capture contains fixture/probe errors')
+        if selection['suite'] == MP and selection['cases'] == ['speed-parity']:
+            report = _load(intake / 'analyze-speed-parity.py').analyze(root)
+            _write(analysis / 'mp-speed-parity.json', json.dumps(report, indent=2, allow_nan=False))
+            evidence.update(speedParity=report, speedParityEvaluated=report.get('ownerSpeedParityEvaluated', False), analysis=str(analysis), evidenceComplete=True)
+            if report.get('speedParityVerified') is not True:
+                owner = report.get('roleVerdicts', {}).get('client1', {})
+                evidence['failureStage'] = 'parity' if owner.get('status') == 'failed' else 'measurement'
+                raise ValueError('Host equal-encumbrance speed comparison: ' + str(owner))
+            evidence.pop('failureStage', None)
+            return {'issues': [], 'evidence': evidence, 'outcomes': [
+                {'actor': role, 'case': 'speed-parity', 'status': 'captured',
+                 'reason': 'Native bare/cart Walk/Run/Sprint cruises at equal effective weight with owner, observer and authority identities and cleanup',
+                 'outcome': {'speedParityVerified': True, 'evidenceComplete': True, 'geometryVerified': False,
+                             'animationEquivalencePass': False, 'healthyControlsOnly': True}}
+                for role in roles]}
         if selection['suite'] == MP and selection['cases'] == ['lease_lifecycle']:
             lifecycle = _load(intake / 'analyze-lease-lifecycle.py').analyze(root)
             if lifecycle.get('evidenceComplete') is not True:

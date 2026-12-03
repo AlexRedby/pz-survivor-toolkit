@@ -79,7 +79,15 @@
     "ActionAdmissionIncarnationCheck.kt",
     "analyze-action-invalidation.py",
     "visual-extended.lua",
-    "analyze-visual-extended.py"
+    "analyze-visual-extended.py",
+    "SpeedParity.kt",
+    "SpeedParityCheck.kt",
+    "speed-parity.lua",
+    "speed-pad.lua",
+    "speed-menu.lua",
+    "speed-parity-client.lua",
+    "speed-parity-server.lua",
+    "analyze-speed-parity.py"
   ],
   "selection_template": {
     "schema_version": 1,

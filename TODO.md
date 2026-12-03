@@ -115,7 +115,7 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
 - [ ] Qualify the existing menu-Host injury fixture with the complete pack and explicit metal/shopping cart selections. Compare the owner's injury and gait with the joining observer and confirm clean teardown.
-- [ ] Extend the matched-effective-weight cart/no-cart speed controls to menu Host. Compare Walk/Run/Sprint for all three variants with fresh uninjured actors and keep speed measurement separate from visual capture.
+- [ ] Restore matched-weight cart speed in menu Host. The server applies the held-container penalty to a controlled wooden wheelbarrow and publishes the reduced walk and run scalars to the owner. Preserve native penalties for ordinary bags, unsupported carts and inactive controllers. Compare Walk/Run/Sprint with each cart empty and loaded against bare movement on the same actor, and verify server and observer evidence without visual capture.
 
 ### Vehicle door clipping
 
