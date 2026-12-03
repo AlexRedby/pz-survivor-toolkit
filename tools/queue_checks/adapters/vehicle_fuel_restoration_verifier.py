@@ -13,6 +13,8 @@ def close(left, right):
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
+    if seed.get('device') and seed.get('batch'):
+        return check_device_batch_case(seed, authority, evidence, kind)
     if seed.get('device'):
         return check_device_case(seed, authority, evidence, kind)
     if case.startswith('station-'):
@@ -185,6 +187,179 @@ def check_device_case(seed, authority, evidence, kind):
             issues.append('Generator fill and exact can debit disagree')
     if seed['case'].endswith('-editor-off') is seed['editor']:
         issues.append('Wrong editor control state')
+    return issues
+
+
+def check_device_batch_case(seed, authority, evidence, kind):
+    """Real world-menu batches expand against the preceding paid/restored state."""
+    issues = []
+    device, stopped = seed['device'], seed['stop']
+    pump = device == 'pump'
+    limited = seed['case'].endswith(('-finite', '-capacity'))
+    tight = seed['case'] == 'pump-fill-all-tight-bag'
+    before, after = seed['baseline'], evidence['after']
+    selected = evidence['submittedCanIds']
+    cans = seed['canIds']
+    grip = seed['oldPrimaryId'], seed['oldSecondaryId']
+    initial = {row['id']: row for row in before['items']}
+    final = {row['id']: row for row in after['items']}
+    producer = 'onTakeFuelNew' if pump else 'doAddFuelGenerator'
+    label = 'Fill All' if pump else 'Add All'
+    expected_type = 'ISTakeFuel' if pump else 'ISAddFuel'
+    expected_count = 1 if stopped or limited and not pump else 2
+    if (device not in ('pump', 'generator') or len(cans) != 2 or len(set(cans)) != 2
+            or len(selected) != 2 or set(selected) != set(cans)
+            or evidence['producer'] != producer or evidence['nativeMenu'] != dict(
+                label=label, enabled=True, callback=producer)
+            or evidence['editor'] is not seed['editor'] or not evidence['noP4']
+            or seed['case'].endswith('-editor-off') is seed['editor']
+            or not evidence['bodyProgress'] or not evidence['independentTail']):
+        issues.append('Actual native world Fill All/Add All selection or editor state differs')
+    if authority != dict(after, authority=True) or evidence['authority'] != authority:
+        issues.append('Client batch result differs from authority fuel, inventory or grip')
+    if (set(initial) != set(cans + [*grip, seed['bookId']]) or set(final) != set(initial)
+            or len(before['items']) != len(initial) or len(after['items']) != len(final)
+            or not before['bagWorn'] or not after['bagWorn']
+            or (before['primary'], before['secondary']) != grip):
+        issues.append('Original batch item identities, bag or grip differ')
+    for item_id, old in initial.items():
+        new = final[item_id]
+        if old['type'] != new['type'] or old['condition'] != new['condition']:
+            issues.append('Batch item type or condition changed')
+        if item_id in cans:
+            start = (0 if limited else 5) if pump else (2 if item_id == seed['canId'] else 3)
+            if (old['container'] != 'bag' or old['type'] != 'Base.PetrolCan'
+                    or not close(old['amount'], start) or old['capacity'] != 10 or new['capacity'] != 10):
+                issues.append('Batch native can seed or capacity differs')
+        elif old != new and item_id != seed['bookId']:
+            issues.append('Original non-fuel item changed')
+    if pump:
+        if not close(before['pump']['fuel'], 16) or seed['fuelStationGasInfinite'] is not False:
+            issues.append('Finite native pump seed differs')
+    elif (not close(before['generator']['fuel'], 8 if limited else 5)
+          or not close(before['generator']['maximum'], 10)):
+        issues.append('Generator batch seed or native capacity differs')
+    expected_bag = 'Base.Bag_Military' if tight or not pump else 'Base.Bag_ALICEpack'
+    if (before['bag']['type'] != expected_bag or after['bag']['type'] != expected_bag
+            or before['bag']['capacity'] != (18 if tight or not pump else 28)
+            or before['bag']['capacity'] != after['bag']['capacity']):
+        issues.append('Selected stock batch source bag or its capacity differs')
+    snapshots = [before, after] + [row['snapshot'] for row in evidence['fitObservations']]
+    for snapshot in snapshots:
+        bag = snapshot['bag']
+        if bag['weight'] > bag['effectiveCapacity'] + 0.0001:
+            issues.append('Batch overfilled the worn source bag')
+        if set(row['id'] for row in bag['cans']) != set(cans):
+            issues.append('Native bag fit measurements do not identify the selected cans')
+    bodies = evidence['bodies']
+    if len(bodies) != expected_count or [row['id'] for row in bodies] != selected[:expected_count]:
+        issues.append('Expected ordered device bodies did not make actual progress')
+        return issues
+    previous = before
+    for n, body in enumerate(bodies):
+        can = selected[n]
+        start = body['startSnapshot']
+        running = body['snapshot']
+        end = bodies[n + 1]['startSnapshot'] if n + 1 < len(bodies) else after
+        starts = {row['id']: row for row in start['items']}
+        progress = {row['id']: row for row in running['items']}
+        ends = {row['id']: row for row in end['items']}
+        work_grip = (grip[0], can) if pump else (can, grip[1])
+        if (body['type'] != expected_type or not 0 < body['progress'] <= 1 or body['duration'] <= 1
+                or (start['primary'], start['secondary']) != work_grip
+                or starts[can]['container'] != 'root'):
+            issues.append('Batch body did not use the exact can, native hand or real duration')
+        # Every later can is untouched in its original bag while this one runs.
+        for later in selected[n + 1:]:
+            if starts[later] != initial[later] or progress[later] != initial[later]:
+                issues.append('A later can was borrowed or changed before the preceding body finished')
+        if n:
+            earlier = selected[n - 1]
+            if starts[earlier]['container'] != ('root' if tight else 'bag'):
+                issues.append('Previous can was not returned before the next body')
+        if pump:
+            dose = ends[can]['amount'] - initial[can]['amount']
+            debit = previous['pump']['fuel'] - end['pump']['fuel']
+            funded = progress[can]['amount'] - initial[can]['amount']
+            funded_debit = previous['pump']['fuel'] - running['pump']['fuel']
+            native_debit = close(debit, dose)
+            if kind == 'mp' and not stopped and not native_debit:
+                # Preserve the vanilla Host complete() residual credited to the pump.
+                residual = (dose - debit) / 2
+                native_debit = (0 < debit and close(funded_debit, funded)
+                                and 0 < residual <= dose - funded and close(residual, round(residual)))
+            expected = min(previous['pump']['fuel'], initial[can]['capacity'] - initial[can]['amount'])
+            if (not close(body['itemStart'], initial[can]['amount'])
+                    or not close(body['itemTarget'], initial[can]['amount'] + expected)
+                    or not native_debit or not before['pump']['powered'] or not end['pump']['powered']
+                    or (not 0 <= dose < expected if stopped else not close(dose, expected))):
+                issues.append('Finite pump batch used stale capacity/fuel or differs from native timed payment')
+        else:
+            dose = initial[can]['amount'] - ends[can]['amount']
+            expected = min(initial[can]['amount'], previous['generator']['maximum'] - previous['generator']['fuel'])
+            if (previous['generator']['active'] or end['generator']['active']
+                    or not close(end['generator']['fuel'] - previous['generator']['fuel'], dose)
+                    or not close(dose, 0 if stopped else expected)):
+                issues.append('Generator batch did not pay exactly the available fuel/capacity')
+        previous = end
+    transitions = evidence['transitions']
+    for n, can in enumerate(selected):
+        pickups = [row for row in evidence['actions'] if row['type'] == 'ISInventoryTransferAction'
+                   and row['itemId'] == can and row['source'] == 'bag' and row['destination'] == 'root']
+        if len(pickups) != (1 if n < expected_count else 0):
+            issues.append('Batch can pickup missing, duplicated or scheduled beyond the stopping boundary')
+        returns = [row for row in evidence['actions'] if row['type'] == 'ISInventoryTransferAction'
+                   and row['itemId'] == can and row['source'] == 'root' and row['destination'] == 'bag']
+        expected_returns = 1 if n < expected_count and not stopped and not (tight and n == 0) else 0
+        if len(returns) != expected_returns:
+            issues.append('Batch can return missing, duplicated or generated after stop')
+        if n == 1 and n < expected_count:
+            entering = next((row for row in transitions if row['type'] == 'ISInventoryTransferAction'
+                             and row['itemId'] == can), None)
+            if not entering:
+                issues.append('Next native can pickup transition absent')
+            else:
+                snapshot = entering['snapshot']
+                rows = {row['id']: row for row in snapshot['items']}
+                if ((snapshot['primary'], snapshot['secondary']) != grip
+                        or rows[selected[0]] != final[selected[0]]
+                        or rows[selected[0]]['container'] != ('root' if tight else 'bag')
+                        or rows[can]['container'] != 'bag'):
+                    issues.append('Next pickup began before the previous can and original hands were restored')
+        if n >= expected_count and final[can] != initial[can]:
+            issues.append('Can beyond the stopping boundary changed')
+    if tight:
+        blocked = False
+        for observation in evidence['fitObservations']:
+            snapshot = observation['snapshot']
+            rows = {row['id']: row for row in snapshot['items']}
+            fits = {row['id']: row for row in snapshot['bag']['cans']}
+            if (rows[selected[0]]['container'] == 'root' and close(rows[selected[0]]['amount'], 10)
+                    and rows[selected[1]] == initial[selected[1]] and not fits[selected[0]]['fitsReturn']):
+                blocked = True
+        if not blocked:
+            issues.append('Tight bag did not expose a native hasRoomFor rejection before the next pickup')
+    book = seed['bookId']
+    if stopped:
+        can = selected[0]
+        work_grip = (grip[0], can) if pump else (can, grip[1])
+        if (not evidence.get('interrupted') or evidence['tailProgress']
+                or (after['primary'], after['secondary']) != work_grip
+                or final[can]['container'] != 'root' or final[book] != initial[book]):
+            issues.append('Interrupted batch generated cleanup or ran its independent tail')
+    else:
+        tail = evidence['tailStart']
+        if (not evidence['tailProgress'] or tail['nativeBodies'] != expected_count
+                or (after['primary'], after['secondary']) != grip
+                or (tail['snapshot']['primary'], tail['snapshot']['secondary']) != grip
+                or any(final[can]['container'] != ('root' if tight and can == selected[0] else 'bag') for can in cans)
+                or any(row['container'] != ('root' if tight and row['id'] == selected[0] else 'bag')
+                       for row in tail['snapshot']['items'] if row['id'] in cans)
+                or final[book]['pages'] != final[book]['totalPages']):
+            issues.append('Batch did not restore all cans and original hands before independent reading')
+        if kind == 'sp' and any(not any(row['phase'] == 'complete' and row['succeeded'] and row['itemId'] == can
+                                       for row in evidence['boundaries']) for can in selected[:expected_count]):
+            issues.append('Native SP batch completion absent')
     return issues
 
 

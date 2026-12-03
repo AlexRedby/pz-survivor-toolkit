@@ -5,6 +5,7 @@ local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Pump={}
 local installed
+local lastFuel={}
 local methods={'new','isValid','waitToStart','update','updateUse','start','stop','perform','complete',
     'serverStart','animEvent','getDuration'}
 
@@ -47,7 +48,11 @@ local function observeStarted(action,target)
     local amount,fluid=amountInHand(target)
     if not matchesBody(action,target) or type(amount)~='number' or type(action.amount)~='number' or action.amount<=0
         or amount~=action.itemStart or type(action.itemTarget)~='number' or action.itemTarget<=amount or action.itemTarget>fluid:getCapacity() then return end
-    return {start=amount,finish=action.itemTarget}
+    local snapshot={start=amount,finish=action.itemTarget}
+    if not isClient() and not isServer() and action.amount==target.object:getPipedFuelAmount() then
+        action[lastFuel]={target=target,snapshot=snapshot}
+    end
+    return snapshot
 end
 
 local function paid(action,target,snapshot)
@@ -56,8 +61,38 @@ local function paid(action,target,snapshot)
         and amount~=nil and math.abs(amount-snapshot.finish)<0.000001 and fluid:contains(Fluid.Petrol)
 end
 
+local function observeDepletion(update)
+    return function(action)
+        local watched,native=action[lastFuel],action.action
+        if not watched or not native then return update(action) end
+        local target=watched.target
+        local wasFueled=target.object:getPipedFuelAmount()>0
+        local result=update(action)
+        if wasFueled and target.object:getPipedFuelAmount()==0 and action.action==native
+            and action.toolkitQueueOperation and not action.toolkitQueueOperation.toolkitCancelled
+            and target.binding.current() and paid(action,target,watched.snapshot) then
+            local queue=ISTimedActionQueue.queues[action.character]
+            if queue and queue.current==action and queue.queue[1]==action
+                and not queue.toolkitCancel and not queue.toolkitGroupCancel and not queue.toolkitStopIntent then
+                -- The engine is still executing the paid update. Without a
+                -- terminal flag its next validity check stops on the empty pump.
+                action[lastFuel]=nil
+                native:forceComplete()
+            end
+        end
+        return result
+    end
+end
+
 local function resultVisible(action,target,snapshot)
     return snapshot and paid(action,target,snapshot) and not action:isValid()
+end
+
+local function batchEligible(actor,pump,can)
+    local fluid=can:getFluidContainer()
+    return fluid and pump:getPipedFuelAmount()>0 and not actor:hasFullInventory()
+        and (fluid:isEmpty() and not fluid:isInputLocked()
+            or fluid:contains(Fluid.Petrol) and fluid:getFreeCapacity()>0 and not can:isBroken())
 end
 
 function Pump.install()
@@ -72,11 +107,15 @@ function Pump.install()
         or not Proof.closure(menu.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     for _,key in ipairs(methods) do if not Proof.closure(class[key],'ISTakeFuel.lua') then return end end
     local binding={callback=callback,class=class,body='ISTakeFuel',methods=methods,
-        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,resultVisible=resultVisible}
+        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,resultVisible=resultVisible,batchEligible=batchEligible}
     local wrapper
     wrapper=function(worldobjects,object,list,item,player)
         local actor=getSpecificPlayer(player)
         local scrap=Toolkit.ActionQueueWorldScrap
+        if actor and scrap and list and #list>1 and instanceof(object,'IsoObject') and object:getSquare()
+            and binding.current() and Toolkit.Settings.automaticRestoration(actor) then
+            return scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,list,item,player)
+        end
         local can=(not list or #list==0) and item or list and #list==1 and list[1]
         local source=can and can:getContainer()
         if not actor or not scrap or not source or not source:isInCharacterInventory(actor)
@@ -88,6 +127,8 @@ function Pump.install()
             can=can,id=can:getID(),kind=can:getFullType(),source=source}
         return scrap.deviceFuel(callback,actor,target,binding,worldobjects,object,list,item,player)
     end
+    local update=class.update
+    if not isClient() and not isServer() then class.update=observeDepletion(update) end
     menu.onTakeFuelNew=wrapper
     local watch=Proof.captureBindings({
         {owner=_G,keys={'P4TidyUpMeister','ISWorldObjectContextMenu','ISTakeFuel','ISInventoryPaneContextMenu',
@@ -98,7 +139,7 @@ function Pump.install()
         {owner=luautils,keys={'walkAdj'}},
         {owner=class,keys=methods},
     })
-    if not watch then menu.onTakeFuelNew=callback;return end
+    if not watch then menu.onTakeFuelNew,class.update=callback,update;return end
     binding.current=function() return menu.onTakeFuelNew==wrapper and watch() end
     installed=true
     return true

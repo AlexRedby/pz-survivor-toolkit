@@ -3,8 +3,8 @@ local Station=require 'QueueVehicleFuelStation'
 local P=require 'QueueEnergyPlacement'
 
 function F.device(case)
- if case:find('pump-can-',1,true)==1 then return 'pump' end
- if case:find('generator-can-',1,true)==1 then return 'generator' end
+ if (case:find('pump-can-',1,true)==1 or case:find('pump-fill-all-',1,true)==1) then return 'pump' end
+ if (case:find('generator-can-',1,true)==1 or case:find('generator-add-all-',1,true)==1) then return 'generator' end
 end
 function F.deviceObject(ids)
  if ids.device=='pump' then return Station.object(ids) end
@@ -39,7 +39,18 @@ function F.snapshot(state)
   local fluid=(id==ids.canId or id==ids.can2Id)and item:getFluidContainer()or nil
   rows[#rows+1]={id=id,type=item:getFullType(),condition=item:getCondition(),container=item:getContainer()==root and'root'or item:getContainer()==bag:getItemContainer()and'bag'or'other',amount=fluid and fluid:getAmount()or false,capacity=fluid and fluid:getCapacity()or false,petrol=fluid and fluid:contains(Fluid.Petrol)or false,pages=id==ids.bookId and item:getAlreadyReadPages()or false,totalPages=id==ids.bookId and item:getNumberOfPages()or false}
  end
- return{pump=pump or nil,generator=generator and {fuel=generator:getFuel(),maximum=generator:getMaxFuel(),active=generator:isActivated()} or nil,case=ids.case,vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),tank=part:getContainerContentAmount(),tankCapacity=part:getContainerCapacity(),partCondition=part:getCondition(),engine=vehicle:isEngineStarted(),items=rows,bagWorn=p:getWornItems():contains(bag),primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
+ local bagProof
+ if ids.device and ids.batch then
+  local container=bag:getItemContainer();local cans={}
+  for _,id in ipairs(ids.canIds)do
+   local item=assert(F.find(p,id))
+   cans[#cans+1]={id=id,actualWeight=item:getActualWeight(),unequippedWeight=item:getUnequippedWeight(),
+    inBag=item:getContainer()==container,fitsReturn=container:hasRoomFor(p,item)==true}
+  end
+  bagProof={type=bag:getFullType(),capacity=container:getCapacity(),effectiveCapacity=container:getEffectiveCapacity(p),
+   weight=container:getCapacityWeight(),cans=cans}
+ end
+ return{bag=bagProof,pump=pump or nil,generator=generator and {fuel=generator:getFuel(),maximum=generator:getMaxFuel(),active=generator:isActivated()} or nil,case=ids.case,vehicleId=vehicle:getId(),script=vehicle:getScriptName(),part=part:getId(),tank=part:getContainerContentAmount(),tankCapacity=part:getContainerCapacity(),partCondition=part:getCondition(),engine=vehicle:isEngineStarted(),items=rows,bagWorn=p:getWornItems():contains(bag),primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false}
 end
 function F.dispose(state)
  assert(state.verified,'unverified fuel fixture cleanup');if state.pump then Station.dispose(state)
@@ -60,13 +71,14 @@ function F.prepare(p,case,layout,proof,previous)
  local siphon=string.find(case,'siphon-',1,true)==1 or batch and string.find(case,'take-',1,true)==1
  local nativeCase=batch and'context-bag'or siphon and string.sub(case,8)or case
  vehicle:shutOff();part:setContainerContentAmount(station and part:getContainerCapacity()-2 or siphon and 2 or 5);if isServer()then vehicle:transmitPartModData(part)end
- local root=p:getInventory();local bag=assert(root:AddItem('Base.Bag_Military'));bag:getItemContainer():setExplored(true)
+ local root=p:getInventory();local bagType=device=='pump'and batch and not case:find('-tight-bag',1,true)and 'Base.Bag_ALICEpack'or 'Base.Bag_Military'
+ local bag=assert(root:AddItem(bagType));bag:getItemContainer():setExplored(true)
  local held=string.find(case,'held',1,true)~=nil;local holdSlot=held and(siphon or nativeCase=='context-held')and'secondary'or held and'primary'or false;local context=string.find(nativeCase,'context-',1,true)==1
  local kind=not batch and nativeCase=='context-bag'and'Base.JerryCan'or'Base.PetrolCan';local can=assert((held and root or bag:getItemContainer()):AddItem(kind))
- local amount=device=='pump' and 0 or siphon and(batch and 9 or 0)or 2
+ local amount=device=='pump' and(batch and not case:find('-finite',1,true)and 5 or 0)or siphon and(batch and 9 or 0)or 2
  local fluid=assert(can:getFluidContainer());fluid:Empty();if amount>0 then fluid:addFluid(Fluid.Petrol,amount)end;assert(fluid:getAmount()==amount,'stock can fuel seed failed')
  local can2=batch and bag:getItemContainer():AddItem('Base.PetrolCan')or nil
- if batch then assert(can2,'second stock can missing');local other=assert(can2:getFluidContainer());other:Empty();if not siphon then other:addFluid(Fluid.Petrol,3)end;assert(other:getAmount()==(siphon and 0 or 3),'second stock can seed failed')end
+ if batch then assert(can2,'second stock can missing');local other=assert(can2:getFluidContainer());other:Empty();local otherAmount=device=='pump' and amount or siphon and 0 or 3;if otherAmount>0 then other:addFluid(Fluid.Petrol,otherAmount)end;assert(other:getAmount()==otherAmount,'second stock can seed failed')end
  local hose=siphon and bag:getItemContainer():AddItem('Base.RubberHose')or nil
  if siphon then assert(hose and hose:hasTag(ItemTag.SIPHON_GAS),'stock siphon hose missing native tag')end
  local primary=assert(root:AddItem('Base.Pen'));local secondary=assert(root:AddItem('Base.Pencil'));local book=assert(root:AddItem('Base.BookMechanic1'))
@@ -81,7 +93,7 @@ function F.prepare(p,case,layout,proof,previous)
   local where=layout.generator
   local square=assert(getCell():getGridSquare(where.x,where.y,where.z))
   local generator=IsoGenerator.new(assert(instanceItem('Base.Generator')),getCell(),square)
-  generator:setCondition(100);generator:setFuel(5);generator:setActivated(false);generator:sync()
+  generator:setCondition(100);generator:setFuel(case:find('-capacity',1,true)and 8 or 5);generator:setActivated(false);generator:sync()
   state.generator=generator;ids.generator=Station.identity(generator)
  end
  ids.baseline=assert(F.snapshot(state))

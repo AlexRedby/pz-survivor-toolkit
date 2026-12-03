@@ -22,7 +22,6 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify Fill All from pumps and generators. Each can must earn its own restoration in order after the previous fuel action.
   - Qualify the stock extinguisher's temporary hand change after a real extinguish. Prove what the exact server action extinguished and debited before cleanup. Cover a no-op after another player puts out the fire, a last charge, and an early stop. Verify water and sacks separately because the stock cursor consumes them differently.
   - Inspect the remaining world-device effects under the R10 fire and fuel block.
   - Check ignition with the editor disabled in the full pack. Verify the petrol return and last-match consumption, and the stock campfire retry that appends behind already queued returns.

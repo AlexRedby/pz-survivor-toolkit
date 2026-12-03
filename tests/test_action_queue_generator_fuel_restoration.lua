@@ -120,7 +120,8 @@ local function step(f)
         elseif action.Type=='ISEquipWeaponAction'then
             assert(action:complete());f.acknowledge(action,'completed')
         elseif action.Type=='ISUnequipAction'or action.Type=='ISAddFuel'then
-            action.toolkitNativeTransaction,action.toolkitNativeKind=action.Type=='ISAddFuel'and 71 or 72,action.Type
+            f.fuelTransaction=(f.fuelTransaction or 70)+1
+            action.toolkitNativeTransaction,action.toolkitNativeKind=f.fuelTransaction,action.Type
             f.acknowledge(action,'started')
             assert(action:complete())
             if action.Type=='ISAddFuel'and f.options.rebind then replaceCan(f,action)end
@@ -181,12 +182,48 @@ for _,client in ipairs({false,true})do
     drive(world)
     assert(world.object.fuel==30 and world.can.container==world.source and world.player.primary==world.primary,
         'direct world-container can lost its shared source return')
-    local multiple=fixture({client=client,multiple=true})
-    drive(multiple)
-    assert(multiple.object.fuel==33 and multiple.can.container==multiple.inventory
-        and multiple.otherCan.container==multiple.inventory and multiple.player.primary==multiple.otherCan,
-        'Fill All changed stock can/grip behavior')
-    local stopped=fixture({client=client})
+    for _,editor in ipairs({false,true})do
+        local multiple=fixture({client=client,editor=editor,multiple=true})
+        drive(multiple,true)
+        assert(multiple.queue.current.petrol==multiple.can and multiple.otherCan.container==multiple.source,
+            'Add All borrowed the next can before paying for the first')
+        step(multiple);drive(multiple,true)
+        assert(multiple.queue.current.petrol==multiple.otherCan and multiple.can.container==multiple.source
+            and multiple.fluid.amount==0 and multiple.object.fuel==30,
+            'Add All did not finish payment and return before the next body')
+        drive(multiple)
+        assert(multiple.object.fuel==33 and multiple.can.container==multiple.source
+            and multiple.otherCan.container==multiple.source and multiple.player.primary==multiple.primary,
+            'Add All lost a can, the original hand or the exact paid fuel')
+    end
+    local heldBatch=fixture({client=client,multiple=true,held=true})
+    drive(heldBatch)
+    assert(heldBatch.object.fuel==33 and heldBatch.can.container==heldBatch.inventory
+        and heldBatch.otherCan.container==heldBatch.source and heldBatch.player.primary==heldBatch.can,
+        'Add All did not continue after an already-held can with no borrowed equipment')
+    local fullBatch=fixture({client=client,multiple=true,fuel=90})
+    drive(fullBatch)
+    assert(fullBatch.object.fuel==100 and fullBatch.can.container==fullBatch.source
+        and fullBatch.otherCan.container==fullBatch.source and fullBatch.otherCan:getFluidContainer():getAmount()==3
+        and fullBatch.fuelWrites==1,'Add All touched a second can after the generator filled')
+    local noRoom=fixture({client=client,multiple=true})
+    drive(noRoom,true)
+    noRoom.source.room=false
+    step(noRoom);drive(noRoom,true)
+    assert(noRoom.object.fuel==30 and noRoom.can.container==noRoom.inventory
+        and noRoom.queue.current.petrol==noRoom.otherCan,
+        'Refused return removed the paid fuel or the remaining batch')
+    noRoom.source.room=true
+    drive(noRoom)
+    assert(noRoom.object.fuel==33 and noRoom.can.container==noRoom.inventory
+        and noRoom.otherCan.container==noRoom.source and noRoom.player.primary==noRoom.primary,
+        'The next paid can did not return after the prior capacity refusal')
+    local moved=fixture({client=client,multiple=true})
+    drive(moved,true);moved.otherCan.container=moved.inventory;step(moved);drive(moved)
+    assert(moved.object.fuel==30 and moved.otherCan.container==moved.inventory
+        and moved.otherCan:getFluidContainer():getAmount()==3,
+        'Add All followed a can explicitly moved from the captured source')
+    local stopped=fixture({client=client,multiple=true})
     stopped.env.PZSurvivorToolkit.Settings.forceReequip=function()return false end
     drive(stopped,true)
     local body=stopped.queue.current
@@ -197,7 +234,8 @@ for _,client in ipairs({false,true})do
     end
     body:forceStop();stopped.stop(body);drive(stopped)
     assert(stopped.object.fuel==20 and stopped.fluid.amount==10 and stopped.fuelWrites==nil
-        and stopped.can.container==stopped.inventory and stopped.player.primary==stopped.can,
+        and stopped.can.container==stopped.inventory and stopped.player.primary==stopped.can
+        and stopped.otherCan.container==stopped.source,
         'interrupted generator action paid fuel or earned ordinary automatic cleanup')
 end
 local rebound=fixture({client=true,rebind=true})

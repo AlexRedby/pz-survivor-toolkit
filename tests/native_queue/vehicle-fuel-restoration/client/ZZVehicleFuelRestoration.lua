@@ -15,6 +15,7 @@ local function owner(action)
  if not owners[operation]then ownerCount=ownerCount+1;owners[operation]=ownerCount end;return owners[operation]
 end
 local bodies,bodySlots={},{}
+local lastCurrent,lastFit
 local function raw(name,value)print('[VEHICLE_FUEL_RESTORATION] '..name..' '..J.encode(value))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -30,6 +31,13 @@ Events.OnServerCommand.Add(function(module,command,args)
  if command=='Failed'then print('[QUEUE_TEST] FAIL vehicle-fuel-restoration '..tostring(args.error));done=true
  elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
 end)
+local function observeFit(source)
+ if phase~='running'or not ids or not ids.device or not ids.batch then return end
+ local snapshot=F.snapshot(state)
+ if snapshot and not F.same(lastFit,snapshot.bag)then
+  lastFit=snapshot.bag;evidence.fitObservations[#evidence.fitObservations+1]={source=source,snapshot=snapshot}
+ end
+end
 local function bodyType()
  if ids.device=='pump' then return 'ISTakeFuel' end
  if ids.device=='generator' then return 'ISAddFuel' end
@@ -49,7 +57,7 @@ local function scan()
   if action.Type==bodyType()then
    if ids.device then
     local item=bodyItem(action)
-    assert(item and item:getID()==ids.canId and (action.fuelStation or action.generator)==F.deviceObject(ids),
+    assert(item and (item:getID()==ids.canId or ids.batch and item:getID()==ids.can2Id)and (action.fuelStation or action.generator)==F.deviceObject(ids),
       'native device selected another can or target')
    else
    local id=action.item and action.item:getID()or false;assert((ids.station and not id and action.fuelStation==Station.object(ids)or id==ids.canId or ids.batch and id==ids.can2Id)and action.vehicle:getId()==ids.vehicleId and action.part:getId()==ids.part,'native fuel body selected another can/pump/target')
@@ -71,18 +79,25 @@ local function deviceMenu(p)
  local child=assert(root:getSubMenu(root.options[1].subOption))
  local option
  for _,candidate in ipairs(child.options) do
-  if candidate.param1==driver and candidate.param3==object and candidate.param5==can and not candidate.notAvailable then
+  local selected=ids.batch and type(candidate.param4)=='table'and #candidate.param4==2 and candidate.param5==nil or not ids.batch and candidate.param5==can
+  if candidate.param1==driver and candidate.param3==object and selected and not candidate.notAvailable then
    assert(not option,'duplicate native device option');option=candidate
   end
  end
- assert(option,'stock take-one/add-one menu is missing')
+ assert(option,ids.batch and 'stock Fill All/Add All menu is missing'or 'stock take-one/add-one menu is missing')
+ if ids.batch then
+  assert(option.name==getText(ids.device=='pump'and 'ContextMenu_FillAll'or 'ContextMenu_AddAll'),'wrong native batch option label')
+  evidence.submittedCanIds={};for _,item in ipairs(option.param4)do evidence.submittedCanIds[#evidence.submittedCanIds+1]=item:getID()end
+  assert((evidence.submittedCanIds[1]==ids.canId or evidence.submittedCanIds[1]==ids.can2Id)and evidence.submittedCanIds[1]~=evidence.submittedCanIds[2],'native selected can identities differ')
+  evidence.nativeMenu={label=option.name,enabled=true,callback=ids.device=='pump'and 'onTakeFuelNew'or 'doAddFuelGenerator'}
+ end
  evidence.producer=ids.device=='pump' and 'onTakeFuelNew' or 'doAddFuelGenerator'
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6)
 end
 local function produce()
  local p=getPlayer()
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
- evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodies={},bodyProgress=false,tailProgress=false,independentTail=false}
+ evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodies={},transitions={},fitObservations={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
  if ids.device then deviceMenu(p)
  elseif ids.station then
@@ -103,9 +118,10 @@ local function produce()
  assert(tail,'independent native reader absent');evidence.independentTail=true;evidence.bodyOwner=owner(body);evidence.tailOwner=owner(tail);scan();raw('PRODUCER',{case=ids.case,menu=evidence.menu,producer=evidence.producer,actions=evidence.actions})
 end
 assert(T.ActionQueueLifecycle.registerObserver('vehicle-fuel-restoration-test',{
- begin=function()return true end,
+ begin=function()observeFit('begin');return true end,
  finish=function(action,boundary,ok)
-  if phase=='running'and bodySlots[action]then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true,itemId=action.item and action.item:getID()or false};if boundary=='complete'and ok then evidence.complete=true end end
+  observeFit(boundary)
+  if phase=='running'and bodySlots[action]then evidence.boundaries[#evidence.boundaries+1]={phase=boundary,succeeded=ok==true,itemId=bodyItem(action)and bodyItem(action):getID()or false,snapshot=ids.device and F.snapshot(state)or nil};if boundary=='complete'and ok then evidence.complete=true end end
  end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
@@ -134,7 +150,11 @@ Events.OnTick.Add(function()
     return
    end;produce()
   elseif phase=='running'then
-   scan()
+   scan();observeFit('tick')
+   if ids.device and q().current and q().current~=lastCurrent then
+    local current=q().current;lastCurrent=current
+    evidence.transitions[#evidence.transitions+1]={type=current.Type,itemId=(current.item or bodyItem(current))and(current.item or bodyItem(current)):getID()or false,snapshot=F.snapshot(state)}
+   end
    if ids.station and body then
     local current=q().current
     local stage=current and current.Type or 'idle'
@@ -152,7 +172,8 @@ Events.OnTick.Add(function()
       local item=assert(bodyItem(active))
       evidence.bodyProgress=true;evidence.duration=active.maxTime
       local observation={id=item:getID(),type=active.Type,amount=item:getFluidContainer():getAmount(),
-       progress=active:getJobDelta(),snapshot=F.snapshot(state)}
+       progress=active:getJobDelta(),duration=active.maxTime,itemStart=active.itemStart or false,itemTarget=active.itemTarget or false,
+       startSnapshot=evidence.bodies[bodySlots[active]]and evidence.bodies[bodySlots[active]].startSnapshot or F.snapshot(state),snapshot=F.snapshot(state)}
       evidence.body=observation;evidence.bodies[bodySlots[active]]=observation
       if ids.stop and not evidence.interrupted and observation.progress>0.25 then
        evidence.interrupted=true;active:forceStop()
@@ -174,7 +195,7 @@ Events.OnTick.Add(function()
     evidence.tailProgress=true;if not evidence.tailStart then evidence.tailStart={snapshot=F.snapshot(state),nativeBodies=#bodies};raw('TAIL_START',{case=ids.case,observation=evidence.tailStart})end
    end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
-   if ids.batch then assert(#bodies==2 and evidence.bodies[1]and evidence.bodies[2],'both stock continuation bodies must make real progress')end
+   if ids.batch and not ids.device then assert(#bodies==2 and evidence.bodies[1]and evidence.bodies[2],'both stock continuation bodies must make real progress')end
    assert(evidence.bodyProgress and (ids.stop and evidence.interrupted or evidence.tailProgress),'actual fuel body/reader progress missing');raw('IDLE',{case=ids.case,snapshot=F.snapshot(state),evidence=evidence});phase='receipt';since=getTimestampMs();request('Verify')
   elseif phase=='receipt'then
    if not isClient()and not receipt then request('Verify')end;if not receipt then return end;local final=F.verify(state);if not final then return end
@@ -182,7 +203,7 @@ Events.OnTick.Add(function()
    if not F.same(final,copy)then assert(getTimestampMs()-since<5000,'authority/client fuel snapshot differs');return end
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
-   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};owners,ownerCount={},0;phase='layout';since=getTimestampMs()
+   layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};lastCurrent,lastFit=nil,nil;owners,ownerCount={},0;phase='layout';since=getTimestampMs()
   end
  end)
  if not ok then done=true;print('[QUEUE_TEST] FAIL vehicle-fuel-restoration '..tostring(error));raw('FAILED',{phase=phase,error=tostring(error),evidence=evidence or false,snapshot=state and F.snapshot(state)or false})end

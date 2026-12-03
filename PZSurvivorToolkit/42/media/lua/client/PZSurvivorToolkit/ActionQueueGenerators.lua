@@ -227,25 +227,33 @@ local function fuelResultVisible(action, target, snapshot)
     -- still requires its authenticated terminal receipt before earning cleanup.
     return target.object:getFuelPercentage() >= 100 and fuelPaid(action, target, snapshot, "completed")
 end
+local function batchFuelEligible(character, object, can)
+    local fluid = can:getFluidContainer()
+    return object:getFuelPercentage() < 100 and fluid and fluid:contains(Fluid.Petrol) and fluid:getAmount() > 0
+end
 local function withFuelRestoration(callback, character, object, selected, ...)
     local scrap, settings = Toolkit.ActionQueueWorldScrap, Toolkit.Settings
     if not scrap or not scrap.deviceFuel or not settings.automaticRestoration or not settings.automaticRestoration(character)
-        or P4TidyUpMeister or getActivatedMods():contains("P4TidyUpMeister") or #selected ~= 1
+        or P4TidyUpMeister or getActivatedMods():contains("P4TidyUpMeister") or #selected == 0
         or not nativeClosure(callback, "ISWorldObjectContextMenu.lua")
         or not unchanged("ISAddFuel", character) or ISWorldObjectContextMenu.doAddFuelGenerator ~= bindings.doAddFuelGenerator then return callback(...) end
-    local item = selected[1]
-    local target = {actor = character, object = object, square = object:getSquare(), root = character:getInventory(),
-        can = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer(), fluid = item:getFluidContainer()}
     local binding = {callback = callback, class = ISAddFuel, methods = fuelMethods, body = "ISAddFuel",
         preparation = fuelPreparation, matchesBody = fuelBody, observeStarted = fuelStarted, paid = fuelPaid,
-        worldSource = fuelWorldSource, resultVisible = fuelResultVisible}
+        worldSource = fuelWorldSource, resultVisible = fuelResultVisible, batchEligible = batchFuelEligible}
     binding.current = function()
         return not P4TidyUpMeister and not getActivatedMods():contains("P4TidyUpMeister")
             and unchanged("ISAddFuel", character) and ISWorldObjectContextMenu.doAddFuelGenerator == bindings.doAddFuelGenerator
     end
-    target.binding = binding
+    if #selected > 1 then
+        local worldobjects, _, list, item, player = ...
+        return scrap.deviceFuelBatch(callback, character, object, binding, worldobjects, list, item, player)
+    end
+    local item = selected[1]
+    local target = {actor = character, object = object, square = object:getSquare(), root = character:getInventory(),
+        can = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer(), fluid = item:getFluidContainer()}
     return scrap.deviceFuel(callback, character, target, binding, ...)
 end
+
 local function execute(character, target)
     local object = target.object
     if object:getObjectIndex() == -1 or object:getSquare() ~= target.square
@@ -258,10 +266,7 @@ local function execute(character, target)
             if item then live[#live + 1] = item end
         end
         if #live == 0 then return end
-        if #target.selected == 1 then
-            return withFuelRestoration(target.callback, character, object, live, target.args[1], object, live, nil, target.args[5])
-        end
-        return target.callback(target.args[1], object, live, nil, target.args[5])
+        return withFuelRestoration(target.callback, character, object, live, target.args[1], object, live, nil, target.args[5])
     end
     local queue, before
     if target.trusted and target.kind == "ISTakeGenerator" then

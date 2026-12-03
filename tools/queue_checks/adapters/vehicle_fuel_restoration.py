@@ -12,7 +12,10 @@ CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag
          'add-all-bag', 'take-all-bag', 'add-all-bag-editor-off', 'take-all-bag-editor-off',
          'station-editor-on', 'station-editor-off',
          'pump-can-bag', 'pump-can-bag-editor-off', 'pump-can-stop',
-         'generator-can-bag', 'generator-can-bag-editor-off', 'generator-can-stop']
+         'generator-can-bag', 'generator-can-bag-editor-off', 'generator-can-stop',
+         'pump-fill-all-bag', 'pump-fill-all-bag-editor-off', 'pump-fill-all-stop', 'pump-fill-all-finite',
+         'generator-add-all-bag', 'generator-add-all-bag-editor-off', 'generator-add-all-stop',
+         'generator-add-all-capacity', 'pump-fill-all-tight-bag']
 
 
 def definitions():
@@ -53,7 +56,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             source = root / relative
             shutil.copy2(source, lua / source.parent.name / source.name)
     sandbox = {'Zombies': 6, 'MinutesPerPage': 2.0}
-    if any(case.startswith(('station-', 'pump-can-')) for case in selection['cases']):
+    if any(case.startswith(('station-', 'pump-can-', 'pump-fill-all-')) for case in selection['cases']):
         sandbox.update(AllowExteriorGenerator=True, FuelStationGasInfinite=False)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
         failure_markers=['[QUEUE_TEST] FAIL vehicle-fuel-restoration'], sandbox=sandbox)

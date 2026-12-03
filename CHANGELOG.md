@@ -49,6 +49,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.85
+
+- Process pump Fill All and generator Add All one can at a time. Restore the grip and return each borrowed can before taking the next. A filled can that no longer fits stays in the player's main inventory, and the remaining actions continue.
+- Let a paid single-player pump action finish when its last native transfer drains the station.
+
 ### 0.2.84
 
 - Restore the previous grip after filling one petrol can at a fuel pump or refueling a generator. A borrowed can returns to its bag after completion. Early stops keep the can in hand and retain the fuel already moved.

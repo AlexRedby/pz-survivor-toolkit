@@ -595,7 +595,12 @@ local function observe(action)
         local disposition=episode.target.binding.preparation(action,episode.target)
         if disposition=='native-return' and (episode.mode=='petrol' or episode.mode=='deviceFuel') and episode.body
             and not episode.trailingReturn and action.toolkitQueueOperation==episode.body.toolkitQueueOperation then
-            episode.trailingReturn=action
+            local loan=episode.loans[1]
+            if episode.deviceFuelBatch and loan and same(action.item,loan.item) and action.destContainer==loan.source then
+                -- A full can can outgrow its original bag. The earned loan uses
+                -- Settlement's capacity-checked return so a refusal keeps the tail.
+                action.ignoreAction=true
+            else episode.trailingReturn=action end
             return
         end
         if disposition=='ignore' then
@@ -1245,6 +1250,7 @@ local function notEquipped(episode,loan)
     -- compared against the canonical root member cannot see that grip.
     if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
         and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
+    if episode.deviceFuelBatch and item and not loan.source:hasRoomFor(episode.actor,item) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
 local function groundOutputGrips(episode)
@@ -1323,7 +1329,8 @@ local function handOff(episode,parent)
 end
 local function finish(episode)
     local prior=episode.predecessor
-    if episode.invalid or not episode.body or (#episode.handles==0 and not prior) or not live(episode) then return end
+    if episode.invalid or not episode.body or (#episode.handles==0 and not prior and not episode.deviceFuelBatch)
+        or not live(episode) then return end
     local queue,body=episode.queue,episode.body
     episode.token=body.toolkitQueueOperation
     local last = #queue.queue
@@ -1361,6 +1368,7 @@ local function finish(episode)
             local _,added=ISTimedActionQueue.addAfter(body,parent)
             if added and head and head._isAddingActions then head._numAddedActions=head._numAddedActions+1 end
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
+        if episode.deviceFuelBatch and queue:indexOf(parent)>0 then episode.cleanup=parent end
         if episode.mode=='firearm' and queue:indexOf(parent)>0 then
             episode.cleanup=parent
             if episode.firearmGrip then parent[firearmCleanup]=episode end
@@ -1405,15 +1413,20 @@ function Scrap.vroRepair(callback,actor,target,binding,...)
 end
 -- Reviewed native producers share the same equipment/loan pipeline while
 -- retaining their own selected-input and paid-result source proofs.
-local function runBoundTool(mode, source, callback, actor, target, binding, ...)
-    if active or binding.callback~=callback or not binding.current() then return callback(...) end
+local function boundToolEpisode(mode, source, callback, actor, target, binding)
+    if active or binding.callback~=callback or not binding.current() then return end
     for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
+        if not Proof.closure(binding[key],source) then return end
     end
-    if binding.normalStop and not Proof.closure(binding.normalStop,source) then return callback(...) end
+    if binding.normalStop and not Proof.closure(binding.normalStop,source) then return end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,mode)
-    if not ok or not episode then return callback(...) end
+    if ok then return episode end
+end
+
+local function runBoundTool(mode, source, callback, actor, target, binding, ...)
+    local episode=boundToolEpisode(mode,source,callback,actor,target,binding)
+    if not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 
@@ -1462,12 +1475,78 @@ function Scrap.petrol(callback,actor,target,binding,...)
     return runBoundTool('petrol',source,callback,actor,target,binding,...)
 end
 
-function Scrap.deviceFuel(callback,actor,target,binding,...)
+local function deviceFuelSource(binding)
     local source=binding.body=='ISTakeFuel' and 'ActionQueuePumpRestoration.lua'
         or binding.body=='ISAddFuel' and 'ActionQueueGenerators.lua'
     if not source or binding.worldSource and not Proof.closure(binding.worldSource,source)
-        or binding.resultVisible and not Proof.closure(binding.resultVisible,source) then return callback(...) end
+        or binding.resultVisible and not Proof.closure(binding.resultVisible,source) then return end
+    return source
+end
+
+function Scrap.deviceFuel(callback,actor,target,binding,...)
+    local source=deviceFuelSource(binding)
+    if not source then return callback(...) end
     return runBoundTool('deviceFuel',source,callback,actor,target,binding,...)
+end
+
+-- Keep the menu's exact selection. The stock singleton creates each body
+-- after the preceding can's native payment and borrowed equipment have settled.
+function Scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,items,item,player)
+    local source=deviceFuelSource(binding)
+    local eligible=binding.batchEligible
+    local ops,policy=Toolkit.ActionQueueOperations,Toolkit.ActionQueuePolicy
+    if not source or not Proof.closure(eligible,source) or not binding.current()
+        or not ops.commandConstructionTrusted() then return callback(worldobjects,object,items,item,player) end
+    local selected,ids={},{}
+    local root,square=actor:getInventory(),object:getSquare()
+    for _,can in ipairs(items) do
+        local container=can:getContainer()
+        local saved=ref(can)
+        if not container or not policy.isCarriedContainer(container,actor) or ids[saved.id] then
+            return callback(worldobjects,object,items,item,player)
+        end
+        ids[saved.id]=true
+        selected[#selected+1]={can=saved,source=container}
+    end
+    local queue=ISTimedActionQueue.getTimedActionQueue(actor)
+    if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(queue) end
+    local batch,index,previous={},0,nil
+    local advance
+    local function stage()
+        local action
+        action=ops.command(actor,function()
+            if queue.current~=action or queue.queue[1]~=action or not ops.isCommand(action)
+                or action.toolkitQueueOperation.toolkitCancelled or actor:isDead() or actor:isAsleep()
+                or getSpecificPlayer(player)~=actor or actor:getInventory()~=root or not enabled(actor)
+                or not binding.current() or object:getObjectIndex()<0 or object:getSquare()~=square
+                or previous and (not live(previous) or not successful(previous)) then return end
+            advance()
+        end,{}, {fields={toolkitWorldTarget=object,toolkitWorldOperation='device',
+            toolkitActionLabel=getText(binding.body=='ISTakeFuel' and 'ContextMenu_FillAll' or 'ContextMenu_AddAll')}})
+        ISTimedActionQueue.add(action)
+    end
+    advance=function()
+        while index<#selected do
+            index=index+1
+            local saved=selected[index]
+            local can=saved.source:getItemById(saved.can.id)
+            if same(can,saved.can) and (isClient() or can==saved.can.item) and can:getContainer()==saved.source
+                and policy.isCarriedContainer(saved.source,actor) and eligible(actor,object,can) then
+                local target={actor=actor,object=object,square=square,root=root,can=can,id=saved.can.id,
+                    kind=saved.can.kind,source=saved.source,fluid=can:getFluidContainer()}
+                local episode=boundToolEpisode('deviceFuel',source,callback,actor,target,binding)
+                if not episode then return end
+                episode.deviceFuelBatch,episode.restorationOwner=true,batch
+                runEpisode(episode,callback,worldobjects,object,nil,can,player)
+                if episode.cleanup and index<#selected then
+                    previous=episode
+                    stage()
+                end
+                return
+            end
+        end
+    end
+    return ops.run(stage)
 end
 
 function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
