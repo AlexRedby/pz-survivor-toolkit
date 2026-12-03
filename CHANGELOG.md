@@ -2079,6 +2079,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.15
+
+- Fix extra movement slowdown for controlled carts in multiplayer. Walk, run and sprint use the normal speed for the player's carried weight with wooden and metal wheelbarrows and shopping carts.
+
 ### 0.2.14
 
 - Report the acting player’s completed bait payment to their Host client when an animal reaches the lure.
