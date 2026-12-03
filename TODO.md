@@ -4,7 +4,7 @@
 - [ ] Qualify CleanUI's new per-action MP wear `isValid` closure before admitting those clothing edits. Prove the exact body/origin, owner, root-presence and stale-item checks; retain native execution and conservative handling of unknown overrides.
 - [ ] Add an explicit native get-up producer and stage witness before claiming live Fitness cancellation during `ISWaitWhileGettingUp`. Preserve paid preparation, pending restoration and the independent tail; source-contract checks and active-exercise cancellation do not prove this separate animation stage.
 - [ ] Port the test-only `base-walking-profile` capture gates to the new engine before using it for measurements. Its reviewed GameWindow/chunk/loot/render/UI and optional discovery fingerprints still target the old build; review the actual captured methods and retain exact unsupported-input refusal.
-- [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client.
+- [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client. The same message appeared before the first measurement in a full-pack metal wheelbarrow Host run. Its repeat had a clean log. Identify the packet at join time to determine whether these occurrences share a cause.
 - [ ] Port the optional `queue-transfer-peers` transaction-owner observer from its old player layout. Preserve exact unsupported-source refusal and qualify owner identity, packet copies and receipt/cleanup.
 
 # Build checks
@@ -115,7 +115,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
 - [ ] Qualify the existing menu-Host injury fixture with the complete pack and explicit metal/shopping cart selections. Compare the owner's injury and gait with the joining observer and confirm clean teardown.
-- [ ] Restore matched-weight cart speed in menu Host. The server applies the held-container penalty to a controlled wooden wheelbarrow and publishes the reduced walk and run scalars to the owner. Preserve native penalties for ordinary bags, unsupported carts and inactive controllers. Compare Walk/Run/Sprint with each cart empty and loaded against bare movement on the same actor, and verify server and observer evidence without visual capture.
 
 ### Vehicle door clipping
 
