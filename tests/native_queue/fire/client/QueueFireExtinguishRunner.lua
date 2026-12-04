@@ -88,6 +88,7 @@ function C.tick(p,case)
   if current==s.body and s.body.action and s.body:isStarted()and s.body:getJobDelta()>0 then
    s.progress=true;s.duration=s.body.maxTime
    assert(p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()==ids.tool,'exact extinguish not held during native action')
+   if(spec.laterTransfer or spec.laterWear)and not s.wornIntent then require('QueueFireLaterWorn').admit(s,p,F,spec)end
    if spec.laterPrimary and not s.intent then
     local queue=q(p).queue;local before=F.snapshot(p,ids)
     local prefix={};local bodyIndex,readerIndex,owned=0,0,0
@@ -121,21 +122,22 @@ function C.tick(p,case)
   end
   if current and current.Type=='ISEquipWeaponAction'and current.item and current.item:getID()==ids.oldPrimary
    and current.action and current:isStarted()and current:getJobDelta()>0 then
-   assert(not spec.stop and not spec.noop and not spec.laterPrimary,'extinguish queued an unsafe old-grip return')
+   assert(not spec.stop and not spec.noop and not spec.laterPrimary and not spec.laterTransfer,'extinguish queued an unsafe old-grip return')
    settled(p);s.restoreActions[current]=true;s.restoreBeforeTail=not s.tail:isStarted()
   end
   if spec.laterPrimary and current and current.Type=='ISUnequipAction'and current.item and current.item:getID()==ids.tool
    and current.action and current:isStarted()and current:getJobDelta()>0 then
    settled(p);s.releaseActions[current]=true;s.releaseBeforeTail=not s.tail:isStarted()
   end
-  if current==s.explicit and current and current.action and current:isStarted()and current:getJobDelta()>0 then
+  if spec.laterTransfer or spec.laterWear then require('QueueFireLaterWorn').observe(s,p,F,spec,current)end
+  if spec.laterPrimary and current==s.explicit and current and current.action and current:isStarted()and current:getJobDelta()>0 then
    assert(s.tailProgress and p:getInventory():getItemById(ids.book):getAlreadyReadPages()==p:getInventory():getItemById(ids.book):getNumberOfPages(),
     'later equip ran before independent reader completed')
    s.explicitProgress=true
   end
   if ids.wornSlot and current and current.Type=='ISWearClothing'and current.item and current.item:getID()==ids.tool
    and current.action and current:isStarted()and current:getJobDelta()>0 then
-   assert(not spec.stop,'no-effect extinguish queued a worn return')
+   assert(not spec.stop and not spec.laterTransfer and not spec.laterWear,'unsafe extinguish queued a worn return')
    settled(p);s.wearActions[current]=true;s.wearBeforeTail=not s.tail:isStarted()
   end
   if current==s.tail and s.tail.action and s.tail:isStarted()and s.tail:getJobDelta()>0 then
@@ -144,8 +146,11 @@ function C.tick(p,case)
    if not s.tailSnapshot then s.tailSnapshot=F.snapshot(p,ids)end
    local expectedGrip=(spec.stop or spec.noop or spec.active)and ids.tool or ids.oldPrimary
    if spec.laterPrimary then expectedGrip=false;assert(not s.explicit.action and not s.explicitProgress,'later equip ran before reader')end
+   if spec.laterTransfer then expectedGrip=ids.tool end
    if ids.wornSlot then
-    assert(s.tailSnapshot.worn.slotItem==ids.tool and s.tailSnapshot.worn.worn,'reader began before exact worn water return')
+    if spec.laterTransfer or spec.laterWear then
+     assert(s.tailSnapshot.worn.slotItem==false and not s.tailSnapshot.worn.worn and not s.explicit.action and not s.explicitProgress,'later choice lost priority or ran before reader')
+    else assert(s.tailSnapshot.worn.slotItem==ids.tool and s.tailSnapshot.worn.worn,'reader began before exact worn water return')end
    end
    if s.tailSnapshot.primary~=expectedGrip then
     local payment=isClient()and T.ActionQueueAcknowledgements.extinguishPayment(s.body,s.ack)or false
@@ -164,7 +169,7 @@ function C.tick(p,case)
   if not s.receipt then if not isClient()then send('Verify')end;return end
   assert(F.same(s.receipt.before,s.before)and F.same(s.receipt.after,s.after),'client/authority extinguish snapshots differ')
   local restores=0;for _ in pairs(s.restoreActions)do restores=restores+1 end
-  assert(restores==((spec.stop or spec.noop or spec.active or spec.laterPrimary)and 0 or 1),'native old-grip return count differs')
+  assert(restores==((spec.stop or spec.noop or spec.active or spec.laterPrimary or spec.laterTransfer)and 0 or 1),'native old-grip return count differs')
   local result={event='case',id=case,trial=1,status='passed',actionType='ISPutOutFire',nativeDuration=50,editor=s.ids.editor,usesPerSquare=s.ids.usesPerSquare or 1,
    menu=s.menu,cursor=s.cursor,noWalk=s.noWalk,noP4=true,actionProgress=s.progress,tailProgress=s.tailProgress==true,
    restoreCount=restores,restoreBeforeTail=s.restoreBeforeTail==true,before=s.before,after=s.after,
@@ -177,9 +182,10 @@ function C.tick(p,case)
     'later primary lacks exact native release/read/equip sequence')
    result.laterPrimary={intent=s.intent,releaseCount=releases,releaseBeforeTail=s.releaseBeforeTail,explicitProgress=s.explicitProgress,readerCompletedBeforeEquip=true}
   end
+  if spec.laterTransfer or spec.laterWear then result.laterWorn=require('QueueFireLaterWorn').result(s,spec)end
   if s.ids.wornSlot then
    local wears=0;for _ in pairs(s.wearActions)do wears=wears+1 end
-   assert(wears==((spec.stop or spec.active)and 0 or 1),'native worn-water return count differs')
+   assert(wears==((spec.stop or spec.active or spec.laterTransfer or spec.laterWear)and 0 or 1),'native worn-water return count differs')
    result.wornRestoreCount=wears;result.wornRestoreBeforeTail=s.wearBeforeTail==true
   end
   raw(diagnostic,{case=case,trial=1,restoreCount=restores,toolSurvives=result.toolSurvives})

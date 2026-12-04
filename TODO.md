@@ -23,7 +23,6 @@
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
   - Qualify an action-correlated victim acknowledgement before enabling the previous-grip return after player-only firefighting in Host. The native action spent one charge, then the victim and server converged to no fire after the unfinished receipt. Keep the tool in hand until the exact paid action and extinguished victim can be bound together. Test stale owner state and overlapping attempts before any authority change.
-  - Verify later explicit item transfers and clothing choices while a worn water source is due to go back on. Check competing items in the same or exclusive slot before the native Wear runs.
   - Inspect the remaining world-device effects under the R10 fire and fuel block.
   - Check ignition with the editor disabled in the full pack. Verify the petrol return and last-match consumption, and the stock campfire retry that appends behind already queued returns.
   - Verify clothing during haircuts and dyeing, and gear used to dismantle a wreck.

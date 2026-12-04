@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.90
+
+- Preserve the native unequip step when a later manual transfer still needs the temporarily held tool. The queued transfer moves the tool to the selected container after the paid action.
+
 ### 0.2.89
 
 - After temporarily using a worn stowed knapsack sprayer to put out a ground fire, restore the previous grip and rewear the sprayer. A sprayer already in use stays in hand and on the back.

@@ -15,15 +15,17 @@ def evidence(case, kind='sp'):
     spec = S.PROFILES[case]
     stop, last = spec.get('stop', False), spec.get('last', False)
     spent = not stop
-    restored = spent and not spec.get('active') and not spec.get('laterPrimary')
-    worn_restored = spent and not spec.get('active')
+    restored = spent and not spec.get('active') and not spec.get('laterPrimary') and not spec.get('laterTransfer')
+    worn_restored = spent and not spec.get('active') and not spec.get('laterTransfer') and not spec.get('laterWear')
     prep = dict(case=case, trial=1, editor=spec.get('editor', True), actionType='ISPutOutFire', nativeDuration=50,
                 tool=101, oldPrimary=102, oldSecondary=103, book=104, x=20, y=30, z=0,
                 usesPerSquare=10 if spec.get('fluid') else 1,
                 replaceOnDeplete=False if spec.get('fluid') else 'Base.EmptySandbag', existingOutputs={'99': True, '-98': True},
                 fires=[dict(x=20, y=30+n, z=0, objectIndex=1) for n in range(spec.get('fires', 1))], resources=[])
     if spec.get('laterPrimary'): prep['replacement'] = 105
-    for n, (role, name) in enumerate([('tool', spec['kind'])] + S.AUXILIARY + ([('replacement', 'Base.Eraser')] if spec.get('laterPrimary') else [])):
+    if spec.get('laterTransfer'): prep['destination'] = 107
+    if spec.get('laterWear'): prep.update(choice=108, choiceClass=spec['choiceClass'], choiceSlot=spec['choiceSlot'], choiceExclusive=bool(spec.get('exclusive')))
+    for n, (role, name) in enumerate(S.roles(spec)):
         prep['resources'].append(dict(role=role, kind=name, id=prep[role], condition=1 if n == 0 else 100,
                                       initialUses=spec.get('uses', 0) if n == 0 else 0))
     if spec.get('worn'):
@@ -31,31 +33,34 @@ def evidence(case, kind='sp'):
         if spec.get('contents'):
             prep['content'] = dict(id=106, kind='Base.Eraser', condition=10, count=1, inside=True)
     output = dict(id=105, kind='Base.EmptySandbag', count=1, root=True, condition=1, empty=True) if last else None
-    def snap(spent, burning, primary, read=False, worn=True):
+    def snap(spent, burning, primary, read=False, worn=True, transferred=False, choice_worn=False):
         rows = []
         for n, entry in enumerate(prep['resources']):
             absent = n == 0 and last and spent
             fluid = n == 0 and spec.get('fluid')
             amount = (spec.get('remaining', spec['amount']-spec.get('fires', 1)) if spent else spec['amount']) if fluid else False
-            rows.append(dict(id=entry['id'], kind=entry['kind'], count=0 if absent else 1, root=not absent,
+            rows.append(dict(id=entry['id'], kind=entry['kind'], count=0 if absent else 1, root=not absent and not (n == 0 and transferred),
                              condition=False if absent else entry['condition'],
                              uses=spec.get('uses', 0)-int(spent) if n == 0 and not fluid else 0,
                              amount=amount, fluid=spec['fluid'] if fluid and amount else False))
+            if spec.get('laterTransfer'): rows[-1]['container'] = prep['destination'] if n == 0 and transferred else False
         value = dict(fire=[dict(x=20, y=30+n, z=0, burning=burning, objects=int(burning)) for n in range(spec.get('fires', 1))],
                     resources=rows, outputs=[output] if output and spent else [], primary=primary, secondary=103, tailRead=read)
         if spec.get('worn'):
-            value['worn'] = dict(slot=spec['worn'], slotItem=101 if worn else False, worn=worn,
+            value['worn'] = dict(slot=spec['worn'], slotItem=101 if worn else 108 if choice_worn and not spec.get('exclusive') else False, worn=worn,
                                  contents=[copy.deepcopy(prep['content'])] if spec.get('contents') else [])
             value['worn']['class'] = spec['cls']
+        if spec.get('laterTransfer'): value['destination'] = dict(id=107, root=True, worn=True, slot='base:back', slotItem=107, contents=[101] if transferred else [])
+        if spec.get('laterWear'): value['choice'] = dict(slot=spec['choiceSlot'], slotItem=108 if choice_worn else 101 if worn and not spec.get('exclusive') else False, worn=choice_worn, exclusive=bool(spec.get('exclusive')))
         return value
     before = snap(False, True, 101 if spec.get('active') else 102)
-    after = snap(spent, stop, 105 if spec.get('laterPrimary') else 101 if stop or spec.get('active') else 102, not stop, worn=not stop)
+    after = snap(spent, stop, False if spec.get('laterTransfer') else 105 if spec.get('laterPrimary') else 101 if stop or spec.get('active') else 102, not stop, worn=not stop and not spec.get('laterTransfer') and not spec.get('laterWear'), transferred=bool(spec.get('laterTransfer')), choice_worn=bool(spec.get('laterWear')))
     prep['baseline'] = before
     result = dict(id=case, trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50,
                   editor=prep['editor'], usesPerSquare=prep['usesPerSquare'], menu=True, cursor=True, noWalk=True, noP4=True,
                   actionProgress=True, tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=bool(restored),
                   authorityVerified=True, before=before, after=after, toolSurvives=not last,
-                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, False if spec.get('laterPrimary') else 101 if spec.get('active') else 102),
+                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, 101 if spec.get('laterTransfer') else False if spec.get('laterPrimary') else 101 if spec.get('active') else 102, worn=not spec.get('laterTransfer') and not spec.get('laterWear')),
                   boundaries=[dict(phase='stop', succeeded=True)] if stop else
                              [dict(phase='perform', succeeded=True)] + ([] if kind == 'mp' else [dict(phase='complete', succeeded=True)]),
                   bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101, worn=bool(spec.get('active'))),
@@ -68,6 +73,12 @@ def evidence(case, kind='sp'):
     if spec.get('laterPrimary'):
         from tests.test_queue_fire_later_primary import attach_later_evidence
         attach_later_evidence(prep, result)
+    if spec.get('laterTransfer') or spec.get('laterWear'):
+        transfer = bool(spec.get('laterTransfer'))
+        before_order = [dict(type='ISPutOutFire', item=101, ref='body'), dict(type='ISReadABook', item=104, ref='reader')]
+        after_order = before_order + ([dict(type='ISUnequipAction', item=101, ref='unequip'), dict(type='ISInventoryTransferAction', item=101, ref='transfer')] if transfer else [dict(type='ISWearClothing', item=108, ref='wear')])
+        intent_snapshot = snap(False, True, 101, worn=False)
+        result['laterWorn'] = dict(intent=dict(source='ISInventoryPaneContextMenu.onMoveItemsTo' if transfer else 'ISInventoryPaneContextMenu.onWearItems', bodyDelta=.01, bodyNative=True, bodyIndex=1, readerIndex=2, exactPrefixRetained=True, readerUnallocated=True, explicitUnallocated=True, selected=101 if transfer else 108, queueBefore=before_order, queueAfter=after_order, snapshot=intent_snapshot, afterSnapshot=copy.deepcopy(intent_snapshot), destination=dict(id=107, root=True, worn=True, available=True, allowed=True, room=True, empty=True) if transfer else False), explicitProgress=True, readerCompletedBeforeExplicit=True, manualUnequipProgress=transfer, manualUnequipSnapshot=snap(True, False, 101, True, worn=False) if transfer else False, explicitSnapshot=snap(True, False, False if transfer else 102, True, worn=False))
     receipt = dict(case=case, trial=1, before=before, after=after, authority=True)
     client = '[FIRE_TEST] SUPPRESSANT_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=not last))
     selection = dict(kind=kind, mode='toolkit', cases=[case], mods=list(MODS), options={'mp_host': kind == 'mp'})
@@ -132,7 +143,7 @@ class FireSuppressantVerifierTests(unittest.TestCase):
             if S.PROFILES[case].get('stop'):
                 args[1]['restoreCount'] = 1
             else:
-                args[1]['tailSnapshot']['primary'] = 102 if S.PROFILES[case].get('active') else 101
+                args[1]['tailSnapshot']['primary'] = 102 if S.PROFILES[case].get('active') or S.PROFILES[case].get('laterTransfer') else 101
             with self.subTest(case=case): self.assertTrue(verify(args))
         args = evidence('extinguish-water-bottle')
         args[1]['after']['resources'][0].update(count=0, root=False, condition=False)

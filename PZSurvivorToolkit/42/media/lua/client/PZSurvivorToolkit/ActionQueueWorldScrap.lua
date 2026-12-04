@@ -968,17 +968,19 @@ function Scrap.observeNative(action)
     if not ok and active then active.invalid=true end
 end
 local function laterChoice(episode,member,skip)
-    local found=false
+    local found,release=false,nil
     for _,action in ipairs(episode.queue.queue) do
         if action~=skip and action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
             if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction' then
                 -- An explicit grip still needs the borrowed tool at root even
                 -- if a second pending selection will replace it afterwards.
-                if same(action.item,member.item) then return action.item,not found and action or nil end
+                if same(action.item,member.item) then return action.item,not found and action or release end
                 if action.twoHands or (action.primary==true)==member.primary or member.shared then found=action.item end
             end
             if member.kind=='ISEquipWeaponAction' and action.Type=='ISUnequipAction'
-                and same(action.item,member.item) then found=true end
+                and same(action.item,member.item) then
+                found,release=true,release or action
+            end
             if member.kind=='ISWearClothing' and (action.Type=='ISWearClothing' or action.Type=='ISUnequipAction') then
                 local item=action.item
                 if item and (same(item,member.item) or item:IsClothing()
@@ -986,7 +988,7 @@ local function laterChoice(episode,member,skip)
             end
         end
     end
-    return found
+    return found,release
 end
 -- A two-hand equip may displace two unrelated items. A single-hand equip
 -- can also move its incoming item from the other hand. Restore that grip only
@@ -1214,6 +1216,9 @@ local function restoreMember(episode,member,parent)
         if not borrowed then return end
     end
     local choice,requested=laterChoice(episode,member)
+    -- Move To queues its own native unequip while the tool is held. An
+    -- earlier automatic release would make that row invalid in SP.
+    if requested and requested.Type=='ISUnequipAction' then return end
     if same(choice,member.item) then
         if workTool and member.twoHands and requested then
             keepWorkTool(episode,member,parent,requested,item)
@@ -1253,8 +1258,9 @@ local function restoreMember(episode,member,parent)
             and (not member.shared or same(hand(actor,not member.primary),member.afterOther)) end
         if value.item~=rootItem(episode,member.item) or actor:getWornItems():contains(value.item)
             or not member.twoHands and same(hand(actor,not member.primary),member.item) then return false end
-        local pending=laterChoice(episode,member)
-        return not same(pending,member.item) and (not releaseOnly or pending~=false
+        local pending,request=laterChoice(episode,member)
+        return not (request and request.Type=='ISUnequipAction')
+            and not same(pending,member.item) and (not releaseOnly or pending~=false
             or revision(actor,member.primary,false)==member.revision)
     end
     local function captureGrip()

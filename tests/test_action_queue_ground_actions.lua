@@ -240,6 +240,21 @@ for _,client in ipairs({false,true})do
         assert(f.player.primary==f.tool and f.player.secondary==f.tool,'ordinary cancellation restored the old grip')
     end
 end
+-- A queued native unequip owns release of the temporary grip. Automatic
+-- cleanup cannot perform it early or put away the tool that it still needs.
+for _,client in ipairs({false,true})do
+    local f=fixture('grave',client)
+    drain(f,f.body)
+    local unequip=f.env.ISUnequipAction:new(f.player,f.tool,50)
+    f.env.ISTimedActionQueue.add(unequip)
+    drain(f,unequip)
+    assert(f.queue.current==unequip and f.player.primary==f.tool and f.tool.container==f.inventory,
+        'automatic cleanup invalidated the later exact native unequip')
+    drain(f)
+    assert(not f.player.primary and not f.player.secondary and f.tool.container==f.inventory,
+        'the selected native unequip did not retain the tool at root')
+    assert(f.payments==2,'explicit unequip duplicated or lost the paid ground effect')
+end
 -- Bare-hand grass removal never borrows a tool or requests real hand changes.
 -- Use the unchanged body completion with a small Java AddItems boundary.
 local grass=fixture('grass',false)
