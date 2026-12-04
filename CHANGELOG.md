@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.89
+
+- After temporarily using a worn stowed knapsack sprayer to put out a ground fire, restore the previous grip and rewear the sprayer. A sprayer already in use stays in hand and on the back.
+
 ### 0.2.88
 
 - After extinguishing a ground fire, restore the previous grip and rewear the same canteen or hydration pack. The pack keeps its contents. An early stop leaves the water source in hand.

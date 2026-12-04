@@ -17,7 +17,8 @@ local function count(container,id)
  return total
 end
 function Authority.prepare(player,case,target,proof,trial)
- if string.find(case,'extinguish-',1,true)==1 then return require('QueueFireSuppressant').prepare(player,case,target,proof,trial) end
+ if case=='sprayer-active-stow'then return require('QueueFireSprayer').prepare(player,case,target,proof,trial)end
+ if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then return require('QueueFireSuppressant').prepare(player,case,target,proof,trial) end
  if string.find(case,'extinguisher-',1,true)==1 then return require('QueueFireExtinguisher').prepare(player,case,target,proof,trial) end
  if Ignition.cases[case] then return Ignition.prepare(player,case,target,proof,trial) end
  assert(not sessions[player:getUsername()],'duplicate fire preparation')
@@ -53,7 +54,7 @@ function Authority.prepare(player,case,target,proof,trial)
  return ids
 end
 function Authority.invalidate(player,case)
- if string.find(case,'extinguish-',1,true)==1 then return require('QueueFireSuppressant').invalidate(player,case) end
+ if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then return require('QueueFireSuppressant').invalidate(player,case) end
  if string.find(case,'extinguisher-',1,true)==1 then return require('QueueFireExtinguisher').invalidate(player,case) end
  local state=assert(sessions[player:getUsername()])
  assert(case=='missing-target-after-expansion' and state.ids.case==case and not state.removed,'unexpected campfire removal')
@@ -66,7 +67,8 @@ function Authority.invalidate(player,case)
  return {case=case,trial=state.ids.trial,ok=true}
 end
 function Authority.verify(player,case,tidyReturnIds)
- if string.find(case,'extinguish-',1,true)==1 then return require('QueueFireSuppressant').verify(player,case) end
+ if case=='sprayer-active-stow'then return require('QueueFireSprayer').verify(player,case)end
+ if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then return require('QueueFireSuppressant').verify(player,case) end
  if string.find(case,'extinguisher-',1,true)==1 then return require('QueueFireExtinguisher').verify(player,case) end
  if Ignition.cases[case] then return Ignition.verify(player,case,tidyReturnIds) end
  local state=assert(sessions[player:getUsername()])

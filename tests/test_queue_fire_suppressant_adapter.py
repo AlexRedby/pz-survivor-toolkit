@@ -15,6 +15,7 @@ def evidence(case, kind='sp'):
     spec = S.PROFILES[case]
     stop, last = spec.get('stop', False), spec.get('last', False)
     spent = not stop
+    restored = spent and not spec.get('active')
     prep = dict(case=case, trial=1, editor=spec.get('editor', True), actionType='ISPutOutFire', nativeDuration=50,
                 tool=101, oldPrimary=102, oldSecondary=103, book=104, x=20, y=30, z=0,
                 usesPerSquare=10 if spec.get('fluid') else 1,
@@ -45,25 +46,25 @@ def evidence(case, kind='sp'):
                                  contents=[copy.deepcopy(prep['content'])] if spec.get('contents') else [])
             value['worn']['class'] = spec['cls']
         return value
-    before = snap(False, True, 102)
-    after = snap(spent, stop, 101 if stop else 102, not stop, worn=not stop)
+    before = snap(False, True, 101 if spec.get('active') else 102)
+    after = snap(spent, stop, 101 if stop or spec.get('active') else 102, not stop, worn=not stop)
     prep['baseline'] = before
     result = dict(id=case, trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50,
                   editor=prep['editor'], usesPerSquare=prep['usesPerSquare'], menu=True, cursor=True, noWalk=True, noP4=True,
-                  actionProgress=True, tailProgress=not stop, restoreCount=int(spent), restoreBeforeTail=spent,
+                  actionProgress=True, tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=bool(restored),
                   authorityVerified=True, before=before, after=after, toolSurvives=not last,
-                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, 102),
+                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, 101 if spec.get('active') else 102),
                   boundaries=[dict(phase='stop', succeeded=True)] if stop else
                              [dict(phase='perform', succeeded=True)] + ([] if kind == 'mp' else [dict(phase='complete', succeeded=True)]),
-                  bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101, worn=False),
+                  bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101, worn=bool(spec.get('active'))),
                   authorityCompletion=False, invalidation=False)
     if spec.get('worn'):
-        result.update(wornRestoreCount=int(spent), wornRestoreBeforeTail=spent)
+        result.update(wornRestoreCount=int(restored), wornRestoreBeforeTail=bool(restored))
     if spent and kind == 'mp':
         result['authorityCompletion'] = dict(transaction=1, kind='ISPutOutFire', token='12345678-1234-1234-1234-123456789abc',
                                               completed=True, nativeRemoved=True)
     receipt = dict(case=case, trial=1, before=before, after=after, authority=True)
-    client = '[FIRE_TEST] SUPPRESSANT_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(spent), toolSurvives=not last))
+    client = '[FIRE_TEST] SUPPRESSANT_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=not last))
     selection = dict(kind=kind, mode='toolkit', cases=[case], mods=list(MODS), options={'mp_host': kind == 'mp'})
     return selection, result, [prep], [receipt], client, ''
 
@@ -126,7 +127,7 @@ class FireSuppressantVerifierTests(unittest.TestCase):
             if S.PROFILES[case].get('stop'):
                 args[1]['restoreCount'] = 1
             else:
-                args[1]['tailSnapshot']['primary'] = 101
+                args[1]['tailSnapshot']['primary'] = 102 if S.PROFILES[case].get('active') else 101
             with self.subTest(case=case): self.assertTrue(verify(args))
         args = evidence('extinguish-water-bottle')
         args[1]['after']['resources'][0].update(count=0, root=False, condition=False)

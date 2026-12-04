@@ -57,7 +57,8 @@ local function crate()
 end
 Events.OnServerCommand.Add(function(module,command,value)
  if module~='FireQueueTest' then return end
- if string.find(config.cases[step],'extinguish-',1,true)==1 then require('QueueFireSuppressantClient').response(command,value);return end
+ if config.cases[step]=='sprayer-active-stow'then require('QueueFireSprayerClient').response(command,value);return end
+ if (string.find(config.cases[step],'extinguish-',1,true)==1 or config.cases[step]=='sprayer-active-use' or config.cases[step]=='sprayer-stowed-use') then require('QueueFireSuppressantClient').response(command,value);return end
  if string.find(config.cases[step],'extinguisher-',1,true)==1 then require('QueueFireExtinguisherClient').response(command,value);return end
  IgnitionClient.response(command,value)
  assert(value.ok~=false,value.error)
@@ -80,7 +81,12 @@ require('QueuePreflight').onTick(Events,function()
   if not setupSent then
    setupSent=true;emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=enabled,nativeDurations=true})
   end
-  if string.find(case,'extinguish-',1,true)==1 then
+  if case=='sprayer-active-stow'then
+   local result=require('QueueFireSprayerClient').tick(player,case)
+   if result then finish(result)end
+   return
+  end
+  if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then
    local result=require('QueueFireSuppressantClient').tick(player,case)
    if result then finish(result)end
    return

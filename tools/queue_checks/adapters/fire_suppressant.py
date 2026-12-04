@@ -13,6 +13,8 @@ PROFILES = {
     'extinguish-water-worn-canteen-editor-off': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, worn='base:satchel', cls='Clothing', editor=False),
     'extinguish-water-worn-canteen-stop': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, worn='base:satchel', cls='Clothing', stop=True),
     'extinguish-water-worn-hydration': dict(kind='Base.Bag_HydrationBackpack', fluid='Water', amount=2, worn='base:back', cls='InventoryContainer', contents=True),
+    'sprayer-active-use': dict(kind='Base.KnapsackSprayer', fluid='Water', amount=2, worn='base:back', cls='Clothing', active=True),
+    'sprayer-stowed-use': dict(kind='Base.KnapsackSprayer_Stowed', fluid='Water', amount=2, worn='base:back', cls='Clothing'),
     'extinguish-sandbag': dict(kind='Base.Sandbag', uses=3),
     'extinguish-dirtbag-last': dict(kind='Base.Dirtbag', uses=1, last=True),
     'extinguish-gravelbag-editor-off': dict(kind='Base.Gravelbag', uses=3, editor=False),
@@ -79,6 +81,7 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
     prep, receipt, spec = preparations[0], receipts[0], PROFILES[case]
     stop, last = spec.get('stop', False), spec.get('last', False)
     spent, editor = not stop, spec.get('editor', True)
+    restored = spent and not spec.get('active')
     roles = [('tool', spec['kind'])] + AUXILIARY
     resources = prep.get('resources')
     if (type(resources) is not list or len(resources) != len(roles)
@@ -129,10 +132,10 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
             issues.append('Suppressant authority case/trial differs')
     expected = dict(trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50, editor=editor,
                     usesPerSquare=10 if spec.get('fluid') else 1, menu=True, cursor=True, noWalk=True, noP4=True,
-                    actionProgress=True, tailProgress=not stop, restoreCount=int(spent), restoreBeforeTail=spent,
+                    actionProgress=True, tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=bool(restored),
                     authorityVerified=True, toolSurvives=not last, invalidation=False)
     if spec.get('worn'):
-        expected.update(wornRestoreCount=int(spent), wornRestoreBeforeTail=spent)
+        expected.update(wornRestoreCount=int(restored), wornRestoreBeforeTail=bool(restored))
     if any(not same(result.get(k), v) for k, v in expected.items()):
         issues.append('Suppressant native producer/progress/return evidence differs')
     after = result.get('after')
@@ -149,10 +152,10 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
                     or not same({k: v for k, v in output.items() if k != 'id'},
                                 dict(kind='Base.EmptySandbag', count=1, root=True, condition=1, empty=True))):
                 issues.append('Depleted sack output identity/type/condition/container differs')
-    if (not _snapshot(prep.get('baseline'), prep, spec, False, True, prep['oldPrimary'], False, None)
+    if (not _snapshot(prep.get('baseline'), prep, spec, False, True, prep['tool'] if spec.get('active') else prep['oldPrimary'], False, None)
             or not same(result.get('before'), prep.get('baseline')) or not same(receipt.get('before'), prep.get('baseline'))):
         issues.append('Suppressant exact initial hands/root/fire differ')
-    primary = prep['tool'] if stop else prep['oldPrimary']
+    primary = prep['tool'] if stop or spec.get('active') else prep['oldPrimary']
     if (not _snapshot(after, prep, spec, spent, stop, primary, not stop, output, worn=not stop)
             or not same(receipt.get('after'), after) or receipt.get('authority') is not True):
         issues.append('Suppressant exact authoritative debit/output/fire/hands/reader differ')
@@ -180,12 +183,12 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
         issues.append('Unexpected suppressant Host effect receipt')
     if selection['kind'] == 'sp' and spent:
         effect_primary = output['id'] if output else prep['tool']
-        if not _snapshot(result.get('bodyEffect'), prep, spec, True, False, effect_primary, False, output, worn=False):
+        if not _snapshot(result.get('bodyEffect'), prep, spec, True, False, effect_primary, False, output, worn=bool(spec.get('active'))):
             issues.append('Suppressant actual native complete effect absent')
     elif result.get('bodyEffect') is not False:
         issues.append('Unexpected local suppressant effect proof')
     diagnostics = [row for row in records(client, '[FIRE_TEST] ', 'SUPPRESSANT_DIAG') if row.get('case') == case]
-    if not same(diagnostics, [dict(case=case, trial=1, restoreCount=int(spent), toolSurvives=not last)]):
+    if not same(diagnostics, [dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=not last)]):
         issues.append('Suppressant received final trial diagnostic differs')
     outcome['outcome'] = {key: result.get(key) for key in ('editor', 'before', 'after', 'restoreCount',
         'restoreBeforeTail', 'toolSurvives', 'stopDelta', 'authorityCompletion')}

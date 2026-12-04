@@ -39,6 +39,7 @@ end
 local wornWaterSources={
     ['Base.CanteenCowboy']='Clothing',['Base.Bag_LeatherWaterBag']='Clothing',
     ['Base.Bag_HydrationBackpack']='InventoryContainer',['Base.Bag_HydrationBackpack_Camo']='InventoryContainer',
+    ['Base.KnapsackSprayer_Stowed']='Clothing',
 }
 
 local function waterSlot(target,item)
@@ -47,8 +48,9 @@ local function waterSlot(target,item)
     local class=wornWaterSources[target.input.kind]
     if not class or getClassSimpleName(item)~=class or item:hasTag(ItemTag.REPLACE_PRIMARY) then return end
     if class=='Clothing' then
+        local slot=target.input.kind=='Base.KnapsackSprayer_Stowed' and ItemBodyLocation.BACK or ItemBodyLocation.SATCHEL
         if item:getCategory()=='Clothing' and not item:hasTag(ItemTag.WEARABLE)
-            and item:getBodyLocation()==ItemBodyLocation.SATCHEL then return ItemBodyLocation.SATCHEL end
+            and item:getBodyLocation()==slot then return slot end
     elseif item:canBeEquipped()==ItemBodyLocation.BACK then return ItemBodyLocation.BACK end
 end
 

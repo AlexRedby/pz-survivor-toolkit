@@ -29,10 +29,10 @@ local function container()
   nextID=nextID+1
   local item={id=nextID,kind=kind,container=self,condition=1,uses=0,read=0}
   if kind=='Base.Sandbag'or kind=='Base.Dirtbag'or kind=='Base.Gravelbag'then item.class='DrainableComboItem'
-  elseif kind=='Base.CanteenCowboy'then item.class='Clothing'
+  elseif kind=='Base.CanteenCowboy'or kind=='Base.KnapsackSprayer'or kind=='Base.KnapsackSprayer_Stowed'then item.class='Clothing'
   elseif kind=='Base.Bag_HydrationBackpack'or kind=='Base.EmptySandbag'then item.class='InventoryContainer';item.contents=container()
   else item.class='InventoryItem'end
-  function item:getBodyLocation()return 'base:satchel'end
+  function item:getBodyLocation()return self.kind=='Base.CanteenCowboy'and 'base:satchel'or 'base:back'end
   function item:canBeEquipped()return 'base:back'end
   function item:getID()return self.id end
   function item:getFullType()return self.kind end
@@ -47,7 +47,7 @@ local function container()
   function item:setAlreadyReadPages(value)self.read=value end
   function item:getAlreadyReadPages()return self.read end
   function item:isWaterSource()return self.fluid and self.fluid.amount>=1 end
-  if kind=='Base.WaterBottle'or kind=='Base.BucketEmpty'or kind=='Base.CanteenCowboy'or kind=='Base.Bag_HydrationBackpack'then
+  if kind=='Base.WaterBottle'or kind=='Base.BucketEmpty'or kind=='Base.CanteenCowboy'or kind=='Base.Bag_HydrationBackpack'or kind=='Base.KnapsackSprayer'or kind=='Base.KnapsackSprayer_Stowed'then
    local fc={amount=0}
    function fc:Empty()self.amount=0;self.kind=nil end
    function fc:addFluid(kind,amount)self.kind=kind;self.amount=amount end
@@ -122,7 +122,7 @@ for _,network in ipairs({true,false})do
    p:setWornItem(spec.worn,nil)
    isClient=function()return true end;F.initializeLoadout(p,ids);isClient=function()return false end
    assert(p:getWornItem(spec.worn)==tool,'owner loadout omitted exact worn source')
-   p:setWornItem(spec.worn,nil) -- native ISEquipWeaponAction.complete
+   if not spec.active then p:setWornItem(spec.worn,nil)end -- native ISEquipWeaponAction.complete
   end
   p:setPrimaryHandItem(tool)
   if spec.stop then
@@ -136,10 +136,10 @@ for _,network in ipairs({true,false})do
    elseif spec.last then remove(inv,tool);p:setPrimaryHandItem(inv:AddItem('Base.EmptySandbag'))
    else tool.uses=tool.uses-1 end
    assert(not F.verify(p,case),'authority accepted success before old grip/reader completion')
-   p:setPrimaryHandItem(assert(inv:getItemById(ids.oldPrimary)))
+   p:setPrimaryHandItem(assert(inv:getItemById(spec.active and ids.tool or ids.oldPrimary)))
    inv:getItemById(ids.book):setAlreadyReadPages(20)
    if spec.worn then
-    assert(not F.verify(p,case),'authority accepted success before worn slot restoration')
+    if not spec.active then assert(not F.verify(p,case),'authority accepted success before worn slot restoration')end
     p:setWornItem(spec.worn,tool)
     if spec.contents then
      local content=tool:getItemContainer():getItemById(ids.content.id)

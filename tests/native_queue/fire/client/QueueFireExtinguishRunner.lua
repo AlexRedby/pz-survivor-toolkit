@@ -61,7 +61,7 @@ function C.tick(p,case)
    -- The server Equip packet asks the owning client for its hands. Initialize
    -- them on the owner once the exact items have arrived through replication.
    local root=p:getInventory();local book=assert(root:getItemById(ids.book))
-   p:setPrimaryHandItem(assert(root:getItemById(ids.oldPrimary)))
+   p:setPrimaryHandItem(assert(root:getItemById(spec.active and ids.tool or ids.oldPrimary)))
    p:setSecondaryHandItem(assert(root:getItemById(ids.oldSecondary)))
    book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
    if F.initializeLoadout then F.initializeLoadout(p,ids)end
@@ -126,7 +126,7 @@ function C.tick(p,case)
    s.tailProgress=true
    if not spec.noop then settled(p)end
    if not s.tailSnapshot then s.tailSnapshot=F.snapshot(p,ids)end
-   local expectedGrip=(spec.stop or spec.noop)and ids.tool or ids.oldPrimary
+   local expectedGrip=(spec.stop or spec.noop or spec.active)and ids.tool or ids.oldPrimary
    if ids.wornSlot then
     assert(s.tailSnapshot.worn.slotItem==ids.tool and s.tailSnapshot.worn.worn,'reader began before exact worn water return')
    end
@@ -147,7 +147,7 @@ function C.tick(p,case)
   if not s.receipt then if not isClient()then send('Verify')end;return end
   assert(F.same(s.receipt.before,s.before)and F.same(s.receipt.after,s.after),'client/authority extinguish snapshots differ')
   local restores=0;for _ in pairs(s.restoreActions)do restores=restores+1 end
-  assert(restores==((spec.stop or spec.noop)and 0 or 1),'native old-grip return count differs')
+  assert(restores==((spec.stop or spec.noop or spec.active)and 0 or 1),'native old-grip return count differs')
   local result={event='case',id=case,trial=1,status='passed',actionType='ISPutOutFire',nativeDuration=50,editor=s.ids.editor,usesPerSquare=s.ids.usesPerSquare or 1,
    menu=s.menu,cursor=s.cursor,noWalk=s.noWalk,noP4=true,actionProgress=s.progress,tailProgress=s.tailProgress==true,
    restoreCount=restores,restoreBeforeTail=s.restoreBeforeTail==true,before=s.before,after=s.after,
@@ -156,7 +156,7 @@ function C.tick(p,case)
    invalidation=s.invalidated or false,toolSurvives=s.after.resources[1].count==1,authorityVerified=true}
   if s.ids.wornSlot then
    local wears=0;for _ in pairs(s.wearActions)do wears=wears+1 end
-   assert(wears==(spec.stop and 0 or 1),'native worn-water return count differs')
+   assert(wears==((spec.stop or spec.active)and 0 or 1),'native worn-water return count differs')
    result.wornRestoreCount=wears;result.wornRestoreBeforeTail=s.wearBeforeTail==true
   end
   raw(diagnostic,{case=case,trial=1,restoreCount=restores,toolSurvives=result.toolSurvives})
