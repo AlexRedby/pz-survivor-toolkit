@@ -57,6 +57,7 @@ local function crate()
 end
 Events.OnServerCommand.Add(function(module,command,value)
  if module~='FireQueueTest' then return end
+ if require('QueueCorpseBurn').cases[config.cases[step]]then require('QueueCorpseBurnClient').response(command,value);return end
  if require('QueueFireLamp').cases[config.cases[step]]then require('QueueFireLampClient').response(command,value);return end
  if config.cases[step]=='sprayer-active-stow'then require('QueueFireSprayerClient').response(command,value);return end
  if (string.find(config.cases[step],'extinguish-',1,true)==1 or config.cases[step]=='sprayer-active-use' or config.cases[step]=='sprayer-stowed-use') then require('QueueFireSuppressantClient').response(command,value);return end
@@ -79,6 +80,10 @@ require('QueuePreflight').onTick(Events,function()
   if not player or player:isDead() or not player:getSquare() then return end
   if config.kind=='mp' and (not isClient() or player:getOnlineID()<0) then return end
   local case=config.cases[step]
+  if require('QueueCorpseBurn').cases[case]then
+   if not setupSent then setupSent=true;emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=enabled,nativeDurations=true})end
+   local result=require('QueueCorpseBurnClient').tick(player,case);if result then finish(result)end;return
+  end
   if require('QueueFireLamp').cases[case]then
    if not setupSent then setupSent=true;emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=enabled,nativeDurations=true})end
    local result=require('QueueFireLampClient').tick(player,case);if result then finish(result)end;return

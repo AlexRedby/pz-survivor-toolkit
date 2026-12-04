@@ -6,21 +6,27 @@ import re
 import shutil
 from . import fire_ignition as ignition
 from . import fire_lamp as lamp
+from . import fire_corpse as corpse
 from . import fire_placement
 from . import fire_extinguisher as extinguisher
 from . import fire_suppressant as suppressant
 from . import fire_sprayer as sprayer
 
 FUEL_CASES = ['fuel', 'missing-target-after-expansion']
-CASES = FUEL_CASES + ignition.CASES + extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES
+CASES = FUEL_CASES + ignition.CASES + extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES + corpse.CASES
 MODS = ['PZSurvivorToolkit', 'ZombieBuddy', 'PZToolkitJavaPatches']
 
 
 def definitions():
-    return {'fire': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
-                     'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
-                                'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['toolkit'] if case in extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES else ['native', 'toolkit']}
-                               for case in CASES]}}
+    toolkit_only = extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES + corpse.CASES
+    cases = []
+    for case in CASES:
+        spec = dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'], languages=['EN'],
+                    modes=['toolkit'] if case in toolkit_only else ['native', 'toolkit'])
+        if case in corpse.CASES:
+            spec['default_mods'] = list(corpse.MODS)
+        cases.append(spec)
+    return {'fire': dict(status='ready', clients=1, default_mods=MODS, cases=cases)}
 
 
 def validate(selection):
@@ -41,11 +47,12 @@ def validate(selection):
     suppressant.validate(selection)
     sprayer.validate(selection)
     lamp.validate(selection)
+    corpse.validate(selection)
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [Path(__file__).with_name('fire_lamp.py'), Path(__file__).with_name('fire_later_worn.py'), Path(__file__).with_name('fire_later_primary.py'), Path(__file__).with_name('fire_sprayer.py'), Path(__file__).with_name('fire_suppressant.py'), Path(__file__).with_name('fire_extinguisher.py'), Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
+    return [Path(__file__).with_name('fire_corpse.py'), Path(__file__).with_name('fire_lamp.py'), Path(__file__).with_name('fire_later_worn.py'), Path(__file__).with_name('fire_later_primary.py'), Path(__file__).with_name('fire_sprayer.py'), Path(__file__).with_name('fire_suppressant.py'), Path(__file__).with_name('fire_extinguisher.py'), Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
             Path(__file__).parents[1] / 'placement.py', root / 'support/QueueEnergyPlacement.lua', *sorted((root / 'fire').rglob('*.lua')), root / 'health/shared/QueueHealthEvents.lua',
             *sorted((root / 'startup').rglob('*.lua'))]
 
@@ -61,7 +68,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / ('health' if side == 'shared' else 'startup') / side / name, target)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
-                                            sandbox={'Zombies': 6, 'MinutesPerPage': 2.0, **({'FireSpread': False} if any(case in extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES for case in selection['cases']) else {})})
+                                            sandbox={'Zombies': 6, 'MinutesPerPage': 2.0, **({'FireSpread': False} if any(case in extinguisher.CASES + suppressant.CASES + sprayer.CASES + lamp.CASES + corpse.CASES for case in selection['cases']) else {})})
 
 
 def complete(selection, role, text):
@@ -119,6 +126,13 @@ def verify(root, selection, catalog):
     if [row.get('case') for row in removals] != expected_removed:
         issues.append('Missing or duplicate authoritative Fire removal')
     for case in cases:
+        if case in corpse.CASES:
+            result = next((row for row in results if row.get('id') == case), {})
+            case_issues, outcome, failure = corpse.verify_case(case, selection, result,
+                [row for row in prepared if row.get('case') == case], [row for row in receipts if row.get('case') == case], client, authority)
+            issues.extend(case_issues)
+            outcomes.append(outcome)
+            continue
         if case in lamp.CASES:
             result = next((row for row in results if row.get('id') == case), {})
             case_issues, outcome, failure = lamp.verify_case(case, selection, result,

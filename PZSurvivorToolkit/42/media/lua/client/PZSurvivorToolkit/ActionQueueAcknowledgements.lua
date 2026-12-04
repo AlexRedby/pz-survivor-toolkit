@@ -251,7 +251,7 @@ local function current(queue, action)
 end
 
 local outcomeFields = {ISShearAnimal = 'shearOutcome', ISHutchCleanFloor = 'hutchOutcome', ISLureAnimal = 'lureOutcome',
-    ISLightFromPetrol = 'petrolOutcome', ISBBQLightFromPetrol = 'petrolOutcome', ISPutOutFire = 'extinguishOutcome'}
+    ISLightFromPetrol = 'petrolOutcome', ISBBQLightFromPetrol = 'petrolOutcome', ISBurnCorpseAction = 'petrolOutcome', ISPutOutFire = 'extinguishOutcome'}
 local function integer(value, minimum, maximum)
     return type(value) == 'number' and value % 1 == 0 and value >= minimum and value <= maximum
 end
@@ -433,6 +433,8 @@ function Acknowledgements.extinguishPayment(action, record)
 end
 function Acknowledgements.petrolOutcome(action, record)
     local kind = action and action.Type
-    if kind == 'ISLightFromPetrol' or kind == 'ISBBQLightFromPetrol' then return effectOutcome(action, record, kind) end
+    if kind == 'ISLightFromPetrol' or kind == 'ISBBQLightFromPetrol' or kind == 'ISBurnCorpseAction' then
+        return effectOutcome(action, record, kind)
+    end
 end
 return Acknowledgements

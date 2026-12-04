@@ -80,6 +80,8 @@ internal object ActionAcknowledgementLogic {
                     "ISPutOutFire" -> ExtinguishFireOutcomes.take(action, token, outcome)?.let { "extinguishOutcome" to it }
                     "ISLightFromPetrol", "ISBBQLightFromPetrol" ->
                         PetrolIgnitionOutcomes.take(action, token, outcome)?.let { "petrolOutcome" to it }
+                    CorpseBurnOutcomes.KIND ->
+                        CorpseBurnOutcomes.take(action, token, outcome)?.let { "petrolOutcome" to it }
                     else -> null
                 }
                 send(action, token, outcome, detail, extinguishPaid)

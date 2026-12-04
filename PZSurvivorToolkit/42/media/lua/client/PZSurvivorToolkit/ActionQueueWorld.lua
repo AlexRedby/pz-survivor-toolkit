@@ -389,6 +389,7 @@ local function install()
         if extinguisher and extinguisher.install() then extinguisherCreate=extinguisher.nativeCursorCreate end
     end
     if ISLightActions then require('PZSurvivorToolkit/ActionQueueLampRestoration').install() end
+    if ISBurnCorpseAction then require('PZSurvivorToolkit/ActionQueueCorpseRestoration').install() end
     installWrecks()
     installDevices()
     nativeTryBuild = ISBuildingObject.tryBuild

@@ -9,13 +9,20 @@ public final class PetrolIgnitionHooks {
     public static class Completed {
         @Patch.OnEnter
         public static void enter(@Patch.This NetTimedAction action,
-                @Patch.Local("toolkitPetrolCompletion") PetrolIgnitionOutcomes.Completion completion) {
-            try { completion = PetrolIgnitionOutcomes.enter(action); } catch (Throwable ignored) { completion = null; }
+                @Patch.Local("toolkitPetrolCompletion") PetrolIgnitionOutcomes.Completion completion,
+                @Patch.Local("toolkitCorpseBurnCompletion") CorpseBurnOutcomes.Completion corpse) {
+            if (CorpseBurnOutcomes.KIND.equals(action.type)) {
+                try { corpse = CorpseBurnOutcomes.enter(action); } catch (Throwable ignored) { corpse = null; }
+            } else {
+                try { completion = PetrolIgnitionOutcomes.enter(action); } catch (Throwable ignored) { completion = null; }
+            }
         }
         @Patch.OnExit(onThrowable=Throwable.class, suppress=Throwable.class)
         public static void exit(@Patch.Local("toolkitPetrolCompletion") PetrolIgnitionOutcomes.Completion completion,
+                @Patch.Local("toolkitCorpseBurnCompletion") CorpseBurnOutcomes.Completion corpse,
                 @Patch.Return boolean result, @Patch.Thrown Throwable failure) {
-            PetrolIgnitionOutcomes.leave(completion, result, failure);
+            if (corpse != null) CorpseBurnOutcomes.leave(corpse, result, failure);
+            else PetrolIgnitionOutcomes.leave(completion, result, failure);
         }
     }
 }

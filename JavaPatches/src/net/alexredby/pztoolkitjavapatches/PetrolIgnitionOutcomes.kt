@@ -46,7 +46,7 @@ internal object PetrolIgnitionOutcomes {
         internal val campfire: KahluaTableImpl?, internal val initiallyLit: Boolean,
     )
 
-    private fun direct(value: Any?) = (value as? KahluaTableImpl)?.takeIf {
+    internal fun direct(value: Any?) = (value as? KahluaTableImpl)?.takeIf {
         it.javaClass == KahluaTableImpl::class.java && it.rewriteTable == null &&
             it.delegate.javaClass == java.util.LinkedHashMap::class.java
     }
@@ -54,7 +54,7 @@ internal object PetrolIgnitionOutcomes {
         it.javaClass == PZNetKahluaTableImpl::class.java && it.rewriteTable == null && it.metatable == null &&
             it.delegate.javaClass == java.util.LinkedHashMap::class.java
     }?.delegate
-    private fun original(table: KahluaTableImpl, name: String, hash: String): Boolean {
+    internal fun original(table: KahluaTableImpl, name: String, hash: String): Boolean {
         var current = table
         repeat(5) {
             val callback = current.delegate[name]

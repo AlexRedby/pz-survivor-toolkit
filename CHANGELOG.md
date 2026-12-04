@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.92
+
+- Return borrowed fuel and a surviving starter after the stock corpse-burning action lights its target. Restore the previous grip after the verified payment. A stopped action keeps the actual equipment.
+
 ### 0.2.91
 
 - Restore the previous grip and return a borrowed screwdriver after successfully converting a lamp to battery power. A stopped conversion leaves the tools in their actual places.
@@ -2119,6 +2123,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.19
+
+- Confirm a corpse-burning action in Host after the server observes new fire at the selected target and the exact fuel and starter debits.
 
 ### 0.2.18
 

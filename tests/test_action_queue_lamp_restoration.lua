@@ -5,8 +5,8 @@ if not NativeActionRoot then
 end
 
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function check(alreadyConverted)
-    local f=create(false,{p4=false,carried=true,queue=true,
+local function check(alreadyConverted, withoutEditorAfterGetUp)
+    local f=create(false,{p4=false,carried=true,queue=not withoutEditorAfterGetUp,
         beforeQueueLoad=function(env,native,nativeFunction)
             env.triggerEvent=function()end
             env.sendEquip=function()end
@@ -41,7 +41,10 @@ local function check(alreadyConverted)
     env.predicateNotBroken=function(item)return not item:isBroken()end
     env.Perks={Electricity='Electricity'}
     env.buildUtil={setHaveConstruction=function()end}
-    env.luautils.walkAdj=function()return true end
+    env.luautils.walkAdj=function(actor)
+        if withoutEditorAfterGetUp then env.ISTimedActionQueue.clear(actor) end
+        return true
+    end
     local lamp={class='IsoLightSwitch',battery=false,writes=0}
     lamp.getSquare=function()return f.origin end
     lamp.getObjectIndex=function()return 0 end
@@ -53,7 +56,18 @@ local function check(alreadyConverted)
     env.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     env.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     assert(env.require('PZSurvivorToolkit/ActionQueueLampRestoration').install(),'native lamp producer did not bind')
-    env.ISWorldObjectContextMenu.onLightModify({},lamp,0,scrap)
+    if withoutEditorAfterGetUp then
+        p.isSitting=function()return false end
+        p.getTimedActionToRetrigger=function()end
+        local getUp=env.ISWaitWhileGettingUp:new(p)
+        getUp:setOnComplete(env.ISWorldObjectContextMenu.onLightModify,{},lamp,0,scrap)
+        env.ISTimedActionQueue.add(getUp)
+        assert(getUp.toolkitQueueOperation.toolkitCancelled,'native get-up did not inherit the retired editor token')
+        f.start(getUp)
+        f.dispatch(getUp,'perform')
+    else
+        env.ISWorldObjectContextMenu.onLightModify({},lamp,0,scrap)
+    end
 
     local body
     for _,action in ipairs(f.queue.queue) do
@@ -92,4 +106,5 @@ end
 
 check(false)
 check(true)
+check(false,true)
 if TestCoverage then TestCoverage('source-contract','passed','Stock lamp producer and conversion, exact scrap debit, and already-converted no-effect guard; Java world state emulated.') end

@@ -139,6 +139,25 @@
       }
     },
     {
+      "id": "corpse-burn-sp",
+      "suite": "fire",
+      "case": "corpse-burn,corpse-burn-last-starter,corpse-burn-stop,corpse-burn-no-fire",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450
+    },
+    {
+      "id": "corpse-burn-host",
+      "suite": "fire",
+      "case": "corpse-burn,corpse-burn-last-starter,corpse-burn-stop,corpse-burn-no-fire",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "lamp-sp",
       "suite": "fire",
       "case": "lamp-modify,lamp-modify-editor-off,lamp-modify-stop,lamp-battery-control",
@@ -201,6 +220,10 @@
     }
   ],
   "sets": {
+    "corpse-burn": [
+      "corpse-burn-sp",
+      "corpse-burn-host"
+    ],
     "personal": [
       "personal-sp",
       "personal-host"

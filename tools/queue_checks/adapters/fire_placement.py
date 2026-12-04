@@ -6,6 +6,7 @@ from .fire_extinguisher import CASES as EXTINGUISHER_CASES
 from .fire_suppressant import CASES as SUPPRESSANT_CASES
 from .fire_sprayer import CASES as SPRAYER_CASES
 from .fire_lamp import CASES as LAMP_CASES
+from .fire_corpse import CASES as CORPSE_CASES
 
 
 def records(text, marker):
@@ -37,7 +38,7 @@ def validate(selection, client, authority, results):
             (client, 'CLIENT_PLACEMENT'), (authority, 'AUTHORITY_PLACEMENT'),
             (authority, 'PREPARED'), (client, 'ADMITTED'), (authority, 'AUTHORITY')))
     diagnostics = records(client, 'IGNITION_DIAG')
-    ignition_trials = [key for key in expected if key[0] not in ('fuel', 'missing-target-after-expansion', *EXTINGUISHER_CASES, *SUPPRESSANT_CASES, *SPRAYER_CASES, *LAMP_CASES)]
+    ignition_trials = [key for key in expected if key[0] not in ('fuel', 'missing-target-after-expansion', *EXTINGUISHER_CASES, *SUPPRESSANT_CASES, *SPRAYER_CASES, *LAMP_CASES, *CORPSE_CASES)]
     if ([_key(row) for _, row in diagnostics] != ignition_trials
             or any(type(row.get('trial')) is not int for _, row in diagnostics)):
         raise ValueError('Fire received ignition trials missing, duplicate, foreign or reordered')
@@ -57,7 +58,11 @@ def validate(selection, client, authority, results):
     if ([_key(row) for _, row in lamp_diagnostics] != [key for key in expected if key[0] in LAMP_CASES]
             or any(type(row.get('trial')) is not int for _, row in lamp_diagnostics)):
         raise ValueError('Fire received lamp trials missing, duplicate, foreign or reordered')
-    diagnostics = sorted(diagnostics + extinguish_diagnostics + suppressant_diagnostics + sprayer_diagnostics + lamp_diagnostics)
+    corpse_diagnostics = records(client, 'CORPSE_DIAG')
+    if ([_key(row) for _, row in corpse_diagnostics] != [key for key in expected if key[0] in CORPSE_CASES]
+            or any(type(row.get('trial')) is not int for _, row in corpse_diagnostics)):
+        raise ValueError('Fire received corpse trials missing, duplicate, foreign or reordered')
+    diagnostics = sorted(diagnostics + extinguish_diagnostics + suppressant_diagnostics + sprayer_diagnostics + lamp_diagnostics + corpse_diagnostics)
     streams = (local, remote, prepared, admitted, receipts)
     if any([_key(row) for _, row in stream] != expected
            or any(type(row.get('trial')) is not int for _, row in stream) for stream in streams):
@@ -71,7 +76,7 @@ def validate(selection, client, authority, results):
         raise ValueError('Fire placement case publication differs')
     if selection['kind'] == 'mp':
         if (any(records(client, marker) for marker in ('AUTHORITY_PLACEMENT', 'PREPARED', 'AUTHORITY', 'REMOVED', 'EXTINGUISH_INVALIDATED'))
-                or any(records(authority, marker) for marker in ('CLIENT_PLACEMENT', 'ADMITTED', 'IGNITION_DIAG', 'EXTINGUISH_DIAG', 'SUPPRESSANT_DIAG', 'SPRAYER_DIAG', 'LAMP_DIAG'))):
+                or any(records(authority, marker) for marker in ('CLIENT_PLACEMENT', 'ADMITTED', 'IGNITION_DIAG', 'EXTINGUISH_DIAG', 'SUPPRESSANT_DIAG', 'SPRAYER_DIAG', 'LAMP_DIAG', 'CORPSE_DIAG'))):
             raise ValueError('Fire placement published by wrong process')
     seen_ids = set()
     for i, (case, trial) in enumerate(expected):
@@ -100,7 +105,7 @@ def validate(selection, client, authority, results):
         resources = ids.get('resources')
         item_ids = ([ids.get('book')] + [row.get('id') for row in resources if isinstance(row, dict)]
                     if isinstance(resources, list) else [ids.get('log'), ids.get('book')])
-        if case in EXTINGUISHER_CASES + SUPPRESSANT_CASES + SPRAYER_CASES + LAMP_CASES and isinstance(resources, list):
+        if case in EXTINGUISHER_CASES + SUPPRESSANT_CASES + SPRAYER_CASES + LAMP_CASES + CORPSE_CASES and isinstance(resources, list):
             item_ids = [row.get('id') for row in resources if isinstance(row, dict)]
         if (any(type(value) is not int for value in item_ids)
                 or len(set(item_ids)) != len(item_ids) or seen_ids.intersection(item_ids)):

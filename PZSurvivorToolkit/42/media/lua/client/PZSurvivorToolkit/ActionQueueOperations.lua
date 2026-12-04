@@ -400,7 +400,7 @@ local function stamp(action, token)
         local queue = ISTimedActionQueue.queues[action.character]
         local current = queue and queue.queue[1]
         if current and current._isAddingActions then
-            token = current.toolkitQueueOperation
+            token = token or current.toolkitQueueOperation
             action.toolkitBatchIteration = current.toolkitBatchIteration
         end
         local lifecycle = PZSurvivorToolkit.ActionQueueLifecycle

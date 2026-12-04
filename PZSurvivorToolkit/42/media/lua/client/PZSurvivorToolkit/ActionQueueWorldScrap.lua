@@ -22,6 +22,7 @@ local clientTools={
     petrol={paid=true,nativeOutcome=true,completionWitness=true},
     extinguisher={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     lamp={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
+    corpseBurn={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     deviceFuel={paid=true,nativeOutcome=true,workTool=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
@@ -655,6 +656,18 @@ local function observe(action)
         episode.cleaner=ref(action.cleaner)
     end
     if not native(action,episode) then episode.invalid=true;return end
+    if tool and tool.paid and not Toolkit.Settings.actionQueue() then
+        local parent, token = episode.queue.current, action.toolkitQueueOperation
+        local continuation = Toolkit.ActionQueueNativeContinuation
+        if parent and episode.queue.queue[1] == parent and parent._isAddingActions
+            and type(token) == 'table' and token.toolkitCancelled and parent.toolkitQueueOperation == token
+            and continuation and continuation.matches(parent) then
+            -- Native get-up keeps its editor-era token for child ordering.
+            -- An independently owned restoration can begin after editor retirement.
+            episode.restorationToken = episode.restorationToken or {}
+            action.toolkitQueueOperation = episode.restorationToken
+        end
+    end
     if cleaning(episode) and not worldBody then
         local item=action.item
         if not item or kind=='ISWearClothing' then episode.invalid=true;return end
@@ -1546,6 +1559,14 @@ function Scrap.lamp(callback,actor,target,binding,...)
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
     return runBoundTool('lamp',source,callback,actor,target,binding,...)
+end
+
+function Scrap.corpseBurn(callback,actor,target,binding,...)
+    local source='ActionQueueCorpseRestoration.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('corpseBurn',source,callback,actor,target,binding,...)
 end
 
 function Scrap.extinguisher(callback,actor,target,binding,...)
