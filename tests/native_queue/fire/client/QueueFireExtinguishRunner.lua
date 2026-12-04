@@ -77,23 +77,8 @@ function C.tick(p,case)
   p:getModData().P4TidyUpMeister={doNotReequip=false}
   assert(T.Settings.actionQueue()==ids.editor and T.Settings.automaticRestoration(p),'extinguish settings differ')
   s.before=F.snapshot(p,ids);raw('ADMITTED',{case=case,trial=1,actor='client1'})
-  local tool=assert(p:getInventory():getItemById(ids.tool));local square=F.square(ids)
-  ISWorldObjectContextMenu.onRemoveFire({},square,tool,p)
-  local cursor=assert(getCell():getDrag(p:getPlayerNum()),'stock extinguish menu did not create cursor')
-  assert(getmetatable(cursor)==ISExtinguishCursor and cursor.extinguisher==tool,'stock extinguish cursor identity differs')
-  assert(cursor:isValidArea(s.placement.x,s.placement.y,s.placement.z),'stock extinguish cursor rejects live fire')
-  assert(cursor:walkTo(s.placement.x,s.placement.y,s.placement.z),'stock extinguish walk failed')
-  cursor:create(s.placement.x,s.placement.y,s.placement.z,false,nil)
-  getCell():setDrag(nil,p:getPlayerNum())
+  s.body,s.tail=require('QueueFireNativeSequence').admit(p,ids,s.placement,F)
   s.menu=true;s.cursor=true;s.noWalk=true
-  for _,a in ipairs(q(p).queue)do
-   assert(a.Type~='ISWalkToTimedAction','valid initial extinguish position produced movement')
-   if a.Type=='ISPutOutFire'then assert(not s.body);s.body=a end
-  end
-  assert(s.body and s.body.item==tool and s.body:getDuration()==50 and s.body.usesPerSquare==(ids.usesPerSquare or 1),'stock extinguish body differs')
-  ISInventoryPaneContextMenu.readItem(assert(p:getInventory():getItemById(ids.book)),p:getPlayerNum())
-  for _,a in ipairs(q(p).queue)do if a.Type=='ISReadABook'and a.item:getID()==ids.book then s.tail=a end end
-  assert(s.tail and s.tail.toolkitQueueOperation~=s.body.toolkitQueueOperation,'independent native reader missing')
   phase('running');return
  end
  if s.phase=='running'then

@@ -128,6 +128,17 @@
       }
     },
     {
+      "id": "fire-peers-host",
+      "suite": "fire-peers",
+      "case": "shared-fire-contention,player-only-burning-victim",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 300,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "grooming-sp",
       "suite": "razor-restoration",
       "case": "restore-success,cancel-active,belt-scissors,belt-scissors-cancel,shared-full-origin,shared-unavailable-origin,shared-complete-full-origin,shared-step-new-intent",
