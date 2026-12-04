@@ -252,6 +252,33 @@ end
 
 local outcomeFields = {ISShearAnimal = 'shearOutcome', ISHutchCleanFloor = 'hutchOutcome', ISLureAnimal = 'lureOutcome',
     ISLightFromPetrol = 'petrolOutcome', ISBBQLightFromPetrol = 'petrolOutcome', ISPutOutFire = 'extinguishOutcome'}
+local function integer(value, minimum, maximum)
+    return type(value) == 'number' and value % 1 == 0 and value >= minimum and value <= maximum
+end
+
+local function extinguishPayment(value)
+    if type(value) ~= 'table' or not integer(value.itemId, -2147483648, 2147483647)
+        or type(value.fullType) ~= 'string' or not integer(value.squares, 1, 4) then return end
+    local payment = {itemId = value.itemId, fullType = value.fullType, kind = value.kind,
+        usesPerSquare = value.usesPerSquare, squares = value.squares}
+    if value.kind == 'fluid' and value.usesPerSquare == 10 then
+        local remaining = value.remainingAmount
+        if type(remaining) ~= 'number' or not (remaining >= 0 and remaining < math.huge)
+            or value.remainingUses ~= nil or value.replacementId ~= nil or value.replacementType ~= nil then return end
+        payment.remainingAmount = remaining
+        return payment
+    end
+    if value.kind ~= 'uses' or value.usesPerSquare ~= 1 or value.squares ~= 1
+        or value.remainingAmount ~= nil or not integer(value.remainingUses, 0, 2147483647) then return end
+    if value.replacementId ~= nil or value.replacementType ~= nil then
+        if value.remainingUses ~= 0 or value.replacementType ~= 'Base.EmptySandbag'
+            or not integer(value.replacementId, -2147483648, 2147483647) or value.replacementId == value.itemId then return end
+        payment.replacementId, payment.replacementType = value.replacementId, value.replacementType
+    end
+    payment.remainingUses = value.remainingUses
+    return payment
+end
+
 local function receive(module, command, args)
     if module ~= 'PZSurvivorToolkitActions' or command ~= 'State' or not isClient()
         or type(args) ~= 'table' or args.protocol ~= 1 or type(args.player) ~= 'number'
@@ -274,6 +301,9 @@ local function receive(module, command, args)
                         local value = field and args[field]
                         if args.state == 'completed' and (value == 'completed' or value == 'unfinished' or value == 'unavailable') then
                             captured[field] = value
+                            if args.kind == 'ISPutOutFire' and value == 'completed' then
+                                captured.extinguishPaid = extinguishPayment(args.extinguishPaid)
+                            end
                         end
                     end
                     transactions[args.transaction] = nil
@@ -393,6 +423,14 @@ function Acknowledgements.shearOutcome(action, record) return effectOutcome(acti
 function Acknowledgements.hutchOutcome(action, record) return effectOutcome(action, record, 'ISHutchCleanFloor') end
 function Acknowledgements.lureOutcome(action, record) return effectOutcome(action, record, 'ISLureAnimal') end
 function Acknowledgements.extinguishOutcome(action, record) return effectOutcome(action, record, 'ISPutOutFire') end
+function Acknowledgements.extinguishPayment(action, record)
+    local captured = identity(action, record)
+    if not captured or not captured.observed or captured.state ~= 'completed' or captured.kind ~= 'ISPutOutFire'
+        or not captured.extinguishPaid then return end
+    local payment = {}
+    for key, value in pairs(captured.extinguishPaid) do payment[key] = value end
+    return payment
+end
 function Acknowledgements.petrolOutcome(action, record)
     local kind = action and action.Type
     if kind == 'ISLightFromPetrol' or kind == 'ISBBQLightFromPetrol' then return effectOutcome(action, record, kind) end

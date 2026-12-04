@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.87
+
+- Restore the previous grip after extinguishing ground fires with carried water or a sand, dirt or gravel sack. A depleted sack becomes the native empty sack before the grip returns.
+
 ### 0.2.86
 
 - Restore the previous grip after the stock extinguisher puts out a ground fire and spends its charge, including the last charge. Early stops and fire already put out leave the extinguisher in hand.
@@ -2099,6 +2103,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.18
+
+- Sync the authoritative water remaining after extinguishing ground fires in Host. Confirm the exact empty sack when the native action uses the last portion.
 
 ### 0.2.17
 

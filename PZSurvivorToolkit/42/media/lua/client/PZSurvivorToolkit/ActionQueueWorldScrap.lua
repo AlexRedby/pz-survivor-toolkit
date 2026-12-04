@@ -411,13 +411,13 @@ end
 function Scrap.ownsPreparation(episode,action)
     return active==episode and episode.current==action and episode.actor==action.character and live(episode)
 end
-local function native(action,episode,continuingFuel)
+local function native(action,episode,continuingFuel,replacement)
     local tool=episode.clientTool
     local bodyType=tool and (tool.body or episode.target.binding.body)
     if tool and action.Type==bodyType then
         local binding=episode.target.binding
         if tool.paid then
-            if not binding.current() or not binding.matchesBody(action,episode.target)
+            if not binding.current() or not binding.matchesBody(action,episode.target,replacement)
                 or action.character~=episode.actor or getmetatable(action)~=binding.class
                 or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
             for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
@@ -1093,7 +1093,10 @@ local function restoreMember(episode,member,parent)
             or member.shared or member.twoHands or not member.before
             or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
         local spent=episode.paidSnapshot.spent
-        if episode.mode~='farming' and (not spent or not same(member.item.item,spent)) then return end
+        -- Native inventory replacement can rewrite the Lua item references
+        -- inside queued actions, including their restoration metadata.
+        if episode.mode~='farming' and (not spent or member.item.id~=spent.id or member.item.kind~=spent.kind
+            or not isClient() and not same(member.item.item,spent)) then return end
         local current=hand(actor,member.primary)
         local replacement=episode.paidSnapshot.replacement
         if current and (current~=replacement or current:getContainer()~=episode.root
@@ -2160,8 +2163,9 @@ local function removedTarget(episode,action)
     end
     if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' then
         local binding=episode.target.binding
-        return action==episode.body and episode.paidSnapshot and binding.resultVisible and native(action,episode)
-            and binding.resultVisible(action,episode.target,episode.paidSnapshot)
+        if action~=episode.body or not episode.paidSnapshot or not binding.resultVisible then return false end
+        local visible,replacement=binding.resultVisible(action,episode.target,episode.paidSnapshot)
+        return visible and native(action,episode,nil,replacement)
     end
     if cleaning(episode) then
         -- A last-dose ItemStats packet can precede both the cleaned square and

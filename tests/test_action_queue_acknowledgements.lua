@@ -173,6 +173,54 @@ for _,case in ipairs({
     assert(not acknowledgements.extinguishOutcome(build, receipt))
 end
 
+-- Optional debit facts are scoped to a paid terminal on the exact native
+-- receipt. Mutating a decoded packet or a returned view cannot change it.
+do
+    local extinguish = action(first, 119, 'ISPutOutFire')
+    currentQueue.current, currentQueue.queue = extinguish, {extinguish}
+    local identity = token()
+    deliver(message(first, 'started', identity, 119, 'ISPutOutFire'))
+    local receipt = assert(acknowledgements.capture(extinguish))
+    local terminal = message(first, 'completed', identity, 119, 'ISPutOutFire')
+    terminal.extinguishOutcome = 'completed'
+    terminal.extinguishPaid = {itemId=120,fullType='Base.BucketEmpty',kind='fluid',usesPerSquare=10,
+        squares=2,remainingAmount=0.5}
+    local unrelated = message(first, 'completed', token(), 119, 'ISPutOutFire')
+    unrelated.extinguishOutcome, unrelated.extinguishPaid = terminal.extinguishOutcome, terminal.extinguishPaid
+    deliver(unrelated)
+    assert(not acknowledgements.extinguishPayment(extinguish, receipt))
+    deliver(terminal)
+    local payment = assert(acknowledgements.extinguishPayment(extinguish, receipt))
+    assert(payment.itemId==120 and payment.squares==2 and payment.remainingAmount==0.5)
+    terminal.extinguishPaid.remainingAmount, payment.remainingAmount = 10, 0
+    assert(acknowledgements.extinguishPayment(extinguish, receipt).remainingAmount==0.5)
+end
+
+for _,case in ipairs({
+    {state='completed', outcome='completed', id=121, count=0, expected=true},
+    {state='completed', outcome='completed', id=120, count=0},
+    {state='completed', outcome='completed', id=121, count=1},
+    {state='completed', outcome='unfinished', id=121, count=0},
+    {state='canceled', outcome='completed', id=121, count=0},
+}) do
+    local extinguish = action(first, 120, 'ISPutOutFire')
+    currentQueue.current, currentQueue.queue = extinguish, {extinguish}
+    local identity = token()
+    deliver(message(first, 'started', identity, 120, 'ISPutOutFire'))
+    local receipt = assert(acknowledgements.capture(extinguish))
+    local terminal = message(first, case.state, identity, 120, 'ISPutOutFire')
+    terminal.extinguishOutcome = case.outcome
+    terminal.extinguishPaid = {itemId=120,fullType='Base.Dirtbag',kind='uses',usesPerSquare=1,
+        squares=1,remainingUses=case.count,replacementId=case.id,replacementType='Base.EmptySandbag'}
+    deliver(terminal)
+    local payment = acknowledgements.extinguishPayment(extinguish, receipt)
+    if case.expected then
+        assert(payment and payment.replacementId==121 and payment.replacementType=='Base.EmptySandbag')
+    else
+        assert(not payment)
+    end
+end
+
 -- A stopped native action may still own the Lua head while started/terminal
 -- messages are in flight. Physical Java membership must not replace receipt identity.
 do

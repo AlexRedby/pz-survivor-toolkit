@@ -71,6 +71,8 @@ internal object ActionAcknowledgementLogic {
                 }
             val token = tokens.remove(action)
             if (token != null) {
+                val extinguishPaid = (action as? NetTimedAction)?.takeIf { it.type == "ISPutOutFire" }
+                    ?.let { ExtinguishFireOutcomes.paid(it, token, outcome) }
                 val detail = when ((action as? NetTimedAction)?.type) {
                     "ISShearAnimal" -> ShearActionOutcomes.take(action, token, outcome)?.let { "shearOutcome" to it }
                     "ISHutchCleanFloor" -> HutchCleaningOutcomes.take(action, token, outcome)?.let { "hutchOutcome" to it }
@@ -80,7 +82,7 @@ internal object ActionAcknowledgementLogic {
                         PetrolIgnitionOutcomes.take(action, token, outcome)?.let { "petrolOutcome" to it }
                     else -> null
                 }
-                send(action, token, outcome, detail)
+                send(action, token, outcome, detail, extinguishPaid)
             }
         }
     }
@@ -103,7 +105,7 @@ internal object ActionAcknowledgementLogic {
         return result
     }
 
-    private fun send(action: Any, token: String, state: String, detail: Pair<String, String>? = null) {
+    private fun send(action: Any, token: String, state: String, detail: Pair<String, String>? = null, extinguishPaid: Any? = null) {
         val owner = Accessor.tryGet<ConnectionPlayer>(action, "player", null)
         val transaction = Accessor.tryGet<Byte>(action, "id", null)
         if (
@@ -121,6 +123,7 @@ internal object ActionAcknowledgementLogic {
         args.rawset("token", token)
         args.rawset("state", state)
         if (detail != null) args.rawset(detail.first, detail.second)
+        if (extinguishPaid != null) args.rawset("extinguishPaid", extinguishPaid)
         args.rawset("kind", if (action is BuildAction) "build" else (action as NetTimedAction).type)
         try {
             val writer = connection.startPacket()

@@ -111,7 +111,7 @@
     {
       "id": "extinguisher-sp",
       "suite": "fire",
-      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 450
@@ -119,7 +119,7 @@
     {
       "id": "extinguisher-host",
       "suite": "fire",
-      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 450,
