@@ -13,12 +13,14 @@ KOTLIN_RUNTIME_PACKAGE = 'net/alexredby/pztoolkitruntime/kotlin'
 # this compiler process; source diagnostics and all runtime JVMs stay unchanged.
 KOTLIN_COMPILER_JAVA_OPTIONS = ('--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow')
 SOURCE_MANIFEST = 'META-INF/pztoolkit-build-inputs.json'
+POSE_RESOURCES = Path('resources/net/alexredby/pztoolkitjavapatches/vehicle-door-pull')
 
 
 def source_fingerprints(root):
     """Portable fingerprints for the ordinary runtime and its build tools, without local paths."""
     sources = list((root / 'src/net/alexredby/pztoolkitjavapatches').rglob('*'))
     sources = [path for path in sources if path.suffix in ('.java', '.kt') and path.is_file()]
+    sources += [path for path in (root / POSE_RESOURCES).glob('*.dpr.gz') if path.is_file()]
     sources += [path for path in (root / 'build.py', root / 'tools/RelocateKotlin.java') if path.is_file()]
     return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(sources)}
@@ -543,7 +545,7 @@ def main(argv=None):
     kotlin_sources = sorted((ROOT / 'src').rglob('*.kt'))
     java_sources = sorted((ROOT / 'src').rglob('*.java'))
     kotlin_home = kotlin_toolchain(args.kotlin_home, parser) if kotlin_sources or kotlin_tests else None
-    protected = [ROOT / name for name in ('src', 'tests', 'tools')]
+    protected = [ROOT / name for name in ('src', 'tests', 'tools', 'resources')]
     protected += [args.game, args.jdk]
     if kotlin_home is not None:
         protected.append(kotlin_home)
@@ -568,6 +570,10 @@ def main(argv=None):
             compilepath = os.pathsep.join([str(classes), str(stdlib), classpath])
         # Match the supported game's Java 25 runtime for both Kotlin and Java output.
         subprocess.run([javac, '--release', JVM_TARGET, '-cp', compilepath, '-d', str(classes), *map(str, java_sources)], check=True)
+        for resource in sorted((ROOT / POSE_RESOURCES).glob('*.dpr.gz')):
+            target = classes / resource.relative_to(ROOT / 'resources')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(resource, target)
         if source_fingerprints(ROOT) != fingerprints:
             raise ValueError('Runtime sources or build tools changed during compilation; rebuild the candidate.')
         write_source_manifest(ROOT, classes, fingerprints)

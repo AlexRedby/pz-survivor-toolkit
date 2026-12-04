@@ -117,11 +117,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
 
-### Vehicle door swing
-
-- [ ] Integrate the revised VVA CarNormal and SportsCar driver-side pull and step into normal gameplay. Drive the left-hand overhand grip from the door track, preserve a neutral wrist, and turn the torso and shift weight during the door swing. Give the step collision-checked player movement and a matching ground shadow, and keep the model and camera in the same car-local frame through the seat hand-off. Carry forward the tested head-attachment update so rigid accessories use the rendered head pose and preserve their native offsets. Verify alignment through the hand-off with glasses and headwear explicitly equipped and loaded. Check head clearance at the fully open door frame and raised window on entry and exit. Preserve the roughly one-second interaction-to-seat timing and direct entry with an already-open door. Verify blocked space, cancellation, and the view from a second client. Keep the existing StepVan and DAMN paths.
-- [ ] Keep the driver clear of the closing front-left door after exiting VVA CarNormal and SportsCar. Check the full closing sweep from the driver side, including interruption.
-
 ## Selected-mod block with input and installation gates
 
 Prepare fixtures before launch where possible; add them to compatible inventory/vehicle/Host sessions only after their source and installation prerequisites are met. Keep all reload and second-player requirements.

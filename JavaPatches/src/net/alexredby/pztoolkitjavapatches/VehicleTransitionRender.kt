@@ -305,8 +305,13 @@ internal object VehicleTransitionRender {
             )
                 chosen = track
         }
+        val doorway = if (entering || exiting) VehicleDoorPullPoses.doorwayOutside(vehicle, seat) else null
+        // Native takes the seat before the entry track contributes to the first draw.
+        val firstEntry = chosen == null && entering && doorway != null && player is IsoPlayer &&
+            !player.getVariableBoolean("bSwitchingSeat") &&
+            VehicleTransitionCamera.awaitingTransition(tracks, true) && VehicleTransitionCamera.anticipated(player, true)
         val arriving = player is IsoPlayer && !player.isLocalPlayer && arriving(player, vehicle, seat)
-        if (chosen == null && !arriving) return
+        if (chosen == null && !firstEntry && !arriving) return
         val rootIndex = animation.getSkinningBoneIndex("Bip01", -1)
         if (rootIndex < 0 || rootIndex >= animation.getModelTransformsCount()) return
         // Native bone-model matrices use the transposed LWJGL storage convention.
@@ -318,11 +323,21 @@ internal object VehicleTransitionRender {
             }
             arrivals.remove(player)
         }
-        val track = chosen ?: return
         // Use one phase for this immutable draw snapshot, including first-use reference work.
-        val phase = track.getCurrentAnimationTime() / track.getDuration()
+        val phase = chosen?.let { it.getCurrentAnimationTime() / it.getDuration() }
+            ?: if (firstEntry) 0f else return
         val inside = vehicle.getPassengerPosition(seat, "inside")?.getOffset() ?: return
-        val outside = vehicle.getPassengerPosition(seat, "outside")?.getOffset() ?: return
+        val pullOutside = if (entering) {
+            if (local) VehicleDoorPullMotion.entryOutside(player, vehicle, seat)
+            else VehicleDoorPullObserver.entryOutside(player, vehicle, seat)
+        } else null
+        val exitLanding = if (local && exiting) VehicleDoorExitClose.outside(player, vehicle, seat) else null
+        val exterior = when {
+            entering -> pullOutside ?: doorway
+            exiting -> exitLanding ?: VehicleDoorPullPoses.nativeExitOutside(vehicle, seat)
+            else -> null
+        }
+        val outside = exterior ?: vehicle.getPassengerPosition(seat, "outside")?.getOffset() ?: return
         val modelOffset = vehicle.getScript()?.getModel()?.getOffset() ?: return
         val root = Vector3f(rootMatrix.m03, rootMatrix.m13, rootMatrix.m23)
         var origin =
@@ -348,6 +363,7 @@ internal object VehicleTransitionRender {
                         inside,
                         phase,
                         exiting,
+                        openDoorCorridor = doorway != null,
                     )
                 if (
                     stepOrigin != null && VehicleStepPalette.apply(slot, source.model, actor, poses)

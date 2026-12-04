@@ -364,7 +364,26 @@ public final class Main {
     public static class WoodenPickupRootMovement {
         @Patch.OnExit
         public static void exit(@Patch.This zombie.characters.IsoGameCharacter actor,@Patch.Return(readOnly=false) boolean enabled) {
-            if(enabled && Main.CART_TRANSITION_SUPPORTED && Main.COMPLETION_SUPPORTED && CartPickupApproach.suppressDeferred(actor))enabled=false;
+            if (enabled && ((actor instanceof zombie.characters.IsoPlayer && VehicleDoorPullMotion.SUPPORTED &&
+                    VehicleDoorPullMotion.suppressDeferred(actor)) ||
+                    (Main.CART_TRANSITION_SUPPORTED && Main.COMPLETION_SUPPORTED && CartPickupApproach.suppressDeferred(actor)))) {
+                enabled = false;
+            }
+        }
+    }
+
+    @Patch(className="zombie.characters.IsoPlayer", methodName="postupdate", strictMatch=true)
+    public static class VehicleDoorPullMovement {
+        @Patch.OnEnter
+        public static void enter(@Patch.This zombie.characters.IsoPlayer actor,
+                @Patch.Local("toolkitDoorPullMove") boolean submitted) {
+            submitted = VehicleDoorPullMotion.SUPPORTED && VehicleDoorPullMotion.submitMove(actor);
+        }
+
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.characters.IsoPlayer actor,
+                @Patch.Local("toolkitDoorPullMove") boolean submitted) {
+            if (submitted) VehicleDoorPullMotion.resolveMove(actor);
         }
     }
 
@@ -465,6 +484,7 @@ public final class Main {
         public static void exit(@Patch.This zombie.core.skinnedmodel.model.ModelSlotRenderData slot,
             @Patch.Argument(0) zombie.core.skinnedmodel.ModelManager.ModelSlot source) {
             MainSupport.bindCartSlot(slot, source);
+            VehicleDoorPullRender.bind(slot, source);
         }
     }
 
@@ -473,7 +493,47 @@ public final class Main {
         @Patch.OnExit
         public static void exit(@Patch.This zombie.core.skinnedmodel.model.ModelSlotRenderData slot,
             @Patch.Argument(0) zombie.core.skinnedmodel.ModelManager.ModelSlot source) {
-            VehicleTransitionRender.capture(slot, source, VehicleTransitionRender.SUPPORTED);
+            if (!VehicleDoorPullRender.capture(slot, source)) {
+                VehicleTransitionRender.capture(slot, source, VehicleTransitionRender.SUPPORTED);
+            }
+        }
+    }
+
+    @Patch(className="zombie.vehicles.BaseVehicle", methodName="setCharacterPosition", strictMatch=true)
+    public static class VehicleExitLanding {
+        @Patch.OnExit
+        public static void exit(@Patch.This zombie.vehicles.BaseVehicle vehicle,
+                @Patch.Argument(0) zombie.characters.IsoGameCharacter actor, @Patch.Argument(1) int seat,
+                @Patch.Argument(2) String id) {
+            VehicleDoorExitClose.place(actor, vehicle, seat, id);
+        }
+    }
+
+    @Patch(className="zombie.core.skinnedmodel.model.ModelSlotRenderData", methodName="render", strictMatch=true)
+    public static class VehicleDoorPullCamera {
+        @Patch.OnEnter
+        public static void enter(@Patch.This zombie.core.skinnedmodel.model.ModelSlotRenderData slot,
+                @Patch.Local("toolkitDoorPullCamera") VehicleDoorPullRender.CameraScope previous) {
+            previous = VehicleDoorPullRender.beginCamera(slot);
+        }
+
+        @Patch.OnExit(onThrowable=Throwable.class)
+        public static void exit(@Patch.Local("toolkitDoorPullCamera") VehicleDoorPullRender.CameraScope previous) {
+            if (previous != null) previous.close();
+        }
+    }
+
+    @Patch(className="zombie.characters.IsoGameCharacter", methodName="renderShadow", strictMatch=true)
+    public static class VehicleDoorPullShadow {
+        @Patch.OnEnter
+        public static void enter(@Patch.This zombie.characters.IsoGameCharacter actor,
+                @Patch.Argument(value=0, readOnly=false) float x, @Patch.Argument(value=1, readOnly=false) float y,
+                @Patch.Argument(2) float z) {
+            var position = VehicleDoorPullRender.observerShadow(actor);
+            if (position != null) {
+                x = position.x;
+                y = position.y;
+            }
         }
     }
 
@@ -582,6 +642,7 @@ public final class Main {
         @Patch.OnExit
         public static void exit(@Patch.This zombie.core.skinnedmodel.model.ModelSlotRenderData slot) {
             MainSupport.releaseCartSlot(slot);
+            VehicleDoorPullRender.release(slot);
         }
     }
 

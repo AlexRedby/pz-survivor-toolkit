@@ -77,6 +77,7 @@ internal object VehicleStepPose {
         inside: Vector3f,
         time: Float,
         exiting: Boolean,
+        openDoorCorridor: Boolean = false,
     ): Contacts {
         val start = world(outside, ref.standingRoot)
         val end = world(inside, ref.drivingRoot)
@@ -92,7 +93,11 @@ internal object VehicleStepPose {
         val lastTrail = if (leadingLeft) lastRight else lastLeft
         // Keep the head in the same doorway corridor. The exit steps below keep their own timing.
         val body = bodyTime(time, exiting)
-        val travel = curve(body, 0f, 0f, .12f, -.025f, .38f, .14f, .58f, .27f, .88f, .98f, 1f, 1f)
+        val travel =
+            if (openDoorCorridor)
+                // Move inward before lowering the head through the opened front window frame.
+                curve(body, 0f, 0f, .12f, .075f, .38f, .25f, .58f, .35f, .88f, .98f, 1f, 1f)
+            else curve(body, 0f, 0f, .12f, -.025f, .38f, .14f, .58f, .27f, .88f, .98f, 1f, 1f)
         val height =
             if (end.y < start.y)
                 // Duck below the seated height until the head clears the edge of the roof.
@@ -148,6 +153,7 @@ internal object VehicleStepPose {
      * modified.
      */
     @JvmStatic
+    @JvmOverloads
     fun solve(
         actor: SkinningData,
         poses: Array<Matrix4f?>,
@@ -156,6 +162,7 @@ internal object VehicleStepPose {
         inside: Vector3f,
         time: Float,
         exiting: Boolean,
+        openDoorCorridor: Boolean = false,
     ): Vector3f? {
         if (
             !time.isFinite() ||
@@ -166,7 +173,7 @@ internal object VehicleStepPose {
         )
             return null
         val root = actor.getBone("Bip01") ?: return null
-        val contacts = contacts(ref, outside, inside, time, exiting)
+        val contacts = contacts(ref, outside, inside, time, exiting, openDoorCorridor)
         val origin =
             Vector3f(contacts.pelvis)
                 .sub(world(Vector3f(), point(poses[root.index] ?: return null)))

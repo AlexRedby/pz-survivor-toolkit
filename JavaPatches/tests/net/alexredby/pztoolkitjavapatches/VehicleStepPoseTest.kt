@@ -350,10 +350,10 @@ object VehicleStepPoseTest {
                     "changed endpoint $name $time $bone",
                 )
             }
-            for (door in listOf(1f, -1f)) {
-                val outside = Vector3f(door * 1.130038f, -.26007798f, .220038f)
+            for ((openDoorCorridor, door) in listOf(false to 1f, false to -1f, true to 1f, true to -1f)) {
+                val outside = Vector3f(door * 1.130038f, -.26007798f, .220038f - if (openDoorCorridor) .10f else 0f)
                 val inside = Vector3f(door * .319956f, .239876f, .159978f)
-                val contact = VehicleStepPose.contacts(ref, outside, inside, 0f, exiting)
+                val contact = VehicleStepPose.contacts(ref, outside, inside, 0f, exiting, openDoorCorridor)
                 val lead = if (contact.leadingLeft) "L" else "R"
                 val trail = if (contact.leadingLeft) "R" else "L"
                 check((lead == "R") == (door > 0), "lead foot did not follow the actual doorway")
@@ -372,6 +372,7 @@ object VehicleStepPoseTest {
                             inside,
                             time,
                             exiting,
+                            openDoorCorridor,
                         )
                     check(
                         origin != null,
@@ -390,7 +391,7 @@ object VehicleStepPoseTest {
                                 point(source, poses, "Bip01_${side}_Foot"),
                             )
                         val wanted =
-                            VehicleStepPose.contacts(ref, outside, inside, time, exiting).let {
+                            VehicleStepPose.contacts(ref, outside, inside, time, exiting, openDoorCorridor).let {
                                 if (side == "L") it.left else it.right
                             }
                         check(
@@ -437,39 +438,41 @@ object VehicleStepPoseTest {
 
     private fun checkLowDoorway(source: Source, ref: VehicleStepPose.References) {
         // Driver's doorway of the VVA SportsCar captured on 42.22.2.
-        val outside = Vector3f(1.010f, -.5500f, -.2601f)
-        val inside = Vector3f(.2701f, -.2200f, -.3099f)
-        val seatedHead = VehicleStepPose.world(inside, point(source, source.sample(1f), "Bip01_Head"))
-        var crossedDoorway = false
-        for (frame in 0..240) {
-            val phase = frame / 240f
-            val poses = source.sample(phase)
-            val origin = VehicleStepPose.solve(source.actor, poses, ref, outside, inside, phase, false)
-            check(origin != null, "unreachable low-doorway contact at $phase")
-            val head = VehicleStepPose.world(origin!!, point(source, poses, "Bip01_Head"))
-            if (head.x <= .710f) {
-                crossedDoorway = true
-                check(head.y <= seatedHead.y + .025f, "head entered the low cabin before ducking at $phase: $head")
-                if (head.x >= .48f) {
-                    check(head.y <= seatedHead.y - .075f, "head did not duck under the roof edge at $phase: $head")
+        for (openDoorCorridor in listOf(false, true)) {
+            val outside = Vector3f(1.010f, -.5500f, -.2601f - if (openDoorCorridor) .10f else 0f)
+            val inside = Vector3f(.2701f, -.2200f, -.3099f)
+            val seatedHead = VehicleStepPose.world(inside, point(source, source.sample(1f), "Bip01_Head"))
+            var crossedDoorway = false
+            for (frame in 0..240) {
+                val phase = frame / 240f
+                val poses = source.sample(phase)
+                val origin = VehicleStepPose.solve(source.actor, poses, ref, outside, inside, phase, false, openDoorCorridor)
+                check(origin != null, "unreachable low-doorway contact at $phase")
+                val head = VehicleStepPose.world(origin!!, point(source, poses, "Bip01_Head"))
+                if (head.x <= .710f) {
+                    crossedDoorway = true
+                    check(head.y <= seatedHead.y + .025f, "head entered the low cabin before ducking at $phase: $head")
+                    if (head.x >= .48f) {
+                        check(head.y <= seatedHead.y - .075f, "head did not duck under the roof edge at $phase: $head")
+                    }
                 }
             }
+            check(crossedDoorway, "low-doorway case never reached the cabin")
         }
-        check(crossedDoorway, "low-doorway case never reached the cabin")
     }
 
     private fun checkOutwardBodyPath(entry: Source, exit: Source, ref: VehicleStepPose.References) {
         val torso = listOf("Bip01_Pelvis", "Bip01_Spine", "Bip01_Spine1", "Bip01_Neck", "Bip01_Head")
-        for (door in listOf(1f, -1f)) {
-            val outside = Vector3f(door * 1.010f, -.5500f, -.2601f)
+        for ((openDoorCorridor, door) in listOf(false to 1f, false to -1f, true to 1f, true to -1f)) {
+            val outside = Vector3f(door * 1.010f, -.5500f, -.2601f - if (openDoorCorridor) .10f else 0f)
             val inside = Vector3f(door * .2701f, -.2200f, -.3099f)
             for (frame in 0..240) {
                 val time = frame / 240f
                 val inwardTime = VehicleStepPose.bodyTime(time, true)
                 val inward = entry.sample(inwardTime)
                 val outward = exit.sample(time)
-                val inwardOrigin = VehicleStepPose.solve(entry.actor, inward, ref, outside, inside, inwardTime, false)
-                val outwardOrigin = VehicleStepPose.solve(exit.actor, outward, ref, outside, inside, time, true)
+                val inwardOrigin = VehicleStepPose.solve(entry.actor, inward, ref, outside, inside, inwardTime, false, openDoorCorridor)
+                val outwardOrigin = VehicleStepPose.solve(exit.actor, outward, ref, outside, inside, time, true, openDoorCorridor)
                 check(inwardOrigin != null && outwardOrigin != null, "unreachable SportsCar doorway: side=$door phase=$time")
                 for (bone in torso) {
                     val a = Matrix4f(matrix(entry, inward, bone))

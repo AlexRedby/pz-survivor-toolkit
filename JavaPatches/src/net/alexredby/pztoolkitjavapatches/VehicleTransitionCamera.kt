@@ -233,7 +233,17 @@ internal object VehicleTransitionCamera {
         }
     }
 
-    private fun anticipated(player: IsoPlayer, entering: Boolean): Boolean {
+    internal fun awaitingTransition(tracks: List<AnimationTrack>, entering: Boolean): Boolean {
+        val clip = if (entering) VehicleTransitionRender.CLIP else VehicleTransitionRender.EXIT_CLIP
+        val opposite = if (entering) VehicleTransitionRender.EXIT_CLIP else VehicleTransitionRender.CLIP
+        return tracks.none {
+            val name = it.currentClip?.name
+            name == opposite || !it.looping && it.getBlendWeight() > 0f ||
+                name == clip && (it.looping || it.reverse || it.getCurrentAnimationTime() != 0f || it.getBlendWeight() != 0f)
+        }
+    }
+
+    internal fun anticipated(player: IsoPlayer, entering: Boolean): Boolean {
         // Ask the native selector before the first track is allocated. Custom vehicle nodes keep
         // their original camera, including third-party entries that override the default node.
         val set = AnimationSet.GetAnimationSet("player-vehicle", false) ?: return false
@@ -248,31 +258,28 @@ internal object VehicleTransitionCamera {
         val vehicle = player.getVehicle() ?: return null
         val seat = vehicle.getSeat(player)
         if (seat < 0 || vehicle.getCharacter(seat) !== player || !vehicle.hasRoof(seat)) return null
-        val animation = player.getAnimationPlayer()
+        val tracks = player.getAnimationPlayer()
+            ?.takeIf { it.isReady() && !it.isBoneTransformsNeedFirstFrame() }?.getMultiTrack()?.getTracks().orEmpty()
         var chosen: AnimationTrack? = null
-        var waitingForFirstTrack = true
-        if (animation != null && animation.isReady() && !animation.isBoneTransformsNeedFirstFrame()) {
-            for (track in animation.getMultiTrack().getTracks()) {
-                if ((!track.looping && track.getBlendWeight() > 0f) ||
-                    track.currentClip?.name == VehicleTransitionRender.CLIP ||
-                    track.currentClip?.name == VehicleTransitionRender.EXIT_CLIP)
-                    waitingForFirstTrack = false
-                if (VehicleTransitionRender.transition(track, entering, exiting) &&
-                    (chosen == null || track.getBlendWeight() > chosen.getBlendWeight())) chosen = track
-            }
+        for (track in tracks) {
+            if (VehicleTransitionRender.transition(track, entering, exiting) &&
+                (chosen == null || track.getBlendWeight() > chosen.getBlendWeight())) chosen = track
         }
         val track = chosen
         val phase =
             if (track != null) track.getCurrentAnimationTime() / track.getDuration()
             else {
-                if (!waitingForFirstTrack || !anticipated(player, entering)) return null
+                if (!awaitingTransition(tracks, entering) || !anticipated(player, entering)) return null
                 // Occupancy changes calculateCameraZ before the entry track's first update.
                 0f
             }
         val inside = vehicle.getPassengerPosition(seat, "inside") ?: return null
-        val outside = vehicle.getPassengerPosition(seat, "outside") ?: return null
+        val exterior = if (entering)
+            VehicleDoorPullMotion.entryOutside(player, vehicle, seat) ?: VehicleDoorPullPoses.doorwayOutside(vehicle, seat)
+        else VehicleDoorExitClose.outside(player, vehicle, seat) ?: VehicleDoorPullPoses.nativeExitOutside(vehicle, seat)
+        val outside = exterior ?: vehicle.getPassengerPosition(seat, "outside")?.getOffset() ?: return null
         // The native helper includes script model offsets and the current vehicle transform.
-        val a = vehicle.getPassengerPositionWorldPos(outside, Vector3f())
+        val a = vehicle.getPassengerPositionWorldPos(outside.x, outside.y, outside.z, Vector3f())
         val b = vehicle.getPassengerPositionWorldPos(inside, Vector3f())
         val seated = VehicleTransitionRender.seating(if (exiting) 1f - phase else phase)
         a.lerp(b, seated)

@@ -238,9 +238,30 @@ object VehicleTransitionRenderTest {
         )
     }
 
+    private fun packagedDoorPullPoses() {
+        val normal = checkNotNull(VehicleDoorPullPoses.read("normal"))
+        val sports = checkNotNull(VehicleDoorPullPoses.read("sports"))
+        for (pose in listOf(normal, sports)) {
+            val start = pose.origin(0f)
+            val end = pose.origin(VehicleDoorPullPoses.END_TIME)
+            check(end.x > start.x + .1f && end.z < start.z, "door pose lost lateral footwork")
+            check(pose.origin(-1f).equals(start) && pose.origin(1f).equals(end), "door pose failed to clamp")
+            val reach = pose.pose(VehicleDoorPullPoses.REACH_TIME)
+            check(reach.keys.containsAll(listOf("Bip01_Head", "Bip01_L_Hand", "Bip01_L_Foot", "Bip01_R_Foot")),
+                "packaged pose lost attachment or contact bones")
+            check(!pose.pose(0f).getValue("Bip01_L_Hand").equals(reach.getValue("Bip01_L_Hand"), .001f),
+                "left hand stayed in its starting pose")
+            reach.getValue("Bip01_Head").zero()
+            check(pose.pose(VehicleDoorPullPoses.REACH_TIME).getValue("Bip01_Head").determinant() > .001f,
+                "one draw modified subsequent attachment data")
+        }
+        check(normal.origin(0f).distance(sports.origin(0f)) > .2f, "the two models shared a door position")
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         nativeSnapshotBoundary()
+        packagedDoorPullPoses()
         immutablePhaseSnapshot()
         sharedVehicleDepth()
         seatedDepthHandoff()
@@ -304,8 +325,13 @@ object VehicleTransitionRenderTest {
         val clip = AnimationClip(1f, emptyList(), VehicleTransitionRender.CLIP, true)
         val track = AnimationTrack.alloc()
         track.startClip(clip, false, 0f)
-        track.setBlendWeight(1f)
+        track.setBlendWeight(0f)
+        check(VehicleTransitionCamera.awaitingTransition(emptyList(), true), "entry before allocation needs an exterior anchor")
+        check(VehicleTransitionCamera.awaitingTransition(listOf(track), true), "zero-weight entry start lost the exterior anchor")
+        check(!VehicleTransitionCamera.awaitingTransition(listOf(track), false), "entry track was used for exit anticipation")
         track.setCurrentTimeValue(.2f)
+        check(!VehicleTransitionCamera.awaitingTransition(listOf(track), true), "a retired entry track replayed the starting pose")
+        track.setBlendWeight(1f)
         check(VehicleTransitionRender.transition(track, true, false), "entry was rejected")
         check(
             !VehicleTransitionRender.transition(track, false, true),
