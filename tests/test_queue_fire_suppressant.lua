@@ -136,7 +136,7 @@ for _,network in ipairs({true,false})do
    elseif spec.last then remove(inv,tool);p:setPrimaryHandItem(inv:AddItem('Base.EmptySandbag'))
    else tool.uses=tool.uses-1 end
    assert(not F.verify(p,case),'authority accepted success before old grip/reader completion')
-   p:setPrimaryHandItem(assert(inv:getItemById(spec.active and ids.tool or ids.oldPrimary)))
+   p:setPrimaryHandItem(assert(inv:getItemById(spec.laterPrimary and ids.replacement or spec.active and ids.tool or ids.oldPrimary)))
    inv:getItemById(ids.book):setAlreadyReadPages(20)
    if spec.worn then
     if not spec.active then assert(not F.verify(p,case),'authority accepted success before worn slot restoration')end

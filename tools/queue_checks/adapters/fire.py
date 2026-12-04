@@ -43,7 +43,7 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [Path(__file__).with_name('fire_sprayer.py'), Path(__file__).with_name('fire_suppressant.py'), Path(__file__).with_name('fire_extinguisher.py'), Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
+    return [Path(__file__).with_name('fire_later_primary.py'), Path(__file__).with_name('fire_sprayer.py'), Path(__file__).with_name('fire_suppressant.py'), Path(__file__).with_name('fire_extinguisher.py'), Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
             Path(__file__).parents[1] / 'placement.py', root / 'support/QueueEnergyPlacement.lua', *sorted((root / 'fire').rglob('*.lua')), root / 'health/shared/QueueHealthEvents.lua',
             *sorted((root / 'startup').rglob('*.lua'))]
 

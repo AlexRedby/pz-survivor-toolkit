@@ -15,13 +15,15 @@ def evidence(case, kind='sp'):
     spec = S.PROFILES[case]
     stop, last = spec.get('stop', False), spec.get('last', False)
     spent = not stop
-    restored = spent and not spec.get('active')
+    restored = spent and not spec.get('active') and not spec.get('laterPrimary')
+    worn_restored = spent and not spec.get('active')
     prep = dict(case=case, trial=1, editor=spec.get('editor', True), actionType='ISPutOutFire', nativeDuration=50,
                 tool=101, oldPrimary=102, oldSecondary=103, book=104, x=20, y=30, z=0,
                 usesPerSquare=10 if spec.get('fluid') else 1,
                 replaceOnDeplete=False if spec.get('fluid') else 'Base.EmptySandbag', existingOutputs={'99': True, '-98': True},
                 fires=[dict(x=20, y=30+n, z=0, objectIndex=1) for n in range(spec.get('fires', 1))], resources=[])
-    for n, (role, name) in enumerate([('tool', spec['kind'])] + S.AUXILIARY):
+    if spec.get('laterPrimary'): prep['replacement'] = 105
+    for n, (role, name) in enumerate([('tool', spec['kind'])] + S.AUXILIARY + ([('replacement', 'Base.Eraser')] if spec.get('laterPrimary') else [])):
         prep['resources'].append(dict(role=role, kind=name, id=prep[role], condition=1 if n == 0 else 100,
                                       initialUses=spec.get('uses', 0) if n == 0 else 0))
     if spec.get('worn'):
@@ -47,22 +49,25 @@ def evidence(case, kind='sp'):
             value['worn']['class'] = spec['cls']
         return value
     before = snap(False, True, 101 if spec.get('active') else 102)
-    after = snap(spent, stop, 101 if stop or spec.get('active') else 102, not stop, worn=not stop)
+    after = snap(spent, stop, 105 if spec.get('laterPrimary') else 101 if stop or spec.get('active') else 102, not stop, worn=not stop)
     prep['baseline'] = before
     result = dict(id=case, trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50,
                   editor=prep['editor'], usesPerSquare=prep['usesPerSquare'], menu=True, cursor=True, noWalk=True, noP4=True,
                   actionProgress=True, tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=bool(restored),
                   authorityVerified=True, before=before, after=after, toolSurvives=not last,
-                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, 101 if spec.get('active') else 102),
+                  stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, False if spec.get('laterPrimary') else 101 if spec.get('active') else 102),
                   boundaries=[dict(phase='stop', succeeded=True)] if stop else
                              [dict(phase='perform', succeeded=True)] + ([] if kind == 'mp' else [dict(phase='complete', succeeded=True)]),
                   bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101, worn=bool(spec.get('active'))),
                   authorityCompletion=False, invalidation=False)
     if spec.get('worn'):
-        result.update(wornRestoreCount=int(restored), wornRestoreBeforeTail=bool(restored))
+        result.update(wornRestoreCount=int(worn_restored), wornRestoreBeforeTail=bool(worn_restored))
     if spent and kind == 'mp':
         result['authorityCompletion'] = dict(transaction=1, kind='ISPutOutFire', token='12345678-1234-1234-1234-123456789abc',
                                               completed=True, nativeRemoved=True)
+    if spec.get('laterPrimary'):
+        from tests.test_queue_fire_later_primary import attach_later_evidence
+        attach_later_evidence(prep, result)
     receipt = dict(case=case, trial=1, before=before, after=after, authority=True)
     client = '[FIRE_TEST] SUPPRESSANT_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=not last))
     selection = dict(kind=kind, mode='toolkit', cases=[case], mods=list(MODS), options={'mp_host': kind == 'mp'})

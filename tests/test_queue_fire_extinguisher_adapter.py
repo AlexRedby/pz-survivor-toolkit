@@ -17,7 +17,10 @@ def evidence(case, kind='sp', survives=True, stopped_depletion=False):
     initial = 1 if last else 3
     prep = dict(case=case, trial=1, editor=case != 'extinguisher-editor-off', actionType='ISPutOutFire', nativeDuration=50,
                 tool=101, oldPrimary=102, oldSecondary=103, book=104, resources=[])
-    for role, name in E.ROLES:
+    later = case == 'extinguisher-later-primary'
+    restored = spent and not later
+    if later: prep['replacement'] = 105
+    for role, name in E.roles(prep):
         prep['resources'].append(dict(role=role, kind=name, id=prep[role], condition=100,
                                       initialUses=initial if role == 'tool' else 0))
     def snap(uses, burning, primary, read=False, absent=False):
@@ -27,13 +30,13 @@ def evidence(case, kind='sp', survives=True, stopped_depletion=False):
         return dict(fire=dict(burning=burning, objects=int(burning)), resources=rows,
                     primary=primary, secondary=103, tailRead=read)
     before = snap(initial, True, 102)
-    after = snap(initial-int(spent), stop, 102 if spent else 101, not stop, last and not survives)
-    tail = snap(initial-int(spent), False, 102 if spent else 101, absent=last and not survives)
+    after = snap(initial-int(spent), stop, 105 if later else 102 if spent else 101, not stop, last and not survives)
+    tail = snap(initial-int(spent), False, False if later else 102 if spent else 101, absent=last and not survives)
     prep['baseline'] = before
     receipt = dict(case=case, trial=1, before=before, after=after, authority=True, invalidated=noop)
     result = dict(id=case, trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50,
                   editor=prep['editor'], menu=True, cursor=True, noWalk=True, noP4=True, actionProgress=True,
-                  tailProgress=not stop, restoreCount=int(spent), restoreBeforeTail=spent,
+                  tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=restored,
                   authorityVerified=True, before=before, after=after, toolSurvives=not (last and not survives),
                   stopDelta=.01 if stop else False, tailSnapshot=False if stop else tail,
                   boundaries=[dict(phase='stop', succeeded=True)] if stop or stopped_depletion else
@@ -44,12 +47,15 @@ def evidence(case, kind='sp', survives=True, stopped_depletion=False):
     if spent and kind == 'mp':
         result['authorityCompletion'] = dict(transaction=1, kind='ISPutOutFire', token='12345678-1234-1234-1234-123456789abc',
                                               completed=True, nativeRemoved=True)
+    if later:
+        from tests.test_queue_fire_later_primary import attach_later_evidence
+        attach_later_evidence(prep, result)
     authority = ''
     if noop:
         result['invalidation'] = dict(case=case, trial=1, before=snap(initial, True, 101),
                                     after=snap(initial, False, 101), authority=True)
         authority = '[FIRE_TEST] EXTINGUISH_INVALIDATED ' + json.dumps(result['invalidation'])
-    client = '[FIRE_TEST] EXTINGUISH_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(spent), toolSurvives=result['toolSurvives']))
+    client = '[FIRE_TEST] EXTINGUISH_DIAG ' + json.dumps(dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=result['toolSurvives']))
     selection = dict(kind=kind, mode='toolkit', cases=[case], mods=list(MODS), options={'mp_host': kind == 'mp'})
     return selection, result, [prep], [receipt], client, authority
 

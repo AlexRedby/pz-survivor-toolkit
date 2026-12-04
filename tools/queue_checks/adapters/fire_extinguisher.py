@@ -3,7 +3,7 @@ import re
 from ..receipts import records
 
 CASES = ['extinguisher-live', 'extinguisher-editor-off', 'extinguisher-stop',
-         'extinguisher-already-out', 'extinguisher-last-charge']
+         'extinguisher-already-out', 'extinguisher-last-charge', 'extinguisher-later-primary']
 ROLES = [('tool', 'Base.Extinguisher'), ('oldPrimary', 'Base.Pen'),
          ('oldSecondary', 'Base.Pencil'), ('book', 'Base.BookCarpentry1')]
 
@@ -27,17 +27,21 @@ def validate(selection):
         raise ValueError('Extinguisher requires the selected pack without P4 and fresh SP/menu Host')
 
 
+def roles(prep):
+    return ROLES + ([('replacement', 'Base.Eraser')] if prep.get('case') == 'extinguisher-later-primary' else [])
+
+
 def _snapshot(value, prep, uses, burning, primary, read, depleted=False):
     if (type(value) is not dict or set(value) != {'fire', 'resources', 'primary', 'secondary', 'tailRead'}
             or not same(value['fire'], dict(burning=burning, objects=int(burning)))
-            or type(value['primary']) is not int or value['primary'] != primary
+            or not same(value['primary'], primary)
             or type(value['secondary']) is not int or value['secondary'] != prep.get('oldSecondary')
             or type(value['tailRead']) is not bool or value['tailRead'] != read):
         return False
     rows = value['resources']
-    if type(rows) is not list or len(rows) != len(ROLES):
+    if type(rows) is not list or len(rows) != len(roles(prep)):
         return False
-    for n, (role, kind) in enumerate(ROLES):
+    for n, (role, kind) in enumerate(roles(prep)):
         row = rows[n]
         if (type(row) is not dict or set(row) != {'id', 'kind', 'count', 'root', 'condition', 'uses'}
                 or type(row['id']) is not int or row['id'] != prep.get(role) or row['kind'] != kind
@@ -61,15 +65,17 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
     prep, receipt = preparations[0], receipts[0]
     stop, noop, last = case == 'extinguisher-stop', case == 'extinguisher-already-out', case == 'extinguisher-last-charge'
     spent = not stop and not noop
+    later = case == 'extinguisher-later-primary'
+    restored = spent and not later
     initial = 1 if last else 3
     for row in (prep, receipt):
         if row.get('case') != case or type(row.get('trial')) is not int or row['trial'] != 1:
             issues.append('Extinguisher authority case/trial differs')
     resources = prep.get('resources')
-    valid = type(resources) is list and len(resources) == len(ROLES)
+    valid = type(resources) is list and len(resources) == len(roles(prep))
     if valid:
         ids = []
-        for entry, (role, kind) in zip(resources, ROLES):
+        for entry, (role, kind) in zip(resources, roles(prep)):
             if (type(entry) is not dict or set(entry) != {'role', 'kind', 'id', 'condition', 'initialUses'}
                     or entry.get('role') != role or entry.get('kind') != kind
                     or type(entry.get('id')) is not int or prep.get(role) != entry['id']
@@ -86,14 +92,14 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
         issues.append('Extinguisher native producer preparation differs')
     expected = dict(trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50, editor=editor,
                     menu=True, cursor=True, noWalk=True, noP4=True, actionProgress=True,
-                    tailProgress=not stop, restoreCount=int(spent), restoreBeforeTail=spent,
+                    tailProgress=not stop, restoreCount=int(restored), restoreBeforeTail=restored,
                     authorityVerified=True)
     if any(not same(result.get(k), v) for k, v in expected.items()):
         issues.append('Extinguisher native producer/progress/return evidence differs')
     if (not _snapshot(prep.get('baseline'), prep, initial, True, prep['oldPrimary'], False)
             or not same(result.get('before'), prep.get('baseline')) or not same(receipt.get('before'), prep.get('baseline'))):
         issues.append('Extinguisher exact initial hands/root/fire differ')
-    primary = prep['oldPrimary'] if spent else prep['tool']
+    primary = prep['replacement'] if later else prep['oldPrimary'] if spent else prep['tool']
     after = result.get('after')
     if (not _snapshot(after, prep, initial-int(spent), stop, primary, not stop, depleted=last)
             or not same(receipt.get('after'), after) or receipt.get('authority') is not True
@@ -109,7 +115,7 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
         if type(delta) not in (int, float) or not 0 < delta < .15 or result.get('tailSnapshot') is not False:
             issues.append('Extinguisher forceStop missed pre-effect boundary')
     elif (result.get('stopDelta') is not False or not _snapshot(result.get('tailSnapshot'), prep,
-          initial-int(spent), False, primary, False, depleted=last)):
+          initial-int(spent), False, False if later else primary, False, depleted=last)):
         issues.append('Extinguisher exact grip/fire/debit absent before native reader')
     boundaries = result.get('boundaries')
     wanted = ([dict(phase='stop', succeeded=True)] if stop else
@@ -154,8 +160,10 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
     elif invalidations or result.get('invalidation') is not False:
         issues.append('Unexpected external extinguisher invalidation')
     diagnostics = [row for row in records(client, '[FIRE_TEST] ', 'EXTINGUISH_DIAG') if row.get('case') == case]
-    if diagnostics != [dict(case=case, trial=1, restoreCount=int(spent), toolSurvives=result.get('toolSurvives'))]:
+    if diagnostics != [dict(case=case, trial=1, restoreCount=int(restored), toolSurvives=result.get('toolSurvives'))]:
         issues.append('Extinguisher received final trial diagnostic differs')
+    from .fire_later_primary import verify as verify_later
+    issues.extend(verify_later(result, prep, later, same))
     outcome['outcome'] = {key: result.get(key) for key in ('editor', 'before', 'after', 'restoreCount',
         'restoreBeforeTail', 'toolSurvives', 'stopDelta', 'invalidation', 'authorityCompletion')}
     return issues, outcome, None

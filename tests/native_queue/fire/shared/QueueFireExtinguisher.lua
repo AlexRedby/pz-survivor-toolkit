@@ -1,5 +1,5 @@
 local F={cases={['extinguisher-live']={},['extinguisher-editor-off']={editor=false},
- ['extinguisher-stop']={stop=true},['extinguisher-already-out']={noop=true},['extinguisher-last-charge']={last=true}}}
+ ['extinguisher-stop']={stop=true},['extinguisher-already-out']={noop=true},['extinguisher-last-charge']={last=true},['extinguisher-later-primary']={laterPrimary=true}}}
 local J=require 'QueueHealthEvents'
 local sessions={}
 function F.same(a,b)
@@ -51,6 +51,7 @@ function F.prepare(p,case,target,proof,trial)
  assert(FireFighting.isExtinguisher(tool)and FireFighting.getExtinguisherUses(tool)==1,'stock extinguisher uses differ')
  ids.replaceOnDeplete=tool:getReplaceOnDepleteFullType()or false
  local primary=add('oldPrimary','Base.Pen');local secondary=add('oldSecondary','Base.Pencil');local book=add('book','Base.BookCarpentry1')
+ if spec.laterPrimary then add('replacement','Base.Eraser')end
  p:setPrimaryHandItem(primary);p:setSecondaryHandItem(secondary)
  book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  local sq=F.square(ids);assert(not sq:has(IsoFlagType.burning),'extinguisher square already burns')
@@ -92,7 +93,7 @@ function F.verify(p,case)
   elseif row.count~=1 or not row.root or row.condition~=entry.condition
    or row.uses~=(entry.role=='tool'and entry.initialUses-used or 0)then return nil,'exact extinguisher resource state differs '..entry.role end
  end
- local wanted=(spec.stop or spec.noop)and ids.tool or ids.oldPrimary
+ local wanted=spec.laterPrimary and ids.replacement or(spec.stop or spec.noop)and ids.tool or ids.oldPrimary
  if value.primary~=wanted or value.secondary~=ids.oldSecondary or value.tailRead~=(not spec.stop)then return nil,'extinguisher grip/reader authority differs' end
  local result={case=case,trial=1,before=ids.baseline,after=value,authority=not isClient(),invalidated=s.invalidated==true}
  print('[FIRE_TEST] AUTHORITY '..J.encode(result));sessions[p:getUsername()]=nil

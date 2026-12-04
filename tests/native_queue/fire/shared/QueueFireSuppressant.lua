@@ -6,6 +6,7 @@ local F={cases={
  ['extinguish-water-stop']={kind='Base.WaterBottle',fluid='Water',amount=1,stop=true},
  ['extinguish-water-worn-canteen']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing'},
  ['extinguish-water-worn-canteen-editor-off']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing',editor=false},
+ ['extinguish-water-worn-canteen-later-primary']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing',editor=false,laterPrimary=true},
  ['extinguish-water-worn-canteen-stop']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing',stop=true},
  ['extinguish-water-worn-hydration']={kind='Base.Bag_HydrationBackpack',fluid='Water',amount=2,worn='base:back',class='InventoryContainer',contents=true},
  ['sprayer-active-use']={kind='Base.KnapsackSprayer',fluid='Water',amount=2,worn='base:back',class='Clothing',active=true},
@@ -128,6 +129,7 @@ function F.prepare(p,case,target,proof,trial)
  ids.replaceOnDeplete=not spec.fluid and tool:getReplaceOnDepleteFullType()or false
  assert(ids.replaceOnDeplete==(not spec.fluid and 'Base.EmptySandbag'or false),'stock replacement differs')
  local primary=add('oldPrimary','Base.Pen');local secondary=add('oldSecondary','Base.Pencil');local book=add('book','Base.BookCarpentry1')
+ if spec.laterPrimary then add('replacement','Base.Eraser')end
  p:setPrimaryHandItem(spec.active and tool or primary);p:setSecondaryHandItem(secondary)
  book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  for index=1,spec.fires or 1 do
@@ -170,7 +172,7 @@ function F.verify(p,case)
   if #value.outputs~=1 or output.kind~='Base.EmptySandbag'or output.id==ids.tool or not output.root
    or output.condition~=1 or not output.empty then return nil,'exact stock empty sack output differs'end
  elseif #value.outputs~=0 then return nil,'unexpected empty sack output'end
- if value.primary~=((spec.stop or spec.active)and ids.tool or ids.oldPrimary)or value.secondary~=ids.oldSecondary or value.tailRead~=(not spec.stop)then return nil,'suppressant grip/reader authority differs'end
+ if value.primary~=(spec.laterPrimary and ids.replacement or(spec.stop or spec.active)and ids.tool or ids.oldPrimary)or value.secondary~=ids.oldSecondary or value.tailRead~=(not spec.stop)then return nil,'suppressant grip/reader authority differs'end
  if spec.worn then
   local wanted={slot=spec.worn,slotItem=not spec.stop and ids.tool or false,worn=not spec.stop,class=spec.class,contents=spec.contents and{ids.content}or{}}
   if not F.same(value.worn,wanted)then return nil,'exact suppressant worn slot/contents differ'end

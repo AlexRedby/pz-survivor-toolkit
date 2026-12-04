@@ -111,7 +111,7 @@
     {
       "id": "extinguisher-sp",
       "suite": "fire",
-      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-water-worn-canteen,extinguish-water-worn-canteen-editor-off,extinguish-water-worn-canteen-stop,extinguish-water-worn-hydration,sprayer-active-use,sprayer-stowed-use,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop,sprayer-active-stow",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguisher-later-primary,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-water-worn-canteen,extinguish-water-worn-canteen-editor-off,extinguish-water-worn-canteen-later-primary,extinguish-water-worn-canteen-stop,extinguish-water-worn-hydration,sprayer-active-use,sprayer-stowed-use,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop,sprayer-active-stow",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 450
@@ -119,7 +119,7 @@
     {
       "id": "extinguisher-host",
       "suite": "fire",
-      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-water-worn-canteen,extinguish-water-worn-canteen-editor-off,extinguish-water-worn-canteen-stop,extinguish-water-worn-hydration,sprayer-active-use,sprayer-stowed-use,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop,sprayer-active-stow",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge,extinguisher-later-primary,extinguish-water-bottle,extinguish-water-bucket,extinguish-water-editor-off,extinguish-water-stop,extinguish-water-worn-canteen,extinguish-water-worn-canteen-editor-off,extinguish-water-worn-canteen-later-primary,extinguish-water-worn-canteen-stop,extinguish-water-worn-hydration,sprayer-active-use,sprayer-stowed-use,extinguish-sandbag,extinguish-dirtbag-last,extinguish-gravelbag-editor-off,extinguish-sack-stop,sprayer-active-stow",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 450,
