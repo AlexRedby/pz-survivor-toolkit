@@ -238,13 +238,15 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     if Toolkit.Settings.actionQueue() and Toolkit.BulkFood and queue.current == action and queue.queue[1] == action then
         Toolkit.BulkFood.skipUnavailable(queue)
     end
-    if Toolkit.Settings.actionQueue() and queue.current == action and queue.queue[1] == action then
+    if queue.current == action and queue.queue[1] == action then
         if Toolkit.ActionQueueFire and Toolkit.ActionQueueFire.skipUnavailableReturns then
             Toolkit.ActionQueueFire.skipUnavailableReturns(queue, action)
         end
-        if Toolkit.ActionQueueFitness then Toolkit.ActionQueueFitness.skipUnavailable(queue) end
-        Policy.skipUnavailableHygiene(queue)
-        if Toolkit.ActionQueueReading then Toolkit.ActionQueueReading.skipUnavailable(queue) end
+        if Toolkit.Settings.actionQueue() then
+            if Toolkit.ActionQueueFitness then Toolkit.ActionQueueFitness.skipUnavailable(queue) end
+            Policy.skipUnavailableHygiene(queue)
+            if Toolkit.ActionQueueReading then Toolkit.ActionQueueReading.skipUnavailable(queue) end
+        end
     end
     local generators = Toolkit.ActionQueueGenerators
     local fire = Toolkit.ActionQueueFire

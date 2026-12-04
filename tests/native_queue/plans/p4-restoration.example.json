@@ -199,6 +199,35 @@
       }
     },
     {
+      "id": "campfire-retry-sp",
+      "suite": "fire",
+      "case": "kindle-retry,kindle-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "ignition_editor_off_cases": [
+          "kindle-retry",
+          "kindle-stop"
+        ]
+      }
+    },
+    {
+      "id": "campfire-retry-host",
+      "suite": "fire",
+      "case": "kindle-retry,kindle-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "ignition_editor_off_cases": [
+          "kindle-retry",
+          "kindle-stop"
+        ],
+        "mp_host": true
+      }
+    },
+    {
       "id": "corpse-burn-sp",
       "suite": "fire",
       "case": "corpse-burn,corpse-burn-last-starter,corpse-burn-stop,corpse-burn-no-fire",
@@ -376,7 +405,9 @@
     ],
     "kindle": [
       "kindle-sp",
-      "kindle-host"
+      "kindle-host",
+      "campfire-retry-sp",
+      "campfire-retry-host"
     ],
     "ignition": [
       "ignition-restoration-sp",

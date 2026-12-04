@@ -206,8 +206,8 @@ bind=function(run)
  local operations=Toolkit.ActionQueueOperations
  if type(operations)~='table'or type(firstLine)~='function'
   or not closure(run,'ActionQueueOperations.lua')or firstLine(run)~=125
-  or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=389
-  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',53148824,'PZSurvivorToolkit',true)then return end
+  or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=392
+  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',186400742,'PZSurvivorToolkit',true)then return end
  boundRun,boundQuery,boundOperations=run,operations.producer,operations
  return function(_,token,producer,callback,...)return dispatch(token,producer,callback,...)end
 end

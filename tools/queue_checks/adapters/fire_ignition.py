@@ -4,6 +4,7 @@ import re
 
 SINGLE_KINDLE = ('bbq-kindle', 'fireplace-kindle')
 KINDLE_STOPS = ('kindle-stop', 'bbq-kindle-stop', 'fireplace-kindle-stop')
+CAMPFIRE_KINDLE = ('kindle-retry', 'kindle-stop')
 CASES = ['literature', 'petrol', 'last-match', 'bbq-fuel', 'bbq-literature', 'bbq-petrol', 'bbq-kindle',
          'fireplace-fuel', 'fireplace-literature', 'fireplace-petrol', 'fireplace-kindle', 'kindle-retry', 'kindle-stop', 'petrol-stop', 'bbq-petrol-stop', 'fireplace-petrol-stop',
          *KINDLE_STOPS[1:]]
@@ -32,12 +33,14 @@ def editor_enabled(selection, case):
 def validate(selection):
     disabled = selection.get('options', {}).get('ignition_editor_off_cases', [])
     if (type(disabled) is not list or any(type(case) is not str for case in disabled)
-            or disabled != [case for case in CASES if case in disabled and case in PETROL_CASES + SINGLE_KINDLE]
+            or disabled != [case for case in CASES if case in disabled and case in PETROL_CASES + SINGLE_KINDLE + CAMPFIRE_KINDLE]
             or any(case not in selection.get('cases', []) for case in disabled)
             or disabled and selection.get('mode') != 'toolkit'
             or any(case in PETROL_CASES for case in disabled)
             and selection.get('options', {}).get('petrol_restoration') is not True):
         raise ValueError('Ignition editor-off cases require ordered selections and Toolkit; petrol also requires restoration')
+    if 'P4TidyUpMeister' in selection.get('mods', []) and any(case in CAMPFIRE_KINDLE for case in disabled):
+        raise ValueError('Independent campfire kindling qualification requires a pack without P4')
 
 
 def require_lit(selection, case):
@@ -202,7 +205,8 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         issues.append('Ignition native attempt count does not prove the case')
     if case == 'kindle-retry' or petrol_restoration and selection.get('kind') == 'sp':
         completion = result.get('nativeCompletion')
-        count = result.get('attempts') if enabled else 0
+        independent = not enabled and case == 'kindle-retry' and result.get('independentKindling') is True
+        count = result.get('attempts') if enabled or independent else 0
         expected = {'perform': count, 'complete': count if selection.get('kind') == 'sp' else 0, 'flush': count}
         if (not isinstance(completion, dict) or set(completion) != set(expected)
                 or any(type(completion.get(key)) is not int or completion[key] != value for key, value in expected.items())):
@@ -210,6 +214,11 @@ def verify_case(case, selection, result, preparedList, receiptsList):
     if type(result.get('petrolBeforeTail')) is not bool or enabled and case in PETROL_CASES and result.get('petrolBeforeTail') is not (not petrol_restoration):
         issues.append('Ignition retained petrol before reader proof differs')
     final = receipts[-1]
+    if enabled and case == 'kindle-retry' and not editor_enabled(selection, case):
+        resources = final.get('resources')
+        if not isinstance(resources, list) or not any(isinstance(row, dict) and row.get('role') == 'stick'
+                                                      and row.get('consumed') is True for row in resources):
+            issues.append('Editor-off campfire retry did not consume the exact borrowed stick')
     kindle_stop = _broken_sp_kindle(case, selection, final)
     needs_lit = require_lit(selection, case)
     if needs_lit and (final.get('lit') is not True or any(row.get('lit') is not False for row in receipts[:-1])):

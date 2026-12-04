@@ -866,6 +866,55 @@ assert(contract.items[stick.id] and contract.items[spare.id] and contract.items[
 local childItem=replacementRetry.item;replacementRetry.item=item('WoodenStick2')
 assert(not api.supports(replacementRetry),'mutating a native retry input must revoke adapter permissions')
 replacementRetry.item=childItem;retry=replacementRetry
+-- An editor-off menu admission keeps the same native retry and return order.
+do
+    local previousQueue = PZSurvivorToolkit.ActionQueue
+    local admissions = 0
+    PZSurvivorToolkit.ActionQueue = {updateOperationState = function(queue)
+        admissions = admissions + 1
+        operations.invalidateQueue(queue)
+    end}
+    enabled = false
+    for _, dispatch in ipairs({
+        function(...) return ISCampingMenu.onLightFromKindle(...) end,
+        function(actor, ...) return ISTimedActionQueue.queueActions(actor, ISCampingMenu.onLightFromKindle, ...) end,
+    }) do
+        local first = reset()
+        local campfire, source = fire(), container()
+        containers = list({inventory, source})
+        local board, kindling = item('PercedWood', source), item('WoodenStick', source)
+        dispatch(player, board, kindling, campfire, ISLightFromKindle)
+        local queued = q.queue[2]
+        assert(first.toolkitQueueOperation.toolkitCancelled and api.isDeferredAction(queued)
+            and not queued.toolkitQueueOperation.toolkitCancelled, 'editor invalidation must precede kindling admission')
+        expand(queued);pickups()
+        local original
+        for _, member in ipairs(q.queue) do if api.ownsDisabledKindling(member) then original=member;break end end
+        assert(original, 'editor-off kindling did not seal the native body')
+        while q.queue[1]~=original do table.remove(q.queue,1) end
+        q.current=original
+        local successor = synthetic(ISReadABook, player);successor.item=item('Book');ISTimedActionQueue.add(successor)
+        local replacement = item('WoodenStick2')
+        inventory:Remove(kindling)
+        local complete = ISBaseTimedAction.perform
+        ISBaseTimedAction.perform = function(action)
+            api.skipUnavailableReturns(q, action)
+            table.remove(q.queue,1);q.current=q.queue[1]
+        end
+        original:perform()
+        local child = q.queue[1]
+        assert(child.item == replacement and child.plank == board and api.ownsDisabledKindling(child))
+        assert(q.queue[2].Type=='ISInventoryTransferAction' and q.queue[#q.queue]==successor)
+        campfire.isLit = true
+        child:perform()
+        ISBaseTimedAction.perform = complete
+        assert(q.queue[1].item == board and q.queue[1].destContainer == source and q.queue[2] == successor,
+            'only the exact missing stick return can be retired after the final retry')
+    end
+    assert(admissions==2)
+    enabled = true
+    PZSurvivorToolkit.ActionQueue = previousQueue
+end
 -- Changing an entry callback after the click revokes both native-child and deferred rights.
 local fuelBinding=ISCampingMenu.onAddFuel
 ISCampingMenu.onAddFuel=function() end
@@ -961,6 +1010,28 @@ do
             assert(q.queue[2]==restore and q.queue[3]==tail,'trusted native MP start must seal shallow-rebound return proxies before consumption')
         else assert(q.queue[2]==missing,'absent same-ID proxies or replaced nested batch refs must not be adopted') end
     end end
+    -- Some native Host queues rebind the batch entry as well as the direct item.
+    do
+        local previousQueue = PZSurvivorToolkit.ActionQueue
+        local definitions = PZSurvivorToolkit.ActionQueueDefinitions
+        local inspect = definitions.inspect
+        PZSurvivorToolkit.ActionQueue = {updateOperationState=function()end}
+        definitions.inspect = function() end
+        enabled = false
+        for _, foreign in ipairs({false,true}) do
+            local owner,missing,restore,tail,plank,stick=scenario()
+            local live,livePlank=nativeRebind(stick),nativeRebind(plank)
+            missing.queueList[1].items[1]=foreign and item('WoodenStick') or live
+            startOwner(owner,livePlank,live)
+            inventory:Remove(live)
+            api.skipUnavailableReturns(q,owner)
+            assert(q.queue[2]==(foreign and missing or restore) and q.queue[#q.queue]==tail,
+                'editor-off kindling must seal only the exact live MP return proxy')
+        end
+        enabled = true
+        definitions.inspect = inspect
+        PZSurvivorToolkit.ActionQueue = previousQueue
+    end
     -- Exercise the actual native start/isValid/perform reuse that lost the MP tail.
     -- Java TransactionManager rejects even its own pending transaction before Lua.started is true.
     local pending=false

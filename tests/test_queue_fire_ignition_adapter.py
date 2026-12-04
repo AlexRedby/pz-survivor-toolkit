@@ -626,6 +626,18 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                 else: evidence[0]['petrolBeforeTail'] = value
                 with self.subTest(case=case, petrol_before_tail=value): self.assertTrue(self.verify(evidence)[0])
 
+    def test_editor_off_native_control_can_record_independent_kindling_phases(self):
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection.update(kind=kind, mode='native', mods=list(fire.MODS))
+                result, prepared, receipts = self.evidence('kindle-retry')
+                result.update(independentKindling=True,
+                              nativeCompletion=dict(perform=2, complete=2 if kind == 'sp' else 0, flush=2))
+                self.assertEqual(self.verify((result, prepared, receipts))[0], [])
+                result['nativeCompletion']['flush'] = 1
+                self.assertIn('Ignition native Kindle completion phases differ',
+                              self.verify((result, prepared, receipts))[0])
+
     def test_native_failed_tail_can_still_prove_p4_settlement_without_becoming_a_pass(self):
         self.selection.update(kind='mp', mode='native')
         evidence = self.tidy_petrol()
@@ -786,7 +798,7 @@ class FirePlacementTimelineTests(unittest.TestCase):
                 self.assertEqual(report['issues'], [])
                 self.assertEqual([row['outcome']['editor'] for row in report['outcomes']], [False, False, True])
         for disabled in (None, False, 'petrol', ['petrol', 'petrol'], ['last-match', 'petrol'],
-                         ['kindle-retry'], ['bbq-petrol'], [True]):
+                         ['bbq-fuel'], ['bbq-petrol'], [True]):
             changed = copy.deepcopy(self.selection);changed['options']['ignition_editor_off_cases'] = disabled
             with self.subTest(disabled=disabled), self.assertRaises(ValueError): fire.validate(changed)
         for changed in (dict(self.selection, mode='native'),

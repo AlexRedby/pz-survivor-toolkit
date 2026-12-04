@@ -22,7 +22,10 @@ end
 lifecycle.begin=function(action,phase)
  local active=begin(action,phase)
  if not observed(action) then return active end
- assert(active==enabled,'wrong native ignition completion boundary mode')
+ if not enabled and state.case=='kindle-retry' and PZSurvivorToolkit.ActionQueueFire.ownsDisabledKindling(action) then
+  state.independentKindling=true
+ end
+ assert(active==(enabled or state.independentKindling==true),'wrong native ignition completion boundary mode')
  if not active then return active end
  local queue=ISTimedActionQueue.queues[action.character]
  assert(action.character==getPlayer() and queue and queue.current==action and queue.queue[1]==action
@@ -41,7 +44,7 @@ lifecycle.begin=function(action,phase)
 end
 lifecycle.finish=function(action,phase,succeeded)
  finish(action,phase,succeeded)
- if not observed(action) or not enabled then return end
+ if not observed(action) or not (enabled or state.independentKindling) then return end
  local record=state.completionActions[action]
  assert(record and record[phase]=='begun' and succeeded,'native ignition completion phase did not finish once')
  record[phase]='finished';state.nativeCompletion[phase]=state.nativeCompletion[phase]+1
@@ -71,7 +74,7 @@ local function completionSettled()
   return
  end
  if state.case~='kindle-retry' and not restoring() then return end
- local count=enabled and state.attempts or 0
+ local count=(enabled or state.independentKindling) and state.attempts or 0
  assert(state.nativeCompletion.perform==count and state.nativeCompletion.complete==(selection.kind=='sp' and count or 0)
   and state.nativeCompletion.flush==count,'native ignition completion counts differ from real attempts')
  for _,record in pairs(state.completionActions) do assert(record.flushed,'native ignition completion did not settle before reader') end
@@ -281,6 +284,10 @@ function Client.tick(player,case)
      end
     end
     if state.editor then assert(PZSurvivorToolkit.ActionQueueFire.supports(action),'ignition action not audited') end
+    if enabled and not state.editor and spec.class=='ISLightFromKindle' then
+     assert(not hasP4 and PZSurvivorToolkit.ActionQueueFire.ownsDisabledKindling(action),
+      'editor-off campfire action lost its original native preparation')
+    end
     if not state.first then state.first=action end
     if action~=state.first then
      local before=tailIndex and i<tailIndex
@@ -414,8 +421,10 @@ function Client.tick(player,case)
   print('[FIRE_TEST] IGNITION_DIAG '..JSON.encode({case=case,trial=receipt.trial,attempts=state.attempts,retryBeforeReturns=state.retryBeforeReturns,
    pickupIds=sorted(state.pickup),returnIds=sorted(state.returns),tailProgress=state.tailProgress,returnedBeforeTail=state.returnedBeforeTail}))
   priorTailFailure=priorTailFailure or not receipt.tailRead
-  if spec.retry and state.attempts<2 or Test.requireLit(case) and not receipt.lit then
-   assert(receipt.trial<Test.trialLimit(case),'successful native kindling evidence absent after valid trials')
+  local needsBrokenStick=enabled and not state.editor and spec.retry
+  local retryMissing=spec.retry and (state.attempts<2 or needsBrokenStick and not receipt.resources[2].consumed)
+  if retryMissing or Test.requireLit(case) and not receipt.lit then
+   assert(receipt.trial<Test.trialLimit(case),'required native kindling outcome absent after valid trials')
    restoreSettings(player);reset(case);return
   end
   local reason
@@ -432,6 +441,7 @@ function Client.tick(player,case)
    tokenCancelled=state.first.toolkitQueueOperation and state.first.toolkitQueueOperation.toolkitCancelled==true or false,
    tidyReturns={},petrolBeforeTail=state.petrolBeforeTail,petrolReturns={}}
   if spec.stop then result.stopDelta=state.stopDelta end
+  if state.independentKindling then result.independentKindling=true end
   if case=='kindle-retry' or restoring() and selection.kind=='sp' then result.nativeCompletion=state.nativeCompletion end
   if restoring() and selection.kind=='mp' then result.petrolAuthority=assert(state.petrolAuthority) end
   for _,id in ipairs(sorted(state.petrolReturns)) do result.petrolReturns[#result.petrolReturns+1]=state.petrolReturns[id] end

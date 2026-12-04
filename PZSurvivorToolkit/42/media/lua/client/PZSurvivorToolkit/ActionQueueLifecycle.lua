@@ -78,7 +78,9 @@ local function generationMatches(queue, action, generation)
 end
 local function enabled(action)
     local media=Toolkit.ActionQueueMedia
+    local fire = Toolkit.ActionQueueFire
     return Toolkit.Settings and Toolkit.Settings.actionQueue() or media and media.tracks(action)
+        or fire and fire.ownsDisabledKindling and fire.ownsDisabledKindling(action)
 end
 
 local function owned(queue, action)

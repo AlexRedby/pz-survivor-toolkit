@@ -536,9 +536,14 @@ local function expand(character, saved)
         addReturn(character, saved, first.item, saved.items[1])
     end
 end
-local function enqueue(character, entry, ...)
+local function enqueue(character, entry, independent, ...)
     local saved, reason = snapshot(character, entry.mode, ...)
-    if not saved then return nil, reason end
+    if not saved then return nil, independent and "unsupported" or reason end
+    if independent then
+        local queue = ISTimedActionQueue.getTimedActionQueue(character)
+        Toolkit.ActionQueue.updateOperationState(queue)
+        saved.independentKindling = true
+    end
     saved.token = {}
     snapshots[saved] = seal(saved)
     local command = Operations.command(character, expand, saved, {fields = {toolkitWorldOperation = "fire", toolkitWorldTarget = saved.object, toolkitActionLabel = saved.fuel and "ContextMenu_DestroyForFuel" or "ContextMenu_Light_fire"}})
@@ -547,12 +552,19 @@ local function enqueue(character, entry, ...)
     return Operations.runWith(saved.token, ISTimedActionQueue.add, command)
 end
 local function enabled() return Toolkit.Settings.actionQueue() and helpersSafe() end
+
+local function independentKindling(mode, _, _, _, class)
+    return mode == "onLightFromKindle" and not Toolkit.Settings.actionQueue()
+        and (class == nil or class == ISLightFromKindle) and helpersSafe()
+        and Toolkit.ActionQueue and Toolkit.ActionQueue.updateOperationState
+end
 for _, mode in ipairs({"onAddFuel", "onAddAllFuel", "onAddMultipleFuel", "onLightFromLiterature", "onLightFromPetrol", "onLightFromKindle"}) do
     local callback = ISCampingMenu[mode]
     trusted = trusted and nativeClosure(callback, "ISCampingMenu.lua")
     local entry = {mode = mode, native = callback}
     local wrapper = function(character, ...)
-        if not enabled() then
+        local independent = independentKindling(mode, ...)
+        if not independent and not enabled() then
             if mode == "onLightFromPetrol" and helpersSafe() then
                 local saved = snapshot(character, mode, ...)
                 if saved then
@@ -561,7 +573,7 @@ for _, mode in ipairs({"onAddFuel", "onAddAllFuel", "onAddMultipleFuel", "onLigh
             end
             return callback(character, ...)
         end
-        local result, reason = enqueue(character, entry, ...)
+        local result, reason = enqueue(character, entry, independent, ...)
         if reason == "unsupported" then return callback(character, ...) end
         return result
     end
@@ -571,8 +583,9 @@ end
 local queueActions = ISTimedActionQueue.queueActions
 ISTimedActionQueue.queueActions = function(character, callback, ...)
     local entry = callbacks[callback]
-    if entry and enabled() and ISCampingMenu[entry.mode] == entry.wrapper then
-        local result, reason = enqueue(character, entry, ...)
+    local independent = entry and independentKindling(entry.mode, ...)
+    if entry and (independent or enabled()) and ISCampingMenu[entry.mode] == entry.wrapper then
+        local result, reason = enqueue(character, entry, independent, ...)
         if reason == "unsupported" then return queueActions(character, entry.native, ...) end
         return result
     end
@@ -612,27 +625,42 @@ function Fire.supports(action)
     end
     return (action.campfire or action.fireplace or action.bbq) == saved.target
 end
--- Java rebinds direct action fields; native queueList retains the original item reference.
-local function unchangedReturn(member, saved, record, inventory)
+-- An editor-off menu admission owns its stock retry and returns, without edit permissions.
+function Fire.ownsDisabledKindling(action)
+    local record = records[action]
+    return record and record.saved.independentKindling == true and record.class == ISLightFromKindle
+        and not record.token.toolkitCancelled and Fire.supports(action)
+end
+
+-- Native start can witness a rebound item while it still belongs to the actor.
+local function unchangedReturn(member, saved, record, inventory, liveItem)
     if not saved or member.action or member.started or (member.transactionId or 0) ~= 0
         or member.character ~= record.character or member.toolkitQueueOperation ~= record.token or saved.token ~= record.token
         or member.srcContainer ~= inventory or saved.inventory ~= inventory or member.destContainer ~= saved.source
         or saved.source == inventory or not member.allowMissingItems or not instanceof(member.item, "InventoryItem")
         or member.item:getID() ~= saved.id or member.item:getFullType() ~= saved.kind
         or not nativeReturn(member) then return false end
-    local contract, id = Definitions.inspect(member)
-    return id == "native.ISInventoryTransferAction" and contract and contract.knownInputs ~= false and contract.cancelWaiting
-        and type(member.queueList) == "table" and #member.queueList == 1
-        and type(member.queueList[1]) == "table" and type(member.queueList[1].items) == "table"
-        and #member.queueList[1].items == 1 and member.queueList[1].items[1] == saved.batchItem
-        and saved.batchItem:getID() == saved.id and saved.batchItem:getFullType() == saved.kind
+    if record.saved.independentKindling then
+        -- Retiring an absent native menu input doesn't need an editor permission.
+        if instanceof(member.item, "InventoryContainer") then return false end
+    else
+        local contract, id = Definitions.inspect(member)
+        if id ~= "native.ISInventoryTransferAction" or not contract or contract.knownInputs == false or not contract.cancelWaiting then
+            return false
+        end
+    end
+    if type(member.queueList) ~= "table" or #member.queueList ~= 1 or type(member.queueList[1]) ~= "table"
+        or type(member.queueList[1].items) ~= "table" or #member.queueList[1].items ~= 1 then return false end
+    local item = member.queueList[1].items[1]
+    return (item == saved.batchItem or record.saved.independentKindling and liveItem and item == liveItem)
+        and item:getID() == saved.id and item:getFullType() == saved.kind
 end
 -- A missing native return must not merge with the next live return before its MP start.
 function Fire.skipUnavailableReturns(queue, action)
     local record = records[action]
-    if not Toolkit.Settings.actionQueue() or queue.current ~= action or queue.queue[1] ~= action
-        or ISTimedActionQueue.queues[action.character] ~= queue or not Fire.supports(action)
-        or record.token.toolkitCancelled then return end
+    if not record or (not Toolkit.Settings.actionQueue() and not record.saved.independentKindling)
+        or queue.current ~= action or queue.queue[1] ~= action or ISTimedActionQueue.queues[action.character] ~= queue
+        or record.token.toolkitCancelled or not Fire.supports(action) then return end
     local inventory = action.character:getInventory()
     while queue.queue[2] do
         local member = queue.queue[2]
@@ -658,8 +686,9 @@ for _, class in ipairs({ISAddFuelAction, ISLightFromLiterature, ISLightFromPetro
             if isClient() and queue and queue.current == action and queue.queue[1] == action and not record.token.toolkitCancelled then
                 for _, member in ipairs(queue.queue) do
                     local saved = returns[member]
-                    if unchangedReturn(member, saved, record, inventory) and inventory:getItemById(saved.id) == member.item then
-                        saved.item = member.item
+                    local liveItem = saved and inventory:getItemById(saved.id)
+                    if liveItem and member.item == liveItem and unchangedReturn(member, saved, record, inventory, liveItem) then
+                        saved.item, saved.batchItem = liveItem, member.queueList[1].items[1]
                     end
                 end
             end
@@ -767,5 +796,5 @@ end, function(parent, child)
         or child.plank ~= parent.plank or child.onStartFunc or child.onCompleteFunc or child.onCancelFunc then return false end
     records[child] = actionRecord(child, records[parent].saved, ISLightFromKindle, parent.character)
     return Fire.supports(child), "before-returns"
-end, true)
+end, true, Fire.ownsDisabledKindling)
 return Fire

@@ -336,11 +336,13 @@ function Operations.deferCompletion(queue, action)
 end
 
 -- Shared completion is enabled per producer after its native SP/Host child-order gates.
-function Operations.registerProducer(id, supports, acceptsChild, sharedLifecycle)
+function Operations.registerProducer(id, supports, acceptsChild, sharedLifecycle, independent)
     assert(type(id) == "string" and type(supports) == "function" and type(acceptsChild) == "function")
     assert(not producers[id], "duplicate action producer: " .. id)
     assert(sharedLifecycle == nil or type(sharedLifecycle) == "boolean")
-    producers[id] = {supports = supports, acceptsChild = acceptsChild, sharedLifecycle = sharedLifecycle == true}
+    assert(independent == nil or type(independent) == "function")
+    producers[id] = {supports = supports, acceptsChild = acceptsChild,
+        sharedLifecycle = sharedLifecycle == true, independent = independent}
 end
 
 local function producerFor(action)
@@ -353,7 +355,8 @@ function Operations.perform(action, callback, ...)
     local Craft = PZSurvivorToolkit.ActionQueueCraft
     local Settings = PZSurvivorToolkit.Settings
     local producer = producerFor(action)
-    if (Settings and not Settings.actionQueue()) or (not producer and (not Craft or not Craft.supports(action))) then
+    if (Settings and not Settings.actionQueue() and not (producer and producer.independent and producer.independent(action)))
+        or (not producer and (not Craft or not Craft.supports(action))) then
         return callback(action, ...)
     end
     local lifecycle = PZSurvivorToolkit.ActionQueueLifecycle

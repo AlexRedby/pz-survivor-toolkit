@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.95
+
+- With the queue editor disabled, campfire kindling retries now run before borrowed tools return and later actions start. A forced stop leaves the actual items where they are.
+
 ### 0.2.94
 
 - In single-player with the queue editor disabled, successful charcoal grill or fireplace kindling now completes normally and returns the borrowed notched plank and stick to their original containers.
