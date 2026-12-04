@@ -23,8 +23,12 @@ def evidence(case, kind='sp'):
     for n, (role, name) in enumerate([('tool', spec['kind'])] + S.AUXILIARY):
         prep['resources'].append(dict(role=role, kind=name, id=prep[role], condition=1 if n == 0 else 100,
                                       initialUses=spec.get('uses', 0) if n == 0 else 0))
+    if spec.get('worn'):
+        prep.update(wornSlot=spec['worn'], wornClass=spec['cls'])
+        if spec.get('contents'):
+            prep['content'] = dict(id=106, kind='Base.Eraser', condition=10, count=1, inside=True)
     output = dict(id=105, kind='Base.EmptySandbag', count=1, root=True, condition=1, empty=True) if last else None
-    def snap(spent, burning, primary, read=False):
+    def snap(spent, burning, primary, read=False, worn=True):
         rows = []
         for n, entry in enumerate(prep['resources']):
             absent = n == 0 and last and spent
@@ -34,10 +38,15 @@ def evidence(case, kind='sp'):
                              condition=False if absent else entry['condition'],
                              uses=spec.get('uses', 0)-int(spent) if n == 0 and not fluid else 0,
                              amount=amount, fluid=spec['fluid'] if fluid and amount else False))
-        return dict(fire=[dict(x=20, y=30+n, z=0, burning=burning, objects=int(burning)) for n in range(spec.get('fires', 1))],
+        value = dict(fire=[dict(x=20, y=30+n, z=0, burning=burning, objects=int(burning)) for n in range(spec.get('fires', 1))],
                     resources=rows, outputs=[output] if output and spent else [], primary=primary, secondary=103, tailRead=read)
+        if spec.get('worn'):
+            value['worn'] = dict(slot=spec['worn'], slotItem=101 if worn else False, worn=worn,
+                                 contents=[copy.deepcopy(prep['content'])] if spec.get('contents') else [])
+            value['worn']['class'] = spec['cls']
+        return value
     before = snap(False, True, 102)
-    after = snap(spent, stop, 101 if stop else 102, not stop)
+    after = snap(spent, stop, 101 if stop else 102, not stop, worn=not stop)
     prep['baseline'] = before
     result = dict(id=case, trial=1, status='passed', actionType='ISPutOutFire', nativeDuration=50,
                   editor=prep['editor'], usesPerSquare=prep['usesPerSquare'], menu=True, cursor=True, noWalk=True, noP4=True,
@@ -46,8 +55,10 @@ def evidence(case, kind='sp'):
                   stopDelta=.01 if stop else False, tailSnapshot=False if stop else snap(True, False, 102),
                   boundaries=[dict(phase='stop', succeeded=True)] if stop else
                              [dict(phase='perform', succeeded=True)] + ([] if kind == 'mp' else [dict(phase='complete', succeeded=True)]),
-                  bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101),
+                  bodyEffect=False if stop or kind == 'mp' else snap(True, False, 105 if last else 101, worn=False),
                   authorityCompletion=False, invalidation=False)
+    if spec.get('worn'):
+        result.update(wornRestoreCount=int(spent), wornRestoreBeforeTail=spent)
     if spent and kind == 'mp':
         result['authorityCompletion'] = dict(transaction=1, kind='ISPutOutFire', token='12345678-1234-1234-1234-123456789abc',
                                               completed=True, nativeRemoved=True)
@@ -119,6 +130,30 @@ class FireSuppressantVerifierTests(unittest.TestCase):
             with self.subTest(case=case): self.assertTrue(verify(args))
         args = evidence('extinguish-water-bottle')
         args[1]['after']['resources'][0].update(count=0, root=False, condition=False)
+        self.assertTrue(verify(args))
+
+    def test_worn_return_is_exact_and_precedes_reader_without_losing_backpack_contents(self):
+        for case in ('extinguish-water-worn-canteen', 'extinguish-water-worn-canteen-editor-off', 'extinguish-water-worn-hydration'):
+            for field, value in (('slot', 'base:head'), ('slotItem', 999), ('worn', False), ('class', 'InventoryItem')):
+                args = copy.deepcopy(evidence(case, 'mp'))
+                args[1]['tailSnapshot']['worn'][field] = value
+                with self.subTest(case=case, field=field): self.assertTrue(verify(args))
+            for field, value in (('wornRestoreCount', 0), ('wornRestoreBeforeTail', False)):
+                args = copy.deepcopy(evidence(case))
+                args[1][field] = value
+                with self.subTest(case=case, field=field): self.assertTrue(verify(args))
+        for mutation in ('missing', 'replaced', 'condition', 'outside', 'duplicate', 'extra'):
+            args = copy.deepcopy(evidence('extinguish-water-worn-hydration'))
+            contents = args[1]['after']['worn']['contents']
+            if mutation == 'missing': contents.clear()
+            elif mutation == 'replaced': contents[0]['id'] = 999
+            elif mutation == 'condition': contents[0]['condition'] = 0
+            elif mutation == 'outside': contents[0]['inside'] = False
+            elif mutation == 'duplicate': contents[0]['count'] = 2
+            elif mutation == 'extra': contents.append(dict(contents[0], id=999))
+            with self.subTest(mutation=mutation): self.assertTrue(verify(args))
+        args = evidence('extinguish-water-worn-canteen-stop')
+        args[1]['after']['worn'].update(slotItem=101, worn=True)
         self.assertTrue(verify(args))
 
     def test_foreign_p4_and_non_host_profiles_are_rejected(self):

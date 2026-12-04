@@ -4,6 +4,10 @@ local F={cases={
  ['extinguish-water-bucket']={kind='Base.BucketEmpty',fluid='TaintedWater',amount=2.5,fires=2},
  ['extinguish-water-editor-off']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,editor=false},
  ['extinguish-water-stop']={kind='Base.WaterBottle',fluid='Water',amount=1,stop=true},
+ ['extinguish-water-worn-canteen']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing'},
+ ['extinguish-water-worn-canteen-editor-off']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing',editor=false},
+ ['extinguish-water-worn-canteen-stop']={kind='Base.CanteenCowboy',fluid='Water',amount=1.5,worn='base:satchel',class='Clothing',stop=true},
+ ['extinguish-water-worn-hydration']={kind='Base.Bag_HydrationBackpack',fluid='Water',amount=2,worn='base:back',class='InventoryContainer',contents=true},
  ['extinguish-sandbag']={kind='Base.Sandbag',uses=3},
  ['extinguish-dirtbag-last']={kind='Base.Dirtbag',uses=1,last=true},
  ['extinguish-gravelbag-editor-off']={kind='Base.Gravelbag',uses=3,editor=false},
@@ -45,9 +49,43 @@ function F.snapshot(p,ids)
  end)
  table.sort(outputs,function(a,b)return a.id<b.id end)
  local book=root:getItemById(ids.book)
- return{fire=F.fire(ids),resources=rows,outputs=outputs,primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,
+ local value={fire=F.fire(ids),resources=rows,outputs=outputs,primary=p:getPrimaryHandItem()and p:getPrimaryHandItem():getID()or false,
   secondary=p:getSecondaryHandItem()and p:getSecondaryHandItem():getID()or false,
   tailRead=book~=nil and book:getAlreadyReadPages()==book:getNumberOfPages()}
+ if ids.wornSlot then
+  local tool=root:getItemById(ids.tool);local slot=tool and(ids.wornClass=='Clothing'and tool:getBodyLocation()or tool:canBeEquipped());local slotItem=slot and p:getWornItem(slot)
+  local contents={}
+  if tool and instanceof(tool,'InventoryContainer')then
+   visit(tool:getItemContainer(),function(item,container)
+    local count=0;visit(root,function(other)if other:getID()==item:getID()then count=count+1 end end)
+    contents[#contents+1]={id=item:getID(),kind=item:getFullType(),condition=item:getCondition(),count=count,inside=container==tool:getItemContainer()}
+   end)
+   table.sort(contents,function(a,b)return a.id<b.id end)
+  end
+  value.worn={slot=ids.wornSlot,slotItem=slotItem and slotItem:getID()or false,
+   worn=tool~=nil and p:getWornItems():contains(tool),class=tool and instanceof(tool,ids.wornClass)and ids.wornClass or false,contents=contents}
+ end
+ return value
+end
+function F.initializeLoadout(p,ids)
+ if not ids.wornSlot then return end
+ local tool=assert(p:getInventory():getItemById(ids.tool))
+ local slot=ids.wornClass=='Clothing'and tool:getBodyLocation()or tool:canBeEquipped()
+ p:setWornItem(slot,tool)
+ if isClient()then sendClothing(p,slot,tool)end
+end
+-- Frozen receipts retain the proved state; release only fixture-owned slots
+-- after verification so later cases can reuse the same disposable actor.
+function F.cleanupLoadout(p,ids)
+ if not ids.wornSlot then return end
+ local tool=assert(p:getInventory():getItemById(ids.tool))
+ local slot=ids.wornClass=='Clothing'and tool:getBodyLocation()or tool:canBeEquipped()
+ local worn=p:getWornItem(slot)
+ assert(not worn or worn==tool,'fixture cleanup encountered a foreign worn item')
+ if worn then
+  p:setWornItem(slot,nil)
+  if isClient()or isServer()then sendClothing(p,slot,nil)end
+ end
 end
 function F.prepare(p,case,target,proof,trial)
  assert(not isClient()and not sessions[p:getUsername()],'duplicate suppressant preparation')
@@ -70,6 +108,17 @@ function F.prepare(p,case,target,proof,trial)
   fc:Empty();fc:addFluid(Fluid[spec.fluid],spec.amount)
   assert(not instanceof(tool,'DrainableComboItem')and tool:isWaterSource(),'ordinary fluid source differs')
  else assert(instanceof(tool,'DrainableComboItem'),'stock sack class differs');tool:setCurrentUses(spec.uses)end
+ if spec.worn then
+  assert(instanceof(tool,spec.class),'worn water class differs')
+  local slot=spec.class=='Clothing'and tool:getBodyLocation()or tool:canBeEquipped()
+  assert(tostring(slot)==spec.worn and not p:getWornItem(slot),'worn water slot differs or occupied')
+  ids.wornSlot=spec.worn;ids.wornClass=spec.class
+  if spec.contents then
+   local content=assert(tool:getItemContainer():AddItem('Base.Eraser'))
+   ids.content={id=content:getID(),kind=content:getFullType(),condition=content:getCondition(),count=1,inside=true}
+  end
+  F.initializeLoadout(p,ids)
+ end
  ids.resources[1].initialUses=spec.uses or 0
  ids.usesPerSquare=spec.fluid and 10 or 1
  assert(ZomboidGlobals.fireFightingFluidContainerMillilitresPerUse==100,'stock water debit changed')
@@ -93,6 +142,7 @@ function F.prepare(p,case,target,proof,trial)
  end
  ids.baseline=F.snapshot(p,ids)
  if isServer()then for _,entry in ipairs(ids.resources)do sendAddItemToContainer(root,assert(root:getItemById(entry.id)))end end
+ if isServer()and ids.wornSlot then sendClothing(p,spec.class=='Clothing'and tool:getBodyLocation()or tool:canBeEquipped(),tool)end
  sessions[p:getUsername()]={ids=ids,player=p}
  print('[FIRE_TEST] PREPARED '..J.encode(ids));return ids
 end
@@ -119,8 +169,13 @@ function F.verify(p,case)
    or output.condition~=1 or not output.empty then return nil,'exact stock empty sack output differs'end
  elseif #value.outputs~=0 then return nil,'unexpected empty sack output'end
  if value.primary~=(spec.stop and ids.tool or ids.oldPrimary)or value.secondary~=ids.oldSecondary or value.tailRead~=(not spec.stop)then return nil,'suppressant grip/reader authority differs'end
+ if spec.worn then
+  local wanted={slot=spec.worn,slotItem=not spec.stop and ids.tool or false,worn=not spec.stop,class=spec.class,contents=spec.contents and{ids.content}or{}}
+  if not F.same(value.worn,wanted)then return nil,'exact suppressant worn slot/contents differ'end
+ end
  local result={case=case,trial=1,before=ids.baseline,after=value,authority=not isClient()}
  print('[FIRE_TEST] AUTHORITY '..J.encode(result));sessions[p:getUsername()]=nil
+ F.cleanupLoadout(p,ids)
  if spec.stop then for _,position in ipairs(ids.fires)do if isServer()then stopFire(F.square(position))else F.square(position):stopFire()end end end
  return result
 end

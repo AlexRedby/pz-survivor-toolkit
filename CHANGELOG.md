@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.88
+
+- After extinguishing a ground fire, restore the previous grip and rewear the same canteen or hydration pack. The pack keeps its contents. An early stop leaves the water source in hand.
+
 ### 0.2.87
 
 - Restore the previous grip after extinguishing ground fires with carried water or a sand, dirt or gravel sack. A depleted sack becomes the native empty sack before the grip returns.

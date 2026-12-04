@@ -42,7 +42,7 @@ assert(T.ActionQueueLifecycle.registerObserver(key,{
  end
 }))
 function C.tick(p,case)
- if not s then s={case=case,phase='prepare',since=getTimestampMs(),boundaries={},restoreActions={}}end
+ if not s then s={case=case,phase='prepare',since=getTimestampMs(),boundaries={},restoreActions={},wearActions={}}end
  assert(s.case==case and getTimestampMs()-s.since<180000,'extinguish phase deadline '..s.phase)
  local spec=F.cases[case]
  if s.phase=='prepare'then
@@ -64,6 +64,7 @@ function C.tick(p,case)
    p:setPrimaryHandItem(assert(root:getItemById(ids.oldPrimary)))
    p:setSecondaryHandItem(assert(root:getItemById(ids.oldSecondary)))
    book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+   if F.initializeLoadout then F.initializeLoadout(p,ids)end
    s.loadoutReady=true;return
   end
   if not F.same(current,ids.baseline)then
@@ -116,11 +117,19 @@ function C.tick(p,case)
    assert(not spec.stop and not spec.noop,'no-effect extinguish queued an equipment return')
    settled(p);s.restoreActions[current]=true;s.restoreBeforeTail=not s.tail:isStarted()
   end
+  if ids.wornSlot and current and current.Type=='ISWearClothing'and current.item and current.item:getID()==ids.tool
+   and current.action and current:isStarted()and current:getJobDelta()>0 then
+   assert(not spec.stop,'no-effect extinguish queued a worn return')
+   settled(p);s.wearActions[current]=true;s.wearBeforeTail=not s.tail:isStarted()
+  end
   if current==s.tail and s.tail.action and s.tail:isStarted()and s.tail:getJobDelta()>0 then
    s.tailProgress=true
    if not spec.noop then settled(p)end
    if not s.tailSnapshot then s.tailSnapshot=F.snapshot(p,ids)end
    local expectedGrip=(spec.stop or spec.noop)and ids.tool or ids.oldPrimary
+   if ids.wornSlot then
+    assert(s.tailSnapshot.worn.slotItem==ids.tool and s.tailSnapshot.worn.worn,'reader began before exact worn water return')
+   end
    if s.tailSnapshot.primary~=expectedGrip then
     local payment=isClient()and T.ActionQueueAcknowledgements.extinguishPayment(s.body,s.ack)or false
     error('reader began before exact old grip restoration for '..s.case..': '..J.encode({
@@ -145,7 +154,13 @@ function C.tick(p,case)
    tailSnapshot=s.tailSnapshot or false,bodyEffect=s.effect or false,boundaries=s.boundaries,
    authorityCompletion=s.authorityCompletion or false,stopDelta=s.stopDelta or false,
    invalidation=s.invalidated or false,toolSurvives=s.after.resources[1].count==1,authorityVerified=true}
+  if s.ids.wornSlot then
+   local wears=0;for _ in pairs(s.wearActions)do wears=wears+1 end
+   assert(wears==(spec.stop and 0 or 1),'native worn-water return count differs')
+   result.wornRestoreCount=wears;result.wornRestoreBeforeTail=s.wearBeforeTail==true
+  end
   raw(diagnostic,{case=case,trial=1,restoreCount=restores,toolSurvives=result.toolSurvives})
+  if F.cleanupLoadout then F.cleanupLoadout(p,s.ids)end
   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(true)
   s=nil;return result
  end

@@ -903,6 +903,11 @@ local function observe(action)
                 member.beforeOther=ref(opposite and opposite.item)
                 member.otherRevision=revision(actor,not member.primary,false)
             end
+            local binding=episode.target.binding
+            if binding and binding.captureWorn and actor:isEquippedClothing(item) then
+                member.wornSlot=binding.captureWorn(action,episode.target,item)
+                if not member.wornSlot then return end
+            end
             member.before=ref(previous and previous.item)
             member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
             member.revision=revision(actor,member.primary,member.shared)
@@ -916,7 +921,8 @@ local function observe(action)
                 if not actor:getWornItems():contains(item) then return false end
                 member.after=worn(actor);return true
             end
-            if hand(actor,member.primary)~=item or member.twoHands and hand(actor,not member.primary)~=item then return false end
+            if hand(actor,member.primary)~=item or member.twoHands and hand(actor,not member.primary)~=item
+                or member.wornSlot and actor:getWornItem(member.wornSlot)~=nil then return false end
             member.afterOther=ref(hand(actor,not member.primary));member.prepared=true;return true
         end,
     })
@@ -1082,6 +1088,51 @@ local function keepWorkTool(episode,member,parent,requested,item)
     Toolkit.ActionQueueOperations.adopt(resume,parent.toolkitQueueOperation)
     if Toolkit.ActionQueueSettlement.inheritCleanup(resume,parent) then ISTimedActionQueue.add(resume) end
 end
+local wornItemChoices={ISEquipWeaponAction=true,ISUnequipAction=true,ISWearClothing=true,
+    ISInventoryTransferAction=true,ISDropWorldItemAction=true,ISAttachItemHotbar=true}
+
+local function wornReturnConflict(episode,member)
+    local slot=member.wornSlot
+    local group=episode.actor:getBodyLocationGroup()
+    for _,pending in ipairs(episode.queue.queue) do
+        if pending.toolkitQueueOperation~=episode.token then
+            local item=pending.item
+            if item and instanceof(item,'InventoryItem') then
+                if wornItemChoices[pending.Type] and same(item,member.item) then return true end
+                if pending.Type=='ISWearClothing' then
+                    local location=item:canBeEquipped()
+                    if (not location or location=='') and item:IsClothing() then location=item:getBodyLocation() end
+                    if not location or location=='' or location==slot or not group:getLocation(location)
+                        or group:isExclusive(slot,location)~=false then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function restoreWorn(episode,member,parent,grip)
+    local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
+    local actor,slot=episode.actor,member.wornSlot
+    local item=rootItem(episode,member.item)
+    if not item then return end
+    local returnSlot
+    returnSlot=command(episode,function()
+        local wear=ISWearClothing:new(actor,item)
+        local function available()
+            return live(episode) and settlement.earned(grip) and rootItem(episode,member.item)==item
+                and episode.target.binding.mayRestoreWorn(wear,episode.target,item,slot)
+                and not wornReturnConflict(episode,member)
+        end
+        if available() then
+            ownedChild(episode,returnSlot,wear,available,function() return {} end,
+                function() return actor:getWornItem(slot)==item end)
+        end
+    end)
+    ops.adopt(returnSlot,parent.toolkitQueueOperation)
+    if settlement.inheritCleanup(returnSlot,parent) then ISTimedActionQueue.add(returnSlot) end
+end
+
 local function restoreMember(episode,member,parent)
     local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
     if not live(episode) or not settlement.earned(member.handle) then return end
@@ -1234,6 +1285,7 @@ local function restoreMember(episode,member,parent)
         Toolkit.ActionQueueOperations.adopt(nextGrip,parent.toolkitQueueOperation)
         if settlement.inheritCleanup(nextGrip,parent) then ISTimedActionQueue.add(nextGrip) end
     end
+    if effect and member.wornSlot then restoreWorn(episode,member,parent,effect) end
     return effect
 end
 local function notEquipped(episode,loan)
@@ -1483,7 +1535,7 @@ end
 
 function Scrap.extinguisher(callback,actor,target,binding,...)
     local source='ActionQueueExtinguisherRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible'}) do
+    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible','captureWorn','mayRestoreWorn'}) do
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
     return runBoundTool('extinguisher',source,callback,actor,target,binding,...)

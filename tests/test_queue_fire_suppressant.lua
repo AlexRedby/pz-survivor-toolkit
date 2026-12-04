@@ -29,8 +29,11 @@ local function container()
   nextID=nextID+1
   local item={id=nextID,kind=kind,container=self,condition=1,uses=0,read=0}
   if kind=='Base.Sandbag'or kind=='Base.Dirtbag'or kind=='Base.Gravelbag'then item.class='DrainableComboItem'
-  elseif kind=='Base.EmptySandbag'then item.class='InventoryContainer';item.contents=container()
+  elseif kind=='Base.CanteenCowboy'then item.class='Clothing'
+  elseif kind=='Base.Bag_HydrationBackpack'or kind=='Base.EmptySandbag'then item.class='InventoryContainer';item.contents=container()
   else item.class='InventoryItem'end
+  function item:getBodyLocation()return 'base:satchel'end
+  function item:canBeEquipped()return 'base:back'end
   function item:getID()return self.id end
   function item:getFullType()return self.kind end
   function item:getCondition()return self.condition end
@@ -44,7 +47,7 @@ local function container()
   function item:setAlreadyReadPages(value)self.read=value end
   function item:getAlreadyReadPages()return self.read end
   function item:isWaterSource()return self.fluid and self.fluid.amount>=1 end
-  if kind=='Base.WaterBottle'or kind=='Base.BucketEmpty'or kind=='Base.CanteenCowboy'then
+  if kind=='Base.WaterBottle'or kind=='Base.BucketEmpty'or kind=='Base.CanteenCowboy'or kind=='Base.Bag_HydrationBackpack'then
    local fc={amount=0}
    function fc:Empty()self.amount=0;self.kind=nil end
    function fc:addFluid(kind,amount)self.kind=kind;self.amount=amount end
@@ -83,8 +86,12 @@ IsoFireManager={StartFire=function(_,sq,_,_,life)
  sq.burning=true;sq.objects[#sq.objects+1]=fire
 end}
 sendAddItemToContainer=function()end
+sendClothing=function()end
 local function actor()
- local p={inventory=container()}
+ local p={inventory=container(),worn={}}
+ function p:getWornItem(slot)return self.worn[slot]end
+ function p:setWornItem(slot,item)self.worn[slot]=item end
+ function p:getWornItems()return{contains=function(_,item)for _,value in pairs(self.worn)do if value==item then return true end end;return false end}end
  function p:getInventory()return self.inventory end
  function p:getUsername()return 'fixture' end
  function p:setGodMod()end
@@ -109,6 +116,14 @@ for _,network in ipairs({true,false})do
   local ids=F.prepare(p,case,{x=1,y=2,z=0},{},1)
   assert(#ids.fires==(spec.fires or 1)and #ids.baseline.outputs==0,'wrong native target/output baseline')
   local tool=assert(inv:getItemById(ids.tool))
+  if spec.worn then
+   assert(ids.baseline.worn.slotItem==ids.tool and ids.baseline.worn.worn)
+   -- Owning Host client initializes the exact slot after resource replication.
+   p:setWornItem(spec.worn,nil)
+   isClient=function()return true end;F.initializeLoadout(p,ids);isClient=function()return false end
+   assert(p:getWornItem(spec.worn)==tool,'owner loadout omitted exact worn source')
+   p:setWornItem(spec.worn,nil) -- native ISEquipWeaponAction.complete
+  end
   p:setPrimaryHandItem(tool)
   if spec.stop then
    inv:getItemById(ids.book):setAlreadyReadPages(20)
@@ -123,6 +138,19 @@ for _,network in ipairs({true,false})do
    assert(not F.verify(p,case),'authority accepted success before old grip/reader completion')
    p:setPrimaryHandItem(assert(inv:getItemById(ids.oldPrimary)))
    inv:getItemById(ids.book):setAlreadyReadPages(20)
+   if spec.worn then
+    assert(not F.verify(p,case),'authority accepted success before worn slot restoration')
+    p:setWornItem(spec.worn,tool)
+    if spec.contents then
+     local content=tool:getItemContainer():getItemById(ids.content.id)
+     content.condition=content.condition+1
+     assert(not F.verify(p,case),'authority accepted changed exact backpack content')
+     content.condition=content.condition-1
+     local extra=tool:getItemContainer():AddItem('Base.Eraser')
+     assert(not F.verify(p,case),'authority accepted additional backpack content')
+     remove(tool:getItemContainer(),extra)
+    end
+   end
    if spec.fluid then
     local amount=tool.fluid.amount;tool.fluid.amount=amount+.1
     assert(not F.verify(p,case),'authority accepted an incorrect exact fluid debit')
@@ -196,5 +224,35 @@ do
  proof.replacementId=replacement:getID()
  assert(binding.paid(body,target,started,'completed'),'exact authority replacement did not earn a return')
  assert(started.spent.id==tool:getID() and started.replacement==replacement)
+
+ -- A worn water source earns a slot only when it was worn on admission.
+ -- Native Wear must wait for the real grip and reject an occupied slot.
+ ItemTag={REPLACE_PRIMARY='replacePrimary',WEARABLE='wearable'}
+ ItemBodyLocation={SATCHEL='base:satchel',BACK='base:back'}
+ getClassSimpleName=function(item)return item.class end
+ p.isEquippedClothing=function(self,item)return self:getWornItems():contains(item)end
+ p.getClothingItem_Back=function(self)return self:getWornItem(ItemBodyLocation.BACK)end
+ PZSurvivorToolkit.ActionQueueClothing={clothingWornState=function(a,slot)
+  return true,a.character:getWornItem(slot)
+ end}
+ local canteen=inv:AddItem('Base.CanteenCowboy')
+ canteen:getFluidContainer():addFluid('Water',1.5)
+ canteen.getAttachedSlot=function()return -1 end
+ canteen.isBroken=function()return false end
+ canteen.isForceDropHeavyItem=function()return false end
+ canteen.hasTag=function()return false end
+ canteen.getCategory=function()return 'Clothing'end
+ local satchel=ItemBodyLocation.SATCHEL
+ p:setWornItem(satchel,canteen)
+ cursor.extinguisher=canteen
+ cursor:create(1,2,0)
+ local gear={character=p,item=canteen}
+ assert(binding.captureWorn(gear,target,canteen)==satchel)
+ p:setWornItem(satchel,nil);p:setPrimaryHandItem(canteen)
+ assert(not binding.mayRestoreWorn(gear,target,canteen,satchel))
+ p:setPrimaryHandItem(nil);p:setWornItem(satchel,lookalike)
+ assert(not binding.mayRestoreWorn(gear,target,canteen,satchel))
+ p:setWornItem(satchel,nil)
+ assert(binding.mayRestoreWorn(gear,target,canteen,satchel))
 end
 print('Fire suppressant client accepted only the exact replicated replacement for the paid original sack.')

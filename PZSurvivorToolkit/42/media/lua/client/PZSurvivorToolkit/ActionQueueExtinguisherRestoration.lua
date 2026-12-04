@@ -36,6 +36,43 @@ local function toolProfile(item)
     end
 end
 
+local wornWaterSources={
+    ['Base.CanteenCowboy']='Clothing',['Base.Bag_LeatherWaterBag']='Clothing',
+    ['Base.Bag_HydrationBackpack']='InventoryContainer',['Base.Bag_HydrationBackpack_Camo']='InventoryContainer',
+}
+
+local function waterSlot(target,item)
+    if target.uses~=10 or not sameTool(item,target) or item:getContainer()~=target.root
+        or item:isBroken() or item:getAttachedSlot()~=-1 or item:isForceDropHeavyItem() then return end
+    local class=wornWaterSources[target.input.kind]
+    if not class or getClassSimpleName(item)~=class or item:hasTag(ItemTag.REPLACE_PRIMARY) then return end
+    if class=='Clothing' then
+        if item:getCategory()=='Clothing' and not item:hasTag(ItemTag.WEARABLE)
+            and item:getBodyLocation()==ItemBodyLocation.SATCHEL then return ItemBodyLocation.SATCHEL end
+    elseif item:canBeEquipped()==ItemBodyLocation.BACK then return ItemBodyLocation.BACK end
+end
+
+local function captureWorn(action,target,item)
+    local actor=target.actor
+    local slot=waterSlot(target,item)
+    local back=actor:getClothingItem_Back()
+    if not slot or actor:getPrimaryHandItem()==item or actor:getSecondaryHandItem()==item
+        or back and back:hasTag(ItemTag.REPLACE_PRIMARY) then return end
+    local inspect=Toolkit.ActionQueueClothing.clothingWornState
+    if not Proof.closure(inspect,'ActionQueueClothing.lua') then return end
+    local safe,worn=inspect(action,slot)
+    if safe and worn==item then return slot end
+end
+
+local function mayRestoreWorn(action,target,item,slot)
+    local actor=target.actor
+    if waterSlot(target,item)~=slot or actor:getPrimaryHandItem()==item or actor:getSecondaryHandItem()==item then return false end
+    local inspect=Toolkit.ActionQueueClothing.clothingWornState
+    if not Proof.closure(inspect,'ActionQueueClothing.lua') then return false end
+    local safe,worn=inspect(action,slot)
+    return safe and not worn
+end
+
 local function preparation(action,target)
     if action.Type=='ISEquipWeaponAction' and action.primary==true and not action.twoHands
         and not action.fromHotbar and not action.alwaysTurnOn and sameTool(action.item,target) then return 'gear' end
@@ -271,6 +308,7 @@ function Extinguisher.install()
 
     local binding={callback=callback,class=class,body='ISPutOutFire',methods=methods,
         preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,
+        captureWorn=captureWorn,mayRestoreWorn=mayRestoreWorn,
         observeCompleting=observeCompleting,observeCompleted=observeCompleted,paid=paid,resultVisible=resultVisible}
     local wrapper,watch
     wrapper=function(self,x,y,z,...)
@@ -282,14 +320,16 @@ function Extinguisher.install()
         local root,tool=actor:getInventory(),self.extinguisher
         if not fire.isExtinguisher(tool) or not root:contains(tool) then tool=fire.getExtinguisher(actor) end
         local uses,replacement=toolProfile(tool)
-        if not uses or tool:getContainer()~=root or actor:getPrimaryHandItem()==tool
-            or uses==10 and actor:isEquippedClothing(tool) then
+        if not uses or tool:getContainer()~=root or actor:getPrimaryHandItem()==tool then
             return callback(self,x,y,z,...)
         end
         local area=self:getSquares(self:getTopLeftOfSquares(x,y,z))
         if #area==0 then return callback(self,x,y,z,...) end
         local target={actor=actor,root=root,object=area[1],square=area[1],area=area,
             uses=uses,replacementType=replacement,input={item=tool,id=tool:getID(),kind=tool:getFullType()}}
+        if uses==10 and actor:isEquippedClothing(tool) and not waterSlot(target,tool) then
+            return callback(self,x,y,z,...)
+        end
         return scrap.extinguisher(callback,actor,target,binding,self,x,y,z,...)
     end
     cursor.create=wrapper

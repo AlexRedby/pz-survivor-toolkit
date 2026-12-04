@@ -9,6 +9,10 @@ PROFILES = {
     'extinguish-water-bucket': dict(kind='Base.BucketEmpty', fluid='TaintedWater', amount=2.5, fires=2),
     'extinguish-water-editor-off': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, editor=False),
     'extinguish-water-stop': dict(kind='Base.WaterBottle', fluid='Water', amount=1, stop=True),
+    'extinguish-water-worn-canteen': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, worn='base:satchel', cls='Clothing'),
+    'extinguish-water-worn-canteen-editor-off': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, worn='base:satchel', cls='Clothing', editor=False),
+    'extinguish-water-worn-canteen-stop': dict(kind='Base.CanteenCowboy', fluid='Water', amount=1.5, worn='base:satchel', cls='Clothing', stop=True),
+    'extinguish-water-worn-hydration': dict(kind='Base.Bag_HydrationBackpack', fluid='Water', amount=2, worn='base:back', cls='InventoryContainer', contents=True),
     'extinguish-sandbag': dict(kind='Base.Sandbag', uses=3),
     'extinguish-dirtbag-last': dict(kind='Base.Dirtbag', uses=1, last=True),
     'extinguish-gravelbag-editor-off': dict(kind='Base.Gravelbag', uses=3, editor=False),
@@ -31,11 +35,17 @@ def _near(value, wanted):
     return type(value) in (int, float) and math.isfinite(value) and abs(value-wanted) <= .00001
 
 
-def _snapshot(value, prep, spec, spent, burning, primary, read, output):
-    if (type(value) is not dict or set(value) != {'fire', 'resources', 'outputs', 'primary', 'secondary', 'tailRead'}
+def _snapshot(value, prep, spec, spent, burning, primary, read, output, worn=True):
+    if (type(value) is not dict or set(value) != {'fire', 'resources', 'outputs', 'primary', 'secondary', 'tailRead'} | ({'worn'} if spec.get('worn') else set())
             or not same(value['primary'], primary) or not same(value['secondary'], prep['oldSecondary'])
             or not same(value['tailRead'], read)):
         return False
+    if spec.get('worn'):
+        expected = dict(slot=spec['worn'], slotItem=prep['tool'] if worn else False,
+                        worn=worn, contents=[prep['content']] if spec.get('contents') else [])
+        expected['class'] = spec['cls']
+        if not same(value['worn'], expected):
+            return False
     fires = value['fire']
     if type(fires) is not list or len(fires) != spec.get('fires', 1):
         return False
@@ -85,6 +95,19 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
         ids.append(entry['id'])
     if len(set(ids)) != len(ids):
         issues.append('Suppressant duplicate resource identity')
+    if spec.get('worn'):
+        if prep.get('wornSlot') != spec['worn'] or prep.get('wornClass') != spec['cls']:
+            issues.append('Suppressant exact prepared worn slot/class differs')
+        if spec.get('contents'):
+            content = prep.get('content')
+            if (type(content) is not dict or set(content) != {'id', 'kind', 'condition', 'count', 'inside'}
+                    or type(content.get('id')) is not int or content['id'] in ids
+                    or content.get('kind') != 'Base.Eraser' or type(content.get('condition')) is not int
+                    or content['condition'] <= 0 or not same(content.get('count'), 1) or content.get('inside') is not True):
+                return ['Suppressant exact prepared backpack content differs'], outcome, None
+            ids.append(content['id'])
+        elif 'content' in prep:
+            issues.append('Unexpected suppressant prepared contents')
     existing = prep.get('existingOutputs')
     # Empty native Lua maps serialize as either an empty object or empty array.
     if not (existing == [] or type(existing) is dict and all(type(k) is str and re.fullmatch(r'-?[0-9]+', k) and v is True for k, v in existing.items())):
@@ -108,6 +131,8 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
                     usesPerSquare=10 if spec.get('fluid') else 1, menu=True, cursor=True, noWalk=True, noP4=True,
                     actionProgress=True, tailProgress=not stop, restoreCount=int(spent), restoreBeforeTail=spent,
                     authorityVerified=True, toolSurvives=not last, invalidation=False)
+    if spec.get('worn'):
+        expected.update(wornRestoreCount=int(spent), wornRestoreBeforeTail=spent)
     if any(not same(result.get(k), v) for k, v in expected.items()):
         issues.append('Suppressant native producer/progress/return evidence differs')
     after = result.get('after')
@@ -128,7 +153,7 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
             or not same(result.get('before'), prep.get('baseline')) or not same(receipt.get('before'), prep.get('baseline'))):
         issues.append('Suppressant exact initial hands/root/fire differ')
     primary = prep['tool'] if stop else prep['oldPrimary']
-    if (not _snapshot(after, prep, spec, spent, stop, primary, not stop, output)
+    if (not _snapshot(after, prep, spec, spent, stop, primary, not stop, output, worn=not stop)
             or not same(receipt.get('after'), after) or receipt.get('authority') is not True):
         issues.append('Suppressant exact authoritative debit/output/fire/hands/reader differ')
     if stop:
@@ -155,7 +180,7 @@ def verify_case(case, selection, result, preparations, receipts, client, authori
         issues.append('Unexpected suppressant Host effect receipt')
     if selection['kind'] == 'sp' and spent:
         effect_primary = output['id'] if output else prep['tool']
-        if not _snapshot(result.get('bodyEffect'), prep, spec, True, False, effect_primary, False, output):
+        if not _snapshot(result.get('bodyEffect'), prep, spec, True, False, effect_primary, False, output, worn=False):
             issues.append('Suppressant actual native complete effect absent')
     elif result.get('bodyEffect') is not False:
         issues.append('Unexpected local suppressant effect proof')
