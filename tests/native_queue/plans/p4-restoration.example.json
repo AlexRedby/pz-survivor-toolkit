@@ -139,6 +139,37 @@
       }
     },
     {
+      "id": "ignition-restoration-sp",
+      "suite": "fire",
+      "case": "petrol,last-match,kindle-retry",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "petrol_restoration": true,
+        "ignition_editor_off_cases": [
+          "petrol",
+          "last-match"
+        ]
+      }
+    },
+    {
+      "id": "ignition-restoration-host",
+      "suite": "fire",
+      "case": "petrol,last-match,kindle-retry",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "petrol_restoration": true,
+        "ignition_editor_off_cases": [
+          "petrol",
+          "last-match"
+        ],
+        "mp_host": true
+      }
+    },
+    {
       "id": "corpse-burn-sp",
       "suite": "fire",
       "case": "corpse-burn,corpse-burn-last-starter,corpse-burn-stop,corpse-burn-no-fire",
@@ -263,6 +294,10 @@
     "vehicle-parts": [
       "vehicle-parts-sp",
       "vehicle-parts-host"
+    ],
+    "ignition": [
+      "ignition-restoration-sp",
+      "ignition-restoration-host"
     ],
     "gas-station": [
       "gas-station-sp",

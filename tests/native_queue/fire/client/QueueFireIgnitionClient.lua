@@ -93,11 +93,20 @@ local function send(command)
  else state.receipt=Test.verify(getPlayer(),state.case,sorted(state.tidyReturns)) end
 end
 local function change(phase)state.phase=phase;state.since=getTimestampMs()end
+local function editorEnabled(case)
+ if not enabled then return false end
+ for _,disabled in ipairs(selection.options and selection.options.ignition_editor_off_cases or {}) do
+  if case==disabled then return false end
+ end
+ return true
+end
 local function reset(case)
  trials[case]=(trials[case] or 0)+1
  state={case=case,trial=trials[case],since=getTimestampMs(),phase='prepare',pickup={},returns={},actions={},attempts=0,
   completionActions={},nativeCompletion={perform=0,complete=0,flush=0},
   expanded=false,actionProgress=false,tailProgress=false,returnedBeforeTail=false,retryBeforeReturns=true,tidyReturns={},petrolBeforeTail=false,petrolReturns={},returnActions={}}
+ local option=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
+ state.originalEditor=option:getValue();state.editor=editorEnabled(case);option:setValue(state.editor)
 end
 local function locate(player)
  local ids=state.ids;local square=getCell():getGridSquare(ids.x,ids.y,ids.z)
@@ -149,6 +158,7 @@ local function snapshot(player)
 end
 local function restoreSettings(player)
  if state.settingsOverridden then player:getModData().P4TidyUpMeister=state.originalP4 end
+ PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(state.originalEditor)
 end
 local function recordTransfer(action,player)
  if action.Type~='ISInventoryTransferAction' or not action:isStarted() or action:getJobDelta()<=0 then return end
@@ -217,6 +227,7 @@ end
 function Client.tick(player,case)
  if not state then reset(case) end
  assert(state.case==case,'ignition client case changed')
+ assert(PZSurvivorToolkit.Settings.actionQueue()==state.editor,'actual ignition editor option changed')
  assert(getTimestampMs()-state.since<300000,'ignition deadline '..state.phase)
  local spec=Test.cases[case]
  local nativeSPKindle=spec.bbq and spec.mode=='kindle' and not isClient()
@@ -269,7 +280,7 @@ function Client.tick(player,case)
       state.petrolReceipt=receipt
      end
     end
-    if enabled then assert(PZSurvivorToolkit.ActionQueueFire.supports(action),'ignition action not audited') end
+    if state.editor then assert(PZSurvivorToolkit.ActionQueueFire.supports(action),'ignition action not audited') end
     if not state.first then state.first=action end
     if action~=state.first then
      local before=tailIndex and i<tailIndex
@@ -406,6 +417,7 @@ function Client.tick(player,case)
    elseif spec.retry and not state.retryBeforeReturns then reason='native-retry-not-before-returns' end
   end
   local result={event='case',id=case,status=reason and 'failed' or 'passed',reason=reason,trial=receipt.trial,
+   editor=state.editor,
    actionType=spec.class,nativeDuration=spec.duration,attempts=state.attempts,expanded=state.expanded,actionProgress=state.actionProgress,
    pickupProgress=true,pickupIds=sorted(state.pickup),returnIds=sorted(state.returns),tailProgress=state.tailProgress,
    returnedBeforeTail=state.returnedBeforeTail,retryBeforeReturns=state.retryBeforeReturns,

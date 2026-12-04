@@ -20,6 +20,20 @@ RETURN_FIELDS = {'id', 'nativeTransfer', 'fromRoot', 'toSource', 'groupCleanup',
 TIDY_FIELDS = {'id', 'sessionId', 'nativeTransfer', 'fromRoot', 'toSource', 'groupCleanup', 'progress', 'tailRead', 'tokenCancelled'}
 
 
+def editor_enabled(selection, case):
+    return selection.get('mode') == 'toolkit' and case not in selection.get('options', {}).get('ignition_editor_off_cases', [])
+
+
+def validate(selection):
+    disabled = selection.get('options', {}).get('ignition_editor_off_cases', [])
+    if (type(disabled) is not list or any(type(case) is not str for case in disabled)
+            or disabled != [case for case in PETROL_CASES if case in disabled]
+            or any(case not in selection.get('cases', []) for case in disabled)
+            or disabled and (selection.get('mode') != 'toolkit'
+                             or selection.get('options', {}).get('petrol_restoration') is not True)):
+        raise ValueError('Ignition editor-off cases require ordered selected petrol cases and Toolkit petrol restoration')
+
+
 def _number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -151,6 +165,8 @@ def verify_case(case, selection, result, preparedList, receiptsList):
             or [row.get('trial') for row in receipts] != expected_trials):
         return ['Ignition trials are missing, duplicated or out of order'], outcome, None
     enabled = selection.get('mode') == 'toolkit'
+    if result.get('editor') is not editor_enabled(selection, case):
+        issues.append('Ignition actual editor setting differs')
     restoration = enabled and selection.get('options', {}).get('petrol_restoration') is True
     petrol_restoration = restoration and case in PETROL_CASES
     interrupted = case == 'kindle-stop' or case in PETROL_STOPS
@@ -328,7 +344,7 @@ def verify_case(case, selection, result, preparedList, receiptsList):
             issues.append('Unfinished native Kindle trial lacks a functional failure')
     if result.get('status') != ('failed' if reason else 'passed') or result.get('reason') != reason:
         issues.append('Ignition declared status/reason differs from observed outcome')
-    outcome['outcome'] = {key: result.get(key) for key in ('trial', 'targetKind', 'actionType', 'nativeDuration', 'attempts', 'bookId', 'resources',
+    outcome['outcome'] = {key: result.get(key) for key in ('trial', 'editor', 'targetKind', 'actionType', 'nativeDuration', 'attempts', 'bookId', 'resources',
                           'lit', 'effectFuel', 'fuel', 'tailRead', 'returnedBeforeTail', 'retryBeforeReturns', 'pickupIds', 'returnIds',
                           'tokenCancelled', 'petrolBeforeTail', 'tidyReturnIds', 'tidyReturns')}
     if petrol_restoration and selection.get('kind') == 'mp':

@@ -76,6 +76,7 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                            lit=lit, effectFuel=effect, fuel=effect - 1 if lit else effect, tailRead=not stopped, tidyReturnIds=[])
             prepared.append(prep); receipts.append(receipt)
         result = dict(receipts[-1], id=case, actionType=action, nativeDuration=duration,
+                      editor=ignition.editor_enabled(self.selection, case),
                       attempts=2 if case == 'kindle-retry' else 1, expanded=True, actionProgress=True, tokenCancelled=False,
                       pickupProgress=True, tailProgress=not stopped, returnedBeforeTail=not stopped,
                       petrolBeforeTail=not restoration, tidyReturns=[], petrolReturns=[],
@@ -118,6 +119,30 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         self.assertEqual(outcome['outcome']['nativeDuration'], 1500 if case in
                                          ('kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle') else 20 if case in
                                          ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', *ignition.PETROL_STOPS) else 100)
+
+    def test_editor_off_petrol_retains_exact_restoration_and_completed_reader_contract(self):
+        self.selection.update(mods=list(fire.MODS), options={
+            'petrol_restoration': True, 'ignition_editor_off_cases': ['petrol', 'last-match']})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            for case in ('petrol', 'last-match'):
+                evidence = self.evidence(case)
+                with self.subTest(kind=kind, case=case):
+                    self.assertIs(evidence[0]['editor'], False)
+                    self.assertEqual(self.verify(evidence)[0], [])
+                for key, value in (('editor', True), ('editor', 0), ('editor', None),
+                                   ('returnedBeforeTail', False), ('tailRead', False), ('petrolReturns', [])):
+                    mutated = copy.deepcopy(evidence);mutated[0][key] = value
+                    with self.subTest(kind=kind, case=case, key=key, value=value):
+                        self.assertTrue(self.verify(mutated)[0])
+                mutated = copy.deepcopy(evidence);mutated[0].pop('editor')
+                self.assertTrue(self.verify(mutated)[0])
+
+    def test_editor_on_cannot_be_substituted_by_a_disabled_control(self):
+        for mode, value in (('toolkit', False), ('native', True)):
+            self.selection['mode'] = mode
+            evidence = self.evidence('petrol');evidence[0]['editor'] = value
+            with self.subTest(mode=mode): self.assertTrue(self.verify(evidence)[0])
 
     def test_completion_owned_petrol_return_requires_native_order_once_and_exact_authority(self):
         self.selection['options'] = {'petrol_restoration': True}
@@ -728,6 +753,25 @@ class FirePlacementTimelineTests(unittest.TestCase):
                     self.assertEqual(self.verify(self.evidence())['issues'], [])
         self.selection.update(cases=list(fire.FUEL_CASES), mode='native')
         self.assertEqual(self.verify(self.evidence())['issues'], ['native-missing-target'])
+
+    def test_grouped_editor_off_petrol_and_editor_on_stock_kindle_retry(self):
+        self.selection.update(mods=list(fire.MODS), cases=['petrol', 'last-match', 'kindle-retry'],
+                              options={'petrol_restoration': True,
+                                       'ignition_editor_off_cases': ['petrol', 'last-match']})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            with self.subTest(kind=kind):
+                fire.validate(self.selection)
+                report = self.verify(self.evidence())
+                self.assertEqual(report['issues'], [])
+                self.assertEqual([row['outcome']['editor'] for row in report['outcomes']], [False, False, True])
+        for disabled in (None, False, 'petrol', ['petrol', 'petrol'], ['last-match', 'petrol'],
+                         ['kindle-retry'], ['bbq-petrol'], [True]):
+            changed = copy.deepcopy(self.selection);changed['options']['ignition_editor_off_cases'] = disabled
+            with self.subTest(disabled=disabled), self.assertRaises(ValueError): fire.validate(changed)
+        for changed in (dict(self.selection, mode='native'),
+                        dict(self.selection, options={'ignition_editor_off_cases': ['petrol']})):
+            with self.assertRaises(ValueError): fire.validate(changed)
 
     def test_restoration_profile_in_grouped_sp_and_host_report(self):
         self.selection.update(mods=list(fire.MODS), options={'petrol_restoration': True},

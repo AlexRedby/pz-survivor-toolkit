@@ -43,6 +43,7 @@ def validate(selection):
         raise ValueError('Fire requires ordered registered cases, fresh SP/MP, one EN client and Java patches')
     if selection['mode'] == 'native' and 'missing-target-after-expansion' in cases and any(case not in FUEL_CASES for case in cases):
         raise ValueError('Native missing-target-after-expansion is terminal; run ignition controls in a separate fresh session')
+    ignition.validate(selection)
     extinguisher.validate(selection)
     suppressant.validate(selection)
     sprayer.validate(selection)

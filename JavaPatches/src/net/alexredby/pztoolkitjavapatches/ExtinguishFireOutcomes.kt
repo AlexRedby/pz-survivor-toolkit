@@ -7,6 +7,7 @@ import se.krka.kahlua.vm.LuaClosure
 import zombie.Lua.LuaManager
 import zombie.characters.IsoGameCharacter
 import zombie.characters.IsoPlayer
+import zombie.characters.IsoZombie
 import zombie.core.NetTimedAction
 import zombie.inventory.InventoryItem
 import zombie.entity.components.fluids.FluidContainer
@@ -41,6 +42,7 @@ internal object ExtinguishFireOutcomes {
         "zombie/network/packets/ItemStatsPacket.class" to "a553efea09930272533fb4c8155ccc464069f7c6577996b1bbde35531925c3a7",
         "zombie/network/GameServer.class" to "efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf",
         "zombie/iso/IsoGridSquare.class" to "b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5",
+        "zombie/Lua/LuaManager\$GlobalObject.class" to "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
         "zombie/characters/IsoGameCharacter.class" to "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
         "zombie/iso/IsoMovingObject.class" to "70c0249c3bdb7b4c4fc335e644c74bc98c37aa0e4bfdc0665a75521460ea0900",
         "zombie/inventory/ItemContainer.class" to "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
@@ -257,7 +259,10 @@ internal object ExtinguishFireOutcomes {
         if (failure != null || !result || ActionAcknowledgements.token(s.action) != s.token || !same(s)) return
         val effect = s.targets.isNotEmpty() && s.targets.all { target -> loaded(target.square) &&
             (target.ground && !target.square.has(IsoFlagType.burning) || target.characters.any {
-                it.currentSquare === target.square && target.square.movingObjects.contains(it) && !it.isOnFire
+                // Native stopFire stops zombies on the authority. For a player it
+                // only sends STOP_BURNING. Their replicated flag is not an action receipt.
+                it is IsoZombie && it.currentSquare === target.square &&
+                    target.square.movingObjects.contains(it) && !it.isOnFire
             }) }
         val receipt = if (effect) debited(s) else null
         val status = if (receipt != null) "completed" else "unfinished"

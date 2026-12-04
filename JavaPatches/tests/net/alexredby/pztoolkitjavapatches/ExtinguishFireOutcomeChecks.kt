@@ -80,7 +80,7 @@ internal object ExtinguishFireOutcomeChecks {
             container = root; root.items.add(this)
         }
         var tool = extinguisher()
-        fun fresh(uses: Int = 5, ground: Boolean = true, character: Boolean = false, keep: Boolean = false): NetTimedAction {
+        fun fresh(uses: Int = 5, ground: Boolean = true, character: Boolean = false, keep: Boolean = false, transaction: Byte = 44): NetTimedAction {
             root.items.clear(); script.disappearOnUse = !keep
             tool = extinguisher(uses = uses)
             NativeFixtureAccess.set(player, "primaryHandItem", null); NativeFixtureAccess.set(player, "secondaryHandItem", null)
@@ -92,7 +92,7 @@ internal object ExtinguishFireOutcomeChecks {
             fighting.rawset("getWaterUsesInteger", sourceWater)
             return NetTimedAction().apply {
                 type = "ISPutOutFire"
-                NativeFixtureAccess.set(this, "id", 44.toByte())
+                NativeFixtureAccess.set(this, "id", transaction)
                 NativeFixtureAccess.set(this, "state", TransactionState.Accept)
                 NativeFixtureAccess.get<ConnectionPlayer>(this, "player").set(player)
                 action = LuaManager.platform.newTable().also {
@@ -209,10 +209,40 @@ internal object ExtinguishFireOutcomeChecks {
             val unpaid = fresh(); finish(unpaid, debit = 0); check(done(unpaid) == "unfinished")
             val wrongDebit = fresh(); finish(wrongDebit, debit = 2); check(done(wrongDebit) != "completed")
             val noEffect = fresh(); finish(noEffect, ground = false); check(done(noEffect) == "unfinished")
+            fun burningVictim(square: IsoGridSquare = first) {
+                other.setOnFire(true)
+                NativeFixtureAccess.set(other, "current", square)
+                square.movingObjects.add(other)
+            }
+
             val playerOnly = fresh(ground = false)
-            other.setOnFire(true); NativeFixtureAccess.set(other, "current", first); first.movingObjects.add(other)
+            burningVictim()
             finish(playerOnly, ground = false)
             check(done(playerOnly) == "unfinished") { "native STOP_BURNING send alone was credited as a confirmed player effect" }
+            check(connection.messages.last().rawget("extinguishPaid") == null)
+
+            val earlier = fresh(ground = false)
+            burningVictim()
+            finish(earlier, ground = false)
+            val laterAttempt = fresh(ground = false, transaction = 45)
+            burningVictim()
+            val laterScope = enter(laterAttempt)
+            tool.currentUses--
+            // The first stop and owner replication may straddle a second native
+            // attempt. The false replica is not a receipt for either action.
+            other.setOnFire(false)
+            ExtinguishFireOutcomes.leave(laterScope, true, null)
+            for (attempt in listOf(laterAttempt, earlier)) {
+                check(done(attempt) == "unfinished") { "overlapping player stop was credited to an unconfirmed action" }
+                check(connection.messages.last().rawget("extinguishPaid") == null)
+            }
+
+            val mixed = fresh()
+            burningVictim()
+            finish(mixed)
+            check(done(mixed) == "completed" && other.isOnFire && tool.currentUses == 4) {
+                "the player replica must not suppress a confirmed and paid ground effect on the same square"
+            }
             other.setOnFire(previousOtherFire); NativeFixtureAccess.set(other, "current", previousOtherSquare)
             val unrelated = fresh(); second.properties.set(IsoFlagType.burning)
             val scope = enter(unrelated); tool.currentUses--; second.properties.unset(IsoFlagType.burning)

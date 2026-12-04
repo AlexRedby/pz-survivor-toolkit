@@ -107,7 +107,6 @@ require('QueuePreflight').onTick(Events,function()
    return
   end
   if Ignition.cases[case] then
-   assert(PZSurvivorToolkit.Settings.actionQueue()==enabled,'wrong ignition queue option')
    local result=IgnitionClient.tick(player,case)
    if result then finish(result) end
    return
