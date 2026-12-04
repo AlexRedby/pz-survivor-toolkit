@@ -10,8 +10,6 @@
 
 # Build checks
 
-- [ ] For the B42.22.2 Host client missing-object error at animal death, identify the incoming object change and check whether it leaves a visible difference in the corpse. It also reproduces with the stock slaughter menu on Toolkit 0.2.80. Keep the error visible in the log audit.
-
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
 
 - [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Run its queue-cancellation and editor-toggle checks with the installed game sources.
