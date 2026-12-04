@@ -2,6 +2,7 @@
 import json
 import re
 from .. import placement
+from .fire_extinguisher import CASES as EXTINGUISHER_CASES
 
 
 def records(text, marker):
@@ -33,10 +34,15 @@ def validate(selection, client, authority, results):
             (client, 'CLIENT_PLACEMENT'), (authority, 'AUTHORITY_PLACEMENT'),
             (authority, 'PREPARED'), (client, 'ADMITTED'), (authority, 'AUTHORITY')))
     diagnostics = records(client, 'IGNITION_DIAG')
-    ignition_trials = [key for key in expected if key[0] not in ('fuel', 'missing-target-after-expansion')]
+    ignition_trials = [key for key in expected if key[0] not in ('fuel', 'missing-target-after-expansion', *EXTINGUISHER_CASES)]
     if ([_key(row) for _, row in diagnostics] != ignition_trials
             or any(type(row.get('trial')) is not int for _, row in diagnostics)):
         raise ValueError('Fire received ignition trials missing, duplicate, foreign or reordered')
+    extinguish_diagnostics = records(client, 'EXTINGUISH_DIAG')
+    if ([_key(row) for _, row in extinguish_diagnostics] != [key for key in expected if key[0] in EXTINGUISHER_CASES]
+            or any(type(row.get('trial')) is not int for _, row in extinguish_diagnostics)):
+        raise ValueError('Fire received extinguisher trials missing, duplicate, foreign or reordered')
+    diagnostics = sorted(diagnostics + extinguish_diagnostics)
     streams = (local, remote, prepared, admitted, receipts)
     if any([_key(row) for _, row in stream] != expected
            or any(type(row.get('trial')) is not int for _, row in stream) for stream in streams):
@@ -49,8 +55,8 @@ def validate(selection, client, authority, results):
     if [row.get('id') for _, row in publications] != selection['cases']:
         raise ValueError('Fire placement case publication differs')
     if selection['kind'] == 'mp':
-        if (any(records(client, marker) for marker in ('AUTHORITY_PLACEMENT', 'PREPARED', 'AUTHORITY', 'REMOVED'))
-                or any(records(authority, marker) for marker in ('CLIENT_PLACEMENT', 'ADMITTED', 'IGNITION_DIAG'))):
+        if (any(records(client, marker) for marker in ('AUTHORITY_PLACEMENT', 'PREPARED', 'AUTHORITY', 'REMOVED', 'EXTINGUISH_INVALIDATED'))
+                or any(records(authority, marker) for marker in ('CLIENT_PLACEMENT', 'ADMITTED', 'IGNITION_DIAG', 'EXTINGUISH_DIAG'))):
             raise ValueError('Fire placement published by wrong process')
     seen_ids = set()
     for i, (case, trial) in enumerate(expected):
@@ -79,6 +85,8 @@ def validate(selection, client, authority, results):
         resources = ids.get('resources')
         item_ids = ([ids.get('book')] + [row.get('id') for row in resources if isinstance(row, dict)]
                     if isinstance(resources, list) else [ids.get('log'), ids.get('book')])
+        if case in EXTINGUISHER_CASES and isinstance(resources, list):
+            item_ids = [row.get('id') for row in resources if isinstance(row, dict)]
         if (any(type(value) is not int for value in item_ids)
                 or len(set(item_ids)) != len(item_ids) or seen_ids.intersection(item_ids)):
             raise ValueError('Fire trial item IDs are invalid, duplicate or stale')

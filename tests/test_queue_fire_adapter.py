@@ -129,7 +129,7 @@ class FireAdapterTests(unittest.TestCase):
                 fire.validate(dict(self.selection, mode='native', cases=['missing-target-after-expansion', case]))
         with self.assertRaisesRegex(ValueError, 'terminal'):
             fire.validate(dict(self.selection, mode='native', cases=list(fire.CASES)))
-        fire.validate(dict(self.selection, mode='toolkit', cases=list(fire.CASES)))
+        fire.validate(dict(self.selection, mode='toolkit', cases=fire.FUEL_CASES + fire.ignition.CASES))
 
     def test_native_missing_outcome_is_recorded_but_never_a_runtime_pass(self):
         for kind in ('sp', 'mp'):

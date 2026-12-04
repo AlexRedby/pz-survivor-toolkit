@@ -149,6 +149,30 @@ assert(state(build) == nil, 'generic type matched native build')
 deliver(message(first, 'started', buildToken, 127, 'build'))
 deliver(message(first, 'completed', buildToken, 127, 'build'))
 assert(state(build) == 'completed', 'native build outcome was not recognized')
+
+-- Fire-extinguishing completion alone does not prove that the exact action
+-- did any work. Preserve its typed detail after the queue has advanced.
+for _,case in ipairs({
+    {state='completed', detail='completed', expected='completed'},
+    {state='completed', detail='unfinished', expected='unfinished'},
+    {state='completed', expected='unavailable'},
+    {state='completed', detail='malformed', expected='unavailable'},
+    {state='canceled', detail='completed'},
+}) do
+    local extinguish = action(first, 118, 'ISPutOutFire')
+    currentQueue.current, currentQueue.queue = extinguish, {extinguish}
+    local identity = token()
+    deliver(message(first, 'started', identity, 118, 'ISPutOutFire'))
+    local receipt = assert(acknowledgements.capture(extinguish))
+    assert(not acknowledgements.extinguishOutcome(extinguish, receipt))
+    currentQueue.current, currentQueue.queue = build, {build}
+    local terminal = message(first, case.state, identity, 118, 'ISPutOutFire')
+    terminal.extinguishOutcome = case.detail
+    deliver(terminal)
+    assert(acknowledgements.extinguishOutcome(extinguish, receipt)==case.expected)
+    assert(not acknowledgements.extinguishOutcome(build, receipt))
+end
+
 -- A stopped native action may still own the Lua head while started/terminal
 -- messages are in flight. Physical Java membership must not replace receipt identity.
 do

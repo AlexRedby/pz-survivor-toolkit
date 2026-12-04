@@ -19,7 +19,8 @@ local clientTools={
     groundAction={paid=true,nativeOutcome=true,workTool=true},
     construction={paid=true,nativeOutcome=true,workTool=true},
     tire={paid=true,nativeOutcome=true},
-    petrol={paid=true,nativeOutcome=true},
+    petrol={paid=true,nativeOutcome=true,completionWitness=true},
+    extinguisher={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     deviceFuel={paid=true,nativeOutcome=true,workTool=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
@@ -289,7 +290,8 @@ local function install()
             if not isClient() and phase=='complete' then
                 observeCleaner(action);observeGround(action)
                 local episode=action[bodyMarker]
-                if episode and episode.mode=='petrol' and episode.paidSnapshot and not episode.stopped then
+                if episode and episode.clientTool and episode.clientTool.completionWitness
+                    and episode.paidSnapshot and not episode.stopped then
                     episode.target.binding.observeCompleting(action,episode.target,episode.paidSnapshot)
                 end
             end
@@ -302,8 +304,9 @@ local function install()
             end
             local episode=action[bodyMarker]
             if episode and episode.clientTool then
-                if phase=='complete' and (episode.mode=='vehiclePart' or episode.mode=='petrol') and episode.paidSnapshot
-                    and (succeeded==true or episode.mode=='petrol') then
+                local witness=episode.clientTool.completionWitness
+                if phase=='complete' and (episode.mode=='vehiclePart' or witness) and episode.paidSnapshot
+                    and (succeeded==true or witness) then
                     episode.target.binding.observeCompleted(action,episode.target,episode.paidSnapshot,succeeded)
                 end
                 if phase=='perform' and action==episode.body and succeeded==true then
@@ -335,7 +338,7 @@ local function install()
                     episode.receipt=receipt
                     -- Host may publish the picked-up replica or grip after the
                     -- local allocation boundary. Recheck on native admission.
-                    if episode.mode=='deviceFuel' then pcall(observePaid,action) end
+                    if episode.mode=='deviceFuel' or episode.mode=='extinguisher' then pcall(observePaid,action) end
                 end
             end
             local parent=action and action[childMarker]
@@ -1475,6 +1478,14 @@ function Scrap.petrol(callback,actor,target,binding,...)
     return runBoundTool('petrol',source,callback,actor,target,binding,...)
 end
 
+function Scrap.extinguisher(callback,actor,target,binding,...)
+    local source='ActionQueueExtinguisherRestoration.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('extinguisher',source,callback,actor,target,binding,...)
+end
+
 local function deviceFuelSource(binding)
     local source=binding.body=='ISTakeFuel' and 'ActionQueuePumpRestoration.lua'
         or binding.body=='ISAddFuel' and 'ActionQueueGenerators.lua'
@@ -2147,7 +2158,7 @@ local function removedTarget(episode,action)
         return bag~=nil and episode.groundAmount~=nil and episode.groundDose~=nil
             and math.abs(bag:getCurrentUsesFloat()-episode.groundAmount-episode.groundDose)<0.000001
     end
-    if episode.mode=='petrol' or episode.mode=='deviceFuel' then
+    if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' then
         local binding=episode.target.binding
         return action==episode.body and episode.paidSnapshot and binding.resultVisible and native(action,episode)
             and binding.resultVisible(action,episode.target,episode.paidSnapshot)
@@ -2212,7 +2223,7 @@ local function preserveRemovedTarget(episode,action,queue)
     if not lifecycle.prepareStop(queue,action,'scrap-target-completion','action') then return false end
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
     local waiting=episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
-    if waiting and (episode.mode=='petrol' or episode.mode=='deviceFuel') then
+    if waiting and (episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher') then
         -- A replicated result can invalidate the client action before Done.
         -- The correlated completion and the provider still have to prove payment.
         episode.completed=true

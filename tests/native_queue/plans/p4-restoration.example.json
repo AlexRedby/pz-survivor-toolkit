@@ -109,6 +109,25 @@
       }
     },
     {
+      "id": "extinguisher-sp",
+      "suite": "fire",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450
+    },
+    {
+      "id": "extinguisher-host",
+      "suite": "fire",
+      "case": "extinguisher-live,extinguisher-editor-off,extinguisher-stop,extinguisher-already-out,extinguisher-last-charge",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "grooming-sp",
       "suite": "razor-restoration",
       "case": "restore-success,cancel-active,belt-scissors,belt-scissors-cancel,shared-full-origin,shared-unavailable-origin,shared-complete-full-origin,shared-step-new-intent",

@@ -24,7 +24,7 @@ local function scrapCursor(callback, ...)
     return callback(...)
 end
 local nativeTryBuild
-local moveableCreateProof
+local moveableCreateProof, extinguisherCreate
 local buildTokens = {}
 local wreckMethods = {}
 local lifecycle = {"new", "start", "stop", "perform", "complete", "isValid", "update", "forceCancel", "forceStop"}
@@ -73,6 +73,7 @@ end
 function World.nativeCursorCreate(callback)
     return World.nativeMoveableCreate(callback) or (Scrap and Scrap.nativeScytheCreate and Scrap.nativeScytheCreate(callback))
         or (Scrap and Scrap.nativeGroundCreate and Scrap.nativeGroundCreate(callback))
+        or (extinguisherCreate and extinguisherCreate(callback))
         or (Toolkit.ActionQueueConstruction and Toolkit.ActionQueueConstruction.original(ISDestroyCursor,"create",callback))
 end
 
@@ -383,6 +384,10 @@ local function install()
     installAppliances()
     installFuel()
     if ISTakeFuel then require('PZSurvivorToolkit/ActionQueuePumpRestoration').install() end
+    if ISExtinguishCursor and ISPutOutFire then
+        local extinguisher=require('PZSurvivorToolkit/ActionQueueExtinguisherRestoration')
+        if extinguisher and extinguisher.install() then extinguisherCreate=extinguisher.nativeCursorCreate end
+    end
     installWrecks()
     installDevices()
     nativeTryBuild = ISBuildingObject.tryBuild

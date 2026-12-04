@@ -6,16 +6,17 @@ import re
 import shutil
 from . import fire_ignition as ignition
 from . import fire_placement
+from . import fire_extinguisher as extinguisher
 
 FUEL_CASES = ['fuel', 'missing-target-after-expansion']
-CASES = FUEL_CASES + ignition.CASES
+CASES = FUEL_CASES + ignition.CASES + extinguisher.CASES
 MODS = ['PZSurvivorToolkit', 'ZombieBuddy', 'PZToolkitJavaPatches']
 
 
 def definitions():
     return {'fire': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
                      'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
-                                'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['native', 'toolkit']}
+                                'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['toolkit'] if case in extinguisher.CASES else ['native', 'toolkit']}
                                for case in CASES]}}
 
 
@@ -33,11 +34,12 @@ def validate(selection):
         raise ValueError('Fire requires ordered registered cases, fresh SP/MP, one EN client and Java patches')
     if selection['mode'] == 'native' and 'missing-target-after-expansion' in cases and any(case not in FUEL_CASES for case in cases):
         raise ValueError('Native missing-target-after-expansion is terminal; run ignition controls in a separate fresh session')
+    extinguisher.validate(selection)
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
+    return [Path(__file__).with_name('fire_extinguisher.py'), Path(__file__).with_name('fire_ignition.py'), Path(__file__).with_name('fire_placement.py'),
             Path(__file__).parents[1] / 'placement.py', root / 'support/QueueEnergyPlacement.lua', *sorted((root / 'fire').rglob('*.lua')), root / 'health/shared/QueueHealthEvents.lua',
             *sorted((root / 'startup').rglob('*.lua'))]
 
@@ -53,7 +55,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             target.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / ('health' if side == 'shared' else 'startup') / side / name, target)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
-                                            sandbox={'Zombies': 6, 'MinutesPerPage': 2.0})
+                                            sandbox={'Zombies': 6, 'MinutesPerPage': 2.0, **({'FireSpread': False} if any(case in extinguisher.CASES for case in selection['cases']) else {})})
 
 
 def complete(selection, role, text):
@@ -111,6 +113,13 @@ def verify(root, selection, catalog):
     if [row.get('case') for row in removals] != expected_removed:
         issues.append('Missing or duplicate authoritative Fire removal')
     for case in cases:
+        if case in extinguisher.CASES:
+            result = next((row for row in results if row.get('id') == case), {})
+            case_issues, outcome, failure = extinguisher.verify_case(case, selection, result,
+                [row for row in prepared if row.get('case') == case], [row for row in receipts if row.get('case') == case], client, authority)
+            issues.extend(case_issues)
+            outcomes.append(outcome)
+            continue
         if case in ignition.CASES:
             result = next((row for row in results if row.get('id') == case), {})
             case_issues, outcome, failure = ignition.verify_case(case, selection, result,
@@ -190,4 +199,5 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Fresh world, one actor, actual campfire/charcoal BBQ/menu/world-crate/transfer/read actions and native durations.',
         'Missing-target native control intentionally remains red; common runtime log auditing is unchanged.',
+        'Extinguisher no-op uses one actor plus an exact authority extinguish before native completion; no peer contention coverage.',
         'SP/MP and Host results require real calibration; no physical menu input, WAN or peer contention coverage.']}}

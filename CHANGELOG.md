@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.86
+
+- Restore the previous grip after the stock extinguisher puts out a ground fire and spends its charge, including the last charge. Early stops and fire already put out leave the extinguisher in hand.
+
 ### 0.2.85
 
 - Process pump Fill All and generator Add All one can at a time. Restore the grip and return each borrowed can before taking the next. A filled can that no longer fits stays in the player's main inventory, and the remaining actions continue.
@@ -2095,6 +2099,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.17
+
+- Confirm the stock extinguisher outcome in Host only after the selected fire goes out and the selected extinguisher spends its charge.
 
 ### 0.2.16
 

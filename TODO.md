@@ -22,7 +22,8 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify the stock extinguisher's temporary hand change after a real extinguish. Prove what the exact server action extinguished and debited before cleanup. Cover a no-op after another player puts out the fire, a last charge, and an early stop. Verify water and sacks separately because the stock cursor consumes them differently.
+  - Verify that an explicit later equip takes priority over extinguisher restoration. Qualify two-player contention for the same fire and the Host player-only burn path, where vanilla sends the stop-burning packet before the authoritative burn flag changes.
+  - Qualify fire suppression with water and with sand, gravel or dirt sacks. Verify the actual fluid or item debit and the empty sack replacement before restoring equipment.
   - Inspect the remaining world-device effects under the R10 fire and fuel block.
   - Check ignition with the editor disabled in the full pack. Verify the petrol return and last-match consumption, and the stock campfire retry that appends behind already queued returns.
   - Verify clothing during haircuts and dyeing, and gear used to dismantle a wreck.

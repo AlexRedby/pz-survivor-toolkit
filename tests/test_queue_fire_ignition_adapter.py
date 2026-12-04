@@ -650,7 +650,7 @@ class FirePlacementTimelineTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.selection = dict(suite='fire', kind='sp', mode='toolkit', cases=list(fire.CASES),
+        self.selection = dict(suite='fire', kind='sp', mode='toolkit', cases=fire.FUEL_CASES + ignition.CASES,
                               mods=fire.MODS + ['P4TidyUpMeister'], languages=['EN'], clients=1, options={})
 
     def evidence(self):
@@ -722,7 +722,7 @@ class FirePlacementTimelineTests(unittest.TestCase):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
                 self.selection.update(kind=kind, mode=mode,
-                                      cases=list(fire.CASES) if mode == 'toolkit' else ['fuel'] + ignition.CASES)
+                                      cases=fire.FUEL_CASES + ignition.CASES if mode == 'toolkit' else ['fuel'] + ignition.CASES)
                 with self.subTest(kind=kind, mode=mode):
                     fire.validate(self.selection)
                     self.assertEqual(self.verify(self.evidence())['issues'], [])

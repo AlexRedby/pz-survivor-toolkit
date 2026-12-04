@@ -75,6 +75,7 @@ internal object ActionAcknowledgementLogic {
                     "ISShearAnimal" -> ShearActionOutcomes.take(action, token, outcome)?.let { "shearOutcome" to it }
                     "ISHutchCleanFloor" -> HutchCleaningOutcomes.take(action, token, outcome)?.let { "hutchOutcome" to it }
                     "ISLureAnimal" -> LureActionOutcomes.take(action, token, outcome)?.let { "lureOutcome" to it }
+                    "ISPutOutFire" -> ExtinguishFireOutcomes.take(action, token, outcome)?.let { "extinguishOutcome" to it }
                     "ISLightFromPetrol", "ISBBQLightFromPetrol" ->
                         PetrolIgnitionOutcomes.take(action, token, outcome)?.let { "petrolOutcome" to it }
                     else -> null

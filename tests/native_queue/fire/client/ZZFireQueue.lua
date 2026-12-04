@@ -57,6 +57,7 @@ local function crate()
 end
 Events.OnServerCommand.Add(function(module,command,value)
  if module~='FireQueueTest' then return end
+ if string.find(config.cases[step],'extinguisher-',1,true)==1 then require('QueueFireExtinguisherClient').response(command,value);return end
  IgnitionClient.response(command,value)
  assert(value.ok~=false,value.error)
  if Ignition.cases[config.cases[step]] then return end
@@ -77,6 +78,11 @@ require('QueuePreflight').onTick(Events,function()
   local case=config.cases[step]
   if not setupSent then
    setupSent=true;emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=enabled,nativeDurations=true})
+  end
+  if string.find(case,'extinguisher-',1,true)==1 then
+   local result=require('QueueFireExtinguisherClient').tick(player,case)
+   if result then finish(result) end
+   return
   end
   if Ignition.cases[case] then
    assert(PZSurvivorToolkit.Settings.actionQueue()==enabled,'wrong ignition queue option')

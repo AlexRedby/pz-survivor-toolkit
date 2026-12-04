@@ -424,6 +424,7 @@ object ActionAcknowledgementChecks {
         HutchCleaningOutcomeChecks.run(player, first)
         LureOutcomeChecks.run(player, first)
         PetrolIgnitionOutcomeChecks.run(player, other, first)
+        ExtinguishFireOutcomeChecks.run(player, other, first)
         require(
             (field(ActionAcknowledgementLogic::class.java, "tokens").get(null) as Map<*, *>)
                 .isEmpty(),
