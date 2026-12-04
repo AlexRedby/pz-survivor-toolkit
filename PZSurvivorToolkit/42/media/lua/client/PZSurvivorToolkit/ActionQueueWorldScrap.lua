@@ -21,6 +21,7 @@ local clientTools={
     tire={paid=true,nativeOutcome=true},
     petrol={paid=true,nativeOutcome=true,completionWitness=true},
     extinguisher={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
+    lamp={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     deviceFuel={paid=true,nativeOutcome=true,workTool=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
@@ -1537,6 +1538,14 @@ function Scrap.petrol(callback,actor,target,binding,...)
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
     return runBoundTool('petrol',source,callback,actor,target,binding,...)
+end
+
+function Scrap.lamp(callback,actor,target,binding,...)
+    local source='ActionQueueLampRestoration.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('lamp',source,callback,actor,target,binding,...)
 end
 
 function Scrap.extinguisher(callback,actor,target,binding,...)

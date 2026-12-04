@@ -17,6 +17,7 @@ local function count(container,id)
  return total
 end
 function Authority.prepare(player,case,target,proof,trial)
+ if require('QueueFireLamp').cases[case]then return require('QueueFireLamp').prepare(player,case,target,proof,trial)end
  if case=='sprayer-active-stow'then return require('QueueFireSprayer').prepare(player,case,target,proof,trial)end
  if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then return require('QueueFireSuppressant').prepare(player,case,target,proof,trial) end
  if string.find(case,'extinguisher-',1,true)==1 then return require('QueueFireExtinguisher').prepare(player,case,target,proof,trial) end
@@ -67,6 +68,7 @@ function Authority.invalidate(player,case)
  return {case=case,trial=state.ids.trial,ok=true}
 end
 function Authority.verify(player,case,tidyReturnIds)
+ if require('QueueFireLamp').cases[case]then return require('QueueFireLamp').verify(player,case)end
  if case=='sprayer-active-stow'then return require('QueueFireSprayer').verify(player,case)end
  if (string.find(case,'extinguish-',1,true)==1 or case=='sprayer-active-use' or case=='sprayer-stowed-use') then return require('QueueFireSuppressant').verify(player,case) end
  if string.find(case,'extinguisher-',1,true)==1 then return require('QueueFireExtinguisher').verify(player,case) end

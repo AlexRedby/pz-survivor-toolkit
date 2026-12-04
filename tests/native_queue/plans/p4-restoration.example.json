@@ -139,6 +139,25 @@
       }
     },
     {
+      "id": "lamp-sp",
+      "suite": "fire",
+      "case": "lamp-modify,lamp-modify-editor-off,lamp-modify-stop,lamp-battery-control",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 300
+    },
+    {
+      "id": "lamp-host",
+      "suite": "fire",
+      "case": "lamp-modify,lamp-modify-editor-off,lamp-modify-stop,lamp-battery-control",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 300,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "grooming-sp",
       "suite": "razor-restoration",
       "case": "restore-success,cancel-active,belt-scissors,belt-scissors-cancel,shared-full-origin,shared-unavailable-origin,shared-complete-full-origin,shared-step-new-intent",

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.91
+
+- Restore the previous grip and return a borrowed screwdriver after successfully converting a lamp to battery power. A stopped conversion leaves the tools in their actual places.
+
 ### 0.2.90
 
 - Preserve the native unequip step when a later manual transfer still needs the temporarily held tool. The queued transfer moves the tool to the selected container after the paid action.
