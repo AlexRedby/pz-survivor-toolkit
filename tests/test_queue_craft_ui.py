@@ -26,6 +26,22 @@ class CraftUIAdapterTests(unittest.TestCase):
         return dict(self.selection, cases=list(craft_ui.JOINED_CASES), kind='mp', clients=2,
                     languages=['EN', 'RU'], actor='client2', options={'mp_host': True})
 
+    def test_host_accepts_only_the_missing_extended_placement_flag(self):
+        case = 'neat-placed-auto'
+        pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
+                    extendedPlacement=True, ignoreRemoveSandbox=True)
+        prep = {'placement': {'id': 42, 'pose': pose}}
+        row = dict(placement=dict(id=42, pose=pose, storedHintCleared=True),
+                   placementClient=dict(id=42, pose=dict(pose, extendedPlacement=False),
+                                        actionProgress=True, rootAbsent=True, manual=False))
+        self.assertEqual([], craft_ui._placement_issues('mp', case, row, prep))
+        self.assertTrue(craft_ui._placement_issues('sp', case, row, prep))
+        for field, value in (('offZ', 0), ('rotY', 0), ('ignoreRemoveSandbox', False)):
+            with self.subTest(field=field):
+                client = dict(row['placementClient'], pose=dict(row['placementClient']['pose'], **{field: value}))
+                self.assertTrue(craft_ui._placement_issues('mp', case, dict(row, placementClient=client), prep))
+        self.assertTrue(craft_ui._placement_issues('mp', case, {}, prep))
+
     def test_joined_cases_declare_an_opt_in_menu_host_topology(self):
         cases = {entry['id']: entry for entry in craft_ui.definitions()['craft-ui']['cases']}
         for case in craft_ui.JOINED_CASES:

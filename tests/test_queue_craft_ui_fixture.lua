@@ -1,6 +1,6 @@
 local nativeRequire=require
 require=function(module)
- if module=='QueueCookEvolvedFixture'then return assert(loadfile(ProjectRoot..'/tests/native_queue/craft-ui/shared/'..module..'.lua'))()end
+ if module=='QueueCookEvolvedFixture'or module=='QueueNeatPlacement'then return assert(loadfile(ProjectRoot..'/tests/native_queue/craft-ui/shared/'..module..'.lua'))()end
  return nativeRequire(module)
 end
 local Fixture=assert(loadfile(ProjectRoot..'/tests/native_queue/craft-ui/shared/QueueCraftUIFixture.lua'))()

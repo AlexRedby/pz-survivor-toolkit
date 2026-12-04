@@ -9,15 +9,17 @@ from . import craft
 
 
 SUCCESS_CASES = ['context', 'vanilla-batch', 'vanilla-auto', 'neat-batch', 'neat-auto', 'cook-batch', 'cook-auto']
+AUTO_CASES = {'vanilla-auto', 'neat-auto', 'cook-auto'}
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
-NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active'}
+PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
+NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
 FAILURE_CASES = CANCEL_CASES + POOL_CASES
 EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + FAILURE_CASES + EVOLVED_CASES + JOINED_CASES
+CASES = SUCCESS_CASES + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
 COUNTS = {case: 1 if case.startswith('context') else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
@@ -41,6 +43,7 @@ def _receipt_keys(case):
     if case in EVOLVED_CASES:
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
+            | ({'placement'} if case in PLACED_CASES else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -179,6 +182,8 @@ def validate(selection):
             or options['neat_stock_returns'] and (not set(cases) <= NEAT_STOCK_CASES or selection['mode'] != 'native'
                                                   or 'P4TidyUpMeister' in selection['mods'])):
         raise ValueError('Neat stock returns require native Neat batch/cancel cases without P4')
+    if set(cases).intersection(PLACED_CASES) and options.get('neat_stock_returns') is not True:
+        raise ValueError('Neat placed returns require the stock Neat profile')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'
                 or selection.get('clients') != 2 or selection.get('languages') != ['EN', 'RU']
@@ -231,6 +236,8 @@ def _prepared_valid(prep, case):
         return _evolved_prepared(prep)
     failure = case in FAILURE_CASES
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
+    if case in PLACED_CASES:
+        extra.add('placement')
     if (set(prep) != {'case', 'materials', 'bags', 'toolMeta', 'book', 'baselineOutputIds'} | extra
             or not craft._matches(prep, {'case': case}) or not craft._ids(prep.get('materials'), COUNTS[case])
             or not craft._ids(prep.get('bags'), 2) or not craft._ids(prep.get('baselineOutputIds'))
@@ -244,6 +251,14 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
+    if case in PLACED_CASES:
+        placed = prep.get('placement')
+        recovery = case == 'neat-placed-recovery'
+        if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose'})
+                or not craft._same(placed.get('id'), tools[0]) or not _pose_matches(placed.get('pose'), placed.get('pose'))):
+            return False
+        if recovery:
+            spares.append(placed['ballast'])
     if failure:
         materials, spare = prep.get('materialMeta'), prep.get('sparePlanks')
         if (type(materials) is not list or not all(_metadata(meta) for meta in materials)
@@ -255,6 +270,55 @@ def _prepared_valid(prep, case):
             return False
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
                       + prep['baselineOutputIds'] + spares)
+
+
+def _pose_matches(actual, expected):
+    axes = ('x', 'y', 'z')
+    offsets = ('offX', 'offY', 'offZ')
+    rotations = ('rotX', 'rotY', 'rotZ')
+    flags = {'extendedPlacement': True, 'ignoreRemoveSandbox': True}
+    if any(type(pose) is not dict or set(pose) != set(axes + offsets + rotations) | set(flags)
+           or not craft._matches(pose, flags) for pose in (actual, expected)):
+        return False
+    return (all(type(actual[k]) is int and craft._same(actual[k], expected[k]) for k in axes)
+            and all(_number(expected[k]) and _number(actual[k]) and
+                    math.isclose(actual[k], expected[k], rel_tol=0, abs_tol=.0001) for k in offsets + rotations)
+            and all(actual[k] != 0 for k in rotations))
+
+
+def _host_placement_flag_missing(row):
+    observed = row.get('placementClient')
+    pose = observed.get('pose') if isinstance(observed, dict) else None
+    return isinstance(pose, dict) and pose.get('extendedPlacement') is False
+
+
+def _placement_issues(kind, case, row, prep):
+    spec, authority, client = prep['placement'], row.get('placement'), row.get('placementClient')
+    recovery = case == 'neat-placed-recovery'
+    if (type(authority) is not dict or type(client) is not dict
+            or not craft._matches(authority, {'id': spec['id'], 'storedHintCleared': True})
+            or not craft._matches(client, {'id': spec['id'], 'actionProgress': True, 'rootAbsent': True, 'manual': recovery})):
+        return ['Neat native placed tool identity, endpoint or action witness differs: ' + case]
+    issues = []
+    for role, snapshot in (('authority', authority), ('client', client)):
+        pose = snapshot.get('pose')
+        # B42.22.2 SyncExtendedPlacement transmits XYZ offsets and rotations but no flags.
+        if kind == 'mp' and role == 'client' and _host_placement_flag_missing(row):
+            pose = dict(pose, extendedPlacement=True)
+        if not _pose_matches(pose, spec['pose']):
+            issues.append('Neat placed pose differs on ' + role + ': ' + case)
+    if issues:
+        return issues
+    for snapshot in (authority, client):
+        blocked = snapshot.get('blocked')
+        if recovery:
+            if (type(blocked) is not dict or not craft._matches(blocked, {'id': spec['id'], 'ballast': spec['ballast']})
+                    or not all(_number(blocked.get(k)) for k in ('weight', 'toolWeight'))
+                    or blocked['weight'] + blocked['toolWeight'] <= 50):
+                return ['Neat real floor-capacity refusal was not observed on both sides: ' + case]
+        elif blocked is not None:
+            return ['Neat automatic placement unexpectedly used recovery: ' + case]
+    return []
 
 
 def _case(selection, case, row, prep, receipt, removal=None):
@@ -277,7 +341,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
             expected['actions'] = 1
         expected.update(stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=not failure),
                         ownerIdle=True, remaining=0, tailRead=True, returnsBeforeRead=not failure)
-    if case.endswith('-auto'):
+    if case in AUTO_CASES:
         expected.update(manualSelect=False, manualInputTypes=['nil'] * count)
     if not craft._matches(row, expected):
         issues.append('Craft UI native callbacks/progress/completion phases differ: ' + case)
@@ -304,7 +368,10 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI preparation identity/metadata differs: ' + case)
         return issues, reason
     tools = [meta['id'] for meta in prep['toolMeta']]
-    if case.endswith('-auto') and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
+    placed = case in PLACED_CASES
+    if placed:
+        issues.extend(_placement_issues(selection['kind'], case, row, prep))
+    if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
         issues.append('Craft UI automatic selected tool identities differ: ' + case)
     for key in ('pickupIds', 'returnIds'):
         ids = row.get(key)
@@ -328,13 +395,21 @@ def _case(selection, case, row, prep, receipt, removal=None):
     outputs = row.get('outputIds')
     if (not craft._ids(outputs, expected_outputs) or not craft._ids(prep['materials'] + prep['bags'] + tools
                                                        + [prep['book']] + prep['baselineOutputIds']
-                                                       + [meta['id'] for meta in prep.get('sparePlanks', [])] + (outputs or []))):
+                                                       + [meta['id'] for meta in prep.get('sparePlanks', [])]
+                                                       + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
+                                                       + (outputs or []))):
         issues.append('Craft UI outputs are not new unique native items: ' + case)
     resources, returned = row.get('resources'), 0
     if type(resources) is not list or len(resources) != 2:
         issues.append('Craft UI resource envelope differs: ' + case)
     else:
         for resource, meta in zip(resources, prep['toolMeta']):
+            if placed and meta['id'] == prep['placement']['id']:
+                if not craft._same(resource, dict(meta, worldCount=1, sourceCount=0, rootCount=0)):
+                    issues.append('Neat exact world tool conservation differs: ' + case)
+                else:
+                    returned += 1
+                continue
             if (type(resource) is not dict or set(resource) != set(meta) | {'sourceCount', 'rootCount'}
                     or not craft._matches(resource, meta)
                     or any(type(resource.get(key)) is not int or resource[key] not in (0, 1)
@@ -480,6 +555,8 @@ def verify(root, selection, catalog):
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
+                if case == 'neat-placed-recovery':
+                    owned.append(prep['placement']['ballast'])
             if cleanup_ids.intersection(retained):
                 issues.append('Craft UI previous owned cleanup identity remains in preparation: ' + case)
             identities += owned
@@ -497,7 +574,8 @@ def verify(root, selection, catalog):
             'requested', 'actions', 'progressIds', 'callbackClass', 'callbacksUnchanged', 'callbackSafe',
             'nativeDuration', 'localDeferrals', 'sharedPerformCount', 'sharedCompleteCount', 'ownerIdle',
             'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds',
-            *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set())}}))
+            *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
+            *({'placementClient'} if case in PLACED_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
     if not craft._same(_outcomes(text), traces):
@@ -520,5 +598,7 @@ def verify(root, selection, catalog):
         ('Neat uses stock delayed PutBack before the fixture submits the reader; cancellation keeps tools already picked up.'
          if selection.get('options', {}).get('neat_stock_returns')
          else 'Historical Neat and Project Cook handcraft cases do not claim late tool returns.'),
+        *(['B42.22.2 Host Neat can retain extendedPlacement=false on the client after the server sets it true. The post-return client and authority flags are retained in the receipts.']
+          if selection['kind'] == 'mp' and any(_host_placement_flag_missing(row) for row in results) else []),
         'Water cases use real water-filled Pots, Tomato or dry beans and native slot callbacks, including plus/Cook after a native floor pickup. The return case uses real Salad/Tomato/Pepper actions. These cases do not cover every evolved recipe, food-state transition or concurrent-player race.',
         'Fresh one-client SP/Host, native durations and exact authority receipts; no WAN or concurrent-client coverage.']}}

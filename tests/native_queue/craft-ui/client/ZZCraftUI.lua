@@ -3,6 +3,7 @@ require 'ISUI/Crafting/ISHandcraftWindow'
 require 'Neat_Crafting/NC_CraftActionPanel'
 require 'Project_Cook/PJCK_Window'
 local Fixture=require 'QueueCraftUIFixture'
+local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
 local JSON=require 'QueueHealthEvents'
@@ -19,6 +20,7 @@ local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,window,owner,logic,tail,actions
 local evolvedRun
 local stockRecipe,stockReturnSeen
+local placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt
 local sandwichRun,actorStarted
 local observerIds,observerBefore,observerAfter,observerReadySent,observerInstruction
 local progress,picked,returned,boundaries={},{},{},{perform=0,complete=0}
@@ -31,7 +33,7 @@ local outcomeTrace={};local tailProgress=false
 local function case()return config.cases[step]end
 local function evolved()return require('QueueCookEvolvedFixture').isCase(case())end
 local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='cook-sandwich-enriched-joined'end
-local function automatic()return case():sub(-5)=='-auto'end
+local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function failure()return case():find('cancel-active',1,true)~=nil or pool()end
@@ -44,6 +46,12 @@ local function refreshSources(player)
   local bag=assert(state.root:getItemById(id));local found=false
   for i=0,containers:size()-1 do if containers:get(i)==bag:getItemContainer()then found=true end end
   assert(found,'UI did not expose an equipped exact tool source')
+ end
+ if ids.placement then
+  local floor=state.placed:getContainer()
+  assert(floor and floor:getType()=='floor'and floor:getItemById(ids.placement.id)==state.placed,
+   'UI did not expose the placed tool in the real floor cache')
+  if not containers:contains(floor)then containers:add(floor)end
  end
  state.containers=containers
 end
@@ -82,6 +90,8 @@ local function request(command)
   print('[CRAFT_UI_TEST] PREPARED '..JSON.encode(ids))
  elseif command=='RemovePool'then
   removal=Fixture.removePool(authorityState);print('[CRAFT_UI_TEST] REMOVED '..JSON.encode(removal))
+ elseif command=='ClearPlacementBlocker'then
+  placementCleared=Fixture.clearPlacementBlocker(authorityState)
  else
   authority=assert(Fixture.verify(authorityState));print('[CRAFT_UI_TEST] VERIFIED '..JSON.encode(authority))
  end
@@ -118,7 +128,8 @@ Events.OnServerCommand.Add(function(module,command,value)
   return
  end
  if command=='Start'then assert(joined and value.case==case()and not actorStarted,'actor start barrier differs');actorStarted=true;return end
- if command=='Prepared'then ids=value elseif command=='Verified'then authority=value elseif command=='Removed'then removal=value end
+ if command=='Prepared'then ids=value elseif command=='Verified'then authority=value elseif command=='Removed'then removal=value
+ elseif command=='PlacementBlockerCleared'then placementCleared=value end
 end)
 local begin=Toolkit.ActionQueueLifecycle.begin
 Toolkit.ActionQueueLifecycle.begin=function(action,nativePhase)
@@ -155,6 +166,13 @@ local function openUI(player,recipe)
       and proof.matches(prefix..'NC_VanillaInputTransfer.lua',1623575564,'Neat_Crafting',true),'Neat stock sources differ')
    assert(not getActivatedMods():contains('P4TidyUpMeister')and not neatTransfers.isDirectCraftEnabled(),
     'Neat stock control requires vanilla-style transfers without P4')
+   if ids.placement then
+    assert(proof.matches(prefix..'NC_ReturnToPlace.lua',1726696580,'Neat_Crafting',true)
+      and proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',42788018,'Neat_Crafting',true),
+     'Neat placement sources differ')
+    assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
+      and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
+   end
   end
  else
   window=PJCK_Window:new(20,20,900,600,player);window:initialise();window:instantiate();window:addToUIManager()
@@ -167,7 +185,10 @@ local function openUI(player,recipe)
  for index=0,recipe:getInputs():size()-1 do
   local input=recipe:getInputs():get(index);local items=ArrayList.new()
   if index==0 then for _,id in ipairs(ids.materials)do items:add(assert(state.root:getItemById(id)))end
-  else items:add(assert(state.root:getItemById(ids.toolMeta[index].id)))end
+  else
+   local id=ids.toolMeta[index].id
+   items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
+  end
   assert(logic:setManualInputsFor(input,items),'UI explicit input selection rejected')
  end
 end
@@ -300,10 +321,19 @@ local function observe()
    end
   end end
  end
+ if ids.placement and current and current.Type=='NC_ReturnPlacedItemAction' then
+  assert(current.item:getID()==ids.placement.id and getmetatable(current)==NC_ReturnPlacedItemAction
+    and (not placementAction or placementAction==current),'unexpected Neat placement action')
+  placementAction=current
+  if current:isStarted()and current:getJobDelta()>0 then
+   placementProgress=true;returned[ids.placement.id]=true
+  end
+ end
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil then
   tailProgress=true;returnsBeforeRead=true
   for i,meta in ipairs(ids.toolMeta)do
    local bag=state.root:getItemById(ids.bags[i]);local tool=bag and bag:getItemContainer():getItemById(meta.id)
+   if ids.placement and meta.id==ids.placement.id then tool=Placement.find(ids.placement.pose,meta.id)end
    if not tool then returnsBeforeRead=false end
   end
  end
@@ -360,6 +390,7 @@ local function advance(retain)
  secondAllocated,secondStarted=false,false
  outcomeTrace={};tailProgress=false;evolvedRun=nil
  stockRecipe,stockReturnSeen=nil,nil
+ placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
 end
 local function finish()
  if sandwich()then
@@ -401,6 +432,12 @@ local function finish()
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
+  if ids.placement then
+   local owned=Placement.find(ids.placement.pose,ids.placement.id)
+   value.placementClient={id=ids.placement.id,pose=Placement.pose(owned),
+    rootAbsent=state.root:getItemById(ids.placement.id)==nil,actionProgress=placementProgress==true,
+    blocked=placementBlocked,manual=placementManual==true}
+  end
  end
  if failure()then
   assert(interrupted and progress[1],'UI active cancellation gate was not reached')
@@ -439,6 +476,30 @@ end
 Events.OnPlayerUpdate.Add(function(player)
  if started and player==getPlayer()then idle=#queue().queue==0 and not player:hasTimedActions()and idle+1 or 0 end
 end)
+local function recoverPlacement(player)
+ local spec=ids.placement
+ if not placementBlocked then
+  local blocked=Placement.blocked(player,spec)
+  if not blocked then return end
+  local item=state.root:getItemById(spec.id)
+  assert(stockReturnSeen and not placementAction and Placement.matches(NC_ReturnToPlace.getSavedOrigin(item),spec.pose),
+   'Neat automatic refusal lost placement or enqueued a drop')
+  placementBlocked=blocked
+  request('ClearPlacementBlocker')
+  return
+ end
+ if not placementCleared or Placement.find(spec.pose,spec.ballast) then return end
+ assert(placementCleared.id==spec.id and placementCleared.ballast==spec.ballast,'wrong Neat blocker receipt')
+ local item=assert(state.root:getItemById(spec.id))
+ local index=player:getPlayerNum()
+ local menu=ISContextMenu.get(index,20,20)
+ NC_ReturnToPlace.onFillInventoryObjectContextMenu(index,menu,{item})
+ local option=assert(menu:getOptionFromName(getText('UI_NC_ReturnToOriginalPlace')),'stock Neat recovery is absent')
+ assert(option.onSelect==NC_ReturnToPlace.onContextReturn and option.target==item,'Neat recovery targeted another item')
+ menu:setVisible(true);menu.mouseOver=option.id;menu:onMouseUp(0,0)
+ assert(#queue().queue>0,'stock Neat recovery did not dispatch')
+ placementManual=true
+end
 require('QueuePreflight').onGameStart(Events,function()
  started=true;since=getTimestampMs();localDeferrals=0;getCore():setOptionPauseOnFocusloss(false)
  if not isClient()then getPlayer():setGhostMode(true)end
@@ -494,6 +555,15 @@ require('QueuePreflight').onTick(Events,function()
     if neatStock and not tail then
      if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
      assert(#actions==(failure()and 1 or 2),'Neat stock batch action count differs')
+     if ids.placement then
+      if ids.placement.ballast and not placementManual then recoverPlacement(player);return end
+      local item=Placement.find(ids.placement.pose,ids.placement.id)
+      placementIdleAt=placementIdleAt or getTimestampMs()
+      local synchronized=placementProgress and Placement.matches(Placement.pose(item),ids.placement.pose)
+        and not state.root:getItemById(ids.placement.id)
+      -- Record a stable replication mismatch in both views instead of timing out before the evidence is emitted.
+      if not synchronized and getTimestampMs()-placementIdleAt<2500 then return end
+     end
      enqueueReader(player);idle=0;return
     end
     if failure()and config.kind=='mp'then

@@ -53,6 +53,9 @@ Events.OnClientCommand.Add(function(module,command,player,args)
     local snapshot=SandwichFixture.checkpoint(state,args.stage,args)
     local value={case=state.case,stage=args.stage,snapshot=snapshot}
     print('[CRAFT_UI_TEST] CHECKPOINT '..JSON.encode(value));sendServerCommand(player,module,'ActorCheckpoint',value)
+   elseif command=='ClearPlacementBlocker'then
+    local value=Fixture.clearPlacementBlocker(state)
+    sendServerCommand(player,module,'PlacementBlockerCleared',value)
    elseif command=='RemovePool'then
     local value=Fixture.removePool(state)
     print('[CRAFT_UI_TEST] REMOVED '..JSON.encode(value));sendServerCommand(player,module,'Removed',value)

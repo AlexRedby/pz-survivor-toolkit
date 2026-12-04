@@ -383,7 +383,7 @@
     {
       "id": "neat-returns-sp",
       "suite": "craft-ui",
-      "case": "neat-batch,neat-cancel-active",
+      "case": "neat-batch,neat-cancel-active,neat-placed-auto,neat-placed-recovery",
       "kind": "sp",
       "mode": "native",
       "timeout": 480,
@@ -395,7 +395,7 @@
     {
       "id": "neat-returns-host",
       "suite": "craft-ui",
-      "case": "neat-batch,neat-cancel-active",
+      "case": "neat-batch,neat-cancel-active,neat-placed-auto,neat-placed-recovery",
       "kind": "mp",
       "mode": "native",
       "timeout": 480,

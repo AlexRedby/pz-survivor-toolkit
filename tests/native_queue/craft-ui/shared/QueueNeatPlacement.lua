@@ -1,0 +1,100 @@
+local Placement={}
+
+function Placement.isCase(case)
+ return case=='neat-placed-auto' or case=='neat-placed-recovery'
+end
+
+function Placement.square(pose)
+ return getCell():getGridSquare(pose.x,pose.y,pose.z)
+end
+
+function Placement.pose(item)
+ local world=item and item:getWorldItem()
+ local sq=world and world:getSquare()
+ if not sq or not sq:getWorldObjects():contains(world) or world:getItem()~=item then return end
+ return {x=sq:getX(),y=sq:getY(),z=sq:getZ(),offX=world:getOffX(),offY=world:getOffY(),offZ=world:getOffZ(),
+  rotX=item:getWorldXRotation(),rotY=item:getWorldYRotation(),rotZ=item:getWorldZRotation(),
+  extendedPlacement=world:isExtendedPlacement(),ignoreRemoveSandbox=world:isIgnoreRemoveSandbox()}
+end
+
+function Placement.matches(actual,expected)
+ if not actual then return false end
+ for k,v in pairs(expected)do
+  local a=actual[k]
+  if type(a)~=type(v) then return false end
+  if type(v)=='number' then
+   if math.abs(a-v)>.0001 then return false end
+  elseif a~=v then return false end
+ end
+ return true
+end
+
+function Placement.find(pose,id)
+ local sq=Placement.square(pose)
+ if not sq then return end
+ local worlds=sq:getWorldObjects()
+ local item
+ for i=0,worlds:size()-1 do
+  local candidate=worlds:get(i):getItem()
+  if candidate and candidate:getID()==id then
+   assert(not item,'duplicate Neat floor identity')
+   item=candidate
+  end
+ end
+ return item
+end
+
+local function remove(item)
+ local world=assert(item:getWorldItem())
+ local sq=assert(world:getSquare())
+ sq:transmitRemoveItemFromSquare(world)
+ if sq:getWorldObjects():contains(world)then sq:removeWorldObject(world)end
+ item:setWorldItem(nil)
+end
+
+function Placement.prepare(player,case,kind)
+ local sq=assert(player:getCurrentSquare())
+ local tool=assert(instanceItem(kind))
+ -- Seed a real world item with the pose fields used by the 3D placement cursor.
+ sq:AddWorldInventoryItem(tool,.23,.34,.12,false)
+ tool:setWorldXRotation(23);tool:setWorldYRotation(17);tool:setWorldZRotation(37)
+ local world=assert(tool:getWorldItem())
+ world:setExtendedPlacement(true);world:setIgnoreRemoveSandbox(true)
+ local spec={id=tool:getID(),pose=assert(Placement.pose(tool))}
+ if isServer()then world:transmitCompleteItemToClients()end
+ if case=='neat-placed-recovery'then
+  local ballast=assert(instanceItem('Base.Log'))
+  ballast:setActualWeight(55);ballast:setWeight(55);ballast:setCustomWeight(true)
+  sq:AddWorldInventoryItem(ballast,.72,.68,0,false)
+  spec.ballast=ballast:getID()
+  assert(sq:getTotalWeightOfItemsOnFloor()>50,'Neat original square is not full')
+  if isServer()then ballast:getWorldItem():transmitCompleteItemToClients()end
+ end
+ return tool,spec
+end
+
+function Placement.blocked(player,spec)
+ local sq=Placement.square(spec.pose)
+ local item=player:getInventory():getItemById(spec.id)
+ if not sq or not item or item:getContainer()~=player:getInventory() or item:getWorldItem()
+  or Placement.find(spec.pose,spec.id) or not Placement.find(spec.pose,spec.ballast) then return end
+ local weight=sq:getTotalWeightOfItemsOnFloor()
+ local toolWeight=item:getUnequippedWeight()
+ if weight+toolWeight<=50 then return end
+ return {id=spec.id,ballast=spec.ballast,weight=weight,toolWeight=toolWeight}
+end
+
+function Placement.clearBlocker(player,spec)
+ local value=assert(Placement.blocked(player,spec),'Neat blocked authority did not retain the same tool')
+ remove(assert(Placement.find(spec.pose,spec.ballast)))
+ return value
+end
+
+function Placement.cleanup(spec,verifiedPose)
+ local item=assert(Placement.find(spec.pose,spec.id),'verified Neat tool is absent during cleanup')
+ assert(verifiedPose and Placement.matches(Placement.pose(item),verifiedPose),'verified Neat placement changed before cleanup')
+ assert(not spec.ballast or not Placement.find(spec.pose,spec.ballast),'Neat ballast was not removed')
+ remove(item)
+end
+
+return Placement

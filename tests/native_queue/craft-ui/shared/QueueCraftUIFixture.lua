@@ -1,5 +1,6 @@
 local Fixture={}
 local Evolved=require 'QueueCookEvolvedFixture'
+local Placement=require 'QueueNeatPlacement'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)end
@@ -74,6 +75,7 @@ function Fixture.prepare(player,case,previous)
      and not player:isEquipped(tool),'UI cleanup source tool changed')
    end
   end
+  if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
   end
@@ -94,7 +96,9 @@ function Fixture.prepare(player,case,previous)
  end
  for i,kind in ipairs({'Base.Hammer','Base.Saw'})do
   local bag=assert(root:AddItem('Base.Bag_Schoolbag'));state.bags[i]=bag:getID()
-  local tool=assert(bag:getItemContainer():AddItem(kind))
+  local tool
+  if i==1 and Placement.isCase(case)then tool,state.placement=Placement.prepare(player,case,kind)
+  else tool=assert(bag:getItemContainer():AddItem(kind))end
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()then sendAddItemToContainer(root,bag)end
  end
@@ -113,7 +117,7 @@ function Fixture.descriptor(state)
  if sandwich(state.case)then return require('QueueCookSandwichFixture').descriptor(state)end
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
-  book=state.book,baselineOutputIds=state.baselineOutputIds}
+  book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -128,9 +132,21 @@ function Fixture.resolve(player,ids)
   containers:add(bag:getItemContainer())
  end
  for _,id in ipairs(ids.materials)do if not root:getItemById(id)then return end end
- for _,meta in ipairs(ids.toolMeta)do if not root:getItemById(meta.id)then return end end
+ local placed
+ for _,meta in ipairs(ids.toolMeta)do
+  if ids.placement and meta.id==ids.placement.id then
+   placed=Placement.find(ids.placement.pose,meta.id)
+   if not Placement.matches(Placement.pose(placed),ids.placement.pose)then return end
+   if ids.placement.ballast and not Placement.find(ids.placement.pose,ids.placement.ballast)then return end
+  elseif not root:getItemById(meta.id)then return end
+ end
  local book=root:getItemById(ids.book);if not book then return end
- return {root=root,containers=containers,book=book}
+ return {root=root,containers=containers,book=book,placed=placed}
+end
+function Fixture.clearPlacementBlocker(state)
+ assert(state.case=='neat-placed-recovery'and not state.blockedPlacement,'unexpected Neat placement recovery')
+ state.blockedPlacement=Placement.clearBlocker(state.player,state.placement)
+ return state.blockedPlacement
 end
 function Fixture.removePool(state)
  assert(pool(state.case)and not state.poolRemoval and #state.materialMeta==2,'unexpected UI shared-pool removal')
@@ -196,22 +212,37 @@ function Fixture.verify(state)
  if not pool(state.case)and #outputIds~=expected then return nil,'UI craft output count differs'end
  table.sort(outputIds)
  local resources,returned,rootTools,bags={},0,{},{}
+ local placementResult
  for i,meta in ipairs(state.toolMeta)do
   local bag=root:getItemById(state.bags[i]);local tool=root:getItemById(meta.id)
-  if not bag or not instanceof(bag,'InventoryContainer')or bag:getContainer()~=root or count(root,bag:getID())~=1
-   or not tool or tool:getFullType()~=meta.kind or tool:getCondition()~=meta.condition
-   or uses(tool)~=meta.uses or count(root,tool:getID())~=1 then return nil,'UI exact tool or source changed'end
-  local sourceCount=count(bag:getItemContainer(),tool:getID());local rootCount=tool:getContainer()==root and 1 or 0
-  if sourceCount+rootCount~=1 then return nil,'UI exact tool endpoint differs'end
-  if rootCount==1 then rootTools[#rootTools+1]=metadata(tool)end
-  bags[#bags+1]={meta=metadata(bag),tool=sourceCount==1 and metadata(tool)or nil}
-  returned=returned+sourceCount
-  resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=sourceCount,rootCount=rootCount}
+  if not bag or not instanceof(bag,'InventoryContainer')or bag:getContainer()~=root or count(root,bag:getID())~=1 then
+   return nil,'UI exact source changed'
+  end
+  if state.placement and meta.id==state.placement.id then
+   local worldTool=Placement.find(state.placement.pose,meta.id)
+   local pose=Placement.pose(worldTool)
+   if not unchanged(worldTool,meta)or count(root,meta.id)~=0 or not pose then return nil,'Neat authoritative tool identity differs'end
+   state.verifiedPlacementPose=pose
+   placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,
+    storedHintCleared=worldTool:getModData().NeatCraftingReturnToPlace==nil}
+   returned=returned+1
+   resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=0,rootCount=0,worldCount=1}
+   bags[#bags+1]={meta=metadata(bag)}
+  else
+   if not unchanged(tool,meta)or count(root,meta.id)~=1 then return nil,'UI exact tool changed'end
+   local sourceCount=count(bag:getItemContainer(),tool:getID());local rootCount=tool:getContainer()==root and 1 or 0
+   if sourceCount+rootCount~=1 then return nil,'UI exact tool endpoint differs'end
+   if rootCount==1 then rootTools[#rootTools+1]=metadata(tool)end
+   bags[#bags+1]={meta=metadata(bag),tool=sourceCount==1 and metadata(tool)or nil}
+   returned=returned+sourceCount
+   resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=sourceCount,rootCount=rootCount}
+  end
  end
  local book=root:getItemById(state.book)
  if not book or book:getFullType()~='Base.BookCarpentry1'or book:getContainer()~=root or count(root,book:getID())~=1 then return nil,'UI independent book changed'end
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
-  resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages()}
+  resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
+  placement=placementResult}
  if failure(state.case)then
   value.materialStates=materialStates;value.sparePlanks=state.sparePlanks
  end

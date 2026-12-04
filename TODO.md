@@ -6,6 +6,7 @@
 - [ ] Port the test-only `base-walking-profile` capture gates to the new engine before using it for measurements. Its reviewed GameWindow/chunk/loot/render/UI and optional discovery fingerprints still target the old build; review the actual captured methods and retain exact unsupported-input refusal.
 - [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client. The same message appeared before the first measurement in a full-pack metal wheelbarrow Host run. Its repeat had a clean log. Identify the packet at join time to determine whether these occurrences share a cause.
 - [ ] Port the optional `queue-transfer-peers` transaction-owner observer from its old player layout. Preserve exact unsupported-source refusal and qualify owner identity, packet copies and receipt/cleanup.
+- [ ] Check the player-visible impact of Neat Crafting placement flag replication in B42.22.2 Host. The server keeps `extendedPlacement=true` after automatic and manual return, while the client keeps `false`. Exact item ID, offsets and rotations agree. Trace what depends on the client flag before changing the placement protocol.
 
 # Build checks
 
@@ -20,7 +21,6 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify Neat Crafting 3D placement without P4 in SP and menu Host. Use the existing source-backed checks as a control, then verify the exact world item, coordinates, rotation and recovery when the original square is unavailable.
   - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 - [ ] Correct the B42.22.2 native gas pump final residual separately. Timed updates debit the pump, but `ISTakeFuel.complete` adds any remaining litres back to the pump as it fills the can. Host reproduced 10 litres in the can for an 8-litre station debit. Verify unchanged native behavior as a control and conserve the exact remaining amount in SP and Host.
