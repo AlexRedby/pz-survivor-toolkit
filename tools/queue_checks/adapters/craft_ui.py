@@ -11,6 +11,7 @@ from . import craft
 SUCCESS_CASES = ['context', 'vanilla-batch', 'vanilla-auto', 'neat-batch', 'neat-auto', 'cook-batch', 'cook-auto']
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
+NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active'}
 FAILURE_CASES = CANCEL_CASES + POOL_CASES
 EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
@@ -174,6 +175,10 @@ def validate(selection):
     if 'cook_native_effects_only' in options and (type(options['cook_native_effects_only']) is not bool
             or options['cook_native_effects_only'] and not set(cases) <= {'cook-water-soup', 'cook-water-stew'}):
         raise ValueError('Native cooking effect qualification requires only root water-pot cases')
+    if 'neat_stock_returns' in options and (type(options['neat_stock_returns']) is not bool
+            or options['neat_stock_returns'] and (not set(cases) <= NEAT_STOCK_CASES or selection['mode'] != 'native'
+                                                  or 'P4TidyUpMeister' in selection['mods'])):
+        raise ValueError('Neat stock returns require native Neat batch/cancel cases without P4')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'
                 or selection.get('clients') != 2 or selection.get('languages') != ['EN', 'RU']
@@ -258,6 +263,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
+    neat_stock = selection.get('options', {}).get('neat_stock_returns', False)
     completed = (1 if pooled else 0) if failure else count
     expected_outputs = row.get('outputs') if pooled and not enabled else completed
     expected = dict(requested=count, actions=count, progressIds=[1] if failure else list(range(1, count + 1)),
@@ -266,6 +272,11 @@ def _case(selection, case, row, prep, receipt, removal=None):
                     sharedCompleteCount=completed if enabled and selection['kind'] == 'sp' else 0)
     if pooled and not enabled:
         del expected['progressIds']
+    if neat_stock:
+        if failure:
+            expected['actions'] = 1
+        expected.update(stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=not failure),
+                        ownerIdle=True, remaining=0, tailRead=True, returnsBeforeRead=not failure)
     if case.endswith('-auto'):
         expected.update(manualSelect=False, manualInputTypes=['nil'] * count)
     if not craft._matches(row, expected):
@@ -276,7 +287,8 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI owner/reader/order observations differ: ' + case)
     reason = ('owner-still-busy' if row.get('ownerIdle') is False or type(row.get('remaining')) is int and row['remaining'] > 0
               else 'native-independent-tail-not-preserved' if row.get('tailRead') is False
-              else 'native-returns-not-before-tail' if row.get('returnsBeforeRead') is False else None)
+              else 'native-returns-not-before-tail' if row.get('returnsBeforeRead') is False
+              and not (neat_stock and failure) else None)
     if pooled:
         if row.get('secondAllocated') is True or row.get('secondStarted') is True:
             reason = 'native-second-craft-allocated'
@@ -296,11 +308,15 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI automatic selected tool identities differ: ' + case)
     for key in ('pickupIds', 'returnIds'):
         ids = row.get(key)
-        if (not craft._ids(ids) or ids != sorted(ids) or not set(ids) <= set(tools)
+        if neat_stock:
+            mismatch = not craft._same(ids, [] if key == 'returnIds' and failure else sorted(tools))
+        else:
+            mismatch = (not craft._ids(ids) or ids != sorted(ids) or not set(ids) <= set(tools)
                 or (case.startswith('context') or case.startswith('vanilla-'))
                 and (key == 'pickupIds' or not failure or enabled or row.get('returnsBeforeRead') is True)
                 and ids != sorted(tools)
-                or failure and (case.startswith('neat-') or case.startswith('cook-')) and ids != []):
+                or failure and (case.startswith('neat-') or case.startswith('cook-')) and ids != [])
+        if mismatch:
             issues.append('Craft UI exact observed tool transfers differ: ' + case + '/' + key)
     keys = _receipt_keys(case)
     if (set(receipt) != keys | {'case'} or not craft._matches(receipt, {'case': case})
@@ -324,7 +340,8 @@ def _case(selection, case, row, prep, receipt, removal=None):
                     or any(type(resource.get(key)) is not int or resource[key] not in (0, 1)
                            for key in ('sourceCount', 'rootCount'))
                     or resource.get('sourceCount', 0) + resource.get('rootCount', 0) != 1
-                    or (enabled or row.get('returnsBeforeRead') is True
+                    or neat_stock and resource.get('sourceCount') != int(not failure)
+                    or not neat_stock and (enabled or row.get('returnsBeforeRead') is True
                         or failure and (case.startswith('neat-') or case.startswith('cook-')))
                     and resource.get('sourceCount') != 1):
                 issues.append('Craft UI exact tool conservation/endpoint differs: ' + case)
@@ -479,7 +496,8 @@ def verify(root, selection, catalog):
         outcomes.append(dict(actor='client1', case=case, outcome={key: row.get(key) for key in _receipt_keys(case) | (EVOLVED_OBSERVATIONS if case in EVOLVED_CASES else set()) | (FAILURE_OBSERVATIONS if case in FAILURE_CASES else set()) | (POOL_OBSERVATIONS if case in POOL_CASES else set()) | {
             'requested', 'actions', 'progressIds', 'callbackClass', 'callbacksUnchanged', 'callbackSafe',
             'nativeDuration', 'localDeferrals', 'sharedPerformCount', 'sharedCompleteCount', 'ownerIdle',
-            'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds'}}))
+            'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds',
+            *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
     if not craft._same(_outcomes(text), traces):
@@ -499,6 +517,8 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        'Neat and Project Cook handcraft owners use tools in their source bags; these cases do not claim late tool returns.',
+        ('Neat uses stock delayed PutBack before the fixture submits the reader; cancellation keeps tools already picked up.'
+         if selection.get('options', {}).get('neat_stock_returns')
+         else 'Historical Neat and Project Cook handcraft cases do not claim late tool returns.'),
         'Water cases use real water-filled Pots, Tomato or dry beans and native slot callbacks, including plus/Cook after a native floor pickup. The return case uses real Salad/Tomato/Pepper actions. These cases do not cover every evolved recipe, food-state transition or concurrent-player race.',
         'Fresh one-client SP/Host, native durations and exact authority receipts; no WAN or concurrent-client coverage.']}}

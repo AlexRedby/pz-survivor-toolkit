@@ -350,9 +350,71 @@
         "mp_host": true,
         "legacy_force_reequip": true
       }
+    },
+    {
+      "id": "washfix-returns-sp",
+      "suite": "washing",
+      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,mixed-reset-after-body",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "washing_without_p4": true,
+        "washing_editor_off_cases": [
+          "borrowed-single-soap"
+        ]
+      }
+    },
+    {
+      "id": "washfix-returns-host",
+      "suite": "washing",
+      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,mixed-reset-after-body",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "washing_without_p4": true,
+        "washing_editor_off_cases": [
+          "borrowed-single-soap"
+        ],
+        "mp_host": true
+      }
+    },
+    {
+      "id": "neat-returns-sp",
+      "suite": "craft-ui",
+      "case": "neat-batch,neat-cancel-active",
+      "kind": "sp",
+      "mode": "native",
+      "timeout": 480,
+      "options": {
+        "queue_editor_enabled": false,
+        "neat_stock_returns": true
+      }
+    },
+    {
+      "id": "neat-returns-host",
+      "suite": "craft-ui",
+      "case": "neat-batch,neat-cancel-active",
+      "kind": "mp",
+      "mode": "native",
+      "timeout": 480,
+      "options": {
+        "queue_editor_enabled": false,
+        "neat_stock_returns": true,
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "washfix-returns": [
+      "washfix-returns-sp",
+      "washfix-returns-host"
+    ],
+    "neat-returns": [
+      "neat-returns-sp",
+      "neat-returns-host"
+    ],
     "corpse-burn": [
       "corpse-burn-sp",
       "corpse-burn-host"
@@ -370,7 +432,9 @@
       "grooming-sp",
       "consumables-sp",
       "grooming-headwear-sp",
-      "wreck-restoration-sp"
+      "wreck-restoration-sp",
+      "washfix-returns-sp",
+      "neat-returns-sp"
     ],
     "vehicles": [
       "vehicles-sp",
@@ -393,7 +457,9 @@
       "grooming-host",
       "consumables-host",
       "grooming-headwear-host",
-      "wreck-restoration-host"
+      "wreck-restoration-host",
+      "washfix-returns-host",
+      "neat-returns-host"
     ],
     "tires": [
       "tires-sp",

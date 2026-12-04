@@ -15,12 +15,22 @@ if config.kind=='mp'and needsReplay then
  replaySourceProof=require 'PZSurvivorToolkit/SourceProof'
 end
 local T=PZSurvivorToolkit
-local enabled=config.mode=='toolkit'
+local suiteEnabled=config.mode=='toolkit'
+local enabled=suiteEnabled
+local p4Free=config.options and config.options.washing_without_p4==true
+local editorOption,editorOriginal
 local phase,step,since,idle='prepare',1,0,0
 local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,previousBag,run
 local methods={'new','start','perform','complete','stop','getDuration','isValid','onCompleteFunc','onCompleteArgs'}
 local function case()return config.cases[step]end
+local function caseEditor()
+ if not suiteEnabled then return false end
+ for _,disabled in ipairs(config.options and config.options.washing_editor_off_cases or {})do
+  if disabled==case()then return false end
+ end
+ return true
+end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function emit(row)row.suite='washing';row.kind=config.kind;row.mode=config.mode;row.actor='client1';JSON.emit(row)end
 local function request(command)
@@ -250,7 +260,7 @@ local function dispatch(player)
  if ids.bandage then run.allowed[ids.bandage.id]=true end
  if mixedCase(case())then
   run.mixed=true;run.bandage=ids.bandage~=nil;run.cleanTransfers={};run.newBandageTransfers=0;Body=Body or require 'QueueWashingBody';Mixed=Mixed or require 'QueueWashingMixed'
-  assert(T.ActionQueueCompat.verifySources('WashFix')and T.ActionQueueCompat.verifySources('P4TidyUpMeister'),'mixed selected mod source differs')
+  assert(T.ActionQueueCompat.verifySources('WashFix')and (p4Free or T.ActionQueueCompat.verifySources('P4TidyUpMeister')),'mixed selected mod source differs')
   assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/ISWashYourself.lua',1510864116,nil,true),'mixed native body source differs')
   if run.bandage then assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/ISWashClothing.lua',4034905648,nil,true),'native transformation source differs')end
   if run.bandage then local bound,reason=require('PZSurvivorToolkit/WashWaterRule').matchesComplete(ISWashClothing.complete);assert(bound,'client reviewed bandage water rule cleanup is not installed: '..tostring(reason))end
@@ -331,6 +341,7 @@ end
 local function advance()
  if step==#config.cases then
   emit({event='complete',cases=config.cases,expected=#config.cases,performed=#config.cases,failed=0,skipped=0})
+  editorOption:setValue(editorOriginal)
   print('[WASHING_TEST] COMPLETE');done=true;return
  end
  previousAuthority=authorityState;previousBag=state.bag
@@ -339,7 +350,10 @@ local function advance()
  ids,state,authorityState,authority,run=nil,nil,nil,nil,nil
 end
 local function finish()
- if run.body then emit(Body.finish(run,authority,F));advance();return end
+ if run.body then
+  local body=Body.finish(run,authority,F);body.editor=T.Settings.actionQueue();body.p4Absent=p4Free
+  emit(body);advance();return
+ end
  observe();local unchanged=true;local waits=0
  for action,entry in pairs(run.seen)do
   if entry.row.kind=='WMI_WaitForInvUpdate'then waits=waits+1 end
@@ -347,7 +361,7 @@ local function finish()
   entry.row.methodsUnchanged=true
   for _,name in ipairs(methods)do if action[name]~=entry.methods[name]then unchanged=false;entry.row.methodsUnchanged=false end end
  end
- local row={event='case',id=case(),status='passed',menu=run.menu,sourceMethodsUnchanged=unchanged,records=run.records,tailIndependent=run.tailIndependent,
+ local row={event='case',id=case(),status='passed',editor=T.Settings.actionQueue(),p4Absent=p4Free,menu=run.menu,sourceMethodsUnchanged=unchanged,records=run.records,tailIndependent=run.tailIndependent,
   localDeferrals=run.localDeferrals,tailProgress=run.tailProgress,returnsBeforeRead=run.returnsBeforeRead,
   originalTailStarted=run.originalTailStarted,reset=run.reset,resetProof=run.resetProof,lateSourceActions=run.lateSourceActions,
   lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,waitsObserved=waits,ownedCleanupActions=run.ownedCleanupActions,creationOverflow=run.creationOverflow}
@@ -360,6 +374,9 @@ local function finish()
  advance()
 end
 require('QueuePreflight').onGameStart(Events,function()
+ if p4Free then assert(not getActivatedMods():contains('P4TidyUpMeister'),'P4 is active in the removal qualification')end
+ editorOption=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
+ editorOriginal=editorOption:getValue()
  started=true;since=getTimestampMs();getCore():setOptionPauseOnFocusloss(false)
  if not isClient()then getPlayer():setGhostMode(true)end
 end)
@@ -376,7 +393,8 @@ require('QueuePreflight').onTick(Events,function()
    if idle<10 or #queue().queue>0 or player:hasTimedActions()then return end
    assert(not player:isEquipped(previousBag));previousBag=nil;phase='prepare';return
   elseif phase=='prepare'then
-   if step==1 then emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=enabled,nativeDurations=true})end
+   enabled=caseEditor();editorOption:setValue(enabled)
+   if step==1 then emit({event='setup',cases=config.cases,expected=#config.cases,queueEnabled=suiteEnabled,nativeDurations=true})end
    request('Prepare');phase='ready';return
   elseif phase=='ready'then
    if not ids then return end;state=state or F.resolve(player,ids);if not state then return end
@@ -395,5 +413,5 @@ require('QueuePreflight').onTick(Events,function()
    end
   elseif phase=='receipt'and authority then finish()end
  end)
- if not ok then print('[QUEUE_TEST] FAIL washing '..tostring(problem));done=true end
+ if not ok then editorOption:setValue(editorOriginal);print('[QUEUE_TEST] FAIL washing '..tostring(problem));done=true end
 end)

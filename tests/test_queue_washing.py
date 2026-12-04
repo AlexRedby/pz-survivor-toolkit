@@ -173,6 +173,21 @@ def bandage_evidence(case='bandage-all', kind='sp', mode='toolkit', legacy=True)
 
 
 class WashingTests(unittest.TestCase):
+    def test_p4_free_wash_accepts_only_the_native_back_transfer(self):
+        selection, row, prep, receipt = evidence()
+        selection['options'] = {'washing_without_p4': True}
+        record = next(value for value in row['records'] if value.get('returned'))
+        idle = dict(perform=0, complete=0, stop=0)
+        record.update(behavior='native.ISInventoryTransferAction', begin=idle, finish=idle,
+                      postReset=False, privateDeferrals=0)
+        self.assertEqual([], washing.check_case(selection, row, prep, receipt))
+        for field, value in (('pickup', True), ('returned', False), ('postReset', True),
+                             ('sourceProof', False), ('privateDeferrals', 1),
+                             ('begin', dict(idle, perform=1))):
+            with self.subTest(field=field):
+                self.assertFalse(washing.sealed_wash_action(selection, dict(record, **{field: value})))
+        self.assertFalse(washing.sealed_wash_action({}, record))
+
     def test_native_bandage_all_exact_new_id_and_reset_sp_host_on_off(self):
         for case in washing.BANDAGE_CASES:
             for kind in ('sp','mp'):

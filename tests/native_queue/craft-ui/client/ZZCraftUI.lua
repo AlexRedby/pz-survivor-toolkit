@@ -12,10 +12,13 @@ local Sandwich=joined and require 'QueueCookSandwich'or nil
 local SandwichFixture=joined and require 'QueueCookSandwichFixture'or nil
 local Toolkit=PZSurvivorToolkit
 local enabled=config.mode=='toolkit'
+local neatStock=config.options and config.options.neat_stock_returns==true
+local neatTransfers=neatStock and require 'Neat_Crafting/NC_VanillaInputTransfer'
 local step,failed,phase,since,idle=1,0,'prepare',0,0
 local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,window,owner,logic,tail,actions
 local evolvedRun
+local stockRecipe,stockReturnSeen
 local sandwichRun,actorStarted
 local observerIds,observerBefore,observerAfter,observerReadySent,observerInstruction
 local progress,picked,returned,boundaries={},{},{},{perform=0,complete=0}
@@ -145,6 +148,14 @@ local function openUI(player,recipe)
   local panel=assert(window.HandCraftPanel or window.handCraftPanel)
   logic=panel.logic;owner=assert(panel.craftActionPanel)
   assert(getmetatable(owner)==NC_CraftActionPanel,'Neat control replaced');callbackClass='NC_CraftActionPanel'
+  if neatStock then
+   local proof=require 'PZSurvivorToolkit/SourceProof'
+   local prefix='media/lua/client/Neat_Crafting/'
+   assert(proof.matches(prefix..'NC_CraftActionPanel.lua',1329549922,'Neat_Crafting',true)
+      and proof.matches(prefix..'NC_VanillaInputTransfer.lua',1623575564,'Neat_Crafting',true),'Neat stock sources differ')
+   assert(not getActivatedMods():contains('P4TidyUpMeister')and not neatTransfers.isDirectCraftEnabled(),
+    'Neat stock control requires vanilla-style transfers without P4')
+  end
  else
   window=PJCK_Window:new(20,20,900,600,player);window:initialise();window:instantiate();window:addToUIManager()
   window:switchToPanel('craft')
@@ -160,13 +171,21 @@ local function openUI(player,recipe)
   assert(logic:setManualInputsFor(input,items),'UI explicit input selection rejected')
  end
 end
+local function callbackSnapshot(action)
+ return {action.onStartFunc,action.onStartTarget,action.onCompleteFunc,action.onCompleteTarget,
+  action.onCancelFunc,action.onCancelTarget}
+end
+local function stockCallbacks(action)
+ return action.onStartFunc==owner.onHandcraftActionStart and action.onStartTarget==owner
+  and action.onCompleteFunc==owner.onHandcraftActionComplete and action.onCompleteTarget==owner
+  and action.onCancelFunc==owner.onHandcraftActionCancelled and action.onCancelTarget==owner
+end
 local function snapshotCallbacks()
  callbacks={}
  for i,action in ipairs(actions)do
   assert(action:getDuration()==150 and not action.character:isTimedActionInstant(),'UI native duration changed')
   assert(Toolkit.ActionQueueCraft.supports(action),'UI craft callback owner unsupported: '..case())
-  callbacks[i]={action.onStartFunc,action.onStartTarget,action.onCompleteFunc,action.onCompleteTarget,
-   action.onCancelFunc,action.onCancelTarget}
+  callbacks[i]=callbackSnapshot(action)
   if context()then
    logic=action.onCompleteTarget;assert(action.onCompleteFunc==ISInventoryPaneContextMenu.OnNewCraftComplete,'context callback replaced')
   else
@@ -189,6 +208,13 @@ local function captureMaterialIds()
   result[i]=sorted(selectedIds)
  end
  return result
+end
+local function enqueueReader(player)
+ local book=state.book
+ book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+ tail=ISReadABook:new(player,book)
+ assert(tail.minutesPerPage==2.0 and tail.maxTime>1,'UI reader duration changed')
+ ISTimedActionQueue.add(tail)
 end
 local function enqueue(player)
  if sandwich()then
@@ -221,6 +247,13 @@ local function enqueue(player)
   end
  end
  actions={}
+ if neatStock then
+  local batch=owner.progressiveCraftBatch
+  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==2,
+   'Neat control did not start a vanilla-transfer batch with ALL off')
+  stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
+  return true
+ end
  for _,action in ipairs(queue().queue)do
   if action.Type=='ISHandcraftAction'and action.craftRecipe==recipe then actions[#actions+1]=action end
  end
@@ -233,11 +266,7 @@ local function enqueue(player)
   assert(not logic:isManualSelectInputs(),'automatic UI switched to manual selection')
   for _,action in ipairs(actions)do assert(not action.manualInputs,'automatic action has pinned manual inputs')end
  end
- local book=state.book
- book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
- tail=ISReadABook:new(player,book)
- assert(tail.minutesPerPage==2.0 and tail.maxTime>1,'UI reader duration changed')
- ISTimedActionQueue.add(tail)
+ enqueueReader(player)
  if enabled then
   for _,action in ipairs(actions)do assert(action.toolkitQueueOperation==actions[1].toolkitQueueOperation,'UI batch split into different operations')end
   assert(tail.toolkitQueueOperation~=actions[1].toolkitQueueOperation,'UI reader not independent')
@@ -248,6 +277,15 @@ local function observe()
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
+ if neatStock then
+  stockReturnSeen=stockReturnSeen or neatTransfers.isReturningInputs(getPlayer())==true
+  if current and current.Type=='ISHandcraftAction' and current.craftRecipe==stockRecipe
+   and current~=actions[#actions]then
+   assert(stockCallbacks(current)and current:getDuration()==150 and not current.character:isTimedActionInstant(),
+    'Neat stock callbacks or duration differ')
+   actions[#actions+1]=current;callbacks[#callbacks+1]=callbackSnapshot(current)
+  end
+ end
  if pool()then
   secondAllocated=secondAllocated or actions[2].action~=nil
   secondStarted=secondStarted or actions[2].craftStarted==true or actions[2]:isStarted()==true
@@ -262,7 +300,7 @@ local function observe()
    end
   end end
  end
- if current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil then
+ if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil then
   tailProgress=true;returnsBeforeRead=true
   for i,meta in ipairs(ids.toolMeta)do
    local bag=state.root:getItemById(ids.bags[i]);local tool=bag and bag:getItemContainer():getItemById(meta.id)
@@ -273,6 +311,7 @@ end
 local function intervene()
  if not failure()then return end
  local first=actions[1]
+ if not first then return end
  if not interrupted and queue().current==first and first.craftStarted==true and first:isStarted()and first:getJobDelta()>0 then
   local ack=config.kind=='mp'and Toolkit.ActionQueueAcknowledgements.capture(first)
   if config.kind=='sp'or ack and Toolkit.ActionQueueAcknowledgements.state(first,ack)=='started'then
@@ -320,6 +359,7 @@ local function advance(retain)
  removal,poolPhaseProof,manualMaterialIds,manualMaterialIdsAfterRemoval=nil,nil,nil,nil
  secondAllocated,secondStarted=false,false
  outcomeTrace={};tailProgress=false;evolvedRun=nil
+ stockRecipe,stockReturnSeen=nil,nil
 end
 local function finish()
  if sandwich()then
@@ -343,13 +383,13 @@ local function finish()
  end
  local unchanged,safe=true,true
  for i,action in ipairs(actions)do
-  local now={action.onStartFunc,action.onStartTarget,action.onCompleteFunc,action.onCompleteTarget,action.onCancelFunc,action.onCancelTarget}
+  local now=callbackSnapshot(action)
   for n=1,6 do if now[n]~=callbacks[i][n]then unchanged=false end end
-  safe=safe and Toolkit.ActionQueueCraft.callbacksSafe(action)
+  safe=safe and (neatStock and stockCallbacks(action) or not neatStock and Toolkit.ActionQueueCraft.callbacksSafe(action))
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -359,6 +399,9 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
+ if neatStock then
+  value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
+ end
  if failure()then
   assert(interrupted and progress[1],'UI active cancellation gate was not reached')
   value.interrupted=true;value.interruptionProgress=interruptionProgress;value.outcomeTrace=outcomeTrace
@@ -448,6 +491,11 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='running'then
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
+    if neatStock and not tail then
+     if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
+     assert(#actions==(failure()and 1 or 2),'Neat stock batch action count differs')
+     enqueueReader(player);idle=0;return
+    end
     if failure()and config.kind=='mp'then
      if #outcomeTrace<2 then return end
      assert(#outcomeTrace==2 and outcomeTrace[1].state=='started','UI native State lifecycle differs')

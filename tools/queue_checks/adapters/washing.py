@@ -57,6 +57,10 @@ def definitions():
                                        languages=['EN'], modes=['native', 'toolkit']) for case in CASES]}}
 
 
+def editor_enabled(selection, case):
+    return selection['mode'] == 'toolkit' and case not in selection.get('options', {}).get('washing_editor_off_cases', [])
+
+
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
     if (type(cases) is not list or not cases or cases != [case for case in CASES if case in cases]
@@ -66,6 +70,14 @@ def validate(selection):
             or selection.get('actor', 'client1') != 'client1' or not set(MODS) <= set(selection.get('mods', []))
             or selection.get('kind') == 'mp' and options.get('mp_host') is not True):
         raise ValueError('Washing requires ordered cases, fresh SP/menu Host, one EN client and WashFix')
+    p4_free = options.get('washing_without_p4', False)
+    disabled = options.get('washing_editor_off_cases', [])
+    if type(p4_free) is not bool or p4_free and ('P4TidyUpMeister' in selection['mods']
+                                                or not set(cases) <= set(CLOTHING_CASES + MIXED_CASES)):
+        raise ValueError('The P4-free washing plan requires ordinary clothing or mixed body/clothing cases without P4')
+    if (type(disabled) is not list or disabled != [case for case in CLOTHING_CASES if case in disabled]
+            or any(case not in cases for case in disabled) or disabled and selection['mode'] != 'toolkit'):
+        raise ValueError('Washing editor-off controls require ordered ordinary clothing cases')
 
 
 def sources(project, selection):
@@ -112,6 +124,18 @@ def same(a, b):
 
 def matches(value, expected):
     return isinstance(value, dict) and all(k in value and same(value[k], v) for k, v in expected.items())
+
+
+def sealed_wash_action(selection, record):
+    if matches(record, dict(behavior=BEHAVIOR, sourceProof=True)):
+        return True
+    # WashFix prequeues its own back-transfer. The queue classifies that as an
+    # ordinary transfer when P4 is absent, independently of pickup and washing.
+    idle = dict(perform=0, complete=0, stop=0)
+    return (selection.get('options', {}).get('washing_without_p4') is True
+            and matches(record, dict(kind='ISInventoryTransferAction', behavior='native.ISInventoryTransferAction',
+                                     sourceProof=True, pickup=False, returned=True, postReset=False,
+                                     begin=idle, finish=idle, privateDeferrals=0)))
 
 
 def replay_matches(value, expected):
@@ -377,6 +401,7 @@ def check_mixed_case(selection, row, p, receipt, replay_proof):
     if is_bandage: before_by_id[p['bandage']['id']]=dict(p['bandage'],dirt=0)
     cleanups=[v for v in records if v.get('postReset')is True]
     approved=[v for v in cleanups if p4_restoration(v,dict(p,garments=list(before_by_id.values())),row.get('resetProof'),replay_proof)and(enabled or v.get('behavior')=='native.ISInventoryTransferAction')]
+    if selection.get('options', {}).get('washing_without_p4') and cleanups: fail('P4-free mixed reset created cleanup')
     if len(approved)!=len(cleanups)or len(approved)>1 or type(row.get('ownedCleanupActions'))is not int or row.get('ownedCleanupActions')!=len(approved)or (cleanups and not reset): fail('Mixed reset created unproven late cleanup')
     washes=[v for v in records if v.get('kind')=='ISWashClothing']
     if not reset and [v.get('id')for v in washes]!=(inputs+[p['bandage']['id']]if is_bandage else inputs): fail('Mixed native washes missing/duplicated/reordered')
@@ -396,7 +421,7 @@ def check_mixed_case(selection, row, p, receipt, replay_proof):
             if not matches(value,dict(legacyBegin=expected_perform,legacyFinish=expected_perform,privateDeferrals=expected_perform)):
                 fail('Bandage legacy perform/private deferral differs')
         elif enabled and not owned:
-            if not matches(value,dict(behavior=BEHAVIOR,sourceProof=True)): fail('Mixed clothes lack sealed shared producer')
+            if not sealed_wash_action(selection, value): fail('Mixed clothes lack sealed shared producer or native return')
         elif not owned and not(value.get('behavior')is None and value.get('sourceProof')is False or kind=='ISInventoryTransferAction'and matches(value,dict(behavior='native.ISInventoryTransferAction',sourceProof=True))): fail('Mixed queue-off ownership differs')
         if (not enabled or owned or is_bandage)and not same(begin,dict(perform=0,complete=0,stop=0)): fail('Mixed native cleanup claimed shared lifecycle')
         if kind=='ISWashClothing':
@@ -456,7 +481,7 @@ def check_case(selection, row, prep, receipt, replay_proof=None):
         return ['Washing native preparation/identity/resource envelope differs']
     if not isinstance(row, dict) or not isinstance(receipt, dict):
         return ['Washing actor/server receipt is not an object']
-    cancel, enabled = prep['case'] == 'cancel-after-pickup', selection['mode'] == 'toolkit'
+    cancel, enabled = prep['case'] == 'cancel-after-pickup', editor_enabled(selection, prep['case'])
     no_soap = prep['case'] == 'borrowed-batch'
     issues = []
     def fail(reason):
@@ -469,6 +494,7 @@ def check_case(selection, row, prep, receipt, replay_proof=None):
                    and replay_matches(row.get('replayProof'), dict(replay_proof or {}, verified=True)) else None)
     approved_cleanup = [v for v in cleanup if p4_restoration(v, prep, row.get('resetProof'), live_replay)
                         and (enabled or v.get('behavior') == 'native.ISInventoryTransferAction')]
+    if selection.get('options', {}).get('washing_without_p4') and cleanup: fail('P4-free cancellation created cleanup')
     if (any(v.get('revivedAfterReset') for v in records) or len(approved_cleanup) != len(cleanup)
             or not cancel and cleanup or len(approved_cleanup) > 1
             or type(row.get('ownedCleanupActions', 0)) is not int or row.get('ownedCleanupActions', 0) != len(approved_cleanup)
@@ -557,7 +583,7 @@ def check_case(selection, row, prep, receipt, replay_proof=None):
         if not matches(r, dict(methodsUnchanged=True)):
             fail('Original native washing source methods changed')
         if enabled and not owned_cleanup:
-            if not matches(r, dict(behavior=BEHAVIOR, sourceProof=True)):
+            if not sealed_wash_action(selection, r):
                 fail('Sealed washing family/source method proof differs')
         elif not owned_cleanup:
             unclassified = r.get('behavior') is None and r.get('sourceProof') is False
@@ -642,6 +668,11 @@ def verify(root, selection, catalog):
         prep = next((v for k, v in raw if k == 'PREPARED' and v.get('case') == case), {})
         receipt = next((v for k, v in raw if k == 'VERIFIED' and v.get('case') == case), {})
         failures = check_case(selection, row, prep, receipt, replay_proof)
+        options = selection.get('options', {})
+        if options.get('washing_without_p4') and row.get('p4Absent') is not True:
+            failures.append('Live washing client did not prove P4 absent: ' + case)
+        if options.get('washing_editor_off_cases') and row.get('editor') is not editor_enabled(selection, case):
+            failures.append('Live washing editor setting differs: ' + case)
         if case in CLOTHING_CASES + MIXED_CASES + BANDAGE_CASES and selection['kind'] == 'mp' and (replay_proof is None or not replay_matches(row.get('replayProof'), dict(replay_proof, verified=True))):
             failures.append('Live MP replay source does not match independently sealed source: ' + case)
         issues.extend(failures)
