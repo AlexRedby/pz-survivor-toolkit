@@ -23,8 +23,13 @@ internal object VehicleTransitionRender {
     const val CLIP = "Bob_ToolkitVehicleEnter"
     const val EXIT_CLIP = "Bob_ToolkitVehicleExit"
     private val references = WeakHashMap<SkinningData, VehicleStepPose.References>()
-    private class Arrival(val vehicle: WeakReference<BaseVehicle>, val seat: Int)
-    private val arrivals = Collections.synchronizedMap(WeakHashMap<IsoGameCharacter, Arrival>())
+    private class SeatRef(val vehicle: WeakReference<BaseVehicle>, val seat: Int) {
+        fun matches(vehicle: BaseVehicle, seat: Int): Boolean =
+            this.vehicle.get() === vehicle && this.seat == seat
+    }
+
+    private val arrivals = Collections.synchronizedMap(WeakHashMap<IsoGameCharacter, SeatRef>())
+    private val localEntries = Collections.synchronizedMap(WeakHashMap<IsoGameCharacter, SeatRef>())
     private const val BODY_SCALE = 1.5f // Model.CharacterModelCameraBegin
     private const val LEVEL_HEIGHT = 2.44949f // Core.DoPushIsoStuff
     private fun cameraField(name: String) =
@@ -60,13 +65,13 @@ internal object VehicleTransitionRender {
     @JvmStatic
     fun trackRemoteArrival(player: IsoGameCharacter, vehicle: BaseVehicle, seat: Int) {
         if (seat >= 0 && vehicle.getCharacter(seat) === player && vehicle.hasRoof(seat)) {
-            arrivals[player] = Arrival(WeakReference(vehicle), seat)
+            arrivals[player] = SeatRef(WeakReference(vehicle), seat)
         }
     }
 
     private fun arriving(player: IsoGameCharacter, vehicle: BaseVehicle, seat: Int): Boolean {
         val arrival = arrivals[player] ?: return false
-        if (arrival.vehicle.get() === vehicle && arrival.seat == seat) return true
+        if (arrival.matches(vehicle, seat)) return true
         arrivals.remove(player)
         return false
     }
@@ -202,6 +207,37 @@ internal object VehicleTransitionRender {
         return PZMath.lerp(movingDepth, seatedDepth, drivingBlend)
     }
 
+    internal fun localSeatHandoffDepth(
+        slot: ModelSlotRenderData, actor: Vector3f, seat: Vector3f,
+    ): Float? {
+        if (!actor.isFinite || !seat.isFinite || actor.equals(seat, .001f)) return null
+        val x = cameraX?.getFloat(slot) ?: return null
+        val y = cameraY?.getFloat(slot) ?: return null
+        if (!x.isFinite() || !y.isFinite()) return null
+        val camX = PZMath.fastfloor(x)
+        val camY = PZMath.fastfloor(y)
+        val actorDepth = IsoDepthHelper.getSquareDepthData(camX, camY, actor.x, actor.y, actor.z).depthStart
+        val seatDepth = IsoDepthHelper.getSquareDepthData(camX, camY, seat.x, seat.y, actor.z).depthStart
+        return (slot.squareDepth + (seatDepth - actorDepth)).takeIf { it.isFinite() }
+    }
+
+    private fun finishLocalEntry(
+        slot: ModelSlotRenderData, player: IsoGameCharacter, vehicle: BaseVehicle, seat: Int,
+    ) {
+        val inside = vehicle.getPassengerPosition(seat, "inside") ?: return
+        val modelOffset = vehicle.getScript()?.getModel()?.getOffset() ?: return
+        val seatedOrigin = Vector3f(inside.getOffset()).add(modelOffset)
+        // Native switches the passenger offset to inside before the next vehicle update moves
+        // actor XYZ. Keep the existing seat-depth adjustment across that gap.
+        if (slot.inVehicleX != seatedOrigin.x || slot.inVehicleY != seatedOrigin.y ||
+            slot.inVehicleZ != seatedOrigin.z) return
+        val depth = localSeatHandoffDepth(
+            slot, Vector3f(player.getX(), player.getY(), player.getZ()),
+            vehicle.getPassengerPositionWorldPos(inside, Vector3f()),
+        )
+        if (depth == null) localEntries.remove(player) else slot.squareDepth = depth
+    }
+
     private fun updateTransitionDepth(
         slot: ModelSlotRenderData, origin: Vector3f, vehicle: BaseVehicle, player: IsoGameCharacter,
         inside: Vector3f, drivingBlend: Float,
@@ -234,14 +270,24 @@ internal object VehicleTransitionRender {
      */
     @JvmStatic
     fun capture(slot: ModelSlotRenderData?, source: ModelManager.ModelSlot?, supported: Boolean) {
-        if (!supported || slot == null || source == null || !slot.inVehicle) return
+        if (!supported || slot == null || source == null) return
         val player = source.character ?: return
         if (slot.character !== player || slot.`object` !== player) return
-        val vehicle = player.getVehicle() ?: return
-        val seat = vehicle.getSeat(player)
-        if (seat < 0 || vehicle.getCharacter(seat) !== player) return
+        val local = player is IsoPlayer && player.isLocalPlayer
+        val pending = if (local) localEntries[player] else null
+        val vehicle = if (slot.inVehicle) player.getVehicle() else null
+        val seat = vehicle?.getSeat(player) ?: -1
+        if (vehicle == null || seat < 0 || vehicle.getCharacter(seat) !== player) {
+            if (pending != null) localEntries.remove(player)
+            return
+        }
         val entering = player.getVariableBoolean("bEnteringVehicle")
         val exiting = player.getVariableBoolean("bExitingVehicle")
+        if (pending != null) {
+            if (exiting || !pending.matches(vehicle, seat) || player.getVariableBoolean("bSwitchingSeat"))
+                localEntries.remove(player)
+            else if (!entering) finishLocalEntry(slot, player, vehicle, seat)
+        }
         if (entering && exiting) return
         val animation = source.model?.animPlayer ?: return
         if (
@@ -315,7 +361,10 @@ internal object VehicleTransitionRender {
         slot.inVehicleX = origin.x
         slot.inVehicleY = origin.y
         slot.inVehicleZ = origin.z
-        if (entering || exiting)
+        if (entering || exiting) {
             updateTransitionDepth(slot, origin, vehicle, player, inside, VehicleStepPose.drivingBlend(phase, exiting))
+            if (entering && local && pending?.matches(vehicle, seat) != true && vehicle.hasRoof(seat))
+                localEntries[player] = SeatRef(WeakReference(vehicle), seat)
+        }
     }
 }

@@ -2124,6 +2124,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.20
+
+- Keep the roof in front of the driver on the first frame after entering a vehicle while the game updates the passenger position.
+
 ### 0.2.19
 
 - Confirm a corpse-burning action in Host after the server observes new fire at the selected target and the exact fuel and starter debits.

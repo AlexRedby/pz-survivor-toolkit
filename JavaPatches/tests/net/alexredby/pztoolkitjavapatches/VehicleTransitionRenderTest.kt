@@ -211,12 +211,40 @@ object VehicleTransitionRenderTest {
         }
     }
 
+    private fun localDrivingBeforePassengerUpdate() {
+        val snapshot = ModelSlotRenderData()
+        for ((name, value) in listOf("camCharacterX" to 10588f, "camCharacterY" to 9278f)) {
+            ModelSlotRenderData::class.java.getDeclaredField(name).apply { isAccessible = true }
+                .setFloat(snapshot, value)
+        }
+        fun ground(position: Vector3f) =
+            IsoDepthHelper.getSquareDepthData(10588, 9278, position.x, position.y, position.z).depthStart
+        val outside = Vector3f(10589.26f, 9277.189f, 0f)
+        val inside = Vector3f(10588.2705f, 9277.689f, 0f)
+        val nativeBias = .00001f
+        snapshot.squareDepth = ground(outside) + nativeBias
+        val firstDrivingDepth = VehicleTransitionRender.localSeatHandoffDepth(snapshot, outside, inside)
+            ?: error("first driving snapshot lost the entry depth before the actor reached the seat")
+        val lastEntryDepth = VehicleTransitionRender.doorwayDepth(
+            ground(outside), snapshot.squareDepth, ground(outside), ground(inside), 1f,
+        )
+        close(lastEntryDepth, firstDrivingDepth, "seat depth jumped at the end of the entry clip")
+        close(ground(inside) + nativeBias, firstDrivingDepth, "handoff lost native depth bias")
+        close(ground(outside) + nativeBias, snapshot.squareDepth, "depth calculation modified its input")
+        snapshot.squareDepth = ground(inside) + nativeBias
+        check(
+            VehicleTransitionRender.localSeatHandoffDepth(snapshot, inside, inside) == null,
+            "entry depth survived after the native actor reached the seat",
+        )
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         nativeSnapshotBoundary()
         immutablePhaseSnapshot()
         sharedVehicleDepth()
         seatedDepthHandoff()
+        localDrivingBeforePassengerUpdate()
         check(VehicleTransitionRender.SUPPORTED, "supported native bytecode changed")
         val inside = Vector3f(.18f, -.14f, .09f)
         val outside = Vector3f(.62f, -.41f, .12f)
