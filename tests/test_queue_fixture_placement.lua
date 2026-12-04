@@ -77,6 +77,17 @@ for _,offset in ipairs({0,.5})do
  assert(proof.actual.square.x==target.x and proof.actual.currentSquare.x==target.x and f.P.at(f.player,target))
  assert(f.P.poll(state)==proof and f.teleports==1,'completed polling must not repeat movement')
 end
+-- Collision can push the actor away from center without leaving the target tile.
+do
+ local f=fixture();local target={x=98,y=98,z=0};local state=f.P.beginFromCenter(f.player,target)
+ assert(not f.P.poll(state));f.now=500;assert(not f.P.poll(state))
+ assert(f.teleports==1 and f.x==98.5 and f.y==98.5 and #f.writes>0)
+ local writes=#f.writes
+ f:arrive(target,.88);f.now=501;assert(not f.P.poll(state))
+ f.now=1001;local proof=assert(f.P.poll(state))
+ assert(proof.centered==nil and proof.centers==nil and proof.actual.x==98.88)
+ assert(f.P.poll(state)==proof and f.teleports==1 and #f.writes==writes)
+end
 -- Neither stale square nor stale coordinates can prove arrival.
 for _,missing in ipairs({'square','current','coordinates','z'})do
  local f=fixture(true);local target={x=98,y=98,z=0};local state=f.P.observe(f.player,target)

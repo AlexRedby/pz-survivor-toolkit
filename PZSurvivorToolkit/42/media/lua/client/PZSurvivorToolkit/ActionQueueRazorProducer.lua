@@ -178,7 +178,11 @@ Producer.observe=observe
 dispatch=function(token,producer,callback,actor,style,...)
  local prepared,episode=pcall(prepare,producer,callback,actor,style,...)
  if not prepared then episode=nil end
- if not episode then return callback(actor,style,...)end
+ if not episode then
+  local clothing=Toolkit.ActionQueueGroomingRestoration
+  if producer.method=='onCutHair' and clothing then return clothing.haircut(producer,actor,style,...) end
+  return callback(actor,style,...)
+ end
  local previous=active
  active=episode
  local function invoke(...)
@@ -203,7 +207,7 @@ bind=function(run)
  if type(operations)~='table'or type(firstLine)~='function'
   or not closure(run,'ActionQueueOperations.lua')or firstLine(run)~=125
   or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=389
-  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',2518546774,'PZSurvivorToolkit',true)then return end
+  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',53148824,'PZSurvivorToolkit',true)then return end
  boundRun,boundQuery,boundOperations=run,operations.producer,operations
  return function(_,token,producer,callback,...)return dispatch(token,producer,callback,...)end
 end

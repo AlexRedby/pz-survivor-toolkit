@@ -22,11 +22,7 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
-  - Qualify headwear temporarily removed by the native haircut and dye menus using the existing grooming fixture without P4.
-    Cover completion, interruption after removal, and a later explicit clothing choice in SP and menu Host. Reuse earned equipment preparation and cleanup in Settlement.
-  - Qualify the temporary torch grip and welding mask from the wreck dismantling menu. Require native wreck removal and the correct torch debit before restoring equipment.
-    Cover a prior hat displaced by the mask and interruption before dismantling in SP and menu Host.
-  - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
+  - Close the [remaining R10 ignition, mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 - [ ] Correct the B42.22.2 native gas pump final residual separately. Timed updates debit the pump, but `ISTakeFuel.complete` adds any remaining litres back to the pump as it fills the can. Host reproduced 10 litres in the can for an 8-litre station debit. Verify unchanged native behavior as a control and conserve the exact remaining amount in SP and Host.
 

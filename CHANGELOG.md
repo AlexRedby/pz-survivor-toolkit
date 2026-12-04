@@ -49,6 +49,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.93
+
+- In a P4-free game, a completed native haircut or dye action puts back the headwear it removed. An interrupted action leaves it in the inventory, and a later clothing choice takes precedence.
+- Restore the native razor and scissors menu binding after the queue operation update.
+- After native wreck dismantling without P4, restore the borrowed torch, welding mask and displaced equipment once the selected wreck is removed and the torch is debited.
+
 ### 0.2.92
 
 - Return borrowed fuel and a surviving starter after the stock corpse-burning action lights its target. Restore the previous grip after the verified payment. A stopped action keeps the actual equipment.

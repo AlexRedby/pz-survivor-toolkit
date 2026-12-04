@@ -26,16 +26,22 @@ local function hasParkingSpace(center)
     return true
 end
 
-local function spawn(player)
-    local square = findSquare(math.floor(player:getX()), math.floor(player:getY()), 4, 22, hasParkingSpace)
+local function spawn(player, script, wreck)
+    local accepts = hasParkingSpace
+    if wreck then
+        accepts = function(square) return hasParkingSpace(square) and square:getWorldObjects():isEmpty() end
+    end
+    local square = findSquare(math.floor(player:getX()), math.floor(player:getY()), 4, 22, accepts)
     if not square then return end
-    local vehicle = assert(addVehicleDebug('Base.CarNormal', IsoDirections.N, nil, square))
+    local vehicle = assert(addVehicleDebug(script or 'Base.CarNormal', IsoDirections.N, nil, square))
     assert(vehicle:getSquare(), 'native vehicle spawn rejected')
     vehicle:setAngles(0, 182, 0)
     vehicle:setAngles(0, 180, 0)
-    vehicle:repair()
-    vehicle:setAlarmed(false)
-    vehicle:shutOff()
+    if not wreck then
+        vehicle:repair()
+        vehicle:setAlarmed(false)
+        vehicle:shutOff()
+    end
     return vehicle
 end
 
@@ -64,6 +70,28 @@ function Layout.forPart(state, player, case, partId)
         case = case, vehicleId = vehicle:getId(), script = vehicle:getScriptName(),
         placement = {x=square:getX(), y=square:getY(), z=0},
         inlet = {x=area:getX(), y=area:getY(), z=0},
+    }
+end
+
+-- Burnt scripts have no service parts. Start in the stock walkAdj's
+-- standing range, with a direct route to the selected square.
+function Layout.forWreck(state, player, case)
+    if not state.vehicle then
+        local now = getTimestampMs()
+        if not player:getCurrentSquare() or (state.nextParkingCheck and now < state.nextParkingCheck) then return end
+        state.nextParkingCheck = now + 1000
+        state.vehicle = spawn(player, 'Base.CarNormalBurnt', true)
+        if not state.vehicle then return end
+        state.spawned = now
+    end
+    local vehicle = state.vehicle
+    if getTimestampMs() - state.spawned < 750 or isServer() and vehicle:getId() < 0 then return end
+    local target = assert(vehicle:getSquare())
+    local square = assert(AdjacentFreeTileFinder.Find(target, player), 'no native approach for wreck')
+    return {
+        case=case, vehicleId=vehicle:getId(), script=vehicle:getScriptName(),
+        target={x=target:getX(), y=target:getY(), z=target:getZ()},
+        placement={x=square:getX(), y=square:getY(), z=square:getZ()},
     }
 end
 

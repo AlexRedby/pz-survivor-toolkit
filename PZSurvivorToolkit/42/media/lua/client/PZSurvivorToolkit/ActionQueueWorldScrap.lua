@@ -23,6 +23,8 @@ local clientTools={
     extinguisher={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     lamp={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     corpseBurn={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
+    grooming={paid=true,nativeOutcome=true,completionWitness=true,wornRemoval=true},
+    wreck={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     deviceFuel={paid=true,nativeOutcome=true,workTool=true},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
@@ -389,7 +391,8 @@ local function prepare(actor,target,callback,mode)
             'ISWorldObjectContextMenu','ISInventoryPaneContextMenu','ISInventoryTransferUtil','ISTimedActionQueue','getClassSimpleName','ItemTag'}},
         {owner=Toolkit,keys={'Settings','ActionQueueWorldScrap','ActionQueueWorld','ActionQueuePolicy','ActionQueueSettlement',
             'ActionQueueOperations','ActionQueueRestoration','ActionQueueTidyIntent','ActionQueueClothing','ActionQueueLifecycle','ActionQueueAcknowledgements'}},
-        {owner=Toolkit.ActionQueueClothing,keys={'matchesWearBinding'}},
+        {owner=Toolkit.ActionQueueClothing,keys=mode=='grooming'
+            and {'matchesWearBinding','ordinaryClothing','clothingWornState'} or {'matchesWearBinding'}},
         {owner=Toolkit.ActionQueueLifecycle,keys={'prepareStop'}},
         {owner=Toolkit.ActionQueueAcknowledgements,keys={'capture','state','observe'}},
         {owner=Scrap,keys={'dispatch','cursor','observeNative','ownsPreparation','stopped'}},
@@ -584,6 +587,35 @@ local function addAttachmentSlot(owner,action)
     ISTimedActionQueue.add(settled)
     action.ignoreAction=true
 end
+local function observeWornRemoval(episode, action)
+    local settlement, clothing = Toolkit.ActionQueueSettlement, Toolkit.ActionQueueClothing
+    local actor, saved = episode.actor, ref(action.item)
+    local slot = episode.target.binding.removalSlot(action, episode.target)
+    if not slot or not saved then return end
+    episode.current = action
+    if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
+    local function guard(value)
+        return value == action and not value.fromHotbar and live(episode) and native(value, episode) and same(value.item, saved)
+    end
+    local handle = settlement.observePreparation(action, {
+        guard = guard,
+        capture = function()
+            local at, item = clothing.ordinaryClothing(action, true)
+            if at ~= slot or actor:getPrimaryHandItem() == item or actor:getSecondaryHandItem() == item then return end
+            local safe, wornItem = clothing.clothingWornState(action, slot)
+            if safe and wornItem == item and item == rootItem(episode, saved) then return {} end
+        end,
+        observed = function()
+            local item = rootItem(episode, saved)
+            return item ~= nil and not actor:getWornItems():contains(item) and actor:getWornItem(slot) == nil
+        end,
+    })
+    if handle then
+        episode.equipment[#episode.equipment+1] = {action=action, item=saved, kind=action.Type, wornSlot=slot, handle=handle}
+        episode.handles[#episode.handles+1] = handle
+    end
+end
+
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -610,6 +642,10 @@ local function observe(action)
         end
         if disposition=='ignore' then
             if episode.mode=='vehiclePart' and kind=='ISCloseVehicleDoor' and episode.body then episode.trailingClose=action end
+            return
+        end
+        if disposition=='worn-removal' and tool.wornRemoval and native(action,episode) then
+            observeWornRemoval(episode,action)
             return
         end
         if disposition~='gear' then episode.invalid=true;return end
@@ -1127,7 +1163,7 @@ local function wornReturnConflict(episode,member)
     return false
 end
 
-local function restoreWorn(episode,member,parent,grip)
+local function restoreWorn(episode,member,parent,prerequisite)
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     local actor,slot=episode.actor,member.wornSlot
     local item=rootItem(episode,member.item)
@@ -1136,9 +1172,14 @@ local function restoreWorn(episode,member,parent,grip)
     returnSlot=command(episode,function()
         local wear=ISWearClothing:new(actor,item)
         local function available()
-            return live(episode) and settlement.earned(grip) and rootItem(episode,member.item)==item
-                and episode.target.binding.mayRestoreWorn(wear,episode.target,item,slot)
-                and not wornReturnConflict(episode,member)
+            if not live(episode) or not settlement.earned(prerequisite) or rootItem(episode,member.item)~=item
+                or wornReturnConflict(episode,member) then return false end
+            if episode.clientTool and episode.clientTool.wornRemoval then
+                local clothing=Toolkit.ActionQueueClothing
+                local safe=clothing.ordinaryClothing(wear,true)==slot and clothing.clothingWornState(wear,slot)
+                return safe and actor:getWornItem(slot)==nil
+            end
+            return episode.target.binding.mayRestoreWorn(wear,episode.target,item,slot)
         end
         if available() then
             ownedChild(episode,returnSlot,wear,available,function() return {} end,
@@ -1181,6 +1222,10 @@ local function restoreMember(episode,member,parent)
             ownedChild(episode,parent,equip,guard,function() return {} end,
                 function() return hand(actor,member.primary)==previous end)
         end
+        return
+    end
+    if member.kind=='ISUnequipAction' and episode.clientTool and episode.clientTool.wornRemoval then
+        restoreWorn(episode,member,parent,member.handle)
         return
     end
     if member.kind=='ISWearClothing' then
@@ -1567,6 +1612,22 @@ function Scrap.corpseBurn(callback,actor,target,binding,...)
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
     return runBoundTool('corpseBurn',source,callback,actor,target,binding,...)
+end
+
+function Scrap.wreck(callback,actor,target,binding,...)
+    local source='ActionQueueWreckRestoration.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('wreck',source,callback,actor,target,binding,...)
+end
+
+function Scrap.grooming(callback,actor,target,binding,...)
+    local source='ActionQueueGroomingRestoration.lua'
+    for _,key in ipairs({'observeCompleting','observeCompleted','removalSlot'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
+    return runBoundTool('grooming',source,callback,actor,target,binding,...)
 end
 
 function Scrap.extinguisher(callback,actor,target,binding,...)
@@ -2249,7 +2310,7 @@ local function removedTarget(episode,action)
         return bag~=nil and episode.groundAmount~=nil and episode.groundDose~=nil
             and math.abs(bag:getCurrentUsesFloat()-episode.groundAmount-episode.groundDose)<0.000001
     end
-    if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' then
+    if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' or episode.mode=='wreck' then
         local binding=episode.target.binding
         if action~=episode.body or not episode.paidSnapshot or not binding.resultVisible then return false end
         local visible,replacement=binding.resultVisible(action,episode.target,episode.paidSnapshot)
@@ -2315,7 +2376,7 @@ local function preserveRemovedTarget(episode,action,queue)
     if not lifecycle.prepareStop(queue,action,'scrap-target-completion','action') then return false end
     episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
     local waiting=episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
-    if waiting and (episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher') then
+    if waiting and (episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' or episode.mode=='wreck') then
         -- A replicated result can invalidate the client action before Done.
         -- The correlated completion and the provider still have to prove payment.
         episode.completed=true

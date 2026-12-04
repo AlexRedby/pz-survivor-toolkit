@@ -82,6 +82,11 @@ function P.begin(player,target)
  return value
 end
 function P.observe(player,target)return state(player,target,'replica')end
+-- Some targets are adjacent to a collision box. Start in the tile's center,
+-- then accept any stable position inside that tile after native collision.
+function P.beginFromCenter(player,target)
+ local value=P.begin(player,target);value.centerInitially=true;return value
+end
 function P.beginCentered(player,target)
  local value=P.begin(player,target);value.centered=true;value.centers=0;return value
 end
@@ -136,7 +141,8 @@ function P.poll(value)
   -- their one setup adjustment here; subsequent polls only observe arrival.
   value.player:teleportTo(value.target.x,value.target.y,value.target.z)
   value.teleports=1;value.phase='arrival';value.last=nil;value.stableAt=nil;value.samples=0
-  if value.centered then value.centers=1;center(value.player,value.target)end
+  if value.centered or value.centerInitially then center(value.player,value.target)end
+  if value.centered then value.centers=1 end
   return
  end
  if not stable(value,value.actual,(value.centered and centered(value.actual,value.target)or not value.centered and arrived(value.actual,value.target))

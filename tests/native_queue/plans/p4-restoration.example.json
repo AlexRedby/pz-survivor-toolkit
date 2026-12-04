@@ -227,6 +227,50 @@
       }
     },
     {
+      "id": "grooming-headwear-sp",
+      "suite": "grooming-headwear",
+      "case": "haircut-complete,haircut-stop,haircut-conflict,dye-hair-complete,dye-hair-stop,dye-hair-conflict,dye-beard-complete,dye-beard-stop,dye-beard-conflict",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 900
+    },
+    {
+      "id": "grooming-headwear-host",
+      "suite": "grooming-headwear",
+      "case": "haircut-complete,haircut-stop,haircut-conflict,dye-hair-complete,dye-hair-stop,dye-hair-conflict,dye-beard-complete,dye-beard-stop,dye-beard-conflict",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 900,
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "wreck-restoration-sp",
+      "suite": "wreck-restoration",
+      "case": "complete,force-stop,complete-editor-off",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 650,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "wreck-restoration-host",
+      "suite": "wreck-restoration",
+      "case": "complete,force-stop,complete-editor-off",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 650,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "consumables-sp",
       "suite": "consumable-restoration",
       "case": "food-partial,fluid-empty,food-stop,fluid-empty-stop",
@@ -266,7 +310,9 @@
       "vehicle-parts-sp",
       "gas-station-sp",
       "grooming-sp",
-      "consumables-sp"
+      "consumables-sp",
+      "grooming-headwear-sp",
+      "wreck-restoration-sp"
     ],
     "vehicles": [
       "vehicles-sp",
@@ -276,7 +322,9 @@
       "vehicle-parts-sp",
       "vehicle-parts-host",
       "gas-station-sp",
-      "gas-station-host"
+      "gas-station-host",
+      "wreck-restoration-sp",
+      "wreck-restoration-host"
     ],
     "host": [
       "personal-host",
@@ -285,7 +333,9 @@
       "vehicle-parts-host",
       "gas-station-host",
       "grooming-host",
-      "consumables-host"
+      "consumables-host",
+      "grooming-headwear-host",
+      "wreck-restoration-host"
     ],
     "tires": [
       "tires-sp",
@@ -305,11 +355,21 @@
     ],
     "grooming": [
       "grooming-sp",
-      "grooming-host"
+      "grooming-host",
+      "grooming-headwear-sp",
+      "grooming-headwear-host"
     ],
     "consumables": [
       "consumables-sp",
       "consumables-host"
+    ],
+    "grooming-headwear": [
+      "grooming-headwear-sp",
+      "grooming-headwear-host"
+    ],
+    "wreck": [
+      "wreck-restoration-sp",
+      "wreck-restoration-host"
     ]
   }
 }

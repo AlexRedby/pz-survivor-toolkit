@@ -456,6 +456,18 @@ local function install()
     moveableCreateProof = {class = ISMoveableCursor, original = create, wrapper = moveableCreate}
 end
 
+local wreckCallback, wreckWrapper
+
+function World.nativeWreckCallback(callback)
+    return wreckCallback ~= nil and callback == wreckCallback and ISVehicleMenu.onRemoveBurntVehicle == wreckWrapper
+end
+
+local function runWreck(callback, character, vehicle)
+    local restoration = require "PZSurvivorToolkit/ActionQueueWreckRestoration"
+    if restoration then return restoration.run(callback, character, vehicle) end
+    return callback(character, vehicle)
+end
+
 local function wreckFromSnapshot(character, target)
     local vehicle, inventory = target.object, character:getInventory()
     if vehicle:isRemovedFromWorld() or not vehicle:getSquare()
@@ -465,7 +477,7 @@ local function wreckFromSnapshot(character, target)
         or not inventory:containsEvalRecurse(function(item)
             return item:hasTag(ItemTag.WELDING_MASK) or item:getType() == "WeldingMask"
         end) then return end
-    target.callback(character, vehicle)
+    runWreck(target.callback, character, vehicle)
     local queue = ISTimedActionQueue.getTimedActionQueue(character)
     for i = 2, queue.current._numAddedActions + 1 do
         local action = queue.queue[i]
@@ -482,11 +494,13 @@ installWrecks = function()
     local methods = {}
     for _, name in ipairs(lifecycle) do methods[name] = ISRemoveBurntVehicle[name] end
     wreckMethods[ISRemoveBurntVehicle] = methods
-    ISVehicleMenu.onRemoveBurntVehicle = function(character, vehicle)
-        if not Toolkit.Settings.actionQueue() then return callback(character, vehicle) end
+    wreckCallback = callback
+    wreckWrapper = function(character, vehicle)
+        if not Toolkit.Settings.actionQueue() then return runWreck(callback, character, vehicle) end
         if not character or not vehicle then return end
         return enqueue(character, wreckFromSnapshot, {object = vehicle, callback = callback}, "wreck")
     end
+    ISVehicleMenu.onRemoveBurntVehicle = wreckWrapper
 end
 
 local function fuelContainer(item, take)
