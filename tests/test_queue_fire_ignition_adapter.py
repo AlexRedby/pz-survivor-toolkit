@@ -19,6 +19,8 @@ class FireIgnitionVerifierTests(unittest.TestCase):
         classes = {'literature': ('ISLightFromLiterature', 100), 'petrol': ('ISLightFromPetrol', 20),
                    'last-match': ('ISLightFromPetrol', 20), 'kindle-stop': ('ISLightFromKindle', 1500),
                    'kindle-retry': ('ISLightFromKindle', 1500),
+                   'bbq-kindle-stop': ('ISBBQLightFromKindle', 1500),
+                   'fireplace-kindle-stop': ('ISBBQLightFromKindle', 1500),
                    'bbq-fuel': ('ISBBQAddFuel', 100), 'bbq-literature': ('ISBBQLightFromLiterature', 100),
                    'bbq-petrol': ('ISBBQLightFromPetrol', 20), 'bbq-kindle': ('ISBBQLightFromKindle', 1500),
                    'fireplace-fuel': ('ISBBQAddFuel', 100), 'fireplace-literature': ('ISBBQLightFromLiterature', 100),
@@ -27,7 +29,7 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         'bbq-petrol-stop': ('ISBBQLightFromPetrol', 20),
                         'fireplace-petrol-stop': ('ISBBQLightFromPetrol', 20)})
         action, duration = classes[case]
-        stopped = case == 'kindle-stop' or case in ignition.PETROL_STOPS
+        stopped = case in ignition.KINDLE_STOPS + ignition.PETROL_STOPS
         restoration = (self.selection['mode'] == 'toolkit' and
                        self.selection.get('options', {}).get('petrol_restoration') is True)
         def resource(role, kind, uses=0, amount=0, debit=0, fluid=0, consumed=False, optional=False,
@@ -37,7 +39,7 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         optionalConsume=optional, returnToSource=returned, source=source)
         if case in ('bbq-fuel', 'fireplace-fuel'):
             resources = [resource('fuel', 'Base.Log', consumed=True)]
-        elif case == 'kindle-stop':
+        elif case in ignition.KINDLE_STOPS:
             resources = [resource('plank', 'Base.PercedWood'), resource('stick', 'Base.WoodenStick2')]
         elif case in ('kindle-retry', 'bbq-kindle', 'fireplace-kindle'):
             resources = [resource('plank', 'Base.PercedWood', returned=True),
@@ -117,7 +119,7 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         self.assertEqual(outcome['case'], case)
                         self.assertEqual(outcome['outcome']['targetKind'], self.evidence(case)[0]['targetKind'])
                         self.assertEqual(outcome['outcome']['nativeDuration'], 1500 if case in
-                                         ('kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle') else 20 if case in
+                                         ('kindle-retry',) + ignition.KINDLE_STOPS + ignition.SINGLE_KINDLE else 20 if case in
                                          ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', *ignition.PETROL_STOPS) else 100)
 
     def test_editor_off_petrol_retains_exact_restoration_and_completed_reader_contract(self):
@@ -219,6 +221,24 @@ class FireIgnitionVerifierTests(unittest.TestCase):
                         else: result['petrolReturns'] = [{'id': 101}]
                         with self.subTest(kind=kind, mode=mode, case=case, change=change):
                             self.assertTrue(self.verify(mutated)[0])
+
+    def test_editor_off_kindle_requires_a_real_ignition_after_an_unlit_trial(self):
+        for case in ('bbq-kindle', 'fireplace-kindle'):
+            with self.subTest(case=case):
+                self.selection['options'] = {'ignition_editor_off_cases': [case]}
+                result, prepared, receipts = self.evidence(case, 2)
+                first = receipts[0]
+                first.update(lit=False, tailRead=False, fuel=first['effectFuel'])
+                plank, stick = first['resources']
+                plank.update(sourceCount=0, rootCount=1)
+                stick.update(sourceCount=0, rootCount=0, consumed=True)
+                self.assertEqual(self.verify((result, prepared, receipts))[0], [])
+                plank.update(sourceCount=1, rootCount=0)
+                self.assertIn('Ignition conserved resource must remain in root: plank',
+                              self.verify((result, prepared, receipts))[0])
+                result['lit'] = receipts[-1]['lit'] = False
+                self.assertIn('Ignition must end at the first successful native attempt',
+                              self.verify((result, prepared, receipts))[0])
 
     def test_kindle_stop_requires_pre_effect_boundary_and_no_returns(self):
         for stop_delta in (None, 0, .2):

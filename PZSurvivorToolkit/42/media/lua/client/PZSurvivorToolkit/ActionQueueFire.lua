@@ -586,14 +586,18 @@ function Fire.isDeferredAction(action)
     local record = records[action]
     return record and record.command and action.character == record.character and action.toolkitQueueOperation == record.token and snapshotUnchanged(record.saved, record.expected) and helpersSafe() and equipmentSafe(record.saved) and unchanged(record.saved.class) and Operations.isCommand(action)
 end
+local function nativeInstance(action, class)
+    if getmetatable(action) ~= class or action.Type ~= class.Type or not unchanged(class)
+        or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc or action.retriggerLastAction then return false end
+    for _, name in ipairs(lifecycle) do if action[name] ~= classes[class].methods[name] then return false end end
+    for name, callback in pairs(classes[class].methods) do if action[name] ~= callback then return false end end
+    return true
+end
+
 function Fire.supports(action)
     local record = records[action]
     if not record or record.command or action.character ~= record.character or action.toolkitQueueOperation ~= record.token
-        or getmetatable(action) ~= record.class
-        or action.Type ~= record.class.Type or not helpersSafe() or not equipmentSafe(record.saved) or not unchanged(record.class)
-        or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc or action.retriggerLastAction then return false end
-    for _, name in ipairs(lifecycle) do if action[name] ~= classes[record.class].methods[name] then return false end end
-    for name, callback in pairs(classes[record.class].methods) do if action[name] ~= callback then return false end end
+        or not helpersSafe() or not equipmentSafe(record.saved) or not nativeInstance(action, record.class) then return false end
     local saved = record.saved
     if not snapshotUnchanged(saved, record.expected) then return false end
     if action.campfire then
@@ -669,18 +673,20 @@ end
 -- Recognize only the transition inside this exact update, before that check.
 local updateBBQKindle = ISBBQLightFromKindle.update
 ISBBQLightFromKindle.update = function(action)
-    local record, native = records[action], action.action
-    if not record or not native or isClient() or isServer() then return updateBBQKindle(action) end
-    local bbq = record.saved.object
+    local record, native, bbq = records[action], action.action, action.bbq
+    if not native or isClient() or isServer()
+        or not record and (Toolkit.Settings.actionQueue() or not worldObject(bbq, ISBBQLightFromKindle)) then
+        return updateBBQKindle(action)
+    end
     local wasLit = bbq:isLit()
     local result = updateBBQKindle(action)
-    if not wasLit and bbq:isLit() and action.action == native and Fire.supports(action)
-        and not record.token.toolkitCancelled then
+    if not wasLit and bbq:isLit() and action.action == native and action.bbq == bbq then
         local queue = ISTimedActionQueue.queues[action.character]
         if queue and queue.current == action and queue.queue[1] == action
-            and not queue.toolkitCancel and not queue.toolkitGroupCancel then
-            -- The engine calls update only while neither terminal flag is set.
-            -- It uses the validity sampled before this update to finish the body.
+            and not queue.toolkitCancel and not queue.toolkitGroupCancel
+            and (record and not record.token.toolkitCancelled and Fire.supports(action)
+                or not record and nativeInstance(action, ISBBQLightFromKindle)) then
+            -- The engine uses the validity sampled before this update.
             native:forceComplete()
         end
     end

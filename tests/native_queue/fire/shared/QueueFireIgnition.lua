@@ -6,6 +6,8 @@ local Test={cases={
  ['bbq-petrol-stop']={mode='petrol',class='ISBBQLightFromPetrol',duration=20,bbq=true,stop=true},
  ['fireplace-petrol-stop']={mode='petrol',class='ISBBQLightFromPetrol',duration=20,bbq=true,fireplace=true,stop=true},
  ['kindle-stop']={mode='kindle',class='ISLightFromKindle',duration=1500,stop=true},
+ ['bbq-kindle-stop']={mode='kindle',class='ISBBQLightFromKindle',duration=1500,bbq=true,stop=true},
+ ['fireplace-kindle-stop']={mode='kindle',class='ISBBQLightFromKindle',duration=1500,bbq=true,fireplace=true,stop=true},
  ['kindle-retry']={mode='kindle',class='ISLightFromKindle',duration=1500,retry=true},
  ['bbq-fuel']={mode='fuel',class='ISBBQAddFuel',duration=100,bbq=true},
  ['bbq-literature']={mode='literature',class='ISBBQLightFromLiterature',duration=100,bbq=true},
@@ -19,6 +21,17 @@ local Test={cases={
 local selection=require 'QueueTestSelection'
 local JSON=require 'QueueHealthEvents'
 local sessions,trials={},{}
+function Test.requireLit(case)
+ local spec=Test.cases[case]
+ if not spec or spec.mode~='kindle' or not spec.bbq or spec.stop then return false end
+ for _,disabled in ipairs(selection.options and selection.options.ignition_editor_off_cases or {}) do
+  if disabled==case then return true end
+ end
+ return false
+end
+function Test.trialLimit(case)
+ return (Test.cases[case].retry or Test.requireLit(case)) and 8 or 1
+end
 local restoration=selection.mode=='toolkit' and selection.options and selection.options.petrol_restoration==true
 local function count(container,id)
  local n=0
@@ -55,7 +68,7 @@ function Test.prepare(player,case,target,proof,trial)
  local spec=assert(Test.cases[case],'unknown ignition case')
  local key=name..':'..case;local expected=(trials[key] or 0)+1
  assert(trial==expected,'out-of-order ignition preparation trial')
- assert(trial<=(spec.retry and 8 or 1),'ignition trial limit exceeded')
+ assert(trial<=Test.trialLimit(case),'ignition trial limit exceeded')
  local origin=require('QueueFirePlacement').authority(player,case,trial,target,proof)
  if isServer() then player:setGhostMode(true) end
  require 'Camping/SCampfireSystem'
@@ -176,8 +189,9 @@ function Test.verify(player,case,tidyReturnIds)
  local book=root:getItemById(state.ids.book)
  if not book or book:getContainer()~=root then return nil,'ignition reader identity lost' end
  local read=book:getAlreadyReadPages()==book:getNumberOfPages()
- if state.spec.stop and read then return nil,'interrupted ignition ran the queued reader' end
- if enabled and not state.spec.stop and not read then return nil,'ignition independent reader incomplete' end
+ local interrupted=state.spec.stop or failedKindle and Test.requireLit(case)
+ if interrupted and read then return nil,'interrupted ignition ran the queued reader' end
+ if enabled and not interrupted and not read then return nil,'ignition independent reader incomplete' end
  local result={case=case,trial=state.ids.trial,bookId=state.ids.book,targetKind=targetKind(state),resources=resources,lit=lit(state),
   effectFuel=state.effectFuel,fuel=fuel(state),tailRead=read,tidyReturnIds=tidyReturnIds}
  print('[FIRE_TEST] AUTHORITY '..JSON.encode(result))

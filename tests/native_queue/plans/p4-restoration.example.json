@@ -170,6 +170,35 @@
       }
     },
     {
+      "id": "kindle-sp",
+      "suite": "fire",
+      "case": "bbq-kindle,fireplace-kindle,bbq-kindle-stop,fireplace-kindle-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 720,
+      "options": {
+        "ignition_editor_off_cases": [
+          "bbq-kindle",
+          "fireplace-kindle"
+        ]
+      }
+    },
+    {
+      "id": "kindle-host",
+      "suite": "fire",
+      "case": "bbq-kindle,fireplace-kindle,bbq-kindle-stop,fireplace-kindle-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 720,
+      "options": {
+        "ignition_editor_off_cases": [
+          "bbq-kindle",
+          "fireplace-kindle"
+        ],
+        "mp_host": true
+      }
+    },
+    {
       "id": "corpse-burn-sp",
       "suite": "fire",
       "case": "corpse-burn,corpse-burn-last-starter,corpse-burn-stop,corpse-burn-no-fire",
@@ -344,6 +373,10 @@
     "vehicle-parts": [
       "vehicle-parts-sp",
       "vehicle-parts-host"
+    ],
+    "kindle": [
+      "kindle-sp",
+      "kindle-host"
     ],
     "ignition": [
       "ignition-restoration-sp",

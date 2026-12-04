@@ -724,27 +724,33 @@ do
     player.faceThisObject = function() end
     player.playSound = function() end
     getGameTime = function() return {getMultiplier=function() return 1 end} end
-    for _, scenario in ipairs({'ignited', 'already-lit', 'broken-stick', 'explicit-stop', 'host'}) do
-        client = scenario == 'host'
-        reset()
-        local bbq = target('IsoBarbecue')
-        local plank, stick = item('PercedWood'), item('WoodenStick2')
-        ISCampingMenu.onLightFromKindle(player,plank,stick,bbq,ISBBQLightFromKindle)
-        local command = q.queue[2]; expand(command)
-        local body = assert(q.queue[#q.queue]); q.queue, q.current = {body}, body
-        assert(api.supports(body))
-        local completed, rolls = 0, 0
-        body.action = {forceComplete=function() completed = completed + 1 end}
-        body.getJobDelta = function() return .4 end
-        ZombRand = function() rolls = rolls + 1; return scenario == 'broken-stick' and rolls == 1 and 1 or 0 end
-        if scenario == 'already-lit' then bbq.lit = true end
-        if scenario == 'explicit-stop' then q.toolkitCancel = body end
-        body:update()
-        assert(completed == (scenario == 'ignited' and 1 or 0), 'wrong BBQ completion: '..scenario)
-        if scenario == 'ignited' then assert(bbq.lit and bbq.changes == 1) end
-        if scenario == 'broken-stick' then assert(not bbq.lit and not inventory:contains(stick)) end
-        if scenario == 'host' then assert(not bbq.lit and rolls == 0) end
+    local previousEditor = enabled
+    for _, editor in ipairs({true, false}) do
+        enabled = editor
+        for _, scenario in ipairs({'ignited', 'already-lit', 'broken-stick', 'explicit-stop', 'host', 'foreign-callback'}) do
+            client = scenario == 'host'
+            reset()
+            local bbq = target(editor and 'IsoBarbecue' or 'IsoFireplace')
+            local plank, stick = item('PercedWood'), item('WoodenStick2')
+            ISCampingMenu.onLightFromKindle(player,plank,stick,bbq,ISBBQLightFromKindle)
+            if editor then expand(q.queue[2]) end
+            local body = assert(q.queue[#q.queue]); q.queue, q.current = {body}, body
+            assert((api.supports(body) == true) == editor)
+            local completed, rolls = 0, 0
+            body.action = {forceComplete=function() completed = completed + 1 end}
+            body.getJobDelta = function() return .4 end
+            ZombRand = function() rolls = rolls + 1; return scenario == 'broken-stick' and rolls == 1 and 1 or 0 end
+            if scenario == 'already-lit' then bbq.lit = true end
+            if scenario == 'explicit-stop' then q.toolkitCancel = body end
+            if scenario == 'foreign-callback' then body.onCompleteFunc = function() end end
+            body:update()
+            assert(completed == (scenario == 'ignited' and 1 or 0), 'wrong BBQ completion: '..scenario)
+            if scenario == 'ignited' then assert(bbq.lit and bbq.changes == 1) end
+            if scenario == 'broken-stick' then assert(not bbq.lit and not inventory:contains(stick)) end
+            if scenario == 'host' then assert(not bbq.lit and rolls == 0) end
+        end
     end
+    enabled = previousEditor
     client, ZombRand, getGameTime = false, oldRand, oldTime
     player.getStats, player.faceThisObject, player.playSound = oldStats, oldFace, oldSound
 end

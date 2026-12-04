@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.94
+
+- In single-player with the queue editor disabled, successful charcoal grill or fireplace kindling now completes normally and returns the borrowed notched plank and stick to their original containers.
+
 ### 0.2.93
 
 - In a P4-free game, a completed native haircut or dye action puts back the headwear it removed. An interrupted action leaves it in the inventory, and a later clothing choice takes precedence.

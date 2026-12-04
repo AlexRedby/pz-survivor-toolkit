@@ -2,11 +2,16 @@
 import math
 import re
 
+SINGLE_KINDLE = ('bbq-kindle', 'fireplace-kindle')
+KINDLE_STOPS = ('kindle-stop', 'bbq-kindle-stop', 'fireplace-kindle-stop')
 CASES = ['literature', 'petrol', 'last-match', 'bbq-fuel', 'bbq-literature', 'bbq-petrol', 'bbq-kindle',
-         'fireplace-fuel', 'fireplace-literature', 'fireplace-petrol', 'fireplace-kindle', 'kindle-retry', 'kindle-stop', 'petrol-stop', 'bbq-petrol-stop', 'fireplace-petrol-stop']
+         'fireplace-fuel', 'fireplace-literature', 'fireplace-petrol', 'fireplace-kindle', 'kindle-retry', 'kindle-stop', 'petrol-stop', 'bbq-petrol-stop', 'fireplace-petrol-stop',
+         *KINDLE_STOPS[1:]]
 ACTIONS = {'literature': ('ISLightFromLiterature', 100), 'petrol': ('ISLightFromPetrol', 20),
            'last-match': ('ISLightFromPetrol', 20), 'kindle-stop': ('ISLightFromKindle', 1500),
            'kindle-retry': ('ISLightFromKindle', 1500),
+           'bbq-kindle-stop': ('ISBBQLightFromKindle', 1500),
+           'fireplace-kindle-stop': ('ISBBQLightFromKindle', 1500),
            'bbq-fuel': ('ISBBQAddFuel', 100), 'bbq-literature': ('ISBBQLightFromLiterature', 100),
            'bbq-petrol': ('ISBBQLightFromPetrol', 20), 'bbq-kindle': ('ISBBQLightFromKindle', 1500),
            'fireplace-fuel': ('ISBBQAddFuel', 100), 'fireplace-literature': ('ISBBQLightFromLiterature', 100),
@@ -27,11 +32,28 @@ def editor_enabled(selection, case):
 def validate(selection):
     disabled = selection.get('options', {}).get('ignition_editor_off_cases', [])
     if (type(disabled) is not list or any(type(case) is not str for case in disabled)
-            or disabled != [case for case in PETROL_CASES if case in disabled]
+            or disabled != [case for case in CASES if case in disabled and case in PETROL_CASES + SINGLE_KINDLE]
             or any(case not in selection.get('cases', []) for case in disabled)
-            or disabled and (selection.get('mode') != 'toolkit'
-                             or selection.get('options', {}).get('petrol_restoration') is not True)):
-        raise ValueError('Ignition editor-off cases require ordered selected petrol cases and Toolkit petrol restoration')
+            or disabled and selection.get('mode') != 'toolkit'
+            or any(case in PETROL_CASES for case in disabled)
+            and selection.get('options', {}).get('petrol_restoration') is not True):
+        raise ValueError('Ignition editor-off cases require ordered selections and Toolkit; petrol also requires restoration')
+
+
+def require_lit(selection, case):
+    return case in SINGLE_KINDLE and case in selection.get('options', {}).get('ignition_editor_off_cases', [])
+
+
+def trial_limit(selection, case):
+    return 8 if case == 'kindle-retry' or require_lit(selection, case) else 1
+
+
+def _broken_sp_kindle(case, selection, receipt):
+    resources = receipt.get('resources')
+    return (selection.get('mode') == 'toolkit' and selection.get('kind') == 'sp' and case in SINGLE_KINDLE
+            and receipt.get('lit') is False and isinstance(resources, list)
+            and any(isinstance(row, dict) and row.get('role') == 'stick' and row.get('consumed') is True
+                    for row in resources))
 
 
 def _number(value):
@@ -64,10 +86,10 @@ def _profile(case, roles, restoration=False):
     # kind, initial uses, amount, use debit, fluid debit, consumed, optional, return, source
     if case in ('bbq-fuel', 'fireplace-fuel'):
         return {'fuel': ('Base.Log', 0, 0, 0, 0, True, False, False, 'crate')}
-    if case == 'kindle-stop':
+    if case in KINDLE_STOPS:
         return {'plank': ('Base.PercedWood', 0, 0, 0, 0, False, False, False, 'crate'),
                 'stick': ('Base.WoodenStick2', 0, 0, 0, 0, False, False, False, 'crate')}
-    if case in ('kindle-retry', 'bbq-kindle', 'fireplace-kindle'):
+    if case in ('kindle-retry',) + SINGLE_KINDLE:
         result = {'plank': ('Base.PercedWood', 0, 0, 0, 0, False, False, True, 'crate'),
                   'stick': ('Base.WoodenStick2', 0, 0, 0, 0, False, True, True, 'crate')}
         if case != 'kindle-retry':
@@ -137,7 +159,7 @@ def _resources(case, prepared, received, enabled, tidy_return_ids, failed_kindle
         if not gone:
             tidy_return = role == 'petrol' and spec.get('id') in tidy_return_ids
             must_source = enabled and returned and not failed_kindle or tidy_return
-            must_root = case in ('kindle-stop', *PETROL_STOPS) or failed_kindle or source == 'root' or role == 'petrol' and not restoration and not tidy_return
+            must_root = case in KINDLE_STOPS + PETROL_STOPS or failed_kindle or source == 'root' or role == 'petrol' and not restoration and not tidy_return
             if must_source and (actual['sourceCount'], actual['rootCount']) != (1, 0):
                 issues.append('Ignition borrowed resource was not returned: ' + role)
             if must_root and (actual['sourceCount'], actual['rootCount']) != (0, 1):
@@ -155,7 +177,7 @@ def verify_case(case, selection, result, preparedList, receiptsList):
     prepared = [row for row in preparedList if row.get('case') == case]
     receipts = [row for row in receiptsList if row.get('case') == case]
     trial = result.get('trial')
-    maximum = 8 if case == 'kindle-retry' else 1
+    maximum = trial_limit(selection, case)
     if type(trial) is not int or not 1 <= trial <= maximum:
         return ['Ignition final trial is invalid'], outcome, None
     expected_trials = list(range(1, trial + 1))
@@ -169,7 +191,7 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         issues.append('Ignition actual editor setting differs')
     restoration = enabled and selection.get('options', {}).get('petrol_restoration') is True
     petrol_restoration = restoration and case in PETROL_CASES
-    interrupted = case == 'kindle-stop' or case in PETROL_STOPS
+    interrupted = case in KINDLE_STOPS + PETROL_STOPS
     action, duration = ACTIONS[case]
     target_kind = 'fireplace' if case.startswith('fireplace-') else 'bbq' if case.startswith('bbq-') else 'campfire'
     if result.get('targetKind') != target_kind:
@@ -188,11 +210,10 @@ def verify_case(case, selection, result, preparedList, receiptsList):
     if type(result.get('petrolBeforeTail')) is not bool or enabled and case in PETROL_CASES and result.get('petrolBeforeTail') is not (not petrol_restoration):
         issues.append('Ignition retained petrol before reader proof differs')
     final = receipts[-1]
-    final_resources = final.get('resources')
-    kindle_stop = (enabled and selection.get('kind') == 'sp' and case in ('bbq-kindle', 'fireplace-kindle')
-                   and final.get('lit') is False and isinstance(final_resources, list)
-                   and any(isinstance(row, dict) and row.get('role') == 'stick' and row.get('consumed') is True
-                           for row in final_resources))
+    kindle_stop = _broken_sp_kindle(case, selection, final)
+    needs_lit = require_lit(selection, case)
+    if needs_lit and (final.get('lit') is not True or any(row.get('lit') is not False for row in receipts[:-1])):
+        issues.append('Ignition must end at the first successful native attempt')
     if case in PETROL_STOPS and enabled and result.get('tokenCancelled') is not True:
         issues.append('Interrupted petrol operation was not cancelled')
     if interrupted and (result.get('attempts') != 1 or not _number(result.get('stopDelta'))
@@ -234,12 +255,13 @@ def verify_case(case, selection, result, preparedList, receiptsList):
         if not _tidy_ids(case, resources, tidy_ids):
             issues.append('Ignition authoritative Tidy return IDs differ')
             tidy_ids = []
-        issues.extend(_resources(case, resources, receipt.get('resources'), enabled, tidy_ids, kindle_stop, restoration))
+        broken = _broken_sp_kindle(case, selection, receipt)
+        issues.extend(_resources(case, resources, receipt.get('resources'), enabled, tidy_ids, broken, restoration))
         if isinstance(resources, list) and any(isinstance(row, dict) and row.get('id') == spec.get('book') for row in resources):
             issues.append('Ignition reader and resource IDs overlap')
         initial, expected_fuel = spec.get('initialFuel'), spec.get('expectedFuel')
         if (not _number(initial) or initial < 0 or not _number(expected_fuel) or expected_fuel <= 0
-                or case in ('petrol', 'last-match', 'bbq-petrol', 'fireplace-petrol', 'kindle-retry', 'kindle-stop', 'bbq-kindle', 'fireplace-kindle', *PETROL_STOPS) and not _close(initial, expected_fuel)
+                or case in PETROL_CASES + PETROL_STOPS + KINDLE_STOPS + SINGLE_KINDLE + ('kindle-retry',) and not _close(initial, expected_fuel)
                 or case in ('literature', 'bbq-literature', 'fireplace-literature', 'bbq-fuel', 'fireplace-fuel') and _number(initial) and _number(expected_fuel) and expected_fuel <= initial):
             issues.append('Ignition prepared fuel effect differs')
         exhausted = case == 'kindle-retry' and receipt.get('lit') is False
@@ -256,18 +278,19 @@ def verify_case(case, selection, result, preparedList, receiptsList):
             if not _close(receipt.get('effectFuel'), initial) or not _close(receipt.get('fuel'), initial):
                 issues.append('Unlit Kindle trial changed the initial fuel')
         # Native BBQ Kindle may finish its duration without lighting or breaking the stick.
-        unlit_kindle = case in ('bbq-kindle', 'fireplace-kindle') and receipt.get('lit') is False
+        unlit_kindle = case in SINGLE_KINDLE and receipt.get('lit') is False
         if unlit_kindle and (not _close(receipt.get('effectFuel'), initial) or not _close(receipt.get('fuel'), initial)):
             issues.append('Unlit Kindle trial changed the initial fuel')
-        lit = case not in ('bbq-fuel', 'fireplace-fuel', 'kindle-stop', *PETROL_STOPS) and not exhausted and not unlit_kindle
+        lit = case not in ('bbq-fuel', 'fireplace-fuel') + KINDLE_STOPS + PETROL_STOPS and not exhausted and not unlit_kindle
         if type(receipt.get('lit')) is not bool or receipt['lit'] != lit or not _close(receipt.get('effectFuel'), expected_fuel):
             issues.append('Ignition authoritative lit/first fuel effect differs')
         final_fuel = receipt.get('fuel')
         if (not _number(final_fuel) or not _number(expected_fuel) or not 0 < final_fuel <= expected_fuel + 1e-6
                 or not lit and not _close(final_fuel, expected_fuel)):
             issues.append('Ignition authoritative final fuel differs')
-        if (type(receipt.get('tailRead')) is not bool or interrupted and receipt['tailRead']
-                or enabled and not interrupted and not receipt['tailRead']):
+        expect_stop = interrupted or needs_lit and broken
+        if (type(receipt.get('tailRead')) is not bool or expect_stop and receipt['tailRead']
+                or enabled and not expect_stop and not receipt['tailRead']):
             issues.append('Ignition authoritative reading proof differs')
     final, final_spec = receipts[-1], prepared[-1]
     tidy_ids = result.get('tidyReturnIds')

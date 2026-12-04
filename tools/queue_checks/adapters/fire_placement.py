@@ -2,6 +2,7 @@
 import json
 import re
 from .. import placement
+from .fire_ignition import trial_limit
 from .fire_extinguisher import CASES as EXTINGUISHER_CASES
 from .fire_suppressant import CASES as SUPPRESSANT_CASES
 from .fire_sprayer import CASES as SPRAYER_CASES
@@ -29,7 +30,7 @@ def validate(selection, client, authority, results):
     for case in selection['cases']:
         result = next((row for row in results if row.get('id') == case), {})
         trial = result.get('trial')
-        maximum = 8 if case == 'kindle-retry' else 1
+        maximum = trial_limit(selection, case)
         if type(trial) is not int or not 1 <= trial <= maximum:
             raise ValueError('Fire placement final trial is invalid: ' + case)
         expected.extend((case, value) for value in range(1, trial + 1))

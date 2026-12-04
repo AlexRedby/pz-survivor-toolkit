@@ -362,6 +362,14 @@ function Client.tick(player,case)
   end
   if #q.queue>0 or player:hasTimedActions() then return end
   assert(state.expanded and state.actionProgress,'native ignition action progress absent')
+  if nativeSPKindle and Test.requireLit(case) and not state.target:isLit() then
+   local id=state.items.stick:getID()
+   if not state.source:getItemById(id) and not player:getInventory():getItemById(id) then
+    state.failedKindle=true
+    assert(not state.tailProgress and #sorted(state.returns)==0,
+     'interrupted native kindling unexpectedly ran later actions')
+   end
+  end
   completionSettled()
   for _,entry in ipairs(state.ids.resources) do
    if entry.source=='crate' then assert(state.pickup[entry.id],'native ignition pickup evidence absent '..entry.role) end
@@ -393,7 +401,7 @@ function Client.tick(player,case)
    assert(state.source:getItemById(id) and not player:getInventory():getItemById(id),'P4 transfer did not commit')
   end
   print('[FIRE_TEST] TIDY_SETTLED '..JSON.encode({case=case,trial=state.ids.trial,tidyReturnIds=sorted(state.tidyReturns)}))
-  if spec.mode=='petrol' then state.clientResources=snapshot(player) end
+  if spec.mode=='petrol' or spec.mode=='kindle' then state.clientResources=snapshot(player) end
   send('Verify');change('receipt');return
  end
  if state.phase=='receipt' then
@@ -406,8 +414,8 @@ function Client.tick(player,case)
   print('[FIRE_TEST] IGNITION_DIAG '..JSON.encode({case=case,trial=receipt.trial,attempts=state.attempts,retryBeforeReturns=state.retryBeforeReturns,
    pickupIds=sorted(state.pickup),returnIds=sorted(state.returns),tailProgress=state.tailProgress,returnedBeforeTail=state.returnedBeforeTail}))
   priorTailFailure=priorTailFailure or not receipt.tailRead
-  if spec.retry and state.attempts<2 then
-   assert(receipt.trial<8,'natural Kindle retry evidence absent after eight valid trials')
+  if spec.retry and state.attempts<2 or Test.requireLit(case) and not receipt.lit then
+   assert(receipt.trial<Test.trialLimit(case),'successful native kindling evidence absent after valid trials')
    restoreSettings(player);reset(case);return
   end
   local reason
@@ -429,7 +437,7 @@ function Client.tick(player,case)
   for _,id in ipairs(sorted(state.petrolReturns)) do result.petrolReturns[#result.petrolReturns+1]=state.petrolReturns[id] end
   for _,id in ipairs(sorted(state.tidyReturns)) do result.tidyReturns[#result.tidyReturns+1]=state.tidyReturns[id] end
   for key,value in pairs(receipt) do if key~='case' then result[key]=value end end
-  if spec.mode=='petrol' then result.resources=assert(state.clientResources,'ignition client resource snapshot absent') end
+  if spec.mode=='petrol' or spec.mode=='kindle' then result.resources=assert(state.clientResources,'ignition client resource snapshot absent') end
   restoreSettings(player)
   state=nil;priorTailFailure=false;return result
  end
