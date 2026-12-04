@@ -113,6 +113,33 @@ def check_case(seed, authority, evidence, kind):
     return issues
 
 
+def check_pump_payment(seed, evidence, dose, debit, kind):
+    """The known stock defect is accepted only by its explicit control case."""
+    native = seed['case'] == 'pump-can-residual-native'
+    residual_case = seed['case'].startswith('pump-can-residual')
+    if not residual_case:
+        return [] if close(debit, dose) else ['Pump and can do not conserve the exact paid litres']
+    request = evidence.get('finishRequest')
+    if not seed.get('residual') or not request or not 0.15 < request['progress'] < 0.4:
+        return ['Residual scenario lacks an early request to the actual native action']
+    before, finish = seed['baseline'], request['snapshot']
+    can = seed['canId']
+    initial = next(row for row in before['items'] if row['id'] == can)
+    observed = next(row for row in finish['items'] if row['id'] == can)
+    funded = observed['amount'] - initial['amount']
+    funded_debit = before['pump']['fuel'] - finish['pump']['fuel']
+    residual = dose - funded
+    if (not isfinite(residual) or funded <= 0 or residual <= 0 or not close(residual, round(residual))
+            or not close(funded_debit, funded) or not close(dose, initial['capacity'] - initial['amount'])):
+        return ['Residual scenario lacks an observable positive unfunded native remainder']
+    if native:
+        if not close(debit, dose - 2 * residual):
+            return ['Unpatched native control did not reproduce the residual credit defect']
+    elif not close(debit, dose):
+        return ['Pump and can do not conserve the exact paid litres at residual completion']
+    return []
+
+
 def check_device_case(seed, authority, evidence, kind):
     device = seed['device']
     stopped = seed['stop']
@@ -166,19 +193,11 @@ def check_device_case(seed, authority, evidence, kind):
     if device == 'pump':
         dose = final[can]['amount'] - initial[can]['amount']
         debit = before['pump']['fuel'] - after['pump']['fuel']
-        stock_debit = close(debit, dose)
-        if kind == 'mp' and not stopped and not stock_debit:
-            # B42.22.2 ISTakeFuel.updateUse subtracts each timed increment.
-            # Its complete() adds the last residual to both the can and the
-            # pump. Bound that correction by the last observed funded update.
-            funded = running[can]['amount'] - initial[can]['amount']
-            funded_debit = before['pump']['fuel'] - body['snapshot']['pump']['fuel']
-            residual = (dose - debit) / 2
-            stock_debit = (0 < debit and close(funded_debit, funded)
-                           and 0 < residual <= dose - funded and close(residual, round(residual)))
-        if (not before['pump']['powered'] or not after['pump']['powered'] or not stock_debit
+        payment = check_pump_payment(seed, evidence, dose, debit, kind)
+        issues.extend(payment)
+        if (not before['pump']['powered'] or not after['pump']['powered']
                 or (not 0 <= dose < initial[can]['capacity'] if stopped else not close(dose, initial[can]['capacity']))):
-            issues.append('Finite pump result differs from the native timed debit and completion')
+            issues.append('Finite pump result differs from the exact paid native amount')
     else:
         dose = initial[can]['amount'] - final[can]['amount']
         if (before['generator']['active'] or after['generator']['active']
@@ -280,14 +299,7 @@ def check_device_batch_case(seed, authority, evidence, kind):
         if pump:
             dose = ends[can]['amount'] - initial[can]['amount']
             debit = previous['pump']['fuel'] - end['pump']['fuel']
-            funded = progress[can]['amount'] - initial[can]['amount']
-            funded_debit = previous['pump']['fuel'] - running['pump']['fuel']
             native_debit = close(debit, dose)
-            if kind == 'mp' and not stopped and not native_debit:
-                # Preserve the vanilla Host complete() residual credited to the pump.
-                residual = (dose - debit) / 2
-                native_debit = (0 < debit and close(funded_debit, funded)
-                                and 0 < residual <= dose - funded and close(residual, round(residual)))
             expected = min(previous['pump']['fuel'], initial[can]['capacity'] - initial[can]['amount'])
             if (not close(body['itemStart'], initial[can]['amount'])
                     or not close(body['itemTarget'], initial[can]['amount'] + expected)
@@ -595,6 +607,10 @@ def verify(root, selection, catalog):
         authority = (Path(root) / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else client
         if receipts.records(client, PREFIX, 'COMPLETE') != [dict(cases=cases)]:
             issues.append('Completion absent or duplicated')
+        streams['FINISH_REQUEST'] = receipts.records(authority, PREFIX, 'FINISH_REQUEST')
+        expected_residuals = [case for case in cases if case.startswith('pump-can-residual')]
+        if [row.get('case') for row in streams['FINISH_REQUEST']] != expected_residuals:
+            issues.append('Authoritative residual finish requests missing, duplicated or out of order')
         for event, log in [('PREPARED', authority), ('AUTHORITY', authority), ('EVIDENCE', client)]:
             entries = receipts.records(log, PREFIX, event)
             if [r.get('case') for r in entries] != cases:
@@ -613,6 +629,10 @@ def verify(root, selection, catalog):
         if not problems:
             try:
                 problems = check_case(*data, selection['kind'])
+                if case.startswith('pump-can-residual'):
+                    requests = [row for row in streams['FINISH_REQUEST'] if row.get('case') == case]
+                    if len(requests) != 1 or requests[0].get('observation') != data[2].get('finishRequest'):
+                        problems.append('Client residual evidence differs from the native authority finish request')
             except (KeyError, ValueError, TypeError) as error:
                 problems.append(f'Malformed native vehicle fuel evidence: {error}')
         issues.extend(f'{case}: {problem}' for problem in problems)

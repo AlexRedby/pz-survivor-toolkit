@@ -29,6 +29,7 @@ end
 Events.OnServerCommand.Add(function(module,command,args)
  if module~='VehicleFuelRestorationTest'or done then return end
  if command=='Failed'then print('[QUEUE_TEST] FAIL vehicle-fuel-restoration '..tostring(args.error));done=true
+ elseif command=='FinishRequested'then assert(evidence and ids.residual,'unexpected authority finish request');evidence.finishRequest=args
  elseif command=='Layout'then layout=args elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end
 end)
 local function observeFit(source)
@@ -175,6 +176,14 @@ Events.OnTick.Add(function()
        progress=active:getJobDelta(),duration=active.maxTime,itemStart=active.itemStart or false,itemTarget=active.itemTarget or false,
        startSnapshot=evidence.bodies[bodySlots[active]]and evidence.bodies[bodySlots[active]].startSnapshot or F.snapshot(state),snapshot=F.snapshot(state)}
       evidence.body=observation;evidence.bodies[bodySlots[active]]=observation
+      -- Ask the actual native action to finish after observable paid work.
+      -- No fuel callback or inventory/pump mutation is replaced by this fixture.
+      if ids.residual and not isClient() and not evidence.finishRequest and observation.progress>0.15 then
+       assert(observation.progress<0.4,'residual fixture missed the early native boundary')
+       evidence.finishRequest={progress=observation.progress,snapshot=F.snapshot(state)}
+       raw('FINISH_REQUEST',{case=ids.case,observation=evidence.finishRequest})
+       active:forceComplete()
+      end
       if ids.stop and not evidence.interrupted and observation.progress>0.25 then
        evidence.interrupted=true;active:forceStop()
       end

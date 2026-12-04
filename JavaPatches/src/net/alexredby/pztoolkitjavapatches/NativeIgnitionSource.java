@@ -13,7 +13,7 @@ import java.util.List;
 import me.zed_0xff.zombie_buddy.Patch;
 import zombie.ZomboidFileSystem;
 
-/** Preserve native ignition completion when authoritative consumption already detached its input. */
+/** Compile reviewed native action corrections against their installed game providers. */
 public final class NativeIgnitionSource {
     public static final String CAMPFIRE_LITERATURE = "media/lua/shared/Camping/TimedActions/ISLightFromLiterature.lua";
     public static final String BBQ_LITERATURE = "media/lua/shared/TimedActions/ISBBQLightFromLiterature.lua";
@@ -34,7 +34,7 @@ public final class NativeIgnitionSource {
             "930c5b2ce588ffeed31cebd10de3850046058d9b7cfbcce2cd068f96cc277693",
             "\t\tself.item:getContainer():setDrawDirty(true);")
     );
-    private static final List<String> LOAD_TARGETS = List.of(CAMPFIRE_LITERATURE, BBQ_LITERATURE, BBQ_KINDLE, GroundSackSource.TARGET);
+    private static final List<String> LOAD_TARGETS = List.of(CAMPFIRE_LITERATURE, BBQ_LITERATURE, BBQ_KINDLE, GroundSackSource.TARGET, PumpFuelSource.TARGET);
     private static final int MAX_SOURCE_CHARS = 128 * 1024;
     public static final boolean SUPPORTED =
         BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
@@ -92,6 +92,7 @@ public final class NativeIgnitionSource {
     /** Source-only gate for differential checks; runtime also requires the native provider scope. */
     public static String transformSource(String target, String source) {
         if (source == null) return null;
+        if (PumpFuelSource.TARGET.equals(target)) return PumpFuelSource.transformSource(source);
         if (GroundSackSource.TARGET.equals(target)) return GroundSackSource.transformSource(target, source);
         for (Source known : SOURCES) {
             if (!known.target.equals(target) || !known.input.equals(sha256(source))) continue;

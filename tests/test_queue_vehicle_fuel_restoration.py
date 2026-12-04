@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from queue_checks.adapters import vehicle_fuel_restoration as adapter
-from queue_checks.adapters.vehicle_fuel_restoration_verifier import check_case, verify
+from queue_checks.adapters.vehicle_fuel_restoration_verifier import check_case, check_pump_payment, verify
 from tests.test_queue_vehicle_tire_restoration import proof
 
 
@@ -55,6 +55,90 @@ def station_evidence(editor=True, kind='sp'):
                     bodyProgress=True, tailProgress=True, independentTail=True, bodyOwner=1, tailOwner=2,
                     complete=True, boundaries=[dict(phase='complete', succeeded=True, itemId=False)])
     return seed, authority, observed
+
+
+def pump_evidence(case='pump-can-residual', kind='sp'):
+    seed, _, evidence = station_evidence(editor=not case.endswith('-editor-off'), kind=kind)
+    before = seed['baseline']
+    before['case'] = case
+    before['items'][0]['amount'] = 0
+    before['items'][0]['petrol'] = False
+    seed.update(case=case, station=False, device='pump', stop=False, residual='residual' in case,
+                menu='pump', canIds=[1], can2Id=False)
+    after = deepcopy(before)
+    after['items'][0].update(amount=10, petrol=True)
+    after['items'][-1]['pages'] = 100
+    after['pump']['fuel'] = 24 if case.endswith('-native') else 6
+    authority = dict(deepcopy(after), authority=True)
+    running = deepcopy(before)
+    running.update(secondary=1)
+    running['items'][0].update(amount=1, petrol=True, container='root')
+    running['pump']['fuel'] = 15
+    body = dict(type='ISTakeFuel', id=1, amount=1, progress=.21, duration=500,
+                itemStart=0, itemTarget=10, snapshot=running, startSnapshot=running)
+    tail = deepcopy(after)
+    tail['items'][-1]['pages'] = 99
+    evidence.update(case=case, producer='onTakeFuelNew', menu='pump', duration=500, after=after, authority=authority,
+                    body=body, bodies=[body], tailStart=dict(snapshot=tail, nativeBodies=1),
+                    finishRequest=dict(progress=.21, snapshot=deepcopy(running)),
+                    actions=[dict(type='ISInventoryTransferAction', itemId=1, source='bag', destination='root'),
+                             dict(type='ISTakeFuel', itemId=1),
+                             dict(type='ISInventoryTransferAction', itemId=1, source='root', destination='bag')],
+                    boundaries=[dict(phase='complete', succeeded=True, itemId=1)])
+    return seed, authority, evidence
+
+
+class PumpConservationEvidence(unittest.TestCase):
+    def test_exact_residual_payment_in_sp_and_host_with_editor_on_and_off(self):
+        for kind in ('sp', 'mp'):
+            for case in ('pump-can-residual', 'pump-can-residual-editor-off', 'pump-can-residual-native'):
+                with self.subTest(kind=kind, case=case):
+                    self.assertEqual(check_case(*pump_evidence(case, kind), kind), [])
+
+    def test_native_credit_never_satisfies_toolkit_conservation(self):
+        for kind in ('sp', 'mp'):
+            seed, authority, evidence = pump_evidence(kind=kind)
+            authority['pump']['fuel'] = evidence['after']['pump']['fuel'] = 24
+            self.assertTrue(check_case(seed, authority, evidence, kind))
+            seed['case'] = 'pump-can-bag'
+            self.assertTrue(check_case(seed, authority, evidence, kind))
+
+    def test_control_must_reproduce_the_credit_instead_of_accepting_fixed_payment(self):
+        seed, authority, evidence = pump_evidence('pump-can-residual-native')
+        authority['pump']['fuel'] = evidence['after']['pump']['fuel'] = 6
+        self.assertTrue(check_case(seed, authority, evidence, 'mp'))
+
+    def test_real_positive_unpaid_residual_and_timed_payment_required(self):
+        for change in (lambda s, e: e.pop('finishRequest'),
+                       lambda s, e: e['finishRequest'].update(progress=.9),
+                       lambda s, e: e['finishRequest']['snapshot']['items'][0].update(amount=10),
+                       lambda s, e: e['finishRequest']['snapshot']['pump'].update(fuel=16),
+                       lambda s, e: s.update(residual=False)):
+            seed, authority, evidence = pump_evidence()
+            change(seed, evidence)
+            self.assertTrue(check_case(seed, authority, evidence, 'sp'))
+
+    def test_ordinary_single_and_batch_payment_cannot_accept_native_credit(self):
+        self.assertEqual(check_pump_payment(dict(case='pump-can-bag'), {}, 10, 10, 'mp'), [])
+        self.assertTrue(check_pump_payment(dict(case='pump-can-bag'), {}, 10, 8, 'mp'))
+        self.assertTrue(check_pump_payment(dict(case='pump-fill-all-bag'), {}, 5, 3, 'mp'))
+
+    def test_independent_authority_finish_request_is_mandatory(self):
+        seed, authority, evidence = pump_evidence(kind='mp')
+        def record(event, value):
+            return adapter.PREFIX + event + ' ' + json.dumps(value) + '\n'
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            client = record('EVIDENCE', evidence) + record('COMPLETE', dict(cases=[seed['case']]))
+            (root / 'client1-launch.log').write_text(client)
+            prepared = record('PREPARED', seed) + record('AUTHORITY', authority)
+            (root / 'server-launch.log').write_text(prepared)
+            selection = dict(kind='mp', cases=[seed['case']])
+            self.assertTrue(verify(root, selection, {})['issues'])
+            receipt = record('FINISH_REQUEST', dict(case=seed['case'], observation=evidence['finishRequest']))
+            (root / 'server-launch.log').write_text(prepared + receipt)
+            self.assertEqual(verify(root, selection, {})['issues'], [])
+
 
 
 class StationEvidence(unittest.TestCase):

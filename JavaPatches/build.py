@@ -199,6 +199,7 @@ CHECKS = {'net.alexredby.pztoolkitjavapatches.GeneratorDropObservationChecks': '
 CHECKS['net.alexredby.pztoolkitjavapatches.CartInjuryTest'] = 'CART_INJURY_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.CleanUIFoodAgeChecks'] = 'CLEANUI_FOOD_AGE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.NativeIgnitionSourceChecks'] = 'NATIVE_IGNITION_SOURCE_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.PumpFuelSourceChecks'] = 'PUMP_FUEL_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.DryTowelReceiptChecks'] = 'DRY_TOWEL_RECEIPT_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.GroundSackSourceChecks'] = 'GROUND_SACK_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks'] = 'VEHICLE_SALVAGE_SANDBOX_CHECKS_PASS'
@@ -456,7 +457,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.21',
+    'version': '0.2.22',
     'author': 'AlexRedby',
     'versionMin': '42.22',
     'versionMax': '42.22',
