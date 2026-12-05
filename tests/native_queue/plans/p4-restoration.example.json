@@ -557,6 +557,56 @@
       }
     },
     {
+      "id": "tire-stop-sp",
+      "suite": "vehicle-tire-restoration",
+      "case": "inflate-stop-force-off",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "tire-stop-host",
+      "suite": "vehicle-tire-restoration",
+      "case": "inflate-stop-force-off",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      },
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "vro-heater-stop-sp",
+      "suite": "vro-engine-rebuild",
+      "case": "borrowed-heater-cancel-force",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "vro-heater-stop-host",
+      "suite": "vro-engine-rebuild",
+      "case": "borrowed-heater-cancel-force",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 450,
+      "options": {
+        "mp_host": true
+      },
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
       "id": "personal-stop-sp",
       "suite": "mod-tool-restoration",
       "case": "fishing-cancel,farming-water-cancel,farming-water-cancel-choice,upgrade-install-stop-prep,upgrade-install-stop-body,upgrade-remove-bulk-stop-second,firearm-insert-stop-prep,firearm-insert-stop-body,firearm-insert-stop-rack",
@@ -608,6 +658,7 @@
     }
   ],
   "sets": {
+    "vehicle-stop": ["tire-stop-sp", "tire-stop-host", "vro-heater-stop-sp", "vro-heater-stop-host"],
     "personal-stop": ["personal-stop-sp", "personal-stop-host"],
     "vegetation-stop": ["vegetation-stop-sp", "vegetation-stop-host"],
     "world-scrap-stop": ["world-scrap-stop-sp", "world-scrap-stop-host"],
