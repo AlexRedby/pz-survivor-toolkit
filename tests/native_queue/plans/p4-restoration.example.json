@@ -557,6 +557,31 @@
       }
     },
     {
+      "id": "personal-stop-sp",
+      "suite": "mod-tool-restoration",
+      "case": "fishing-cancel,farming-water-cancel,farming-water-cancel-choice,upgrade-install-stop-prep,upgrade-install-stop-body,upgrade-remove-bulk-stop-second,firearm-insert-stop-prep,firearm-insert-stop-body,firearm-insert-stop-rack",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 600,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "personal-stop-host",
+      "suite": "mod-tool-restoration",
+      "case": "fishing-cancel,farming-water-cancel,farming-water-cancel-choice,upgrade-install-stop-prep,upgrade-install-stop-body,upgrade-remove-bulk-stop-second,firearm-insert-stop-prep,firearm-insert-stop-body,firearm-insert-stop-rack",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 600,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "vegetation-stop-sp",
       "suite": "mod-tool-restoration",
       "case": "cut-scythe-stop,cut-tree-stop",
@@ -583,6 +608,7 @@
     }
   ],
   "sets": {
+    "personal-stop": ["personal-stop-sp", "personal-stop-host"],
     "vegetation-stop": ["vegetation-stop-sp", "vegetation-stop-host"],
     "world-scrap-stop": ["world-scrap-stop-sp", "world-scrap-stop-host"],
     "archery-nock": ["archery-nock-sp", "archery-nock-host"],
