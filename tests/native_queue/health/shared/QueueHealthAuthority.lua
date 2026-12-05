@@ -147,6 +147,18 @@ function Authority.setup(player,layout,proofs)
  local current={ids={items={},placement=P.target(layout.targets[key(player)]),username=key(player)},items={},verified=0}
  states[key(player)]=current
  for _,spec in ipairs({{'front','Base.BookCarpentry1'},{'tail','Base.BookFirstAid1'},{'bag','Base.Bag_Schoolbag'}})do seed(current,player,spec[1],spec[2])end
+ local config=require 'QueueTestSelection'
+ if config.options and config.options.health_visual_outfit then
+  assert(isServer() and config.options.health_visual_trace,'visual outfit requires diagnostic MP authority')
+  for _,spec in ipairs({{'visualHat','Base.Hat_BaseballCap'},{'visualJacket','Base.Jacket_ArmyCamoGreen'}})do
+   local item=seed(current,player,spec[1],spec[2]);local location=item:getBodyLocation()
+   assert(not player:getWornItem(location),'visual outfit cannot displace existing clothing')
+   player:setWornItem(location,item);sendClothing(player,location,item)
+   assert(player:getWornItems():contains(item),'native visual outfit wear failed')
+   print('[QUEUE_TEST] HEALTH_VISUAL_OUTFIT patient='..key(player)..' location='..tostring(location)
+    ..' id='..item:getID()..' type='..item:getFullType()..' setupNativeWear=true')
+  end
+ end
  return current.ids
 end
 function Authority.session(player)

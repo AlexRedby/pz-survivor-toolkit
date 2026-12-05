@@ -122,7 +122,7 @@ Collect missing recipe inputs and original-episode diagnostics before reserving 
 
 ### Medical visual packet reproduction
 
-- [ ] Native MP medicine: obtain a live reproduction of the rare `SyncVisualsPacket` count mismatch 7/8 using the tracked diagnostic setup `tests/native_queue/contributions/visual-sync`. Compare ordered IDs before write and after parse, asset readiness and in-flight old snapshots; establish the cause of the specific failure. Gate for any fix: a positive regression case, correct 8/8 packets, normal treatment effects and comparable MP controls with log audit. Do not bypass the count guard or treat absence of a message as proof of a fix.
+- [ ] Capture the next live `SyncVisualsPacket` 7/8 mismatch in a two-client Host health run with `health_visual_trace: true`. B42.22.2 controls reported matching ordered IDs, including 8/8 with `health_visual_outfit: true`. `SyncClothing` briefly restored the same removed bandage ID before state converged. These controls did not reproduce 7/8 or establish visible flicker. Compare ordered IDs, asset readiness and in-flight snapshots in a reproducing session. Verify any fix with a positive regression, correct 8/8 packets, normal treatment effects and comparable MP controls with log audit. Preserve the count guard.
 
 ## Startup, restart and runtime diagnostics
 

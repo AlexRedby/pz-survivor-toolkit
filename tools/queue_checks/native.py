@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 import uuid
-from . import adapters, worlds, pack, admission, report, coop, glfw, preparation_process, borrowing_check, provenance, progress, mod_inputs
+from . import adapters, worlds, pack, admission, report, coop, glfw, preparation_process, borrowing_check, provenance, progress, mod_inputs, health_visual_trace
 try:
     from .. import lua_compatibility
 except ImportError:
@@ -154,6 +154,7 @@ def window_size(selection):
 
 def _validate(selection):
     coop.enabled(selection)
+    health_visual_trace.enabled(selection)
     setup_timeout(selection)
     suite = selection.get("suite")
     if type(selection.get("schema_version")) is not int or selection["schema_version"] != 1 or not isinstance(suite, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", suite):
@@ -359,6 +360,7 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     sources += [Path(provenance.__file__), Path(mod_inputs.__file__), *provenance.verifier_sources(project, selection)]
     if selection['suite'] == 'health':
         sources.append(support / 'QueueScenarioChecks.lua')
+    sources += health_visual_trace.sources(project, selection)
     host_bootstrap = project / 'tests/native_queue/startup/client/ZZStartup.lua'
     health_host = selection['suite'] == 'health' and coop.enabled(selection)
     if health_host and host_bootstrap.is_file():
@@ -513,6 +515,7 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
             path.write_text(text)
     if world:
         worlds.restore(template, world, output, runtime)
+    health_visual_trace.stage(project, output, game, jdk, selection, runtime)
     if adapter:
         adapter.stage(project, output, game, jdk, selection, locations, runtime)
     runtime['fixture']['preflight'] = preflight_config
