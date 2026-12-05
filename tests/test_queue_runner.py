@@ -846,6 +846,36 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual([101], [call.args[0] for call in kills if call.args[1] != 0])
         self.assertEqual('[QUEUE_TEST] SERVER_READY\n', (self.root / 'server-launch.log').read_text())
 
+    def test_startup_host_can_verify_client_only_loader_without_inherited_options(self):
+        self.prepare_host()
+        self.selection.update(suite='startup', cases=['loaded'], mode='toolkit', languages=['EN'],
+                              mods=['ZombieBuddy', 'PZToolkitJavaPatches'])
+        self.selection['options']['host_client_only_loader'] = True
+        (self.root / 'selection.json').write_text(json.dumps(self.selection))
+        self.runtime['fixture'] = {'server_ready': '[STARTUP_TEST] SERVER_READY'}
+        (self.root / 'runtime.json').write_text(json.dumps(self.runtime))
+        (self.root / 'client1/coop-console.txt').write_text('[STARTUP_TEST] SERVER_READY\n')
+        self.content += '[STARTUP_TEST] COMPLETE case=loaded\n'
+        environments = []
+        popen = self.popen
+
+        def launch(command, **kwargs):
+            if 'env' in kwargs:
+                environments.append(kwargs['env'])
+            return popen(command, **kwargs)
+
+        self.popen = launch
+        with patch.dict(runner.os.environ, {key: 'must be removed' for key in
+                                           ('JDK_JAVA_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}):
+            result, _ = self.invoke()
+        self.assertEqual('completed', result['status'])
+        self.assertEqual(1, len(environments))
+        agents = [arg for arg in self.commands[-1] if arg.startswith('-javaagent:')]
+        self.assertEqual(1, len(agents))
+        self.assertIn('ZombieBuddy.jar=config_dir=', agents[0])
+        self.assertIn(str(self.root / 'client1/zombie-buddy'), agents[0])
+        self.assertFalse({'JDK_JAVA_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS'} & environments[0].keys())
+
     def test_advancing_host_child_loading_outlives_initial_server_interval(self):
         self.prepare_host(proof='')
         server = self.root / 'client1/coop-console.txt'

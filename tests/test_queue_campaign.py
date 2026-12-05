@@ -166,8 +166,7 @@ class CampaignTests(unittest.TestCase):
                   and line!='### Remaining campaign migration'}
         self.assertLessEqual(expected,{item['title'] for item in plan['campaign']})
         items={item['title']:item for item in plan['campaign']}
-        for title in ('Vehicle ownership desync','Medical visual packet reproduction',
-                      'Item catalogue test world','Legacy Host launchers'):
+        for title in ('Vehicle ownership desync','Medical visual packet reproduction','Item catalogue test world'):
             self.assertTrue(items[title]['gates'],title)
         self.assertEqual(next(job for job in plan['jobs'] if job['id']=='wishlist-host')['control_job'],'wishlist-host-control')
         for identifier in ('wishlist-host-control', 'wishlist-host'):

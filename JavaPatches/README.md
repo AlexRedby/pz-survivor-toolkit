@@ -30,7 +30,7 @@ Host starts a separate Java process. Java Patches **0.1.58+** automatically supp
 
 ### Steam launch and automatic Host loading
 
-Steam's **Play** button starts the client; choosing **Host** then starts a separate server JVM. The INI selects the server's mods, while the one-time client loader installation and saved JAR approvals allow the Java patches to execute. With Java Patches **0.1.58+** enabled in the client, Toolkit automatically supplies ZombieBuddy to the Host child. Use the normal Steam launch after completing the setup below; the supplied scripts remain optional legacy fallbacks.
+Steam's **Play** button starts the client. Choosing **Host** then starts a separate server JVM. The INI selects the server's mods, while the one-time client loader installation and saved JAR approvals allow the Java patches to execute. With Java Patches **0.1.58+** enabled in the client, Toolkit automatically supplies ZombieBuddy to the Host child. Use the normal Steam launch after completing the setup below.
 
 The diagnostics window provides an in-game activation check: a confirmed server recording state and its file path come from the server's Java bridge. A missing bridge reports that diagnostics are unavailable; a timeout means the server did not reply. The recording checkboxes work after the patches have loaded and need no diagnostic JVM flags. A vehicle desync alone does not establish that the JAR failed to load.
 
@@ -42,16 +42,14 @@ The diagnostics window provides an in-game activation check: a confirmed server 
 
 Saved approvals are tied to JAR content. Under normal same-account defaults, the client and Host server share `~/.zombie_buddy/mod_approvals.json` (`%USERPROFILE%\.zombie_buddy\mod_approvals.json` on Windows). Session-only approvals do not carry into the child process, whose console prompt is not exposed reliably by the Host UI. If you configure a separate ZombieBuddy `config_dir`, both processes must use the intended saved approvals.
 
-The hook changes only the reviewed B42.21 Host child's JVM command, retaining native arguments, working directory and environment. It uses the running client's ZombieBuddy JAR, approval directory and loader policy; it does not approve changed/unknown JARs. Explicit or inherited ZombieBuddy loaders are retained without adding another one. Duplicate loaders or unrepresentable approval-directory options stop the launch with an error rather than silently weakening policy. Unknown/changed native launch bytecode disables the hook and reports `hostLoader=false`.
+The hook changes only the reviewed Host child's JVM command, retaining native arguments, working directory and environment. It uses the running client's ZombieBuddy JAR, approval directory and loader policy. JAR changes still require approval. Explicit or inherited ZombieBuddy loaders are retained without adding another one. Duplicate loaders or unrepresentable approval-directory options stop the launch with an error. Unknown or changed native launch bytecode disables the hook and reports `hostLoader=false`.
 
-Verified in an isolated Windows B42.21 one-client Host startup with only the client explicitly given an agent and no inherited JVM loader environment. The server loaded the ordinary patch mod and the player connected with clean runtime logs. This is startup verification, not full-pack gameplay or native macOS/Linux qualification.
-
-The supplied `start-host.ps1` and `start-host.command` are **legacy fallbacks**, not the normal launch instructions. Existing installations using them remain compatible; their inherited loader is detected. Their temporary retention/removal condition is recorded in [TODO](https://github.com/AlexRedby/pz-survivor-toolkit/blob/main/TODO.md#legacy-host-launchers). Dedicated-server startup remains separate below. Platform gameplay verification limits are recorded there too.
+Isolated menu-Host startup verified automatic loading from a client-only ZombieBuddy agent on macOS B42.22.2 and Windows B42.21. In both runs the server loaded the patch mod and the player connected with a clean runtime log. A macOS B42.22.2 control with an inherited agent confirmed that the child loaded ZombieBuddy once.
 
 ### Dedicated server
 
 1. Put the platform's ZombieBuddy loader files in the server installation following the [official guide](https://github.com/zed-0xff/ZombieBuddy/blob/master/doc/Installation.md). Keep both local mods and the selected INI in the server account's Zomboid directory.
-2. Add one loader argument to the server's JVM options, before `zombie.network.GameServer`: `-javaagent:"/full/path/ZombieBuddy.jar"` on macOS/Linux, or `-agentpath:"D:\path\zbNative.dll"` on Windows. Keep the existing server arguments. If your launcher uses a JSON `vmArgs` array, add it there using valid JSON escaping. Do not add a second loader if it is already configured.
+2. Configure exactly one loader argument in the server's JVM options before `zombie.network.GameServer`. Use `-javaagent:"/full/path/ZombieBuddy.jar"` on macOS or `-agentpath:"D:\path\zbNative.dll"` on Windows. Keep the existing server arguments. If your launcher uses a JSON `vmArgs` array, add the argument using valid JSON escaping.
 3. Run the first start interactively under the **account that will run the server**. ZombieBuddy's dedicated-server default uses console prompts: answer `y` to allow the **PZToolkitJavaPatches** JAR, then `y` to save. Review the selected **AnimalTrailerSyncMPFix** and other Java mod prompts too. Start it as a service only after approvals are saved; repeat interactively when a changed JAR needs approval.
 4. Check the server log before using it for play.
 

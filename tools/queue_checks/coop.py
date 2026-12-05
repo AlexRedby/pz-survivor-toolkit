@@ -14,6 +14,11 @@ def enabled(selection):
     value = options.get('mp_host', False)
     if type(value) is not bool or value and selection.get('kind') != 'mp':
         raise ValueError('mp_host must be boolean and requires MP')
+    client_only = options.get('host_client_only_loader', False)
+    if type(client_only) is not bool or client_only and (
+            not value or selection.get('suite') != 'startup'
+            or not {'ZombieBuddy', 'PZToolkitJavaPatches'} <= set(selection.get('mods', []))):
+        raise ValueError('host_client_only_loader must be boolean and requires startup MP Host with ZombieBuddy and Java Patches')
     if value and any(selection.get('options', {}).get(key) for key in ('seed_run', 'startup_connection')):
         raise ValueError('Host requires sealed world templates and the fixture client identities')
     return value

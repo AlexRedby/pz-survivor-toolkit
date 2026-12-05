@@ -86,8 +86,6 @@ def prepare(root: Path = ROOT, game: Path | None = None, jdk: Path | None = None
             shutil.copytree(source, staging / "mods" / name)
         (staging / "Server").mkdir()
         shutil.copy2(root / INI_NAME, staging / "Server" / INI_NAME)
-        for launcher in ("start-host.ps1", "start-host.command"):
-            shutil.copy2(root / "JavaPatches" / launcher, staging / launcher)
         guide = (root / "MOD_INSTALL.md").read_text(encoding="utf-8")
         guide = guide.replace("](" + INI_NAME + ")", "](Server/" + INI_NAME + ")")
         for name in ("README.md", "CHANGELOG.md"):

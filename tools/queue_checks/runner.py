@@ -219,15 +219,16 @@ def run(root, resource_wait=300):
             else:
                 arguments = ["-XstartOnFirstThread", "-cp", str(config["classes"]) + os.pathsep + "projectzomboid.jar", "ToolkitSmokeLauncher"]
             window_args = (glfw_args + window_manager.arguments(cache, config["classes"])) if role != "server" else []
-            command = base + window_args + loader + arguments + ["-nosteam", "-novoip", "-cachedir=" + str(cache)]
-            if hosted and role == 'client1':
-                command = base + window_args + ['-Dtoolkit.test.hostCache=' + str(cache)] + arguments + ["-nosteam", "-novoip", "-cachedir=" + str(cache)]
+            host_owner = hosted and role == 'client1'
+            inherit_loader = host_owner and not selection.get('options', {}).get('host_client_only_loader', False)
+            host_args = ['-Dtoolkit.test.hostCache=' + str(cache)] if host_owner else []
+            command = base + window_args + host_args + ([] if inherit_loader else loader) + arguments + ["-nosteam", "-novoip", "-cachedir=" + str(cache)]
             if role != "server":
                 command = ["launchctl", "asuser", str(os.getuid())] + command
             stream = (root / (role + "-launch.log")).open("w")
             streams.append(stream)
             environment = _fixture_environment(selection, role, cache, config.get('env', {}))
-            if hosted and role == 'client1' and loader:
+            if inherit_loader and loader:
                 environment['JDK_JAVA_OPTIONS'] = coop.loader_options(loader[0])
             try:
                 process = subprocess.Popen(command, cwd=game, env=environment, stdout=stream, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True, start_new_session=True)

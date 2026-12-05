@@ -50,10 +50,6 @@ class PrepareInstall(unittest.TestCase):
             "[fixture](../tests/native_queue/contributions/video-recording/README.md) "
             "[version](build.py) [changes](../CHANGELOG.md#toolkit-java-patches)\n",
             encoding="utf-8")
-        (self.root / "JavaPatches/start-host.ps1").write_text("# Windows launcher\n")
-        command = self.root / "JavaPatches/start-host.command"
-        command.write_text("#!/bin/bash\n# macOS launcher\n")
-        command.chmod(0o755)
         self.output = self.root / "dist/SurvivorQoL"
         self.output.mkdir(parents=True)
         self.sentinel = self.output / "previous.txt"
@@ -128,10 +124,8 @@ class PrepareInstall(unittest.TestCase):
                          b"built patch")
         self.assertEqual((result / "Server" / prepare_install.INI_NAME).read_bytes(),
                          (self.root / prepare_install.INI_NAME).read_bytes())
-        self.assertTrue((result / "start-host.ps1").is_file())
-        self.assertEqual((result / "start-host.command").read_bytes(),
-                         (self.root / "JavaPatches/start-host.command").read_bytes())
-        self.assertEqual((result / "start-host.command").stat().st_mode & 0o777, 0o755)
+        self.assertEqual({entry.name for entry in result.iterdir()},
+                         {"mods", "Server", "MOD_INSTALL.md", "JavaPatches"})
         self.assertEqual((result / "MOD_INSTALL.md").read_text(encoding="utf-8"),
                          "[INI](Server/SurvivorQoL-selected.ini) "
                          "[features](https://github.com/AlexRedby/pz-survivor-toolkit/blob/main/README.md#controls) "

@@ -92,7 +92,7 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 | SP with the unchanged complete pack | Inventory/storage, torch refill, food/UI and compatible vehicle checks | Natural-age/cooling baselines and timing must not inherit time, lighting, injury or workload changes; isolate performance from video/capture work. |
 | Menu Host with two EN/RU clients | Warehouse edits, Wishlist, retention, remote vehicle/cart views and joining-client cases | Single-client fixtures need explicit role/topology support; until then retain a qualified one-client Host group. |
 | Save/reload continuation | Compatible persistence checks from a verified stopped seed | Real save/quit, sealed export/copy and restart remain required. Preserve identities and exact pack/build; reuse worlds only where the suite contract supports it. |
-| Controls and external environments | Compatible controls within each unchanged mode/platform | Native/queue-disabled modes, loader inheritance controls, macOS/Linux qualification and real WAN reproduction remain distinct. |
+| Controls and external environments | Compatible controls within each unchanged mode/platform | Native/queue-disabled modes and real WAN reproduction remain distinct. |
 
 ## Vehicle and cart block
 
@@ -121,10 +121,6 @@ Collect missing recipe inputs and original-episode diagnostics before reserving 
 ## Startup, restart and runtime diagnostics
 
 Capture these during relevant campaign launches rather than adding an unrelated launch for every observation. Required clean-start/restart/platform controls still need their own process lifecycle.
-
-### Legacy Host launchers
-
-- [ ] Retain the optional `start-host.ps1` / `start-host.command` files, packaging and launcher checks only until automatic Host loading has native macOS/Linux qualification as well as Windows. Remove those scripts and their packaging/test consumers once a normal client-only-loader launch on each platform starts a patched Host child with saved approvals and an inherited-loader control proves no duplicate agent. They remain fallback entrypoints for existing installations, not the normal user workflow.
 
 ### Runtime observations to resolve
 

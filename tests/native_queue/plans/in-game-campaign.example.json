@@ -1229,15 +1229,6 @@
       ]
     },
     {
-      "id": "legacy-host-launchers",
-      "title": "Legacy Host launchers",
-      "todo": "TODO.md#legacy-host-launchers",
-      "jobs": [],
-      "gates": [
-        "Qualify normal client-only loader plus inherited-loader control on macOS and Linux before removing fallback scripts; Windows evidence alone is insufficient."
-      ]
-    },
-    {
       "id": "runtime-observations-to-resolve",
       "title": "Runtime observations to resolve",
       "todo": "TODO.md#runtime-observations-to-resolve",

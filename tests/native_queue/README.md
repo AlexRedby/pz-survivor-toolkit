@@ -122,6 +122,12 @@ For the `magazine-unload/equip-edit` bank, add `"equip_host_observation": true` 
 
 Pass suite resources as a JSON object with `--config FILE`: video needs absolute `ffmpeg`/`ffprobe`; animals need `patch_jar`; cart captures need those three plus explicit candidate `mod_sources` and SP `mesh_fbx`. Item tags need Toolkit with the documented ItemTags/TagVisuals APIs (now present in main); use an explicit candidate when testing another revision. `--mod-source MOD_ID=/absolute/mod/root` explicitly selects one candidate instead of the checkout/Workshop. These paths and bytes are recorded; no installed-profile or old temporary-cache fallback is used. Third-party timer cases require the exact declared timer JAR. Candidate tests do not verify the corresponding released/main feature.
 
+### Host loader verification
+
+For `startup/loaded` on macOS, use `{"mp_host":true,"host_client_only_loader":true}` in the config and select ZombieBuddy and Java Patches. The runner gives the client one explicit ZombieBuddy agent, clears inherited JVM loader options, and stages saved approvals in its isolated cache. Check the client log for `Host loader supplied to native server launch` and verify one ZombieBuddy argument with the same approval directory in `server-startup-diagnostics.json`. Require server patch activation, native client connection, a clean runtime report and successful Host save and exit.
+
+Omit `host_client_only_loader` for the inherited-agent control. The child should show one ZombieBuddy option in `server-stderr.log` and zero explicit ZombieBuddy arguments in `server-startup-diagnostics.json`.
+
 ## Batch plans
 
 For sequential runs, `batch` accepts a JSON plan and a new output directory:
