@@ -100,6 +100,7 @@ def require_gui_access():
 
 class Desktop:
     def __init__(self, selection):
+        self.window_size = selection.get('window_size')
         options = selection.get('options', {})
         self.requested_mode = options.get('desktop_mode', 'auto')
         if self.requested_mode not in ('auto', 'aerospace', 'current'):
@@ -262,8 +263,12 @@ class Desktop:
         visible = gate.with_name('test-window-visible.txt')
         if any(path.exists() or path.is_symlink() for path in (gate, visible)):
             raise RuntimeError('Test-window routing acknowledgement already exists; prepare a fresh run')
+        if self.window_size is None:
+            raise RuntimeError('Prepared viewport is missing; prepare a fresh run')
+        width, height = self.window_size
         return ['-javaagent:' + str(agent),
-                '-Dtoolkit.test.windowGate=' + str(gate)]
+                '-Dtoolkit.test.windowGate=' + str(gate),
+                f'-Dtoolkit.test.windowWidth={width}', f'-Dtoolkit.test.windowHeight={height}']
 
     def route(self, process, cache, log):
         startup_deadline = time.monotonic() + 120

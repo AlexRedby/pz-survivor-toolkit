@@ -206,14 +206,35 @@ public final class ToolkitWindowBootstrap {
             long window = pendingVisibleWindow;
             String token = ProcessHandle.current().pid() + ":" + window;
             if (visibleAcknowledged(visibleGatePath(), token)) {
-                GLFW.glfwSetWindowOpacity(window, 1.0f);
+                int width = Integer.parseInt(System.getProperty("toolkit.test.windowWidth"));
+                int height = Integer.parseInt(System.getProperty("toolkit.test.windowHeight"));
+                revealRecoveredWindow(window, width, height);
                 pendingVisibleWindow = 0;
-                System.out.println("[QUEUE_TEST] WINDOW_VISIBLE pid=" + ProcessHandle.current().pid() + " glfw=" + window);
+                System.out.println("[QUEUE_TEST] WINDOW_VISIBLE pid=" + ProcessHandle.current().pid()
+                    + " glfw=" + window + " viewport=" + width + "x" + height);
             }
         } catch (Exception error) {
             System.err.println("[QUEUE_TEST] FAIL native window visibility " + error);
             Runtime.getRuntime().halt(71);
         }
+    }
+
+    static void revealRecoveredWindow(long window, int width, int height) {
+        int[] actualWidth = new int[1];
+        int[] actualHeight = new int[1];
+        GLFW.glfwGetWindowSize(window, actualWidth, actualHeight);
+        if (actualWidth[0] != width || actualHeight[0] != height) {
+            // AeroSpace can tile a newly discovered window before moving it as a float.
+            GLFW.glfwSetWindowSize(window, width, height);
+            // Let Display consume the restored size through its normal GLFW callbacks.
+            GLFW.glfwPollEvents();
+            GLFW.glfwGetWindowSize(window, actualWidth, actualHeight);
+            if (actualWidth[0] != width || actualHeight[0] != height) {
+                throw new IllegalStateException("Recovered viewport is " + actualWidth[0] + "x" + actualHeight[0]
+                    + ", expected " + width + "x" + height);
+            }
+        }
+        GLFW.glfwSetWindowOpacity(window, 1.0f);
     }
 
     public static void glfwFocusWindow(long window) {

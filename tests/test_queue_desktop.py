@@ -77,7 +77,7 @@ class DesktopTests(unittest.TestCase):
         return SimpleNamespace(stdout=value)
 
     def manager(self, mode):
-        return desktop.prepare({'options': {'desktop_mode': mode}})
+        return desktop.prepare({'options': {'desktop_mode': mode}, 'window_size': [1280, 900]})
 
     def clear_gate(self):
         (self.root / 'Lua/test-window-routed.txt').unlink(missing_ok=True)
@@ -934,6 +934,8 @@ class DesktopTests(unittest.TestCase):
                 args = manager.arguments(self.root, self.root)
                 self.assertTrue(args[0].startswith('-javaagent:'))
                 self.assertIn('-Dtoolkit.test.windowGate=' + str(self.root / 'Lua/test-window-routed.txt'), args)
+                self.assertIn('-Dtoolkit.test.windowWidth=1280', args)
+                self.assertIn('-Dtoolkit.test.windowHeight=900', args)
                 (self.root / 'Lua/test-window-routed.txt').write_text('old\n')
                 with self.assertRaisesRegex(RuntimeError, 'already exists'):
                     manager.arguments(self.root, self.root)
