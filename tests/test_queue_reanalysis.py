@@ -15,6 +15,7 @@ from tests import test_queue_report as fixtures
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from queue_checks import provenance, reanalysis, report, runner, native, mod_inputs
+import reanalyze as standalone_cli
 
 spec = importlib.util.spec_from_file_location('reanalysis_cli', ROOT / 'tools/check_action_queue.py')
 cli = importlib.util.module_from_spec(spec)
@@ -301,6 +302,18 @@ class ReanalysisTests(unittest.TestCase):
         run.assert_not_called()
         self.assertFalse((root / 'analysis').exists())
 
+    def test_standalone_help_tracks_adapters_with_a_separated_verifier(self):
+        registry = {'eligible-suite': 'eligible', 'ordinary-suite': 'ordinary'}
+        modules = {'eligible-suite': SimpleNamespace(verifier_sources=lambda *_: [self.verifier]),
+                   'ordinary-suite': SimpleNamespace()}
+        with patch.object(standalone_cli.adapters, 'MODULES', registry), \
+                patch.object(standalone_cli.adapters, 'get', side_effect=modules.__getitem__), \
+                patch('sys.stdout', io.StringIO()) as help_text, self.assertRaises(SystemExit) as result:
+            standalone_cli.main(['--help'])
+        self.assertEqual(0, result.exception.code)
+        self.assertIn('eligible-suite', help_text.getvalue())
+        self.assertNotIn('ordinary-suite', help_text.getvalue())
+
     def magazine_capture(self, name, cases, kind='sp', mode='toolkit'):
         from tests import test_queue_magazine_unload as unload_fixtures
         from tests import test_queue_magazine_unload_equip as equip_fixtures
@@ -361,7 +374,8 @@ class ReanalysisTests(unittest.TestCase):
             execution['processes']['server'] = dict(pid=2000, parent_role='client1', cache=str(root / 'client1'))
             execution['host_cleanup'] = dict(remaining_pids=[])
         report.write_json(root / 'execution.json', execution)
-        paths = (self.fixtures.source, Path(adapter.__file__), *provenance.verifier_sources(ROOT, selection))
+        paths = (self.fixtures.source, ROOT / 'tools/check_action_queue.py', Path(adapter.__file__),
+                 *provenance.verifier_sources(ROOT, selection))
         original = {str(path): provenance.digest(path) for path in paths}
         report.write_json(root / 'source-manifest.json', original)
         report.write_json(root / provenance.SOURCE_ROLES, provenance.source_roles(ROOT, selection, original))
@@ -371,6 +385,26 @@ class ReanalysisTests(unittest.TestCase):
         report.write_json(root / 'snapshot-hashes.json', frozen)
         provenance.seal_execution(root)
         return root
+
+    def test_standalone_cli_preserves_existing_seal_and_refuses_runtime_drift(self):
+        self.declaration.stop()
+        cases = ['equip-edit']
+        root = self.magazine_capture('standalone-candidate', cases)
+        control = self.magazine_capture('standalone-control', cases, mode='native')
+        before = {run: self.bytes_in(run) for run in (root, control)}
+        output = self.base / 'standalone-analysis'
+        with patch.object(native, 'prepare') as prepare, patch.object(runner, 'run') as run, \
+                patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()) as errors:
+            self.assertEqual(0, standalone_cli.main([str(root), str(output), '--control', str(control)]))
+            self.assertEqual('passed', report.read_json(output / 'report.json')['status'])
+            self.assertEqual(before, {path: self.bytes_in(path) for path in (root, control)})
+            self.fixtures.source.write_text('changed runtime')
+            rejected = self.base / 'standalone-rejected'
+            self.assertEqual(1, standalone_cli.main([str(root), str(rejected), '--control', str(control)]))
+            self.assertIn('Changed or missing runtime/fixture input', errors.getvalue())
+            self.assertFalse(rejected.exists())
+        prepare.assert_not_called()
+        run.assert_not_called()
 
     def test_separated_magazine_and_equip_verifiers_reanalyze_sealed_sp_and_host_controls(self):
         from queue_checks.adapters import magazine_unload as adapter
