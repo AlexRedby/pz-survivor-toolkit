@@ -10,25 +10,28 @@ from ..mod_selection import metadata, mod_ids
 from .. import preparation_process
 
 CASES = ['defaults', 'movement', 'locomotion', 'aiming-shot', 'reload']
-HOST_CASES = ['defaults', 'movement']
+HOST_BASE_CASES = ['defaults', 'movement']
+TARGET_CASES = {'locomotion', 'aiming-shot'}
 TARGET_SANDBOX = {'Zombies': 5, 'ZombieConfig.PopulationMultiplier': 0.0,
                   'ZombieConfig.PopulationStartMultiplier': 0.0}
+HOST_STORY_SANDBOX = {'SurvivorHouseChance': 1, 'VehicleStoryChance': 1, 'ZoneStoryChance': 1}
+# Muldraugh's native lotpack has a clear east-west road here and no indoor rooms nearby.
+HOST_TARGET_SPAWN = (10160, 10051, 0)
 MODS = mod_ids(metadata(Path(__file__).resolve().parents[3] / 'SurvivorQoL-selected.ini')['Mods'])
 
 
 def definitions():
     return {'standardized-experience': {'status': 'ready', 'clients': 2,
         'default_mods': MODS, 'cases': [dict(id=case, producer='fixture', capability='effect',
-        kinds=['sp', 'mp'] if case in HOST_CASES else ['sp'], languages=['EN', 'RU'], modes=['toolkit']) for case in CASES]}}
+        kinds=['sp', 'mp'], languages=['EN', 'RU'], modes=['toolkit']) for case in CASES]}}
 
 
 def validate(selection):
     kind = selection.get('kind')
     cases = selection.get('cases')
-    supported = CASES if kind == 'sp' else HOST_CASES
     valid_cases = (isinstance(cases, list) and bool(cases)
-                   and cases == [case for case in supported if case in cases]
-                   and (kind == 'sp' or cases == HOST_CASES))
+                   and cases == [case for case in CASES if case in cases]
+                   and (kind == 'sp' or cases[:len(HOST_BASE_CASES)] == HOST_BASE_CASES))
     if (not valid_cases or kind not in ('sp', 'mp')
             or selection.get('clients', 2 if kind == 'mp' else 1) != (2 if kind == 'mp' else 1)
             or selection.get('languages') != (['EN', 'RU'] if kind == 'mp' else ['EN'])
@@ -46,12 +49,12 @@ def sources(project, selection):
 
 
 def _target_scene(selection):
-    return (selection.get('suite') == 'standardized-experience' and selection.get('kind') == 'sp'
-            and bool({'locomotion', 'aiming-shot'} & set(selection.get('cases', []))))
+    return (selection.get('suite') == 'standardized-experience'
+            and bool(TARGET_CASES & set(selection.get('cases', []))))
 
 
 def _sp_startup_text(text, selection):
-    if not _target_scene(selection):
+    if selection.get('kind') != 'sp' or not _target_scene(selection):
         return text
     anchor = "  getSandboxOptions():getOptionByName('Zombies'):setValue(6);getSandboxOptions():toLua()"
     if text.count(anchor) != 1:
@@ -69,8 +72,17 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     root = Path(project) / 'tests/native_queue'
     source = locations['STEXPERIENCE_B42'] / '42/media'
     input_required = _target_scene(selection)
+    host_target = input_required and selection['kind'] == 'mp'
+    java_required = input_required or (selection['kind'] == 'mp' and 'reload' in selection['cases'])
     input_jar = None
-    if input_required:
+    if host_target:
+        server = Path(output) / 'server/Server/queue-smoke.ini'
+        text = server.read_text()
+        if text.count('\nSpawnPoint=10835,10144,0\n') != 1:
+            raise ValueError('Native Host spawn setting changed; refusing target-scene override')
+        point = ','.join(map(str, HOST_TARGET_SPAWN))
+        server.write_text(text.replace('\nSpawnPoint=10835,10144,0\n', '\nSpawnPoint=' + point + '\n'))
+    if java_required:
         input_jar = Path(output) / 'stexperience-input/StandardizedExperienceInput.jar'
         checked = preparation_process.run([sys.executable, str(root / 'standardized-experience/check_input.py'),
             '--game', str(game), '--jdk', str(jdk), '--jar', str(input_jar)],
@@ -92,7 +104,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         sp_defaults[module] = {
             name: int(index) for name, index in re.findall(
                 r'name\s*=\s*"([^"]+)".*?defaultItem\s*=\s*(\d+)', text, re.S)}
-    for role in runtime['roles'].values():
+    for role_name, role in runtime['roles'].items():
         cache = Path(role['cache'])
         lua = cache / 'mods/ActionQueueTest/42/media/lua'
         if input_jar:
@@ -102,25 +114,40 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 'versionMin=42.22\nrequire=\\ZombieBuddy\nZBVersionMin=2.3.4\n'
                 'javaPkgName=net.alexredby.stexperienceinput\njavaJarFile=media/java/StandardizedExperienceInput.jar\n')
             shutil.copy2(input_jar, mod / 'media/java/StandardizedExperienceInput.jar')
-            (cache / 'stexperience-input-stand.txt').write_text('disposable-standardized-experience-input\n')
+            actor = role_name if selection['kind'] == 'mp' else 'sp'
+            (cache / 'stexperience-input-stand.txt').write_text('disposable-standardized-experience-input\n' + actor + '\n')
             options = cache / 'options.ini'
             options.write_text(options.read_text() + 'toggleToRun=false\ntoggleToSprint=false\n'
                                'toggleToAim=false\ndblTapJogToSprint=false\npanCameraWhileAiming=false\n')
         shutil.copy2(root / 'startup/client/ZZStartup.lua', lua / 'client/ZZStartup.lua')
         startup = lua / 'client/ZZStartup.lua'
-        startup.write_text(_sp_startup_text(startup.read_text(), selection))
+        text = _sp_startup_text(startup.read_text(), selection)
+        if host_target:
+            x, y, z = HOST_TARGET_SPAWN
+            anchor = 'posX=10835,posY=10144,posZ=0'
+            if text.count(anchor) != 1:
+                raise ValueError('Native startup region changed; refusing target-scene override')
+            text = text.replace(anchor, f'posX={x},posY={y},posZ={z}')
+            (lua / 'shared/STExperienceHostSpawn.lua').write_text('return ' + _lua(dict(x=x, y=y, z=z)) + '\n')
+        startup.write_text(text)
         shutil.copy2(root / 'health/shared/QueueHealthEvents.lua', lua / 'shared/QueueHealthEvents.lua')
         (lua / 'shared/STExperienceDefaults.lua').write_text('return ' + _lua(defaults) + '\n')
         (lua / 'shared/STExperienceSPDefaults.lua').write_text('return ' + _lua(sp_defaults) + '\n')
-    runtime.setdefault('fixture', {}).update(server_ready='[STEX_TEST] SERVER_READY',
-        sandbox=dict(TARGET_SANDBOX) if input_required else {'Zombies': 6})
+    sandbox = {'Zombies': 6}
+    if input_required:
+        sandbox = {'Zombies': TARGET_SANDBOX['Zombies'], 'ZombieConfig': {
+            key.removeprefix('ZombieConfig.'): value for key, value in TARGET_SANDBOX.items()
+            if key.startswith('ZombieConfig.')}}
+        if selection['kind'] == 'mp':
+            sandbox.update(HOST_STORY_SANDBOX)
+    runtime.setdefault('fixture', {}).update(server_ready='[STEX_TEST] SERVER_READY', sandbox=sandbox)
 
 
 def complete(selection, role, text):
     return role.startswith('client') and text.count('[STEX_TEST] COMPLETE') == 1
 
 
-def _observation(text, case, multiplayer):
+def _observation(text, case, multiplayer, logical_walk=False):
     rows = re.findall(r'\[STEX_TEST\] RESULT ' + case + r' ([^\r\n]+)', text)
     if len(rows) != 1:
         raise ValueError('missing or duplicated case observation')
@@ -128,7 +155,8 @@ def _observation(text, case, multiplayer):
     assert row['passed'] is True, 'case assertion did not pass'
     if case in ('locomotion', 'aiming-shot'):
         scene = row['scene']
-        assert scene['sandbox'] == TARGET_SANDBOX and scene['nativeEnabled'] is True
+        expected = TARGET_SANDBOX | HOST_STORY_SANDBOX if multiplayer else TARGET_SANDBOX
+        assert scene['sandbox'] == expected and scene['nativeEnabled'] is True
         assert scene['debug'] is False and scene['preexisting'] == 0 and scene['radius'] == 32
         placement = scene['placement']
         assert placement['producer'] == 'ISWalkToTimedAction'
@@ -141,7 +169,8 @@ def _observation(text, case, multiplayer):
         else:
             assert len(row['spDefaults']) == 7
     elif case == 'movement':
-        assert row['producer'] == 'ISWalkToTimedAction'
+        producer = 'logical GameKeyboard sneak walk' if logical_walk else 'ISWalkToTimedAction'
+        assert row['producer'] == producer
         assert row['distance'] >= 8 and row['movingMs'] >= 14000 and row['stationaryMs'] >= 12000
         assert row['weight'] > row['maxWeight'] * .5
         assert row['delta']['strength'] >= 1 and row['delta']['lightfoot'] >= 5
@@ -164,6 +193,25 @@ def _observation(text, case, multiplayer):
                 assert 0 <= action['reward'] <= action['rounds'] * reward_limit + .001
         assert row['actions'][0]['reward'] == row['actions'][0]['rounds']
         assert row['randomness'] == 'fixture leaves native RNG unchanged'
+        if multiplayer:
+            assert row['authority'] is True and row['cleanup'] is True
+            assert row['receipts'] == [receipt for action in row['actions'] for receipt in action['authority']]
+            for index, action in enumerate(row['actions']):
+                receipts = action['authority']
+                assert action['attempts'] == len(receipts) and action['reward'] > 0
+                assert abs(action['reward'] - sum(receipt['reward'] for receipt in receipts)) < .001
+                if action['kind'] == 'insert':
+                    assert action['rewards'] == [receipt['reward'] for receipt in receipts]
+                else:
+                    assert action['rounds'] == sum(receipt['rounds'] for receipt in receipts)
+                for attempt, receipt in enumerate(receipts, 1):
+                    assert receipt['phase'] == index + 1 and receipt['attempt'] == attempt
+                    assert receipt['level'] == action['level'] and receipt['kind'] == action['kind']
+                    assert receipt['looseRemaining'] == 0 and receipt['clipAbsent'] is True
+                    assert abs(receipt['xp'] - receipt['baseline'] - receipt['reward']) < .001
+                    assert receipt['containsClip'] is (action['kind'] == 'insert')
+                    assert receipt['chambered'] is (action['kind'] != 'magazine')
+                    assert receipt['consumed'] == (receipt['rounds'] if action['kind'] != 'insert' else 0)
     elif case == 'locomotion':
         assert len(row['phases']) == 3 and row['nativeZombie'] is True and row['cleanup'] is True
         assert row['inputReleased'] is True
@@ -173,6 +221,14 @@ def _observation(text, case, multiplayer):
             assert action['legs'] >= 4
         assert row['phases'][0]['delta']['fitness'] >= 1 and row['phases'][0]['delta']['sprinting'] >= 5
         assert row['phases'][1]['delta']['nimble'] >= 10 and row['phases'][2]['delta']['sneak'] >= 5
+        if multiplayer:
+            assert row['authority'] is True
+            for phase, keys in zip(row['phases'], (('fitness', 'sprinting'), ('nimble',), ('sneak',))):
+                receipt = phase['authority']
+                assert receipt['phase'] == phase['phase']
+                assert receipt['delta'] == {key: phase['delta'][key] for key in keys}
+            target = row['phases'][2]['target']
+            assert target['onlineId'] >= 0 and target['visible'] is True and target['chasing'] == 0
     elif case == 'aiming-shot':
         assert row['projectile'] is True and row['finiteAmmo'] is True and row['cleanup'] is True
         assert len(row['actions']) == 2
@@ -180,7 +236,39 @@ def _observation(text, case, multiplayer):
             assert action['level'] == (4 if index == 0 else 6)
             assert action['spent'] == 1 and action['damage'] > 0 and abs(action['reward'] - 3) < .001
             assert action['nativeHitEvent'] is True
+            if multiplayer:
+                receipt = action['authority']
+                assert receipt['phase'] == index + 1 and receipt['nativeHitEvent'] is True
+                for field in ('level', 'targetId', 'damage', 'reward'):
+                    assert action[field] == receipt[field]
     return row
+
+
+def _reward_receipts(observations, authority, server):
+    expected = {}
+    for role, cases in observations.items():
+        if role not in authority:
+            continue
+        for case in CASES[2:]:
+            if case not in cases:
+                continue
+            case_row = cases[case]
+            if case == 'reload':
+                rows = case_row['receipts']
+            else:
+                rows = [phase['authority'] for phase in case_row['phases' if case == 'locomotion' else 'actions']]
+            for receipt in rows:
+                assert receipt['case'] == case and receipt['actor'] == role and receipt['id'] == authority[role]['id']
+                key = (role, case, receipt['phase'], receipt.get('attempt'))
+                assert key not in expected, 'duplicate client reward receipt'
+                expected[key] = receipt
+    found = {}
+    for raw in re.findall(r'\[STEX_TEST\] (?:REWARD|RELOAD)_AUTHORITY ([^\r\n]+)', server):
+        row = json.loads(raw)
+        key = (row['actor'], row['case'], row['phase'], row.get('attempt'))
+        assert key not in found, 'duplicate server reward receipt'
+        found[key] = row
+    assert found == expected, 'missing, foreign or mismatched server reward receipt'
 
 
 def verify(root, selection, catalog):
@@ -194,7 +282,7 @@ def verify(root, selection, catalog):
         observations[role] = {}
         for case in selection['cases']:
             try:
-                row = _observation(text, case, multiplayer)
+                row = _observation(text, case, multiplayer, multiplayer and _target_scene(selection))
                 observations[role][case] = row
                 problem = ''
             except (ValueError, KeyError, TypeError, AssertionError) as error:
@@ -220,13 +308,17 @@ def verify(root, selection, catalog):
             issues.append('Missing or inconsistent server movement/defaults receipts')
         if len(authority) == 2 and authority['client1']['id'] == authority['client2']['id']:
             issues.append('Host actor identities overlap')
+        try:
+            _reward_receipts(observations, authority, server)
+        except (ValueError, KeyError, TypeError, AssertionError) as error:
+            issues.append(str(error) or 'Host reward receipt identity differs')
         client = (root / 'client1-launch.log').read_text(errors='replace')
         menu = re.findall(r'\[STEX_TEST\] HOST_SETTINGS ([^\r\n]+)', client)
         if len(menu) != 1 or json.loads(menu[0]).get('values') != authority.get('client1', {}).get('defaults'):
             issues.append('Missing Host settings panel save/reopen agreement')
     return dict(issues=issues, outcomes=outcomes, evidence={'observations': observations, 'limits': [
         'Base movement covers actual native overweight sneak walking, stationary controls, Strength and Lightfoot.',
-        'SP locomotion separately requires running/Fitness/Sprinting, aiming/Nimble and real visible unchasing zombie/Sneak rewards.',
-        'SP reload covers actual queued direct-gun, loose-magazine and insertion actions below and above level 5.',
-        'Actual Aiming shots are a separate SP case with ammo, owned-target damage and XP witnesses.',
-        'Host running/Nimble/Sneak, firearm/reload rewards and world reload remain separate gates.']})
+        'Locomotion requires running/Fitness/Sprinting, aiming/Nimble and real visible unchasing zombie/Sneak rewards.',
+        'Reload covers actual queued direct-gun, loose-magazine and insertion actions below and above level 5.',
+        'Actual Aiming shots require ammo, owned-target damage and XP witnesses.',
+        'Extended Host cases compare each actor with independently logged server rewards. World continuation remains separate.']})

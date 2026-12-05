@@ -535,8 +535,8 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
         path = output / 'server/Server/queue-smoke_SandboxVars.lua'
         values = {'VERSION': 6, 'Zombies': 6, 'StartMonth': 7, 'StartDay': 9, 'StartTime': 2, 'MinutesPerPage': 2}
         values.update(runtime['fixture']['sandbox'])
-        # Sandbox settings are explicit numeric/boolean suite inputs, sealed below.
-        text = ','.join(key + '=' + ('true' if value else 'false') if type(value) is bool else key + '=' + str(value) for key, value in values.items())
+        # Serialize nested options such as ZombieConfig as native Lua tables, sealed below.
+        text = ','.join(key + '=' + _lua(value) for key, value in values.items())
         path.write_text('SandboxVars={' + text + '}\n')
     if world:
         worlds.verify_settings(world, output, runtime)

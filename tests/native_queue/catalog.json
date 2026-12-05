@@ -108,7 +108,8 @@
           "producer": "fixture",
           "capability": "effect",
           "kinds": [
-            "sp"
+            "sp",
+            "mp"
           ],
           "languages": [
             "EN",
@@ -123,7 +124,8 @@
           "producer": "fixture",
           "capability": "effect",
           "kinds": [
-            "sp"
+            "sp",
+            "mp"
           ],
           "languages": [
             "EN",
@@ -138,7 +140,8 @@
           "producer": "fixture",
           "capability": "effect",
           "kinds": [
-            "sp"
+            "sp",
+            "mp"
           ],
           "languages": [
             "EN",

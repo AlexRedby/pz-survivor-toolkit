@@ -868,6 +868,15 @@ class NativeSnapshotTests(unittest.TestCase):
             for key in ('soundVolume', 'musicVolume', 'jumpScareVolume', 'vehicleEngineVolume'):
                 self.assertEqual('0', settings[key])
 
+    def test_fresh_mp_snapshot_serializes_nested_sandbox_options_as_lua(self):
+        def stage(project, output, game, jdk, selection, locations, runtime):
+            runtime['fixture']['sandbox'] = {'ZombieConfig': {'PopulationMultiplier': 0.0, 'RespawnHours': 0.0}}
+
+        with patch.object(native.adapters, 'get', return_value=self.fixture_adapter(stage)):
+            output = self.prepare(kind='mp', languages=['EN', 'RU'])
+        sandbox = (output / 'server/Server/queue-smoke_SandboxVars.lua').read_text()
+        self.assertIn('ZombieConfig={["PopulationMultiplier"]=0.0,["RespawnHours"]=0.0}', sandbox)
+
     def test_native_prepared_mp_world_exports_and_reprepares_after_matching_adapter_sandbox(self):
         lock = self.locked_pack()
         template = self.stopped_mp_template(lock)

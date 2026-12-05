@@ -34,8 +34,12 @@ function M.clearAt(square,margin)
     end
     return true
 end
-function M.profile()
-    assert(not isClient()and not isServer()and getWorld():getWorld()=='QueueStartup','isolated SP target world required')
+function M.profile(host)
+    if host then
+        assert(isClient()and not isServer()and type(host.targetBegin)=='function','isolated Host target client required')
+    else
+        assert(not isClient()and not isServer()and getWorld():getWorld()=='QueueStartup','isolated SP target world required')
+    end
     assert(not getDebug(),'target scene must use ordinary non-debug spawning')
     local values={}
     for key,value in pairs({Zombies=5,['ZombieConfig.PopulationMultiplier']=0,['ZombieConfig.PopulationStartMultiplier']=0})do
@@ -45,11 +49,18 @@ function M.profile()
     end
     assert(SandboxVars.Zombies==5 and SandboxVars.ZombieConfig.PopulationMultiplier==0
         and SandboxVars.ZombieConfig.PopulationStartMultiplier==0,'target sandbox Lua/native values disagree')
+    if host then
+        for _,name in ipairs({'SurvivorHouseChance','VehicleStoryChance','ZoneStoryChance'})do
+            local option=assert(getSandboxOptions():getOptionByName(name),'native story option missing '..name)
+            assert(option:getValue()==1 and SandboxVars[name]==1,'Host target scene requires stories disabled '..name)
+            values[name]=1
+        end
+    end
     assert(stexFixtureZombiesEnabled(),'native engine still disables controlled targets')
     return values
 end
-function M.verify()
-    local values=M.profile()
+function M.verify(host)
+    local values=M.profile(host)
     local observed=scan(nil,true)
     assert(getSpecificPlayer(0):getStats():getNumVisibleZombies()==0,'native visibility counter is not empty before target creation')
     local row={sandbox=values,nativeEnabled=true,debug=false,preexisting=0,radius=radius,

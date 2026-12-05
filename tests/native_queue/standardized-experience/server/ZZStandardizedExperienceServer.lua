@@ -1,5 +1,6 @@
 if not isServer()then return end
 local expected=require('STExperienceDefaults')
+local rewards=require('STExperienceHostAuthority')
 local states={}
 local function xp(p)return{strength=p:getXp():getXP(Perks.Strength),lightfoot=p:getXp():getXP(Perks.Lightfoot)}end
 Events.OnServerStarted.Add(function()print('[STEX_TEST] SERVER_READY')end)
@@ -20,7 +21,7 @@ Events.OnClientCommand.Add(function(module,command,player,args)
                 ids[#ids+1]=item:getID();sendAddItemToContainer(inventory,item)
             end
             assert(#ids>0,'fresh actor unexpectedly already overloaded')
-            states[actor]={baseline=xp(player),time=getTimestampMs()}
+            states[actor]={baseline=xp(player),time=getTimestampMs(),ids=ids}
             sendServerCommand(player,module,'Seeded',{ids=ids,baseline=states[actor].baseline})
         elseif command=='Complete'then
             local state=assert(states[actor],'missing actor seed')
@@ -33,6 +34,7 @@ Events.OnClientCommand.Add(function(module,command,player,args)
             state.complete=true
             local row={actor=actor,id=player:getOnlineID(),delta=change,defaults=expected}
             print('[STEX_TEST] AUTHORITY '..require('QueueHealthEvents').encode(row))
+            rewards.walkFinished(player,state.ids)
             sendServerCommand(player,module,'Accepted',row)
         else error('unknown authority command')end
     end)

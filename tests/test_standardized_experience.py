@@ -31,6 +31,32 @@ class StandardizedExperienceReceipts(unittest.TestCase):
                 'movingMs': 16000, 'stationaryMs': 12000, 'weight': 10, 'maxWeight': 12,
                 'delta': {'strength': 1, 'lightfoot': 5}}
 
+    def test_host_reward_bank_keeps_the_existing_short_selection(self):
+        selection = dict(suite='standardized-experience', kind='mp', mode='toolkit',
+                         clients=2, languages=['EN', 'RU'], mods=suite.MODS, options={'mp_host': True})
+        for cases in (suite.HOST_BASE_CASES, suite.CASES, ['defaults', 'movement', 'reload']):
+            suite.validate(dict(selection, cases=cases))
+        self.assertTrue(suite._target_scene(dict(selection, cases=suite.CASES)))
+        self.assertFalse(suite._target_scene(dict(selection, cases=['defaults', 'movement', 'reload'])))
+        for cases in (['locomotion'], ['defaults', 'movement', 'reload', 'locomotion']):
+            with self.assertRaises(ValueError):
+                suite.validate(dict(selection, cases=cases))
+
+    def test_reward_requires_the_exact_independent_server_receipt(self):
+        actor_id = 4
+        row = dict(actor='client2', id=actor_id, case='aiming-shot', phase=1,
+                   targetId=8, damage=20, reward=3, nativeHitEvent=True)
+        observations = {'client2': {'aiming-shot': {'actions': [{'authority': row}]}}}
+        authority = {'client2': {'id': actor_id}}
+
+        def line(receipt):
+            return '[STEX_TEST] REWARD_AUTHORITY ' + json.dumps(receipt) + '\n'
+
+        suite._reward_receipts(observations, authority, line(row))
+        for server in ('', line(row) * 2, line(dict(row, targetId=9)), line(dict(row, actor='client1'))):
+            with self.assertRaises(AssertionError):
+                suite._reward_receipts(observations, authority, server)
+
     def record(self, case, row):
         return '[STEX_TEST] RESULT ' + case + ' ' + json.dumps(row) + '\n'
 

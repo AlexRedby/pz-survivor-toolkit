@@ -17,9 +17,9 @@ import zombie.iso.IsoWorld;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
 import zombie.pathfind.PolygonalMap2;
+import zombie.popman.NetworkZombiePacker;
 
-/** Test-only logical input, using the CartLab keyboard-advice pattern.
- * No OS input, focus/window changes, action/XP/RNG replacements or gameplay-state writes. */
+/** Test-only logical input and native cleanup for the disposable Host's owned targets. */
 public final class Main {
     private static volatile int drive = -1;
     private static volatile int gait;
@@ -28,22 +28,30 @@ public final class Main {
     private static float targetX, targetY, targetZ;
     private static volatile IsoPlayer owner;
     private static volatile String approvedCache;
+    private static volatile String approvedActor;
 
     public static void main(String[] args) throws Exception {
         approvedCache = ZomboidFileSystem.instance.getCacheDir();
-        if (!Files.readString(Path.of(approvedCache, "stexperience-input-stand.txt"))
-                .equals("disposable-standardized-experience-input\n"))
+        String marker = Files.readString(Path.of(approvedCache, "stexperience-input-stand.txt"));
+        String prefix = "disposable-standardized-experience-input\n";
+        if (!marker.equals(prefix + "sp\n") && !marker.equals(prefix + "client1\n")
+                && !marker.equals(prefix + "client2\n") && !marker.equals(prefix + "server\n"))
             throw new IllegalStateException("Disposable Standardized Experience profile required");
+        approvedActor = marker.substring(prefix.length()).trim();
         if (!Core.getInstance().getGameVersion().equals(GameVersion.parse("42.22.2")))
             throw new IllegalStateException("Input producer requires native B42.22.2 qualification");
         System.out.println("[STEX_INPUT] LOADED isolated=true osInput=false");
     }
 
     public static boolean active() {
-        return drive >= 0 && approvedCache != null && !GameClient.client && !GameServer.server
-            && IsoWorld.instance != null && "QueueStartup".equals(IsoWorld.instance.getWorld())
+        return drive >= 0 && approvedCache != null && !GameServer.server
+            && IsoWorld.instance != null
             && owner != null && owner == IsoPlayer.getInstance() && owner.isLocalPlayer()
             && owner.getPlayerNum() == 0 && !owner.isDead()
+            && (GameClient.client
+                ? ("client1".equals(approvedActor) || "client2".equals(approvedActor))
+                    && approvedActor.equals(owner.getUsername()) && owner.getOnlineID() >= 0
+                : "sp".equals(approvedActor) && "QueueStartup".equals(IsoWorld.instance.getWorld()))
             && approvedCache.equals(ZomboidFileSystem.instance.getCacheDir());
     }
 
@@ -59,7 +67,7 @@ public final class Main {
         drive = direction; gait = speed; aiming = aim;
         if (!active()) {
             drive = -1; owner = null;
-            throw new IllegalStateException("Owned disposable SP actor/world required");
+            throw new IllegalStateException("Owned disposable actor/world required");
         }
         if (Core.getInstance().isToggleToRun() || Core.getInstance().isToggleToSprint()
                 || Core.getInstance().isToggleToAim() || Core.getInstance().isOptiondblTapJogToSprint())
@@ -91,6 +99,29 @@ public final class Main {
         if(!active() || zombie==null || zombie.getCell()!=IsoWorld.instance.getCell())
             throw new IllegalStateException("Loaded native target scene required");
         return zombie.isVisibleToPlayer[owner.getPlayerNum()];
+    }
+
+    @LuaMethod(name="stexFixtureRemoveHostTarget", global=true)
+    public static void removeHostTarget(IsoZombie zombie) {
+        if (!isDisposableHostServer() || zombie == null || zombie.getOnlineID() < 0 || !zombie.isUseless())
+            throw new IllegalStateException("Owned disposable Host target required");
+        NetworkZombiePacker.getInstance().deleteZombie(zombie);
+        zombie.removeFromWorld();
+        zombie.removeFromSquare();
+    }
+
+    @LuaMethod(name="stexFixtureSyncHostXP", global=true)
+    public static void syncHostXP(IsoPlayer player) {
+        if (!isDisposableHostServer() || player == null || player.getOnlineID() < 0
+                || !("client1".equals(player.getUsername()) || "client2".equals(player.getUsername())))
+            throw new IllegalStateException("Owned disposable Host actor required for XP setup");
+        player.getNetworkCharacterAI().syncXp();
+    }
+
+    private static boolean isDisposableHostServer() {
+        return GameServer.server && approvedCache != null
+            && ("server".equals(approvedActor) || "client1".equals(approvedActor))
+            && approvedCache.equals(ZomboidFileSystem.instance.getCacheDir());
     }
 
     @LuaMethod(name="stexFixtureLane", global=true)
