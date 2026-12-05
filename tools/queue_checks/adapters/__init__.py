@@ -35,6 +35,7 @@ MODULES['floor-book'] = 'floor_book'
 MODULES['generator-drop'] = 'generator_drop'
 MODULES['generator-recovery'] = 'generator_recovery'
 MODULES['extra-info-join'] = 'extra_info_join'
+MODULES['standardized-experience'] = 'standardized_experience'
 
 
 def get(suite):

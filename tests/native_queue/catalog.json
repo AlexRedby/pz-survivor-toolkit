@@ -1,6 +1,155 @@
 {
   "schema": 1,
   "suites": {
+    "standardized-experience": {
+      "status": "ready",
+      "clients": 2,
+      "default_mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "CleanUI",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "P4TidyUpMeister",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "NewMusic",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights",
+        "NicksTurnOffFridges",
+        "VehicleRepairOverhaul",
+        "VehicleSalvageOverhaulB42"
+      ],
+      "cases": [
+        {
+          "id": "defaults",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp",
+            "mp"
+          ],
+          "languages": [
+            "EN",
+            "RU"
+          ],
+          "modes": [
+            "toolkit"
+          ]
+        },
+        {
+          "id": "movement",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp",
+            "mp"
+          ],
+          "languages": [
+            "EN",
+            "RU"
+          ],
+          "modes": [
+            "toolkit"
+          ]
+        },
+        {
+          "id": "locomotion",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp"
+          ],
+          "languages": [
+            "EN",
+            "RU"
+          ],
+          "modes": [
+            "toolkit"
+          ]
+        },
+        {
+          "id": "aiming-shot",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp"
+          ],
+          "languages": [
+            "EN",
+            "RU"
+          ],
+          "modes": [
+            "toolkit"
+          ]
+        },
+        {
+          "id": "reload",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp"
+          ],
+          "languages": [
+            "EN",
+            "RU"
+          ],
+          "modes": [
+            "toolkit"
+          ]
+        }
+      ]
+    },
     "extra-info-join": {
       "status": "ready",
       "clients": 2,
