@@ -555,9 +555,35 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "vegetation-stop-sp",
+      "suite": "mod-tool-restoration",
+      "case": "cut-scythe-stop,cut-tree-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "vegetation-stop-host",
+      "suite": "mod-tool-restoration",
+      "case": "cut-scythe-stop,cut-tree-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "vegetation-stop": ["vegetation-stop-sp", "vegetation-stop-host"],
     "world-scrap-stop": ["world-scrap-stop-sp", "world-scrap-stop-host"],
     "archery-nock": ["archery-nock-sp", "archery-nock-host"],
     "dashboard-radio": ["dashboard-radio-sp", "dashboard-radio-host"],

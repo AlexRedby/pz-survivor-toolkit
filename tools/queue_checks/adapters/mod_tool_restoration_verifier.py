@@ -267,6 +267,9 @@ def cart_evidence_errors(ids, row, selection):
 
 
 def seed_errors(ids):
+    if ids.get('case', '').startswith('cut-'):
+        from .vegetation_stop_verifier import seed_errors as check
+        return check(ids)
     if ids.get('case', '').startswith('archery-'):
         from .archery_restoration_verifier import seed_errors as check
         return check(ids)
@@ -331,6 +334,9 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids.get('case', '').startswith('cut-'):
+        from .vegetation_stop_verifier import result_errors as check
+        return check(ids, result, authority)
     if ids.get('case', '').startswith('archery-'):
         from .archery_restoration_verifier import result_errors as check
         return check(ids, result, authority)
@@ -437,6 +443,9 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('cut-'):
+        from .vegetation_stop_verifier import evidence_errors as check
+        return check(ids, row)
     if ids.get('case', '').startswith('archery-'):
         from .archery_restoration_verifier import evidence_errors as check
         return check(ids, row)
@@ -511,6 +520,9 @@ def verify(root, selection, catalog):
         if selection['kind'] == 'mp' and 'medical-disinfect' in selection['cases']:
             if len(held) != 1 or len(released) != 1: errors.append('Native authority stat hold/release missing or duplicated')
         elif held or released: errors.append('Unexpected authority stat intervention')
+        for event in ('CUT_PAID', 'CUT_RETAINED'):
+            if receipts.records(server, PREFIX, event) != [row['paid'] for row in evidence if row['case'] == 'cut-tree-stop']:
+                errors.append('Paid tree stop is missing a matching authority snapshot: ' + event)
         grouped_paid = receipts.records(server, PREFIX, 'GROUPED_PAID')
         expected_grouped = []
         for row in evidence:
