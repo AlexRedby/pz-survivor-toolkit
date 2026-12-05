@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.99
+
+- Return the repaired glove box to its original nearby crate after Vehicle Repair Overhaul completes the repair and consumes the tape. Leave it in the inventory if the crate is unavailable.
+
 ### 0.2.98
 
 - After a paid CleanUI repair of an ordinary item picked up from the floor, return the same item to its original tile and pose. If placement is unavailable or the player explicitly moves it, keep that inventory choice.

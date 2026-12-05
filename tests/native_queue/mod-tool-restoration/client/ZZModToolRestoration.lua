@@ -46,6 +46,7 @@ local function diagnostics()
   body=bodyAction and{type=bodyAction.Type,native=bodyAction.action~=nil,started=bodyAction.action and bodyAction:isStarted()or false,delta=bodyAction.action and bodyAction:getJobDelta()or false}or false,transfers=transferRows}
 end
 local function actionItem(action)
+ if action.Type=='VRO_DoFixAction' then return action.brokenItem end
  if action.Type=='ISAddFluidFromItemAction' then return action.itemFrom end
  if action.Type=='ISHutchCleanFloor' then return action.mop end
  if action.Type=='ISShovelGround' then return action.emptyBag end

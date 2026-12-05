@@ -1,6 +1,5 @@
--- Observe the installed generic VRO repair producer. Materials and the broken
--- part retain their native staging semantics; only its selected kept gear loans
--- can earn restoration, after the server has paid for the repair.
+-- Observe the installed VRO repair producer. Restore its kept gear and the
+-- exact detached target borrowed from fixed storage after the paid repair.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Repair={}
@@ -51,16 +50,32 @@ local function bundle(target,bundle,consume)
  end
  return true
 end
-local function selected(actor,part,fixing,fixer,index,broken,fx,gl,keep)
+local function selected(actor,part,fixing,fixer,index,broken,fx,gl,keep,fixedStorage)
  local target={object=part or broken,part=part,broken=broken,fixing=fixing,fixer=fixer,index=index,
   fx=fx,gl=gl,keep=keep,materials={},kept={},counts={},preparations={}}
  if not target.object or type(fixing)~='table'or type(fixer)~='table'
   or type(index)~='number'or not bundle(target,fx,true)or not bundle(target,gl,true)
   or not bundle(target,keep,false)then return end
+ if not part and broken then
+  local source=broken:getContainer()
+  if source~=actor:getInventory() and fixedStorage(source,actor)then
+   target.origin,target.selected=source,ref(broken)
+  end
+ end
  return target
 end
-local function makeBinding(callback,current,class,target)
+local function makeBinding(callback,current,class,target,fixedStorage)
  local binding={callback=callback,current=current,class=class,methods=methods,body='VRO_DoFixAction'}
+ if target.origin then
+  binding.worldSource=function(source,actor)
+   if source==target.origin then return fixedStorage(source,actor)end
+  end
+ end
+ local function rootTarget(root)
+  local selected=target.selected
+  local item=root:getItemById(selected.id)
+  if same(item,selected)and item:getContainer()==root then return item end
+ end
  binding.preparation=function(action,value)
   if value~=target then return false end
   local item=action.item
@@ -72,9 +87,12 @@ local function makeBinding(callback,current,class,target)
    return false
   end
   if action.Type=='ISInventoryTransferAction'then
-   -- Broken targets and consumable rolls are staged, not borrowed. A torch is
-   -- both a bundled resource and kept equipment, so its exact loan is retained.
-   if item==target.broken or target.materials[item]and not handResource(item)then return 'ignore'end
+   if item==target.broken then
+    if target.origin and action.srcContainer==target.origin then return 'gear'end
+    return 'ignore'
+   end
+   -- Consumables are staged. A selected torch also owns an equipment loan.
+   if target.materials[item]and not handResource(item)then return 'ignore'end
   elseif action.Type~='ISEquipWeaponAction'and action.Type~='ISWearClothing'then return false end
   if not item or item==target.broken or target.materials[item]and not handResource(item)then return false end
   if action.Type=='ISEquipWeaponAction'and (action.twoHands or action.fromHotbar or action.alwaysTurnOn)then return false end
@@ -82,7 +100,10 @@ local function makeBinding(callback,current,class,target)
   return 'gear'
  end
  binding.matchesBody=function(action,value)
-  if value~=target or action.part~=target.part or action.brokenItem~=target.broken
+  local broken=action.brokenItem
+  local sameBroken=broken==target.broken or target.selected and isClient()
+   and broken~=nil and broken==rootTarget(action.character:getInventory())
+  if value~=target or action.part~=target.part or not sameBroken
    or action.fixing~=target.fixing or action.fixer~=target.fixer or action.fixerIndex~=target.index
    or action.fixerBundle~=target.fx or action.globalBundle~=target.gl then return false end
   local gear={}
@@ -108,7 +129,10 @@ local function makeBinding(callback,current,class,target)
   if not binding.matchesBody(action,value)then return end
   local actor=action.character
   local root=actor:getInventory()
-  local snapshot={root=root,counts=typeCounts(root,target.counts),condition=target.object:getCondition(),
+  local item=target.selected and rootTarget(root)
+  if target.selected and not item then return end
+  item=item or target.object
+  local snapshot={root=root,counts=typeCounts(root,target.counts),condition=item:getCondition(),
    target=target.object,part=target.part,broken=ref(target.broken)}
   snapshot.torchUses=tonumber(action.torchUses)or 0
   if snapshot.torchUses>0 then
@@ -143,9 +167,12 @@ local function makeBinding(callback,current,class,target)
    local partItem=target.part:getInventoryItem()
    if snapshot.partItem and not same(partItem,snapshot.partItem)or not snapshot.partItem and partItem then return false end
   elseif not same(target.broken,snapshot.broken)then return false end
-  -- Repair failure changes condition too. An unobservable or refused outcome
-  -- cannot authorize early return of equipment still needed by the command.
-  if target.object:getCondition()==snapshot.condition then return false end
+  -- Host transfers may replace the crate proxy. Read the repaired condition
+  -- only from the same item now owned by this actor.
+  local item=target.selected and rootTarget(snapshot.root)
+  if target.selected and not item then return false end
+  item=item or target.object
+  if item:getCondition()==snapshot.condition then return false end
   if snapshot.torch then
    local item=snapshot.root:getItemById(snapshot.torch.id)
    if not same(item,snapshot.torch)or item:getContainer()~=snapshot.root
@@ -163,6 +190,10 @@ function Repair.install()
  if installed then return installed.current()end
  local vro,menu,scrap=VRO,ISVehicleMechanics,Toolkit.ActionQueueWorldScrap
  local event=Events and Events.OnFillInventoryObjectContextMenu
+ local adapters=Toolkit.ActionQueueItemEditAdapters
+ local fixedStorage=adapters and adapters.fixedStorage
+ if not Proof.closure(fixedStorage,'ActionQueueItemEditAdapters.lua')
+  or not Proof.closure(adapters.worldContainer,'ActionQueueItemEditAdapters.lua')then return false end
  if P4TidyUpMeister or not vro or not menu or not scrap or not event or type(event.Remove)~='function'
   or not getActivatedMods():contains('VehicleRepairOverhaul')or getActivatedMods():contains('P4TidyUpMeister')
   or not Proof.closure(scrap.vroRepair,'ActionQueueWorldScrap.lua')or type(getFirstLineOfClosure)~='function'then return false end
@@ -181,7 +212,8 @@ function Repair.install()
  local watch=Proof.captureBindings({{owner=_G,keys={'VRO','ISVehicleMechanics','P4TidyUpMeister','getFirstLineOfClosure','getActivatedMods'}},
   {owner=vro,keys={'DoFixAction','handlers'}},{owner=class,keys=methods},
   {owner=near,keys={'stageBundlesThen','queueItemToPlayer','getEffectiveInventory'}},
-  {owner=Toolkit,keys={'ActionQueueWorldScrap'}},{owner=scrap,keys={'vroRepair'}},
+  {owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueItemEditAdapters'}},{owner=scrap,keys={'vroRepair'}},
+  {owner=adapters,keys={'fixedStorage','worldContainer'}},
   {owner=event,keys={'Add','Remove'}}})
  if not watch then return false end
  local mechanicsWrapper,inventoryWrapper
@@ -212,9 +244,9 @@ function Repair.install()
       if not current()or option.onSelect~=wrapped or option.target~=actor then return callback(actor,unpack(args,1,args.n))end
       local offset=line==2157 and 1 or 0
       local target=selected(actor,offset==1 and args[1]or nil,args[offset+1],args[offset+2],args[offset+3],
-       args[offset+4],args[offset+5],args[offset+6],args[offset+7])
+       args[offset+4],args[offset+5],args[offset+6],args[offset+7],fixedStorage)
       if not target then return callback(actor,unpack(args,1,args.n))end
-      local binding=makeBinding(callback,current,class,target)
+      local binding=makeBinding(callback,current,class,target,fixedStorage)
       return scrap.vroRepair(callback,actor,target,binding,actor,unpack(args,1,args.n))
      end
      option.onSelect=wrapped

@@ -1375,10 +1375,11 @@ local function notEquipped(episode,loan)
     if episode.mode=='deviceFuel' and episode.trailingReturn then return false end
     if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
+    local vroTarget=episode.mode=='vroRepair' and loan.worldParent
     if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
         for index=2,#episode.queue.queue do
             local pending=episode.queue.queue[index]
-            local item=pending.item
+            local item=pending.item or vroTarget and pending.Type=='VRO_DoFixAction' and pending.brokenItem
             if item and instanceof(item,'InventoryItem') and same(item,loan.item) then return false end
             if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,loan.item.kind) then return false end
         end
@@ -1389,7 +1390,7 @@ local function notEquipped(episode,loan)
     -- compared against the canonical root member cannot see that grip.
     if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
         and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
-    if item and (episode.deviceFuelBatch or episode.mode=='inventoryRepair' and loan.worldParent)
+    if item and (episode.deviceFuelBatch or episode.mode=='inventoryRepair' and loan.worldParent or vroTarget)
         and not loan.source:hasRoomFor(episode.actor,item) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
@@ -1549,6 +1550,7 @@ function Scrap.vroRepair(callback,actor,target,binding,...)
     for _,key in ipairs({'current','preparation','observeStarted','paid'}) do
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
+    if binding.worldSource and not Proof.closure(binding.worldSource,source) then return callback(...) end
     local nativeFile=binding.mode=='heaterRepair' and 'EHR_ISVehicleMechanics_AddContextMenu.lua'
         or binding.mode=='vehicleSalvage' and 'VRO Vehicle Salvage.lua' or 'zzz_VRO_Fixing.lua'
     if not Proof.closure(callback,nativeFile) or not binding.current() then return callback(...) end

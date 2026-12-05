@@ -62,6 +62,8 @@ function F.snapshot(s)
  local ids=s.ids
  local bag,other=root:getItemById(ids.bagId),root:getItemById(ids.otherBagId)
  local target,tape,tail=F.findTarget(s),root:getItemById(ids.tapeId),root:getItemById(ids.tailId)
+ local decoy=ids.decoyId and root:getItemById(ids.decoyId)
+ if ids.decoyId and not decoy then return end
  if not bag or not other or not target or not tail then return end
  local source,destination=bag:getItemContainer(),other:getItemContainer()
  local object=worldStorage(ids)
@@ -75,6 +77,8 @@ function F.snapshot(s)
  return {case=ids.case,worldPresent=object~=nil,target={id=target:getID(),kind=target:getFullType(),condition=target:getCondition(),
   repairs=target:getHaveBeenRepaired(),pose=ids.floor and (pose or false),container=pose and 'floor' or storage and target:getContainer()==storage and 'world' or endpoint(target,root,source,destination)},
   tape=tape and {id=tape:getID(),kind=tape:getFullType(),uses=tape:getCurrentUses(),container=endpoint(tape,root,source,destination)} or false,
+  decoy=decoy and {id=decoy:getID(),kind=decoy:getFullType(),condition=decoy:getCondition(),
+   repairs=decoy:getHaveBeenRepaired(),container=endpoint(decoy,root,source,destination)},
   floorBallastPresent=ids.floor and ballastPresent,water=tail:getFluidContainer():getAmount(),bagWorn=s.player:getWornItems():contains(bag),
   otherWorn=s.player:getWornItems():contains(other),primary=hand(s.player:getPrimaryHandItem()),secondary=hand(s.player:getSecondaryHandItem())}
 end
@@ -91,9 +95,10 @@ function F.prepare(player,case,target,proof)
  end
  local object,world
  local onFloor=case:match('^repair%-floor%-')~=nil
+ local vro=case=='repair-vro-world'
  local ordinary=onFloor or case:match('^repair%-world%-')~=nil
  local input=bag:getItemContainer()
- if case:match('^repair%-world%-')then
+ if vro or case:match('^repair%-world%-')then
   local square=assert(getCell():getGridSquare(target.x+1,target.y,target.z))
   assert(player:getCurrentSquare():canReachTo(square),'repair crate is not reachable')
   object=IsoThumpable.new(getCell(),square,'carpentry_02_68',false,{})
@@ -128,14 +133,17 @@ function F.prepare(player,case,target,proof)
   tape:setUsedDelta(case=='repair-deplete' and .5 or 1)
   assert(tape:getCurrentUses()==(case=='repair-deplete'and 2 or 4),'repair tape dose differs')
  end
+ local decoy=vro and assert(root:AddItem(kind))
+ if decoy then decoy:setCondition(20);decoy:setHaveBeenRepaired(0)end
  local tail=assert(root:AddItem('Base.WaterBottle'))
  tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
- local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor}
+ local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor,decoyId=decoy and decoy:getID() or nil}
  local perk=ordinary and Perks.Aiming or Perks.Mechanics
  local level=player:getPerkLevel(perk)
- player:setPerkLevelDebug(perk,ordinary and 10 or 4)
+ player:setPerkLevelDebug(perk,(ordinary or vro) and 10 or 4)
  if isServer()then
   if object then object:transmitCompleteItemToClients();object:transmitModData()end
+  if decoy then sendAddItemToContainer(root,decoy)end
   for _,item in ipairs({bag,other,tail})do sendAddItemToContainer(root,item)end
   for _,item in ipairs({bag,other})do sendClothing(player,item:canBeEquipped(),item)end
  end
@@ -160,7 +168,7 @@ function F.dispose(s)
  local player,ids=s.player,s.ids
  local root=player:getInventory()
  player:setPerkLevelDebug(s.perk,s.level)
- for _,id in ipairs({ids.inputId,ids.tapeId,ids.tailId,ids.bagId,ids.otherBagId})do
+ for _,id in ipairs({ids.inputId,ids.tapeId,ids.tailId,ids.bagId,ids.otherBagId,ids.decoyId})do
   local item=id==ids.inputId and F.findTarget(s) or root:getItemById(id)
   if item then
    if id==ids.bagId or id==ids.otherBagId then

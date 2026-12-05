@@ -18,7 +18,9 @@ local function selectFromLoot(s,item,index)
  assert(loot.inventory==source,'repair source is not selected in the native loot pane')
  local menu=assert(owner.createMenu(index,false,{item},20,20))
  local repairName=getText('ContextMenu_Repair')..' '..getItemNameFromFullType(item:getFullType())
- local fixerName='1 '..getItemNameFromFullType('Base.ShotgunSawnoff')
+ local vro=s.ids.case=='repair-vro-world'
+ local fixerName=vro and ('2 '..getItemNameFromFullType('Base.DuctTape'))
+  or ('1 '..getItemNameFromFullType('Base.ShotgunSawnoff'))
  local visited={}
  local function repairMenu(current)
   if not current or visited[current]then return end
@@ -41,14 +43,15 @@ local function selectFromLoot(s,item,index)
  submenu:closeAll()
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,
   option.param6,option.param7,option.param8,option.param9,option.param10)
- return {producer='CleanUI.createMenu/repair',bodyType='ISFixAction',expectedBodyItemId=s.ids.inputId,dose=1}
+ return {producer=vro and 'VRO.inventory/repair' or 'CleanUI.createMenu/repair',
+  bodyType=vro and 'VRO_DoFixAction' or 'ISFixAction',expectedBodyItemId=s.ids.inputId,dose=vro and 2 or 1}
 end
 function F.produce(s)
  local player=s.player;local index=player:getPlayerNum()
  if isClient() and s.initialSkill==nil then
-  s.perk=(s.ids.world or s.ids.floor) and Perks.Aiming or Perks.Mechanics
+  s.perk=(s.ids.world or s.ids.floor) and s.ids.case~='repair-vro-world' and Perks.Aiming or Perks.Mechanics
   s.initialSkill=player:getPerkLevel(s.perk)
-  player:setPerkLevelDebug(s.perk,s.perk==Perks.Aiming and 10 or 4)
+  player:setPerkLevelDebug(s.perk,(s.perk==Perks.Aiming or s.ids.case=='repair-vro-world') and 10 or 4)
  end
  local item=assert(Native.findTarget(s))
  if s.ids.world or s.ids.floor then return selectFromLoot(s,item,index)end
@@ -75,6 +78,13 @@ function F.produce(s)
 end
 function F.tick(s,e,q)
  local action=q.current
+ if s.ids.case=='repair-vro-world'and action then
+  if action.Type=='VRO_DoFixAction' and action.action and action:isStarted()and action:getJobDelta()>0 then
+   e.vroFixer=action.fixer.item
+  elseif action.Type=='ISDrinkFluidAction'and not e.beforeTail then
+   e.beforeTail=Native.snapshot(s)
+  end
+ end
  if action and action.Type=='PZSurvivorToolkitReturnFloorRepair' and action.action
   and action:isStarted() and action:getJobDelta()>0 then e.floorPlacement=action.item:getID() end
  if action and action.Type=='ISFixAction'and action.action and action:isStarted()and action:getJobDelta()>0 then

@@ -73,9 +73,14 @@ def animal_verifier(case):
 
 def repair_seed_errors(ids):
     base = ids['baseline']
-    world = ids['case'].startswith('repair-world-')
+    vro = ids['case'] == 'repair-vro-world'
+    world = vro or ids['case'].startswith('repair-world-')
     floor = ids['case'].startswith('repair-floor-')
-    ordinary = world or floor
+    ordinary = world and not vro or floor
+    if vro and (base.get('decoy') != dict(id=ids.get('decoyId'), kind='Base.GloveBox1', condition=20,
+                                         repairs=0, container='root')
+                or ids['decoyId'] in (ids['inputId'], ids['tapeId'], ids['bagId'], ids['otherBagId'], ids['tailId'])):
+        return ['VRO same-type control item missing or mismatched']
     if floor:
         origin = ids.get('floor', {})
         pose = base['target'].get('pose', {})
@@ -104,9 +109,10 @@ def repair_result_errors(ids, result, authority):
     case, before = ids['case'], ids['baseline']
     target, tape = result['target'], result['tape']
     stopped = case == 'repair-stop'
+    vro = case == 'repair-vro-world'
     expected_container = {
         'repair-stop': 'root', 'repair-explicit': 'other',
-        'repair-world-complete': 'world', 'repair-world-removed': 'root',
+        'repair-world-complete': 'world', 'repair-vro-world': 'world', 'repair-world-removed': 'root',
         'repair-floor-complete': 'floor', 'repair-floor-full': 'root',
     }.get(case, 'bag')
     base_target = before['target']
@@ -114,7 +120,7 @@ def repair_result_errors(ids, result, authority):
     if (result.get('authority') is not authority or result['case'] != case or not close(result['water'], 0)
             or not result['bagWorn'] or not result['otherWorn'] or result['primary'] is not False
             or result['secondary'] is not False or target['id'] != ids['inputId'] or target['kind'] != base_target['kind']
-            or world_present is not (case == 'repair-world-complete')
+            or world_present is not (case in ('repair-world-complete', 'repair-vro-world'))
             or target['container'] != expected_container
             or (target['condition'] != base_target['condition'] if stopped else target['condition'] <= base_target['condition'])
             or target['repairs'] != (0 if stopped else 1)):
@@ -123,7 +129,10 @@ def repair_result_errors(ids, result, authority):
         pose = base_target['pose'] if case == 'repair-floor-complete' else False
         if target.get('pose') != pose or result.get('floorBallastPresent') is not True:
             return ['CleanUI floor result did not preserve the exact pose or existing floor items']
-    expected = (False if case=='repair-deplete' or ids.get('world') or ids.get('floor') else dict(before['tape'], uses=4 if stopped else 2,
+    if vro and result.get('decoy') != before['decoy']:
+        return ['VRO modified the same-type control instead of the selected target']
+    consumed = case == 'repair-deplete' or not vro and (ids.get('world') or ids.get('floor'))
+    expected = (False if consumed else dict(before['tape'], uses=4 if stopped else 2,
                                                            container='root' if stopped else 'other'))
     return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
@@ -131,15 +140,26 @@ def repair_result_errors(ids, result, authority):
 def repair_evidence_errors(ids, row, selection):
     case = ids['case']
     stopped = case == 'repair-stop'
+    vro = case == 'repair-vro-world'
     expected_editor = case not in ('repair-deplete', 'repair-floor-full') and selection.get('options',{}).get('queue_editor_enabled',True)
     ordinary = ids.get('world') or ids.get('floor')
-    producer = 'CleanUI.createMenu/repair' if ordinary else 'CleanUI.addFixerSubOption/onFix'
-    if (row['producer'] != producer or row['bodyType'] != 'ISFixAction'
-            or row['before'] != ids['baseline'] or row['bodyItemId'] != ids['inputId'] or row['nativeDuration'] != 60
+    producer = 'VRO.inventory/repair' if vro else 'CleanUI.createMenu/repair' if ordinary else 'CleanUI.addFixerSubOption/onFix'
+    body = 'VRO_DoFixAction' if vro else 'ISFixAction'
+    if (row['producer'] != producer or row['bodyType'] != body
+            or row['before'] != ids['baseline'] or row['bodyItemId'] != ids['inputId']
+            or not vro and row['nativeDuration'] != 60
             or type(row['bodyDuration']) not in (int,float) or row['bodyDuration'] <= 1
-            or row['dose'] != (1 if ordinary else 2) or row['bodyProgress'] is not True or row['tailProgress'] is not True
+            or row['dose'] != (2 if vro or not ordinary else 1) or row['bodyProgress'] is not True or row['tailProgress'] is not True
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
+    if vro:
+        before_tail = row.get('beforeTail', {})
+        if (row.get('vroFixer') != 'Base.DuctTape'
+                or not any(a['type'] == body and a['itemId'] == ids['inputId'] and a['duration'] == 160
+                           for a in row['actions'])
+                or any(before_tail.get(key) != row['after'][key] for key in ('target', 'decoy', 'tape'))):
+            return ['VRO did not prove the real repair and exact paid return before the independent action']
+        return loan_transfer_errors(row, ids, [ids['inputId']])
     if selection['kind'] == 'mp':
         outcome = row.get('nativeOutcome')
         if not stopped and outcome != 'completed':

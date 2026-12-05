@@ -430,9 +430,35 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "vro-glovebox-return-sp",
+      "suite": "mod-tool-restoration",
+      "case": "repair-vro-world",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "vro-glovebox-return-host",
+      "suite": "mod-tool-restoration",
+      "case": "repair-vro-world",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "vro-glovebox-return": ["vro-glovebox-return-sp", "vro-glovebox-return-host"],
     "cleanui-repair": [
       "cleanui-repair-sp",
       "cleanui-repair-host"
