@@ -16,17 +16,18 @@ PREFIX = '[BASE_WALK] '
 MOD_ID = 'PZBaseWalkingProfile'
 REQUIRED = {'ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit'}
 STAGES = ('logic', 'render', 'chunk', 'loot', 'lua', 'tiles', 'ui')
+# Reviewed B42.22.2 method bodies and exact ZombieBuddy advice targets.
 NATIVE_HASHES = {
-    'zombie/GameWindow.class': 'c3a3583923191b6aea23a74e6b05e2b53302bbcded7f89cae930e364a409dfb2',
-    'zombie/iso/IsoChunk.class': '5048becc3f46f746686513d4dcadb137e6e11bfd44617075f41923b3db11650a',
-    'zombie/inventory/ItemPickerJava.class': '5c8cf626e46a52cdbd9d73e9de10766dece3388ee3e4f4d8d071df5e44d68522',
+    'zombie/GameWindow.class': '044f9832aadb0dd23c7018e07c5e0bcc743987a23b0e0566777f11733fba65a1',
+    'zombie/iso/IsoChunk.class': 'b069a07b79dc86d2a1133dff187fdcde904e1fe9a9d2f066b877b9ea0ea31af8',
+    'zombie/inventory/ItemPickerJava.class': 'baaa48855c8289fd6758eedb2801c5bbc2837de9a1b6460eca72096cf6e3d8be',
     'se/krka/kahlua/vm/KahluaThread.class': '25f4c0dea91800dcb3fadd3d482ed5f7d5cf17908bf167afd308b85c99856bb6',
-    'zombie/iso/fboRenderChunk/FBORenderCell.class': 'd5c46201d60cff36397ee46c56b53dbaee6e26e8733836f27bf56ad871eedf94',
-    'zombie/ui/UIManager.class': 'fa9a2ec9388573f74082a22f3f357c08f3b0e662325ba4ea587b03a5de005704',
+    'zombie/iso/fboRenderChunk/FBORenderCell.class': 'd12b00c73914dd6fb96c4bf18b961cc4f811c896691e823e55e79cda3e6b0244',
+    'zombie/ui/UIManager.class': '9c4b7fa1f0c8ed9bd30a1c71113754e6950b3be081a72ac466572511e5e0609b',
     'org/lwjglx/opengl/Display.class': '3b49c8639b52dcfe11daa70c3d397ea8b55c22fb09b9ede2f7b523fee3b7b525',
 }
 DISCOVERY_NATIVE_HASHES = {
-    'zombie/inventory/ItemContainer.class': 'a2ac7dd6235f91255dc57b91419a2c8609bdb105214cddf7fb445b70507b6f96',
+    'zombie/inventory/ItemContainer.class': '19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3',
 }
 
 
@@ -134,7 +135,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     native_hashes = {**NATIVE_HASHES, **(DISCOVERY_NATIVE_HASHES if discovery else {})}
     with zipfile.ZipFile(game / 'projectzomboid.jar') as archive:
         for name, expected in native_hashes.items():
-            if hashlib.sha256(archive.read(name)).hexdigest() != expected:
+            try:
+                contents = archive.read(name)
+            except KeyError as exc:
+                raise ValueError('Missing base walking native input: ' + name) from exc
+            if hashlib.sha256(contents).hexdigest() != expected:
                 raise ValueError('Unsupported base walking native input: ' + name)
     classpath = os.pathsep.join(str(game / name) for name in ('projectzomboid.jar', 'ZombieBuddy.jar'))
     with tempfile.TemporaryDirectory(prefix='pz-base-walking-observer-') as temporary:
@@ -156,7 +161,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             version = mod / '42'
             (version / 'media/java').mkdir(parents=True)
             (version / 'mod.info').write_text('name=Disposable base walking frame observer\n'
-                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.21\nversionMax=42.21\n'
+                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.22\nversionMax=42.22\n'
                 'require=\\ZombieBuddy\nZBVersionMin=2.3.4\njavaPkgName=toolkit.basewalking\n'
                 'javaJarFile=media/java/' + MOD_ID + '.jar\n')
             with zipfile.ZipFile(version / 'media/java' / (MOD_ID + '.jar'), 'w', zipfile.ZIP_DEFLATED) as jar:

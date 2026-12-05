@@ -176,6 +176,8 @@ public final class StageProfilerChecks {
         var field=Loader.class.getDeclaredField("g_instrumentation"); field.setAccessible(true);
         Instrumentation instrumentation=(Instrumentation)field.get(null);
         check(instrumentation!=null,"--weave requires the real ZombieBuddy javaagent with a disposable config_dir");
+        List<String> floorAdvice=List.of("toolkit/basewalking/Main.floorEnter(Lzombie/inventory/ItemContainer;)J",
+                                         "toolkit/basewalking/Main.floorExit(IJ)V");
         Map<String,Map<String,List<String>>> targets=Map.of(
             "zombie/GameWindow", Map.of(
                 "frameStep()V", List.of("toolkit/basewalking/Main.frameStarting()V", "toolkit/basewalking/Main.framed()V"),
@@ -183,6 +185,10 @@ public final class StageProfilerChecks {
                 "renderInternal()V", List.of("toolkit/basewalking/StageProfiler.adviceEnter(I)I", "toolkit/basewalking/StageProfiler.exit(I)V")),
             "zombie/iso/IsoChunk", Map.of("doLoadGridsquare()V", List.of("toolkit/basewalking/StageProfiler.adviceEnter(I)I", "toolkit/basewalking/StageProfiler.exit(I)V")),
             "zombie/inventory/ItemPickerJava", Map.of("fillContainer(Lzombie/inventory/ItemContainer;Lzombie/characters/IsoPlayer;)V", List.of("toolkit/basewalking/StageProfiler.adviceEnter(I)I", "toolkit/basewalking/StageProfiler.exit(I)V")),
+            "zombie/inventory/ItemContainer", Map.of(
+                "AddItem(Lzombie/inventory/InventoryItem;)Lzombie/inventory/InventoryItem;", floorAdvice,
+                "clear()V", floorAdvice,
+                "removeItemsFromProcessItems()V", floorAdvice),
             "se/krka/kahlua/vm/KahluaThread", Map.of("luaMainloop()V", List.of("toolkit/basewalking/StageProfiler.adviceEnter(I)I", "toolkit/basewalking/StageProfiler.exit(I)V", "toolkit/basewalking/StageProfiler.luaEnter(Lse/krka/kahlua/vm/KahluaThread;)I", "toolkit/basewalking/StageProfiler.luaExit(I)V")),
             "zombie/iso/fboRenderChunk/FBORenderCell", Map.of("RenderTiles(II)V", List.of("toolkit/basewalking/StageProfiler.adviceEnter(I)I", "toolkit/basewalking/StageProfiler.exit(I)V")),
             "zombie/ui/UIManager", Map.of(
@@ -222,7 +228,8 @@ public final class StageProfilerChecks {
                 check(Boolean.TRUE.equals(observed.get(name)),"No enter/exit woven into exact native method "+name);
             }
         } finally { instrumentation.removeTransformer(observer); }
-        System.out.println("STAGE_PROFILER_NATIVE_WEAVING_PASS targets=7 methods=10 gameMethodsInvoked=0");
+        int methods=targets.values().stream().mapToInt(Map::size).sum();
+        System.out.println("STAGE_PROFILER_NATIVE_WEAVING_PASS targets="+targets.size()+" methods="+methods+" gameMethodsInvoked=0");
     }
     public static void main(String[] args) throws Exception {
         boolean woven=args.length==1 && args[0].equals("--weave");
