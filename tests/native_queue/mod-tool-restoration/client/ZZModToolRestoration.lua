@@ -22,6 +22,7 @@ local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
+    if case:match('^archery%-') then return require 'QueueArcheryRestorationClient' end
     if case:match('^cart%-') then return require 'QueueCartRestorationClient' end
     if case:match('^repair%-') then return require 'QueueInventoryRepairClient' end
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
@@ -116,7 +117,7 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- if animalCase() or ids.case:match('^cart%-') or string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
+ if animalCase() or ids.case:match('^archery%-') or ids.case:match('^cart%-') or string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
  else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end
@@ -160,9 +161,10 @@ Events.OnTick.Add(function()
   elseif phase=='running'then
    observe();evidence.editorTicks=evidence.editorTicks+1
    local action=q().current
-   -- An active lure has no progress bar or deadline.
+   -- Observe the native start of animation-driven actions without a timer.
    if action and action:isStarted() and (action:getJobDelta()>0 or
-     (action==bodyAction and action.Type=='ISLureAnimal' and action.maxTime==-1)) then
+     (action==bodyAction and action.maxTime==-1
+       and (action.Type=='ISLureAnimal' or action.Type=='WPANC_NockArrowAction'))) then
     if action.Type==evidence.bodyType then
      local item=actionItem(action)
      if not evidence.bodyProgress then

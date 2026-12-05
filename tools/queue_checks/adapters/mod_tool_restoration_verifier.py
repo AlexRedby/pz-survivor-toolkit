@@ -267,6 +267,9 @@ def cart_evidence_errors(ids, row, selection):
 
 
 def seed_errors(ids):
+    if ids.get('case', '').startswith('archery-'):
+        from .archery_restoration_verifier import seed_errors as check
+        return check(ids)
     if ids.get('case', '').startswith('cart-'):
         return cart_seed_errors(ids)
     if ids.get('case', '').startswith('repair-'):
@@ -328,6 +331,9 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids.get('case', '').startswith('archery-'):
+        from .archery_restoration_verifier import result_errors as check
+        return check(ids, result, authority)
     if ids.get('case', '').startswith('cart-'):
         return cart_result_errors(ids, result, authority)
     if ids['case'].startswith('repair-'):
@@ -431,6 +437,9 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('archery-'):
+        from .archery_restoration_verifier import evidence_errors as check
+        return check(ids, row)
     if ids.get('case', '').startswith('cart-'):
         return cart_evidence_errors(ids, row, selection)
     if ids['case'].startswith('repair-'):

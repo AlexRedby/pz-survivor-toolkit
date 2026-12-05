@@ -505,9 +505,35 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "archery-nock-sp",
+      "suite": "mod-tool-restoration",
+      "case": "archery-nock,archery-nock-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "archery-nock-host",
+      "suite": "mod-tool-restoration",
+      "case": "archery-nock,archery-nock-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "archery-nock": ["archery-nock-sp", "archery-nock-host"],
     "dashboard-radio": ["dashboard-radio-sp", "dashboard-radio-host"],
     "sauced-cart-work": ["sauced-cart-work-sp", "sauced-cart-work-host"],
     "vro-glovebox-return": ["vro-glovebox-return-sp", "vro-glovebox-return-host"],

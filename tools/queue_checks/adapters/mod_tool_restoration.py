@@ -23,6 +23,8 @@ CASES += ['repair-complete', 'repair-deplete', 'repair-stop', 'repair-explicit',
 
 CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 
+CASES += ['archery-nock', 'archery-nock-stop']
+
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
@@ -131,6 +133,7 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('fishing_restoration_verifier.py'),
             Path(project) / 'tests/test_fishing_restoration_receipts.py',
             Path(__file__).with_name('farming_restoration_verifier.py'),
+            Path(__file__).with_name('archery_restoration_verifier.py'),
             Path(__file__).with_name('weapon_upgrade_restoration_verifier.py'),
             Path(__file__).with_name('weapon_upgrade_lifecycle_verifier.py'),
             Path(project) / 'tests/test_weapon_upgrade_lifecycle_receipts.py',
