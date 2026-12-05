@@ -17,6 +17,15 @@ function Placement.pose(item)
   extendedPlacement=world:isExtendedPlacement(),ignoreRemoveSandbox=world:isIgnoreRemoveSandbox()}
 end
 
+-- Exercise the native consumer that can snap non-extended items onto surfaces.
+-- Keep both observations so a later repair cannot hide an incorrect return.
+function Placement.recalculate(item)
+ local before=Placement.pose(item)
+ if not before then return end
+ item:getWorldItem():getSquare():fixPlacedItemRenderOffsets()
+ return {before=before,after=Placement.pose(item)}
+end
+
 function Placement.matches(actual,expected)
  if not actual then return false end
  for k,v in pairs(expected)do

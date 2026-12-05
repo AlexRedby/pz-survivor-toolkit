@@ -434,7 +434,8 @@ local function finish()
   value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
   if ids.placement then
    local owned=Placement.find(ids.placement.pose,ids.placement.id)
-   value.placementClient={id=ids.placement.id,pose=Placement.pose(owned),
+   local pose=Placement.pose(owned)
+   value.placementClient={id=ids.placement.id,pose=pose,renderOffsets=Placement.recalculate(owned),
     rootAbsent=state.root:getItemById(ids.placement.id)==nil,actionProgress=placementProgress==true,
     blocked=placementBlocked,manual=placementManual==true}
   end

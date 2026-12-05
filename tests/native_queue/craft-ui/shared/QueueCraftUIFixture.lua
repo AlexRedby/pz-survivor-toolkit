@@ -222,8 +222,9 @@ function Fixture.verify(state)
    local worldTool=Placement.find(state.placement.pose,meta.id)
    local pose=Placement.pose(worldTool)
    if not unchanged(worldTool,meta)or count(root,meta.id)~=0 or not pose then return nil,'Neat authoritative tool identity differs'end
-   state.verifiedPlacementPose=pose
-   placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,
+   local renderOffsets=Placement.recalculate(worldTool)
+   state.verifiedPlacementPose=renderOffsets.after
+   placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,renderOffsets=renderOffsets,
     storedHintCleared=worldTool:getModData().NeatCraftingReturnToPlace==nil}
    returned=returned+1
    resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=0,rootCount=0,worldCount=1}

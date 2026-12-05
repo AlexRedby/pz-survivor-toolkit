@@ -26,21 +26,33 @@ class CraftUIAdapterTests(unittest.TestCase):
         return dict(self.selection, cases=list(craft_ui.JOINED_CASES), kind='mp', clients=2,
                     languages=['EN', 'RU'], actor='client2', options={'mp_host': True})
 
-    def test_host_accepts_only_the_missing_extended_placement_flag(self):
-        case = 'neat-placed-auto'
+    def test_placed_returns_require_exact_flags_and_survive_native_recalculation_on_both_roles(self):
         pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
                     extendedPlacement=True, ignoreRemoveSandbox=True)
-        prep = {'placement': {'id': 42, 'pose': pose}}
-        row = dict(placement=dict(id=42, pose=pose, storedHintCleared=True),
-                   placementClient=dict(id=42, pose=dict(pose, extendedPlacement=False),
-                                        actionProgress=True, rootAbsent=True, manual=False))
-        self.assertEqual([], craft_ui._placement_issues('mp', case, row, prep))
-        self.assertTrue(craft_ui._placement_issues('sp', case, row, prep))
-        for field, value in (('offZ', 0), ('rotY', 0), ('ignoreRemoveSandbox', False)):
-            with self.subTest(field=field):
-                client = dict(row['placementClient'], pose=dict(row['placementClient']['pose'], **{field: value}))
-                self.assertTrue(craft_ui._placement_issues('mp', case, dict(row, placementClient=client), prep))
-        self.assertTrue(craft_ui._placement_issues('mp', case, {}, prep))
+        for case in craft_ui.PLACED_CASES:
+            recovery = case == 'neat-placed-recovery'
+            prep = {'placement': {'id': 42, 'pose': pose, **({'ballast': 43} if recovery else {})}}
+            render_offsets = dict(before=pose, after=pose)
+            blocked = dict(id=42, ballast=43, weight=55, toolWeight=1) if recovery else None
+            row = dict(placement=dict(id=42, pose=pose, storedHintCleared=True,
+                                      blocked=blocked, renderOffsets=render_offsets),
+                       placementClient=dict(id=42, pose=pose, renderOffsets=render_offsets, blocked=blocked,
+                                            actionProgress=True, rootAbsent=True, manual=recovery))
+            with self.subTest(case=case):
+                self.assertEqual([], craft_ui._placement_issues(case, row, prep))
+                self.assertTrue(craft_ui._placement_issues(case, {}, prep))
+                for role in ('placement', 'placementClient'):
+                    for field, value in (('extendedPlacement', False), ('offZ', 0), ('rotY', 0),
+                                         ('ignoreRemoveSandbox', False)):
+                        changed = copy.deepcopy(row)
+                        changed[role]['pose'] = dict(pose, **{field: value})
+                        self.assertTrue(craft_ui._placement_issues(case, changed, prep), (role, field))
+                    for observations in (None, {}, dict(before=pose), dict(after=pose),
+                                         dict(before=dict(pose, extendedPlacement=False), after=pose),
+                                         dict(before=pose, after=dict(pose, offZ=0))):
+                        changed = copy.deepcopy(row)
+                        changed[role]['renderOffsets'] = observations
+                        self.assertTrue(craft_ui._placement_issues(case, changed, prep), (role, observations))
 
     def test_joined_cases_declare_an_opt_in_menu_host_topology(self):
         cases = {entry['id']: entry for entry in craft_ui.definitions()['craft-ui']['cases']}

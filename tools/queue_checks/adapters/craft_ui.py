@@ -286,13 +286,7 @@ def _pose_matches(actual, expected):
             and all(actual[k] != 0 for k in rotations))
 
 
-def _host_placement_flag_missing(row):
-    observed = row.get('placementClient')
-    pose = observed.get('pose') if isinstance(observed, dict) else None
-    return isinstance(pose, dict) and pose.get('extendedPlacement') is False
-
-
-def _placement_issues(kind, case, row, prep):
+def _placement_issues(case, row, prep):
     spec, authority, client = prep['placement'], row.get('placement'), row.get('placementClient')
     recovery = case == 'neat-placed-recovery'
     if (type(authority) is not dict or type(client) is not dict
@@ -302,11 +296,12 @@ def _placement_issues(kind, case, row, prep):
     issues = []
     for role, snapshot in (('authority', authority), ('client', client)):
         pose = snapshot.get('pose')
-        # B42.22.2 SyncExtendedPlacement transmits XYZ offsets and rotations but no flags.
-        if kind == 'mp' and role == 'client' and _host_placement_flag_missing(row):
-            pose = dict(pose, extendedPlacement=True)
         if not _pose_matches(pose, spec['pose']):
             issues.append('Neat placed pose differs on ' + role + ': ' + case)
+        render_offsets = snapshot.get('renderOffsets')
+        if (type(render_offsets) is not dict or set(render_offsets) != {'before', 'after'}
+                or not all(_pose_matches(render_offsets.get(stage), spec['pose']) for stage in ('before', 'after'))):
+            issues.append('Neat native render-offset recalculation changed placement on ' + role + ': ' + case)
     if issues:
         return issues
     for snapshot in (authority, client):
@@ -370,7 +365,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     tools = [meta['id'] for meta in prep['toolMeta']]
     placed = case in PLACED_CASES
     if placed:
-        issues.extend(_placement_issues(selection['kind'], case, row, prep))
+        issues.extend(_placement_issues(case, row, prep))
     if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
         issues.append('Craft UI automatic selected tool identities differ: ' + case)
     for key in ('pickupIds', 'returnIds'):
@@ -598,7 +593,5 @@ def verify(root, selection, catalog):
         ('Neat uses stock delayed PutBack before the fixture submits the reader; cancellation keeps tools already picked up.'
          if selection.get('options', {}).get('neat_stock_returns')
          else 'Historical Neat and Project Cook handcraft cases do not claim late tool returns.'),
-        *(['B42.22.2 Host Neat can retain extendedPlacement=false on the client after the server sets it true. The post-return client and authority flags are retained in the receipts.']
-          if selection['kind'] == 'mp' and any(_host_placement_flag_missing(row) for row in results) else []),
         'Water cases use real water-filled Pots, Tomato or dry beans and native slot callbacks, including plus/Cook after a native floor pickup. The return case uses real Salad/Tomato/Pepper actions. These cases do not cover every evolved recipe, food-state transition or concurrent-player race.',
         'Fresh one-client SP/Host, native durations and exact authority receipts; no WAN or concurrent-client coverage.']}}

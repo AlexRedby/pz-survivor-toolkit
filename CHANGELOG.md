@@ -2166,6 +2166,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.23
+
+- Preserve the exact height of tools returned by Neat Crafting in multiplayer when objects on the same tile change.
+
 ### 0.2.22
 
 - Debit gas pumps for the exact fuel added to the can when refueling completes.

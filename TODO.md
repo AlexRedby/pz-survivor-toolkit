@@ -6,7 +6,6 @@
 - [ ] Port the test-only `base-walking-profile` capture gates to the new engine before using it for measurements. Its reviewed GameWindow/chunk/loot/render/UI and optional discovery fingerprints still target the old build; review the actual captured methods and retain exact unsupported-input refusal.
 - [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client. The same message appeared before the first measurement in a full-pack metal wheelbarrow Host run. Its repeat had a clean log. Identify the packet at join time to determine whether these occurrences share a cause.
 - [ ] Port the optional `queue-transfer-peers` transaction-owner observer from its old player layout. Preserve exact unsupported-source refusal and qualify owner identity, packet copies and receipt/cleanup.
-- [ ] Check the player-visible impact of Neat Crafting placement flag replication in B42.22.2 Host. The server keeps `extendedPlacement=true` after automatic and manual return, while the client keeps `false`. Exact item ID, offsets and rotations agree. Trace what depends on the client flag before changing the placement protocol.
 
 # Build checks
 
