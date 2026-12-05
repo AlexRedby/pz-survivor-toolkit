@@ -18,6 +18,8 @@
 
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
 
+- [ ] Diagnose the B42.22.2 `wring-return` source-fixture failure in `test_action_queue_restoration_composition.lua` on `4a8352c1`. With the reference P4 2.0.8 inputs, the fixture finds no earned optional return between wringing and the independent tail. Trace eligibility and placement while preserving the exact order assertion.
+
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
