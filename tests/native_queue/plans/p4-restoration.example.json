@@ -480,9 +480,35 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "dashboard-radio-sp",
+      "suite": "vehicle-doors",
+      "case": "dashboard-radio-media",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "dashboard-radio-host",
+      "suite": "vehicle-doors",
+      "case": "dashboard-radio-media",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "dashboard-radio": ["dashboard-radio-sp", "dashboard-radio-host"],
     "sauced-cart-work": ["sauced-cart-work-sp", "sauced-cart-work-host"],
     "vro-glovebox-return": ["vro-glovebox-return-sp", "vro-glovebox-return-host"],
     "cleanui-repair": [

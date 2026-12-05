@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.102
+
+- **Fixed:** Inserting and ejecting a CD on the Realistic Dash premium radio uses the game’s authoritative timed action in Host.
+
 ### 0.2.101
 
 - Hide reviewed debug-only items in the container item picker and keep saved item selections editable.

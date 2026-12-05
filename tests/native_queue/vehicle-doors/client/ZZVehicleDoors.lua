@@ -1,6 +1,10 @@
 local F = require 'VehicleDoorsFixture'
 local Doors = require 'PZSurvivorToolkit/VehicleDoors'
 local selection = require 'QueueTestSelection'
+if selection.cases[1] == 'dashboard-radio-media' then
+    require('QueueDashboardRadioClient').start()
+    return
+end
 if selection.options and selection.options.passenger_ui then
     require('VehicleDoorPassengerUI').start()
     return

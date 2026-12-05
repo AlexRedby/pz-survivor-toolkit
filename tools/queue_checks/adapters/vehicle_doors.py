@@ -2,12 +2,14 @@
 from pathlib import Path
 import os
 import subprocess
-from .. import preparation_process
+from .. import preparation_process, receipts
 import zipfile
 import re
 import shutil
 
 MARKER = '[VEHICLE_DOORS] '
+RADIO = '[DASHBOARD_RADIO] '
+RADIO_CASE = 'dashboard-radio-media'
 IDLE_CHECKS = ['idle-sidebar-on-foot', 'idle-sidebar-settled', 'idle-sidebar-layout',
                'idle-sidebar-hidden', 'idle-sidebar-option', 'idle-sidebar-replacement', 'idle-sidebar-restored']
 PASSENGER_SCALES = ['0.75x', '1x', '1.4x', '2x']
@@ -20,11 +22,21 @@ def passenger_checks():
 
 def definitions():
     return {'vehicle-doors': {'status': 'ready', 'clients': 1, 'default_mods': ['PZSurvivorToolkit'],
-            'cases': [{'id': 'close', 'producer': 'fixture', 'capability': 'effect',
-                       'kinds': ['sp', 'mp'], 'languages': ['EN', 'RU'], 'modes': ['toolkit']}]}}
+            'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
+                       'kinds': ['sp', 'mp'], 'languages': ['EN', 'RU'], 'modes': ['toolkit']}
+                      for case in ('close', RADIO_CASE)]}}
 
 
 def validate(selection):
+    if selection['cases'] == [RADIO_CASE]:
+        from .razor_restoration import MODS
+        options = selection.get('options', {})
+        if (selection['mods'] != MODS or selection['kind'] not in ('sp', 'mp')
+                or selection['mode'] != 'toolkit' or selection['clients'] != 1
+                or selection['languages'] != ['EN'] or options.get('world_template')
+                or selection['kind'] == 'mp' and options.get('mp_host') is not True):
+            raise ValueError('Dashboard radio requires a fresh selected-pack SP or menu Host without P4')
+        return
     for name in ('idle_ui', 'idle_ui_screenshot', 'passenger_ui', 'passenger_video'):
         if name in selection.get('options', {}) and type(selection['options'][name]) is not bool:
             raise ValueError('Vehicle doors option ' + name + ' must be boolean')
@@ -48,9 +60,17 @@ def validate(selection):
 def sources(project, selection):
     base = Path(project) / 'tests/native_queue'
     paths = sorted(path for path in (base / 'vehicle-doors').rglob('*') if path.suffix in ('.lua', '.java')) + sorted((base / 'startup').rglob('*.lua'))
+    if selection['cases'] == [RADIO_CASE]:
+        paths.append(base / 'health/shared/QueueHealthEvents.lua')
     if selection.get('options', {}).get('passenger_video'):
         paths.append(Path(selection['options']['ffmpeg']))
     return paths
+
+
+def verifier_sources(project, selection):
+    if selection['cases'] == [RADIO_CASE]:
+        return [Path(__file__).with_name('dashboard_radio_verifier.py'), Path(receipts.__file__)]
+    return []
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
@@ -59,6 +79,13 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         target = Path(output) / role / 'mods/ActionQueueTest/42/media/lua'
         for side, name in [('client', 'ZZStartup.lua'), ('server', 'ZZStartupServer.lua')]:
             shutil.copy2(Path(project) / 'tests/native_queue/startup' / side / name, target / side / name)
+    if selection['cases'] == [RADIO_CASE]:
+        for settings in runtime['roles'].values():
+            target = Path(settings['cache']) / 'mods/ActionQueueTest/42/media/lua/shared'
+            shutil.copy2(Path(project) / 'tests/native_queue/health/shared/QueueHealthEvents.lua', target)
+        runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
+                                                failure_markers=[RADIO + 'FAIL '])
+        return
     if selection.get('options', {}).get('passenger_ui'):
         from ..native import _lua
         for role, settings in runtime['roles'].items():
@@ -88,6 +115,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def complete(selection, role, text):
+    if selection['cases'] == [RADIO_CASE]:
+        return role == 'client1' and receipts.records(text, RADIO, 'COMPLETE') == [{'case': RADIO_CASE}]
     if selection.get('options', {}).get('passenger_ui'):
         return role == 'client1' and text.count(MARKER + 'COMPLETE passenger-ui') == 1
     if role != 'client1' or text.count(MARKER + 'COMPLETE close') != 1:
@@ -100,6 +129,9 @@ def complete(selection, role, text):
 
 
 def verify(root, selection, catalog):
+    if selection['cases'] == [RADIO_CASE]:
+        from ..provenance import run_verifier
+        return run_verifier(Path(__file__).with_name('dashboard_radio_verifier.py'), __package__, root, selection, catalog)
     text = (Path(root) / 'client1-launch.log').read_text(errors='replace')
     checks = re.findall(re.escape(MARKER) + r'PASS (\S+)', text)
     if selection.get('options', {}).get('passenger_ui'):
