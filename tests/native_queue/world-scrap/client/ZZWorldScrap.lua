@@ -131,6 +131,13 @@ Events.OnTick.Add(function()
      local replacement=assert(F.find(p,ids.overrideId));ISInventoryPaneContextMenu.OnPrimaryWeapon({replacement},p:getPlayerNum());evidence.manualOverride=true
     end
     if ids.cancelled and not evidence.canceled then
+     if ids.metal then
+      if isClient() then
+       local ack=T.ActionQueueAcknowledgements
+       if ack.state(body,ack.capture(body))~='started' then return end
+      end
+      evidence.atCancel=assert(F.snapshot(state))
+     end
      local delta=body:getJobDelta();assert(delta<1 and F.object(ids)==body.object,'cancel after commit')
      if ids.case=='active-cancel'then local accepted,reason=T.ActionQueue.cancelOperation(q(),body);assert(accepted,'active cancel rejected '..tostring(reason))else body:forceStop()end;evidence.canceled=true;evidence.cancelDelta=delta
      if ids.case=='active-cancel'then local found=false;for _,a in ipairs(q().queue)do if a==tail then found=true end end;assert(found,'cancel removed tail')end

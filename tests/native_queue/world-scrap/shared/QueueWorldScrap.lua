@@ -60,7 +60,7 @@ end
 function F.prepare(p,case,target,proof,previous)
  assert(not isClient()and P.atCentered(p,target),'authority placement differs');if previous then F.dispose(previous)end
  local root=p:getInventory();local bag=assert(root:AddItem('Base.Bag_Military'));bag:getItemContainer():setExplored(true)
- local repair=string.find(case,'repair-',1,true)==1;local held=case=='held-success'or case=='active-cancel'or case=='repair-held';local borrowed=not held;local metal=string.find(case,'mask-success',1,true)~=nil or case=='repair-mask'
+ local repair=string.find(case,'repair-',1,true)==1;local held=case=='held-success'or case=='active-cancel'or case=='repair-held';local borrowed=not held;local metal=string.find(case,'mask-',1,true)==1 or case=='repair-mask'
  if repair then for _,perk in ipairs({Perks.Woodwork,Perks.MetalWelding})do p:setPerkLevelDebug(perk,10);p:getXp():setXPToLevel(perk,10)end end
  local src=borrowed and bag:getItemContainer()or root
  local hammer=assert(src:AddItem(metal and'Base.BlowTorch'or'Base.Hammer'));if metal then hammer:setUsedDelta(1)end;local saw=assert(src:AddItem(metal and'Base.WeldingMask'or'Base.Saw'))

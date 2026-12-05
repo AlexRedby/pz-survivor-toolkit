@@ -115,7 +115,7 @@ def check_case(seed, authority, evidence, kind):
         problems.append('World menu opt-out after both native tool pickups was not observed')
     cancelled = 'cancel' in case
     borrowed = case not in ('held-success', 'active-cancel')
-    metal = case.startswith('mask-success')
+    metal = case.startswith('mask-')
     expected_options = dict(editor=not case.endswith('-editor-off'), forceReequip=False,
                             optout=case == 'optout-cancel', manual=case == 'manual-override',
                             cancelled=cancelled, borrowed=borrowed, metal=metal)
@@ -167,15 +167,25 @@ def check_case(seed, authority, evidence, kind):
             final = 'root' if (cancelled or late_optout) and borrowed and is_tool else initial
             if original['container'] != initial or item['container'] != final:
                 problems.append(f"Wrong exact container for {original['type']}")
-            if metal and item['id'] == seed['hammerId'] and abs(item['uses'] - (original['uses'] - 0.1)) > 0.001:
-                problems.append('Native blowtorch identity or single use consumption differs')
-            if item['worn'] != original['worn']:
-                problems.append(f"Worn state changed for {original['type']}")
+            if metal and item['id'] == seed['hammerId']:
+                expected_uses = original['uses'] if cancelled else original['uses'] - 0.1
+                if abs(item['uses'] - expected_uses) > 0.001:
+                    problems.append('Native blowtorch uses differ from the expected completion boundary')
+            expected_worn = original['worn']
+            if metal and cancelled and item['id'] in (seed['sawId'], seed['oldHatId']):
+                expected_worn = item['id'] == seed['sawId']
+            if item['worn'] != expected_worn:
+                problems.append(f"Wrong final worn state for {original['type']}")
         for book_id in ([seed['leadId'], seed['tailId']] if case == 'held-success' else [seed['tailId']]):
             if items[book_id]['pages'] != items[book_id]['totalPages']:
                 problems.append('Reader did not finish the selected book')
     if not borrowed:
         expected = (seed['hammerId'], seed['sawId'])
+    elif metal and cancelled:
+        at_cancel = evidence['atCancel']
+        expected = (seed['hammerId'], at_cancel['secondary'])
+        if at_cancel['primary'] != seed['hammerId'] or not at_cancel['objectPresent']:
+            problems.append('No active blowtorch grip and original target at the native stop')
     elif late_optout or cancelled:
         expected = (seed['hammerId'], seed['sawId'])
     else:
@@ -206,7 +216,7 @@ def verify(root, selection, catalog):
             issues.append('Completion absent or duplicate')
         if selection['kind'] == 'mp':
             confirmed = receipts.records(authority, PREFIX, 'BASELINE_CONFIRMED')
-            if [r.get('case') for r in confirmed] != [c for c in cases if (c.startswith('mask-success') or c == 'repair-mask')]:
+            if [r.get('case') for r in confirmed] != [c for c in cases if (c.startswith('mask-') or c == 'repair-mask')]:
                 issues.append('Authority mask baseline confirmation absent, duplicate or out of order')
             streams['BASELINE_CONFIRMED'] = confirmed
         for event, log in [('PREPARED', authority), ('AUTHORITY', authority), ('EVIDENCE', client)]:
@@ -229,7 +239,7 @@ def verify(root, selection, catalog):
         if not problems:
             try:
                 problems = check_case(*records, selection['kind'])
-                if selection['kind'] == 'mp' and (case.startswith('mask-success') or case == 'repair-mask'):
+                if selection['kind'] == 'mp' and (case.startswith('mask-') or case == 'repair-mask'):
                     confirmed = [r for r in streams.get('BASELINE_CONFIRMED', []) if r.get('case') == case]
                     if len(confirmed) != 1 or confirmed[0]['snapshot'] != records[0]['baseline']:
                         problems.append('Actual owner-worn helmet baseline differs from the authority')
