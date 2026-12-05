@@ -1173,15 +1173,6 @@
       "gates": []
     },
     {
-      "id": "vehicle-door-clipping",
-      "title": "Vehicle door clipping",
-      "todo": "TODO.md#vehicle-door-clipping",
-      "jobs": [],
-      "gates": [
-        "Review driver-side entry, exit and interruption on VVA CarNormal and SportsCar for contact with the swinging door, open frame and raised glass. Preserve StepVan foot contact."
-      ]
-    },
-    {
       "id": "vehicle-dashboard-checks",
       "title": "Vehicle dashboard checks",
       "todo": "tests/native_queue/README.md#vehicle-lamp-and-passenger-checks",
