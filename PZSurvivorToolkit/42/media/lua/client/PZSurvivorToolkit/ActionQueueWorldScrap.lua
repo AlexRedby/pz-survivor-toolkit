@@ -516,6 +516,9 @@ local function native(action,episode,continuingFuel,replacement)
         end
         return true
     end
+    if episode.mode=='inventoryRepair' and episode.target.binding.floorTarget(action) then
+        return action.character==episode.actor and Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding(action)
+    end
     local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
     return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and action[wearValidationMarker] or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
@@ -880,10 +883,21 @@ local function observe(action)
     if kind=='ISInventoryTransferAction' then
         local item,source=action.item,action.srcContainer
         if action.destContainer~=episode.root or source==episode.root or not item or item:getContainer()~=source
-            or not policy.isOrdinaryTransfer(action) or actor:isEquipped(item) then return end
+            or actor:isEquipped(item) then return end
+        local binding=episode.target.binding
+        if episode.mode=='inventoryRepair' and binding.floorTarget(action) then
+            if episode.floorLoan then episode.invalid=true;return end
+            local handle=settlement.track(action,'prepare')
+            local ticket=handle and binding.floorPickup(action,handle)
+            if ticket then
+                episode.floorLoan={item=ref(item),action=action,handle=handle,ticket=ticket}
+                episode.handles[#episode.handles+1]=handle
+            end
+            return
+        end
+        if not policy.isOrdinaryTransfer(action) then return end
         local worldParent,worldSquare
         if not policy.isCarriedContainer(source,actor) then
-            local binding=episode.target.binding
             if not binding or not binding.worldSource then return end
             worldParent=binding.worldSource(source,actor)
             if not worldParent then return end
@@ -1399,6 +1413,14 @@ local function restore(episode,parent)
     local function step(owner)
         if cursor<1 then
             if live(episode) then
+                local floorLoan=episode.floorLoan
+                if floorLoan and settlement.earned(floorLoan.handle) and notEquipped(episode,floorLoan) then
+                    local placement=episode.target.binding.floorReturn(episode.actor,floorLoan.ticket,floorLoan.action)
+                    if placement then
+                        ops.adopt(placement,owner.toolkitQueueOperation)
+                        ISTimedActionQueue.add(placement)
+                    end
+                end
                 local ready={}
                 for _,loan in ipairs(episode.loans) do
                     if loan.returnReady and notEquipped(episode,loan) then ready[#ready+1]=loan.handle end
@@ -1579,7 +1601,9 @@ end
 
 function Scrap.inventoryRepair(callback,actor,target,binding,...)
     local source='ActionQueueInventoryRepair.lua'
-    if not Proof.closure(binding.keepItem,source) or not Proof.closure(binding.worldSource,source) then return callback(...) end
+    for _, key in ipairs({'keepItem','worldSource','floorTarget','floorPickup','floorReturn'}) do
+        if not Proof.closure(binding[key],source) then return callback(...) end
+    end
     return runBoundTool('inventoryRepair',source,callback,actor,target,binding,...)
 end
 

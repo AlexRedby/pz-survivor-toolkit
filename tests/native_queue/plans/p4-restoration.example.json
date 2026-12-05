@@ -409,7 +409,7 @@
     {
       "id": "cleanui-repair-sp",
       "suite": "mod-tool-restoration",
-      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit,repair-world-complete,repair-world-removed",
+      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit,repair-world-complete,repair-world-removed,repair-floor-complete,repair-floor-full",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 480,
@@ -420,7 +420,7 @@
     {
       "id": "cleanui-repair-host",
       "suite": "mod-tool-restoration",
-      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit,repair-world-complete,repair-world-removed",
+      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit,repair-world-complete,repair-world-removed,repair-floor-complete,repair-floor-full",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 480,

@@ -31,7 +31,7 @@ local function clientModule()
     if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
     if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
 local function wantedEditor()
- return config.options.queue_editor_enabled~=false and config.cases[index]~='repair-deplete'
+ return config.options.queue_editor_enabled~=false and config.cases[index]~='repair-deplete' and config.cases[index]~='repair-floor-full'
 end
 local function editor()
  local expected=wantedEditor()

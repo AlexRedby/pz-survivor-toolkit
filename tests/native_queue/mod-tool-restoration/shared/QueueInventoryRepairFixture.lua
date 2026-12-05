@@ -16,10 +16,40 @@ local function worldStorage(ids)
  local object=objects and spec.index<objects:size() and objects:get(spec.index)
  if object and object:getModData().QueueRepairOwner==ids.inputId then return object end
 end
+local function floorSquare(ids)
+ local spec=ids.floor
+ return spec and getCell():getGridSquare(spec.x,spec.y,spec.z)
+end
+local function floorItem(square,id)
+ local items=square and square:getWorldObjects()
+ if not items then return end
+ local found
+ for index=0,items:size()-1 do
+  local item=items:get(index):getItem()
+  if item and item:getID()==id then assert(not found,'duplicate floor item');found=item end
+ end
+ return found
+end
+local function floorPose(item,square)
+ local world=item:getWorldItem()
+ if not world or world:getSquare()~=square then return false end
+ return {offX=world:getOffX(),offY=world:getOffY(),offZ=world:getOffZ(),
+  rx=item:getWorldXRotation(),ry=item:getWorldYRotation(),rz=item:getWorldZRotation(),
+  extended=world:isExtendedPlacement(),persistent=world:isIgnoreRemoveSandbox()}
+end
+local function removeFloor(item)
+ local world=assert(item:getWorldItem())
+ local square=world:getSquare()
+ square:transmitRemoveItemFromSquare(world)
+ if square:getWorldObjects():contains(world)then square:removeWorldObject(world)end
+ item:setWorldItem(nil)
+end
 function F.findTarget(s)
  local root=s.player:getInventory()
  local object=worldStorage(s.ids)
- return root:getItemById(s.ids.inputId) or object and object:getContainer():getItemById(s.ids.inputId)
+ local held,placed=root:getItemById(s.ids.inputId),floorItem(floorSquare(s.ids),s.ids.inputId)
+ assert(not(held and placed),'repair target duplicated on floor and in inventory')
+ return held or placed or object and object:getContainer():getItemById(s.ids.inputId)
 end
 function F.removeStorage(s)
  local object=assert(worldStorage(s.ids),'owned repair crate missing')
@@ -36,10 +66,16 @@ function F.snapshot(s)
  local source,destination=bag:getItemContainer(),other:getItemContainer()
  local object=worldStorage(ids)
  local storage=object and object:getContainer()
+ local square=floorSquare(ids)
+ local pose=square and floorPose(target,square)
+ local ballastPresent=true
+ if ids.floor then
+  for _,id in ipairs(ids.floor.ballast)do if not floorItem(square,id)then ballastPresent=false end end
+ end
  return {case=ids.case,worldPresent=object~=nil,target={id=target:getID(),kind=target:getFullType(),condition=target:getCondition(),
-  repairs=target:getHaveBeenRepaired(),container=storage and target:getContainer()==storage and 'world' or endpoint(target,root,source,destination)},
+  repairs=target:getHaveBeenRepaired(),pose=ids.floor and (pose or false),container=pose and 'floor' or storage and target:getContainer()==storage and 'world' or endpoint(target,root,source,destination)},
   tape=tape and {id=tape:getID(),kind=tape:getFullType(),uses=tape:getCurrentUses(),container=endpoint(tape,root,source,destination)} or false,
-  water=tail:getFluidContainer():getAmount(),bagWorn=s.player:getWornItems():contains(bag),
+  floorBallastPresent=ids.floor and ballastPresent,water=tail:getFluidContainer():getAmount(),bagWorn=s.player:getWornItems():contains(bag),
   otherWorn=s.player:getWornItems():contains(other),primary=hand(s.player:getPrimaryHandItem()),secondary=hand(s.player:getSecondaryHandItem())}
 end
 function F.prepare(player,case,target,proof)
@@ -54,6 +90,8 @@ function F.prepare(player,case,target,proof)
   player:setWornItem(container:canBeEquipped(),container)
  end
  local object,world
+ local onFloor=case:match('^repair%-floor%-')~=nil
+ local ordinary=onFloor or case:match('^repair%-world%-')~=nil
  local input=bag:getItemContainer()
  if case:match('^repair%-world%-')then
   local square=assert(getCell():getGridSquare(target.x+1,target.y,target.z))
@@ -64,20 +102,38 @@ function F.prepare(player,case,target,proof)
   square:AddSpecialObject(object)
   world={x=square:getX(),y=square:getY(),z=square:getZ(),index=object:getObjectIndex()}
  end
- local damage=assert(input:AddItem(object and 'Base.Shotgun' or 'Base.GloveBox1'))
+ local kind=ordinary and 'Base.Shotgun' or 'Base.GloveBox1'
+ local damage=onFloor and assert(instanceItem(kind)) or assert(input:AddItem(kind))
  if object then object:getModData().QueueRepairOwner=damage:getID() end
  damage:setCondition(math.floor(damage:getConditionMax()/3));damage:setHaveBeenRepaired(0)
- local tape=assert(other:getItemContainer():AddItem(object and 'Base.ShotgunSawnoff' or 'Base.DuctTape'))
- if not object then
+ local floor
+ if onFloor then
+  local square=player:getCurrentSquare()
+  square:AddWorldInventoryItem(damage,.24,.38,.12,false)
+  damage:setWorldXRotation(13);damage:setWorldYRotation(19);damage:setWorldZRotation(57)
+  local placed=assert(damage:getWorldItem())
+  placed:setExtendedPlacement(true);placed:setIgnoreRemoveSandbox(false)
+  if isServer()then placed:transmitCompleteItemToClients()end
+  floor={x=square:getX(),y=square:getY(),z=square:getZ(),ballast={}}
+  if case=='repair-floor-full'then
+   while square:getTotalWeightOfItemsOnFloor()-damage:getUnequippedWeight()<50 do
+    assert(#floor.ballast<20,'repair floor capacity fixture did not fill')
+    local log=assert(square:AddWorldInventoryItem('Base.Log',.65,.7,0))
+    floor.ballast[#floor.ballast+1]=log:getID()
+   end
+  end
+ end
+ local tape=assert(other:getItemContainer():AddItem(ordinary and 'Base.ShotgunSawnoff' or 'Base.DuctTape'))
+ if not ordinary then
   tape:setUsedDelta(case=='repair-deplete' and .5 or 1)
   assert(tape:getCurrentUses()==(case=='repair-deplete'and 2 or 4),'repair tape dose differs')
  end
  local tail=assert(root:AddItem('Base.WaterBottle'))
  tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
- local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world}
- local perk=object and Perks.Aiming or Perks.Mechanics
+ local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor}
+ local perk=ordinary and Perks.Aiming or Perks.Mechanics
  local level=player:getPerkLevel(perk)
- player:setPerkLevelDebug(perk,object and 10 or 4)
+ player:setPerkLevelDebug(perk,ordinary and 10 or 4)
  if isServer()then
   if object then object:transmitCompleteItemToClients();object:transmitModData()end
   for _,item in ipairs({bag,other,tail})do sendAddItemToContainer(root,item)end
@@ -111,11 +167,17 @@ function F.dispose(s)
     player:removeWornItem(item,false)
     if isServer()then sendClothing(player,item:canBeEquipped(),nil)end
    end
-   local source=item:getContainer()
-   source:Remove(item)
-   if isServer()then sendRemoveItemFromContainer(source,item)end
+   if item:getWorldItem() then removeFloor(item)
+   else
+    local source=item:getContainer()
+    source:Remove(item)
+    if isServer()then sendRemoveItemFromContainer(source,item)end
+   end
   end
  end
  if worldStorage(ids) then F.removeStorage(s) end
+ if ids.floor then
+  for _,id in ipairs(ids.floor.ballast)do removeFloor(assert(floorItem(floorSquare(ids),id))) end
+ end
 end
 return F

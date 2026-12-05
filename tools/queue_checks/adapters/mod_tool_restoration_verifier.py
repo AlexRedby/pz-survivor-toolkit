@@ -74,16 +74,26 @@ def animal_verifier(case):
 def repair_seed_errors(ids):
     base = ids['baseline']
     world = ids['case'].startswith('repair-world-')
+    floor = ids['case'].startswith('repair-floor-')
+    ordinary = world or floor
+    if floor:
+        origin = ids.get('floor', {})
+        pose = base['target'].get('pose', {})
+        if (set(origin) != {'x', 'y', 'z', 'ballast'}
+                or set(pose) != {'offX','offY','offZ','rx','ry','rz','extended','persistent'}
+                or base.get('floorBallastPresent') is not True
+                or bool(origin['ballast']) is not (ids['case'] == 'repair-floor-full')):
+            return ['CleanUI exact floor pose and capacity fixture missing']
     if world and (set(ids.get('world', {})) != {'x', 'y', 'z', 'index'}
                   or any(type(value) is not int for value in ids['world'].values()) or ids['world']['index'] < 0):
         return ['CleanUI repair exact storage identity missing']
     if (base.get('worldPresent', False) is not world
             or len({ids[k] for k in ('bagId','otherBagId','inputId','tapeId','tailId')}) != 5
-            or base['target']['id'] != ids['inputId'] or base['target']['kind'] != ('Base.Shotgun' if world else 'Base.GloveBox1')
+            or base['target']['id'] != ids['inputId'] or base['target']['kind'] != ('Base.Shotgun' if ordinary else 'Base.GloveBox1')
             or base['target']['condition'] <= 0 or base['target']['repairs'] != 0
-            or base['target']['container'] != ('world' if world else 'bag')
-            or base['tape'] != dict(id=ids['tapeId'], kind='Base.ShotgunSawnoff' if world else 'Base.DuctTape',
-                                    container='other', uses=1 if world else 2 if ids['case']=='repair-deplete' else 4)
+            or base['target']['container'] != ('world' if world else 'floor' if floor else 'bag')
+            or base['tape'] != dict(id=ids['tapeId'], kind='Base.ShotgunSawnoff' if ordinary else 'Base.DuctTape',
+                                    container='other', uses=1 if ordinary else 2 if ids['case']=='repair-deplete' else 4)
             or not close(base['water'], 1) or not base['bagWorn'] or not base['otherWorn']
             or base['primary'] is not False or base['secondary'] is not False):
         return ['CleanUI repair seed or exact sources differ']
@@ -97,6 +107,7 @@ def repair_result_errors(ids, result, authority):
     expected_container = {
         'repair-stop': 'root', 'repair-explicit': 'other',
         'repair-world-complete': 'world', 'repair-world-removed': 'root',
+        'repair-floor-complete': 'floor', 'repair-floor-full': 'root',
     }.get(case, 'bag')
     base_target = before['target']
     world_present = result.get('worldPresent') if ids.get('world') else result.get('worldPresent', False)
@@ -108,7 +119,11 @@ def repair_result_errors(ids, result, authority):
             or (target['condition'] != base_target['condition'] if stopped else target['condition'] <= base_target['condition'])
             or target['repairs'] != (0 if stopped else 1)):
         return ['CleanUI native target result, exact endpoint or unrelated tail differs']
-    expected = (False if case=='repair-deplete' or ids.get('world') else dict(before['tape'], uses=4 if stopped else 2,
+    if ids.get('floor'):
+        pose = base_target['pose'] if case == 'repair-floor-complete' else False
+        if target.get('pose') != pose or result.get('floorBallastPresent') is not True:
+            return ['CleanUI floor result did not preserve the exact pose or existing floor items']
+    expected = (False if case=='repair-deplete' or ids.get('world') or ids.get('floor') else dict(before['tape'], uses=4 if stopped else 2,
                                                            container='root' if stopped else 'other'))
     return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
@@ -116,12 +131,13 @@ def repair_result_errors(ids, result, authority):
 def repair_evidence_errors(ids, row, selection):
     case = ids['case']
     stopped = case == 'repair-stop'
-    expected_editor = case != 'repair-deplete' and selection.get('options',{}).get('queue_editor_enabled',True)
-    producer = 'CleanUI.createMenu/repair' if ids.get('world') else 'CleanUI.addFixerSubOption/onFix'
+    expected_editor = case not in ('repair-deplete', 'repair-floor-full') and selection.get('options',{}).get('queue_editor_enabled',True)
+    ordinary = ids.get('world') or ids.get('floor')
+    producer = 'CleanUI.createMenu/repair' if ordinary else 'CleanUI.addFixerSubOption/onFix'
     if (row['producer'] != producer or row['bodyType'] != 'ISFixAction'
             or row['before'] != ids['baseline'] or row['bodyItemId'] != ids['inputId'] or row['nativeDuration'] != 60
             or type(row['bodyDuration']) not in (int,float) or row['bodyDuration'] <= 1
-            or row['dose'] != (1 if ids.get('world') else 2) or row['bodyProgress'] is not True or row['tailProgress'] is not True
+            or row['dose'] != (1 if ordinary else 2) or row['bodyProgress'] is not True or row['tailProgress'] is not True
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
     if selection['kind'] == 'mp':
@@ -145,9 +161,14 @@ def repair_evidence_errors(ids, row, selection):
         if (not removal or not 0 < removal['progress'] < 1 or removal['snapshot']['worldPresent'] is not False
                 or removal['snapshot']['target'] != dict(ids['baseline']['target'], container='root')):
             return ['CleanUI storage was not removed after native pickup and before the repair completed']
+    if ids.get('floor'):
+        expected_placement = ids['inputId'] if case == 'repair-floor-complete' else None
+        if row.get('floorPlacement') != expected_placement:
+            return ['CleanUI exact native floor placement witness differs']
     expected_counts = {
         'repair-stop': (1, 1), 'repair-deplete': (2, 1),
         'repair-world-complete': (2, 1), 'repair-world-removed': (1, 1),
+        'repair-floor-complete': (1, 1), 'repair-floor-full': (1, 1),
     }.get(case, (2, 2))
     active = [move for move in row['diagnostics']['transfers'] if move.get('progress') is True or transfer_seen(move)]
     if (tuple(sum(move['itemId']==ids[key] for move in active) for key in ('inputId','tapeId')) != expected_counts

@@ -5,7 +5,7 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Placement = require 'PZSurvivorToolkit/FloorBookPlacement'
 local Floor = {}
 Toolkit.ActionQueueFloorReturn = Floor
-local ticketKey, commandKey, access = {}, {}, {}
+local ticketKey, pickupKey, commandKey, access = {}, {}, {}, {}
 local observerReady, readLine
 
 local function withoutP4()
@@ -42,16 +42,15 @@ local function bind(owner, key, value)
 end
 
 local function ticketForPickup(action)
-    local token = action.toolkitQueueOperation
-    local ticket = sealed(token, ticketKey)
-    if ticket and ticket.pickup == action and ticket.actor == action.character then return ticket end
+    local ticket = sealed(action, pickupKey)
+    if ticket and ticket.token == action.toolkitQueueOperation and ticket.actor == action.character then return ticket end
 end
 
 local function installObserver()
     if observerReady then return true end
     local lifecycle = Toolkit.ActionQueueLifecycle
     if not lifecycle then return false end
-    observerReady = lifecycle.registerObserver('floor-book-pickup', {
+    observerReady = lifecycle.registerObserver('floor-return-pickup', {
         started = function(action)
             if action.Type ~= 'ISInventoryTransferAction' then return end
             local ticket = ticketForPickup(action)
@@ -85,9 +84,12 @@ local function installObserver()
             if phase ~= 'perform' or action.Type ~= 'ISInventoryTransferAction' then return end
             local t = ticketForPickup(action)
             if not t or not t.proof then return end
-            t.paid = succeeded == true and rootItem(t) ~= nil and not t.square:getWorldObjects():contains(t.world)
-                and Toolkit.ActionQueueSettlement.confirmEffect(t.proof, true)
-            t.proof = nil
+            if succeeded == true and rootItem(t) and not t.square:getWorldObjects():contains(t.world) then
+                local settlement = Toolkit.ActionQueueSettlement
+                if t.handle then t.paid = settlement.earn(t.handle, t.proof, true)
+                else t.paid = settlement.confirmEffect(t.proof, true) end
+            end
+            action[pickupKey], t.proof = nil, nil
         end,
     })
     if observerReady then
@@ -107,7 +109,25 @@ local function retained(actor, item)
     HaloTextHelper.addText(actor, getText('UI_PZSurvivorToolkit_queue_floor_retained', item:getDisplayName()))
 end
 
-local function expand(actor, ticket)
+-- The floor pane is only a projection. The ticket captures one physical item
+-- at native pickup start and earns its return only on the matching transfer.
+function Floor.trackPickup(action, handle)
+    local actor, item, source = action.character, action.item, action.srcContainer
+    local token = action.toolkitQueueOperation
+    if not token or sealed(action, pickupKey) or action.Type ~= 'ISInventoryTransferAction' or not item or not source
+        or source:getType() ~= 'floor' or action.destContainer ~= actor:getInventory() or item:getContainer() ~= source
+        or source ~= ISInventoryPage.GetFloorContainer(actor:getPlayerNum())
+        or not withoutP4() or not installObserver() then return end
+    local world = item:getWorldItem()
+    local square = world and world:getSquare()
+    if not square or world:getItem() ~= item or not square:getWorldObjects():contains(world) then return end
+    local ticket = {actor=actor, token=token, original=item, id=item:getID(), kind=item:getFullType(), floor=source,
+        world=world, square=square, x=square:getX(), y=square:getY(), z=square:getZ(), handle=handle}
+    bind(action, pickupKey, ticket)
+    return ticket
+end
+
+function Floor.placement(actor, ticket, class, native)
     if ticket.used or ticket.token.toolkitCancelled then return end
     ticket.used = true
     local item = rootItem(ticket)
@@ -120,16 +140,16 @@ local function expand(actor, ticket)
     end
     local square = getCell():getGridSquare(ticket.x, ticket.y, ticket.z)
     local here = actor:getCurrentSquare()
-    local native = ticket.nativeReturn
     if not here or not square or square ~= ticket.square or here:getZ() ~= ticket.z
         or math.abs(here:getX()-ticket.x) > 1 or math.abs(here:getY()-ticket.y) > 1
         or not native:canDropOnFloor(square) or not native:floorHasRoomFor(square, item) then
         retained(actor, item)
         return
     end
-    local placement = Placement:new(actor, item, square, ticket.offX, ticket.offY, ticket.offZ,
+    local placement = class:new(actor, item, square, ticket.offX, ticket.offY, ticket.offZ,
         ticket.rz, ticket.rx, ticket.ry, ticket.extended, ticket.persistent)
-    if placement:isValid() then ISTimedActionQueue.add(placement) else retained(actor, item) end
+    if placement:isValid() then return placement end
+    retained(actor, item)
 end
 
 function Floor.originalReturn(command)
@@ -142,23 +162,19 @@ function Floor.menuAction(action, token, callback)
     local ticket = sealed(token, ticketKey)
     local actor, item = action.character, action.item
     if not ticket then
-        if action.Type ~= 'ISInventoryTransferAction' or not item or not action.srcContainer
-            or action.srcContainer:getType() ~= 'floor' or action.destContainer ~= actor:getInventory()
-            or item:getContainer() ~= action.srcContainer or not instanceof(item, 'Literature')
-            or action.srcContainer ~= ISInventoryPage.GetFloorContainer(actor:getPlayerNum())
-            or not withoutP4() or not originalRead(callback) or not installObserver() then return end
-        local world = item:getWorldItem()
-        local square = world and world:getSquare()
-        if not square or world:getItem() ~= item or not square:getWorldObjects():contains(world) then return end
-        bind(token, ticketKey, {actor=actor, token=token, pickup=action, original=item, id=item:getID(), kind=item:getFullType(),
-            floor=action.srcContainer, world=world, square=square, x=square:getX(), y=square:getY(), z=square:getZ()})
+        if not item or not instanceof(item, 'Literature') or not originalRead(callback) then return end
+        local pickup = Floor.trackPickup(action)
+        if pickup then bind(token, ticketKey, pickup) end
     elseif ticket.actor == actor and item == ticket.original then
         if action.Type == 'ISReadABook' and getmetatable(action) == ISReadABook then
             ticket.reader = action
         elseif ticket.reader and not ticket.command and action.Type == 'ISInventoryTransferAction'
             and getmetatable(action) == ISInventoryTransferAction and action.allowMissingItems == true
             and action.srcContainer == actor:getInventory() and action.destContainer == ticket.floor then
-            local command = Toolkit.ActionQueueOperations.command(actor, function(player) expand(player, ticket) end, {})
+            local command = Toolkit.ActionQueueOperations.command(actor, function(player)
+                local placement = Floor.placement(player, ticket, Placement, ticket.nativeReturn)
+                if placement then ISTimedActionQueue.add(placement) end
+            end, {})
             ticket.nativeReturn, ticket.command = action, command
             bind(command, commandKey, ticket)
             return command

@@ -9,9 +9,13 @@ local function within(value, low, high)
     return type(value) == 'number' and value >= low and value <= high
 end
 
+function Placement:accepts(item)
+    return instanceof(item, 'Literature')
+end
+
 function Placement:isValid()
     local actor, item, square = self.character, self.item, self.sq
-    if not actor or actor:isDead() or not square or not item or not instanceof(item, 'Literature')
+    if not actor or actor:isDead() or not square or not item or not self:accepts(item)
         or not within(self.xoffset, 0, 1) or not within(self.yoffset, 0, 1) or not within(self.zoffset, 0, 1)
         or not within(self.rotationX, -360, 360) or not within(self.rotationY, -360, 360)
         or not within(self.rotation, -360, 360) or type(self.extended) ~= 'boolean'

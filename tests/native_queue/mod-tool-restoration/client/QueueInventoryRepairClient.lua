@@ -13,9 +13,9 @@ local function selectFromLoot(s,item,index)
  loot:refreshBackpacks()
  local source=item:getContainer()
  local owner=ISInventoryPaneContextMenu
- assert(owner.getContainers(s.player):contains(source),'repair crate missing from native loot')
+ assert(owner.getContainers(s.player):contains(source),'repair source missing from native loot')
  loot:selectButtonForContainer(source)
- assert(loot.inventory==source,'repair crate is not selected in the native loot pane')
+ assert(loot.inventory==source,'repair source is not selected in the native loot pane')
  local menu=assert(owner.createMenu(index,false,{item},20,20))
  local repairName=getText('ContextMenu_Repair')..' '..getItemNameFromFullType(item:getFullType())
  local fixerName='1 '..getItemNameFromFullType('Base.ShotgunSawnoff')
@@ -46,12 +46,12 @@ end
 function F.produce(s)
  local player=s.player;local index=player:getPlayerNum()
  if isClient() and s.initialSkill==nil then
-  s.perk=s.ids.world and Perks.Aiming or Perks.Mechanics
+  s.perk=(s.ids.world or s.ids.floor) and Perks.Aiming or Perks.Mechanics
   s.initialSkill=player:getPerkLevel(s.perk)
-  player:setPerkLevelDebug(s.perk,s.ids.world and 10 or 4)
+  player:setPerkLevelDebug(s.perk,s.perk==Perks.Aiming and 10 or 4)
  end
  local item=assert(Native.findTarget(s))
- if s.ids.world then return selectFromLoot(s,item,index)end
+ if s.ids.world or s.ids.floor then return selectFromLoot(s,item,index)end
  local helper=CleanUI_FixingHelper
  local fixes=helper.getSafeFixes(item)
  local menu=ISContextMenu.get(index,20,20)
@@ -75,6 +75,8 @@ function F.produce(s)
 end
 function F.tick(s,e,q)
  local action=q.current
+ if action and action.Type=='PZSurvivorToolkitReturnFloorRepair' and action.action
+  and action:isStarted() and action:getJobDelta()>0 then e.floorPlacement=action.item:getID() end
  if action and action.Type=='ISFixAction'and action.action and action:isStarted()and action:getJobDelta()>0 then
   s.action=action
   e.nativeDuration=action:getDuration()

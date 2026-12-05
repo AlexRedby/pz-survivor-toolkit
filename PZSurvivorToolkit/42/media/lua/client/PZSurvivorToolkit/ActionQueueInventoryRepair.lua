@@ -2,6 +2,8 @@
 -- repair only releases the exact items its menu actually fetched.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Floor = require 'PZSurvivorToolkit/ActionQueueFloorReturn'
+local Placement = require 'PZSurvivorToolkit/FloorRepairPlacement'
 local Repair = {}
 local installed
 local menuFile = 'ISInventoryPaneContextMenu.lua'
@@ -44,6 +46,17 @@ local function bindingFor(callback, current, class, target, fixedStorage)
     local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods}
     binding.worldSource = function(source, actor)
         if source == target.source then return fixedStorage(source, actor) end
+    end
+    binding.floorTarget = function(action)
+        local source = target.source
+        return action.Type == 'ISInventoryTransferAction' and action.item == target.object
+            and source and action.srcContainer == source and source:getType() == 'floor'
+    end
+    binding.floorPickup = function(action, handle)
+        if Placement:accepts(action.item) then return Floor.trackPickup(action, handle) end
+    end
+    binding.floorReturn = function(actor, ticket, pickup)
+        return Floor.placement(actor, ticket, Placement, pickup)
     end
     binding.preparation = function(action)
         if action.Type == 'ISQueueActionsAction' then
@@ -121,6 +134,8 @@ function Repair.install()
         {owner=menu,keys={'transferIfNeeded'}},
         {owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueApproach','ActionQueueItemEditAdapters'}},
         {owner=adapters,keys={'fixedStorage','worldContainer'}},
+        {owner=Floor,keys={'trackPickup','placement'}},
+        {owner=Placement,keys={'accepts','isValid','complete','new'}},
         {owner=approach,keys={'isContainer'}},
         {owner=scrap,keys={'inventoryRepair'}},
     })
