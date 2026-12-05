@@ -6,9 +6,17 @@ LootSorter = LootSorter or {}
 -- functions but leaves the previous load's data, so a change to what they hold would stay masked for
 -- the rest of the session. A no-op at boot, one lazy rebuild per reload while developing.
 LootSorter._cats = nil
-LootSorter._itemNames = nil
-LootSorter._itemFullTypes = nil
 LootSorter._catItems = nil
+local itemCatalog
+
+-- These vanilla fixtures lack the Hidden flag. Some other IDs containing "Debug"
+-- are used by ordinary recipes, so only exclude reviewed full types.
+local debugFixtures = {
+    ["Base.DebugFluid"] = true,
+    ["Base.Hat_SantaHatDebug"] = true,
+    ["Base.TestDebugWater"] = true,
+    ["Base.YardstickDEBUG"] = true,
+}
 
 -- Vanilla skips hidden/obsolete items wherever it enumerates them (forageSystem, ISItemsListViewer).
 -- Fails open: an item that cannot answer stays listed, since hiding real ones is the worse failure.
@@ -58,12 +66,12 @@ function LootSorter.getCategories()
     return list
 end
 
--- Every item's DisplayName (vanilla + mods), deduped and alpha-sorted, for the picker's "Items" view.
--- Same lazy-build-and-cache approach as getCategories. Items are matched by display name (so variants
--- that share a name group together), which is what the picker ticks and the planner routes on.
-function LootSorter.getItemNames()
-    if LootSorter._itemNames then return LootSorter._itemNames end
-    local set, list, fullTypes = {}, {}, {}
+-- PZ's Kahlua sandbox uses pairs for an emptiness check.
+local function hasAny(t) for _ in pairs(t) do return true end; return false end
+
+-- The preset codec uses the original name-to-type mapping, including fixtures already saved by name.
+local function readItemCatalog()
+    local catalog = {names = {}, selectable = {}, fullTypes = {}}
     pcall(function()
         local items = getScriptManager():getAllItems()
         for i = 1, items:size() do
@@ -75,26 +83,45 @@ function LootSorter.getItemNames()
                     fullType = it:getFullName()
                 end)
             end
-            if nm and nm ~= "" and not set[nm] then
-                set[nm] = true
-                list[#list + 1] = nm
-                fullTypes[nm] = fullType   -- first variant wins; they share a name, so they read alike
+            if nm and nm ~= "" then
+                if catalog.fullTypes[nm] == nil then
+                    catalog.fullTypes[nm] = fullType or false
+                end
+                if not debugFixtures[fullType] and not catalog.selectable[nm] then
+                    catalog.selectable[nm] = true
+                    catalog.names[#catalog.names + 1] = nm
+                end
             end
         end
     end)
-    table.sort(list)
-    if #list > 0 then                                  -- cache only a good result; retry next open otherwise
-        LootSorter._itemNames = list
-        LootSorter._itemFullTypes = fullTypes
+    table.sort(catalog.names)
+    -- Cache a populated scan. Before the scripts load, retry on the next read.
+    if hasAny(catalog.fullTypes) then itemCatalog = catalog end
+    return catalog
+end
+
+-- Saved names may no longer be offered by any installed script. Keep checked rows editable.
+function LootSorter.getItemNames(selected)
+    local catalog = itemCatalog or readItemCatalog()
+    if not selected then return catalog.names end
+    local entries
+    for name, checked in pairs(selected) do
+        if checked and type(name) == "string" and name ~= "" and not catalog.selectable[name] then
+            if not entries then
+                entries = {}
+                for i, visible in ipairs(catalog.names) do entries[i] = visible end
+            end
+            entries[#entries + 1] = name
+        end
     end
-    return list
+    if entries then table.sort(entries) end
+    return entries or catalog.names
 end
 
 -- The full type behind a display name, for its icon. Built by getItemNames, so ask for the list first
 -- (the picker always has) -- otherwise this is a miss and the row simply draws without an icon.
 function LootSorter.getItemFullType(name)
-    local fullTypes = LootSorter._itemFullTypes
-    return fullTypes and fullTypes[name] or nil
+    return itemCatalog and itemCatalog.fullTypes[name] or nil
 end
 
 function LootSorter.getDisplayNameForFullType(fullType)
@@ -107,16 +134,15 @@ function LootSorter.getDisplayNameForFullType(fullType)
     return name
 end
 
--- PZ's Kahlua sandbox has no global next(), so emptiness is a pairs check.
-local function hasAny(t) if t then for _ in pairs(t) do return true end end return false end
-
 -- The items belonging to one DisplayCategory: { {name=<display name>, fullType=<full type>}, ... },
 -- alpha-sorted. Deduped by DISPLAY NAME to match getItemNames above -- the picker ticks names and the
 -- planner routes on them, so listing every variant separately would advertise entries you cannot pin.
 -- The whole map is built on first use and cached like the two lists above.
 function LootSorter.getItemsInCategory(category)
-    if not LootSorter._catItems then
-        local byCategory, seen = {}, {}
+    local byCategory = LootSorter._catItems
+    if not byCategory then
+        local seen = {}
+        byCategory = {}
         pcall(function()
             local items = getScriptManager():getAllItems()
             for i = 1, items:size() do
@@ -129,7 +155,7 @@ function LootSorter.getItemsInCategory(category)
                         fullType = it:getFullName()
                     end)
                 end
-                if cat and cat ~= "" and name and name ~= "" then
+                if cat and cat ~= "" and name and name ~= "" and not debugFixtures[fullType] then
                     local key = cat .. "\0" .. name
                     if not seen[key] then
                         seen[key] = true
@@ -143,7 +169,6 @@ function LootSorter.getItemsInCategory(category)
             table.sort(list, function(a, b) return a.name < b.name end)
         end
         if hasAny(byCategory) then LootSorter._catItems = byCategory end   -- cache only a good result
-        return byCategory[category] or {}
     end
-    return LootSorter._catItems[category] or {}
+    return byCategory[category] or {}
 end

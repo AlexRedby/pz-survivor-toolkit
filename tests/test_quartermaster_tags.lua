@@ -579,6 +579,59 @@ do
         'reopening reused stale categories or script projections')
     itemCategories.forScript = forScript
 end
+do
+    local function namedItem(id, name, category, hidden, obsolete)
+        local item = script(name, category, {'fixture'})
+        item.getFullName = function() return id end
+        item.isHidden = function() return hidden == true end
+        item.getObsolete = function() return obsolete == true end
+        return item
+    end
+    local items = {
+        namedItem('Base.DebugFluid', 'WaterSource', 'OC_Snack'),
+        namedItem('Base.TestDebugWater', 'WaterSource', 'OC_Snack'),
+        namedItem('Base.YardstickDEBUG', 'Debug Yardstick', 'DebugOnly'),
+        namedItem('Base.Hat_SantaHatDebug', 'Hat - Santa', 'DebugOnly'),
+        namedItem('Mod.SantaHat', 'Hat - Santa', 'FixtureAccessory'),
+        namedItem('Base.BucketWaterDebug', 'Bucket', 'Tool'),
+        namedItem('Mod.Untranslated', 'Mod.Untranslated', 'Tool'),
+        namedItem('Mod.Hidden', 'Hidden item', 'HiddenCategory', true),
+        namedItem('Mod.Obsolete', 'Obsolete item', 'ObsoleteCategory', false, true),
+    }
+    local test = createFixture(control, ruleApi, {items = {WaterSource = true, ['Removed mod item'] = true},
+        scriptItems = function() return items end})
+    local originalScriptManager = getScriptManager
+    getScriptManager = function() return {getAllItems = getAllItems} end
+    dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/LootSorter_Categories.lua')
+    local picker = test.open()
+    picker:onModeItem(); picker:prerender()
+    assert(find(picker, 'Bucket') and find(picker, 'Hat - Santa') and find(picker, 'Mod.Untranslated'),
+        'catalog lost a recipe input, shared display name or a technical fallback')
+    assert(not find(picker, 'Debug Yardstick') and not find(picker, 'Hidden item') and not find(picker, 'Obsolete item'),
+        'catalog offered a debug fixture, hidden or obsolete item')
+    assert(#LootSorter.getItemsInCategory('DebugOnly') == 0
+        and LootSorter.getItemsInCategory('FixtureAccessory')[1].fullType == 'Mod.SantaHat'
+        and picker.toolkitTagCatalog.groups.DebugOnly.count == 2,
+        'category browsing leaked debug fixtures or changed rule coverage')
+    assert(LootSorter.getItemFullType('WaterSource') == 'Base.DebugFluid'
+        and LootSorter.getItemFullType('Hat - Santa') == 'Base.Hat_SantaHatDebug',
+        'saved presets lost the original name-to-type mapping')
+    assert(find(picker, 'WaterSource') and find(picker, 'Removed mod item'), 'saved names became uneditable')
+    click(picker, 'WaterSource')
+    assert(not picker.selectedItems.WaterSource and not find(picker, 'WaterSource'),
+        'removed debug choice could still be added')
+    picker:onClear(); picker:prerender()
+    assert(not find(picker, 'Removed mod item'), 'clear left an unavailable item selectable')
+
+    local editor = test.edit(picker)
+    editor.selectedItems.WaterSource = true
+    editor:onModeItem(); editor.onlyChecked = true; editor:rebuild()
+    assert(find(editor, 'WaterSource'), 'preset editor lost a saved debug selection')
+    click(editor, 'WaterSource')
+    assert(not editor.selectedItems.WaterSource and not find(editor, 'WaterSource'),
+        'preset editor could not remove a saved debug selection')
+    getScriptManager = originalScriptManager
+end
 OrganizedCategories = nil
 do
     categoryTags.OC_ToyWeapons={'weapon','ranged'}

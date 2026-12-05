@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.101
+
+- Hide reviewed debug-only items in the container item picker and keep saved item selections editable.
+
 ### 0.2.100
 
 - **Fixed:** Sauced Carts can repair a cart with the exact material selected from a backpack. It consumes the material directly from that bag in single-player and in Host.

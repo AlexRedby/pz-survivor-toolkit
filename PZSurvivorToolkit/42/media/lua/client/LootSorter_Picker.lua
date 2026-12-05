@@ -54,7 +54,7 @@ end
 
 -- the list source for the active mode (categories vs item display names)
 function Picker:activeList()
-    if self.mode == "items" then return LootSorter.getItemNames()
+    if self.mode == "items" then return LootSorter.getItemNames(self.selectedItems)
     elseif self.mode == "presets" then return LootSorter.presetNames(LootSorter.getPresetStore())
     elseif Tags.enabled() then
         local catalog = TagPicker.catalog(self)
@@ -660,6 +660,7 @@ function Picker.onRowClick(picker, itemData)
     local key = itemData.key
     if picker.selection[key] then
         picker.selection[key] = nil
+        if picker.mode == "items" then picker.needRebuild = true end
     else
         picker.selection[key] = picker:selectionValue(key)
         AppearanceControls.select(picker, picker.mode, key)
@@ -691,7 +692,7 @@ function Picker:onClear()
         self.toolkitTagRule = Tags.normalizeRule(nil)
         self.toolkitTagRuleTouched = true
     end
-    if self.onlyChecked then self.needRebuild = true end
+    if self.onlyChecked or self.mode == "items" then self.needRebuild = true end
 end
 
 function Picker:onTagView()
