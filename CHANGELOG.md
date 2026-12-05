@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.100
+
+- **Fixed:** Sauced Carts can repair a cart with the exact material selected from a backpack. It consumes the material directly from that bag in single-player and in Host.
+
 ### 0.2.99
 
 - Return the repaired glove box to its original nearby crate after Vehicle Repair Overhaul completes the repair and consumes the tape. Leave it in the inventory if the crate is unavailable.

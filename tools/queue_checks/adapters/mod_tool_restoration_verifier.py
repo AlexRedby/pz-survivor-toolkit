@@ -197,7 +197,78 @@ def repair_evidence_errors(ids, row, selection):
     return []
 
 
+def cart_seed_errors(ids):
+    row = ids['baseline']
+    install = ids['case'] == 'cart-flashlight'
+    cart, material, decoy = row['cart'], row['material'], row['decoy']
+    identities = [ids[key] for key in ('cartId', 'materialId', 'decoyId', 'bagId', 'tailId')]
+    if install:
+        identities.append(ids['partId'])
+    if (any(type(item) is not int or item <= 0 for item in identities)
+            or len(set(identities)) != len(identities)
+            or row['case'] != ids['case'] or row['bagWorn'] is not True
+            or row['primary'] is not False or row['secondary'] is not False or not close(row['water'], 1)
+            or cart['id'] != ids['cartId'] or cart['kind'] != 'SaucedCarts.ShoppingCart'
+            or not 0 < cart['condition'] < cart['max'] or cart['repairs'] != 0 or cart['light'] is not False
+            or material['id'] != ids['materialId'] or material['endpoint'] != 'bag'
+            or decoy['id'] != ids['decoyId']):
+        return ['Wrong cart, hands, worn bag or exact source identity']
+    if install:
+        part = row['part']
+        if (material['kind'] != 'Base.DuctTape' or material['uses'] != 4
+                or part['id'] != ids['partId'] or part['kind'] != 'Base.Torch' or part['endpoint'] != 'bag'
+                or decoy['kind'] != 'Base.Torch' or decoy['endpoint'] != 'root'):
+            return ['Flashlight, spare or tape not seeded in the requested containers']
+    elif (material['kind'] != 'Base.ScrapMetal' or decoy['kind'] != 'Base.ScrapMetal'
+          or decoy['endpoint'] != 'cart' or row['part'] is not False):
+        return ['Nested repair material or cart spare was not seeded']
+    return []
+
+
+def cart_result_errors(ids, result, authority):
+    before, case = ids['baseline'], ids['case']
+    expected = dict(before, water=0, authority=authority)
+    cart = dict(before['cart'])
+    cart.pop('repairs')
+    expected['cart'] = cart
+    if case == 'cart-repair':
+        current = result['cart']['condition']
+        if not cart['condition'] < current <= cart['max']:
+            return ['Cart condition did not improve']
+        cart['condition'] = current
+        expected['material'] = False
+    elif case == 'cart-flashlight':
+        cart['light'] = before['part']['kind']
+        expected.update(cart=cart, part=False, material=dict(before['material'], uses=3))
+    if result != expected:
+        return ['Cart effects, remaining material, spare, hands or location differ']
+    return []
+
+
+def cart_evidence_errors(ids, row, selection):
+    install = ids['case'] == 'cart-flashlight'
+    body = 'ISInstallFlashlightAction' if install else 'ISCartRepairAction'
+    producer = 'SaucedCarts/FlashlightMenu' if install else 'SaucedCarts/RepairMenu'
+    actions = [action['type'] for action in row['actions'] if action['type'] != 'ISQueueActionsAction']
+    stopped = ids['case'] == 'cart-repair-stop'
+    if (row['producer'] != producer or row['bodyType'] != body or row['cartId'] != ids['cartId']
+            or row['selected'] != ids['partId' if install else 'materialId']
+            or row['editor'] is not selection['options'].get('queue_editor_enabled', True)
+            or row['before'] != ids['baseline'] or row['bodyProgress'] is not True or row['bodyDuration'] <= 1
+            or row['tailProgress'] is not True
+            or actions != ([body] if stopped else [body, 'ISDrinkFluidAction'])
+            or row['diagnostics']['transfers'] or row['diagnostics']['blocked']):
+        return ['Exact native menu action, progress or independent tail differs']
+    if install and (row['attachment'] != 'Base.DuctTape' or row['dose'] != 1):
+        return ['Wrong flashlight mounting material or debit']
+    if stopped and (not 0 < row['interrupted'] < 1 or row['atStop'] != ids['baseline']):
+        return ['Repair was not interrupted before any cart or material effect']
+    return []
+
+
 def seed_errors(ids):
+    if ids.get('case', '').startswith('cart-'):
+        return cart_seed_errors(ids)
     if ids.get('case', '').startswith('repair-'):
         return repair_seed_errors(ids)
     if ids.get('case', '').startswith('animal-'):
@@ -257,6 +328,8 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids.get('case', '').startswith('cart-'):
+        return cart_result_errors(ids, result, authority)
     if ids['case'].startswith('repair-'):
         return repair_result_errors(ids, result, authority)
     if ids['case'].startswith('animal-hook-'):
@@ -358,6 +431,8 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case', '').startswith('cart-'):
+        return cart_evidence_errors(ids, row, selection)
     if ids['case'].startswith('repair-'):
         return repair_evidence_errors(ids, row, selection)
     if ids.get('case', '').startswith('animal-'):

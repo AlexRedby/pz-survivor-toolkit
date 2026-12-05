@@ -21,6 +21,8 @@ CASES += ['animal-lure', 'animal-lure-stop']
 CASES += ['animal-slaughter', 'animal-slaughter-stop', 'animal-slaughter-unarmed']
 CASES += ['repair-complete', 'repair-deplete', 'repair-stop', 'repair-explicit', 'repair-world-complete', 'repair-world-removed', 'repair-floor-complete', 'repair-floor-full', 'repair-vro-world']
 
+CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
+
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],

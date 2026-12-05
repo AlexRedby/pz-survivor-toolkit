@@ -22,6 +22,7 @@ local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
+    if case:match('^cart%-') then return require 'QueueCartRestorationClient' end
     if case:match('^repair%-') then return require 'QueueInventoryRepairClient' end
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
     if case:match('^animal%-trough') then return require 'QueueTroughRestorationClient' end
@@ -115,7 +116,7 @@ local function produce()
  local player=getPlayer();local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks()
  evidence=evidence or{case=ids.case,editor=editor(),before=F.snapshot(state),actions={},bodyProgress=false,tailProgress=false,editorTicks=0}
  local result;phase='producing'
- if animalCase() or string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
+ if animalCase() or ids.case:match('^cart%-') or string.sub(ids.case,1,9)=='worksite-' or require('QueueWeaponUpgradeRestoration').bulk(ids.case)or string.sub(ids.case,1,8)=='fishing-'or ids.case=='firearm-smart-reload'or require('QueueFirearmRestoration').grouped(ids.case)then result=clientModule().produce(state,evidence)
  else Operations.run(function()result=clientModule().produce(state,evidence)end)end
  if result==false then phase='prepared';return end
  if type(result)=='table'then for key,value in pairs(result)do evidence[key]=value end end

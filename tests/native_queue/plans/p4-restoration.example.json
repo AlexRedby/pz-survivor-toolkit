@@ -455,9 +455,35 @@
       "options": {
         "mp_host": true
       }
+    },
+    {
+      "id": "sauced-cart-work-sp",
+      "suite": "mod-tool-restoration",
+      "case": "cart-repair,cart-flashlight,cart-repair-stop",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "sauced-cart-work-host",
+      "suite": "mod-tool-restoration",
+      "case": "cart-repair,cart-flashlight,cart-repair-stop",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
     }
   ],
   "sets": {
+    "sauced-cart-work": ["sauced-cart-work-sp", "sauced-cart-work-host"],
     "vro-glovebox-return": ["vro-glovebox-return-sp", "vro-glovebox-return-host"],
     "cleanui-repair": [
       "cleanui-repair-sp",
