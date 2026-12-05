@@ -1201,69 +1201,6 @@
       "gates": []
     },
     {
-      "id": "winter-base-and-jeep-additions",
-      "title": "Winter, base and Jeep additions",
-      "todo": "TODO.md#winter-base-and-jeep-additions",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, inspect snow/wetness, clothing/cart visuals, light insects/performance, Jeep behavior and furniture contents; retain reload and second-player checks."
-      ]
-    },
-    {
-      "id": "new-music-selection",
-      "title": "New Music selection",
-      "todo": "TODO.md#new-music-selection",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, use an audible two-player session for loot, both cassette sides, controls/batteries, transitions, reload, performance and TVRadio coexistence; the silent runner cannot qualify playback."
-      ]
-    },
-    {
-      "id": "open-jackets-selection",
-      "title": "Open Jackets selection",
-      "todo": "TODO.md#open-jackets-selection",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, inspect clothing and insulation integrations, reload and second-player synchronization."
-      ]
-    },
-    {
-      "id": "vehicle-repair-overhaul-verification",
-      "title": "Vehicle Repair Overhaul verification",
-      "todo": "TODO.md#vehicle-repair-overhaul-verification",
-      "jobs": [],
-      "gates": [
-        "Use both VRO/VSO modules from the current complete source lock, then add real repair/salvage materials/XP/fuel, reload and peer checks; review sandbox-key mismatch and empty/evacuate owned vehicles before removal."
-      ]
-    },
-    {
-      "id": "vehicle-aim-roof-fix-verification",
-      "title": "Vehicle aim roof fix verification",
-      "todo": "TODO.md#vehicle-aim-roof-fix-verification",
-      "jobs": [],
-      "gates": [
-        "Use CarRoofFix from the current complete source lock, then inspect RMB release/seats/armed aiming and a second view; preserve heavy/spear/chainsaw controls."
-      ]
-    },
-    {
-      "id": "nicks-turn-off-fridges-selection",
-      "title": "Nick's Turn Off Fridges selection",
-      "todo": "TODO.md#nicks-turn-off-fridges-selection",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, test unplug/replug, cooling, fuel, reload and peers with real appliances; restore all appliances before removing the mod."
-      ]
-    },
-    {
-      "id": "selected-qol-additions",
-      "title": "Selected QoL additions",
-      "todo": "TODO.md#selected-qol-additions",
-      "jobs": [],
-      "gates": [
-        "After the requested installation decision, inspect skill/recipe tooltips, foraging modifiers/radius and construction/bulb/power/dismantling/peer behavior for the three selected additions."
-      ]
-    },
-    {
       "id": "vanilla-vehicle-visuals",
       "title": "Vanilla vehicle visuals",
       "todo": "tests/native_queue/README.md#driving-diagnostics-and-remote-vehicle-visuals",

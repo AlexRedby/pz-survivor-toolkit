@@ -104,11 +104,6 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 | Menu Host with two EN/RU clients | Warehouse edits, Wishlist, retention, remote vehicle/cart views and joining-client cases | Single-client fixtures need explicit role/topology support; until then retain a qualified one-client Host group. |
 | Save/reload continuation | Compatible persistence checks from a verified stopped seed | Real save/quit, sealed export/copy and restart remain required. Preserve identities and exact pack/build; reuse worlds only where the suite contract supports it. |
 | Controls and external environments | Compatible controls within each unchanged mode/platform | Native/queue-disabled modes, loader inheritance controls, macOS/Linux qualification and real WAN reproduction remain distinct. |
-| Conditional mod/manual checks | Source-resolved installed additions, visual inspections and catalogue browsing | Keep installation decisions and missing inputs explicit. The normal silent runner cannot prove audible music playback; use an appropriate requested audio-check session. |
-
-## Physical progression block
-
-- [ ] Verify Standardized Experience with all seven features at upstream defaults and the complete B42.21 pack in isolated SP/menu Host saves: actual physical/movement XP, Aiming and Reloading replacement rewards below/above level 5, Host settings after reopening/reloading, and joining-client synchronization.
 
 ## Vehicle and cart block
 
@@ -117,30 +112,6 @@ Group compatible visual checks around prepared vehicles. Keep speed/healing meas
 ### Cart motion full-pack compatibility
 
 - [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
-
-## Selected-mod block with input and installation gates
-
-Prepare fixtures before launch where possible; add them to compatible inventory/vehicle/Host sessions only after their source and installation prerequisites are met. Keep all reload and second-player requirements.
-
-### Winter, base and Jeep additions
-
-- [ ] After installation is requested, check snow/wetness and Open Jackets/VVA/cart visuals, exterior-light insects and performance, Jeep parts/animations/lighting/repair/towing, and furniture movement with exact container contents and Quartermaster designations in isolated full-pack macOS B42.21 SP/Host saves. Check reload and the second player's view/state; author declarations and selection checks do not establish runtime compatibility.
-
-### New Music selection
-
-- [ ] After installation is requested, check base New Music OST loot and audible playback on both cassette sides, device controls/batteries, ground-to-hand transitions, reload, UI performance and TV & Radio ReInvented coexistence in isolated full-pack macOS B42.21 SP/Host saves; verify a second player hears synchronized playback. Author claims do not establish full-pack compatibility.
-
-### Open Jackets selection
-
-- [ ] After installation is requested, check clothing open/roll/restore, insulation/protection and Better Clothing Info/Tidy Up Meister interaction, reload and second-player synchronization in isolated full-pack macOS B42.22 SP/Host saves. Selection and author support claims do not establish runtime compatibility.
-
-### Nick's Turn Off Fridges selection
-
-- [ ] After installation is requested, check unplug/replug, cooling/thawing, generator fuel demand, reload persistence and second-player state in isolated full-pack macOS B42.21 SP/Host saves. Plug all test appliances back in before removing the mod. Author Host support and reported fixes do not establish compatibility with this set.
-
-### Selected QoL additions
-
-- [ ] After installation is requested, check the two selected additions in isolated full-pack macOS B42.21 SP/Host saves: skill and recipe tooltips alongside the selected trait-description mod, and foraging modifiers/radius. Custom Light Switch is deferred in the mod catalog and excluded from this gate. Author claims do not establish compatibility with this selected set.
 
 ## Reproductions requiring missing inputs or specific peers
 
@@ -171,7 +142,6 @@ Capture these during relevant campaign launches rather than adding an unrelated 
 - [ ] Check the owner viewport when the display wakes between the automatic fallback launch and the arrival of a second Host window. After desktop recovery the owner measured 864×900 against the prepared 1600×900. Verify both windows in their test workspace at the prepared size before gameplay.
 - [ ] Resolve intermittent empty AeroSpace observations under the normal `auto` policy using the pre-cleanup `desktop-incident.json` on recurrence. Routed windows have become undiscoverable after bootstrap/world readiness, during shared-storage work and near the end of a cart injury bank; an imported-base ground-highlight control also failed before measurement. One cart failure closely followed automatic display sleep/session lock; another had no matching event and its expected native window left its space only when the client connection closed. Successful retries do not establish a fix. A pending-Equip SP control also lost its routed window before readiness after a verified awake-to-asleep display transition; the same owned window remained in CoreGraphics, AXWindowID was unavailable and the bounded stack sampler timed out. Treat that stack as unknown. Compare saved last verified placement, failed CLI result, process liveness and owned-PID CoreGraphics/display/session metadata before selecting recovery. Two fresh inventory-render captures reproduced the empty AeroSpace result while CoreGraphics still reported the same owned window on screen, the process remained alive and the display was awake; each last verified placement was two seconds earlier. A subsequent capture also returned no owned window from both all-window and exact-workspace queries, excluding a simple monitor-filter explanation. Later Quartermaster incidents instead timed out in the CLI while the same owned native window and awake display remained observable; keep successful-empty and timeout cases distinct. On recurrence, inspect the incident's independently captured owned-PID AXWindows/AXMinimized/error codes and main/Cocoa stack, and correlate relevant AeroSpace registration messages before selecting a fix. Timeout or denied diagnostic data must remain unknown; successful diagnostics do not clear the original isolation failure. The installed AeroSpace version still matches the incident version; upstream issue https://github.com/nikitabobko/AeroSpace/issues/1615 describes a possible blocking-refresh mechanism, not a confirmed cause of these cases. CoreGraphics existence alone does not establish AeroSpace placement; minimized windows can also be absent from workspace listings. Keep PID/window/desktop guards and avoid blind retries or display-state changes. `--monitor all` already includes hidden workspaces. In a later menu-Host cart run, a PID query returned empty before fixture setup and the subsequent all-window and exact-workspace queries both found the original window in PZ-TEST. CoreGraphics and AX confirmed its identity during the incident.
 
-- [ ] Diagnose menu Host losing its coop master during gameplay. The server logged `Coop master is not responding, terminating` and saved and exited during a vehicle siphoning batch after earlier cases completed. Capture both sides of the heartbeat around the next occurrence and determine why communication stops.
 - [ ] Diagnose intermittent native menu-Host startup stalls before first stdout or after ZombieBuddy premain output but before engine logs. B42.21 `CoopMaster.watchServer()` destroys an unresponsive child after 20 seconds; the observed `Stream closed` is downstream termination evidence, not the established cause of the stall. On recurrence use the bounded owned-child argv/stderr/exit capture (`server-startup-diagnostics.json`, `server-stderr.log`) and a bounded pre-readiness OS thread observation to locate the failure; `jcmd Thread.print` could not attach in one observed case. Instant exits before the owner's first live-child poll remain diagnostically unsupported. Preserve native stdout/readiness, watchdog, ownership and cleanup guards; successful retries do not establish a fix.
 
 ## Development-gated additions to this campaign
