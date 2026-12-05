@@ -1020,11 +1020,16 @@ local function wringControls(client)
         if options.p4==false then assert(#state.borrowings==0)end
     end
 end
+local function wringEditorOff(client)
+    wringReturn(client,true)
+    wringIndependentPair(client,true)
+    wringIndependentPair(client,false)
+end
 for _,entry in ipairs({{'native-return',nativeReturn},{'pending-keep',pendingKeep},
     {'return-failure',returnFailure},{'provider-controls',controls},
     {'wring-return',wringReturn},{'wring-keep',wringKeep},{'wring-refusal',wringRefusal},
     {'wring-provider-controls',wringControls},
-    {'wring-editor-off',function(client)wringReturn(client,true);wringIndependentPair(client,true);wringIndependentPair(client,false)end}})do
+    {'wring-editor-off',wringEditorOff}})do
     for _,client in ipairs({false,true})do
         entry[2](client)
         if entry[1]=='native-return'or entry[1]=='pending-keep'or entry[1]=='return-failure'then entry[2](client,true)end

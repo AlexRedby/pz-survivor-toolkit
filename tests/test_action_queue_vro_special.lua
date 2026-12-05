@@ -690,6 +690,10 @@ end
 
 if TestCoverage then
  TestCoverage('source-contract','passed')
- TestCoverage('p4-controls',P4TidySource and 'passed'or 'skipped',P4TidySource and nil or 'Requires --p4-source.')
+ if P4TidySource then
+  TestCoverage('p4-controls','passed')
+ else
+  TestCoverage('p4-controls','skipped','Requires --p4-source.')
+ end
 end
 print('PASS actual VRO special menus/actions, authoritative heater/lightbar debit, exact lightbar screwdriver and engine wrench return and hand-model isolation, cancellation, later intent and selected P4 returns')

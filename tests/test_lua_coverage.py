@@ -275,59 +275,73 @@ class LuaCoverageTests(unittest.TestCase):
 class CoverageConsumerTests(unittest.TestCase):
     """The migrated scripts must keep declarations, receipts and syntax aligned."""
 
-    def receipt_outcomes(self, name, source):
-        receipt = re.compile(r'''TestCoverage\(\s*(?:(['"])([^'"]*)\1|(\w+))\s*,\s*(['"])([^'"]*)\4(?=\s*[,\)])''')
+    literal_id = r"""(?:'[\w-]+'|"[\w-]+")"""
+    lua_name = r'[A-Za-z_]\w*'
+
+    @staticmethod
+    def literal_table(row):
+        return rf'\{{\s*{row}(?:\s*,\s*{row})*\s*,?\s*\}}'
+
+    def table_ids(self, table):
+        ids = [quoted[1:-1] for quoted in re.findall(self.literal_id, table)]
+        self.assertTrue(0 < len(ids) <= 32)
+        self.assertEqual(len(ids), len(set(ids)), 'Receipt IDs in a finite loop must be unique')
+        return ids
+
+    def skipped_loop_ids(self, source, receipt):
+        table = self.literal_table(self.literal_id)
+        prelude = re.search(
+            rf'(?m)^local checks[ \t]*=[ \t]*(?P<table>{table})[ \t]*\n'
+            r'if [^\n]+then[ \t]*\n'
+            r'[ \t]+for _,\s*id in ipairs\(\s*checks\s*\)\s*do[ \t]*\n'
+            r'[ \t]+if TestCoverage then (?P<call>TestCoverage\s*\(\s*id\s*,\s*'
+            r"""(?:'skipped'|"skipped")\s*,\s*(?P<reason>'[^'\n]*'|"[^"\n]*")\))\s*end[ \t]*\n"""
+            r'[ \t]+end[ \t]*\n[ \t]+return[ \t]*\nend\b', source)
+        self.assertIsNotNone(prelude, 'Dynamic skip needs a bounded literal checks loop and an early return')
+        self.assertEqual(receipt.start(), prelude.start('call'))
+        self.assertTrue(prelude['reason'][1:-1].strip(), 'A skip needs a nonempty reason')
+        return self.table_ids(prelude['table'])
+
+    def passed_loop_ids(self, source, producer, receipt):
+        variable, bracket, _ = producer.partition('[')
+        variable = variable.strip()
+        pattern = re.escape(variable)
+        # Indexed rows pair a literal receipt ID with a named case callback.
+        row = rf'\{{\s*{self.literal_id}\s*,\s*{self.lua_name}\s*\}}' if bracket else self.literal_id
+        table = self.literal_table(row)
+        loops = re.finditer(
+            rf'(?ms)^for\s+_,\s*{pattern}\s+in\s+ipairs\(\s*(?P<table>{table})\s*\)\s*do[ \t]*\n'
+            r'(?P<body>.*?)^end\b', source)
+        owners = [loop for loop in loops if loop.start('body') <= receipt.start() < loop.end('body')]
+        self.assertEqual(len(owners), 1, 'Dynamic pass needs a bounded literal loop for its ID')
+        owner, = owners
+        self.assertNotRegex(owner['body'], rf'\b{pattern}(?:\s*\[\s*1\s*\])?\s*=(?!=)')
+        self.assertNotRegex(owner['body'], rf'\b(?:local|for)\s+(?:{self.lua_name}\s*,\s*)*{pattern}\b')
+        return self.table_ids(owner['table'])
+
+    def receipt_outcomes(self, source):
+        receipt = re.compile(
+            rf'''\bTestCoverage\s*\(\s*(?:(?P<quote>['"])(?P<id>[^'"]*)(?P=quote)'''
+            rf'''|(?P<producer>{self.lua_name}(?:\s*\[\s*1\s*\])?))\s*,\s*'''
+            r'''(?P<state_quote>['"])(?P<state>[^'"]*)(?P=state_quote)(?=\s*[,\)])''')
         matches = list(receipt.finditer(source))
         self.assertEqual(len(matches), len(re.findall(r'\bTestCoverage\s*\(', source)),
                          'Every receipt needs a supported ID producer and a literal state')
-        outcomes, dynamic = {}, []
+        outcomes = {}
         for match in matches:
-            if match[2] is not None:
-                outcomes.setdefault(match[2], set()).add(match[5])
+            if match['id'] is not None:
+                ids = [match['id']]
+            elif match['state'] == 'passed':
+                ids = self.passed_loop_ids(source, match['producer'], match)
             else:
-                dynamic.append((match[3], match[5]))
-        if dynamic:
-            # The composition bank has a finite skipped list and one passed
-            # receipt inside a literal mode loop. Resolve those actual producers
-            # rather than requiring duplicate literal receipts in the Lua test.
-            self.assertEqual(name, 'test_action_queue_borrowing_composition.lua')
-            self.assertEqual(dynamic, [('id', 'skipped'), ('mode', 'passed')])
-            lua = LuaRuntime(unpack_returned_tuples=True)
-            # Only ipairs and the receipt sink are available. A missing early
-            # return cannot read files, load project code or fake bound inputs.
-            execute = lua.eval('''function(source)
-                local receipts={}
-                local function sink(id,state,reason)
-                    receipts[#receipts+1]={id=id,state=state,reason=reason}
-                end
-                local body=assert(loadstring(source))
-                setfenv(body,{ipairs=ipairs,TestCoverage=sink})
-                body()
-                return receipts
-            end''')
-            receipts = execute(source)
-            skipped = [(receipts[i]['id'], receipts[i]['state'], receipts[i]['reason'])
-                       for i in range(1, len(receipts) + 1)]
-            self.assertEqual(len(skipped), len({row[0] for row in skipped}))
-            for identifier, state, reason in skipped:
-                self.assertEqual(state, 'skipped')
-                self.assertTrue(isinstance(reason, str) and reason.strip())
-                outcomes.setdefault(identifier, set()).add(state)
-            loops = re.finditer(r"(?ms)^for _,mode in ipairs\((\{[^}\n]+\})\)do\n(.*?)^end\b", source)
-            passed = [match for match in loops if re.search(r"TestCoverage\(\s*mode\s*,\s*['\"]passed['\"]\)", match[2])]
-            self.assertEqual(len(passed), 1, 'Dynamic pass receipt needs one bounded literal mode loop')
-            literal = passed[0][1]
-            ids = re.findall(r'''(['"])([\w-]+)\1''', literal)
-            remainder = re.sub(r'''(['"])[\w-]+\1''', '', literal)
-            self.assertRegex(remainder, r'^\{[\s,]*\}$', 'Mode enumeration must contain only literal receipt IDs')
-            self.assertTrue(0 < len(ids) <= 32)
-            self.assertEqual(len(ids), len({identifier for _, identifier in ids}))
-            for _, identifier in ids:
-                outcomes.setdefault(identifier, set()).add('passed')
+                self.assertEqual((match['producer'], match['state']), ('id', 'skipped'))
+                ids = self.skipped_loop_ids(source, match)
+            for identifier in ids:
+                outcomes.setdefault(identifier, set()).add(match['state'])
         return outcomes
 
     def assert_receipts(self, name, source, expected):
-        outcomes = self.receipt_outcomes(name, source)
+        outcomes = self.receipt_outcomes(source)
         self.assertEqual(set(expected), set(outcomes))
         for values in outcomes.values():
             self.assertIn('passed', values)
@@ -350,18 +364,62 @@ class CoverageConsumerTests(unittest.TestCase):
                     continue
                 self.assert_receipts(name, source, expected)
 
-    def test_dynamic_receipt_ids_and_states_are_checked_without_source_inputs(self):
+    def test_literal_mode_receipt_ids_and_states_are_checked(self):
         root = Path(__file__).resolve().parents[1]
         name = 'test_action_queue_borrowing_composition.lua'
         source = (root / 'tests' / name).read_text()
         expected = set(run_tests.SOURCE_CHECKS[name])
-        self.assertEqual(set(self.receipt_outcomes(name, source)), expected)
+        self.assertEqual(set(self.receipt_outcomes(source)), expected)
         changed_modes = source.replace("ipairs({'plain','singleton-guarded','merge-preserving'})", "ipairs({'unknown','singleton-guarded','merge-preserving'})", 1)
-        self.assertNotEqual(set(self.receipt_outcomes(name, changed_modes)), expected)
+        self.assertNotEqual(set(self.receipt_outcomes(changed_modes)), expected)
         for changed in (source.replace("TestCoverage(mode,'passed')", "TestCoverage(mode,'failed')"),
                         source.replace("TestCoverage(id,'skipped'", "TestCoverage(id,'passed'")):
             with self.assertRaises(AssertionError):
-                self.receipt_outcomes(name, changed)
+                self.receipt_outcomes(changed)
+
+    def test_indexed_receipts_use_the_enclosing_literal_rows(self):
+        name = 'test_action_queue_restoration_composition.lua'
+        source = Path(__file__).with_name(name).read_text()
+        expected = run_tests.SOURCE_CHECKS[name]
+        row = "{'native-return',nativeReturn}"
+        receipt = "if TestCoverage then TestCoverage(entry[1],'passed')end"
+        changed_id = source.replace(row, "{'unknown',nativeReturn}", 1)
+        for label, changed in (
+                ('unknown ID', changed_id),
+                ('duplicate ID', source.replace(row, "{'pending-keep',nativeReturn}", 1)),
+                ('computed ID', source.replace(row, "{makeId(),nativeReturn}", 1)),
+                ('wrong column', source.replace("TestCoverage(entry[1],'passed')", "TestCoverage(entry[2],'passed')", 1)),
+                ('outside loop', source.replace(f'    {receipt}\nend', f'end\n{receipt}', 1)),
+                ('ID reassignment', source.replace(receipt, f"entry[1]='unknown'\n    {receipt}", 1))):
+            self.assertNotEqual(changed, source)
+            with self.subTest(change=label), self.assertRaises(AssertionError):
+                self.assert_receipts(name, changed, expected)
+
+    def test_finite_skip_lists_emit_all_declared_receipts_without_sources(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        execute = lua.eval('''function(source, record)
+            local body=assert(loadstring(source))
+            setfenv(body,{ipairs=ipairs,TestCoverage=record})
+            body()
+        end''')
+        for name in ('test_action_queue_borrowing_composition.lua',
+                     'test_action_queue_restoration_composition.lua', 'test_action_queue_smart_radial_alarm.lua'):
+            with self.subTest(test=name):
+                coverage = run_tests._Coverage(name)
+                execute(Path(__file__).with_name(name).read_text(), coverage.record)
+                self.assertEqual(set(coverage.completed), set(run_tests.SOURCE_CHECKS[name]))
+                self.assertTrue(all(row['status'] == 'skipped' for row in coverage.results()))
+
+    def test_finite_skip_receipt_requires_a_reason_and_early_return(self):
+        name = 'test_action_queue_smart_radial_alarm.lua'
+        source = Path(__file__).with_name(name).read_text()
+        for changed in (
+                source.replace("local checks={'radial-contract','p4-controls'}", "local checks=makeIds()", 1),
+                source.replace('    return\nend', 'end', 1),
+                source.replace('Native, P4 and Smart Radial Workshop sources are required.', '   ', 1)):
+            self.assertNotEqual(changed, source)
+            with self.assertRaises(AssertionError):
+                self.assert_receipts(name, changed, run_tests.SOURCE_CHECKS[name])
 
     def test_mandatory_input_tests_need_pass_receipts_without_fake_skips(self):
         name = 'required.lua'
