@@ -245,20 +245,10 @@ local function selectedInputs(action)
     end
     return #selected>0 and selected or nil
 end
--- The loot window checks canReachTo and safehouse permission in addition
--- to adjacency. A floor projection or a bag inside a crate is not a fixed source.
 local function fixedSource(source, actor)
     local adapters = Toolkit.ActionQueueItemEditAdapters
-    if not adapters or not Proof.closure(adapters.worldContainer, 'ActionQueueItemEditAdapters.lua') then return end
-    local chain = adapters.worldContainer(source, actor)
-    if not chain or #chain ~= 1 or chain[1] ~= source then return end
-    local square = source:getSourceGrid()
-    local here = actor:getCurrentSquare()
-    if getCell():getGridSquare(square:getX(), square:getY(), square:getZ()) ~= square
-        or not here or here ~= square and not here:canReachTo(square)
-        or not actor:canAccessContainer(source)
-        or isClient() and not SafeHouse.isSafehouseAllowLoot(square, actor) then return end
-    return source:getParent(), square
+    if not adapters or not Proof.closure(adapters.fixedStorage, 'ActionQueueItemEditAdapters.lua') then return end
+    return adapters.fixedStorage(source, actor)
 end
 
 local function capture(action)

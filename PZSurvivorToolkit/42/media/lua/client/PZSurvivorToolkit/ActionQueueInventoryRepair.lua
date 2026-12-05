@@ -40,8 +40,11 @@ local function sameTarget(item, target)
         and (isClient() or item == target.object)
 end
 
-local function bindingFor(callback, current, class, target)
+local function bindingFor(callback, current, class, target, fixedStorage)
     local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods}
+    binding.worldSource = function(source, actor)
+        if source == target.source then return fixedStorage(source, actor) end
+    end
     binding.preparation = function(action)
         if action.Type == 'ISQueueActionsAction' then
             local approach = Toolkit.ActionQueueApproach
@@ -94,12 +97,16 @@ function Repair.install()
     if installed then return installed() end
     local menu, class, helper, scrap = ISInventoryPaneContextMenu, ISFixAction, CleanUI_FixingHelper, Toolkit.ActionQueueWorldScrap
     local callback, approach = menu and menu.onFix, Toolkit.ActionQueueApproach
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    local fixedStorage = adapters and adapters.fixedStorage
     if not class or not helper or not scrap or not Proof.closure(callback,menuFile)
         or type(getFirstLineOfClosure) ~= 'function' or getFirstLineOfClosure(callback) ~= 2904
         or not Proof.closure(menu.transferIfNeeded,menuFile) or getFirstLineOfClosure(menu.transferIfNeeded) ~= 2263
         or not Proof.closure(helper.getSafeFixing,'CleanUI_FixingHelper.lua')
         or not Proof.closure(scrap.inventoryRepair,'ActionQueueWorldScrap.lua')
         or not approach or not Proof.closure(approach.isContainer,'ActionQueueApproach.lua')
+        or not Proof.closure(fixedStorage,'ActionQueueItemEditAdapters.lua')
+        or not Proof.closure(adapters.worldContainer,'ActionQueueItemEditAdapters.lua')
         or not getActivatedMods():contains('CleanUI') or getActivatedMods():contains('P4TidyUpMeister') then return false end
     for _, key in ipairs(methods) do if not Proof.closure(class[key],'ISFixAction.lua') then return false end end
     for _, entry in ipairs({
@@ -111,7 +118,9 @@ function Repair.install()
     local watch = Proof.captureBindings({
         {owner=_G,keys={'ISInventoryPaneContextMenu','ISFixAction','CleanUI_FixingHelper','getSpecificPlayer','getActivatedMods'}},
         {owner=class,keys=methods},{owner=helper,keys={'getSafeFixing','getSafeFixes'}},
-        {owner=menu,keys={'transferIfNeeded'}},{owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueApproach'}},
+        {owner=menu,keys={'transferIfNeeded'}},
+        {owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueApproach','ActionQueueItemEditAdapters'}},
+        {owner=adapters,keys={'fixedStorage','worldContainer'}},
         {owner=approach,keys={'isContainer'}},
         {owner=scrap,keys={'inventoryRepair'}},
     })
@@ -142,14 +151,14 @@ function Repair.install()
         end
         if not hasSource then return end
         return {object=item,id=item:getID(),kind=item:getFullType(),fixing=fixing,fixer=fixer,
-            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs}
+            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs,source=item:getContainer()}
     end
     wrapper = function(item, player, fixingNum, fixerNum, vehiclePart, ...)
         local actor = getSpecificPlayer(player)
         if not vehiclePart and item and actor and Toolkit.Settings.automaticRestoration(actor) and current() then
             local ok, target = pcall(selectRepair,actor,item,fixingNum,fixerNum)
             if ok and target then
-                return scrap.inventoryRepair(callback,actor,target,bindingFor(callback,current,class,target),
+                return scrap.inventoryRepair(callback,actor,target,bindingFor(callback,current,class,target,fixedStorage),
                     item,player,fixingNum,fixerNum,vehiclePart,...)
             end
         end

@@ -267,6 +267,9 @@ tick();advance(31000);tick();assert(#transfers==0 and data.created:get(0):getCon
                        'setRole(true,false);safehouseAllowed=false'):
             with self.subTest(change=change):
                 self.setUp()
+                self.run_lua("ISBaseTimedAction={};ISTransferAction={};ISDrinkFluidAction={};ISEatFoodAction={};"
+                             "registerModule('PZSurvivorToolkit/ActionQueueWeights', {})")
+                self.run_lua((LUA / 'client/PZSurvivorToolkit/ActionQueueItemEditAdapters.lua').read_text())
                 self.run_lua('''
 local box=container(false)
 local square={getX=function() return 1 end,getY=function() return 0 end,getZ=function() return 0 end}
@@ -283,7 +286,7 @@ function box:getParent() return self.parent end
 function box:getSourceGrid() return square end
 function box:isItemAllowed() return self.allowed end
 function root:isRemoveItemAllowed() return true end
-PZSurvivorToolkit.ActionQueueItemEditAdapters={worldContainer=function(c) if c==box then return {c} end end}
+PZSurvivorToolkit.ActionQueueItemEditAdapters.worldContainer=function(c) if c==box then return {c} end end
 local action,data=makeAction(recipe('UnpackBoxOfAdhesiveBandages',true),{item(1,'Base.Input',box)})
 action.outputCount=2
 local constructor=ISInventoryTransferAction.new

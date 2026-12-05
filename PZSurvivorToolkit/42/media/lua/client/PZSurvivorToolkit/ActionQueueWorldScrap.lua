@@ -883,9 +883,9 @@ local function observe(action)
             or not policy.isOrdinaryTransfer(action) or actor:isEquipped(item) then return end
         local worldParent,worldSquare
         if not policy.isCarriedContainer(source,actor) then
-            if episode.mode~='vehiclePart' and episode.mode~='petrol'
-                and (episode.mode~='deviceFuel' or not episode.target.binding.worldSource) then return end
-            worldParent=episode.target.binding.worldSource(source,actor)
+            local binding=episode.target.binding
+            if not binding or not binding.worldSource then return end
+            worldParent=binding.worldSource(source,actor)
             if not worldParent then return end
             worldSquare=worldParent:getSquare()
         end
@@ -1375,7 +1375,8 @@ local function notEquipped(episode,loan)
     -- compared against the canonical root member cannot see that grip.
     if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
         and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
-    if episode.deviceFuelBatch and item and not loan.source:hasRoomFor(episode.actor,item) then return false end
+    if item and (episode.deviceFuelBatch or episode.mode=='inventoryRepair' and loan.worldParent)
+        and not loan.source:hasRoomFor(episode.actor,item) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
 local function groundOutputGrips(episode)
@@ -1578,7 +1579,7 @@ end
 
 function Scrap.inventoryRepair(callback,actor,target,binding,...)
     local source='ActionQueueInventoryRepair.lua'
-    if not Proof.closure(binding.keepItem,source) then return callback(...) end
+    if not Proof.closure(binding.keepItem,source) or not Proof.closure(binding.worldSource,source) then return callback(...) end
     return runBoundTool('inventoryRepair',source,callback,actor,target,binding,...)
 end
 

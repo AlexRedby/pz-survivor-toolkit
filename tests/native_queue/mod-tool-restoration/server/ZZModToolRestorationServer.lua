@@ -43,6 +43,17 @@ end
 Events.OnClientCommand.Add(function(module,command,player,args)
  if module~='ModToolRestorationTest'then return end
  local ok,reason=pcall(function()
+  if command=='RemoveRepairStorage'then
+   assert(state and state.player==player and state.ids.case=='repair-world-removed'
+    and args.case==state.ids.case and not pending and not state.removedRepairStorage,'unexpected repair crate removal')
+   local before=assert(F.snapshot(state))
+   assert(before.worldPresent and before.target.container=='root'
+    and before.target.condition==state.ids.baseline.target.condition and before.target.repairs==0,
+    'repair crate removal did not follow pickup and precede repair')
+   assert(F.module(state.ids.case).removeStorage(state),'authority did not remove the empty repair crate')
+   state.removedRepairStorage=true
+   return
+  end
   if command=='StatsObserved'then
    assert(state and state.player==player and statDelay and statDelay.held and not statDelay.observed and args.case==state.ids.case and args.inputId==state.ids.inputId and math.abs(args.amount-.3)<.0001 and args.container=='root'and args.tailStarted==false,'medical pending native debit observation differs')
    statDelay.observed=args;return

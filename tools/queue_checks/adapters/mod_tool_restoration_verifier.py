@@ -73,12 +73,17 @@ def animal_verifier(case):
 
 def repair_seed_errors(ids):
     base = ids['baseline']
-    if (len({ids[k] for k in ('bagId','otherBagId','inputId','tapeId','tailId')}) != 5
-            or base['target']['id'] != ids['inputId'] or base['target']['kind'] != 'Base.GloveBox1'
+    world = ids['case'].startswith('repair-world-')
+    if world and (set(ids.get('world', {})) != {'x', 'y', 'z', 'index'}
+                  or any(type(value) is not int for value in ids['world'].values()) or ids['world']['index'] < 0):
+        return ['CleanUI repair exact storage identity missing']
+    if (base.get('worldPresent', False) is not world
+            or len({ids[k] for k in ('bagId','otherBagId','inputId','tapeId','tailId')}) != 5
+            or base['target']['id'] != ids['inputId'] or base['target']['kind'] != ('Base.Shotgun' if world else 'Base.GloveBox1')
             or base['target']['condition'] <= 0 or base['target']['repairs'] != 0
-            or base['target']['container'] != 'bag'
-            or base['tape'] != dict(id=ids['tapeId'], kind='Base.DuctTape', container='other',
-                                    uses=2 if ids['case']=='repair-deplete' else 4)
+            or base['target']['container'] != ('world' if world else 'bag')
+            or base['tape'] != dict(id=ids['tapeId'], kind='Base.ShotgunSawnoff' if world else 'Base.DuctTape',
+                                    container='other', uses=1 if world else 2 if ids['case']=='repair-deplete' else 4)
             or not close(base['water'], 1) or not base['bagWorn'] or not base['otherWorn']
             or base['primary'] is not False or base['secondary'] is not False):
         return ['CleanUI repair seed or exact sources differ']
@@ -89,15 +94,21 @@ def repair_result_errors(ids, result, authority):
     case, before = ids['case'], ids['baseline']
     target, tape = result['target'], result['tape']
     stopped = case == 'repair-stop'
+    expected_container = {
+        'repair-stop': 'root', 'repair-explicit': 'other',
+        'repair-world-complete': 'world', 'repair-world-removed': 'root',
+    }.get(case, 'bag')
     base_target = before['target']
+    world_present = result.get('worldPresent') if ids.get('world') else result.get('worldPresent', False)
     if (result.get('authority') is not authority or result['case'] != case or not close(result['water'], 0)
             or not result['bagWorn'] or not result['otherWorn'] or result['primary'] is not False
             or result['secondary'] is not False or target['id'] != ids['inputId'] or target['kind'] != base_target['kind']
-            or target['container'] != ('root' if stopped else 'other' if case == 'repair-explicit' else 'bag')
+            or world_present is not (case == 'repair-world-complete')
+            or target['container'] != expected_container
             or (target['condition'] != base_target['condition'] if stopped else target['condition'] <= base_target['condition'])
             or target['repairs'] != (0 if stopped else 1)):
         return ['CleanUI native target result, exact endpoint or unrelated tail differs']
-    expected = (False if case=='repair-deplete' else dict(before['tape'], uses=4 if stopped else 2,
+    expected = (False if case=='repair-deplete' or ids.get('world') else dict(before['tape'], uses=4 if stopped else 2,
                                                            container='root' if stopped else 'other'))
     return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
@@ -106,10 +117,11 @@ def repair_evidence_errors(ids, row, selection):
     case = ids['case']
     stopped = case == 'repair-stop'
     expected_editor = case != 'repair-deplete' and selection.get('options',{}).get('queue_editor_enabled',True)
-    if (row['producer'] != 'CleanUI.addFixerSubOption/onFix' or row['bodyType'] != 'ISFixAction'
+    producer = 'CleanUI.createMenu/repair' if ids.get('world') else 'CleanUI.addFixerSubOption/onFix'
+    if (row['producer'] != producer or row['bodyType'] != 'ISFixAction'
             or row['before'] != ids['baseline'] or row['bodyItemId'] != ids['inputId'] or row['nativeDuration'] != 60
             or type(row['bodyDuration']) not in (int,float) or row['bodyDuration'] <= 1
-            or row['dose'] != 2 or row['bodyProgress'] is not True or row['tailProgress'] is not True
+            or row['dose'] != (1 if ids.get('world') else 2) or row['bodyProgress'] is not True or row['tailProgress'] is not True
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
     if selection['kind'] == 'mp':
@@ -128,7 +140,15 @@ def repair_evidence_errors(ids, row, selection):
             return ['CleanUI forced stop did not follow exact unpaid pickups']
     if case=='repair-explicit' and row.get('explicit') != ids['inputId']:
         return ['CleanUI explicit later transfer did not target the repaired item']
-    expected_counts = (1,1) if stopped else (2,1) if case=='repair-deplete' else (2,2)
+    if case == 'repair-world-removed':
+        removal = row.get('removed')
+        if (not removal or not 0 < removal['progress'] < 1 or removal['snapshot']['worldPresent'] is not False
+                or removal['snapshot']['target'] != dict(ids['baseline']['target'], container='root')):
+            return ['CleanUI storage was not removed after native pickup and before the repair completed']
+    expected_counts = {
+        'repair-stop': (1, 1), 'repair-deplete': (2, 1),
+        'repair-world-complete': (2, 1), 'repair-world-removed': (1, 1),
+    }.get(case, (2, 2))
     active = [move for move in row['diagnostics']['transfers'] if move.get('progress') is True or transfer_seen(move)]
     if (tuple(sum(move['itemId']==ids[key] for move in active) for key in ('inputId','tapeId')) != expected_counts
             or row['diagnostics']['blocked']):

@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.97
+
+- After CleanUI repairs an item taken from a nearby crate or shelf without P4, return it to that same container if it remains accessible and has room. If the origin is unavailable, the repaired item stays in the player's inventory.
+
 ### 0.2.96
 
 - After a completed CleanUI inventory repair without P4, return the borrowed item and any remaining borrowed repair supply. A forced stop leaves the actual items where they are, and a later explicit transfer takes precedence.

@@ -8,13 +8,50 @@ local function drink(s)
  if isClient()then syncPlayerStats(player,SyncPlayerStatsPacket.getBitMaskForStat(CharacterStat.THIRST))end
  ISInventoryPaneContextMenu.onDrinkFluid(assert(player:getInventory():getItemById(s.ids.tailId)),1,player)
 end
+local function selectFromLoot(s,item,index)
+ local loot=assert(getPlayerLoot(index))
+ loot:refreshBackpacks()
+ local source=item:getContainer()
+ local owner=ISInventoryPaneContextMenu
+ assert(owner.getContainers(s.player):contains(source),'repair crate missing from native loot')
+ loot:selectButtonForContainer(source)
+ assert(loot.inventory==source,'repair crate is not selected in the native loot pane')
+ local menu=assert(owner.createMenu(index,false,{item},20,20))
+ local repairName=getText('ContextMenu_Repair')..' '..getItemNameFromFullType(item:getFullType())
+ local fixerName='1 '..getItemNameFromFullType('Base.ShotgunSawnoff')
+ local visited={}
+ local function repairMenu(current)
+  if not current or visited[current]then return end
+  visited[current]=true
+  for _,option in ipairs(current.options)do
+   if option.subOption then
+    local child=current:getSubMenu(option.subOption)
+    if option.name==repairName then return child end
+    local found=repairMenu(child)
+    if found then return found end
+   end
+  end
+ end
+ local submenu=assert(repairMenu(menu),'native loot menu has no repair submenu')
+ -- Other integrations can wrap the option; use the player-facing entry in
+ -- the exact item's submenu and let the native body witness prove its ID.
+ local option=assert(submenu:getOptionFromName(fixerName),'native repair submenu lacks the stock donor option')
+ assert(option.onSelect and not option.notAvailable and not option.isDisabled,'native repair option unavailable')
+ ISContextMenu.globalPlayerContext=submenu.player
+ submenu:closeAll()
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,
+  option.param6,option.param7,option.param8,option.param9,option.param10)
+ return {producer='CleanUI.createMenu/repair',bodyType='ISFixAction',expectedBodyItemId=s.ids.inputId,dose=1}
+end
 function F.produce(s)
  local player=s.player;local index=player:getPlayerNum()
- if isClient() and s.mechanics==nil then
-  s.mechanics=player:getPerkLevel(Perks.Mechanics)
-  player:setPerkLevelDebug(Perks.Mechanics,4)
+ if isClient() and s.initialSkill==nil then
+  s.perk=s.ids.world and Perks.Aiming or Perks.Mechanics
+  s.initialSkill=player:getPerkLevel(s.perk)
+  player:setPerkLevelDebug(s.perk,s.ids.world and 10 or 4)
  end
- local item=assert(player:getInventory():getItemById(s.ids.inputId))
+ local item=assert(Native.findTarget(s))
+ if s.ids.world then return selectFromLoot(s,item,index)end
  local helper=CleanUI_FixingHelper
  local fixes=helper.getSafeFixes(item)
  local menu=ISContextMenu.get(index,20,20)
@@ -45,6 +82,17 @@ function F.tick(s,e,q)
   local state=s.receipt and Toolkit.ActionQueueAcknowledgements.observe(action,s.receipt)
   if s.ids.case=='repair-stop'and not e.interrupted and (not isClient()or state=='started')then
    e.interrupted=action:getJobDelta();e.atStop=Native.snapshot(s);action:forceStop()
+  elseif s.ids.case=='repair-world-removed'and not e.removed and (not isClient()or state=='started')then
+   if not s.removalRequested then
+    s.removalRequested=true
+    if isClient()then
+     sendClientCommand('ModToolRestorationTest','RemoveRepairStorage',{case=s.ids.case})
+    else
+     assert(Native.removeStorage(s),'native removal did not clear the empty repair crate')
+    end
+   end
+   local snapshot=Native.snapshot(s)
+   if snapshot and not snapshot.worldPresent then e.removed={progress=action:getJobDelta(),snapshot=snapshot}end
   elseif s.ids.case=='repair-explicit'and not e.explicit then
    local root=s.player:getInventory()
    local target=assert(root:getItemById(s.ids.inputId))
@@ -60,6 +108,6 @@ function F.tick(s,e,q)
  end
 end
 function F.done(s)
- if s.mechanics~=nil then s.player:setPerkLevelDebug(Perks.Mechanics,s.mechanics);s.mechanics=nil end
+ if s.initialSkill~=nil then s.player:setPerkLevelDebug(s.perk,s.initialSkill);s.initialSkill=nil end
 end
 return F

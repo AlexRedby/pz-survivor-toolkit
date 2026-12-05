@@ -413,6 +413,18 @@ function Adapters.worldContainer(container,player)
         container=parent
     end
 end
+-- Match ordinary fixed storage and the native loot access rules.
+function Adapters.fixedStorage(source,actor)
+    local chain=Adapters.worldContainer(source,actor)
+    if not chain or #chain~=1 or chain[1]~=source then return end
+    local square=source:getSourceGrid()
+    local here=actor:getCurrentSquare()
+    if getCell():getGridSquare(square:getX(),square:getY(),square:getZ())~=square
+        or not here or here~=square and not here:canReachTo(square)
+        or not actor:canAccessContainer(source)
+        or isClient() and not SafeHouse.isSafehouseAllowLoot(square,actor) then return end
+    return source:getParent(),square
+end
 local function coldCookableState(item,player)
     if not instanceof(player,"IsoPlayer") then return false end
     local heat,ambient=item:getHeat(),player:getInventory():getTemperature()
