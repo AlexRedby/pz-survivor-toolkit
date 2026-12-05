@@ -381,6 +381,7 @@ local function install()
     if Scrap and Scrap.installVROHeaterRepair then Scrap.installVROHeaterRepair() end
     if Scrap and Scrap.installVROVehicleSalvage then Scrap.installVROVehicleSalvage() end
     if VRO and VRO.DoFixAction then require('PZSurvivorToolkit/ActionQueueVRORepair').install() end
+    if CleanUI_FixingHelper then require('PZSurvivorToolkit/ActionQueueInventoryRepair').install() end
     installAppliances()
     installFuel()
     if ISTakeFuel then require('PZSurvivorToolkit/ActionQueuePumpRestoration').install() end

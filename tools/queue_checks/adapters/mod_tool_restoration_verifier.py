@@ -71,7 +71,74 @@ def animal_verifier(case):
     return verifier
 
 
+def repair_seed_errors(ids):
+    base = ids['baseline']
+    if (len({ids[k] for k in ('bagId','otherBagId','inputId','tapeId','tailId')}) != 5
+            or base['target']['id'] != ids['inputId'] or base['target']['kind'] != 'Base.GloveBox1'
+            or base['target']['condition'] <= 0 or base['target']['repairs'] != 0
+            or base['target']['container'] != 'bag'
+            or base['tape'] != dict(id=ids['tapeId'], kind='Base.DuctTape', container='other',
+                                    uses=2 if ids['case']=='repair-deplete' else 4)
+            or not close(base['water'], 1) or not base['bagWorn'] or not base['otherWorn']
+            or base['primary'] is not False or base['secondary'] is not False):
+        return ['CleanUI repair seed or exact sources differ']
+    return []
+
+
+def repair_result_errors(ids, result, authority):
+    case, before = ids['case'], ids['baseline']
+    target, tape = result['target'], result['tape']
+    stopped = case == 'repair-stop'
+    base_target = before['target']
+    if (result.get('authority') is not authority or result['case'] != case or not close(result['water'], 0)
+            or not result['bagWorn'] or not result['otherWorn'] or result['primary'] is not False
+            or result['secondary'] is not False or target['id'] != ids['inputId'] or target['kind'] != base_target['kind']
+            or target['container'] != ('root' if stopped else 'other' if case == 'repair-explicit' else 'bag')
+            or (target['condition'] != base_target['condition'] if stopped else target['condition'] <= base_target['condition'])
+            or target['repairs'] != (0 if stopped else 1)):
+        return ['CleanUI native target result, exact endpoint or unrelated tail differs']
+    expected = (False if case=='repair-deplete' else dict(before['tape'], uses=4 if stopped else 2,
+                                                           container='root' if stopped else 'other'))
+    return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
+
+
+def repair_evidence_errors(ids, row, selection):
+    case = ids['case']
+    stopped = case == 'repair-stop'
+    expected_editor = case != 'repair-deplete' and selection.get('options',{}).get('queue_editor_enabled',True)
+    if (row['producer'] != 'CleanUI.addFixerSubOption/onFix' or row['bodyType'] != 'ISFixAction'
+            or row['before'] != ids['baseline'] or row['bodyItemId'] != ids['inputId'] or row['nativeDuration'] != 60
+            or type(row['bodyDuration']) not in (int,float) or row['bodyDuration'] <= 1
+            or row['dose'] != 2 or row['bodyProgress'] is not True or row['tailProgress'] is not True
+            or row['editor'] is not expected_editor):
+        return ['CleanUI real menu, native body or editor witness differs']
+    if selection['kind'] == 'mp':
+        outcome = row.get('nativeOutcome')
+        if not stopped and outcome != 'completed':
+            return ['CleanUI native Host completion missing or differs']
+        # The fixture stops only after observing Started. The forced queue reset
+        # can revoke that receipt before Canceled is observable by the client.
+        if stopped and outcome not in (None, 'canceled'):
+            return ['CleanUI native Host outcome differs after forced stop']
+    if stopped:
+        progress, paid = row['interrupted'], row['atStop']
+        if (type(progress) not in (int,float) or not 0 < progress < .5
+                or paid['target'] != dict(ids['baseline']['target'],container='root')
+                or paid['tape'] != dict(ids['baseline']['tape'],container='root')):
+            return ['CleanUI forced stop did not follow exact unpaid pickups']
+    if case=='repair-explicit' and row.get('explicit') != ids['inputId']:
+        return ['CleanUI explicit later transfer did not target the repaired item']
+    expected_counts = (1,1) if stopped else (2,1) if case=='repair-deplete' else (2,2)
+    active = [move for move in row['diagnostics']['transfers'] if move.get('progress') is True or transfer_seen(move)]
+    if (tuple(sum(move['itemId']==ids[key] for move in active) for key in ('inputId','tapeId')) != expected_counts
+            or row['diagnostics']['blocked']):
+        return ['CleanUI native pickup and return witnesses differ']
+    return []
+
+
 def seed_errors(ids):
+    if ids.get('case', '').startswith('repair-'):
+        return repair_seed_errors(ids)
     if ids.get('case', '').startswith('animal-'):
         return animal_verifier(ids['case']).seed_errors(ids)
     if ids.get('case', '').startswith('worksite-'):
@@ -129,6 +196,8 @@ def seed_errors(ids):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids['case'].startswith('repair-'):
+        return repair_result_errors(ids, result, authority)
     if ids['case'].startswith('animal-hook-'):
         return animal_verifier(ids['case']).result_errors(
             ids, result, authority=authority, native_receipt=native_receipt)
@@ -228,6 +297,8 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids['case'].startswith('repair-'):
+        return repair_evidence_errors(ids, row, selection)
     if ids.get('case', '').startswith('animal-'):
         return animal_verifier(ids['case']).evidence_errors(row, ids, selection)
     if ids.get('case', '').startswith('worksite-'):

@@ -19,6 +19,7 @@ CASES += ['animal-hook-hide', 'animal-hook-head', 'animal-hook-meat', 'animal-ho
 CASES += ['animal-trough', 'animal-trough-stop', 'animal-hutch', 'animal-hutch-stop', 'animal-hutch-water-short', 'animal-hutch-cleaner-short']
 CASES += ['animal-lure', 'animal-lure-stop']
 CASES += ['animal-slaughter', 'animal-slaughter-stop', 'animal-slaughter-unarmed']
+CASES += ['repair-complete', 'repair-deplete', 'repair-stop', 'repair-explicit']
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[

@@ -1,0 +1,162 @@
+-- CleanUI retains the native fixing roll and donor selection. A completed
+-- repair only releases the exact items its menu actually fetched.
+local Toolkit = PZSurvivorToolkit
+local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Repair = {}
+local installed
+local menuFile = 'ISInventoryPaneContextMenu.lua'
+local methods = {'new','isValid','start','update','stop','perform','complete','getDuration'}
+
+local function costs(fixing, fixer)
+    local result = {}
+    local function add(entry)
+        local kind, amount = entry:getFixerName(), entry:getNumberOfUse()
+        if type(kind) ~= 'string' or not kind:find('.',1,true) or type(amount) ~= 'number' or amount <= 0 then return false end
+        result[kind] = (result[kind] or 0) + amount
+        return true
+    end
+    local global = fixing:getGlobalItem()
+    if add(fixer) and (not global or add(global)) then return result end
+end
+
+local function totals(root, target)
+    local result = {}
+    for kind in pairs(target.costs) do result[kind] = 0 end
+    -- FixingManager.useFixer scans direct inventory again at completion.
+    local items = root:getItems()
+    for i=0,items:size()-1 do
+        local item = items:get(i)
+        local kind = item:getFullType()
+        if item:getID() ~= target.id and result[kind] ~= nil then
+            local amount = instanceof(item,'DrainableComboItem') and item:getCurrentUses() or 1
+            result[kind] = result[kind] + amount
+        end
+    end
+    return result
+end
+
+local function sameTarget(item, target)
+    return item and item:getID() == target.id and item:getFullType() == target.kind
+        and (isClient() or item == target.object)
+end
+
+local function bindingFor(callback, current, class, target)
+    local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods}
+    binding.preparation = function(action)
+        if action.Type == 'ISQueueActionsAction' then
+            local approach = Toolkit.ActionQueueApproach
+            for source in pairs(target.sources) do
+                if approach and approach.isContainer(action,source,action.character) then return 'ignore' end
+            end
+            return false
+        end
+        local item = action.item
+        if action.Type ~= 'ISInventoryTransferAction' or not item then return false end
+        return target.sources[action.srcContainer] and (sameTarget(item,target) or target.inputs[item])
+            and 'gear' or false
+    end
+    binding.matchesBody = function(action)
+        return sameTarget(action.item,target) and action.fixing == target.fixing and action.fixer == target.fixer
+            and action.fixingNum == target.fixingNum and action.fixerNum == target.fixerNum
+    end
+    binding.observeStarted = function(action)
+        local root = action.character:getInventory()
+        local item = root:getItemById(target.id)
+        if not sameTarget(item,target) or item:getContainer() ~= root or not binding.matchesBody(action) then return end
+        local amounts = totals(root,target)
+        for kind, amount in pairs(target.costs) do if amounts[kind] < amount then return end end
+        return {root=root,condition=item:getCondition(),repairs=item:getHaveBeenRepaired(),amounts=amounts}
+    end
+    binding.paid = function(action, _, snapshot)
+        if not binding.matchesBody(action) or action.character:getInventory() ~= snapshot.root then return false end
+        local item = snapshot.root:getItemById(target.id)
+        if not sameTarget(item,target) or item:getContainer() ~= snapshot.root then return false end
+        local condition, repairs = item:getCondition(), item:getHaveBeenRepaired()
+        local succeeded = condition > snapshot.condition and repairs == snapshot.repairs + 1
+        local failed = repairs == snapshot.repairs and condition == math.max(0,snapshot.condition - 1)
+        if not succeeded and not failed then return false end
+        local amounts = totals(snapshot.root,target)
+        for kind, amount in pairs(target.costs) do
+            if amounts[kind] ~= snapshot.amounts[kind] - amount then return false end
+        end
+        return true
+    end
+    binding.keepItem = function(pending, kind)
+        if not target.costs[kind] or (pending.Type ~= 'ISFixAction' and pending.Type ~= 'ISFixVehiclePartAction') then return false end
+        if not pending.fixing or not pending.fixer then return true end
+        local global = pending.fixing:getGlobalItem()
+        return pending.fixer:getFixerName() == kind or global and global:getFixerName() == kind
+    end
+    return binding
+end
+
+function Repair.install()
+    if installed then return installed() end
+    local menu, class, helper, scrap = ISInventoryPaneContextMenu, ISFixAction, CleanUI_FixingHelper, Toolkit.ActionQueueWorldScrap
+    local callback, approach = menu and menu.onFix, Toolkit.ActionQueueApproach
+    if not class or not helper or not scrap or not Proof.closure(callback,menuFile)
+        or type(getFirstLineOfClosure) ~= 'function' or getFirstLineOfClosure(callback) ~= 2904
+        or not Proof.closure(menu.transferIfNeeded,menuFile) or getFirstLineOfClosure(menu.transferIfNeeded) ~= 2263
+        or not Proof.closure(helper.getSafeFixing,'CleanUI_FixingHelper.lua')
+        or not Proof.closure(scrap.inventoryRepair,'ActionQueueWorldScrap.lua')
+        or not approach or not Proof.closure(approach.isContainer,'ActionQueueApproach.lua')
+        or not getActivatedMods():contains('CleanUI') or getActivatedMods():contains('P4TidyUpMeister') then return false end
+    for _, key in ipairs(methods) do if not Proof.closure(class[key],'ISFixAction.lua') then return false end end
+    for _, entry in ipairs({
+        {'client/ISUI/'..menuFile,3631519015},{'shared/TimedActions/ISFixAction.lua',2160413402},
+        {'shared/CleanUI/CleanUI_FixingHelper.lua',3476685851},
+    }) do
+        if not Proof.matches('media/lua/'..entry[1],entry[2],'CleanUI',true) then return false end
+    end
+    local watch = Proof.captureBindings({
+        {owner=_G,keys={'ISInventoryPaneContextMenu','ISFixAction','CleanUI_FixingHelper','getSpecificPlayer','getActivatedMods'}},
+        {owner=class,keys=methods},{owner=helper,keys={'getSafeFixing','getSafeFixes'}},
+        {owner=menu,keys={'transferIfNeeded'}},{owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueApproach'}},
+        {owner=approach,keys={'isContainer'}},
+        {owner=scrap,keys={'inventoryRepair'}},
+    })
+    if not watch then return false end
+    local wrapper
+    local function current()
+        return menu.onFix == wrapper and watch() and P4TidyUpMeister == nil
+            and not getActivatedMods():contains('P4TidyUpMeister')
+    end
+    local function selectRepair(actor, item, fixingNum, fixerNum)
+        local fixing = helper.getSafeFixing(item,fixingNum)
+        local fixers = fixing and fixing:getFixers()
+        if not fixers or type(fixerNum) ~= 'number' or fixerNum < 0 or fixerNum >= fixers:size() then return end
+        local fixer = fixers:get(fixerNum)
+        local amounts = costs(fixing,fixer)
+        if not amounts then return end
+        local sources, inputs, root, hasSource = {}, {}, actor:getInventory(), false
+        local required = fixing:getRequiredItems(actor,fixer,item)
+        if not required then return end
+        local function collect(value)
+            local source = value:getContainer()
+            if source and source ~= root then sources[source],inputs[value],hasSource = true,true,true end
+        end
+        collect(item)
+        for i=0,required:size()-1 do
+            local value=required:get(i)
+            if value and amounts[value:getFullType()] then collect(value) end
+        end
+        if not hasSource then return end
+        return {object=item,id=item:getID(),kind=item:getFullType(),fixing=fixing,fixer=fixer,
+            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs}
+    end
+    wrapper = function(item, player, fixingNum, fixerNum, vehiclePart, ...)
+        local actor = getSpecificPlayer(player)
+        if not vehiclePart and item and actor and Toolkit.Settings.automaticRestoration(actor) and current() then
+            local ok, target = pcall(selectRepair,actor,item,fixingNum,fixerNum)
+            if ok and target then
+                return scrap.inventoryRepair(callback,actor,target,bindingFor(callback,current,class,target),
+                    item,player,fixingNum,fixerNum,vehiclePart,...)
+            end
+        end
+        return callback(item,player,fixingNum,fixerNum,vehiclePart,...)
+    end
+    menu.onFix, installed = wrapper, current
+    return true
+end
+
+return Repair

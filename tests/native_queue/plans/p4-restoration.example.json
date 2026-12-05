@@ -405,8 +405,38 @@
         "mp_host": true
       }
     }
+,
+    {
+      "id": "cleanui-repair-sp",
+      "suite": "mod-tool-restoration",
+      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      }
+    },
+    {
+      "id": "cleanui-repair-host",
+      "suite": "mod-tool-restoration",
+      "case": "repair-complete,repair-deplete,repair-stop,repair-explicit",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 480,
+      "resources": {
+        "exclusive": false
+      },
+      "options": {
+        "mp_host": true
+      }
+    }
   ],
   "sets": {
+    "cleanui-repair": [
+      "cleanui-repair-sp",
+      "cleanui-repair-host"
+    ],
     "washfix-returns": [
       "washfix-returns-sp",
       "washfix-returns-host"

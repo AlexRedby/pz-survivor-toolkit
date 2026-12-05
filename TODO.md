@@ -21,6 +21,7 @@
 # Automatic restoration migration
 
 - [ ] Finish the remaining behavior rows in the [P4 replacement acceptance plan](docs/design/P4_RESTORATION_MIGRATION.md). Use the reconciled policy tables to qualify each remaining effect. Preserve explicit transfers and equipment choices before removing P4.
+  - Qualify CleanUI repair loans from nearby world containers without P4. Reuse the carried-source payment rule and prove source accessibility at return time. Check loose floor items separately if the repair menu borrows them.
   - Close the [remaining R10 mod and interruption cases](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) before removing the dependency in R12.
 - [ ] Once the behavior rows pass, complete R12 from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
 - [ ] Correct the B42.22.2 native gas pump final residual separately. Timed updates debit the pump, but `ISTakeFuel.complete` adds any remaining litres back to the pump as it fills the can. Host reproduced 10 litres in the can for an 8-litre station debit. Verify unchanged native behavior as a control and conserve the exact remaining amount in SP and Host.

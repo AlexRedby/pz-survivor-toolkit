@@ -6,6 +6,7 @@ local Upgrades=require 'QueueWeaponUpgradeRestoration'
 local Firearms=require 'QueueFirearmRestoration'
 local F={find=Medical.find,same=Medical.same}
 function F.module(case)
+    if case:match('^repair%-') then return require 'QueueInventoryRepairFixture' end
     if case:match('^animal%-hook%-') then return require 'QueueHookRestoration' end
     if case:match('^animal%-trough') then return require 'QueueTroughRestoration' end
     if case:match('^animal%-lure') then return require 'QueueLureRestoration' end

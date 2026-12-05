@@ -49,6 +49,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.96
+
+- After a completed CleanUI inventory repair without P4, return the borrowed item and any remaining borrowed repair supply. A forced stop leaves the actual items where they are, and a later explicit transfer takes precedence.
+
 ### 0.2.95
 
 - With the queue editor disabled, campfire kindling retries now run before borrowed tools return and later actions start. A forced stop leaves the actual items where they are.

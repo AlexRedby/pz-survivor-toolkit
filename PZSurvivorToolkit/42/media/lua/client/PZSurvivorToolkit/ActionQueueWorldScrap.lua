@@ -13,6 +13,7 @@ local clientTools={
     heaterRepair={paid=true,equip=true},
     vehicleSalvage={paid=true,equip=true},
     vroRepair={paid=true,equip=true},
+    inventoryRepair={paid=true,nativeOutcome=true},
     farming={paid=true,nativeOutcome=true},
     animal={paid=true,nativeOutcome=true,workTool=true},
     animalCare={paid=true,nativeOutcome=true,workTool=true},
@@ -1365,6 +1366,7 @@ local function notEquipped(episode,loan)
             local pending=episode.queue.queue[index]
             local item=pending.item
             if item and instanceof(item,'InventoryItem') and same(item,loan.item) then return false end
+            if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,loan.item.kind) then return false end
         end
     end
     if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
@@ -1572,6 +1574,12 @@ end
 
 function Scrap.construction(callback, actor, target, binding, ...)
     return runBoundTool('construction','ActionQueueConstruction.lua',callback,actor,target,binding,...)
+end
+
+function Scrap.inventoryRepair(callback,actor,target,binding,...)
+    local source='ActionQueueInventoryRepair.lua'
+    if not Proof.closure(binding.keepItem,source) then return callback(...) end
+    return runBoundTool('inventoryRepair',source,callback,actor,target,binding,...)
 end
 
 function Scrap.farming(callback, actor, target, binding, ...)

@@ -22,6 +22,7 @@ local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
+    if case:match('^repair%-') then return require 'QueueInventoryRepairClient' end
     if case:match('^animal%-hook%-') then return require 'QueueHookRestorationClient' end
     if case:match('^animal%-trough') then return require 'QueueTroughRestorationClient' end
     if case:match('^animal%-lure') then return require 'QueueLureRestorationClient' end
@@ -29,8 +30,11 @@ local function clientModule()
     if case:match('^animal%-hutch') then return require 'QueueHutchRestorationClient' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestorationClient' end
     if animalCase()then return require 'QueueAnimalRestorationClient' end;if string.sub(ids.case,1,9)=="worksite-" then return require "QueueWorksiteRestorationClient" end;if string.sub(ids.case,1,8)=='firearm-'then return Firearms end;if string.sub(ids.case,1,8)=='upgrade-'then return Upgrades end;if string.sub(ids.case,1,8)=='farming-'then return Farming end;if string.sub(ids.case,1,8)=='fishing-'then return Fishing end;return F.module(ids.case)==F.module('ground-fill')and Field or Medical end
+local function wantedEditor()
+ return config.options.queue_editor_enabled~=false and config.cases[index]~='repair-deplete'
+end
 local function editor()
- local expected=config.options.queue_editor_enabled~=false
+ local expected=wantedEditor()
  local actual=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):getValue()
  assert(actual==expected and T.Settings.actionQueue()==expected,'mod tool editor setting changed');return actual
 end
@@ -133,11 +137,16 @@ Events.OnTick.Add(function()
    if isClient()~=(config.kind=='mp')or isClient()and(player:getOnlineID()<0 or player:getUsername()~='client1')then return end
    assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'mod tool own-return provider required')
    assert(not player:isTimedActionInstant(),'ordinary native action durations required')
-   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(config.options.queue_editor_enabled~=false)
+   PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(wantedEditor())
    player:setGhostMode(true);player:setAutoDrink(false);getCore():setOptionAutoDrink(false);getCore():setOptionPauseOnFocusloss(false)
    if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end
    delay=require('QueueMedicalOutcomeDelay').install(config,{current=function()return state,evidence,bodyAction,bodyReceipt end,queue=q,snapshot=function()return F.snapshot(state)end})
    ready=true
+  end
+  if phase=='prepare'and config.cases[index]:match('^repair%-')then
+   local option=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
+   local expected=wantedEditor()
+   if option:getValue()~=expected then option:setValue(expected)end
   end
   editor();assert(getTimestampMs()-since<120000,'mod tool phase timeout '..phase)
   if phase=='prepare'then
