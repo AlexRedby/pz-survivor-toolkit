@@ -263,6 +263,8 @@ A comparable control uses the same game/source/mod bytes/cases/languages/setting
 
 Use `prepare` instead of `run` to inspect inputs before launch, then `resume /tmp/the-fresh-profile`. Use `report /tmp/the-run --control /tmp/the-control` to audit without launch. `matrix /tmp/the-run/report.json --output /tmp/coverage.json` displays actual actor evidence, including missing/skipped cells. Results describe their recorded source snapshot, not every future revision.
 
+Use `reanalyze /tmp/the-run /tmp/the-new-analysis --control /tmp/the-control` to apply the current verifier to a sealed `book-controls` or `magazine-unload` run, including `equip-edit`. Omit `--control` when there is no native comparison. Both inputs must retain their prepared runtime sources, game inputs, and post-cleanup observation seals. Reanalysis records the old and current verifier hashes in a separate report and preserves the source reports. If a capture predates those seals or a protected input changed, prepare a fresh run.
+
 Matrix cells describe functional coverage; consult the same run's separate runtime/overall verdict before accepting a release. `not-migrated` means an older stand has not joined this runner, not that the corresponding product feature is absent. Prepared files in cache `Lua/` are pinned; new native-generated layout/options files there are outputs. Added/removed code under `mods/` or `classes/` is rejected. Timestamped DebugLog and console copies are normalized for mirror counting while their source locations remain in the report.
 
 ## Result and isolation

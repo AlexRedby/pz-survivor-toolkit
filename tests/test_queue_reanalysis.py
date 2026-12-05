@@ -1,6 +1,7 @@
 """A verifier correction can reuse observations; changed native evidence cannot."""
 import importlib.util
 import io
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -299,6 +300,118 @@ class ReanalysisTests(unittest.TestCase):
         prepare.assert_not_called()
         run.assert_not_called()
         self.assertFalse((root / 'analysis').exists())
+
+    def magazine_capture(self, name, cases, kind='sp', mode='toolkit'):
+        from tests import test_queue_magazine_unload as unload_fixtures
+        from tests import test_queue_magazine_unload_equip as equip_fixtures
+        from queue_checks.adapters import magazine_unload as adapter
+        from queue_checks.adapters import magazine_unload_equip_verifier as equip_verifier
+        root = self.fixtures.fixture(name)
+        selection = dict(suite='magazine-unload', cases=cases, kind=kind, mode=mode,
+                         clients=1, languages=['EN'], mods=list(adapter.MODS),
+                         options=dict(mp_host=kind == 'mp'))
+        markers = ['[QUEUE_TEST] ' + marker for marker in
+                   ('VOICE_DISABLED', 'DISPLAY_READY', 'PREFLIGHT_COMPLETE',
+                    'NATIVE_CONNECTED' if kind == 'mp' else 'TRUE_SP')]
+        setup = dict(suite='magazine-unload', event='setup', cases=cases,
+                     queueEnabled=mode == 'toolkit', nativeDurations=True)
+        records, placements, authority = [], [], ['[STARTUP_TEST] SERVER_READY']
+        if cases == ['equip-edit']:
+            setup['segments'] = equip_verifier.selected_segments(selection)
+            segments = []
+            for segment in setup['segments']:
+                row, _, ids, final = equip_fixtures.evidence(segment, kind, mode)
+                segments.append(row)
+                placements.append(equip_verifier.PREFIX + 'CLIENT_PLACEMENT ' + json.dumps(
+                    dict(case='equip-edit', segment=segment, proof=row['clientPlacement'])))
+                authority.extend(equip_verifier.PREFIX + marker + ' ' + json.dumps(value)
+                                 for marker, value in (('PREPARED', ids), ('VERIFIED', final)))
+            records.append(dict(suite='magazine-unload', event='case', id='equip-edit',
+                                actor='client1', kind=kind, mode=mode, status='passed',
+                                segments=segments, queueIdle=True, tidyQuiescent=True))
+        else:
+            setup['adapterInstalled'] = mode == 'toolkit'
+            for case in cases:
+                row, _, ids, final = unload_fixtures.evidence(kind, mode, case)
+                records.append(dict(row, suite='magazine-unload', event='case', id=case,
+                                    actor='client1', kind=kind, mode=mode))
+                placements.append(adapter.PREFIX + 'CLIENT_PLACEMENT ' + json.dumps(
+                    dict(case=case, proof=row['clientPlacement'])))
+                authority.extend(adapter.PREFIX + marker + ' ' + json.dumps(value)
+                                 for marker, value in (('PREPARED', ids), ('VERIFIED', final)))
+        end = dict(suite='magazine-unload', event='complete', cases=cases,
+                   performed=len(cases), failed=0, skipped=0)
+        client = markers + placements + [report.MARKER + json.dumps(value)
+                                         for value in (setup, *records, end)]
+        client.append(adapter.PREFIX + 'COMPLETE ' + json.dumps(dict(cases=cases)))
+        if kind == 'sp':
+            client += authority
+        else:
+            for sub in ('mods', 'classes', 'Lua'):
+                directory = root / 'server' / sub
+                directory.mkdir(parents=True)
+                (directory / 'input').write_text('frozen')
+            (root / 'server-launch.log').write_text('\n'.join(authority) + '\n')
+        (root / 'client1-launch.log').write_text('\n'.join(client) + '\n')
+        report.write_json(root / 'selection.json', selection)
+        runtime = report.read_json(root / 'runtime.json')
+        report.write_json(root / 'runtime.json', dict(runtime, kind=kind))
+        execution = report.read_json(root / 'execution.json')
+        if kind == 'mp':
+            execution['processes']['server'] = dict(pid=2000, parent_role='client1', cache=str(root / 'client1'))
+            execution['host_cleanup'] = dict(remaining_pids=[])
+        report.write_json(root / 'execution.json', execution)
+        paths = (self.fixtures.source, Path(adapter.__file__), *provenance.verifier_sources(ROOT, selection))
+        original = {str(path): provenance.digest(path) for path in paths}
+        report.write_json(root / 'source-manifest.json', original)
+        report.write_json(root / provenance.SOURCE_ROLES, provenance.source_roles(ROOT, selection, original))
+        self.fixtures.freeze(root)
+        frozen = report.read_json(root / 'snapshot-hashes.json')
+        frozen[provenance.SOURCE_ROLES] = provenance.digest(root / provenance.SOURCE_ROLES)
+        report.write_json(root / 'snapshot-hashes.json', frozen)
+        provenance.seal_execution(root)
+        return root
+
+    def test_separated_magazine_and_equip_verifiers_reanalyze_sealed_sp_and_host_controls(self):
+        from queue_checks.adapters import magazine_unload as adapter
+        self.declaration.stop()
+        catalog = dict(suites=adapter.definitions())
+        for cases in (list(adapter.CASES), ['equip-edit']):
+            for kind in ('sp', 'mp'):
+                with self.subTest(cases=cases, kind=kind):
+                    name = cases[0] + '-' + kind
+                    control = self.magazine_capture(name + '-native', cases, kind, 'native')
+                    root = self.magazine_capture(name + '-toolkit', cases, kind)
+                    before = {run: self.bytes_in(run) for run in (root, control)}
+                    output = self.base / (name + '-analysis')
+                    value = reanalysis.write(root, output, catalog, control)
+                    self.assertEqual('passed', value['status'], value)
+                    self.assertEqual('passed', value['functional']['status'])
+                    self.assertTrue(value['provenance']['verified'])
+                    self.assertTrue(value['comparison']['compatible'])
+                    self.assertEqual(cases, [row['case'] for row in value['coverage']])
+                    self.assertTrue(all(row['status'] == 'passed' and row['outcome']['effectsVerified']
+                                        and row['outcome']['serverAuthorityVerified'] for row in value['coverage']))
+                    verifier = 'magazine_unload_equip_verifier.py' if cases == ['equip-edit'] else 'magazine_unload_verifier.py'
+                    self.assertIn(str(Path(adapter.__file__).with_name(verifier)),
+                                  value['provenance']['reanalysis']['current_verifier'])
+                    self.assertEqual(value, report.read_json(output / 'report.json'))
+                    native_report = report.read_json(output / 'control-report.json')
+                    self.assertEqual('passed', native_report['status'])
+                    self.assertTrue(all(row['outcome']['pendingEditsVerified'] is False
+                                        for row in native_report['coverage']))
+                    coverage = report.read_json(output / 'coverage.json')
+                    matched = [row for row in coverage['rows'] if row['case'] in cases
+                               and row['kind'] == kind and row['mode'] == 'toolkit']
+                    self.assertEqual(cases, [row['case'] for row in matched])
+                    self.assertTrue(all(row['status'] == 'passed' for row in matched))
+                    for run in (root, control):
+                        self.assertEqual(before[run], self.bytes_in(run))
+                    (control / 'client1-launch.log').write_text('changed native observations')
+                    rejected = self.base / (name + '-changed-control')
+                    with self.assertRaisesRegex(ValueError, 'observations changed'):
+                        reanalysis.write(root, rejected, catalog, control)
+                    self.assertFalse(rejected.exists())
 
     def test_separated_book_verifier_consumes_its_original_native_bank_receipts(self):
         from tests import test_queue_book_controls as book_fixtures

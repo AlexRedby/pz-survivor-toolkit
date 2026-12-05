@@ -86,7 +86,7 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 
 ## Preparation and fewer-launch execution
 
-- [ ] Extend sealed-observation `reanalyze` to `magazine-unload/equip-edit`; the CLI currently opts in only `book-controls`. Verifier-only changes currently need direct functional reevaluation without the common provenance envelope. Preserve the original execution/control seals and produce a separate current-verifier result without relaunching or converting diagnostic/denial evidence into edit coverage.
+- [ ] Align `reanalyze --help` with the supported suites. It still lists only `book-controls`, and changing the combined CLI file invalidates existing seals because `tools/check_action_queue.py` is a protected runtime input. Update the help at a planned runtime boundary or separate it while preserving validation of recorded runtime bytes.
 
 - [ ] Qualify preserved wring prefix cases independently before automatic targeted retries can omit them. The adapter retains validated case outcomes and `evidence.completedPrefix`, while the common matrix correctly rejects a failed session as a whole. Bind actual run/cleanup boundaries to sealed execution and unchanged source/selection inputs, audit relevant case failures, then teach retry selection to reuse only accepted case evidence. Never manufacture a successful reduced-selection report from a failed bank.
 
