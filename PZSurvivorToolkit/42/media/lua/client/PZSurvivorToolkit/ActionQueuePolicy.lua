@@ -225,6 +225,7 @@ function Policy.cancelReason(queue, action, context)
     if appliance(action) then return Policy.cancelOperationReason(queue, action, context) end
     local contract, source = inspect(action, context)
     if contract and contract.cancelOperation == false then return protectedDenial(context, "dependent", action) end
+    if contract and contract.cancelAsOperation then return Policy.cancelOperationReason(queue, action, context) end
     if pendingReturnTarget(queue, action) then return pendingReturnReason(queue, action, context) end
     if action.Type == "ISQueueActionsAction" then
         if not deferredWorld(action) and not (contract and contract.deferred) then return unknownDenial(context, "dependent", action) end

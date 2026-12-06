@@ -10,17 +10,20 @@ from . import craft
 
 SUCCESS_CASES = ['context', 'vanilla-batch', 'vanilla-auto', 'neat-batch', 'neat-auto', 'cook-batch', 'cook-auto']
 AUTO_CASES = {'vanilla-auto', 'neat-auto', 'cook-auto'}
+PREPARATION_CASE = 'neat-cancel-preparation'
+PREPARATION_COMPLETE = 'neat-complete-preparation'
+PREPARATION_CASES = [PREPARATION_COMPLETE, PREPARATION_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
-FAILURE_CASES = CANCEL_CASES + POOL_CASES
+FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE]
 EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
-COUNTS = {case: 1 if case.startswith('context') else 2 for case in CASES}
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
+COUNTS = {case: 1 if case.startswith('context') or case in PREPARATION_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
 MODS = craft.MODS + ['NeatUI_Framework', 'Neat_Crafting', 'Project_Cook']
@@ -160,7 +163,7 @@ def definitions():
                          'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
                                     'kinds': ['mp'] if case in JOINED_CASES else ['sp', 'mp'],
                                     'languages': ['EN', 'RU'] if case in JOINED_CASES else ['EN'],
-                                    'modes': ['native', 'toolkit'],
+                                    'modes': ['toolkit'] if case in PREPARATION_CASES else ['native', 'toolkit'],
                                     **({'clients': 2, 'actor': 'client2'} if case in JOINED_CASES else {})}
                                    for case in CASES]}}
 
@@ -179,11 +182,12 @@ def validate(selection):
             or options['cook_native_effects_only'] and not set(cases) <= {'cook-water-soup', 'cook-water-stew'}):
         raise ValueError('Native cooking effect qualification requires only root water-pot cases')
     if 'neat_stock_returns' in options and (type(options['neat_stock_returns']) is not bool
-            or options['neat_stock_returns'] and (not set(cases) <= NEAT_STOCK_CASES or selection['mode'] != 'native'
+            or options['neat_stock_returns'] and (not (set(cases) <= NEAT_STOCK_CASES and selection['mode'] == 'native'
+                                                       or set(cases) <= set(PREPARATION_CASES) and selection['mode'] == 'toolkit')
                                                   or 'P4TidyUpMeister' in selection['mods'])):
-        raise ValueError('Neat stock returns require native Neat batch/cancel cases without P4')
-    if set(cases).intersection(PLACED_CASES) and options.get('neat_stock_returns') is not True:
-        raise ValueError('Neat placed returns require the stock Neat profile')
+        raise ValueError('Neat stock profile requires native controls or the Toolkit preparation edit without P4')
+    if (set(cases).intersection(PLACED_CASES) or set(cases).intersection(PREPARATION_CASES)) and options.get('neat_stock_returns') is not True:
+        raise ValueError('Neat placement and preparation edit cases require the stock Neat profile')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'
                 or selection.get('clients') != 2 or selection.get('languages') != ['EN', 'RU']
@@ -319,9 +323,12 @@ def _placement_issues(case, row, prep):
 def _case(selection, case, row, prep, receipt, removal=None):
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
+    if case == PREPARATION_CASE:
+        return _preparation_case(selection, row, prep, receipt)
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
+    preparation_complete = case == PREPARATION_COMPLETE
     neat_stock = selection.get('options', {}).get('neat_stock_returns', False)
     completed = (1 if pooled else 0) if failure else count
     expected_outputs = row.get('outputs') if pooled and not enabled else completed
@@ -335,7 +342,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
         if failure:
             expected['actions'] = 1
         expected.update(stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=not failure),
-                        ownerIdle=True, remaining=0, tailRead=True, returnsBeforeRead=not failure)
+                        ownerIdle=True, remaining=0, tailRead=True, returnsBeforeRead=not (failure or preparation_complete))
     if case in AUTO_CASES:
         expected.update(manualSelect=False, manualInputTypes=['nil'] * count)
     if not craft._matches(row, expected):
@@ -347,7 +354,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     reason = ('owner-still-busy' if row.get('ownerIdle') is False or type(row.get('remaining')) is int and row['remaining'] > 0
               else 'native-independent-tail-not-preserved' if row.get('tailRead') is False
               else 'native-returns-not-before-tail' if row.get('returnsBeforeRead') is False
-              and not (neat_stock and failure) else None)
+              and not (neat_stock and failure or preparation_complete) else None)
     if pooled:
         if row.get('secondAllocated') is True or row.get('secondStarted') is True:
             reason = 'native-second-craft-allocated'
@@ -355,7 +362,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
             reason = 'native-retained-input-effect-differs'
     if enabled:
         if not craft._matches(row, dict(status='passed', reason=None, ownerIdle=True, remaining=0,
-                                        tailRead=True, returnsBeforeRead=True, toolsReturned=2)):
+                                        tailRead=True, returnsBeforeRead=not preparation_complete, toolsReturned=2)):
             issues.append('Craft UI toolkit continuation/return effect differs: ' + case)
     elif not craft._matches(row, dict(status='failed' if reason else 'passed', reason=reason)):
         issues.append('Craft UI observed native status differs: ' + case)
@@ -363,6 +370,8 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI preparation identity/metadata differs: ' + case)
         return issues, reason
     tools = [meta['id'] for meta in prep['toolMeta']]
+    if preparation_complete:
+        issues.extend(_completed_preparation(row, tools))
     placed = case in PLACED_CASES
     if placed:
         issues.extend(_placement_issues(case, row, prep))
@@ -424,6 +433,66 @@ def _case(selection, case, row, prep, receipt, removal=None):
     if pooled:
         issues.extend(_pool(selection, case, row, prep, removal or {}))
     return issues, reason
+
+
+def _completed_preparation(row, tools):
+    proof = row.get('preparation')
+    fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds',
+              'waitCurrent', 'waitType', 'bodyAbsent', 'bodyToken', 'bodyBeforeRead', 'panelCleared'}
+    if (not craft._matches(row, dict(tailProgress=True, tokenCancelled=False))
+            or type(proof) is not dict or set(proof) != fields
+            or not craft._matches(proof, dict(completedPickupIds=sorted(tools), waitType='NC_InputTransferWait',
+                                              bodyAbsent=True, bodyBeforeRead=True, panelCleared=True))
+            or type(proof.get('waitCurrent')) is not bool
+            or type(proof.get('groupToken')) is not str or not proof['groupToken']
+            or proof.get('waitToken') != proof['groupToken'] or proof.get('bodyToken') != proof['groupToken']
+            or type(proof.get('tailToken')) is not str or not proof['tailToken']
+            or proof['tailToken'] == proof['groupToken']
+            or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken']) for identity in sorted(tools)]):
+        return ['Neat successful preparation wait/body/group/reader proof differs']
+    return []
+
+
+def _preparation_case(selection, row, prep, receipt):
+    issues = []
+    if not _prepared_valid(prep, PREPARATION_CASE):
+        return ['Neat preparation identity/metadata differs'], None
+    tools = sorted(meta['id'] for meta in prep['toolMeta'])
+    if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
+        issues.append('Neat preparation authority actor differs')
+    expected = dict(requested=1, actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
+                    callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
+                    sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
+                    pickupIds=tools, returnIds=[], returnsBeforeRead=False,
+                    stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
+                    materialIds=prep['materials'], consumed=0, outputs=0, outputIds=[],
+                    bookId=prep['book'], tailRead=True, tailProgress=True, tokenCancelled=True,
+                    materialStates=[dict(meta, state='surviving') for meta in prep['materialMeta']],
+                    sparePlanks=prep['sparePlanks'], playerId=prep['playerId'],
+                    interrupted=True, outcomeTrace=[], status='passed', reason=None)
+    if not craft._matches(row, expected):
+        issues.append('Neat preparation cancellation changed paid effects, owner state or independent reader')
+    keys = _receipt_keys(PREPARATION_CASE)
+    if (set(receipt) != keys | {'case'} or receipt.get('case') != PREPARATION_CASE
+            or not craft._matches(row, {key: receipt.get(key) for key in keys})):
+        issues.append('Neat preparation authority differs from client')
+    resources = [dict(meta, sourceCount=0, rootCount=1) for meta in prep['toolMeta']]
+    if not craft._matches(row, dict(resources=resources, toolsReturned=0)):
+        issues.append('Neat preparation must retain exact unchanged picked tools in inventory')
+    proof = row.get('preparation')
+    fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds',
+              'waitCurrent', 'waitType', 'bodyAbsent', 'cancelAllowed', 'panelCleared'}
+    if (type(proof) is not dict or set(proof) != fields
+            or not craft._matches(proof, dict(completedPickupIds=tools, waitType='NC_InputTransferWait',
+                                              bodyAbsent=True, cancelAllowed=True, panelCleared=True))
+            or type(proof.get('waitCurrent')) is not bool
+            or type(proof.get('groupToken')) is not str or not proof['groupToken']
+            or proof.get('waitToken') != proof.get('groupToken')
+            or type(proof.get('tailToken')) is not str or not proof['tailToken']
+            or proof['tailToken'] == proof['groupToken']
+            or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken']) for identity in tools]):
+        issues.append('Neat real preparation wait/group cancellation proof differs')
+    return issues, None
 
 
 def _failure(selection, case, row, prep):
@@ -570,6 +639,7 @@ def verify(root, selection, catalog):
             'nativeDuration', 'localDeferrals', 'sharedPerformCount', 'sharedCompleteCount', 'ownerIdle',
             'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds',
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
+            *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
             *({'placementClient'} if case in PLACED_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
@@ -590,7 +660,11 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat uses stock delayed PutBack before the fixture submits the reader; cancellation keeps tools already picked up.'
+        ('Neat preparation success queues the independent reader before dispatch continuation; the body precedes the reader and stock PutBack finishes after it.'
+         if PREPARATION_COMPLETE in cases else
+         'Neat preparation cancellation retains paid pickups at root, with the independent reader queued before cancellation; no craft or automatic return is allowed.'
+         if PREPARATION_CASE in cases else
+         'Neat uses stock delayed PutBack before the fixture submits the reader; cancellation keeps tools already picked up.'
          if selection.get('options', {}).get('neat_stock_returns')
          else 'Historical Neat and Project Cook handcraft cases do not claim late tool returns.'),
         'Water cases use real water-filled Pots, Tomato or dry beans and native slot callbacks, including plus/Cook after a native floor pickup. The return case uses real Salad/Tomato/Pepper actions. These cases do not cover every evolved recipe, food-state transition or concurrent-player race.',

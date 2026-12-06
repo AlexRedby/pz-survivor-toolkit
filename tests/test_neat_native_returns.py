@@ -39,6 +39,8 @@ class NeatReturnProvenanceTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('PZ_GAME') and os.environ.get('PZ_NEAT_CRAFTING_SOURCE'),
                      'Requires PZ_GAME and PZ_NEAT_CRAFTING_SOURCE')
 class NeatNativeReturnTests(unittest.TestCase):
+    adapter_bootstrap = False
+
     def setUp(self):
         version = game_version(Path(os.environ['PZ_GAME']))
         self.assertEqual(version[:2], (42, 22), 'Review native return ownership on another game branch')
@@ -51,6 +53,7 @@ class NeatNativeReturnTests(unittest.TestCase):
             sources[relative] = reviewed_source(relative, path.read_bytes())
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().selectedSource = sources.__getitem__
+        self.lua.globals().neatAdapterBootstrap = self.adapter_bootstrap
         self.lua.execute((ROOT / 'tests/support/neat_native_returns.lua').read_text())
 
     def test_actual_transfer_capture_and_completion_worker_own_exact_returns(self):
@@ -64,3 +67,26 @@ class NeatNativeReturnTests(unittest.TestCase):
 
     def test_server_constructor_fields_and_exact_id_replacement(self):
         self.lua.globals().placementFields()
+
+    def test_start_handcraft_single_all_off_creates_action_only_after_native_barrier(self):
+        self.lua.globals().singleCraftBarrier()
+
+    def test_single_transfer_stop_after_pickup_resets_native_panel_once_without_returns(self):
+        self.lua.globals().singleTransferStop()
+
+    def test_single_native_completion_returns_surviving_inputs(self):
+        self.lua.globals().singleCraftCompletion()
+
+
+@unittest.skipUnless(os.environ.get('PZ_GAME') and os.environ.get('PZ_NEAT_CRAFTING_SOURCE'),
+                     'Requires PZ_GAME and PZ_NEAT_CRAFTING_SOURCE')
+class NeatSingleAdapterBehaviorTests(unittest.TestCase):
+    # SourceProof and operation/queue integration are explicitly scoped doubles;
+    # unchanged Neat entry points still run, but this test grants no provenance
+    # or controller/native cancellation qualification.
+    adapter_bootstrap = True
+    setUp = NeatNativeReturnTests.setUp
+
+    def test_adapter_binds_native_single_and_enrolls_continuation_before_reader(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterSingleBehavior(source.read_text())

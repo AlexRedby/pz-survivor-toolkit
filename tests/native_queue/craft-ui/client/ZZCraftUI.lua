@@ -19,6 +19,18 @@ local step,failed,phase,since,idle=1,0,'prepare',0,0
 local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,window,owner,logic,tail,actions
 local evolvedRun
+local preparation,preparationToken,preparationPickups
+local preparationTokenRefs = {}
+local function tokenRef(token)
+ local reference=preparationTokenRefs[token]
+ if not reference then
+  reference="operation-"..tostring(#preparationTokenRefs+1)
+  -- Keep the array for stable serials and the token-keyed lookup for identity.
+  preparationTokenRefs[#preparationTokenRefs+1]=token
+  preparationTokenRefs[token]=reference
+ end
+ return reference
+end
 local stockRecipe,stockReturnSeen
 local placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt
 local sandwichRun,actorStarted
@@ -36,7 +48,9 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function failure()return case():find('cancel-active',1,true)~=nil or pool()end
+local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'end
+local function preparationComplete()return case()=='neat-complete-preparation'end
+local function failure()return case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
 local function refreshSources(player)
@@ -260,19 +274,35 @@ local function enqueue(player)
   if not window then openUI(player,recipe);return false end
   logic:canPerformCurrentRecipe()
   if not logic:canPerformCurrentRecipe()then return false end
-  assert(logic:getPossibleCraftCount(true)>=2,'UI batch has insufficient real inputs')
+  local requested=preparationCase()and 1 or 2
+  assert(logic:getPossibleCraftCount(true)>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
    owner:setCraftQuantity(2);if not owner.buttonCraft.enable then return false end;owner.buttonCraft:forceClick()
   else
-   owner.quantityInput:setText('2');if not owner.craftButton.enable then return false end;owner.craftButton:forceClick()
+   owner.quantityInput:setText(preparationCase()and '1'or '2');if not owner.craftButton.enable then return false end;owner.craftButton:forceClick()
   end
  end
  actions={}
  if neatStock then
   local batch=owner.progressiveCraftBatch
-  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==2,
+  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==(preparationCase()and 1 or 2),
    'Neat control did not start a vanilla-transfer batch with ALL off')
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
+  if preparationCase()then
+   assert(enabled,'Neat preparation edit requires Toolkit')
+   preparationPickups={}
+   for _,action in ipairs(queue().queue)do
+    if action.Type=='ISInventoryTransferAction'then
+     preparationToken=preparationToken or action.toolkitQueueOperation
+     assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
+    elseif action.Type=='NC_InputTransferWait'then
+     assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation wait split operation')
+    end
+   end
+   assert(preparationToken,'Neat preparation operation absent before first craft')
+   enqueueReader(player)
+   assert(tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
+  end
   return true
  end
  for _,action in ipairs(queue().queue)do
@@ -304,6 +334,10 @@ local function observe()
    and current~=actions[#actions]then
    assert(stockCallbacks(current)and current:getDuration()==150 and not current.character:isTimedActionInstant(),
     'Neat stock callbacks or duration differ')
+   if preparationComplete()then
+    assert(preparation and current.toolkitQueueOperation==preparationToken,'Neat body escaped observed preparation group')
+    preparation.bodyToken=tokenRef(current.toolkitQueueOperation)
+   end
    actions[#actions+1]=current;callbacks[#callbacks+1]=callbackSnapshot(current)
   end
  end
@@ -316,7 +350,13 @@ local function observe()
   local items=current.queueList and current.queueList[1]and current.queueList[1].items or {current.item}
   for _,item in ipairs(items)do for _,meta in ipairs(ids.toolMeta)do
    if item:getID()==meta.id then
-    if current.destContainer==state.root then picked[meta.id]=true end
+    if current.destContainer==state.root then
+     picked[meta.id]=true
+     if preparationCase()then
+      assert(current.toolkitQueueOperation==preparationToken,'Neat pickup operation changed')
+      preparationPickups[meta.id]=tokenRef(current.toolkitQueueOperation)
+     end
+    end
     if current.srcContainer==state.root then returned[meta.id]=true end
    end
   end end
@@ -331,6 +371,11 @@ local function observe()
  end
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil then
   tailProgress=true;returnsBeforeRead=true
+  if preparationComplete()then
+   local body=actions[1];local queued=false
+   for _,action in ipairs(queue().queue)do if action==body then queued=true end end
+   preparation.bodyBeforeRead=#actions==1 and progress[1]==true and not queued
+  end
   for i,meta in ipairs(ids.toolMeta)do
    local bag=state.root:getItemById(ids.bags[i]);local tool=bag and bag:getItemContainer():getItemById(meta.id)
    if ids.placement and meta.id==ids.placement.id then tool=Placement.find(ids.placement.pose,meta.id)end
@@ -339,6 +384,45 @@ local function observe()
  end
 end
 local function intervene()
+ if preparationCase()then
+  if interrupted or preparation then return end
+  -- A real paid pickup must be visible at its exact endpoint before editing.
+  -- Do not lengthen the one-tick wait or replace its native continuation.
+  local completed={}
+  for _,meta in ipairs(ids.toolMeta)do
+   local tool=state.root:getItemById(meta.id)
+   if tool and tool:getContainer()==state.root then completed[meta.id]=true end
+  end
+  if #sorted(completed)~=#ids.toolMeta then return end
+  local wait
+  for _,action in ipairs(queue().queue)do
+   assert(action.Type~='ISHandcraftAction','Neat preparation edit missed pre-craft gate')
+   if action.Type=='NC_InputTransferWait'then wait=action end
+  end
+  if not wait then return end
+  local current=queue().current
+  if current and current~=wait then return end
+  assert(wait.toolkitQueueOperation==preparationToken,'Neat wait operation changed')
+  local pickupTokens={}
+  for _,id in ipairs(sorted(completed))do
+   assert(preparationPickups[id],'Neat completed pickup has no native progress witness')
+   pickupTokens[#pickupTokens+1]={id=id,token=preparationPickups[id]}
+  end
+  preparation={groupToken=tokenRef(preparationToken),pickupTokens=pickupTokens,
+   waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
+   completedPickupIds=sorted(completed),waitCurrent=current==wait,waitType=wait.Type,bodyAbsent=#actions==0}
+  if preparationComplete()then return end
+  local allowed,reason,decision=Toolkit.ActionQueue.cancelOperation(queue(),wait)
+  if not allowed then
+   local waitContract, binding = Toolkit.ActionQueueDefinitions.inspect(wait)
+   local blocked = decision and decision.blocker
+   error(tostring(reason)..' blocker='..tostring(blocked and blocked.Type)
+    ..' wait='..tostring(binding)..' contract='..tostring(waitContract ~= nil)
+    ..' progressive='..tostring(Toolkit.ActionQueueCompat.isInstalled('Neat_Crafting_Progressive')))
+  end
+  preparation.cancelAllowed=allowed;interrupted=true
+  return
+ end
  if not failure()then return end
  local first=actions[1]
  if not first then return end
@@ -390,6 +474,8 @@ local function advance(retain)
  secondAllocated,secondStarted=false,false
  outcomeTrace={};tailProgress=false;evolvedRun=nil
  stockRecipe,stockReturnSeen=nil,nil
+ preparation,preparationToken,preparationPickups=nil,nil,nil
+ preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
 end
 local function finish()
@@ -420,7 +506,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -430,6 +516,12 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
+ if preparationComplete()then
+  assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
+  preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
+  value.preparation=preparation;value.tailProgress=tailProgress
+  value.tokenCancelled=preparationToken.toolkitCancelled==true
+ end
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
   if ids.placement then
@@ -441,10 +533,18 @@ local function finish()
   end
  end
  if failure()then
-  assert(interrupted and progress[1],'UI active cancellation gate was not reached')
+  assert(interrupted and (preparationCase()or progress[1]),'UI cancellation gate was not reached')
   value.interrupted=true;value.interruptionProgress=interruptionProgress;value.outcomeTrace=outcomeTrace
   value.playerId=ids.playerId;value.tailProgress=tailProgress
-  value.tokenCancelled=actions[1].toolkitQueueOperation and actions[1].toolkitQueueOperation.toolkitCancelled==true or false
+  local token=preparationCase()and preparationToken or actions[1].toolkitQueueOperation
+  value.tokenCancelled=token and token.toolkitCancelled==true or false
+  if preparationCase()then
+   preparation.panelCleared=owner.progressiveCraftBatch==nil and owner.ncPendingTransferIds==nil
+    and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil
+    and #(owner.ncReturnEntries or {})==0 and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
+   value.preparation=preparation
+   assert(not stockReturnSeen and #actions==0,'Neat cancellation started body or automatic returns')
+  end
   if pool()then
    assert(poolPhaseProof.observedBeforeSecondAllocation,'UI shared-pool prestart removal gate was not reached')
    value.poolPhaseProof=poolPhaseProof;value.manualMaterialIds=manualMaterialIds
@@ -553,6 +653,8 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='running'then
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
+    if preparationComplete()and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
+      or neatTransfers.isReturningInputs(player))then return end
     if neatStock and not tail then
      if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
      assert(#actions==(failure()and 1 or 2),'Neat stock batch action count differs')
@@ -567,7 +669,7 @@ require('QueuePreflight').onTick(Events,function()
      end
      enqueueReader(player);idle=0;return
     end
-    if failure()and config.kind=='mp'then
+    if failure()and not preparationCase()and config.kind=='mp'then
      if #outcomeTrace<2 then return end
      assert(#outcomeTrace==2 and outcomeTrace[1].state=='started','UI native State lifecycle differs')
     end

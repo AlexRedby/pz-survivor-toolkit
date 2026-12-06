@@ -1053,6 +1053,9 @@ function Compat.install()
     if getActivatedMods and getActivatedMods():contains("SaucedCarts") and verified("SaucedCarts", sourceFiles.SaucedCartsTransfers) then
         ready.SaucedCartsTransfers = require("PZSurvivorToolkit/ActionQueueCarts").install()
     end
+    if getActivatedMods and getActivatedMods():contains("Neat_Crafting") and not verified("Neat_Crafting") then
+        ready.Neat_Crafting_Progressive = require("PZSurvivorToolkit/ActionQueueNeatCraft").install()
+    end
     -- Snapshot reviewed native modifiers even when an updated cooking UI disables its own adapter.
     if getActivatedMods and getActivatedMods():contains("Project_Cook") and verified("Project_Cook", projectCookActionSources) then
         pcall(require, "Project_Cook/PJCK_FrozenCooking")

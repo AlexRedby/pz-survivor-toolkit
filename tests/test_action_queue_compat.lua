@@ -336,7 +336,7 @@ require = function(module)
     if module == 'PZSurvivorToolkit/ActionQueueSettlement' then
         return PZSurvivorToolkit.ActionQueueSettlement or dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueSettlement.lua')
     end
-    if module == "PZSurvivorToolkit/ActionQueueMembership" then
+    if module == "PZSurvivorToolkit/ActionQueueMembership" or module == "PZSurvivorToolkit/ActionQueueNeatCraft" then
         return assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. module .. ".lua"))()
     end
     if module == 'PZSurvivorToolkit/QuartermasterCraftContainers' then

@@ -22,6 +22,96 @@ class CraftUIAdapterTests(unittest.TestCase):
         self.selection = dict(suite='craft-ui', cases=list(craft_ui.SUCCESS_CASES), kind='sp', mode='toolkit',
                               languages=['EN'], mods=list(craft_ui.MODS), clients=1, options={})
 
+    def test_neat_preparation_edit_is_a_narrow_toolkit_stock_profile(self):
+        selection = dict(self.selection, cases=[craft_ui.PREPARATION_CASE],
+                         options={'neat_stock_returns': True})
+        craft_ui.validate(selection)
+        craft_ui.validate(dict(selection, kind='mp'))
+        craft_ui.validate(dict(selection, cases=list(craft_ui.PREPARATION_CASES)))
+        with self.assertRaises(ValueError):
+            craft_ui.validate(dict(selection, cases=list(reversed(craft_ui.PREPARATION_CASES))))
+        for change in ({'mode': 'native'}, {'options': {}},
+                       {'options': {'neat_stock_returns': False}},
+                       {'cases': ['neat-batch', craft_ui.PREPARATION_CASE]},
+                       {'mods': list(craft_ui.MODS) + ['P4TidyUpMeister']}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                craft_ui.validate(dict(selection, **change))
+        controls = dict(selection, mode='native', cases=['neat-batch', 'neat-cancel-active'])
+        craft_ui.validate(controls)
+        case = next(row for row in craft_ui.definitions()['craft-ui']['cases']
+                    if row['id'] == craft_ui.PREPARATION_CASE)
+        self.assertEqual(['toolkit'], case['modes'])
+
+    def test_neat_preparation_receipts_require_paid_pickups_and_preserved_reader(self):
+        case = craft_ui.PREPARATION_CASE
+        selection = dict(self.selection, cases=[case], options={'neat_stock_returns': True})
+        tools = [dict(id=31, kind='Base.Hammer', condition=10, uses=0),
+                 dict(id=32, kind='Base.Saw', condition=10, uses=0)]
+        material = dict(id=11, kind='Base.Plank', condition=10, uses=0)
+        prep = dict(case=case, materials=[11], bags=[21, 22], toolMeta=tools, book=41,
+                    baselineOutputIds=[], materialMeta=[material], sparePlanks=[], playerId=0)
+        receipt = dict(case=case, materialIds=[11], consumed=0, outputIds=[], outputs=0,
+                       resources=[dict(meta, sourceCount=0, rootCount=1) for meta in tools],
+                       toolsReturned=0, bookId=41, tailRead=True,
+                       materialStates=[dict(material, state='surviving')], sparePlanks=[])
+        row = dict(receipt, requested=1, actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
+                   callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
+                   sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
+                   pickupIds=[31, 32], returnIds=[], returnsBeforeRead=False,
+                   stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
+                   tailProgress=True, tokenCancelled=True, playerId=0, interrupted=True,
+                   outcomeTrace=[], status='passed', reason=None,
+                   preparation=dict(groupToken='group', pickupTokens=[dict(id=i, token='group') for i in (31, 32)],
+                                    waitToken='group', tailToken='reader', completedPickupIds=[31, 32],
+                                    waitCurrent=True, waitType='NC_InputTransferWait', bodyAbsent=True,
+                                    cancelAllowed=True, panelCleared=True))
+        self.assertEqual(([], None), craft_ui._case(selection, case, row, prep, receipt))
+        for changes in (dict(actions=1), dict(progressIds=[1]), dict(consumed=1), dict(outputs=1),
+                        dict(returnIds=[31]), dict(tailRead=False), dict(tailProgress=False),
+                        dict(ownerIdle=False), dict(tokenCancelled=False), dict(outcomeTrace=[{}]),
+                        dict(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in tools]),
+                        dict(stock=dict(row['stock'], returnWorker=True))):
+            with self.subTest(changes=changes):
+                self.assertTrue(craft_ui._case(selection, case, dict(row, **changes), prep, receipt)[0])
+        for changes in (dict(waitToken='other'), dict(tailToken='group'), dict(completedPickupIds=[31]),
+                        dict(pickupTokens=[dict(id=31, token='group'), dict(id=32, token='other')]),
+                        dict(bodyAbsent=False), dict(waitType='ISHandcraftAction'), dict(panelCleared=False),
+                        dict(cancelAllowed=False)):
+            with self.subTest(proof=changes):
+                changed = dict(row, preparation=dict(row['preparation'], **changes))
+                self.assertTrue(craft_ui._case(selection, case, changed, prep, receipt)[0])
+
+    def test_neat_successful_preparation_keeps_body_before_reader_and_exact_stock_returns(self):
+        self.selection.update(cases=[craft_ui.PREPARATION_COMPLETE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            evidence = self.evidence()
+            row = evidence[0][1]
+            tools = sorted(meta['id'] for meta in evidence[1][0][1]['toolMeta'])
+            row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False,
+                       stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                       tailProgress=True, tokenCancelled=False,
+                       preparation=dict(groupToken='group', pickupTokens=[dict(id=i, token='group') for i in tools],
+                                        waitToken='group', tailToken='reader', completedPickupIds=tools,
+                                        waitCurrent=True, waitType='NC_InputTransferWait', bodyAbsent=True,
+                                        bodyToken='group', bodyBeforeRead=True, panelCleared=True))
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('bodyToken', 'other'), ('bodyBeforeRead', False), ('waitToken', 'other'),
+                                     ('panelCleared', False), ('completedPickupIds', tools[:1])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('tailProgress', False), ('tokenCancelled', True), ('returnIds', [])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                for target in (changed[0][1], changed[1][1][1]):
+                    target['resources'][0].update(sourceCount=0, rootCount=1)
+                    target['toolsReturned'] = 1
+                self.assertTrue(self.verify(changed)['issues'])
+
     def joined_selection(self):
         return dict(self.selection, cases=list(craft_ui.JOINED_CASES), kind='mp', clients=2,
                     languages=['EN', 'RU'], actor='client2', options={'mp_host': True})

@@ -11,6 +11,11 @@ end
 ISPanel=class('ISPanel');ISBaseTimedAction=class('ISBaseTimedAction')
 ISBaseTimedAction.stop=function(self)self.stopped=true end
 ISBaseTimedAction.perform=function(self)self.performed=true end
+ISBaseTimedAction.forceCancel=function(self)self.forceCancelled=true end
+function ISBaseTimedAction:beginAddingActions()self._isAddingActions=true;self._numAddedActions=0 end
+function ISBaseTimedAction:endAddingActions()self._isAddingActions=nil;self._numAddedActions=nil end
+ISInventoryTransferAction=ISBaseTimedAction:derive('ISInventoryTransferAction')
+ISHandcraftAction=ISBaseTimedAction:derive('ISHandcraftAction')
 ISDropWorldItemAction=class('ISDropWorldItemAction')
 function ISDropWorldItemAction:new(character,item,sq,xoffset,yoffset,zoffset,rotation,isMultiple)
  return setmetatable({character=character,item=item,sq=sq,xoffset=xoffset,yoffset=yoffset,
@@ -36,7 +41,9 @@ local modules={
  ['Neat_Crafting/NC_ReturnToPlace']='client/Neat_Crafting/NC_ReturnToPlace.lua',
  ['Neat_Crafting/NC_ReturnPlacedItemAction']='shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua'}
 local loaded={}
+local adapterProof,adapterToken
 function require(name)
+ if neatAdapterBootstrap and name=='PZSurvivorToolkit/SourceProof'then return adapterProof end
  assert(not name:find('P4',1,true)and not name:find('PZSurvivorToolkit',1,true),'foreign restoration owner')
  if modules[name]and not loaded[name]then
   loaded[name]=true;local source=selectedSource(modules[name])
@@ -53,26 +60,58 @@ local function list(values)
 end
 ArrayList={new=function()return list()end}
 NC_InputUseFilter={repairZeroUseAssignments=function()end,requiresPositiveUses=function()return false end}
-NC_RecipeAtHandBenefit={isRequiredForCraft=function()return false end}
-NC_BatchGameSpeed={untrack=function(panel)panel.untracked=true end}
-NC_OutputDestination={cancel=function(panel)panel.outputCancelled=true end,
+NC_RecipeAtHandBenefit={isRequiredForCraft=function()return false end,clearUnneededActionItem=function()end}
+NC_BatchInputSelection={capture=function()return {}end,apply=function()return true end}
+NC_ExtendedCraftCount={getPossibleCraftCount=function()return 1 end}
+NC_BatchGameSpeed={track=function(panel)panel.tracked=true end,untrack=function(panel)panel.untracked=true end}
+NC_OutputDestination={cancel=function(panel)
+ panel.outputCancelled=true;panel.outputCancelCalls=(panel.outputCancelCalls or 0)+1
+ end,beginCraft=function()end,
  afterCraft=function(panel,callback)panel.outputDone=true;callback()end}
-ISTimedActionQueue={}
+-- Engine action construction and callbacks remain explicit doubles. The native
+-- Neat start/transfer/barrier/registration/completion functions are not replaced.
+ISEntityUI={HandcraftStartMultiple=function()error('ordinary single craft used batch construction')end}
+function ISEntityUI.HandcraftStart(player,logic,force,queue)
+ assert(force==false and queue==false)
+ local scripts=logic:getRecipe():getInputs()
+ for _,script in ipairs(scripts)do
+  assert(script.selected and script.selected:size()==1 and script.selected:get(0)==script.item,
+   'handcraft constructed before exact iteration inputs were restored')
+  assert(script.item:getContainer()==player:getInventory(),'handcraft constructed before pickup')
+ end
+ logic.handcraftCreated=(logic.handcraftCreated or 0)+1
+ local action=setmetatable({Type='ISHandcraftAction',character=player,logic=logic,craftRecipe=logic:getRecipe()},ISHandcraftAction)
+ function action:setOnStart(fn,panel)self.onStartFunc=fn;self.onStartTarget=panel end
+ function action:setOnComplete(fn,panel)self.onCompleteFunc=fn;self.onCompleteTarget=panel end
+ function action:setOnCancel(fn,panel)self.onCancelFunc=fn;self.onCancelTarget=panel end
+ return action
+end
+ISTimedActionQueue={queues={}}
 function ISTimedActionQueue.getTimedActionQueue(player)return player.queue end
 function ISTimedActionQueue.add(action)
- local q=action.character.queue.queue;q[#q+1]=action;return action
+ local q=action.character.queue.queue
+ if neatAdapterBootstrap then
+  action.toolkitQueueOperation=adapterToken or {}
+  local current=q[1]
+  if current and current._isAddingActions then
+   current._numAddedActions=current._numAddedActions+1
+   table.insert(q,1+current._numAddedActions,action);return action
+  end
+ end
+ q[#q+1]=action;return action
 end
 function ISTimedActionQueue.clear(player)player.clears=player.clears+1;player.queue.queue={}end
 ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,source,destination)
- local a={Type='ISInventoryTransferAction',character=player,item=item,source=source,destination=destination}
- function a:stop()self.stopped=true end
+ local a=setmetatable({Type='ISInventoryTransferAction',character=player,item=item,source=source,destination=destination,
+  srcContainer=source,destContainer=destination},ISInventoryTransferAction)
+ function a:stop()self.stopped=true;self.stopCalls=(self.stopCalls or 0)+1 end
  function a:setAllowMissingItems(value)self.allowMissing=value end
  function a:setOnComplete(fn,...)self.callback=fn;self.args={...}end
  return a
 end}
 luautils={haveToBeTransfered=function(player,item)return item:getContainer()~=player:getInventory()end,
  walkAdj=function()return false end,walkAdjAltTest=function()return false end}
-require('Neat_Crafting/NC_CraftActionPanel')
+if not neatAdapterBootstrap then require('Neat_Crafting/NC_CraftActionPanel')end
 local function container(kind,id)
  local c={kind=kind,items={}}
  function c:getItemById(id)return self.items[id]end
@@ -95,13 +134,14 @@ local function item(id,c)
  function t:setWorldZRotation(v)self.rotation[3]=v end
  return t
 end
-local function fixture()
+local function fixture(single,ordinary)
  local root,bag,floor=container('inventory'),container('bag',41),container('floor')
  local square={}
  function square:getX()return 100 end;function square:getY()return 200 end;function square:getZ()return 0 end
  function square:getTotalWeightOfItemsOnFloor()return 0 end
  function square:isAdjacentTo()return true end;function square:isBlockedTo()return false end
  local player={queue={queue={}},clears=0}
+ ISTimedActionQueue.queues[player]=player.queue;player.queue.character=player
  function player.queue:indexOf(action)
   for i,v in ipairs(self.queue)do if v==action then return i end end;return -1
  end
@@ -114,27 +154,48 @@ local function fixture()
  placed.world={getSquare=function()return square end,isIgnoreRemoveSandbox=function()return true end,
   isExtendedPlacement=function()return true end,getOffX=function()return .21 end,
   getOffY=function()return .32 end,getOffZ=function()return .43 end}
+ if ordinary then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
  -- An old world hint on a now-bag item must never override the true bag source.
  NC_ReturnToPlace.saveOrigin(bagTool,{x=999,y=999,z=0})
  local inputs=list({bagTool,placed,consumed});local scripts=list()
- for _,input in ipairs(inputs)do scripts:add({getResourceType=function()return ResourceType.Item end,item=input})end
+ for _,input in ipairs(inputs)do scripts:add({getResourceType=function()return ResourceType.Item end,
+  hasConsumeFromItem=function()return false end,item=input})end
  local recipe={getInputs=function()return scripts end,isCanBeDoneFromFloor=function()return false end,
   containsIO=function(_,script)return scripts:contains(script)end}
  local data={getAllInputItems=function()return inputs end,getAllPutBackInputItems=function()return inputs end,
   getDataForInputScript=function(_,script)return {getAppliedItemsCount=function()return 1 end,
    getAppliedItem=function()return script.item end}end}
  local logic={getRecipe=function()return recipe end,getRecipeData=function()return data end,
+  getPlayer=function()return player end,
+  isCraftActionInProgress=function()return false end,
   canPerformCurrentRecipe=function()return true end,setManualSelectInputs=function()end,
   setManualInputsFor=function(_,script,items)script.selected=items;return true end}
  local panel=setmetatable({player=player,logic=logic,craftTimes=1,progressiveCraftBatch={useVanillaTransfers=true},
+  allCompatibleConsumables=false,outputDestination={mode='inventory'},
+  quantityInput={setText=function(self,text)self.text=text end},
   refreshAfterCraftBatch=function(self)self.refreshed=true end,updateCraftAction=function(self)self.updated=true end},NC_CraftActionPanel)
+ if ordinary then panel.refreshAfterCraftBatch=nil;panel.updateCraftAction=nil end
  function logic:stopCraftAction(all)panel.stopAll=all==true;panel.stops=(panel.stops or 0)+1 end
+ function logic:startCraftAction(action)self.startedAction=action end
  assert(not NC_VanillaInputTransfer.isDirectCraftEnabled(),'default progressive transfer was bypassed')
- assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))
+ if single then
+  panel.craftTimes=nil;panel.progressiveCraftBatch=nil
+  panel:startHandcraft(false,1)
+  assert(panel.progressiveCraftBatch and panel.progressiveCraftBatch.useVanillaTransfers
+   and not panel.progressiveCraftBatch.allCompatible and panel.craftTimes==1 and panel.tracked,
+   'ordinary single craft did not enter default progressive path')
+ else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
  assert(#player.queue.queue==4 and #panel.ncReturnEntries==3,'real transfer capture did not own preparation')
  assert(not NC_ReturnToPlace.getSavedOrigin(bagTool),'stale placement displaced actual bag source')
- assert(panel.ncReturnEntries[1].originalContainer==bag and panel.ncReturnEntries[2].worldOrigin.x==100,
+ assert(panel.ncReturnEntries[1].originalContainer==bag and (ordinary and panel.ncReturnEntries[2].originalContainer==bag
+  or not ordinary and panel.ncReturnEntries[2].worldOrigin.x==100),
   'return entries were not captured before actual pickup')
+ local f={root=root,bag=bag,floor=floor,square=square,player=player,panel=panel,
+  bagTool=bagTool,placed=placed,consumed=consumed,scripts=scripts,transfers=player.queue.queue}
+ if single then
+  f.transfers={player.queue.queue[1],player.queue.queue[2],player.queue.queue[3]}
+  f.barrier=player.queue.queue[4];return f
+ end
  -- Execute only the modeled transfer effects. The barrier/craft stays unexecuted:
  -- these tests cannot establish stock UI allocation or recipe effects.
  for i=1,3 do
@@ -143,8 +204,7 @@ local function fixture()
  end
  assert(NC_VanillaInputTransfer.arePendingTransfersInMain(panel),'exact input IDs not picked up')
  local transfers=player.queue.queue;player.queue.queue={}
- return {root=root,bag=bag,floor=floor,square=square,player=player,panel=panel,
-  bagTool=bagTool,placed=placed,consumed=consumed,scripts=scripts,transfers=transfers}
+ f.transfers=transfers;return f
 end
 local function effect(action)
  if action.Type=='ISInventoryTransferAction'then
@@ -163,6 +223,165 @@ local function settle(f)
   if not NC_VanillaInputTransfer.isReturningInputs(f.player)then return actions end
  end
  error('native return worker did not settle')
+end
+-- Reusable source-backed preparation for adapter tests. Call startSingle(),
+-- pickup(f[, count]), then crossBarrier(f). Tests may inspect the panel and native
+-- captured stop/callback objects without inventing progressive state themselves.
+NeatNativeFixture={startSingle=function()return fixture(true)end,settle=settle}
+NeatNativeFixture.startOrdinarySingle=function()return fixture(true,true)end
+function NeatNativeFixture.pickup(f,count)
+ for _=1,count or #f.transfers do
+  local action=table.remove(f.player.queue.queue,1)
+  assert(action and action.Type=='ISInventoryTransferAction' and action.destination==f.root)
+  effect(action);action.item.world=nil
+ end
+end
+function NeatNativeFixture.crossBarrier(f)
+ local barrier=f.player.queue.queue[1]
+ assert(barrier==f.barrier and barrier.Type=='NC_InputTransferWait')
+ barrier:perform()
+ assert(table.remove(f.player.queue.queue,1)==barrier and barrier.performed)
+ return f.player.queue.queue[1]
+end
+function NeatNativeFixture.installAdapter(source)
+ assert(neatAdapterBootstrap and not NC_CraftActionPanel)
+ -- Deliberately scoped adapter-behavior doubles: these checks grant no source
+ -- provenance. The native tests above still authenticate unchanged Neat files.
+ -- Queue scope/insertion models the public runWith/beginAddingActions contract;
+ -- it does not qualify the production controller or native reset lifecycle.
+ adapterProof={matches=function()return true end,closure=function(fn)return type(fn)=='function'end}
+ function adapterProof.captureBindings(watch)
+  local records={}
+  for _,entry in ipairs(watch)do
+   for _,key in ipairs(entry.keys)do records[#records+1]={entry.owner,key,entry.owner[key]}end
+  end
+  return function()
+   for _,entry in ipairs(records)do if entry[1][entry[2]]~=entry[3]then return false end end
+   return true
+  end
+ end
+ local behavior
+ PZSurvivorToolkit={Settings={actionQueue=function()return true end},ActionQueuePolicy={
+  addContainerResources=function(resources,c)resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true end},
+  ActionQueueDefinitions={registerBehavior=function(name,value)
+   assert(name=='compat.neat-progressive-single');behavior=value
+  end},ActionQueueOperations={}}
+ local operations=PZSurvivorToolkit.ActionQueueOperations
+ function operations.runWith(token,fn,...)
+  local previous=adapterToken;adapterToken=token
+  local ok,result=pcall(fn,...);adapterToken=previous
+  if not ok then error(result)end;return result
+ end
+ function operations.performNativeContinuation(action,fn,...)return fn(action,...)end
+ local adapter=assert(loadstring(source,'@ActionQueueNeatCraft.lua'))()
+ assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
+ assert(behavior);return behavior
+end
+function adapterSingleBehavior(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ -- Late Quartermaster wrappers belong to the UI dispatch, not the action owner.
+ local render, click=NC_CraftActionPanel.prerender,NC_CraftActionPanel.onCraftButtonClick
+ NC_CraftActionPanel.prerender=function(self,...)return render(self,...)end
+ NC_CraftActionPanel.onCraftButtonClick=function(self,...)return click(self,...)end
+ local f=NeatNativeFixture.startOrdinarySingle()
+ local token=f.barrier.toolkitQueueOperation
+ assert(type(token)=='table')
+ for _,action in ipairs(f.player.queue.queue)do
+  assert(action.toolkitQueueOperation==token and behavior.matches(action),
+   'ordinary single preparation was not bound to one token')
+  local contract=assert(behavior.inspect(action),'ordinary single preparation was rejected')
+  assert(not contract.cancelOperation and not contract.cancelWaiting and contract.callbacksSafe,
+   'unpaid preparation must stay on the native path')
+ end
+ NeatNativeFixture.pickup(f)
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ f.player.queue.queue[#f.player.queue.queue+1]=tail;f.player.queue.current=f.barrier
+ local contract=assert(behavior.inspect(f.barrier))
+ assert(contract.interrupt=='audited-stop','paid pickup barrier was not interruptible')
+ local craft=NeatNativeFixture.crossBarrier(f)
+ assert(craft.Type=='ISHandcraftAction' and craft.toolkitQueueOperation==token
+  and f.player.queue.queue[2]==tail,'continuation escaped its token or inserted after independent work')
+ assert(behavior.matches(craft) and behavior.inspect(craft),'continuation craft was not enrolled')
+ assert(not behavior.inspect(craft).cancelOperation,'unqualified handcraft cancellation was admitted')
+
+ local stopped=NeatNativeFixture.startOrdinarySingle();NeatNativeFixture.pickup(stopped)
+ stopped.player.queue.current=stopped.barrier
+ assert(behavior.inspect(stopped.barrier).interrupt=='audited-stop')
+ stopped.barrier:forceCancel();stopped.barrier:stop()
+ assert(stopped.panel.stops==1 and stopped.panel.stopAll and stopped.panel.outputCancelCalls==1,
+  'adapter cancellation failed native cleanup or called it twice')
+ assert(stopped.panel.craftTimes==nil and stopped.panel.progressiveCraftBatch==nil
+  and stopped.panel.ncPendingTransferIds==nil and #stopped.panel.ncReturnEntries==0)
+ assert(stopped.root.items[1]==stopped.bagTool and stopped.root.items[2]==stopped.placed)
+ stopped.barrier:perform()
+ for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not stopped.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(stopped.player))
+ assert(#stopped.player.queue.queue==1,'adapter cancellation created new actions')
+
+ local changed=NeatNativeFixture.startOrdinarySingle()
+ changed.barrier.onCompleteArgs[2]=true
+ assert(not behavior.inspect(changed.barrier),'changed continuation arguments retained authority')
+ changed.barrier.onCompleteArgs[2]=nil
+ assert(behavior.inspect(changed.barrier),'restored callback arguments did not restore authority')
+ NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
+ assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
+end
+function singleCraftBarrier()
+ local f=NeatNativeFixture.startSingle()
+ assert(not f.panel.logic.handcraftCreated and not next(f.panel.queuedCraftActions),
+  'startHandcraft created an action before the transfers')
+ NeatNativeFixture.pickup(f)
+ assert(not f.panel.logic.handcraftCreated and not next(f.panel.queuedCraftActions),
+  'pickup created an action before the native barrier')
+ assert(#f.player.queue.queue==1 and f.player.queue.queue[1]==f.barrier)
+ local action=NeatNativeFixture.crossBarrier(f)
+ assert(action and action.Type=='ISHandcraftAction' and f.panel.logic.handcraftCreated==1)
+ assert(f.panel.queuedCraftActions[action] and action.onCancelFunc==f.panel.onHandcraftActionCancelled
+  and action.onCompleteFunc==f.panel.onHandcraftActionComplete and action.onStartFunc==f.panel.onHandcraftActionStart,
+  'native action registration lost panel callbacks')
+ assert(not f.panel.ncPendingTransferIds and not f.panel.ncIterationInputs)
+ assert(not NC_VanillaInputTransfer.isReturningInputs(f.player),'returns began before craft completion')
+end
+function singleTransferStop()
+ local f=NeatNativeFixture.startSingle();NeatNativeFixture.pickup(f)
+ -- Model the engine discarding the stopped chain, leaving independent work.
+ local tail={Type='ISReadABook'};f.player.queue.queue={tail}
+ f.transfers[3]:stop()
+ assert(f.transfers[3].stopped and f.transfers[3].stopCalls==1,'base transfer stop not called exactly once')
+ assert(f.panel.stops==1 and f.panel.stopAll and f.panel.outputCancelCalls==1,
+  'native cancellation callback did not run exactly once')
+ assert(f.panel.craftTimes==nil and f.panel.progressiveCraftBatch==nil and f.panel.queuedCraftActions==nil
+  and f.panel.currentCraftQuantity==1 and f.panel.quantityInput.text=='1' and f.panel.untracked,
+  'native cancellation retained single-craft panel state')
+ assert(not f.panel.ncPendingTransferIds and not f.panel.ncIterationInputs and #f.panel.ncReturnEntries==0)
+ assert(f.root.items[1]==f.bagTool and f.root.items[2]==f.placed and f.root.items[3]==f.consumed,
+  'native cancellation changed already-paid pickup effects')
+ assert(NC_ReturnToPlace.getSavedOrigin(f.placed) and NC_ReturnToPlace.getSavedContainerOrigin(f.bagTool),
+  'native cancellation lost manual recovery provenance')
+ -- A stale continuation must not resurrect the action or schedule returns.
+ f.barrier:perform()
+ for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player))
+ assert(#f.player.queue.queue==1 and f.player.queue.queue[1]==tail and f.player.clears==0,
+  'native cancellation started returns or disturbed independent work')
+end
+function singleCraftCompletion()
+ local f=NeatNativeFixture.startSingle();NeatNativeFixture.pickup(f)
+ local action=NeatNativeFixture.crossBarrier(f)
+ action.onStartFunc(action.onStartTarget,action)
+ assert(f.panel.logic.startedAction==action)
+ -- Recipe effects remain modeled: the consumed ID disappears before the real
+ -- Neat completion callback schedules native returns for surviving exact IDs.
+ f.root.items[3]=nil;f.consumed.container=nil
+ assert(table.remove(f.player.queue.queue,1)==action)
+ action.onCompleteFunc(action.onCompleteTarget)
+ assert(f.panel.stops==1 and not f.panel.stopAll and f.panel.outputDone and f.panel.untracked
+  and f.panel.craftTimes==nil and f.panel.progressiveCraftBatch==nil and f.panel.queuedCraftActions==nil)
+ local actions=settle(f)
+ assert(#actions==2 and actions[1].item==f.bagTool and actions[2].item==f.placed,
+  'single completion did not return only surviving exact native inputs')
+ assert(f.bag.items[1]==f.bagTool and f.placed.world and not f.root.items[3] and f.player.clears==0)
+ NC_VanillaInputTransfer.onReturnTick();assert(#f.player.queue.queue==0,'single completion repeated cleanup')
 end
 function completionReturns()
  local f=fixture();f.root.items[3]=nil;f.consumed.container=nil
