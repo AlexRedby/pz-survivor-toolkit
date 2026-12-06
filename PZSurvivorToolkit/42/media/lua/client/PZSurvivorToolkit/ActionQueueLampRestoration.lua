@@ -84,7 +84,7 @@ end
 function Lamp.install()
     if installed then return true end
     local menu,class=ISWorldObjectContextMenu,ISLightActions
-    if not menu or not class or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+    if not menu or not class
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(menu,'onLightModify')
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
@@ -119,7 +119,7 @@ function Lamp.install()
     local keys={'perkLevel'}
     for _,name in ipairs(methods) do keys[#keys+1]=name end
     watch=Proof.captureBindings({
-        {owner=_G,keys={'ISLightActions','ISWorldObjectContextMenu','P4TidyUpMeister','getCell','Perks'}},
+        {owner=_G,keys={'ISLightActions','ISWorldObjectContextMenu','getCell','Perks'}},
         {owner=menu,keys={'onLightModify','equip','transferIfNeeded'}},{owner=class,keys=keys},
     })
     if not watch then menu.onLightModify=callback;return end

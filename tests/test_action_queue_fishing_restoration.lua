@@ -44,7 +44,7 @@ local function drainable(item,kind,last)
 end
 local function fixture(editor,method,options)
     options=options or {}
-    local f=create(options.client==true,{p4=false,p4Selected=options.provider=='selected',carried=true,queue=editor,
+    local f=create(options.client==true,{p4=false,carried=true,queue=editor,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -69,13 +69,6 @@ local function fixture(editor,method,options)
     local e,p=f.env,f.player
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     local adapter=e.require('PZSurvivorToolkit/ActionQueueFishingRestoration')
-    if options.provider then
-        if options.provider=='global'then e.P4TidyUpMeister={}end
-        local callback=e.ISInventoryPaneContextMenu[method]
-        assert(not adapter.install()and e.ISInventoryPaneContextMenu[method]==callback
-            and adapter.original(method,callback)==nil,'P4 provider lost native fishing ownership')
-        return f
-    end
     assert(adapter.install(),'native fishing producers not installed')
     local primary=f.tool(2101,'Base.Book',f.inventory)
     primary.class='Literature' -- Actual Java class of the native fixture baseline.
@@ -348,12 +341,6 @@ for _,choice in ipairs({'rod','line'})do
     assert(f.rod.container==(choice=='rod'and f.inventory or f.source)
         and f.item.container==(choice=='line'and f.inventory or f.source),'explicit selected fishing identity returned early')
 end
-end
-
--- A selected or live P4 provider retains menu ownership. No own restoration
--- callback or hand observer is installed in that configuration.
-for _,provider in ipairs({'selected','global'})do
-    fixture(true,'addLure',{provider=provider})
 end
 
 -- Native primary-hand events destroy the live fishing manager. Its own

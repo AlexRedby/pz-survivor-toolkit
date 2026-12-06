@@ -289,7 +289,7 @@ end
 function Extinguisher.install()
     if installed then return true end
     local cursor,class,menu,fire=ISExtinguishCursor,ISPutOutFire,ISWorldObjectContextMenu,FireFighting
-    if not cursor or not class or not menu or not fire or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+    if not cursor or not class or not menu or not fire
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local ack=Toolkit.ActionQueueAcknowledgements
     if not ack or not Proof.closure(ack.extinguishOutcome,'ActionQueueAcknowledgements.lua')
@@ -338,7 +338,7 @@ function Extinguisher.install()
     cursorMethods[#cursorMethods+1]='create'
     watch=Proof.captureBindings({
         {owner=_G,keys={'ISExtinguishCursor','ISPutOutFire','FireFighting','ISWorldObjectContextMenu',
-            'P4TidyUpMeister','convertToPZNetTable'}},
+            'convertToPZNetTable'}},
         {owner=cursor,keys=cursorMethods},{owner=class,keys=methods},
         {owner=menu,keys={'equip2'}},{owner=fire,keys=fireMethods},
         {owner=Toolkit,keys={'ActionQueueAcknowledgements'}},{owner=ack,keys={'extinguishOutcome','extinguishPayment'}},

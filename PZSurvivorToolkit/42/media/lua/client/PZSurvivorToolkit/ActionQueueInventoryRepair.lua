@@ -120,7 +120,7 @@ function Repair.install()
         or not approach or not Proof.closure(approach.isContainer,'ActionQueueApproach.lua')
         or not Proof.closure(fixedStorage,'ActionQueueItemEditAdapters.lua')
         or not Proof.closure(adapters.worldContainer,'ActionQueueItemEditAdapters.lua')
-        or not getActivatedMods():contains('CleanUI') or getActivatedMods():contains('P4TidyUpMeister') then return false end
+        or not getActivatedMods():contains('CleanUI') then return false end
     for _, key in ipairs(methods) do if not Proof.closure(class[key],'ISFixAction.lua') then return false end end
     for _, entry in ipairs({
         {'client/ISUI/'..menuFile,3631519015},{'shared/TimedActions/ISFixAction.lua',2160413402},
@@ -142,8 +142,7 @@ function Repair.install()
     if not watch then return false end
     local wrapper
     local function current()
-        return menu.onFix == wrapper and watch() and P4TidyUpMeister == nil
-            and not getActivatedMods():contains('P4TidyUpMeister')
+        return menu.onFix == wrapper and watch()
     end
     local function selectRepair(actor, item, fixingNum, fixerNum)
         local fixing = helper.getSafeFixing(item,fixingNum)

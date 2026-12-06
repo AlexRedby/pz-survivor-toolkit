@@ -16,8 +16,7 @@ local function captureLoans(player, body, selected, kept)
     local settlement, policy, craft, definitions, settings, bulk = Toolkit.ActionQueueSettlement,
         Toolkit.ActionQueuePolicy, Toolkit.ActionQueueCraft, Toolkit.ActionQueueDefinitions, Toolkit.Settings, Toolkit.BulkActions
     local menu, util = ISCraftingUI, ISInventoryTransferUtil
-    if P4TidyUpMeister ~= nil or type(getActivatedMods) ~= "function"
-        or type(settlement) ~= "table" or type(policy) ~= "table" or type(craft) ~= "table"
+    if type(settlement) ~= "table" or type(policy) ~= "table" or type(craft) ~= "table"
         or type(definitions) ~= "table" or type(settings) ~= "table" or type(bulk) ~= "table"
         or type(menu) ~= "table" or type(util) ~= "table" or type(selected) ~= "table"
         or not instanceof(player, "IsoPlayer")
@@ -56,9 +55,9 @@ local function captureLoans(player, body, selected, kept)
     if inputCount == 0 then return end
     local prepare, remember, inspect = settlement.observePreparation, settlement.rememberPreparation, definitions.inspect
     local matches, ordinary, carried = policy.matchesNative, policy.isOrdinaryTransfer, policy.isCarriedContainer
-    local activated, enabled = getActivatedMods, settings.actionQueue
+    local enabled = settings.actionQueue
     local bindings = {
-        {owner=_G, keys={"PZSurvivorToolkit","P4TidyUpMeister","getActivatedMods","getSpecificPlayer","getFirstLineOfClosure",
+        {owner=_G, keys={"PZSurvivorToolkit","getSpecificPlayer","getFirstLineOfClosure",
             "ISCraftingUI","ISInventoryTransferUtil","CharacterTrait","ItemType"}},
         {owner=Toolkit, keys={"ActionQueueCraftLoans","ActionQueueSettlement","ActionQueuePolicy","ActionQueueCraft",
             "ActionQueueDefinitions","Settings","BulkActions"}},
@@ -91,9 +90,7 @@ local function captureLoans(player, body, selected, kept)
         pins = true
     end
     local function live()
-        if not watch() or enabled() ~= editor or P4TidyUpMeister ~= nil then return false end
-        local mods = activated()
-        return mods and mods:contains("P4TidyUpMeister") == false and watch()
+        return watch() and enabled() == editor and watch()
     end
     if not live() then return end
     local carriedCount = 0

@@ -114,17 +114,6 @@ do
         'vessel return must finish before the independent native drink')
 end
 
-do
-    local f=create(false,{p4=false,p4Selected=true,carried=true,fluids=true})
-    f.env.FluidUtil={getTransferActionTimePerLiter=function()return 100 end,getMinTransferActionTime=function()return 50 end}
-    local item,fluid=bottle(f,743)
-    f.env.ISFluidContainerMenu.emptyFluidContainer(f.player,fluid)
-    local body=f.queue.queue[#f.queue.queue]
-    local state=f.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(body)
-    assert(not state or #state.borrowings==0,'a selected P4 provider with a delayed global must keep sole restoration ownership')
-    assert(item.container==f.source and fluid.amount==1,'provider detection must not spend or transfer a vessel itself')
-end
-
 -- Eating already owns its native return. Exercise that producer unchanged:
 -- the modeled Java Eat boundary decreases the exact ID or removes it entirely.
 local function food(f,id)
@@ -205,19 +194,6 @@ for _,client in ipairs({false,true})do
     end
 end
 
-for _,provider in ipairs({'selected','global'})do
-    local f=create(false,{p4=false,p4Selected=provider=='selected',carried=true,queue=false,consumables=true})
-    local e,t=f.env,f.env.PZSurvivorToolkit
-    for _,name in ipairs({'getFirstTagEvalRecurse','getFirstTypeEvalRecurse'})do f.inventory[name]=function()end end
-    f.player.getFullName=function()return 'Test Survivor'end
-    local selected=food(f,761)
-    t.ActionQueueOperations.run(e.ISInventoryPaneContextMenu.eatItem,selected,1,0)
-    local pickup,body=unpack(f.queue.queue)
-    f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
-    if provider=='global'then e.P4TidyUpMeister={}end
-    assert(not t.ActionQueueRestoration.nativeReturnCompletion(body),
-        'selected or active P4 must retain native food completion ownership')
-end
 
 do
     local f=loan(false,false)

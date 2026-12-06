@@ -3,7 +3,6 @@
 if not NativeActionRoot or not VROHeaterMenuSource and not VROPaidSetupOnly then
  if TestCoverage then
   TestCoverage('source-contract','skipped','Requires --game and --vro-source.')
-  TestCoverage('p4-controls','skipped','Requires --game, --vro-source and --p4-source.')
  end
  return
 end
@@ -11,7 +10,7 @@ local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
 end
-local function setup(p4,editor,closedHood,paidMode)
+local function setup(_,editor,closedHood,paidMode)
  local sources={
   ['Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu']={source=VROHeaterMenuSource,
    path='media/lua/client/Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
@@ -38,7 +37,7 @@ local function setup(p4,editor,closedHood,paidMode)
   ['TimedActions/ISRebuildEngine']={source=VROEngineActionSource,
    path='media/lua/shared/TimedActions/ISRebuildEngine.lua',mod='VehicleRepairOverhaul'},
  }
- local f=create(false,{p4=p4,queue=editor==true,carried=true,externalSources=sources,
+ local f=create(false,{queue=editor==true,carried=true,externalSources=sources,
   activeMods={VehicleRepairOverhaul=true,VehicleSalvageOverhaulB42=paidMode=='salvage'},beforeQueueLoad=function(e,native,nativeFunction)
   e.triggerEvent=function()end;e.sendEquip=function(actor)assert(actor.class=='IsoPlayer')end
   e.ISVehicleMechanics={doPartContextMenu=function()end}
@@ -97,7 +96,7 @@ local function setup(p4,editor,closedHood,paidMode)
  e.PZSurvivorToolkit.Settings.forceReequip=function()return false end
  e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
  local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
- if not p4 and paidMode then
+ if paidMode then
   if paidMode=='salvage' then
    local before=e.ISVehicleMenu.onVehicleSalvage;scrap.installVROVehicleSalvage()
    assert(e.ISVehicleMenu.onVehicleSalvage~=before,'selected VSO producer was not qualified')
@@ -107,7 +106,7 @@ local function setup(p4,editor,closedHood,paidMode)
    assert(e.ISVehicleMechanics.EHR_onRepairHeater~=before,'selected VRO heater producer was not qualified')
   end
  end
- if not p4 and paidMode~='salvage' then
+ if paidMode~='salvage' then
   local before=e.ISVehicleMechanics.EER_onRebuildEngine
   scrap.installVROEngineRebuild()
   assert(e.ISVehicleMechanics.EER_onRebuildEngine~=before,'selected VRO engine producer was not qualified')
@@ -361,11 +360,11 @@ do
  assert(body and body.item==screwdriver,'menu lost the selected exact tool')
 end
 
-for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
+do
  -- Heater keeps its parts in the carried bag. The server consumes that exact
  -- recursive supply and torch fuel; it does not borrow or consume the mask.
  do
-  local f,item,part,commands,drain,idle=setup(p4);local e=f.env
+  local f,item,part,commands,drain,idle=setup(false);local e=f.env
   local original=item(840,'Base.Hammer',nil,f.inventory);f.player.primary=original
   local torch=item(841,'Base.BlowTorch','BlowTorch')
   local mask=item(842,'Base.WeldingMask','WeldingMask',f.inventory)
@@ -403,14 +402,14 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
   assert(sheets[1].container==nil and sheets[2].container==nil and sheets[3].container==nil
    and sheets[4].container==f.source and mask.container==f.inventory,'heater consumed the wrong material/tool boundary')
   idle()
-  assert(torch.container==(p4 and f.source or f.inventory)and torch.uses==10 and sheets[4].container==f.source,
+  assert(torch.container==(f.inventory)and torch.uses==10 and sheets[4].container==f.source,
    'heater cleanup lost paid fuel/material state')
-  assert(f.player.primary~=original,'selected P4 unexpectedly restores heater displaced hands')
+  assert(f.player.primary~=original,'heater unexpectedly restores displaced hands')
  end
  -- A screwdriver already in the secondary hand must remain there. Native
- -- transfer preparation is a no-op for this root item; P4 adds no return.
+ -- transfer preparation is a no-op for this root item.
  do
-  local f,item,part,_,drain,idle=setup(p4)
+  local f,item,part,_,drain,idle=setup(false)
   local primary=item(860,'Base.Hammer',nil,f.inventory)
   local screwdriver=item(861,'Base.Screwdriver','Screwdriver',f.inventory)
   f.player.primary=primary;f.player.secondary=screwdriver
@@ -425,7 +424,7 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
  -- Lightbar: the native producer explicitly equips a borrowed screwdriver.
  -- Engine rebuild: it transfers a wrench and uses only a temporary hand model.
  for _,family in ipairs({'lightbar','engine'})do
-  local f,item,part,commands,drain,idle=setup(p4);local e=f.env
+  local f,item,part,commands,drain,idle=setup(false);local e=f.env
   local original=item(830,'Base.Hammer',nil,f.inventory);f.player.primary=original
   local tool=item(831,family=='engine'and 'Base.Wrench'or 'Base.Screwdriver',family=='engine'and 'Wrench'or 'Screwdriver')
   if family=='lightbar'then
@@ -435,14 +434,13 @@ for _,p4 in ipairs(P4TidySource and {false,true}or {false})do
   for _,action in ipairs(f.queue.queue)do if action.Type=='ISEquipWeaponAction'then equipCount=equipCount+1 end end
   assert(equipCount==(family=='lightbar'and 1 or 0),'special producer direct equipment changed: '..family)
   drain()
-  assert(tool.container==(not p4 and f.source or f.inventory)
-   and #commands==(family=='engine'and 2 or 1),'special repair payment command missing: '..family..' p4='..tostring(p4)..' container='..tostring(tool.container and tool.container.kind)..' commands='..#commands)
+  assert(tool.container==(f.source)
+   and #commands==(family=='engine'and 2 or 1),'special repair payment command missing: '..family..' container='..tostring(tool.container and tool.container.kind)..' commands='..#commands)
   if family=='lightbar'then
-   if p4 then assert(f.player.primary==tool,'native special hand effect differs')
-   else assert(f.player.primary==nil,'Toolkit cleanup reequipped the displaced primary')end
+   assert(f.player.primary==nil,'Toolkit cleanup reequipped the displaced primary')
   else assert(f.player.primary==original,'engine model changed the held primary')end
   idle()
-  assert(tool.container==f.source,'borrowed special tool return differs: '..family..' p4='..tostring(p4))
+  assert(tool.container==f.source,'borrowed special tool return differs: '..family)
   if family=='engine'then assert(f.player.primary==original,'engine hand model replaced held item')end
   if family=='lightbar'then assert(f.player.primary~=original,'special repair unexpectedly restored displaced hands')end
   if family=='lightbar'then
@@ -690,10 +688,5 @@ end
 
 if TestCoverage then
  TestCoverage('source-contract','passed')
- if P4TidySource then
-  TestCoverage('p4-controls','passed')
- else
-  TestCoverage('p4-controls','skipped','Requires --p4-source.')
- end
 end
-print('PASS actual VRO special menus/actions, authoritative heater/lightbar debit, exact lightbar screwdriver and engine wrench return and hand-model isolation, cancellation, later intent and selected P4 returns')
+print('PASS actual VRO special menus/actions, authoritative heater/lightbar debit, exact lightbar screwdriver and engine wrench return and hand-model isolation, cancellation, later intent')

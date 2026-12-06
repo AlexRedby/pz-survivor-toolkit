@@ -157,7 +157,7 @@ local function qualify(callback)
         or not routing.nativeWreckCallback(callback)) then return end
     local specifications = {
         {owner = _G, keys = {'ISVehicleMenu', 'ISRemoveBurntVehicle', 'ISWorldObjectContextMenu', 'luautils',
-            'P4TidyUpMeister', 'getActivatedMods', 'getSpecificPlayer', 'getCell', 'getClassSimpleName', 'getFirstLineOfClosure', 'ItemTag'}},
+            'getActivatedMods', 'getSpecificPlayer', 'getCell', 'getClassSimpleName', 'getFirstLineOfClosure', 'ItemTag'}},
         -- VVA replaces unrelated menu methods (headlights); those methods do
         -- not participate in this callback and need no restoration exemption.
         {owner = menu, keys = {'onRemoveBurntVehicle'}}, {owner = class, keys = methods},
@@ -179,7 +179,7 @@ end
 
 function Wreck.run(callback, actor, vehicle)
     local scrap = Toolkit.ActionQueueWorldScrap
-    if not scrap or not actor or not vehicle or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+    if not scrap or not actor or not vehicle
         or not Toolkit.Settings.automaticRestoration(actor) then return callback(actor, vehicle) end
     local producer = qualify(callback)
     if not producer then return callback(actor, vehicle) end

@@ -6,6 +6,7 @@ local Upgrades=require 'QueueWeaponUpgradeRestoration'
 local Firearms=require 'QueueFirearmRestoration'
 local F={find=Medical.find,same=Medical.same}
 function F.module(case)
+    if case=='compost'then return require 'QueueConsumableRestoration' end
     if case:match('^cut%-') then return require 'QueueVegetationStop' end
     if case:match('^archery%-') then return require 'QueueArcheryRestoration' end
     if case:match('^cart%-') then return require 'QueueCartRestoration' end

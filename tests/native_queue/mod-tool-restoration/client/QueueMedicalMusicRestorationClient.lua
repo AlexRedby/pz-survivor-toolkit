@@ -9,7 +9,16 @@ local function optionIn(context,handler,input,thread)
 end
 function C.produce(s,evidence)
  local player,ids=s.player,s.ids
- if ids.case=='music-disassemble'then
+ if ids.case=='music-explicit-equip'then
+  local device=assert(F.find(player,ids.deviceId))
+  ISInventoryPaneContextMenu.OnPrimaryWeapon({device},player:getPlayerNum())
+  return{producer='ISInventoryPaneContextMenu.OnPrimaryWeapon',bodyType='ISEquipWeaponAction',expectedBodyItemId=ids.deviceId,explicitDeviceId=ids.deviceId}
+ elseif ids.case=='music-manual-transfer'then
+  local device=assert(F.find(player,ids.deviceId));local destination=assert(F.find(player,ids.otherBagId)):getItemContainer()
+  local action=ISInventoryTransferUtil.newInventoryTransferAction(player,device,device:getContainer(),destination)
+  ISTimedActionQueue.add(action)
+  return{producer='ISInventoryTransferUtil.newInventoryTransferAction',bodyType='ISInventoryTransferAction',expectedBodyItemId=ids.deviceId,explicitDeviceId=ids.deviceId}
+ elseif ids.case=='music-disassemble'then
   local input=assert(F.find(player,ids.inputId));assert(NMDeviceDisassembly.resolveScrewdriver(player)==input,'New Music selected a same-type decoy')
   NMContextMenusEnv.queueDeviceDisassembleAction(player,assert(F.find(player,ids.deviceId)))
   return{producer='NMContextMenusEnv.queueDeviceDisassembleAction',bodyType='NMDisassembleDeviceAction',expectedBodyItemId=ids.deviceId}

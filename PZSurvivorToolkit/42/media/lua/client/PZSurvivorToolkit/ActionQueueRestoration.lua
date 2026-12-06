@@ -103,7 +103,6 @@ local beginIndependent = Settlement.beginIndependentRestoration
 local prepare = Settlement.observePreparation
 local remember = Settlement.rememberPreparation
 local planOptional = Settlement.planOptionalReturn
-local activatedMods = getActivatedMods
 local firstLine = getFirstLineOfClosure
 local filename = getFilenameOfClosure
 local sourceMatches = Proof.matches
@@ -145,9 +144,9 @@ local function installOwnIntent(saved)
         callbacks.cleanUIResetStaleTimedActionRetrigger={menu.cleanUIResetStaleTimedActionRetrigger,4036}
         callbacks.cleanUILogTimedActionFix={menu.cleanUILogTimedActionFix,4030}
     end
-    local bindings={{owner = _G, keys = {"PZSurvivorToolkit","P4TidyUpMeister","ISInventoryPaneContextMenu","ISEquipWeaponAction",
+    local bindings={{owner = _G, keys = {"PZSurvivorToolkit","ISInventoryPaneContextMenu","ISEquipWeaponAction",
             "ISInventoryTransferAction","ISInventoryPane","ISPanel","ISUIElement","ISBaseObject","ISInventoryTransferUtil",
-            "CleanUI_ToolkitFoodAge","toolkitLuaMetatableMatches","rawget","rawequal","getActivatedMods","getFirstLineOfClosure","getFilenameOfClosure"}},
+            "CleanUI_ToolkitFoodAge","toolkitLuaMetatableMatches","rawget","rawequal","getFirstLineOfClosure","getFilenameOfClosure"}},
         {owner = Toolkit, keys = {"ActionQueueRestoration","ActionQueueTidyIntent","ActionQueuePolicy","Settings"}},
         {owner = Proof, keys = {"closure","matches","captureBindings","own"}},
         {owner = menu, keys = {"cleanUIResetStaleTimedActionRetrigger","cleanUILogTimedActionFix"}},
@@ -184,8 +183,8 @@ local function installOwnIntent(saved)
             and type(update)=='function'and origin(update,'ISInventoryPane.lua')and firstLine(update)==955
     end
     if not watch or not origin(install,"ActionQueueTidyIntent.lua") or not origin(poll,"ActionQueueTidyIntent.lua")
-        or firstLine(install) ~= 584 or firstLine(poll) ~= 444
-        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",2938826591,"PZSurvivorToolkit",true)
+        or firstLine(install) ~= 312 or firstLine(poll) ~= 226
+        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",2964376103,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
         or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 1708080922 or 3980587789) then return end
     for name, entry in pairs(callbacks) do
@@ -195,11 +194,7 @@ local function installOwnIntent(saved)
     end
     for name, entry in pairs(callbacks) do if not selectorEqual(selectorRaw(menu,name),entry[1]) then return end end
     local function valid(action)
-        if not selectorBinding() or P4TidyUpMeister ~= nil or not independentHandIntent and saved.enabled() ~= true then return false end
-        local ok,mods = pcall(activatedMods)
-        if not ok or not mods or type(mods.contains) ~= "function" then return false end
-        local checked,selected = pcall(mods.contains,mods,"P4TidyUpMeister")
-        if not checked or selected ~= false or not selectorBinding() then return false end
+        if not selectorBinding() or not independentHandIntent and saved.enabled() ~= true then return false end
         -- This installs observation, never queue/edit authority. Other explicit
         -- intent kinds remain outside the own optional-equipment slice.
         local accepted=action==nil or(selectorEqual(getmetatable(action),ISEquipWeaponAction)
@@ -207,7 +202,7 @@ local function installOwnIntent(saved)
         return accepted and selectorBinding()
     end
     if not valid() then return end
-    if install(valid,nil,nil,true)~=true then return end
+    if install(valid)~=true then return end
     Events.OnPlayerUpdate.Add(function(player)
         poll(player) -- Captured authenticated callback clears its private state on guard loss.
     end)
@@ -233,19 +228,18 @@ local function nativeDependencies()
     return saved
 end
 local function nativeLease()
-    if P4TidyUpMeister ~= nil or PZSurvivorToolkit ~= Toolkit or Toolkit.ActionQueueRestoration ~= Restoration
+    if PZSurvivorToolkit ~= Toolkit or Toolkit.ActionQueueRestoration ~= Restoration
         or Restoration.observeNative ~= observeNative or Restoration.ownsWringPreparation ~= ownsWringPreparation
         or Toolkit.ActionQueueSettlement ~= Settlement
         or Settlement.observePreparation ~= prepare or Settlement.rememberPreparation ~= remember
         or Settlement.planOptionalReturn ~= planOptional or Settlement.beginIndependentRestoration ~= beginIndependent
         or Proof.captureBindings ~= capture or Proof.closure ~= origin or Proof.matches ~= sourceMatches
-        or getActivatedMods ~= activatedMods or type(activatedMods) ~= "function"
         or getFirstLineOfClosure ~= firstLine or type(firstLine) ~= "function"
         or getFilenameOfClosure ~= filename or type(filename) ~= "function" then return end
     local saved = nativeDependencies()
     if not saved then return end
     local watch = capture({
-        {owner = _G, keys = {"PZSurvivorToolkit", "P4TidyUpMeister", "getActivatedMods", "getFirstLineOfClosure", "getFilenameOfClosure", "ISInventoryPaneContextMenu"}},
+        {owner = _G, keys = {"PZSurvivorToolkit", "getFirstLineOfClosure", "getFilenameOfClosure", "ISInventoryPaneContextMenu"}},
         {owner = Toolkit, keys = {"ActionQueueRestoration", "ActionQueueSettlement", "ActionQueuePolicy", "ActionQueueDefinitions", "ActionQueueOperations", "Settings"}},
         {owner = Restoration, keys = {"observeNative", "ownsWringPreparation"}},
         {owner = Settlement, keys = {"observePreparation", "rememberPreparation", "planOptionalReturn", "beginIndependentRestoration"}},
@@ -325,13 +319,7 @@ local function observeFluid(action, callback)
         {owner = Proof, keys = {"own"}},
         {owner = Restoration, keys = {"fluidItem","ownsFluidPreparation"}},
     })
-    local function live()
-        if not watch() or not bodyWatch or not bodyWatch() or P4TidyUpMeister ~= nil then return false end
-        local ok, mods = pcall(activatedMods)
-        if not ok or not mods or type(mods.contains) ~= "function" then return false end
-        local checked, selected = pcall(mods.contains,mods,"P4TidyUpMeister")
-        return checked and selected == false and watch() and bodyWatch()
-    end
+    local function live() return watch() and bodyWatch and bodyWatch() end
     if not live() then return false end
     local token, actor = action.toolkitQueueOperation, action.character
     if type(token) ~= "table" or getmetatable(token) ~= nil then return false end
@@ -409,12 +397,7 @@ local function observeDry(action,callback)
         {owner=ISInventoryPaneContextMenu,keys={"dryMyself"}},
         {owner=Restoration,keys={"ownsDryPreparation","dryProof"}}})
     local function live()
-        if not watch() or not bodyWatch or not bodyWatch() or P4TidyUpMeister~=nil
-            or Restoration.dryProof~=dryProof then return false end
-        local ok,mods=pcall(activatedMods)
-        if not ok or not mods or type(mods.contains)~="function" then return false end
-        local checked,selected=pcall(mods.contains,mods,"P4TidyUpMeister")
-        return checked and selected==false and watch() and bodyWatch()
+        return watch() and bodyWatch and bodyWatch() and Restoration.dryProof==dryProof
     end
     local token=action.toolkitQueueOperation
     if type(token)~="table" or getmetatable(token)~=nil or not live() then return false end
@@ -532,19 +515,18 @@ local radialAlarm = require "PZSurvivorToolkit/ActionQueueRadialAlarm"
 local fishingRestoration = require "PZSurvivorToolkit/ActionQueueFishingRestoration"
 observeNative = function(action)
     fishingRestoration.observe(action)
-    if (action.Type == "ISInventoryTransferAction" and action.onCompleteFunc or action.Type == "ISStopAlarmClockAction")
-        and not P4TidyUpMeister then radialAlarm.observe(action) end
+    if action.Type == "ISInventoryTransferAction" and action.onCompleteFunc or action.Type == "ISStopAlarmClockAction" then
+        radialAlarm.observe(action)
+    end
     local scrap = Toolkit.ActionQueueWorldScrap
     if scrap and scrap.observeNative then scrap.observeNative(action) end
-    -- Existing P4 runs pay only this cheap check. Selection is checked separately
-    -- below, so a selected mod with a delayed/missing global never enables us.
-    if P4TidyUpMeister ~= nil or PZSurvivorToolkit ~= Toolkit
+    if PZSurvivorToolkit ~= Toolkit
         or Toolkit.ActionQueueRestoration ~= Restoration or Restoration.observeNative ~= observeNative
         or Toolkit.ActionQueueOperations ~= nativeOperations
         or not nativeOperations or nativeOperations.producer ~= nativeProducer
         or Proof.closure ~= origin or getFilenameOfClosure ~= filename then return false end
     if not nativeProducerVerified then
-        if not origin(nativeProducer, "ActionQueueOperations.lua") or P4TidyUpMeister ~= nil
+        if not origin(nativeProducer, "ActionQueueOperations.lua")
             or PZSurvivorToolkit ~= Toolkit or Toolkit.ActionQueueRestoration ~= Restoration
             or Restoration.observeNative ~= observeNative or Toolkit.ActionQueueOperations ~= nativeOperations
             or nativeOperations.producer ~= nativeProducer or getFilenameOfClosure ~= filename
@@ -554,7 +536,7 @@ observeNative = function(action)
     local callback, owner, method = nativeProducer(action)
     if owner == ISFluidContainerMenu and method == "emptyFluidContainer" then return observeFluid(action,callback) end
     if owner == ISInventoryPaneContextMenu and method == "dryMyself" then return observeDry(action,callback) end
-    -- Unrelated enqueues do no source-file, mod-list or contract inspection.
+    -- Unrelated enqueues do no source-file or contract inspection.
     if owner ~= ISInventoryPaneContextMenu or (method ~= "readItem" and method ~= "onWringClothing") then return false end
     local watch, saved = nativeLease()
     if not watch or saved.producer ~= nativeProducer
@@ -562,12 +544,8 @@ observeNative = function(action)
     local lineOk, line = pcall(firstLine, callback)
     if not lineOk or (method == "readItem" and line ~= 2799 and line ~= 3229)
         or (method == "onWringClothing" and line ~= 2560 and line ~= 2959) or not watch() then return false end
-    local ok, mods = pcall(activatedMods)
-    if not ok or not mods or type(mods.contains) ~= "function" then return false end
-    local selected, present = pcall(mods.contains, mods, "P4TidyUpMeister")
-    if not selected or present ~= false or method == "readItem" and saved.enabled() ~= true or not watch() then return false end
-    -- Cache immutable source qualification only, after the cheap provider and
-    -- setting gates. Unsupported source is not reread for every book click.
+    if method == "readItem" and saved.enabled() ~= true or not watch() then return false end
+    -- Unsupported source is not reread for every book click.
     if not selectMenuRoles(watch) then return false end
     if line ~= (method == "readItem" and nativeReadRole or nativeWringRole) or not watch() then return false end
     installOwnIntent(saved)
@@ -601,11 +579,7 @@ observeNative = function(action)
         -- This lease survives the synchronous producer. No later completion can
         -- reconstruct producer authority from public action fields.
         local function lease(pickup, body, phase)
-            if not watch() or not bodyWatch() or P4TidyUpMeister ~= nil then return false,"source" end
-            local listed, currentMods = pcall(activatedMods)
-            if not listed or not currentMods or type(currentMods.contains) ~= "function" then return false,"mod-list" end
-            local checked, selected = pcall(currentMods.contains, currentMods, "P4TidyUpMeister")
-            if not checked or selected ~= false or not watch() or not bodyWatch() then return false,"provider" end
+            if not watch() or not bodyWatch() then return false,"source" end
             if not body or binding(body) ~= true then return false,"body-binding" end
             if body ~= action or saved.enabled() ~= true and not independent then return false,"body-owner" end
             if item ~= body.item then
@@ -686,10 +660,7 @@ local function returnSources()
         or not origin(nativeReturn,"ActionQueueOperations.lua")
         or Restoration.nativeReturnCompletion ~= nativeReturnCompletion
         or Restoration.skipMissingNativeReturns ~= skipMissingNativeReturns then return end
-    local ok,mods = pcall(activatedMods)
-    if not ok or not mods or type(mods.contains) ~= "function" then return end
-    local checked,selected = pcall(mods.contains,mods,"P4TidyUpMeister")
-    if checked and selected == false and watch() then return watch,saved end
+    if watch() then return watch,saved end
 end
 local function singletonReturn(value,actor)
     if type(value) ~= "table" or value.character ~= actor or value.action or value.started

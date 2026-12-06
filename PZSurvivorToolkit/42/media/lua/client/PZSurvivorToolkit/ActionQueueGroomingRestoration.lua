@@ -151,7 +151,7 @@ local function dye(callback, item, actor, beard, ...)
 end
 
 local function installDye()
-    if dyeBinding or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister') then return end
+    if dyeBinding then return end
     local menu = ISInventoryPaneContextMenu
     local callback = Proof.own(menu, 'onDyeHair')
     if not Proof.closure(callback, 'ISInventoryPaneContextMenu.lua') then return end

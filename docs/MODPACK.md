@@ -7,7 +7,7 @@ Reference for the selected third-party mods, Workshop IDs, dependencies, load or
 
 This is the project’s selected set, not a general recommendation list. The INI is authoritative; entries also identify features already included in Toolkit and separate mods to disable. Upstream compatibility claims are distinguished from checks performed with this pack.
 
-**Inventory, equipment and storage:** [Show VHS Skills in Tooltip](#1-show-vhs-skills-in-tooltip), [Better Containers](#3-better-containers), [Clean HotBar](#4-clean-hotbar), [Tidy Up Meister](#7-tidy-up-meister), [NeatUI Equipment](#15-neatui-equipment), [Better Clothing Info](#16-better-clothing-info), [CleanUI](#28-cleanui), [The Shortcut](#29-the-shortcut), [Item classification and retained items: Toolkit](#32-item-classification-and-retained-items-toolkit), [Transfer a Specified Quantity: Toolkit](#33-transfer-a-specified-quantity-toolkit), [Included Quartermaster](#included-quartermaster), [Spongie's Open Jackets](#54-spongies-open-jackets), [Furniture Push & Pull](#60-furniture-push--pull).
+**Inventory, equipment and storage:** [Show VHS Skills in Tooltip](#1-show-vhs-skills-in-tooltip), [Better Containers](#3-better-containers), [Clean HotBar](#4-clean-hotbar), [Tidy Up Meister: retired](#7-tidy-up-meister), [NeatUI Equipment](#15-neatui-equipment), [Better Clothing Info](#16-better-clothing-info), [CleanUI](#28-cleanui), [The Shortcut](#29-the-shortcut), [Item classification and retained items: Toolkit](#32-item-classification-and-retained-items-toolkit), [Transfer a Specified Quantity: Toolkit](#33-transfer-a-specified-quantity-toolkit), [Included Quartermaster](#included-quartermaster), [Spongie's Open Jackets](#54-spongies-open-jackets), [Furniture Push & Pull](#60-furniture-push--pull).
 
 **Crafting, food, farming and medicine:** [Neat Crafting](#5-neat-crafting), [Project Cook](#6-project-cook), [Research indicator: Toolkit](#18-research-indicator-toolkit), [Neat Building](#19-neat-building), [Eat Smart](#20-eat-smart), [Drink Smart](#21-drink-smart), [Washing Menus Improved](#22-washing-menus-improved), [Neat Crafting & Neat Building - XP & Mod Display](#23-neat-crafting--neat-building---xp--mod-display), [Wash Or Rot](#25-wash-or-rot), [Mini Health Plus](#27-mini-health-plus), [Planting information: Toolkit](#31-planting-information-toolkit), [Medicine Indicators: Toolkit + Moodle Framework](#34-medicine-indicators-toolkit--moodle-framework).
 
@@ -68,7 +68,7 @@ Separate cooking window with nearby ingredients, a queue, nutrition details and 
 
 [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=2769706949) · Workshop `2769706949` · Mod `P4TidyUpMeister`
 
-Restores held equipment and returns temporarily removed items after actions. Automatic re-equipping can be disabled. Some returns overlap with vanilla behavior since B42.8. Unusual actions from other mods may be misidentified.
+No longer selected. Toolkit owns supported equipment and borrowed-item restoration. After fully stopping the game and Host, disable `P4TidyUpMeister` in existing single-player saves and remove it and Workshop `2769706949` from existing Host selections. Keep its saved Mod Options; see [update instructions](../MOD_INSTALL.md#update-the-set).
 
 ## 8 Moodle Descriptions Expanded
 
@@ -166,7 +166,7 @@ Displays recipe/building XP, related skill and source mod without changing XP aw
 
 [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3494108029) · Workshop `3494108029` · Mod `SmartRadialMenu`
 
-Quick-action radial menu with gamepad, Steam Deck and split-screen support. Integrates with Eat Smart, Drink Smart and Tidy Up Meister; these are optional integrations, not dependencies. Use the B42 Stable variant, not the older Unstable branch. The author expected multiplayer support but had not tested it; B42.21 combination remains unverified.
+Quick-action radial menu with gamepad, Steam Deck and split-screen support. Integrates with Eat Smart and Drink Smart; these are optional integrations, not dependencies. Use the B42 Stable variant, not the older Unstable branch. The author expected multiplayer support but had not tested it; B42.21 combination remains unverified.
 
 ## 25 Wash Or Rot
 
@@ -256,7 +256,7 @@ Load in this order:
 | [SaucedWheelbarrow](https://steamcommunity.com/sharedfiles/filedetails/?id=3689975894) | `3689975894` | `saucedwheelbarrow` |
 | [Sauced Wheelbarrow Craft](https://steamcommunity.com/sharedfiles/filedetails/?id=3695168970) | `3695168970` | `saucedwheelbarrow_Craft` |
 
-SaucedCarts adds pushable shopping carts; SaucedWheelbarrow adds wooden/metal wheelbarrows; Craft adds recipes and requires both preceding mods. Both wheelbarrow recipes require Welding 3, welding mask, pipes and blowtorch fuel; wooden also requires three planks, metal a metal sheet. Preserve the complete mod folder. Wheelbarrows share outdoor spawns with carts; default weights are equal, and natural spawns occur only in unexplored areas. SaucedCarts conflicts with `TMC_Trolley`. Tidy Up Meister may leave a cart on the ground after a tool action; use Push Cart again. Toolkit integration details are in [SaucedCarts](features/VEHICLES.md#saucedcarts).
+SaucedCarts adds pushable shopping carts; SaucedWheelbarrow adds wooden/metal wheelbarrows; Craft adds recipes and requires both preceding mods. Both wheelbarrow recipes require Welding 3, welding mask, pipes and blowtorch fuel; wooden also requires three planks, metal a metal sheet. Preserve the complete mod folder. Wheelbarrows share outdoor spawns with carts; default weights are equal, and natural spawns occur only in unexplored areas. SaucedCarts conflicts with `TMC_Trolley`. Toolkit integration details are in [SaucedCarts](features/VEHICLES.md#saucedcarts).
 
 ## 41 Zombie Visibility Fix + Stair-O-Vision
 
@@ -377,7 +377,7 @@ The reviewed upstream package declares `VSO_EnableFullVehicleSalvaging` / `VSO_S
 
 Open jackets, roll shirt sleeves, tie sweaters around the waist and tuck trousers into boots. Opening clothing reduces insulation; rolled sleeves expose the forearms, and a tied sweater protects only the lower body. Trouser tucking is cosmetic. The author declares B42.21+ Stable and multiplayer support. Clothing introduced in B42 is not covered yet.
 
-Enable both modules, with Base (`SpnOpenClothBase`) before Vanilla Items (`SpnOpenCloth`); the supplied INI includes both from the same Workshop item. Fluffy Hair is needed only for open hoodies and is not selected. Opening and rolling a jacket simultaneously can make skirts invisible because of a clothing-mask limitation reported by the author. No separate save-add/removal guarantee was found. Full-pack macOS B42.21 SP/Host clothing changes, actual insulation/protection, Better Clothing Info, Tidy Up Meister and remote appearance synchronization remain unverified.
+Enable both modules, with Base (`SpnOpenClothBase`) before Vanilla Items (`SpnOpenCloth`); the supplied INI includes both from the same Workshop item. Fluffy Hair is needed only for open hoodies and is not selected. Opening and rolling a jacket simultaneously can make skirts invisible because of a clothing-mask limitation reported by the author. No separate save-add/removal guarantee was found. Full-pack macOS B42.21 SP/Host clothing changes, actual insulation/protection, Better Clothing Info and remote appearance synchronization remain unverified.
 
 ## 55 Climb Ladders
 

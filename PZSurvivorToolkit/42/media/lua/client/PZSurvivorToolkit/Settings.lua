@@ -89,21 +89,17 @@ options:addTitle(getText("UI_options_PZSurvivorToolkit_inventory_title"))
 local queueOption = options:addTickBox("ActionQueue",
     getText("UI_options_PZSurvivorToolkit_queue"), true,
     getText("UI_options_PZSurvivorToolkit_queue_tooltip"))
-local openingOutputs, dismantleOutputs, restorationContextOption, restorationDebugOption
-local p4Selected = getActivatedMods():contains("P4TidyUpMeister")
-if not p4Selected then
-    restorationContextOption = options:addTickBox("RestorationContextMenu", getText("UI_PZST_RestorationContextMenu"), true,
-        getText("UI_PZST_RestorationContextMenuTooltip"))
-    restorationDebugOption = options:addComboBox("RestorationDebugOutput", getText("UI_PZST_RestorationDebugOutput"),
-        getText("UI_PZST_RestorationDebugOutputTooltip"))
-    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugOff"), true)
-    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugLog"), false)
-    restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugHalo"), false)
-    openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
-        getText("UI_PZST_ReturnOpeningOutputsTooltip"))
-    dismantleOutputs = options:addTickBox("RestoreDismantleOutputs", getText("UI_PZST_ReturnDismantleOutputs"), false,
-        getText("UI_PZST_ReturnDismantleOutputsTooltip"))
-end
+local restorationContextOption = options:addTickBox("RestorationContextMenu", getText("UI_PZST_RestorationContextMenu"), true,
+    getText("UI_PZST_RestorationContextMenuTooltip"))
+local restorationDebugOption = options:addComboBox("RestorationDebugOutput", getText("UI_PZST_RestorationDebugOutput"),
+    getText("UI_PZST_RestorationDebugOutputTooltip"))
+restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugOff"), true)
+restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugLog"), false)
+restorationDebugOption:addItem(getText("UI_PZST_RestorationDebugHalo"), false)
+local openingOutputs = options:addTickBox("RestoreOpeningOutputs", getText("UI_PZST_ReturnOpeningOutputs"), false,
+    getText("UI_PZST_ReturnOpeningOutputsTooltip"))
+local dismantleOutputs = options:addTickBox("RestoreDismantleOutputs", getText("UI_PZST_ReturnDismantleOutputs"), false,
+    getText("UI_PZST_ReturnDismantleOutputsTooltip"))
 local craftChainsOption = options:addTickBox("CraftChains",
     getText("UI_PZST_CraftChainOption"), true, getText("UI_PZST_CraftChainOptionTooltip"))
 local inventoryFilterOption = options:addTickBox(
@@ -255,7 +251,7 @@ function Settings.actionQueue()
     return queueOption:getValue() == true
 end
 
--- The saved character decision is independent of which mod owns general returns.
+-- Preserve the character preference stored by the previous restoration provider.
 function Settings.personalRestoration(actor)
     if not actor then return false end
     local state = actor:getModData().P4TidyUpMeister
@@ -263,7 +259,6 @@ function Settings.personalRestoration(actor)
 end
 
 function Settings.automaticRestoration(actor)
-    if p4Selected or P4TidyUpMeister ~= nil then return false end
     return Settings.personalRestoration(actor)
 end
 

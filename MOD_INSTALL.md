@@ -80,8 +80,9 @@ Recording continues until manually stopped or the process exits. Files rotate at
 2. Delete the old installed `Zomboid/mods/PZSurvivorWishlist` folder from every client, Host and dedicated-server installation. In the game's Mods menu, remove the old `PZSurvivorWishlist` Mod ID from each saved single-player profile's mod list; leave `PZSurvivorToolkit` enabled. Never load the old Wishlist folder and integrated Toolkit version together. Do not delete `Zomboid/Lua/PZSurvivorWishlist/` or the Wishlist Mod Options.
 3. Update the repository and repeat preparation. Replace both owned local mod folders on the server and clients with this matching prepared version; do not merge old and new files. If an earlier prepared set supplied local CleanUI, NewMusic or `damnlib` overrides, remove those overrides so the Workshop copies load.
 4. Copy only `Mods=` and `WorkshopItems=` from the prepared INI into an existing server profile. Disable the separate mods listed below in server and single-player profiles; Toolkit now includes their features. Keep saved preferences and data.
-5. Keep third-party mods subscribed through Workshop. The prepared set updates only Toolkit and Java Patches. Reapprove changed Java JARs when prompted on clients and the server.
-6. Start and join, checking the server Java loader as above. For version mismatches, compare both owned local folders and Workshop updates. Keep `DoLuaChecksum=true`.
+5. After fully stopping the game and Host, disable `P4TidyUpMeister` in each existing single-player save and remove it and Workshop `2769706949` from existing Host selections. Keep its saved Mod Options; Toolkit now owns supported equipment and borrowed-item restoration.
+6. Keep the selected third-party mods subscribed through Workshop. The prepared set updates only Toolkit and Java Patches. Reapprove changed Java JARs when prompted on clients and the server.
+7. Start and join, checking the server Java loader as above. For version mismatches, compare both owned local folders and Workshop updates. Keep `DoLuaChecksum=true`.
 
 
 If migrating from older versions, remove these separate copies:

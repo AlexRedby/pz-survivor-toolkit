@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(client,options)
     options=options or {}
-    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(client,{p4=false,carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -86,7 +86,7 @@ local function fixture(client,options)
         end
     end
     lure.install()
-    assert((e.AnimalContextMenu.onLure~=original)==(not options.provider and not options.sourceChanged),'lure source/provider gate failed')
+    assert((e.AnimalContextMenu.onLure~=original)==(not options.sourceChanged),'lure source gate failed')
     e.AnimalContextMenu.onLure(selected,p,bait)
     local body,fetch
     for _,row in ipairs(f.queue.queue)do
@@ -237,7 +237,7 @@ for _,result in ipairs({'unfinished','unavailable','missing'})do
     assert(f.payments==1 and f.tool.container==f.inventory and f.player.primary==f.tool,
         'missing/negative Host proximity proof earned a return: '..result)
 end
-for _,options in ipairs({{provider=true},{sourceChanged=true}})do
+for _,options in ipairs({{sourceChanged=true}})do
     local f=fixture(false,options)
     start(f);natural(f);drain(f)
     assert(f.tool.container==f.inventory and f.player.primary==f.tool,'unsupported producer borrowed Toolkit return authority')

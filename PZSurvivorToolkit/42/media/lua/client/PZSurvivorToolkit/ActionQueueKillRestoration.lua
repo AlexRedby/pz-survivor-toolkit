@@ -73,7 +73,6 @@ function Kill.install()
     if installed then return true end
     local owner,class=AnimalContextMenu,ISKillAnimal
     if not owner or not class or not ISWorldObjectContextMenu
-        or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(owner,'onKillAnimalConfirm')
     if not Proof.closure(callback,'ISAnimalContextMenu.lua')
@@ -97,12 +96,11 @@ function Kill.install()
         local target={actor=actor,inventory=actor:getInventory(),object=animal,effect='kill'}
         return scrap.animalCare(callback,actor,target,binding,self,button,...)
     end
-    local watch=Proof.captureBindings({{owner=_G,keys={'AnimalContextMenu','ISKillAnimal','ISWorldObjectContextMenu','ItemTag','P4TidyUpMeister'}},
+    local watch=Proof.captureBindings({{owner=_G,keys={'AnimalContextMenu','ISKillAnimal','ISWorldObjectContextMenu','ItemTag'}},
         {owner=class,keys=methods},{owner=ISWorldObjectContextMenu,keys={'equip','transferIfNeeded'}}})
     if not watch then return end
     binding.current=function()
-        return owner.onKillAnimalConfirm==wrapper and watch() and not P4TidyUpMeister
-            and not getActivatedMods():contains('P4TidyUpMeister')
+        return owner.onKillAnimalConfirm==wrapper and watch()
     end
     owner.onKillAnimalConfirm=wrapper;installed=binding
     return true

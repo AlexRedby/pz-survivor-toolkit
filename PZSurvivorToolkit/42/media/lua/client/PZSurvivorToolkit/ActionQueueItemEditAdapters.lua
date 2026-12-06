@@ -244,10 +244,9 @@ end
 -- just because it shares a filename with another reviewed function.
 local sourceRoles = {
     BulkActions={transferBinding="BulkActions.lua"},
-    ActionQueueCompat={transferBinding="ActionQueueCompat.lua",transferListenerBinding="ActionQueueCompat.lua",tidyBinding="ActionQueueCompat.lua"},
+    ActionQueueCompat={transferBinding="ActionQueueCompat.lua",transferListenerBinding="ActionQueueCompat.lua"},
     ActionQueuePolicy={transferBinding="ActionQueuePolicy.lua"},
     ActionQueueTransfers={queueObserverBinding="ActionQueueTransfers.lua"},
-    ActionQueueTidyIntent={transferListenerBinding="ActionQueueTidyIntent.lua"},
     ActionQueueCarts={transferBinding="ActionQueueCarts.lua"},
     ActionQueueSettlement={transferListenerBinding="ActionQueueSettlement.lua"},
     FitnessEquipment={transferListenerBinding="FitnessEquipment.lua"},

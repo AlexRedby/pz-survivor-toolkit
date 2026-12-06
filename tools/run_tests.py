@@ -29,8 +29,8 @@ NATIVE_TAG_TESTS = (
 # An explicit request must not silently skip its required source checks. Other
 # source-dependent tests retain their own optional-input SKIP/fallback behavior.
 REQUIRED_INPUTS = {
-    "test_action_queue_smart_radial_alarm.lua": (("native_action_root", "p4_source", "smart_radial_source"),
-                                                    "--game, --p4-source and --smart-radial-source (or a complete --pack-lock)"),
+    "test_action_queue_smart_radial_alarm.lua": (("native_action_root", "smart_radial_source"),
+                                                    "--game and --smart-radial-source (or a complete --pack-lock)"),
     "test_action_queue_preparation_cancel.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_equip.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_hands.lua": ("native_action_root", "--game or --native-action-root"),
@@ -74,10 +74,10 @@ REQUIRED_INPUTS = {
     "test_action_queue_spatial_lease.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_spatial_edit_lease.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_spatial_edit_policy.lua": ("native_action_root", "--game or --native-action-root"),
-    'test_action_queue_borrowing_composition.lua': (('native_action_root', 'p4_source'),
-                                                  '--game and --p4-source (or a complete --pack-lock)'),
-    'test_action_queue_restoration_composition.lua': (('native_action_root', 'p4_source'),
-                                                    '--game and --p4-source (or a complete --pack-lock)'),
+    'test_action_queue_borrowing_composition.lua': ('native_action_root',
+                                                  '--game or --native-action-root'),
+    'test_action_queue_restoration_composition.lua': ('native_action_root',
+                                                    '--game or --native-action-root'),
     "test_bulk_transfer_binding.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_deferred_sources.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_cart_transfer_binding.lua": (("native_action_root", "saucedcarts_source"),
@@ -108,7 +108,7 @@ DEFAULT_NATIVE_ONLY = {
 
 # Completion receipts are separate from input availability. A supplied source
 # cannot prove that its conditional assertions actually ran.
-SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract', 'p4-controls'),
+SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',),
  'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
  'test_action_queue_consumable_restoration.lua': ('source-contract',),
  'test_action_queue_minihealth_restoration.lua': ('source-contract',),
@@ -180,7 +180,7 @@ SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',
                                   'health-cleanui-bandage',
                                   'minihealthplus-contracts'),
  'test_action_queue_hygiene.lua': ('source-contract',),
- 'test_action_queue_item_edit_adapters.lua': ('native-contracts', 'p4-transfer-offset'),
+ 'test_action_queue_item_edit_adapters.lua': ('native-contracts',),
  'test_action_queue_lifecycle.lua': ('native-lifecycle-toggle',),
  'test_action_queue_makeup.lua': ('source-contract',),
  'test_action_queue_makeup_sync.lua': ('source-contract',),
@@ -208,7 +208,7 @@ SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',
  'test_vro_tool_catalog.lua': ('source-contract',),
  'test_action_queue_vso_paid.lua': ('source-contract',),
  'test_action_queue_vro_materials.lua': ('source-contract',),
- 'test_action_queue_vro_special.lua': ('source-contract', 'p4-controls'),
+ 'test_action_queue_vro_special.lua': ('source-contract',),
  'test_action_queue_resource_comparisons.lua': ('source-contract',),
  'test_action_queue_return_decision_scope.lua': ('source-contract',),
  'test_action_queue_targets.lua': ('source-contract',),
@@ -539,8 +539,6 @@ def main() -> None:
     parser.add_argument('--pack-lock', type=Path, help='validated selected-pack lock supplying integration source paths')
     parser.add_argument('--game', type=Path,
                         help='directory containing projectzomboid.jar; supplies native Lua paths, and must match --pack-lock when used')
-    parser.add_argument('--p4-source', type=Path,
-                        help='effective P4 Tidy Up Meister content root containing media/ for borrowing composition checks')
     parser.add_argument('--toolkit-source', type=Path,
                         help='candidate Toolkit mod root for borrowing composition checks; defaults to this checkout and must match --pack-lock')
     parser.add_argument('--jdk', type=Path, help='JDK for the installed-Kahlua compatibility check')

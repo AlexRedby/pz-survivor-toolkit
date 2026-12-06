@@ -2267,7 +2267,7 @@ pendingReturnGuard = function(action, reference)
     local intent = Toolkit.ActionQueueTidyIntent
     if intent and type(intent.canKeepReturn) == "function" then
         if not intent.canKeepReturn(action) then return false end
-    elseif P4TidyUpMeister then return false end
+    end
     local groups = action.queueList
     if groups == nil then return true end
     if type(groups) ~= "table" or getmetatable(groups) then return false end

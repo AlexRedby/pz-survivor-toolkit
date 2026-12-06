@@ -120,7 +120,7 @@ end
 function Corpse.install()
     if installed then return true end
     local menu, class = ISWorldObjectContextMenu, ISBurnCorpseAction
-    if not menu or not class or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+    if not menu or not class
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback = Proof.own(menu, 'onBurnCorpse')
     if not Proof.closure(callback, 'ISWorldObjectContextMenu.lua')
@@ -163,7 +163,7 @@ function Corpse.install()
     end
     menu.onBurnCorpse = wrapper
     watch = Proof.captureBindings({
-        {owner = _G, keys = {'ISBurnCorpseAction', 'ISWorldObjectContextMenu', 'P4TidyUpMeister', 'getCell', 'ZomboidGlobals'}},
+        {owner = _G, keys = {'ISBurnCorpseAction', 'ISWorldObjectContextMenu', 'getCell', 'ZomboidGlobals'}},
         {owner = menu, keys = {'onBurnCorpse', 'equip', 'transferIfNeeded'}},
         {owner = class, keys = methods},
     })

@@ -65,8 +65,7 @@ end
 function Tire.install()
     if installed then return true end
     local menu,class,world=ISVehiclePartMenu,ISInflateTire,ISWorldObjectContextMenu
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not menu or not class or not world or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    if not menu or not class or not world or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(menu,'onInflateTire')
     if not Proof.closure(callback,'ISVehiclePartMenu.lua')
         or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
@@ -90,7 +89,7 @@ function Tire.install()
     end
     menu.onInflateTire=wrapper
     local watch=Proof.captureBindings({
-        {owner=_G,keys={'P4TidyUpMeister','ISVehiclePartMenu','ISInflateTire','ISWorldObjectContextMenu'}},
+        {owner=_G,keys={'ISVehiclePartMenu','ISInflateTire','ISWorldObjectContextMenu'}},
         {owner=menu,keys={'onInflateTire'}},{owner=world,keys={'equip','transferIfNeeded'}},
         {owner=class,keys=methods},
     })

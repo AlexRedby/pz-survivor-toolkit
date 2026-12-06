@@ -98,34 +98,22 @@ class ModIntegrations(unittest.TestCase):
     def lock_sources(self):
         pack.create(self.root, self.lock, self.game)
 
-    def test_borrowing_composition_locks_p4_overlay_and_toolkit_candidate(self):
-        self.select('P4TidyUpMeister', 'P4/common')
+    def test_borrowing_composition_locks_native_and_toolkit_without_external_restoration(self):
         self.select('PZSurvivorToolkit', 'Toolkit/42')
-        self.write(self.root / 'P4/42.20/mod.info', 'id=P4TidyUpMeister\n')
-        for relative in ('media/lua/client/P4TidyUpMeister.lua',
-                         'media/lua/shared/TimedActions/P4RestoreAction.lua',
-                         'media/lua/shared/TimedActions/P4RestoreFloorAction.lua'):
-            self.write(self.root / 'P4/common' / relative, 'common ' + relative)
-        override = self.write(self.root / 'P4/42.20/media/lua/client/P4TidyUpMeister.lua', 'selected P4')
         self.lock_sources()
         name = 'test_action_queue_borrowing_composition.lua'
-        args, _ = self.configure(requested=[name])
+        args, requested = self.configure(requested=[name])
+        self.assertEqual({name}, requested)
         self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
-        self.assertEqual(override, args.integration_sources[name]['P4TidySource'])
-        self.assertEqual('selected P4', self.bound(args, name)['P4TidySource'])
-        self.assertTrue(mod_integrations.has_required_input(name, 'p4_source', args))
-        del args.integration_sources[name]['P4RestoreFloorSource']
-        self.assertFalse(mod_integrations.has_required_input(name, 'p4_source', args))
+        self.assertEqual(self.game / 'media/lua', args.native_action_root)
+        self.assertEqual({}, args.integration_sources)
         with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
             self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
+        with self.assertRaisesRegex(ValueError, 'native-action-root differs'):
+            self.configure(requested=[name], native_action_root=self.root / 'other-game')
 
     def test_restoration_composition_keeps_cleanui_optional_and_binds_its_actual_context(self):
-        self.select('P4TidyUpMeister', 'P4/42.20')
         self.select('PZSurvivorToolkit', 'Toolkit/42')
-        for relative in ('media/lua/client/P4TidyUpMeister.lua',
-                         'media/lua/shared/TimedActions/P4RestoreAction.lua',
-                         'media/lua/shared/TimedActions/P4RestoreFloorAction.lua'):
-            self.write(self.root / 'P4/42.20' / relative, relative)
         name = 'test_action_queue_restoration_composition.lua'
         self.lock_sources()
         args, _ = self.configure(requested=[name])
@@ -185,16 +173,13 @@ class ModIntegrations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
             self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
 
-    def test_smart_radial_alarm_locks_selected_builder_p4_and_toolkit_candidate(self):
+    def test_smart_radial_alarm_locks_selected_builder_and_toolkit_candidate(self):
         self.select('SmartRadialMenu', 'SmartRadialMenu/common')
-        self.select('P4TidyUpMeister', 'P4/42.20')
         self.select('PZSurvivorToolkit', 'Toolkit/42')
         self.write(self.root / 'SmartRadialMenu/42/mod.info', 'id=SmartRadialMenu\n')
         relative = 'media/lua/client/SRMSliceActions.lua'
         self.write(self.root / 'SmartRadialMenu/common' / relative, 'common builder')
         current = self.write(self.root / 'SmartRadialMenu/42' / relative, 'selected builder')
-        for source in mod_integrations.INTEGRATIONS['P4TidyUpMeister']['tests']['test_action_queue_smart_radial_alarm.lua']:
-            self.write(self.root / 'P4/42.20' / source.path, source.variable)
         self.lock_sources()
         name = 'test_action_queue_smart_radial_alarm.lua'
         args, requested = self.configure(['SmartRadialMenu'])
@@ -203,13 +188,10 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual(current, args.integration_sources[name]['SmartRadialAlarmSource'])
         self.assertEqual('selected builder', self.bound(args, name)['SmartRadialAlarmSource'])
         self.assertTrue(mod_integrations.has_required_input(name, 'smart_radial_source', args))
-        self.assertTrue(mod_integrations.has_required_input(name, 'p4_source', args))
         with self.assertRaisesRegex(ValueError, 'smart-radial-source differs'):
             self.configure(['SmartRadialMenu'], smart_radial_source=self.root / 'other')
-        _, requested = self.configure(['P4TidyUpMeister'])
-        self.assertNotIn(name, requested)
 
-    def test_vro_repairs_bind_effective_workshop_sources_and_optional_p4(self):
+    def test_vro_repairs_bind_effective_workshop_sources(self):
         self.select('VehicleRepairOverhaul', 'VRO/common')
         self.select('PZSurvivorToolkit', 'Toolkit/42')
         self.write(self.root / 'VRO/42/mod.info', 'id=VehicleRepairOverhaul\n')
@@ -225,7 +207,6 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual(current, args.integration_sources[names[0]]['VRONearbySource'])
         self.assertEqual('selected nearby inventory', self.bound(args, names[0])['VRONearbySource'])
         self.assertEqual('VROHeaterCommandSource', self.bound(args, names[1])['VROHeaterCommandSource'])
-        self.assertNotIn('P4TidySource', self.bound(args, names[1]))
         self.assertEqual(self.game / 'media/lua', args.native_action_root)
         self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
 

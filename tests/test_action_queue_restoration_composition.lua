@@ -2,18 +2,16 @@
 -- Java/server delivery models. These checks do not establish live Host transport.
 local checks={'native-return','pending-keep','return-failure','provider-controls',
     'wring-return','wring-keep','wring-refusal','wring-provider-controls','wring-editor-off'}
-if not NativeActionRoot or not ((P4TidySource and P4RestoreSource and P4RestoreFloorSource)or NativeP4TidySource)then
+if not NativeActionRoot then
     for _,id in ipairs(checks)do
-        if TestCoverage then TestCoverage(id,'skipped','Native Lua and selected P4 source inputs are required.')end
+        if TestCoverage then TestCoverage(id,'skipped','Native Lua source inputs are required.')end
     end
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function loan(client,shelf)
-    local f=create(client,{p4=false,carried=not shelf,anchored=shelf})
+    local f=create(client,{carried=not shelf,anchored=shelf})
     local e=f.env;local toolkit=e.PZSurvivorToolkit
-    assert(e.P4TidyUpMeister==nil and not e.getActivatedMods():contains('P4TidyUpMeister'),
-        'own observation requires both actual P4 absence and an unselected provider')
     assert(shelf and toolkit.ActionQueueItemEditAdapters.worldContainer(f.source,f.player)
         or not shelf and toolkit.ActionQueuePolicy.isCarriedContainer(f.source,f.player),
         'fixture must use a native-shaped carried bag or exact anchored shelf')
@@ -136,7 +134,7 @@ local function shelfControls(client)
         {'missing adapter',function(f)f.env.PZSurvivorToolkit.ActionQueueItemEditAdapters=nil end},
         {'foreign adapter',function(f)f.env.PZSurvivorToolkit.ActionQueueItemEditAdapters.worldContainer=function()return {f.source}end end},
     })do
-        local f=create(client,{p4=false,anchored=true});entry[2](f)
+        local f=create(client,{anchored=true});entry[2](f)
         local t=f.env.PZSurvivorToolkit
         f.env.ISInventoryPaneContextMenu.readItem(f.book(608),0)
         local pickup
@@ -152,29 +150,28 @@ local function shelfControls(client)
     end
     for _,replace in ipairs({function(t)t.ActionQueueItemEditAdapters=nil end,
         function(t)t.ActionQueueItemEditAdapters.worldContainer=function()error('carried path invoked shelf adapter')end end})do
-        local f=create(client,{p4=false,carried=true});local t=f.env.PZSurvivorToolkit
+        local f=create(client,{carried=true});local t=f.env.PZSurvivorToolkit
         replace(t);f.env.ISInventoryPaneContextMenu.readItem(f.book(609),0)
         local state=assert(t.ActionQueueSettlement.operationState(f.queue.queue[2]))
         assert(#state.borrowings==1 and state.borrowings[1].state=='prepare',
             'unavailable shelf adapter disabled an unrelated carried-book preparation')
     end
-    for _,options in ipairs({{p4=true,anchored=true},{p4=false,p4Selected=true,anchored=true},
-        {p4=false,anchored=true,queue=false}})do
+    for _,options in ipairs({{anchored=true,queue=false}})do
         local f=create(client,options);local t=f.env.PZSurvivorToolkit
         f.env.ISInventoryPaneContextMenu.readItem(f.book(610),0)
         for _,action in ipairs(f.queue.queue)do
             local state=t.ActionQueueSettlement.operationState(action)or{steps={},borrowings={}}
             for _,step in ipairs(state.steps)do
-                assert(not step.observedPreparation,'shelf acquired own preparation with P4 or editor disabled')
+                assert(not step.observedPreparation,'shelf acquired own preparation with editor disabled')
             end
-            if options.p4==false then assert(#state.borrowings==0,'disabled own provider enrolled a shelf loan')end
+            assert(#state.borrowings==0,'disabled own provider enrolled a shelf loan')
         end
     end
 end
 local function controls(client)
     shelfControls(client)
     do
-        local f=create(client,{p4=false,carried=true})
+        local f=create(client,{carried=true})
         local e=f.env;local t=e.PZSurvivorToolkit
         local contains=e.ItemContainer.chainContainsContainingItem
         assert(e.getClassSimpleName(contains)=='LuaJavaInvoker',
@@ -197,7 +194,7 @@ local function controls(client)
             'post-dispatch call reconstructed an ordinary producer receipt')
     end
     do
-        local f=create(client,{p4=false,carried=true,readProducer='transferIfNeeded'})
+        local f=create(client,{carried=true,readProducer='transferIfNeeded'})
         local e=f.env;local t=e.PZSurvivorToolkit
         local book=f.book(605)
         -- Same native filename and file hash, different executable source role.
@@ -217,7 +214,7 @@ local function controls(client)
     do
         local original,armed,changed,foreignCalls=nil,false,false,0
         local foreign=function()foreignCalls=foreignCalls+1;return false end
-        local f=create(client,{p4=false,carried=true,metadataHook=function(env,callback)
+        local f=create(client,{carried=true,metadataHook=function(env,callback)
             -- Reenter only at this exact original source qualification, while
             -- the stable delegate still returns the genuine native metadata.
             if armed and callback==original then
@@ -240,31 +237,7 @@ local function controls(client)
             assert(not step.observedPreparation,'metadata reentry acquired own preparation observation')
         end
     end
-    do
-        local original,armed,changed=nil,false,false
-        local f=create(client,{p4=false,carried=true,metadataHook=function(env,callback)
-            if armed and callback==original then
-                armed=false;changed=true
-                env.P4TidyUpMeister={}
-            end
-        end})
-        local e=f.env;local t=e.PZSurvivorToolkit
-        original=t.ActionQueueOperations.producer;armed=true
-        e.ISInventoryPaneContextMenu.readItem(f.book(607),0)
-        assert(changed and e.P4TidyUpMeister~=nil and not e.getActivatedMods():contains('P4TidyUpMeister'),
-            'producer metadata reentry must introduce only the previously absent provider global')
-        assert(#f.queue.queue==4,'new provider presence must preserve native fetch/read/return production')
-        local pickup=f.queue.queue[2]
-        assert(pickup.Type=='ISInventoryTransferAction'and f.queue.queue[3].Type=='ISReadABook'
-            and f.queue.queue[4].allowMissingItems==true,'provider reentry replaced the native reading pipeline')
-        local state=assert(t.ActionQueueSettlement.operationState(pickup))
-        assert(#state.borrowings==0,'newly present provider was snapshotted as permission for own loan observation')
-        for _,step in ipairs(state.steps)do
-            assert(not step.observedPreparation,'provider metadata reentry acquired own preparation observation')
-        end
-    end
-    for _,options in ipairs({{p4=true,carried=true},{p4=false,p4Selected=true,carried=true},
-        {p4=false,carried=true,queue=false}})do
+    for _,options in ipairs({{carried=true,queue=false}})do
         local f=create(client,options);local e=f.env;local t=e.PZSurvivorToolkit
         local book=f.book(603)
         e.ISInventoryPaneContextMenu.readItem(book,0)
@@ -275,29 +248,20 @@ local function controls(client)
         assert(pickup,'provider controls must exercise the real native carried fetch')
         -- Disabled editor bookkeeping may have no operation record at all.
         local state=t.ActionQueueSettlement.operationState(pickup)
-        if options.queue~=false then assert(state,'selected P4 control lost its ordinary operation record')end
         state=state or {steps={},borrowings={}}
         for _,step in ipairs(state.steps)do
-            assert(not step.observedPreparation,'P4-selected/queue-off control created own preparation scope')
+            assert(not step.observedPreparation,'queue-off control created own preparation scope')
         end
         assert(not t.ActionQueueRestoration.observeNative(pickup),
-            'P4-selected/queue-off control admitted own restoration observation')
-        if options.queue==false then
-            assert(#state.borrowings==0,'queue-off control acquired an own borrowing')
-        elseif options.p4~=false then
-            assert(e.P4TidyUpMeister~=nil and t.ActionQueueCompat.isInstalled('P4TidyUpMeister'),
-                'selected-provider control must retain the real P4 integration')
-        else
-            assert(e.P4TidyUpMeister==nil and e.getActivatedMods():contains('P4TidyUpMeister')
-                and #state.borrowings==0,'selected-but-unloaded P4 provider enabled own loan observation')
-        end
+            'queue-off control admitted own restoration observation')
+        assert(#state.borrowings==0,'queue-off control acquired an own borrowing')
     end
 end
 -- The native wring producer has no return. This exercises the shared own
 -- producer and pre-native admission through real queue/lifecycle/ledger modules.
 local WringScenario=dofile(ProjectRoot..'/tests/native_queue/wring-clothing/shared/QueueWringScenario.lua')
 local function wringLoan(client,foreignRole,cleanUISelector,cleanUIContext,compiledSelector,disabled)
-    local f=create(client,{p4=false,carried=true,canonicalBodyReplacement=client,queue=not disabled,
+    local f=create(client,{carried=true,canonicalBodyReplacement=client,queue=not disabled,
         primaryProducer=foreignRole and 'OnSecondWeapon'or nil,
         cleanUISelectorSource=cleanUISelector and CleanUIInventoryPaneSource or nil,
         cleanUISelectorCompiledSource=compiledSelector and CleanUIInventoryPaneCompiledSource or nil,
@@ -390,7 +354,7 @@ local function wringReturn(client,disabled)
     f.dispatch(f.tail,'perform');assert(#f.queue.queue==0)
 end
 local function wringIndependentPair(client,disabled)
-    local f=create(client,{p4=false,carried=true,queue=not disabled,canonicalBodyReplacement=client})
+    local f=create(client,{carried=true,queue=not disabled,canonicalBodyReplacement=client})
     local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
     local items={f.garment(710,f.inventory),f.garment(711),f.garment(712),f.garment(713,f.inventory)}
     for _,item in ipairs(items)do e.ISInventoryPaneContextMenu.onWringClothing({item},0)end
@@ -622,7 +586,7 @@ local function editorBridgeControls()
             'second editor retirement enrolled a replaced native/token as fresh work: '..field)
     end
     for _,client in ipairs({false,true})do
-        local f=create(client,{p4=false,carried=true});local t,q=f.env.PZSurvivorToolkit,f.queue
+        local f=create(client,{carried=true});local t,q=f.env.PZSurvivorToolkit,f.queue
         if client then f.player.class='IsoAnimal'end
         f.player.getPlayerNum=function()error('ineligible retirement queried player slot')end
         f.player.getOnlineID=function()error('ineligible retirement queried online id')end
@@ -633,7 +597,7 @@ local function editorBridgeControls()
             'ineligible native queue lost ordinary editor invalidation')
     end
     do
-        local f=create(true,{p4=false,carried=true})
+        local f=create(true,{carried=true})
         local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
         e.ISInventoryPaneContextMenu.onWringClothing({f.garment(721,f.inventory),f.garment(722,f.inventory),f.garment(723,f.inventory)},0)
         local members={unpack(q.queue)};local token=members[1].toolkitQueueOperation
@@ -662,7 +626,7 @@ local function editorBridgeControls()
             'removed and reinserted pending row revived its old editor retirement authority')
     end
     do
-        local f=create(true,{p4=false,carried=true,ackFirst=true})
+        local f=create(true,{carried=true,ackFirst=true})
         local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
         f.setQueueEnabled(false);q:tick();f.setQueueEnabled(true);q:tick()
         e.ISInventoryPaneContextMenu.onWringClothing({f.garment(720,f.inventory)},0)
@@ -733,7 +697,7 @@ local function laterEquipment(client,mode,disabled)
     local function ownUpdate()
         for _,callback in ipairs(f.events.OnPlayerUpdate or {})do callback(f.player)end
     end
-    local late=mode=='late-ack'or mode=='late-rejected'or mode=='late-provider-loss'
+    local late=mode=='late-ack'or mode=='late-rejected'
         or mode=='late-generation'or mode=='late-death'
     if mode=='cleanui-helper-loss'then
         e.ISInventoryPaneContextMenu.cleanUIResetStaleTimedActionRetrigger=function()return false end
@@ -818,7 +782,6 @@ local function laterEquipment(client,mode,disabled)
     if late then
         assert(#t.ActionQueueExecution.blockedReturns(f.player)==1,
             'pending native outcome cleared the old debt before its receipt')
-        if mode=='late-provider-loss'then e.P4TidyUpMeister={};ownUpdate();e.P4TidyUpMeister=nil end
         if mode=='late-generation'then
             local generation=q.toolkitOperationGeneration
             q.toolkitOperationGeneration=(generation or 0)+1;ownUpdate();q.toolkitOperationGeneration=generation
@@ -839,7 +802,7 @@ local function laterEquipment(client,mode,disabled)
     local state=t.ActionQueueSettlement.operationState(f.wringBody)
     local debts=t.ActionQueueExecution.blockedReturns(f.player)
     if mode=='failed'or mode=='unrelated'or mode=='source-role'or mode=='unmarked'
-        or mode=='late-rejected'or mode=='late-provider-loss'or mode=='late-generation'or mode=='late-death'
+        or mode=='late-rejected'or mode=='late-generation'or mode=='late-death'
         or mode=='cleanui-helper-loss'or mode=='cleanui-parent-selector'or mode=='cleanui-parent-index'
         or mode=='cleanui-util-index'or mode=='cleanui-no-parent'then
         assert((not state or state.borrowings[1].state=='active')and #debts==1,
@@ -856,7 +819,7 @@ local function laterEquipment(client,mode,disabled)
     end
 end
 local function equipmentBeforeReborrow(mode)
-    local f=create(true,{p4=false,carried=true});local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+    local f=create(true,{carried=true});local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
     local item=f.garment(711,f.inventory)
     -- A root-only native producer installs own observation without earning a loan.
     e.ISInventoryPaneContextMenu.onWringClothing({item},0)
@@ -904,7 +867,7 @@ local function equipmentBeforeReborrow(mode)
         'old equipment receipt waived a later borrowing episode: '..mode)
 end
 local function ownInstallReentry()
-    local f=create(false,{p4=false,carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
+    local f=create(false,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
         cleanUIContextSource=CleanUIInventoryContextMenuSource})
     local e,t=f.env,f.env.PZSurvivorToolkit
     local adapters=t.ActionQueueItemEditAdapters
@@ -933,7 +896,7 @@ local function wringRefusal(client)
     if client then editorBridgeControls()end
     for _,mode in ipairs({'success','failed','cancelled','unrelated','source-role'})do laterEquipment(client,mode)end
     if client then
-        for _,mode in ipairs({'unmarked','late-ack','late-rejected','late-provider-loss','late-generation','late-death','late-replication'})do laterEquipment(client,mode)end
+        for _,mode in ipairs({'unmarked','late-ack','late-rejected','late-generation','late-death','late-replication'})do laterEquipment(client,mode)end
         for _,mode in ipairs({'remote','outbound','rejected'})do equipmentBeforeReborrow(mode)end
     end
     if CleanUIInventoryPaneSource then laterEquipment(client,'cleanui')end
@@ -945,7 +908,7 @@ local function wringRefusal(client)
         if not client then ownInstallReentry()end
     end
     if client then
-        local f=create(true,{p4=false,carried=true,canonicalBodyReplacement=true,guardLostAtReplacement=true})
+        local f=create(true,{carried=true,canonicalBodyReplacement=true,guardLostAtReplacement=true})
         local e,t=f.env,f.env.PZSurvivorToolkit;local item=f.garment(707)
         e.ISInventoryPaneContextMenu.onWringClothing({item},0)
         local approach,pickup,body=unpack(f.queue.queue)
@@ -992,7 +955,7 @@ local function wringControls(client)
     for _,mode in ipairs({'success','unrelated','cancelled','failed'})do laterEquipment(client,mode,true)end
     if client then laterEquipment(client,'late-ack',true)end
     do
-        local f=create(client,{p4=false,carried=true});local item=f.garment(706)
+        local f=create(client,{carried=true});local item=f.garment(706)
         f.env.ISInventoryPaneContextMenu.onWringClothing({{items={item,item}}},0)
         local body=f.queue.queue[#f.queue.queue]
         local state=assert(f.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(body))
@@ -1000,25 +963,13 @@ local function wringControls(client)
             'ordinary single-item UI group lost native producer enrollment')
     end
     do
-        local f=create(client,{p4=false,carried=true})
+        local f=create(client,{carried=true})
         f.env.ISInventoryPaneContextMenu.onWringClothing({f.garment(704),f.garment(705)},0)
         local body=f.queue.queue[#f.queue.queue]
         local state=assert(f.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(body))
         assert(#state.borrowings==0,'unsupported bulk producer partially enrolled optional loans')
     end
-    for _,options in ipairs({{p4=true,carried=true},{p4=false,p4Selected=true,carried=true}})do
-        local f=create(client,options);local e,t=f.env,f.env.PZSurvivorToolkit
-        e.ISInventoryPaneContextMenu.onWringClothing({f.garment(703)},0)
-        local pickup,body
-        for _,action in ipairs(f.queue.queue)do
-            if action.Type=='ISInventoryTransferAction'and action.destContainer==f.inventory then pickup=action end
-            if action.Type=='ISWringClothing'then body=action end
-        end
-        assert(pickup and body,'wring provider control did not invoke the real native chain')
-        local state=t.ActionQueueSettlement.operationState(body)or {steps={},borrowings={}}
-        for _,step in ipairs(state.steps)do assert(not step.observedPreparation,'provider control enrolled own optional preparation')end
-        if options.p4==false then assert(#state.borrowings==0)end
-    end
+
 end
 local function wringEditorOff(client)
     wringReturn(client,true)

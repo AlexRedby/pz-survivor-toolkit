@@ -56,7 +56,7 @@ local function slot(actor, ticket)
     if row and row.ticket == ticket then return row end
 end
 
-if isServer() and not getActivatedMods():contains('P4TidyUpMeister') then
+if isServer() then
     Events.OnClientCommand.Add(function(module, command, actor, args)
         if module ~= 'PZSurvivorToolkitRecipes' or command ~= 'FloorSource' or type(args) ~= 'table'
             or not integer(args.floorWatch) or args.floorWatch <= 0 or not integer(args.id)

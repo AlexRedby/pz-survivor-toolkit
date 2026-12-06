@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(kind,client,options)
     options=options or {}
-    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(client,{p4=false,carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -122,7 +122,7 @@ local function fixture(kind,client,options)
     local original=e.AnimalContextMenu.onFeedAnimalFood
     local milk=e.AnimalContextMenu.onMilkAnimal
     care.install()
-    assert((e.AnimalContextMenu.onFeedAnimalFood~=original)==(not options.provider),'incorrect care restoration provider')
+    assert(e.AnimalContextMenu.onFeedAnimalFood~=original,'care restoration did not bind')
     assert(e.AnimalContextMenu.onMilkAnimal==milk,'milking acquired an unborrowed bucket return')
     if kind=='dung' then
         local cursor=setmetatable({character=p,rake=tool,radius=1},e.ISPickDungCursor)
@@ -254,10 +254,6 @@ for _,client in ipairs({false,true})do
     assert(electric.tool.container==electric.source and electric.tool.uses==497 and electric.tool.condition==7,
         'electric shears were replaced, recharged or repaired during return')
 end
-local provider=fixture('feed',false,{provider=true})
-drain(provider)
-assert(provider.tool.container==provider.inventory and provider.player.primary==provider.tool,
-    'selected P4 and Toolkit both restored the same care preparation')
 -- The Host may forceComplete on a stressed sheep. Partial native wool output
 -- does not turn that interruption into completed shearing or a tool return.
 for _,client in ipairs({false,true})do

@@ -7,17 +7,10 @@ Toolkit.ActionQueueRazorProducer=Producer
 local active
 local pinsQualified
 local capture,closure,matches,own=Proof.captureBindings,Proof.closure,Proof.matches,Proof.own
-local firstLine,activated=getFirstLineOfClosure,getActivatedMods
+local firstLine=getFirstLineOfClosure
 local dispatch,observe,owns,bind
 local boundRun,boundQuery,boundOperations
 local function pack(...)return {n=select('#',...),...}end
-local function noProvider()
- if P4TidyUpMeister~=nil or getActivatedMods~=activated or type(activated)~='function'then return false end
- local ok,mods=pcall(activated)
- if not ok or not mods or type(mods.contains)~='function'then return false end
- local checked,selected=pcall(mods.contains,mods,'P4TidyUpMeister')
- return checked and selected==false and P4TidyUpMeister==nil
-end
 local profiles = {
  onTrimBeard = {line = 538, body = 'ISTrimBeard', styleField = 'beardStyle'},
  onCutHair = {line = 547, body = 'ISCutHair', styleField = 'hairStyle'},
@@ -31,7 +24,7 @@ end
 local function prepare(producer,callback,actor,style,duration)
  local consumer=Toolkit.ActionQueueRazorRestoration
  if type(consumer)~='table'or type(consumer.enabled)~='function'or consumer.enabled(actor)~=true then return end
- if not producer or not noProvider()or type(actor)~='userdata'and type(actor)~='table'
+ if not producer or type(actor)~='userdata'and type(actor)~='table'
   or not instanceof(actor,'IsoPlayer')or not actor:isLocalPlayer()
   or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead()or actor:isAsleep()then return end
  local menu,world,utils,util=ISCharacterScreen,ISWorldObjectContextMenu,luautils,ISInventoryTransferUtil
@@ -68,7 +61,7 @@ local function prepare(producer,callback,actor,style,duration)
  if type(firstLine)~='function'or getFirstLineOfClosure~=firstLine then return end
  local watch=capture({
   {owner=_G,keys={'PZSurvivorToolkit','ISCharacterScreen','ISWorldObjectContextMenu','luautils','ISInventoryTransferUtil',
-   'getActivatedMods','getFirstLineOfClosure','getSpecificPlayer','instanceof','ItemTag'}},
+   'getFirstLineOfClosure','getSpecificPlayer','instanceof','ItemTag'}},
   {owner=Toolkit,keys={'ActionQueueRazorProducer','ActionQueueRazorRestoration','ActionQueueApproach'}},
   {owner=Producer,keys={'bind','observe','owns'}},
   {owner=boundOperations,keys={'producer'}},
@@ -107,7 +100,7 @@ local function prepare(producer,callback,actor,style,duration)
    and Proof.captureBindings==capture and Proof.closure==closure and Proof.matches==matches and Proof.own==own
    and watch()and consumerWatch()and consumer.enabled()==true
    and (not approachWatch or approachWatch()and approach.nativeHelper(utils,'walkToContainer',wrappedWalk)==walk)
-   and noProvider()and watch()and consumerWatch()
+   and watch()and consumerWatch()
  end
  episode.source=function()local ok,valid=pcall(sourceCheck);return ok and valid==true end
  if episode.source()then return episode end
@@ -207,7 +200,7 @@ bind=function(run)
  if type(operations)~='table'or type(firstLine)~='function'
   or not closure(run,'ActionQueueOperations.lua')or firstLine(run)~=125
   or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=392
-  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',186400742,'PZSurvivorToolkit',true)then return end
+  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',291891945,'PZSurvivorToolkit',true)then return end
  boundRun,boundQuery,boundOperations=run,operations.producer,operations
  return function(_,token,producer,callback,...)return dispatch(token,producer,callback,...)end
 end

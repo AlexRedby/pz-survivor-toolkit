@@ -37,15 +37,9 @@ local function fixture(client,skipInstall,installSourceFactory,sourceAdapters)
     function ISAttachItemHotbar:new(player, item, slot)
         return setmetatable({character = player, item = item, slot = slot}, self)
     end
-    P4RestoreAction = class("P4RestoreAction")
-    function P4RestoreAction:new(player, item, activated)
-        return setmetatable({character = player, item = item, activated = activated}, self)
-    end
-    P4RestoreFloorAction = class("P4RestoreFloorAction")
     ISQueueActionsAction = {start = function() end}
     local acceptedClasses = {[ISInventoryTransferAction] = true, [ISEquipWeaponAction] = true,
-        [ISUnequipAction] = true, [ISWearClothing] = true, [ISAttachItemHotbar] = true,
-        [P4RestoreAction] = true, [P4RestoreFloorAction] = true}
+        [ISUnequipAction] = true, [ISWearClothing] = true, [ISAttachItemHotbar] = true}
     h.inventory = {items = {}}
     function h.inventory:getItemById(id) return self.items[id] end
     h.source = {items = {}}
@@ -157,7 +151,7 @@ local function fixture(client,skipInstall,installSourceFactory,sourceAdapters)
             and not action.retriggerLastAction and not action.onFailFunc and not action.additionalTest)
     end, function(menu,name)
         return h.approvedWrapper and menu==ISInventoryPaneContextMenu and menu['_ocStick_'..name]==menu[name]
-    end,installSourceFactory)
+    end,installSourceFactory,true)
     end
     function h.item(container, id, kind)
         h.nextID = h.nextID + 1
@@ -208,7 +202,7 @@ local function fixture(client,skipInstall,installSourceFactory,sourceAdapters)
             if h.player.secondary == action.item then h.player.secondary = nil end
         elseif getmetatable(action) == ISWearClothing then h.player.worn[action.item.location] = action.item
         elseif getmetatable(action) == ISAttachItemHotbar then h.player.attached[action.slot] = action.item
-        elseif getmetatable(action) == P4RestoreAction then action.item.activated = action.activated end
+        end
     end
     function h.complete(action, noEffect, succeeded)
         action.action = action.action or {}
@@ -224,12 +218,7 @@ local function fixture(client,skipInstall,installSourceFactory,sourceAdapters)
     function h.drain()
         while #h.queue.queue > 0 do h.complete(h.queue.queue[1]) end
     end
-    function h.tick(callback) return h.intent.update(h.player, callback or function() end) end
-    function h.restore(callback) h.tick(); return h.tick(callback) end
-    function h.manualGrab(item)
-        ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-        h.drain()
-    end
+    function h.tick() return h.intent.pollOwn(h.player) end
     function h.nativeMerge(onMerged,canObserve,events,sourceFactory)
         assert(NativeActionRoot, 'native source root required')
         local path=NativeActionRoot..'/client/TimedActions/ISInventoryTransferAction.lua'
@@ -284,34 +273,24 @@ local function fixture(client,skipInstall,installSourceFactory,sourceAdapters)
     return h
 end
 
-test('source owners register immutable factories during initialization and late observer or Intent install',function()
+test('generic transfer source factories register without a private Intent merge subscriber',function()
     local registrations={}
     local adapters={registerSourceFactory=function(owner,key,factory)
         local entries=registrations[owner]or {};registrations[owner]=entries
-        assert(entries[key]==nil or entries[key]==factory,'source factory identity changed during registration')
-        entries[key]=factory
-        return true
+        assert(entries[key]==nil or entries[key]==factory)
+        entries[key]=factory;return true
     end}
     local h=fixture(false,true,nil,adapters)
-    assert(registrations[h.transfers].queueObserverBinding==h.transfers.queueObserverBinding,
-        'the generic transfer observer was not registered at module initialization')
-    assert(registrations[h.intent].transferListenerBinding==h.intent.transferListenerBinding,
-        'the private Intent participant registered an obsolete observer role')
+    assert(registrations[h.transfers].queueObserverBinding==h.transfers.queueObserverBinding)
+    assert(h.intent.transferListenerBinding==nil and registrations[h.intent]==nil)
     h=fixture(false,true)
     PZSurvivorToolkit.ActionQueueItemEditAdapters=adapters
-    assert(registrations[h.intent]==nil and registrations[h.transfers]==nil,'the late-load case already had an adapter')
     h.transfers.observeTransfers(function()end)
-    assert(registrations[h.transfers].queueObserverBinding==h.transfers.queueObserverBinding,
-        'the observer subscribed before its late-loaded source adapter registered the canonical factory')
-    h.transfers.observeTransfers(function()end)
-    h.intent.install(function()return true end)
-    assert(registrations[h.intent].transferListenerBinding==h.intent.transferListenerBinding,
-        'Intent subscribed before its late-loaded source adapter registered the private participant')
-    h.intent.install(function()error('the installed guard must remain unchanged')end)
+    assert(registrations[h.transfers].queueObserverBinding==h.transfers.queueObserverBinding)
+    assert(h.intent.install(function()return true end)==true)
+    assert(h.intent.install(function()error('installed guard was replaced')end)==nil)
 end)
 
--- Settlement publishes a one-use copy only during a committed waiver. These
--- isolated Intent checks model that private boundary; Settlement tests own seals.
 local function retainReturn(h,item,destination,owner)
     local action=h.transfer(item,destination)
     local handle={}
@@ -325,151 +304,6 @@ local function retainReturn(h,item,destination,owner)
     end
     return action,handle,dto
 end
-for _,client in ipairs({false,true}) do
-    test('committed return intent creates idle state and preserves other restoration '..tostring(client),function()
-        local h=fixture(client)
-        local kept,other,torch,secondary=h.item(),h.item(),h.item(),h.item()
-        torch.activatable=true
-        local action,handle=retainReturn(h,kept,h.source)
-        assert(h.intent.canKeepReturn(action)and h.intent.keepReturn(action,handle))
-        assert(not h.intent.keepReturn(action,handle),'a consumed publication must not re-arm old keep intent')
-        assert(#h.queue.queue==0 and kept:getContainer()==h.inventory,'retention publication must not execute inventory effects')
-        h.restore(function()
-            ISTimedActionQueue.add(h.transfer(kept,h.source))
-            ISTimedActionQueue.add(h.transfer(other,h.source))
-            ISTimedActionQueue.add(h.equip(torch,true,false))
-            ISTimedActionQueue.add(h.equip(secondary,false,false))
-            ISTimedActionQueue.add(P4RestoreAction:new(h.player,torch,true))
-        end)
-        assert(#h.queue.queue==4,'only the exact waived return may disappear from the native P4 batch')
-        h.drain()
-        assert(kept:getContainer()==h.inventory and other:getContainer()==h.source)
-        assert(h.player.primary==torch and h.player.secondary==secondary and torch:isActivated())
-        h.tick();h.tick()
-        h.restore(function()ISTimedActionQueue.add(h.transfer(kept,h.source))end)
-        assert(#h.queue.queue==1,'finished P4 idle session must not retain a permanent item exemption')
-    end)
-    test('return intent matches only its exact native endpoints '..tostring(client),function()
-        for _,mutation in ipairs({'destination','source','item','guard','multi-item','unknown-floor'})do
-            local h=fixture(client)
-            local kept,other=h.item(),h.item()
-            local action,handle=retainReturn(h,kept,h.source)
-            assert(h.intent.keepReturn(action,handle))
-            h.restore(function()
-                local returned=h.transfer(kept,h.source)
-                if mutation=='destination'then returned.destContainer={items={}}
-                elseif mutation=='source'then returned.srcContainer={items={}}
-                elseif mutation=='item'then returned=h.transfer(other,h.source)
-                elseif mutation=='guard'then returned.changed=true
-                elseif mutation=='multi-item'then returned.queueList[1].items[2]=other
-                elseif mutation=='unknown-floor'then returned=P4RestoreFloorAction:new(h.player,kept)end
-                ISTimedActionQueue.add(returned)
-            end)
-            assert(#h.queue.queue==1,mutation..': uncertain or unrelated restoration was suppressed')
-        end
-    end)
-    test('return retention expires on generation loss missing root and proven departure '..tostring(client),function()
-        for _,boundary in ipairs({'generation','missing-root','departure','type-change'})do
-            local h=fixture(client)
-            local kept=h.item()
-            local action,handle=retainReturn(h,kept,h.source)
-            assert(h.intent.keepReturn(action,handle))
-            if boundary=='generation'then h.queue.toolkitOperationGeneration=1
-            elseif boundary=='missing-root'then h.move(kept,h.source);h.tick();h.move(kept,h.inventory)
-            elseif boundary=='departure'then
-                ISTimedActionQueue.add(h.transfer(kept,h.source));h.drain()
-                ISTimedActionQueue.add(h.transfer(kept,h.inventory));h.drain()
-            elseif boundary=='type-change'then kept.kind='Base.Foreign';h.tick();kept.kind='Base.Hammer'end
-            h.restore(function()ISTimedActionQueue.add(h.transfer(kept,h.source))end)
-            assert(#h.queue.queue==1,boundary..': old intent leaked into a later borrowing episode')
-        end
-    end)
-    test('return retention handles only exact carried bag owner replicas '..tostring(client),function()
-        for _,mutation in ipairs({'exact','foreign-id','foreign-type','not-carried'})do
-            local h=fixture(client)
-            local kept,bag=h.item(),h.item(nil,50,'Base.Bag')
-            local old={items={}};bag.contents=old;function bag:getInventory()return self.contents end
-            local action,handle=retainReturn(h,kept,old,{id=bag:getID(),fullType=bag:getFullType()})
-            assert(h.intent.keepReturn(action,handle))
-            local replacement=h.item(nil,mutation=='foreign-id'and 51 or 50,mutation=='foreign-type'and'Base.OtherBag'or'Base.Bag')
-            replacement.contents={items={}};function replacement:getInventory()return self.contents end
-            if mutation=='foreign-id'then h.inventory.items[50]=nil end
-            if mutation=='not-carried'then h.move(replacement,h.source)end
-            h.restore(function()ISTimedActionQueue.add(h.transfer(kept,replacement.contents))end)
-            assert(#h.queue.queue==(mutation=='exact'and 0 or 1),mutation..': wrong bag replica ownership decision')
-        end
-    end)
-    test('first-idle paired floor suppression requires exact actor and source guard '..tostring(client),function()
-        for _,mode in ipairs({'valid','callback','actor'})do
-            local h=fixture(client);local kept=h.item()
-            h.source.getType=function()return'floor'end
-            local action,handle=retainReturn(h,kept,h.source)
-            assert(h.intent.keepReturn(action,handle))
-            local placement=P4RestoreFloorAction:new(h.player,kept)
-            local foreignQueue
-            if mode=='callback'then placement.onCompleteFunc=function()error('foreign placement callback must not run')end
-            elseif mode=='actor'then
-                local actor={};foreignQueue={queue={}};ISTimedActionQueue.queues[actor]=foreignQueue;placement.character=actor
-            end
-            h.intent.update(h.player,function()
-                ISTimedActionQueue.add(placement);ISTimedActionQueue.add(h.transfer(kept,h.source))
-            end)
-            if mode=='valid'then assert(#h.queue.queue==0,'exact paired placement must follow its kept return')
-            elseif mode=='callback'then assert(#h.queue.queue==1 and h.queue.queue[1]==placement,
-                'fence-only observation suppressed a changed placement callback')
-            else assert(#h.queue.queue==0 and foreignQueue.queue[1]==placement,
-                'fence-only observation suppressed another actor placement')end
-        end
-    end)
-    test('exact waived floor return suppresses only its paired native placement '..tostring(client),function()
-        local h=fixture(client)
-        local kept,other=h.item(),h.item()
-        h.source.getType=function()return'floor'end
-        local action,handle=retainReturn(h,kept,h.source)
-        assert(h.intent.keepReturn(action,handle))
-        h.restore(function()
-            ISTimedActionQueue.add(P4RestoreFloorAction:new(h.player,kept))
-            ISTimedActionQueue.add(h.transfer(kept,h.source))
-            ISTimedActionQueue.add(P4RestoreFloorAction:new(h.player,other))
-            ISTimedActionQueue.add(h.transfer(other,h.source))
-        end)
-        assert(#h.queue.queue==2 and h.queue.queue[1].item==other and h.queue.queue[2].item==other,
-            'paired exact placement was retained or unrelated floor restoration was removed')
-    end)
-end
--- A Host waiver can commit a fresh carried replica of the same exact earned
--- item. The native source guard still observes the requested item/group during
--- publication; Settlement binds the carried item only after publication commits.
-test('committed Host replica retention preserves the live item and unrelated restoration',function()
-    local h=fixture(true)
-    local original,other=h.item(),h.item()
-    local action,handle,dto=retainReturn(h,original,h.source)
-    local carried=h.item(h.inventory,original:getID(),original:getFullType())
-    -- A stale proxy can still report its former container; source guards must
-    -- continue to see the original action/group while Keep is published.
-    local group=action.queueList[1].items[1]
-    assert(h.intent.canKeepReturn(action)and action.item==original and group==original,
-        'eligibility must leave the queued proxy and its native group untouched')
-    dto.item,dto.requestedItem=carried,original
-    local canKeep=h.intent.canKeepReturn
-    h.intent.canKeepReturn=function(candidate)
-        assert(candidate.item==original and candidate.queueList[1].items[1]==original,
-            'native guards must observe the requested proxy and original group')
-        return canKeep(candidate)
-    end
-    assert(h.intent.keepReturn(action,handle))
-    assert(action.item==original and action.queueList[1].items[1]==original,
-        'Intent publication must not mutate the queued action or group')
-    action.item=carried -- Settlement's final pure commit after publication.
-    assert(h.inventory:getItemById(carried:getID())==carried and carried:getContainer()==h.inventory)
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(carried,h.source))
-        ISTimedActionQueue.add(h.transfer(other,h.source))
-    end)
-    assert(#h.queue.queue==1 and h.queue.queue[1].item==other,
-        'keep the exact live replica without suppressing an unrelated item')
-    assert(carried:getContainer()==h.inventory and original:getContainer()==h.inventory)
-end)
 test('replica publication requires Host exact requested identity and direct-root possession',function()
     for _,boundary in ipairs({'sp','requested','id','type','nested','missing','not-item'})do
         local h=fixture(boundary~='sp')
@@ -506,42 +340,6 @@ test('keepReturn rejects uncommitted copied and stale DTO publications',function
         assert(not h.intent.keepReturn(action,handle),mutation..': invalid publication admitted keep intent')
     end
 end)
-test('loaded P4 requires installed source proof but absent P4 needs no keep adapter',function()
-    local h=fixture()
-    local unloaded=assert(loadfile(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'))()
-    P4TidyUpMeister={}
-    assert(not unloaded.canKeepReturn(h.transfer(h.item(),h.source)))
-    assert(not unloaded.keepReturn(h.transfer(h.item(),h.source),{}))
-    P4TidyUpMeister=nil
-    assert(unloaded.canKeepReturn(nil)and unloaded.keepReturn(nil,{}),'missing optional P4 must remain a no-op')
-end)
-
-test("confirmed explicit pickup keeps item and borrowed tool returns", function()
-    local h = fixture()
-    local kept, borrowed = h.item(h.source), h.item(h.inventory)
-    h.manualGrab(kept)
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(kept, h.source))
-        ISTimedActionQueue.add(h.transfer(borrowed, h.source))
-    end)
-    assert(#h.queue.queue == 1 and h.queue.queue[1].item == borrowed)
-    h.drain()
-    assert(kept:getContainer() == h.inventory and borrowed:getContainer() == h.source)
-end)
-
-test("instant explicit equip confirms through lifecycle before UI callback returns", function()
-    local h = fixture()
-    local kept = h.item()
-    h.instant = true
-    local a, b, c = ISInventoryPaneContextMenu.OnPrimaryWeapon({kept}, 0)
-    assert(a == "native result" and b == nil and c == 23)
-    h.instant = false
-    h.player.primary = nil
-    h.restore(function() ISTimedActionQueue.add(h.transfer(kept, h.source)) end)
-    h.drain()
-    assert(kept:getContainer() == h.inventory and h.player.primary == kept)
-end)
-
 test("confirmed equipment waits for pickup bookkeeping without consuming its effect twice", function()
     local h=fixture()
     local item=h.item()
@@ -589,489 +387,126 @@ test("confirmed equipment identity rejects a watcher cleared by its guard", func
     h.complete(h.queue.queue[1])
 end)
 
-test("manual primary overlay preserves native restore of borrowed secondary", function()
-    local h = fixture()
-    local manual, borrowed, original = h.item(), h.item(), h.item()
-    h.player.secondary = borrowed
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-    h.restore(function()
-        ISTimedActionQueue.add(ISUnequipAction:new(h.player, manual))
-        ISTimedActionQueue.add(h.equip(original, false, false))
-        ISTimedActionQueue.add(h.transfer(borrowed, h.source))
-    end)
-    h.drain()
-    assert(h.player.primary == manual and h.player.secondary == original)
-    assert(borrowed:getContainer() == h.source)
+test('uninstalled own adapter leaves committed retention to Settlement',function()
+    local h=fixture(false,true)
+    assert(h.intent.canKeepReturn(nil)and h.intent.keepReturn(nil,{}))
+    assert(h.intent.status()==false and h.intent.handRequestRevision(h.player)==nil)
 end)
 
-test("manual two-handed equip owns both slots", function()
-    local h = fixture()
-    local manual, oldPrimary, oldSecondary = h.item(), h.item(), h.item()
-    ISInventoryPaneContextMenu.OnTwoHandsEquip({manual}, 0); h.drain()
-    h.player.primary, h.player.secondary = oldPrimary, oldSecondary
-    h.restore(function()
-        ISTimedActionQueue.add(h.equip(oldPrimary, true, false))
-        ISTimedActionQueue.add(h.equip(oldSecondary, false, false))
-        ISTimedActionQueue.add(h.transfer(manual, h.source))
-    end)
-    h.drain()
-    assert(h.player.primary == manual and h.player.secondary == manual)
-end)
-
-test("manual equip leaving a two-handed item frees the other slot", function()
-    for _, client in ipairs({false, true}) do
-        local h = fixture(client)
-        local manual, old = h.item(), h.item()
-        h.player.primary, h.player.secondary = old, old
-        ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-        h.restore(function() ISTimedActionQueue.add(h.equip(old, true, true)) end)
-        h.drain()
-        assert(h.player.primary == manual and h.player.secondary == nil,
-            "two-hand transition was not retained in " .. (client and "MP" or "SP"))
-    end
-end)
-
-test("moving a manual item between hands preserves the freed slot", function()
-    for _, primary in ipairs({true, false}) do
-        local h = fixture()
-        local manual, old = h.item(), h.item()
-        h.player.primary, h.player.secondary = primary and old or manual, primary and manual or old
-        local callback = primary and ISInventoryPaneContextMenu.OnPrimaryWeapon or ISInventoryPaneContextMenu.OnSecondWeapon
-        callback({manual}, 0); h.drain()
-        local function otherHand() if primary then return h.player.secondary end return h.player.primary end
-        assert(otherHand() == nil)
-        h.restore(function()
-            ISTimedActionQueue.add(h.equip(old, primary, false))
-            ISTimedActionQueue.add(h.equip(manual, not primary, false))
-        end)
-        h.drain()
-        assert((primary and h.player.primary or h.player.secondary) == manual,
-            "manual target slot lost after " .. (primary and "primary" or "secondary") .. " hand move")
-        assert(otherHand() == nil, "manual hand move restored the item into both hands")
-    end
-end)
-
-test("manual equip activation survives P4's older hand snapshot", function()
-    local h = fixture()
-    local torch, old = h.item(nil, nil, "Base.HandTorch"), h.item()
-    torch.activatable, torch.activated = true, false
-    h.player.primary, h.player.secondary = old, torch
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({torch}, 0); h.drain()
-    assert(torch:isActivated())
-    h.restore(function()
-        ISTimedActionQueue.add(h.equip(old, true, false))
-        ISTimedActionQueue.add(h.equip(torch, false, false))
-        ISTimedActionQueue.add(P4RestoreAction:new(h.player, torch, false))
-    end)
-    h.drain()
-    assert(h.player.primary == torch and h.player.secondary == nil)
-    assert(torch:isActivated(), "stale P4 activation undid the manual equip effect")
-end)
-
-test("later explicit unequip supersedes earlier manual equip", function()
-    local h = fixture()
-    local manual, original = h.item(), h.item()
-    h.player.primary = original
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-    ISInventoryPaneContextMenu.onUnEquip({manual}, 0); h.drain()
-    assert(h.player.primary == nil)
-    h.restore(function() ISTimedActionQueue.add(h.equip(original, true, false)) end)
-    h.drain()
-    assert(h.player.primary == nil, "earlier manual equip overrode the later explicit unequip")
-end)
-
-test("MP keeps pre-start hand intent when server changes hands before perform", function()
-    local h=fixture(true)
-    local old,manual=h.item(),h.item()
-    ISInventoryPaneContextMenu.OnTwoHandsEquip({old},0);h.drain()
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual},0)
-    local action=h.queue.queue[1];h.intent.start(action)
-    -- EquipPacket has already applied the server's result when client perform runs.
-    h.player.primary,h.player.secondary=manual,nil
-    h.complete(action,true)
-    h.restore(function() ISTimedActionQueue.add(h.equip(old,true,true)) end);h.drain()
-    assert(h.player.primary==manual and h.player.secondary==nil)
-end)
-
-test("MP explicit unequip uses pre-start slots after the server clears them", function()
-    local h=fixture(true)
-    local manual=h.item()
-    ISInventoryPaneContextMenu.OnTwoHandsEquip({manual},0);h.drain()
-    ISInventoryPaneContextMenu.onUnEquip({manual},0)
-    local action=h.queue.queue[1];h.intent.start(action)
-    h.player.primary,h.player.secondary=nil,nil
-    h.complete(action,true)
-    h.restore(function() ISTimedActionQueue.add(h.equip(manual,true,true)) end);h.drain()
-    assert(h.player.primary==nil and h.player.secondary==nil)
-end)
-
-test("MP perform confirms an instant intent without SP complete", function()
-    local h = fixture(true)
-    local kept = h.item(h.source)
-    h.instant = true
-    ISInventoryPaneContextMenu.onGrabOneItems({kept}, 0)
-    h.instant = false
-    h.restore(function() ISTimedActionQueue.add(h.transfer(kept, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("unaccepted action does not create pickup intent", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.onUI = function()
-        local action = h.transfer(item, h.inventory); action.rejected = true
-        ISTimedActionQueue.add(action)
-    end
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, "rejected pickup protected an unrelated later pickup")
-end)
-
-test("cancelled queued intent does not protect an unrelated later pickup", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.queue.queue = {}
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, "cancelled pickup inferred success from later inventory state")
-end)
-
-test("direct addToQueue captures a real explicit pickup once", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.onUI = function() return ISTimedActionQueue.addToQueue(h.queue, h.transfer(item, h.inventory)) end
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("addAfter captures the actual accepted explicit pickup", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    local preceding = h.equip(h.item(), true, false)
-    ISTimedActionQueue.add(preceding)
-    h.onUI = function()
-        local requested = h.transfer(item, h.inventory)
-        requested.replacement = h.transfer(item, h.inventory)
-        return ISTimedActionQueue.addAfter(preceding, requested)
-    end
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 0, "intent was attached to discarded requested action instead of accepted action")
-end)
-
-test("native completion without requested effect does not confirm", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.complete(h.queue.queue[1], true)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("no-effect completion cannot confirm from a later unrelated transfer", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.complete(h.queue.queue[1], true)
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, "no-effect action gained success from a subsequent inventory change")
-end)
-
-test("failed native completion does not confirm even if item later appears", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.complete(h.queue.queue[1], true, false)
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("confirmed pickup survives cancellation of later unrelated action", function()
-    local h = fixture()
-    local kept = h.item(h.source)
-    h.manualGrab(kept)
-    local unrelated = h.equip(h.item(), true, false)
-    ISTimedActionQueue.add(unrelated); h.queue.queue = {}
-    h.restore(function() ISTimedActionQueue.add(h.transfer(kept, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("item wrapper rebind keeps the same inventory identity", function()
-    local h = fixture()
-    local old = h.item(h.source, 77, "Base.Hammer")
-    h.manualGrab(old)
-    local rebound = h.item(h.inventory, 77, "Base.Hammer")
-    h.restore(function() ISTimedActionQueue.add(h.transfer(rebound, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("same ID with changed full type is not protected", function()
-    local h = fixture()
-    local old = h.item(h.source, 77, "Base.Hammer")
-    h.manualGrab(old)
-    local changed = h.item(h.inventory, 77, "Base.Screwdriver")
-    h.restore(function() ISTimedActionQueue.add(h.transfer(changed, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("changed guard leaves native P4 returns untouched", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item); h.valid = false
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("changed native helper disables previously captured intent", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item)
-    ISInventoryPaneContextMenu.transferIfNeeded = function() end
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("changed item normalizer prevents new explicit capture", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    ISInventoryPane.getActualItems = function(items) return items end
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("changed restore action is not suppressed", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item)
-    h.restore(function()
-        local action = h.transfer(item, h.source); action.changed = true
-        ISTimedActionQueue.add(action)
-    end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("missing manual hand reference leaves native restore group intact", function()
-    local h = fixture()
-    local manual, borrowed, original = h.item(), h.item(), h.item()
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-    h.move(manual, h.source); h.player.primary = borrowed
-    h.restore(function()
-        ISTimedActionQueue.add(h.equip(original, true, false))
-        ISTimedActionQueue.add(h.transfer(borrowed, h.source))
-    end)
-    assert(#h.queue.queue == 2)
-    h.drain()
-    assert(h.player.primary == original and borrowed:getContainer() == h.source)
-end)
-
-test("unresolvable baseline does not discard a native hand restore group", function()
-    local h = fixture()
-    local manual, borrowed, missing = h.item(), h.item(), h.item(h.source)
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-    h.player.primary, h.player.secondary = manual, borrowed
-    local nativeSecondary = h.equip(missing, false, false)
-    h.restore(function() ISTimedActionQueue.add(nativeSecondary) end)
-    assert(h.queue:indexOf(nativeSecondary) ~= -1, "partially rebuilt hands silently discarded unresolved native restore")
-end)
-
-test("paired floor relocation is suppressed with explicit pickup return", function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    h.manualGrab(item)
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(item, h.source))
-        ISTimedActionQueue.add(P4RestoreFloorAction:new(h.player, item))
-    end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("direct helper equipment is not explicit intent", function()
-    local h = fixture()
-    local item = h.item()
-    ISTimedActionQueue.add(h.equip(item, true, false)); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("animated hotbar attach retains item while passive refresh does not", function()
-    for _, animated in ipairs({true, false}) do
-        local h = fixture()
-        local item = h.item()
-        ISHotbar.attachItem({chr = h.player}, item, "Back", 1, {}, animated)
-        h.drain()
-        h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(#h.queue.queue == (animated and 0 or 1))
-    end
-end)
-
-test("explicit worn item stays while borrowed clothing returns", function()
-    local h = fixture()
-    local manual, borrowed = h.item(), h.item()
-    manual.location, borrowed.location = "Jacket", "Gloves"
-    ISInventoryPaneContextMenu.onWearItems({manual}, 0); h.drain()
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(manual, h.source))
-        ISTimedActionQueue.add(h.transfer(borrowed, h.source))
-    end)
-    assert(#h.queue.queue == 1 and h.queue.queue[1].item == borrowed)
-end)
-
-test("B42 body location object is retained without string concatenation", function()
-    local h = fixture()
-    local item = h.item()
-    item.location = setmetatable({}, {__tostring = function() return "Base.Jacket" end})
-    ISInventoryPaneContextMenu.onWearItems({item}, 0); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("nested explicit callbacks restore outer capture kind", function()
-    local h = fixture()
-    local manual, grabbed = h.item(), h.item(h.source)
-    h.onUI = function(kind)
-        if kind == "equip" then
-            ISInventoryPaneContextMenu.onGrabItems({grabbed}, 0)
-            ISTimedActionQueue.add(h.equip(manual, true, false))
-        else ISTimedActionQueue.add(h.transfer(grabbed, h.inventory)) end
-    end
-    ISInventoryPaneContextMenu.OnPrimaryWeapon({manual}, 0); h.drain()
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(manual, h.source))
-        ISTimedActionQueue.add(h.transfer(grabbed, h.source))
-    end)
-    h.drain()
-    assert(manual:getContainer() == h.inventory and grabbed:getContainer() == h.inventory)
-end)
-
-test("UI callback error releases capture scope", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.onUI = function() error("intent callback failure") end
-    assert(not pcall(ISInventoryPaneContextMenu.onGrabItems, {item}, 0))
-    ISTimedActionQueue.add(h.transfer(item, h.inventory)); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("nested successful intent survives an outer callback error", function()
-    local h = fixture()
-    local grabbed, manual = h.item(h.source), h.item()
-    h.instant = true
-    h.onUI = function(kind)
-        if kind == "equip" then
-            ISInventoryPaneContextMenu.onGrabItems({grabbed}, 0)
-            error("outer callback failure")
-        end
-        return ISTimedActionQueue.add(h.transfer(grabbed, h.inventory))
-    end
-    assert(not pcall(ISInventoryPaneContextMenu.OnPrimaryWeapon, {manual}, 0))
-    h.instant = false
-    h.restore(function() ISTimedActionQueue.add(h.transfer(grabbed, h.source)) end)
-    assert(#h.queue.queue == 0)
-end)
-
-test("callback queued actions before error are not treated as explicit success", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.onUI = function()
-        ISTimedActionQueue.add(h.transfer(item, h.inventory))
-        error("callback failed after enqueue")
-    end
-    assert(not pcall(ISInventoryPaneContextMenu.onGrabItems, {item}, 0))
-    h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("P4 callback error restores queue add wrapper", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item); h.tick()
-    local add = ISTimedActionQueue.add
-    assert(not pcall(h.tick, function() error("P4 callback failure") end))
-    assert(ISTimedActionQueue.add == add)
-    ISTimedActionQueue.add(h.transfer(item, h.source))
-    assert(#h.queue.queue == 1)
-end)
-
-test("cached explicit wrapper stops capture when owner callback changes", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    local cached = ISInventoryPaneContextMenu.onGrabItems
-    ISInventoryPaneContextMenu.onGrabItems = function() end
-    cached({item}, 0); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1)
-end)
-
-test("approved late selection wrapper preserves explicit pickup after filtering", function()
+test('committed own retention validates a one-use exact publication without filtering native work',function()
     local h=fixture()
-    local selected,filtered=h.item(h.source),h.item(h.source)
-    local original=ISInventoryPaneContextMenu.onGrabItems
-    ISInventoryPaneContextMenu.onGrabItems=function(items,player) return original({items[1]},player) end
-    ISInventoryPaneContextMenu._ocStick_onGrabItems=ISInventoryPaneContextMenu.onGrabItems
-    h.approvedWrapper=true
-    ISInventoryPaneContextMenu.onGrabItems({selected,filtered},0);h.drain()
-    h.move(filtered,h.inventory)
-    h.restore(function()
-        ISTimedActionQueue.add(h.transfer(selected,h.source))
-        ISTimedActionQueue.add(h.transfer(filtered,h.source))
-    end)
-    assert(#h.queue.queue==1 and h.queue.queue[1].item==filtered)
+    local item=h.item();local action,handle=retainReturn(h,item,h.source)
+    assert(h.intent.canKeepReturn(action)and h.intent.keepReturn(action,handle))
+    assert(not h.intent.keepReturn(action,handle),'consumed publication was reused')
+    ISTimedActionQueue.add(action);h.drain()
+    assert(item:getContainer()==h.source,'authorization adapter filtered native transfer work')
 end)
 
-test("approved wrapper marker mismatch fails closed", function()
-    local h=fixture()
-    local item=h.item(h.source)
-    local original=ISInventoryPaneContextMenu.onGrabItems
-    ISInventoryPaneContextMenu.onGrabItems=function(...) return original(...) end
-    ISInventoryPaneContextMenu._ocStick_onGrabItems=function() end
-    h.approvedWrapper=true
-    h.manualGrab(item)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item,h.source)) end)
-    assert(#h.queue.queue==1)
+test('instant own equipment preserves callback results and confirms once before callback return',function()
+    local h=fixture();local item=h.item();h.instant=true
+    local confirmed=0
+    h.settlement.retainExplicitEquipment=function(action,proof)
+        local dto=assert(h.intent.confirmedEquipmentIntent(action,proof))
+        assert(dto.id==item:getID());confirmed=confirmed+1;return true
+    end
+    local a,b,c=ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    assert(a=='native result'and b==nil and c==23 and confirmed==1)
+    assert(h.player.primary==item and h.intent.handRequestRevision(h.player)>0)
+    assert(h.intent.pollOwn(h.player)==false,'finished instant work retained a pending observation')
 end)
 
-test("restore episode clears after two empty ticks", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 0)
-    h.tick(); h.tick()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, "old intent suppressed a later borrowing episode")
+test('own primary secondary and both-hand revisions supersede only requested slots',function()
+    local h=fixture();local first,second,third=h.item(),h.item(),h.item()
+    assert(h.intent.primaryRequestRevision(h.player)==0 and h.intent.secondaryRequestRevision(h.player)==0)
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({first},0)
+    local primary=h.intent.primaryRequestRevision(h.player)
+    assert(primary>0 and h.intent.secondaryRequestRevision(h.player)==0)
+    ISInventoryPaneContextMenu.OnSecondWeapon({second},0)
+    local secondary=h.intent.secondaryRequestRevision(h.player)
+    assert(secondary>primary and h.intent.primaryRequestRevision(h.player)==primary)
+    ISInventoryPaneContextMenu.OnTwoHandsEquip({third},0)
+    local both=h.intent.handRequestRevision(h.player,true)
+    assert(both>secondary and both==h.intent.primaryRequestRevision(h.player)and both==h.intent.secondaryRequestRevision(h.player))
+    h.drain();assert(h.player.primary==third and h.player.secondary==third)
 end)
 
-test("completed outgoing transfer ends pickup protection before a later borrow", function()
-    local h = fixture()
-    local item = h.item(h.source)
-    h.manualGrab(item)
-    ISTimedActionQueue.add(h.transfer(item, h.source)); h.drain()
-    ISTimedActionQueue.add(h.transfer(item, h.inventory)); h.drain()
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, "old manual grab protected a subsequent borrowed pickup")
-end)
-
-test("new queue and main menu invalidate old intent", function()
-    for _, menu in ipairs({true, false}) do
-        local h = fixture()
-        local item = h.item(h.source)
-        h.manualGrab(item)
-        if menu then for _, callback in ipairs(h.callbacks) do callback() end
+for _,boundary in ipairs({'rejected','error','foreign'})do
+    test('own equipment rejects unaccepted '..boundary..' callbacks',function()
+        local h=fixture();local item=h.item();local retained=0
+        h.settlement.retainExplicitEquipment=function()retained=retained+1;return true end
+        if boundary=='foreign'then ISTimedActionQueue.add(h.equip(item,true,false))
         else
-            local replacement = {queue = {}, character = h.player, indexOf = h.queue.indexOf}
-            h.queue = replacement; ISTimedActionQueue.queues[h.player] = replacement
+            h.onUI=function()
+                local action=h.equip(item,true,false);action.rejected=boundary=='rejected'
+                ISTimedActionQueue.add(action)
+                if boundary=='error'then error('native callback failed')end
+            end
+            assert(pcall(ISInventoryPaneContextMenu.OnPrimaryWeapon,{item},0)==(boundary~='error'))
         end
-        h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(#h.queue.queue == 1)
-    end
+        h.drain();h.tick()
+        assert(retained==0 and h.intent.handRequestRevision(h.player)==0,'unaccepted callback earned equipment authority')
+    end)
+end
+
+for _,boundary in ipairs({'source','helper','callback','no-effect','failure'})do
+    test('own equipment preserves source and effect boundary '..boundary,function()
+        local h=fixture();local item=h.item();local retained=0
+        h.settlement.retainExplicitEquipment=function()retained=retained+1;return true end
+        if boundary=='source'then h.valid=false
+        elseif boundary=='helper'then ISInventoryPaneContextMenu.equipWeapon=function()end
+        elseif boundary=='callback'then
+            h.onUI=function()local a=h.equip(item,true,false);a.onCompleteFunc=function()end;ISTimedActionQueue.add(a)end
+        end
+        ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+        h.complete(h.queue.queue[1],boundary=='no-effect',boundary~='failure');h.tick()
+        assert(retained==0,'uncertain source/effect earned own equipment retention')
+    end)
+end
+
+for _,order in ipairs({'receipt-first','effect-first'})do
+    test('own Host equipment waits for receipt and real hand effect '..order,function()
+        local h=fixture(true);local item=h.item();local retained=0
+        h.settlement.retainExplicitEquipment=function(action,proof)
+            assert(h.intent.confirmedEquipmentIntent(action,proof).id==item:getID())
+            retained=retained+1;return true
+        end
+        ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+        local action=h.queue.queue[1];h.startReceipt(action)
+        if order=='receipt-first'then h.receipt(action,'completed')end
+        h.complete(action,order=='receipt-first')
+        assert(retained==0,'one completion gate published own equipment intent')
+        if order=='receipt-first'then h.applyEffect(action)else h.receipt(action,'completed')end
+        h.tick();assert(retained==1,'combined completion gates did not retain exact equipment')
+        h.receipt(action,'completed');h.tick();assert(retained==1,'duplicate completion republished equipment intent')
+    end)
+end
+
+for _,boundary in ipairs({'canceled','rejected','helper','native','generation','menu','departed'})do
+    test('own pending Host equipment retires after '..boundary,function()
+        local h=fixture(true);local item=h.item();local retained=0
+        h.settlement.retainExplicitEquipment=function()retained=retained+1;return true end
+        ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+        local action=h.queue.queue[1];h.startReceipt(action);h.complete(action)
+        if boundary=='canceled'or boundary=='rejected'then h.receipt(action,boundary)
+        elseif boundary=='helper'then ISInventoryPaneContextMenu.equipWeapon=function()end
+        elseif boundary=='native'then action.action={}
+        elseif boundary=='generation'then h.queue.toolkitOperationGeneration=1
+        elseif boundary=='menu'then for _,callback in ipairs(h.callbacks)do callback()end
+        else
+            local outbound=h.transfer(item,h.source);ISTimedActionQueue.add(outbound);h.complete(outbound)
+        end
+        h.tick();h.receipt(action,'completed');h.tick()
+        assert(retained==0,'late completion revived retired own equipment intent')
+    end)
+end
+
+test('own idle pruning never inspects unfinished queue membership',function()
+    local h=fixture();local item=h.item()
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    h.queue.indexOf=function()error('own poll scanned native queue membership')end
+    assert(h.intent.pollOwn(h.player))
+    h.queue.queue={};assert(h.intent.pollOwn(h.player))
+    assert(h.intent.pollOwn(h.player)==false,'idle unfinished observation was retained forever')
 end)
 
 if NativeActionRoot then
@@ -1088,7 +523,7 @@ if NativeActionRoot then
                 begin=function()began=began+1;return true end,
                 finish=function()finished=finished+1 end,
             })
-            assert(P4TidyUpMeister==nil and h.intent.status()==false)
+            assert(h.intent.status()==false)
             if withoutIntent then PZSurvivorToolkit.ActionQueueTidyIntent=nil end
             local one,two=h.item(),h.item()
             local action=h.transfer(one,h.source)
@@ -1097,7 +532,7 @@ if NativeActionRoot then
             h.performNative(action)
             assert(one:getContainer()==h.source and two:getContainer()==h.source and #h.queue.queue==0)
             assert(began==1 and finished==1 and merging==merged and merged==(client and 2 or 1),
-                'generic transfer boundaries changed without the P4/Intent installer or live module')
+                'generic transfer boundaries changed without the Intent installer or live module')
         end end
     end)
     test('accepted native observation skips unnecessary guards while preserving every merge listener',function()
@@ -1194,15 +629,6 @@ if NativeActionRoot then
             else assert(binding==nil,'source reentry changed an already-captured observer registry')end
         end
     end)
-    test('Intent listener authenticates its nested guard source before invocation',function()
-        local calls=0
-        local forged=function()calls=calls+1;return function()return true end end
-        local h=fixture(false,false,forged);h.nativeMerge()
-        local action=h.transfer(h.item(),h.source)
-        local binding=h.transfers.queueObserverBinding(h.nativePrevious,ISInventoryTransferAction.checkQueueList,action,
-            function(candidate)return candidate==h.intent.transferListenerBinding end)
-        assert(binding==nil and calls==0,'the private Intent listener invoked an untrusted nested guard source')
-    end)
     test('native return sequence preserves per-attempt effects across reset, stop and byte reuse',function()
         for _,client in ipairs({false,true}) do
             for _,stopNext in ipairs({false,true}) do
@@ -1257,55 +683,15 @@ if NativeActionRoot then
                     local history=h.settlement.returnAttempts(obligation)
                     assert(#history==3 and history[2].transaction==history[3].transaction,
                         'reused native transaction byte must retain separate ordinals')
-                    assert(merges>=(client and 4 or 3),'observation-only continuation must reach native merge listeners')
-                end
-            end
-        end
-    end)
-    test('native SP merge and Host group retain exact P4 return members through child wipe',function()
-        for _,client in ipairs({false,true}) do
-            for _,partial in ipairs({false,true}) do
-                local h=fixture(client)
-                h.queueEnabled=true
-                h.source.isExistYet=function()return true end
-                h.source.getItemById=function(self,id)return self.items[id]end
-                local obligation
-                h.nativeMerge(function(action) h.settlement.refreshReturn(action,obligation) end)
-                local one,two=h.item(),h.item()
-                local executor,child=h.transfer(one,h.source),h.transfer(two,h.source)
-                ISTimedActionQueue.add(executor);ISTimedActionQueue.add(child)
-                if partial then executor.blocked={[two:getID()]=true} end
-                h.prepareNative(executor);h.queue.current=executor
-                executor.transactionId=17
-                if client then executor:checkQueueList() end
-                local scope=h.settlement.deferred(h.player,{})
-                obligation=h.settlement.obligation(h.settlement.context(scope))
-                assert(h.settlement.beginReturn(executor,obligation,function()return h.valid end))
-                if client then
-                    h.move(one,h.source)
-                    if not partial then h.move(two,h.source)end
-                end
-                h.lifecycle.begin(executor,'perform')
-                executor:perform()
-                h.lifecycle.finish(executor,'perform',true)
-                assert(h.settlement.finishReturn(obligation,true))
-                assert(child.character==nil and #h.queue.queue==0,'native merge must wipe the actual child')
-                local items=h.settlement.returnItems(obligation)
-                assert(#items==2 and items[1].id==one:getID() and items[2].id==two:getID(),
-                    'SP must capture after native merge; Host must retain its pre-transaction group')
-                assert(items[1].state=='completed' and items[2].state==(partial and 'waiting' or 'completed'))
-                assert(h.settlement.returnState(obligation)==(partial and 'waiting' or 'completed'))
-                if partial then
-                    h.now=h.now+30001
-                    items=h.settlement.returnItems(obligation)
-                    assert(items[1].state=='completed' and items[2].state=='unavailable',
-                        'failed sibling cannot erase or inherit the successful exact native transfer')
+                    -- The Host pre-enrollment merge has no Intent listener now; only
+                    -- the enrolled return attempts qualify this independent observer.
+                    assert(merges>=3,'observation-only continuation must reach each enrolled native merge')
                 end
             end
         end
     end)
     test('native merge observation can attach after installation without replacing its helper',function()
-        local h=fixture();h.nativeMerge()
+        local h=fixture();h.nativeMerge(function()end,function()return true end)
         local helper=ISInventoryTransferAction.checkQueueList
         local calls=0
         local observer=function(action)
@@ -1321,7 +707,7 @@ if NativeActionRoot then
         assert(calls==1,'duplicate subscription cannot duplicate observed outcomes')
     end)
     test('failed read-only merge observer cannot abort or replay native effects',function()
-        local h=fixture();h.nativeMerge()
+        local h=fixture();h.nativeMerge(function()end,function()return true end)
         local failed,healthy=0,0
         h.transfers.observeTransfers(function()failed=failed+1;error('observer failure')end)
         h.transfers.observeTransfers(function()healthy=healthy+1 end)
@@ -1335,316 +721,7 @@ if NativeActionRoot then
         end
         assert(failed==1 and healthy==2,'failed observer must stay quarantined without suppressing independent listeners')
     end)
-    test('native small-item merge retains every explicit ID and returns borrowed neighbor',function()
-        for _,client in ipairs({false,true}) do
-            local h=fixture(client);h.nativeMerge()
-            local borrowed,one,two=h.item(h.source),h.item(h.source),h.item(h.source)
-            ISTimedActionQueue.add(h.transfer(borrowed,h.inventory))
-            ISInventoryPaneContextMenu.onGrabItems({one,two},0)
-            local executor,child=h.queue.queue[1],h.queue.queue[2]
-            if client then executor:checkQueueList();h.tick() end
-            h.performNative(executor)
-            assert(child.character==nil and #h.queue.queue==0,'native merge did not wipe child')
-            h.restore(function()
-                for _,item in ipairs({borrowed,one,two}) do ISTimedActionQueue.add(h.transfer(item,h.source)) end
-            end)
-            assert(#h.queue.queue==1 and h.queue.queue[1].item==borrowed,'explicit merged IDs were not distinguished from borrow')
-        end
-    end)
-    test('native heavy groups confirm only completed group across canceled executor',function()
-        for _,client in ipairs({false,true}) do
-            local h=fixture(client);h.nativeMerge()
-            local one,two=h.item(h.source),h.item(h.source);one.weight,two.weight=1,1
-            ISInventoryPaneContextMenu.onGrabItems({one,two},0)
-            local executor=h.queue.queue[1]
-            if client then executor:checkQueueList() end
-            h.performNative(executor)
-            assert(executor.item==two and two:getContainer()==h.source,'native next-group mutation absent')
-            h.queue.queue={};h.player.nativeBusy=true;h.tick();h.player.nativeBusy=false;h.move(two,h.inventory)
-            h.restore(function()
-                ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-            end)
-            assert(#h.queue.queue==1 and h.queue.queue[1].item==two,'future group gained success after cancellation')
-        end
-    end)
-    test('native partial group protects only successful IDs',function()
-        for _,client in ipairs({false,true}) do
-            local h=fixture(client);h.nativeMerge()
-            local one,two,three=h.item(h.source),h.item(h.source),h.item(h.source)
-            ISInventoryPaneContextMenu.onGrabItems({one,two,three},0)
-            local executor=h.queue.queue[1];executor.blocked={[two:getID()]=true}
-            if client then executor:checkQueueList() end
-            h.performNative(executor)
-            -- MP transaction may reject individual items; neither rejection nor subsequent inventory state is a receipt.
-            h.move(two,h.inventory)
-            h.restore(function()
-                for _,item in ipairs({one,two,three}) do if item:getContainer()==h.inventory then ISTimedActionQueue.add(h.transfer(item,h.source)) end end
-            end)
-            assert(#h.queue.queue==1 and h.queue.queue[1].item==two,'rejected item was protected')
-        end
-    end)
-    test('MP end-of-perform merge cannot confirm the next group early',function()
-        local h=fixture(true);h.nativeMerge()
-        local one,two=h.item(h.source),h.item(h.source);one.weight,two.weight=1,1
-        ISInventoryPaneContextMenu.onGrabItems({one},0)
-        local executor=h.queue.queue[1];executor:checkQueueList()
-        ISInventoryPaneContextMenu.onGrabItems({two},0)
-        h.performNative(executor)
-        assert(two:getContainer()==h.source and executor.item==two)
-        h.queue.queue={};h.player.nativeBusy=true;h.tick();h.player.nativeBusy=false;h.move(two,h.inventory)
-        h.restore(function()
-            ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-        end)
-        assert(#h.queue.queue==1 and h.queue.queue[1].item==two)
-    end)
-    test('canceled native child cannot attach to later transfer of same ID',function()
-        local h=fixture(true);h.nativeMerge()
-        local one,two=h.item(h.source),h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({one,two},0)
-        table.remove(h.queue.queue,2);h.tick()
-        ISTimedActionQueue.add(h.transfer(two,h.inventory))
-        local executor=h.queue.queue[1];executor:checkQueueList();h.performNative(executor)
-        h.restore(function()
-            ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-        end)
-        assert(#h.queue.queue==1 and h.queue.queue[1].item==two)
-    end)
-    test('unknown automatic executor callbacks keep native P4 fallback',function()
-        for _,client in ipairs({false,true}) do
-            local h=fixture(client);h.nativeMerge()
-            local borrowed,manual=h.item(h.source),h.item(h.source)
-            local executor=h.transfer(borrowed,h.inventory);executor.onCancelFunc=function() end
-            ISTimedActionQueue.add(executor);ISInventoryPaneContextMenu.onGrabItems({manual},0)
-            if client then executor:checkQueueList() end
-            h.performNative(executor)
-            h.restore(function()
-                ISTimedActionQueue.add(h.transfer(manual,h.source));ISTimedActionQueue.add(h.transfer(borrowed,h.source))
-            end)
-            assert(#h.queue.queue==2,'unknown executor acquired explicit restore privileges')
-        end
-    end)
-    test('late callback mutation after MP merge invalidates every bound record',function()
-        local h=fixture(true);h.nativeMerge()
-        local one,two=h.item(h.source),h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({one,two},0)
-        local executor=h.queue.queue[1];executor:checkQueueList();executor.onCompleteFunc=function() end;executor.onCompleteArgs={}
-        h.performNative(executor)
-        h.restore(function()
-            ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-        end)
-        assert(#h.queue.queue==2,'late callback mutation retained stale merge rights')
-    end)
-    test('merged outgoing groups end protection for every transferred ID',function()
-        local h=fixture();h.nativeMerge()
-        local one,two=h.item(h.source),h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({one,two},0);h.performNative(h.queue.queue[1])
-        ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-        h.performNative(h.queue.queue[1])
-        ISTimedActionQueue.add(h.transfer(one,h.inventory));ISTimedActionQueue.add(h.transfer(two,h.inventory))
-        h.performNative(h.queue.queue[1])
-        h.restore(function()
-            ISTimedActionQueue.add(h.transfer(one,h.source));ISTimedActionQueue.add(h.transfer(two,h.source))
-        end)
-        assert(#h.queue.queue==2,'earlier explicit IDs protected later automatic borrow')
-    end)
 end
-
-for _, order in ipairs({'effect-first', 'receipt-first'}) do
-    test('MP correlated explicit pickup waits both completion gates: ' .. order, function()
-        local h = fixture(true)
-        local item = h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-        local action = h.queue.queue[1]
-        h.startReceipt(action)
-        h.complete(action, order == 'receipt-first')
-        if order == 'receipt-first' then h.receipt(action, 'completed') end
-        local callbacks = 0
-        h.restore(function() callbacks = callbacks + 1; ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(callbacks == 0 and #h.queue.queue == 0,
-            'idle native restoration must wait while a correlated terminal or replication effect is pending')
-        if order == 'receipt-first' then h.move(item, h.inventory) else h.receipt(action, 'completed') end
-        h.restore(function() callbacks = callbacks + 1; ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(callbacks == 1 and #h.queue.queue == 0 and item:getContainer() == h.inventory,
-            'finished pending intent must confirm after both authoritative gates, without replaying a transfer')
-    end)
-end
-
-for _, terminal in ipairs({'canceled', 'rejected'}) do
-    test('MP ' .. terminal .. ' pickup cannot become explicit intent from inventory state', function()
-        local h = fixture(true)
-        local item = h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-        local action = h.queue.queue[1]
-        h.startReceipt(action); h.complete(action)
-        h.receipt(action, terminal)
-        h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(#h.queue.queue == 1 and h.queue.queue[1].item == item,
-            'terminal failure must release native restoration even when an effect is visible')
-        h.drain()
-        assert(item:getContainer() == h.source, 'failed intent must not replay its earlier pickup')
-    end)
-end
-
-test('MP duplicate completion cannot resurrect retired explicit pickup intent', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local action = h.queue.queue[1]
-    h.startReceipt(action); h.complete(action); h.receipt(action, 'completed'); h.tick()
-    -- A genuine later native outgoing action retires the previous explicit pickup.
-    ISTimedActionQueue.add(h.transfer(item, h.source)); h.drain()
-    h.receipt(action, 'completed')
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, 'duplicate completion restored an already retired pickup privilege')
-end)
-
-for _, mutation in ipairs({'guard', 'native', 'transaction', 'kind', 'generation', 'receipt-reset', 'ack-module'}) do
-    test('MP pending explicit pickup fails closed after ' .. mutation .. ' change', function()
-        local h = fixture(true)
-        local item = h.item(h.source)
-        ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-        local action = h.queue.queue[1]
-        h.startReceipt(action); h.complete(action)
-        if mutation == 'guard' then h.valid = false
-        elseif mutation == 'native' then action.action = {}
-        elseif mutation == 'transaction' then action.toolkitNativeTransaction = 8
-        elseif mutation == 'kind' then action.toolkitNativeKind = 'other'
-        elseif mutation == 'generation' then h.queue.toolkitOperationGeneration = 1
-        elseif mutation == 'receipt-reset' then h.acks.reset(h.queue)
-        else PZSurvivorToolkit.ActionQueueAcknowledgements = {capture = h.acks.capture, observe = h.acks.observe} end
-        h.receipt(action, 'completed')
-        h.now = h.now + 30001
-        h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-        assert(#h.queue.queue == 1, 'changed ancestry acquired an explicit return exemption')
-    end)
-end
-
-test('MP signed-byte receipt ID reuse cannot attach stale completion to a later intent', function()
-    local h = fixture(true)
-    local first, second = h.item(h.source), h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({first}, 0)
-    local oldAction = h.queue.queue[1]
-    h.startReceipt(oldAction, -7); h.complete(oldAction)
-    h.acks.reset(h.queue)
-    ISInventoryPaneContextMenu.onGrabItems({second}, 0)
-    local newAction = h.queue.queue[1]
-    h.startReceipt(newAction, -7, '22222222-2222-4222-8222-222222222222')
-    h.complete(newAction)
-    h.receipt(oldAction, 'completed')
-    local callbacks = 0
-    h.restore(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 0, 'old token completed the later pending intent with the same signed-byte ID')
-    h.receipt(newAction, 'completed'); h.now = h.now + 30001
-    h.restore(function()
-        callbacks = callbacks + 1
-        ISTimedActionQueue.add(h.transfer(first, h.source)); ISTimedActionQueue.add(h.transfer(second, h.source))
-    end)
-    assert(callbacks == 1 and #h.queue.queue == 1 and h.queue.queue[1].item == first,
-        'queue reset must retire the old proof while the new exact receipt protects only its own item')
-end)
-
-test('MP explicit confirmed intent remains active with queue management disabled', function()
-    local h = fixture(true)
-    assert(not PZSurvivorToolkit.Settings.actionQueue())
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local action = h.queue.queue[1]
-    h.startReceipt(action); h.complete(action); h.receipt(action, 'completed')
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 0 and item:getContainer() == h.inventory,
-        'the explicit P4 intent observer incorrectly depends on queue-edit settings')
-end)
-
-test('MP missing terminal receipt releases native restoration after bounded timeout', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local action = h.queue.queue[1]
-    h.startReceipt(action); h.complete(action)
-    local callbacks = 0
-    h.now = h.now + 29999
-    h.restore(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 0, 'a still-correlated pending effect lost its bounded terminal wait')
-    h.now = h.now + 2
-    h.restore(function() callbacks = callbacks + 1; ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(callbacks == 1 and #h.queue.queue == 1,
-        'missing terminal receipt held native restoration indefinitely or inferred completion')
-    h.receipt(action, 'completed'); h.drain(); h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, 'late timeout completion resurrected explicit intent')
-end)
-
-test('MP pending intent holds restoration only at an idle native boundary', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local action = h.queue.queue[1]
-    h.startReceipt(action); h.complete(action)
-    h.player.nativeBusy = true
-    local callbacks = 0
-    h.tick(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 1, 'pending observation stalled the ordinary native update while actions were busy')
-    h.player.nativeBusy = false
-    h.restore(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 1, 'the native idle restoration boundary escaped the pending receipt hold')
-end)
-
-test('MP completed receipt without replicated effect times out without replay', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local action = h.queue.queue[1]
-    h.startReceipt(action); h.complete(action, true); h.receipt(action, 'completed')
-    local callbacks = 0
-    h.restore(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 0 and item:getContainer() == h.source,
-        'receipt-only completion ran native restoration or replayed the missing pickup')
-    h.now = h.now + 30001
-    h.restore(function() callbacks = callbacks + 1 end)
-    assert(callbacks == 1 and item:getContainer() == h.source,
-        'missing replication must release after the bounded wait without executing an effect')
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, 'a later unrelated transfer revived timed-out receipt-only intent')
-end)
-
-test('MP unmarked native callback cannot gain proof from an unrelated late pickup', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    h.complete(h.queue.queue[1], true)
-    h.move(item, h.inventory)
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1, 'unmarked native no-effect callback acquired a correlated replication wait')
-end)
-
-test('MP pending explicit pickup expires when native outgoing transfer ends its borrowing episode', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local original = h.queue.queue[1]
-    h.startReceipt(original); h.complete(original)
-    ISTimedActionQueue.add(h.transfer(item, h.source)); h.drain()
-    ISTimedActionQueue.add(h.transfer(item, h.inventory)); h.drain()
-    h.receipt(original, 'completed')
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1 and h.queue.queue[1].item == item,
-        'late old receipt protected a later unrelated borrowing episode')
-end)
-
-test('MP observed pickup intent cannot revive after the item leaves root inventory', function()
-    local h = fixture(true)
-    local item = h.item(h.source)
-    ISInventoryPaneContextMenu.onGrabItems({item}, 0)
-    local original = h.queue.queue[1]
-    h.startReceipt(original); h.complete(original)
-    h.move(item, h.source); h.tick()
-    h.move(item, h.inventory); h.receipt(original, 'completed')
-    h.restore(function() ISTimedActionQueue.add(h.transfer(item, h.source)) end)
-    assert(#h.queue.queue == 1 and h.queue.queue[1].item == item,
-        'late completion revived an old intent after its observed item left root inventory')
-end)
 
 test('transfer lifecycle observers run for automatic pickups without explicit UI intent',function()
     local h=fixture()
@@ -1670,75 +747,6 @@ for _,phase in ipairs({'begin','finish'}) do
             assert(item:getContainer()==h.inventory and #h.queue.queue==0,'observer aborted or replayed native transfer')
         end
         assert(broken==1 and healthy==2,'failed observer was not quarantined independently')
-    end)
-end
-
-test('inactive history never creates empty Intent state or buffers the native callback',function()
-    for _,mode in ipairs({'revoked','stale','off'})do
-        local h=fixture();h.queueEnabled=mode~='off'
-        getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
-        QueueInactiveHintFixture={active=mode=='off',hintCalls=0,historyCalls=0}
-        local methods=assert(loadstring([[return {
-            hasActiveBlockedReturn=function()QueueInactiveHintFixture.hintCalls=QueueInactiveHintFixture.hintCalls+1;return QueueInactiveHintFixture.active end,
-            blockedReturnInfo=function()QueueInactiveHintFixture.historyCalls=QueueInactiveHintFixture.historyCalls+1;return {count=1}end,
-            returnRestorationBlocked=function()error('negative hint must not inspect exact debt')end,
-        }]],'@fixture/ActionQueueSettlement.lua'))()
-        for name,value in pairs(methods)do h.settlement[name]=value end
-        local previous=require
-        require=function(name)
-            if name=='PZSurvivorToolkit/SourceProof'then return assert(loadfile(root..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua'))()end
-            return previous(name)
-        end
-        local path=root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'
-        local source
-        if NativeReadText then source=NativeReadText(path)
-        else local file=assert(io.open(path));source=file:read('*a');file:close()end
-        source=source:gsub('\nreturn Intent','\nIntent.fixtureStates=states\nreturn Intent')
-        local intent=assert(loadstring(source,'@'..path))();require=previous
-        local calls=0
-        for i=1,8 do assert(intent.update(h.player,function()calls=calls+1;return 'native'end)=='native')end
-        assert(calls==8 and intent.fixtureStates[h.player]==nil,'inactive hint allocated Intent state or delayed native callback')
-        assert(QueueInactiveHintFixture.historyCalls==0,'hint must not use historical UI count')
-        assert(QueueInactiveHintFixture.hintCalls==(mode=='off'and 0 or 8),'off hint must avoid the backend entirely')
-    end
-end)
-
-for _,accept in ipairs({false,true})do
-    test('first-idle fence preserves native nonmatching actions and samples hint once '..tostring(accept),function()
-        local h=fixture();h.queueEnabled=true
-        getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
-        QueueRestoringFenceFixture={hintCalls=0,accept=accept}
-        local methods=assert(loadstring([[return {
-            hasActiveBlockedReturn=function()QueueRestoringFenceFixture.hintCalls=QueueRestoringFenceFixture.hintCalls+1;return true end,
-            returnRestorationBlocked=function(action)return QueueRestoringFenceFixture.accept and action==QueueRestoringFenceFixture.blocked end,
-        }]],'@fixture/ActionQueueSettlement.lua'))()
-        for name,value in pairs(methods)do h.settlement[name]=value end
-        local previous=require
-        require=function(name)
-            if name=='PZSurvivorToolkit/SourceProof'then return assert(loadfile(root..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua'))()end
-            return previous(name)
-        end
-        local path=root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'
-        local source
-        if NativeReadText then source=NativeReadText(path)
-        else local file=assert(io.open(path));source=file:read('*a');file:close()end
-        source=source:gsub('\nreturn Intent','\nIntent.fixtureState=state\nreturn Intent')
-        local intent=assert(loadstring(source,'@'..path))();require=previous
-        intent.install(function()return true end)
-        local wanted,borrowed,other,chosen=h.item(),h.item(),h.item(),h.item()
-        local value=intent.fixtureState(h.player);value.restoring=true;value.idle=0
-        value.hands.primary={id=wanted:getID(),kind=wanted:getFullType()}
-        local blocked,unrelated,equip=h.transfer(borrowed,h.source),h.transfer(other,h.source),h.equip(chosen,true,false)
-        QueueRestoringFenceFixture.blocked=blocked
-        intent.update(h.player,function()
-            ISTimedActionQueue.add(blocked);ISTimedActionQueue.add(unrelated);ISTimedActionQueue.add(equip)
-        end)
-        assert(QueueRestoringFenceFixture.hintCalls==1,'an existing state must sample its O(1) hint exactly once per update')
-        local offset=accept and 0 or 1
-        assert(#h.queue.queue==2+offset and h.queue.queue[1+offset]==unrelated and h.queue.queue[2+offset]==equip,
-            'fence-only observation reapplied old hand overlays or changed native nonmatching actions')
-        if not accept then assert(h.queue.queue[1]==blocked,'the hint alone suppressed an action without exact proof')end
-        assert(value.restoring and value.hands.primary.id==wanted:getID(),'fencing rearmed or rewrote the old overlay phase')
     end)
 end
 

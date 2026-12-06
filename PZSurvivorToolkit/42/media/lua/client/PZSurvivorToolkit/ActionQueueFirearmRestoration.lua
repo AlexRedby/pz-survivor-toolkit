@@ -173,8 +173,7 @@ local function bind(menu, profile, role)
 end
 
 function FirearmReturn.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local menu=ISInventoryPaneContextMenu
     local menuPath='media/lua/client/ISUI/'..menuFile
     local role

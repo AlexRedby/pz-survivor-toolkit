@@ -180,7 +180,6 @@ function Lure.install()
     if installed then return true end
     local owner,class=AnimalContextMenu,ISLureAnimal
     if not owner or not class or not ISWorldObjectContextMenu or not ISInventoryPaneContextMenu
-        or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(owner,'onLure')
     if not Proof.closure(callback,'ISAnimalContextMenu.lua')

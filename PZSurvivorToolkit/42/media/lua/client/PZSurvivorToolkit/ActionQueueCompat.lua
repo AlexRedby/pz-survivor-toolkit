@@ -83,11 +83,6 @@ local sourceFiles = {
         {"client/TurnOffFridges/TOF_Client.lua", 2838376957},
         {"client/TurnOffFridges/TOF_Light.lua", 76508066},
     },
-    P4TidyUpMeister = {
-        {"client/P4TidyUpMeister.lua", 389269229},
-        {"shared/TimedActions/P4RestoreAction.lua", 1645293368},
-        {"shared/TimedActions/P4RestoreFloorAction.lua", 1126532530},
-    },
     Neat_Crafting = {{"client/Neat_Crafting/NC_CraftActionPanel.lua", 2203522815}},
     Project_Cook = {
         {"client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua", 253384307},
@@ -147,8 +142,8 @@ local bindingOrigin,bindingSourceOwn=Proof and Proof.closure,Proof and Proof.own
 local bindingType,bindingMeta,bindingRaw,bindingPairs,bindingEach,bindingEqual=type,getmetatable,rawget,pairs,ipairs,rawequal
 local bindingGlobals,bindingFilename=_G,getFilenameOfClosure
 local transferBindingRecords, bindingState = {}, {revision=0}
-local transferBindingFactory, transferListenerFactory, tidyBindingFactory
-local transferListenerRecord, tidyBindingRecord
+local transferBindingFactory, transferListenerFactory
+local transferListenerRecord
 local function bindingOwn(owner,key)
     if bindingType(owner)~="table" then return nil end
     if bindingMeta(owner)==nil then local value=bindingRaw(owner,key);return value end
@@ -173,11 +168,10 @@ local function bindingBase()
         or not bindingEqual(bindingOwn(Proof,"captureBindings"),bindingCapture)
         or not bindingEqual(bindingOwn(Proof,"closure"),bindingOrigin) or not bindingEqual(bindingOwn(Proof,"own"),bindingSourceOwn)
         or not bindingEqual(bindingOwn(Compat,"transferBinding"),transferBindingFactory)
-        or not bindingEqual(bindingOwn(Compat,"transferListenerBinding"),transferListenerFactory)
-        or not bindingEqual(bindingOwn(Compat,"tidyBinding"),tidyBindingFactory) then return nil end
-    return {{owner=bindingGlobals,keys={"PZSurvivorToolkit","getFilenameOfClosure","EURY_CONTAINERS","P4TidyUpMeister","TurnOffFridges"}},
+        or not bindingEqual(bindingOwn(Compat,"transferListenerBinding"),transferListenerFactory) then return nil end
+    return {{owner=bindingGlobals,keys={"PZSurvivorToolkit","getFilenameOfClosure","EURY_CONTAINERS","TurnOffFridges"}},
         {owner=Toolkit,keys={"ActionQueueCompat","ActionQueueSettlement","ActionQueueTidyIntent","ActionQueueTransfers","ActionQueueOperations","ActionQueuePolicy","ActionQueueCarts","Settings"}},
-        {owner=Compat,keys={"transferBinding","transferListenerBinding","tidyBinding"}},
+        {owner=Compat,keys={"transferBinding","transferListenerBinding"}},
         {owner=Proof,keys={"captureBindings","closure","own"}},{owner=bindingState,keys={"revision"}}}
 end
 local function bindingDependencies()
@@ -241,21 +235,6 @@ end
 transferBindingFactory=function(guard,action)
     local specifications=bindingBase()
     if not specifications or bindingType(action)~="table" then return nil end
-    if guard==false then
-        local record=records[action]
-        local delegates=record and record.transferBinding
-        if not delegates or record.id~="P4TidyUpMeister" or record.class~=ISInventoryTransferAction or record.opaque
-            or delegates.completion~=nil or not bindingEqual(bindingOwn(action,"perform"),delegates.performWrapper) then return nil end
-        specifications[#specifications+1]={owner=records,keys={action}}
-        specifications[#specifications+1]={owner=record,keys={"id","class","opaque","character","token","queue","generation",
-            "worldGeneration","fields","methods","obligation","transferBinding"}}
-        specifications[#specifications+1]={owner=delegates,exact=true}
-        specifications[#specifications+1]={owner=action,keys={"perform","stop","onCompleteFunc"}}
-        specifications[#specifications+1]={owner=record.fields,exact=true}
-        if not addBindingDependencies(specifications,delegates.dependencies) then return nil end
-        return bindingCapture(specifications),{wrappedPerform=delegates.performWrapper,perform=delegates.performDelegate,
-            wrappedStop=delegates.stopWrapper,stop=delegates.stopDelegate,completeWasAbsent=true}
-    end
     local record=transferBindingRecords[guard]
     if not record then return nil end
     specifications[#specifications+1]={owner=transferBindingRecords,keys={guard}}
@@ -271,9 +250,6 @@ transferBindingFactory=function(guard,action)
             if bindingType(state)~="table" or bindingMeta(state)~=nil then return nil end
             specifications[#specifications+1]={owner=state,exact=true}
         end
-    elseif record.kind=="p4" then
-        if not bindingEqual(bindingOwn(bindingGlobals,"P4TidyUpMeister"),record.owner)
-            or not bindingFields(specifications,record.owner,record.ownerMethods) then return nil end
     elseif record.kind=="tof" then
         if not bindingEqual(bindingOwn(bindingGlobals,"TurnOffFridges"),record.owner)
             or not bindingFields(specifications,record.owner,record.ownerMethods) then return nil end
@@ -300,22 +276,6 @@ transferBindingFactory=function(guard,action)
     return bindingCapture(specifications)
 end
 Compat.transferBinding=transferBindingFactory
-local function privateTransferBinding(action,specifications)
-    local record=records[action]
-    if record and (record.id~="P4TidyUpMeister" or record.opaque or record.mergeCandidates) then return nil end
-    specifications[#specifications+1]={owner=records,keys={action}}
-    if record then
-        specifications[#specifications+1]={owner=record,keys={"id","class","opaque","mergeCandidates","fields","methods","obligation","transferBinding"}}
-    end
-    local actor=bindingOwn(action,"character")
-    local session=sessions[actor]
-    specifications[#specifications+1]={owner=sessions,keys={actor}}
-    if session then
-        if bindingType(session)~="table" or bindingMeta(session)~=nil then return nil end
-        specifications[#specifications+1]={owner=session,keys={"character","queue","generation","phase","restored","seen"}}
-    end
-    return bindingCapture(specifications)
-end
 transferListenerFactory=function(action,callback,canObserve,events)
     local record=transferListenerRecord
     local specifications=bindingBase()
@@ -324,20 +284,11 @@ transferListenerFactory=function(action,callback,canObserve,events)
     specifications[#specifications+1]={owner=record,exact=true}
     specifications[#specifications+1]={owner=events,exact=true}
     if not addBindingDependencies(specifications,record.dependencies) then return nil end
-    return privateTransferBinding(action,specifications)
+    if records[action] then return nil end
+    specifications[#specifications+1]={owner=records,keys={action}}
+    return bindingCapture(specifications)
 end
 Compat.transferListenerBinding=transferListenerFactory
-tidyBindingFactory=function(action,valid,wrapper)
-    local record=tidyBindingRecord
-    local specifications=bindingBase()
-    if not specifications or not record or not bindingEqual(valid,record.valid) or not bindingEqual(wrapper,record.wrapper) then return nil end
-    specifications[#specifications+1]={owner=record,exact=true}
-    if not bindingEqual(bindingOwn(bindingGlobals,"P4TidyUpMeister"),record.owner)
-        or not bindingFields(specifications,record.owner,record.ownerMethods) then return nil end
-    if not addBindingDependencies(specifications,record.dependencies) then return nil end
-    return privateTransferBinding(action,specifications)
-end
-Compat.tidyBinding=tidyBindingFactory
 local function verified(id, files)
     for _, file in ipairs(files or sourceFiles[id]) do
         if not Proof.matches("media/lua/" .. file[1], file[2], id, true) then return false end
@@ -451,8 +402,6 @@ local function sourceClassUnchanged(id, class, methods, clothingTransfer)
         and (WashWaterRule.matchesComplete ~= washWaterMatches or not washWaterMatches(methods.complete)) then return false end
     return classUnchanged(class, methods) or id == "WashFix" and clothingTransfer == true and class == ISInventoryTransferAction
         and reviewedTransferClassUnchanged and reviewedTransferClassUnchanged(class, class, methods)
-        or id == "P4TidyUpMeister" and (class == ISInventoryTransferAction or class == ISUnequipAction)
-        and tidyClassUnchanged and tidyClassUnchanged(class, class, methods)
 end
 
 local function live(record)
@@ -756,7 +705,7 @@ local function hotbarRestore(action, class)
     return hotbarState(action)
 end
 
-local function sourceMatches(action, record, observedItem)
+local function sourceMatches(action, record)
     record = record or records[action]
     if not record or getmetatable(action) ~= record.class or action.Type ~= record.class.Type
         or action.character ~= record.character or action.toolkitQueueOperation ~= record.token
@@ -769,15 +718,6 @@ local function sourceMatches(action, record, observedItem)
         or action.alwaysTurnOn ~= record.alwaysTurnOn) then return false end
     if record.class == ISUnequipAction and (action.reason ~= record.reason or action.fromHotbar ~= record.fromHotbar
         or action.hotbar ~= record.hotbar) then return false end
-    if record.clothingVisual and action.character:getHumanVisual() ~= record.clothingVisual then return false end
-    if record.tidyClothingUnequip and ordinaryClothingRemoval(action) ~= record.clothingLocation then return false end
-    if record.tidyHotbarUnequip and not hotbarState(action, record.hotbarProof) then return false end
-    if (record.tidyClothingUnequip or record.tidyHotbarUnequip) and (not nativeUnequipMethods(action)
-        or action.clothingAction ~= record.clothingAction or action.stopOnWalk ~= record.stopOnWalk
-        or action.stopOnRun ~= record.stopOnRun or action.animSpeed ~= record.animSpeed) then return false end
-    if record.tidyClothingWear and (not nativeClothingMethods() or ordinaryClothingWear(action, record.clothingDisplaced) ~= record.clothingLocation
-        or action.fromHotbar ~= record.fromHotbar or action.clothingAction ~= record.clothingAction
-        or action.stopOnWalk ~= record.stopOnWalk or action.stopOnRun ~= record.stopOnRun) then return false end
     local bulkStop=record.class==ISInventoryTransferAction and ownedBulkStop(action,record.methods.stop)
     local bulkComplete=bulkStop and record.onCompleteFunc==nil and record.onCompleteArgs==nil
         and ownedBulkCompletion(action)
@@ -793,7 +733,7 @@ local function sourceMatches(action, record, observedItem)
         if action[name] ~= record[name]and not ((name=='onCompleteFunc'or name=='onCompleteArgs')and bulkComplete)then return false end
     end
     for name, value in pairs(record.fields) do
-        local identity = name == "item" and observedItem or record.itemIdentities[name]
+        local identity = record.itemIdentities[name]
         if identity then
             local item = action[name]
             if not instanceof(item, "InventoryItem") or item:getID() ~= identity.id
@@ -815,19 +755,6 @@ local function matches(action, record)
     record = record or records[action]
     if not record or record.opaque then return false end
     return sourceMatches(action, record)
-end
-
-local function tidyRestoreContext(context, action)
-    local session = context.tidySession
-    local policy = Toolkit.ActionQueuePolicy
-    if not session or not session.mixed or getmetatable(action) ~= ISInventoryTransferAction
-        or not policy or not policy.isOrdinaryTransfer or not policy.isOrdinaryTransfer(action)
-        or action.srcContainer ~= action.character:getInventory() or not instanceof(action.item, "InventoryItem") then return context end
-    local owner = Settlement.owner(session, action.item:getID(), action.item:getFullType(), action.destContainer)
-    if not owner then return context end
-    local result = Settlement.context(session, owner)
-    result.id = context.id
-    return result
 end
 
 -- Source-sealed compound preparation is independent of completion/edit capabilities.
@@ -910,7 +837,7 @@ local function clothingSourceAction(origin, action, class)
     return true
 end
 
-local scoped, rememberTidy
+local scoped
 local function adopt(action)
     local context = sourceScope
     if not context then return end
@@ -922,20 +849,6 @@ local function adopt(action)
     local clothing = baseline and context.id == "WashFix" and clothingSourceAction(context.washOrigin, action, class)
     if not baseline or not sourceClassUnchanged(context.id, class, baseline, clothing) or action.onStartFunc or action.onCancelFunc
         or action.retriggerLastAction or action.onFailFunc or action.additionalTest then return end
-    local clothingLocation, clothingDisplaced
-    if context.id == "P4TidyUpMeister" then clothingLocation, clothingDisplaced = clothingRestore(action, class) end
-    local removalLocation = context.id == "P4TidyUpMeister" and clothingRemoval(action, class)
-    local hotbarProof = context.id == "P4TidyUpMeister" and hotbarRestore(action, class)
-    local wornLocation = clothingLocation or removalLocation
-    local clothingVisual = wornLocation and (wornLocation == ItemBodyLocation.HAT or wornLocation == ItemBodyLocation.FULL_HAT)
-        and action.character:getHumanVisual() or nil
-    local tidyHandUnequip = context.id == "P4TidyUpMeister" and class == ISUnequipAction and not action.fromHotbar
-            and (action.item == action.character:getPrimaryHandItem() or action.item == action.character:getSecondaryHandItem())
-            and not action.character:getWornItems():contains(action.item) and not isForceDropHeavyItem(action.item)
-    if context.id == "P4TidyUpMeister" and class == ISUnequipAction and not classUnchanged(class, baseline)
-        and (not (tidyHandUnequip or removalLocation or hotbarProof) or not tidyClassUnchanged(action, class, baseline)) then return end
-    context = tidyRestoreContext(context, action)
-    if context.id == "P4TidyUpMeister" and not live(context) then return false end
     Operations.adopt(action, context.token)
     if records[action] then return end
     local queue = ISTimedActionQueue.getTimedActionQueue(action.character)
@@ -944,13 +857,7 @@ local function adopt(action)
         id = context.id, target = context.target, fields = {}, itemIdentities = {}, owner = context.owner,
         primary = action.primary, twoHands = action.twoHands, alwaysTurnOn = action.alwaysTurnOn,
         reason = action.reason, fromHotbar = action.fromHotbar, hotbar = action.hotbar,
-        tidyHandUnequip = tidyHandUnequip, tidyClothingWear = clothingLocation ~= nil and clothingLocation ~= false,
-        tidyClothingUnequip = removalLocation ~= nil and removalLocation ~= false,
-        tidyHotbarUnequip = type(hotbarProof) == "table", hotbarProof = hotbarProof,
-        clothingLocation = wornLocation, clothingDisplaced = clothingDisplaced, clothingVisual = clothingVisual,
-        clothingAction = action.clothingAction, animSpeed = action.animSpeed,
-        stopOnWalk = action.stopOnWalk, stopOnRun = action.stopOnRun,
-        opaque = context.opaque or (context.sharedCleanup and class == P4RestoreFloorAction),
+        opaque = context.opaque,
         settlement = context.settlement, obligation = Settlement.obligation(context)}
     if clothing then
         record.washOrigin = context.washOrigin
@@ -992,7 +899,6 @@ local function adopt(action)
             end
         end
     end
-    local sourceCompletion=action.onCompleteFunc
     if action.onCompleteFunc then
         local callback, args = action.onCompleteFunc, action.onCompleteArgs
         if type(args) ~= "table" or args[1] ~= action then records[action] = nil; return end
@@ -1007,46 +913,12 @@ local function adopt(action)
             end, ...)
         end
     end
-    local function returnGuard(candidate, member)
-        -- This override is for native observation only. Policy matches still
-        -- requires the original item and keeps its existing edit permissions.
-        return candidate == action and not record.opaque and sourceMatches(action, record, member)
-    end
-    local function returnTransfer(self)
-        return self == action and record.id == "P4TidyUpMeister" and record.class == ISInventoryTransferAction and record.obligation
-            and self.srcContainer == self.character:getInventory() and self.destContainer and self.destContainer:getType() ~= "floor"
-    end
     local perform = action.perform
     action.perform = function(self, ...)
-        local returning = returnTransfer(self) and Settlement.returnMatches(self, record.obligation)
-        if matches(self, record) or returning then
-            return Operations.perform(self, function(...)
-                local observed = returnTransfer(self) and Settlement.beginReturn(self, record.obligation, returnGuard)
-                if not observed then return scoped(record, perform, ...) end
-                local results = pack(pcall(scoped, record, perform, ...))
-                Settlement.finishReturn(record.obligation, results[1])
-                if not results[1] then error(results[2], 0) end
-                return unpack(results, 2, results.n)
-            end, ...)
+        if matches(self, record) then
+            return Operations.perform(self, function(...) return scoped(record, perform, ...) end, ...)
         end
         return perform(self, ...)
-    end
-    local sourceStop
-    if record.id == "P4TidyUpMeister" and record.class == ISInventoryTransferAction then
-        local stop = action.stop
-        sourceStop=stop
-        action.stop = function(self, ...)
-            if returnTransfer(self) and (matches(self, record) or Settlement.returnMatches(self, record.obligation)) then
-                -- Capture before the native delegate removes its item transaction.
-                -- Observation failure must not prevent the original stop call.
-                pcall(Settlement.stopReturn, self, record.obligation, returnGuard)
-            end
-            return stop(self, ...)
-        end
-    end
-    if sourceStop then
-        record.transferBinding={performDelegate=perform,performWrapper=action.perform,
-            stopDelegate=sourceStop,stopWrapper=action.stop,completion=sourceCompletion,dependencies=bindingDependencies()}
     end
     action.toolkitQueueSafeOnComplete = action.onCompleteFunc
     record.methods = snapshot(action)
@@ -1068,7 +940,6 @@ scoped = function(context, callback, ...)
     local function valid() return ownerUnchanged(context.id) and (not context.token or live(context)) end
     if not nativeMenu then
         ISTimedActionQueue.add = function(action)
-            if context.id == "P4TidyUpMeister" and sessions[action.character] then sessions[action.character].restored = true end
             if not valid() then return end
             if adopt(action) == false then return end
             return add(action)
@@ -1087,7 +958,6 @@ scoped = function(context, callback, ...)
                 if not valid() then return end
                 if adopt(action) == false then return end
                 local results = pack(insert(target, unpack(args, 1, args.n)))
-                if rememberTidy then rememberTidy(action) end
                 Operations.invalidateTitle(action)
                 return unpack(results, 1, results.n)
             end
@@ -1175,152 +1045,7 @@ local function inspect(action)
     if record.class == ISWashClothing or record.class == ISAddItemInRecipe then result.unknownOutputs = true end
     -- The following source command repairs invalid consumed spice on the authoritative side.
     if record.class == ISAddItemInRecipe or record.cleanupFor or Settlement.required(record.obligation) then result.cancelOperation = false end
-    if record.class == P4RestoreFloorAction then
-        -- Floor placement is a server completion effect, never an interrupted client-side restore.
-        result.interrupt, result.preparationFinish = "finish-step", true
-        local target = getCell and getCell():getGridSquare(action.x, action.y, action.z)
-        if not target then return end
-        result.targets[target] = true
-    end
     return result
-end
-
-local function repairTidyFloor(character, callback, ...)
-    if not character or not character:isLocalPlayer() or not isClient() or not tidyActionUnchanged
-        or not tidyFloorValid or P4RestoreFloorAction.isValid ~= tidyFloorValid
-        or ISInventoryPage ~= tidyFloorPage or not tidyFloorGetter
-        or tidyFloorPage.GetFloorContainer ~= tidyFloorGetter then return callback(...) end
-    local queue = ISTimedActionQueue.getTimedActionQueue(character)
-    local idle = #queue.queue == 0 and not character:hasTimedActions()
-    local add, buffered = ISTimedActionQueue.add, {}
-    ISTimedActionQueue.add = function(action) buffered[#buffered + 1] = action; return queue end
-    local results = pack(pcall(callback, ...))
-    ISTimedActionQueue.add = add
-    if not results[1] then
-        for _, action in ipairs(buffered) do add(action) end
-        error(results[2], 0)
-    end
-    if #buffered == 0 then return unpack(results, 2, results.n) end
-    if not tidyActionUnchanged() then
-        for _, action in ipairs(buffered) do add(action) end
-        return unpack(results, 2, results.n)
-    end
-    local controller = Toolkit.ActionQueue
-    if controller then controller.updateOperationState(queue) end
-    local inventory = character:getInventory()
-    local floor = tidyFloorGetter(character:getPlayerNum())
-    local planned, transfers, incoming = {}, {}, {}
-    local precedingKnown = true
-    local function validTransfer(action, item)
-        return action and action.character == character and getmetatable(action) == ISInventoryTransferAction
-            and instanceof(action.item, "InventoryItem") and action.item:getID() == item:getID()
-            and action.item:getFullType() == item:getFullType() and action.item:getContainer() == inventory
-            and action.srcContainer == inventory and action.destContainer == floor
-            and tidyActionUnchanged(action)
-    end
-    for _, action in ipairs(buffered) do
-        local class, keep = getmetatable(action), true
-        local known = action.character == character and tidyActionUnchanged(action)
-        if known and class == ISInventoryTransferAction and instanceof(action.item, "InventoryItem")
-            and action.destContainer == inventory and action.srcContainer ~= inventory then
-            incoming[action.item:getID()] = action.item:getFullType()
-        end
-        if idle and precedingKnown and known and class == ISWearClothing and nativeClothingMethods()
-            and instanceof(action.item, "InventoryItem") then
-            local old = action.item
-            local item = inventory:getItemById(old:getID())
-            -- P4 retains its original worn object after native Host placement.
-            -- Native start replaces it by ID and dereferences nil when the bag
-            -- stayed on the ground or another player took it. Leave fresh exact
-            -- replicas to that native resolver, and unknown/incoming work alone.
-            if incoming[old:getID()] ~= old:getFullType() and (not instanceof(item, "InventoryItem")
-                or item:getID() ~= old:getID() or item:getFullType() ~= old:getFullType()) then keep = false end
-        elseif action.character == character and class == P4RestoreFloorAction and tidyActionUnchanged(action) then
-            local old = action.item
-            local item = instanceof(old, "InventoryItem") and inventory:getItemById(old:getID())
-            if item and old ~= item and item:getID() == old:getID() and item:getFullType() == old:getFullType()
-                and old:getContainer() == floor and item:getContainer() == inventory then
-                local here = character:getCurrentSquare()
-                local target = getCell():getGridSquare(action.x, action.y, action.z)
-                if here and target and here:getZ() == action.z and math.abs(here:getX() - action.x) <= 2
-                    and math.abs(here:getY() - action.y) <= 2 then
-                    local transfer = transfers[item:getID()]
-                    if not transfer then
-                        transfer = ISInventoryTransferAction:new(character, item, inventory, floor)
-                        if validTransfer(transfer, item) then planned[#planned + 1] = transfer else transfer = nil end
-                    end
-                    if validTransfer(transfer, item) then
-                        transfers[item:getID()], action.item = transfer, item
-                        local repair = {character = character, queue = queue, generation = queue.toolkitOperationGeneration or 0,
-                            worldGeneration = worldGeneration, id = item:getID(), fullType = item:getFullType(),
-                            lootGetter = getPlayerLoot, fields = {}}
-                        for _, name in ipairs({"x", "y", "z", "offX", "offY", "offZ", "rotationX", "rotationY", "rotationZ", "debugOutput"}) do
-                            repair.fields[name] = action[name]
-                        end
-                        repairedFloors[action] = repair
-                    end
-                end
-            end
-        elseif action.character == character and getmetatable(action) == ISInventoryTransferAction
-            and instanceof(action.item, "InventoryItem") and action.srcContainer == inventory and action.destContainer == floor then
-            transfers[action.item:getID()] = action
-        end
-        if keep then planned[#planned + 1] = action end
-        precedingKnown = precedingKnown and known
-    end
-    for _, action in ipairs(planned) do add(action) end
-    return unpack(results, 2, results.n)
-end
-
-local function installTidyFloorValidation()
-    local page, class = ISInventoryPage, P4RestoreFloorAction
-    local getter = page and page.GetFloorContainer
-    if not Proof.closure(getter, "ISInventoryPage.lua") then return end
-    local valid = class.isValid
-    class.isValid = function(action, ...)
-        local repair = repairedFloors[action]
-        if not repair then return valid(action, ...) end
-        local character, queue = repair.character, repair.queue
-        if not isClient() or not character:isLocalPlayer() or character:isDead()
-            or repair.worldGeneration ~= worldGeneration or action.character ~= character
-            or ISTimedActionQueue.queues[character] ~= queue or queue.current ~= action or queue:indexOf(action) == -1
-            or (queue.toolkitOperationGeneration or 0) ~= repair.generation
-            or ISInventoryPage ~= page or page.GetFloorContainer ~= getter
-            or getPlayerLoot ~= repair.lootGetter or not tidyActionUnchanged or not tidyActionUnchanged(action, true)
-            or not instanceof(action.item, "InventoryItem") or action.item:getID() ~= repair.id
-            or action.item:getFullType() ~= repair.fullType then return false end
-        local record = records[action]
-        if record and record.token.toolkitCancelled and not Settlement.required(record.obligation) then return false end
-        for _, name in ipairs({"x", "y", "z", "offX", "offY", "offZ", "rotationX", "rotationY", "rotationZ", "debugOutput"}) do
-            if action[name] ~= repair.fields[name] then return false end
-        end
-        if not valid(action, ...) then return false end
-        local floor = getter(character:getPlayerNum())
-        local function resolved()
-            local item = floor:getItemById(repair.id)
-            if not instanceof(item, "InventoryItem") or item:getFullType() ~= repair.fullType
-                or item:getID() ~= repair.id or item:getContainer() ~= floor then return end
-            local world = item:getWorldItem()
-            local square, here = world and world:getSquare(), character:getCurrentSquare()
-            if not square or not here or world:getItem() ~= item or square:getZ() ~= here:getZ()
-                or math.abs(square:getX() - here:getX()) > 2 or math.abs(square:getY() - here:getY()) > 2 then return end
-            return item
-        end
-        local item = resolved()
-        if not item then
-            local loot = repair.lootGetter(character:getPlayerNum())
-            local refresh = page.refreshBackpacks
-            if not loot or loot.player ~= character:getPlayerNum() or loot.onCharacter ~= false
-                or type(refresh) ~= "function" or loot.refreshBackpacks ~= refresh then return false end
-            -- The normal UI refresh associates the received world replica with the native floor cache.
-            refresh(loot)
-            item = resolved()
-        end
-        if not item then return false end
-        action.item = item
-        return true
-    end
-    tidyFloorValid = class.isValid
 end
 
 local function loadSource(id, module, eventName)
@@ -1337,35 +1062,7 @@ local function loadSource(id, module, eventName)
     end
     if event then
         event.Add = function(callback)
-            if id == "P4TidyUpMeister" then
-                local native = callback
-                callback = function(character, ...) return repairTidyFloor(character, native, character, ...) end
-            end
-            eventAdd(function(...)
-                if id == "P4TidyUpMeister" then
-                    local character = select(1, ...)
-                    local record = sessions[character]
-                    if record then
-                        if not Toolkit.Settings.actionQueue() then
-                            Settlement.close(record)
-                            sessions[character] = nil
-                            return TidyIntent.update(character, callback, ...)
-                        end
-                        Settlement.poll(record)
-                        -- Shared cleanup keeps a separate owner; unique returns may resolve back to their source task.
-                        local context = Settlement.context(record)
-                        context.id, context.tidySession = id, record
-                        local results = pack(scoped(context, function(...) return TidyIntent.update(character, callback, ...) end, ...))
-                        if #record.queue.queue == 0 and not character:hasTimedActions() then
-                            record.idleTicks = (record.idleTicks or 0) + 1
-                        else record.idleTicks = 0 end
-                        if record.restored or record.idleTicks >= 2 then sessions[character] = nil end
-                        return unpack(results, 1, results.n)
-                    end
-                    return TidyIntent.update(character, callback, ...)
-                end
-                return scoped({id = id}, callback, ...)
-            end)
+            eventAdd(function(...) return scoped({id = id}, callback, ...) end)
         end
     end
     local results = pack(pcall(require, module))
@@ -1461,7 +1158,7 @@ end
 
 local names = {"ISInventoryTransferAction", "ISWalkToTimedAction", "ISWalkToTimedActionF", "ISPathFindAction",
     "ISWashClothing", "ISEquipWeaponAction", "ISUnequipAction", "ISWearClothing", "ISClothingExtraAction",
-    "ISAttachItemHotbar", "ISDetachItemHotbar", "ISQueueActionsAction", "NEQ_AttachAction", "P4RestoreAction", "P4RestoreFloorAction", "ISAddItemInRecipe"}
+    "ISAttachItemHotbar", "ISDetachItemHotbar", "ISQueueActionsAction", "NEQ_AttachAction", "ISAddItemInRecipe"}
 
 local function transferMethods()
     local result = {}
@@ -1673,7 +1370,7 @@ function Compat.install()
             end
         end
     end
-    for _, id in ipairs({"WashFix", "NeatUI_Equipment", "P4TidyUpMeister"}) do
+    for _, id in ipairs({"WashFix", "NeatUI_Equipment"}) do
         local active = getActivatedMods and getActivatedMods():contains(id)
         if not installed[id] and active and verified(id) then
             installed[id], classes[id] = true, {}
@@ -1711,34 +1408,6 @@ function Compat.install()
                                 return action
                             end, ...)
                         end
-                    end
-                end
-            elseif id == "P4TidyUpMeister" then
-                local previous = ISInventoryTransferAction.getNotFullFloorSquare
-                local transferItem = ISTransferAction and ISTransferAction.transferItem
-                local dropItemOffset = ISTransferAction and ISTransferAction.GetDropItemOffset
-                ok = loadSource(id, "P4TidyUpMeister", "OnPlayerUpdate")
-                local policy = Toolkit.ActionQueuePolicy
-                if ok and policy and policy.adoptTransferFloorHelper then
-                    policy.adoptTransferFloorHelper(previous, ISInventoryTransferAction.getNotFullFloorSquare)
-                end
-                if ok and policy and policy.adoptTransferItemHelper and type(P4TidyUpMeister) == "table" then
-                    local owner = P4TidyUpMeister
-                    local registerAction, registerWorn = owner.registerActionPolicy, owner.registerWornItemReplacement
-                    local replacementTransfer, replacementOffset = ISTransferAction.transferItem, ISTransferAction.GetDropItemOffset
-                    -- The pinned source captures both delegates in its private local table.
-                    local sourceGuard=function()
-                        return P4TidyUpMeister == owner and type(registerAction) == "function" and type(registerWorn) == "function"
-                            and owner.registerActionPolicy == registerAction and owner.registerWornItemReplacement == registerWorn
-                            and ISTransferAction.transferItem == replacementTransfer
-                            and ISTransferAction.GetDropItemOffset == replacementOffset
-                    end
-                    if policy.adoptTransferItemHelper(transferItem, replacementTransfer, sourceGuard, dropItemOffset, replacementOffset) then
-                        transferBindingRecords[sourceGuard]={kind="p4",id="P4TidyUpMeister",owner=owner,
-                            ownerMethods={registerActionPolicy=registerAction,registerWornItemReplacement=registerWorn},
-                            transferDelegate=transferItem,offsetDelegate=dropItemOffset,
-                            transferWrapper=replacementTransfer,offsetWrapper=replacementOffset}
-                        bindingState.revision=bindingState.revision+1
                     end
                 end
             end
@@ -1779,9 +1448,6 @@ function Compat.install()
                     end
                 end
                 record.mergeCandidates = nil
-            end
-            if record and record.id == "P4TidyUpMeister" and record.obligation then
-                Settlement.refreshReturn(action, record.obligation)
             end
         end
         local canObserve=function(action)
@@ -1835,7 +1501,6 @@ function Compat.install()
         if policy and policy.adoptTransferQueueObserver then policy.adoptTransferQueueObserver(previous,ISInventoryTransferAction.checkQueueList) end
         Settlement.observePlannedReturns()
     end
-    if ready.P4TidyUpMeister then installTidyFloorValidation() end
     if ready.WashFix and WashWaterRule and WashWaterRule.install() and washWaterMatches
         and washWaterMatches(ISWashClothing.complete) then washWaterComplete = ISWashClothing.complete end
     for id, sourceClasses in pairs(classes) do
@@ -1865,81 +1530,7 @@ function Compat.install()
         for _,name in ipairs(lifecycle)do if not allowed[name]and target[name]~=methods[name]then return false end end
         return true
     end
-    if ready.P4TidyUpMeister then
-        local owner=P4TidyUpMeister
-        local actionPolicy,wornPolicy=owner.registerActionPolicy,owner.registerWornItemReplacement
-        local unequip=carts and carts.isUnequipConstructor
-        local nonCart=carts and carts.isNonCartUnequip
-        local nonCartItem=carts and carts.isNonCartItem
-        tidyUnequipVariant = function(action)
-            if not carts or Toolkit.ActionQueueCarts ~= carts or carts.isUnequipConstructor ~= unequip
-                or carts.isNonCartUnequip ~= nonCart or carts.isNonCartItem ~= nonCartItem
-                or type(nonCartItem) ~= "function" or not unequip(ISUnequipAction.new) then return false end
-            local record = records[action]
-            -- Before adoption use the full native instance matcher. Afterwards
-            -- Compat owns perform/stop wrappers; sourceMatches validates those
-            -- exact saved methods while the Carts guard still proves the class.
-            return record and (record.tidyClothingUnequip or record.tidyHotbarUnequip) and nonCartItem(action.item) or nonCart(action)
-        end
-        tidyClassUnchanged = function(target,class,methods)
-            if classUnchanged(target,methods) then return true end
-            if not carts or Toolkit.ActionQueueCarts~=carts or carts.isTransferConstructor~=transfer
-                or carts.isUnequipConstructor~=unequip or carts.isNonCartUnequip~=nonCart then return false end
-            local allowed
-            if class==ISInventoryTransferAction then
-                return reviewedTransferClassUnchanged(target,class,methods)
-            elseif class==ISUnequipAction and unequip(methods.new) and unequip(class.new) then
-                if target~=class and not nonCart(target) then return false end
-                allowed={new=true,complete=true}
-            else return false end
-            for name in pairs(allowed) do if target[name]~=class[name] then return false end end
-            -- Reuse the existing source-pinned late Cart hooks without accepting other method changes.
-            for name,method in pairs(methods) do if not allowed[name] and target[name]~=method then return false end end
-            for _,name in ipairs(lifecycle) do if not allowed[name] and target[name]~=methods[name] then return false end end
-            return true
-        end
-        local retention=Toolkit.ItemRetention
-        local retentionWrapper
-        local floorPage = ISInventoryPage
-        local floorGetter = floorPage and floorPage.GetFloorContainer
-        if Proof.closure(floorGetter, "ISInventoryPage.lua") then tidyFloorPage, tidyFloorGetter = floorPage, floorGetter end
-        tidyActionUnchanged = function(action, sourceOnly)
-            if P4TidyUpMeister~=owner or owner.registerActionPolicy~=actionPolicy or owner.registerWornItemReplacement~=wornPolicy then return false,'owner_changed' end
-            for class,methods in pairs(classes.P4TidyUpMeister) do
-                if not tidyClassUnchanged(class,class,methods) then
-                    for name,method in pairs(methods) do
-                        if class[name]~=method then return false,'class_changed',tostring(class.Type)..'.'..tostring(name) end
-                    end
-                    return false,'class_changed',class.Type
-                end
-            end
-            if not action then return true end
-            local baseline=classes.P4TidyUpMeister[getmetatable(action)]
-            if not baseline then return false end
-            local record=records[action]
-            if not record and ownedNativeBulkTransfer(action)then return true end
-            if not record and (action.onStartFunc or action.onCompleteFunc or action.onCancelFunc
-                or action.retriggerLastAction or action.onFailFunc or action.additionalTest) then return false end
-            return record and (sourceOnly and sourceMatches(action,record) or not sourceOnly and matches(action,record))
-                or not record and tidyClassUnchanged(action,getmetatable(action),baseline)
-        end
-        local wrapper=function(menu,name)
-            local live=Toolkit.ItemRetention
-            if retention and live~=retention then return false end
-            local checker=live and live.isContextWrapper
-            -- Compat can install before the inventory UI publishes its hooks.
-            -- Seal only the owned checker, then reject owner/predicate changes.
-            if not retentionWrapper then
-                if type(checker)~='function' or not Proof.closure(checker,'ItemRetentionUI.lua') then return false end
-                retention,retentionWrapper=live,checker
-            end
-            return live==retention and checker==retentionWrapper and retentionWrapper(menu,name)
-        end
-        tidyBindingRecord={valid=tidyActionUnchanged,wrapper=wrapper,dependencies=bindingDependencies(),owner=owner,
-            ownerMethods={registerActionPolicy=actionPolicy,registerWornItemReplacement=wornPolicy}}
-        bindingState.revision=bindingState.revision+1
-        TidyIntent.install(tidyActionUnchanged,wrapper,tidyBindingFactory)
-    end
+
 end
 
 -- Early compatibility entrypoints can precede ActionQueue's shared native stop wrapper.
@@ -1998,68 +1589,8 @@ function Compat.isCraftOwner(name, target, action)
         and target.onHandcraftActionCancelled == owner.methods.onHandcraftActionCancelled
 end
 
-rememberTidy = function(action)
-    if installed.P4TidyUpMeister and action.character and action.toolkitQueueOperation then
-        local character, token = action.character, action.toolkitQueueOperation
-        if not Toolkit.Settings.actionQueue() then
-            -- A new native operation while disabled has no single owner with an older tracked Tidy session.
-            if sessions[character] and sessions[character].token ~= token then
-                Settlement.close(sessions[character]); sessions[character] = nil
-            end
-            return
-        end
-        if sourceScope and sourceScope.id == "P4TidyUpMeister" then
-            if sessions[character] then sessions[character].restored = true end
-        else
-            local record = sessions[character]
-            if not record then
-                record = Settlement.deferred(character, token)
-                sessions[character] = record
-            end
-            if record.seen[action] then return end
-            local contract = Toolkit.ActionQueueDefinitions.inspect(action)
-            Settlement.remember(record, action, contract)
-            local policy = Toolkit.ActionQueuePolicy
-            if getmetatable(action) == ISInventoryTransferAction and tidyActionUnchanged and tidyActionUnchanged(action)
-                and policy and policy.isOrdinaryTransfer and policy.isOrdinaryTransfer(action) then
-                Settlement.preparePickup(record, action)
-            end
-        end
-    end
-end
-
-local add = ISTimedActionQueue.add
-ISTimedActionQueue.add = function(action)
-    local results = pack(add(action))
-    if results[1] then rememberTidy(action) end
-    return unpack(results, 1, results.n)
-end
-local addAfter = ISTimedActionQueue.addAfter
-ISTimedActionQueue.addAfter = function(previous, action)
-    local results = pack(addAfter(previous, action))
-    if results[2] then rememberTidy(results[2]) end
-    return unpack(results, 1, results.n)
-end
-local addToQueue = ISTimedActionQueue.addToQueue
-ISTimedActionQueue.addToQueue = function(queue, action)
-    local results = pack(addToQueue(queue, action))
-    if queue:indexOf(action) ~= -1 then rememberTidy(action) end
-    return unpack(results, 1, results.n)
-end
-
 local behaviorTypes = {"WMI_WaitForInvUpdate", "PJCK_SequenceWaitAction"}
 for _, name in ipairs(names) do behaviorTypes[#behaviorTypes + 1] = name end
-local function tidyTransfer(action)
-    local record = records[action]
-    return record and record.id == "P4TidyUpMeister" and record.class == ISInventoryTransferAction
-end
-local function matchesTidyTransfer(action) return tidyTransfer(action) and matches(action) end
-local function tidyEquipment(action)
-    local record = records[action]
-    return record and record.id == "P4TidyUpMeister"
-        and (record.class == ISEquipWeaponAction or record.class == P4RestoreAction or record.tidyHandUnequip or record.tidyClothingWear or record.tidyClothingUnequip or record.tidyHotbarUnequip)
-end
-local function matchesTidyEquipment(action) return tidyEquipment(action) and matches(action) end
 local function washClothing(action)
     local record = records[action]
     return record and record.id == "WashFix" and record.washOrigin
@@ -2067,7 +1598,7 @@ local function washClothing(action)
 end
 local function matchesWashClothing(action) return washClothing(action) and matches(action) end
 local function matchesSelectedChain(action)
-    return not tidyTransfer(action) and not tidyEquipment(action) and not washClothing(action) and matches(action)
+    return not washClothing(action) and matches(action)
 end
 local function acceptsChild(parent, child)
     return matches(child) and child.toolkitQueueOperation == parent.toolkitQueueOperation
@@ -2081,18 +1612,11 @@ Operations.registerProducer("compat.wash-clothing", matchesWashClothing, functio
     return matchesWashClothing(parent) and matchesWashClothing(child)
         and records[parent].washOrigin == records[child].washOrigin and acceptsChild(parent, child)
 end, true)
-Toolkit.ActionQueueDefinitions.registerBehavior("compat.tidy-transfers",
-    {types = {"ISInventoryTransferAction"}, matches = matchesTidyTransfer, inspect = inspect})
-Operations.registerProducer("compat.tidy-transfers", matchesTidyTransfer, acceptsChild, true)
-Toolkit.ActionQueueDefinitions.registerBehavior("compat.tidy-equipment",
-    {types = {"ISEquipWeaponAction", "P4RestoreAction", "ISUnequipAction", "ISWearClothing"}, matches = matchesTidyEquipment, inspect = inspect})
-Operations.registerProducer("compat.tidy-equipment", matchesTidyEquipment, acceptsChild, true)
 require "LootSorter_CraftMenu"
 local sourceAdapters=Toolkit.ActionQueueItemEditAdapters
 if sourceAdapters and type(sourceAdapters.registerSourceFactory)=="function" then
     sourceAdapters.registerSourceFactory(Compat,"transferBinding",transferBindingFactory)
     sourceAdapters.registerSourceFactory(Compat,"transferListenerBinding",transferListenerFactory)
-    sourceAdapters.registerSourceFactory(Compat,"tidyBinding",tidyBindingFactory)
 end
 Compat.install()
 return Compat

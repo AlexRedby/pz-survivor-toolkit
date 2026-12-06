@@ -11,6 +11,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## Selected mod set
 
+- **Removed** P4 Tidy Up Meister from the selected pack. Toolkit handles automatic item returns. Disable P4 in existing worlds and Host profiles before starting the updated game.
+
 - **Removed:** Climb Ladders (`SubirEscaleras`, Workshop `3774776279`) from the B42.22 selection. Use the game's native ladder interaction; the mod author recommends removing the overlapping handlers. Open Jackets remains selected.
 - **Configuration:** Keep Peek a View for wall cutaways and stair-floor visibility, with its vehicle tree fade disabled in favor of B42.22's native driving policy. Toolkit automatically applies a one-time client preset disabling vehicle tree fade and the optional B42 adjacency workaround, whose installed JAR references an obsolete native getter. Other preferences and later manual changes are preserved; the server INI does not apply client preferences.
 
@@ -48,6 +50,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 - **Added:** Vanilla Vehicles Animated and its ZombieBuddy-based Animated Vehicle Parts Fix to the B42.21 selection (47 Mod IDs / 44 Workshop items). Optional VVA submods and the outdated multiplayer synchronization addon remain disabled. SP visuals, lighting coexistence and Host animation synchronization are not yet verified.
 
 ## PZ Survivor Toolkit
+
+### 0.2.103
+
+- Retire the P4 restoration adapter. Toolkit keeps the saved restoration preferences and returns borrowed items after normal completion. Interrupted actions retain the equipment they already took and the effects they already applied.
 
 ### 0.2.102
 

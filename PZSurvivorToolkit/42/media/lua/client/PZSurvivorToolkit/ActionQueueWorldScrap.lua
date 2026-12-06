@@ -388,7 +388,7 @@ local function prepare(actor,target,callback,mode)
     end
     if not install() then return end
     local watch=Proof.captureBindings({
-        {owner=_G,keys={'PZSurvivorToolkit','P4TidyUpMeister','getActivatedMods','getSpecificPlayer','ISMoveableSpriteProps',
+        {owner=_G,keys={'PZSurvivorToolkit','getActivatedMods','getSpecificPlayer','ISMoveableSpriteProps',
             'ISWorldObjectContextMenu','ISInventoryPaneContextMenu','ISInventoryTransferUtil','ISTimedActionQueue','getClassSimpleName','ItemTag'}},
         {owner=Toolkit,keys={'Settings','ActionQueueWorldScrap','ActionQueueWorld','ActionQueuePolicy','ActionQueueSettlement',
             'ActionQueueOperations','ActionQueueRestoration','ActionQueueTidyIntent','ActionQueueClothing','ActionQueueLifecycle','ActionQueueAcknowledgements'}},
@@ -1855,9 +1855,9 @@ end
 local function installVehicleTool(mode,method,file,line,menuHash,actionHash,serverFile,serverHash)
     local spec=clientTools[mode]
     local menu,class,parts=ISVehicleMechanics,_G[spec.body],ISVehiclePartMenu
-    if spec.binding or not menu or not class or not parts or P4TidyUpMeister then return end
+    if spec.binding or not menu or not class or not parts then return end
     local mods=getActivatedMods()
-    if not mods or not mods:contains('VehicleRepairOverhaul') or mods:contains('P4TidyUpMeister') then return end
+    if not mods or not mods:contains('VehicleRepairOverhaul') then return end
     local callback=Proof.own(menu,method)
     local bodyFile=spec.body..'.lua'
     if not Proof.closure(callback,file) or type(firstLine)~='function' or firstLine(callback)~=line
@@ -1868,7 +1868,7 @@ local function installVehicleTool(mode,method,file,line,menuHash,actionHash,serv
         or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true) then return end
     local methods={'new','isValid','waitToStart','start','update','stop','perform'}
     for _,key in ipairs(methods) do if not Proof.closure(class[key],bodyFile) then return end end
-    local watch=Proof.captureBindings({{owner=_G,keys={'ISVehicleMechanics',spec.body,'ISVehiclePartMenu','P4TidyUpMeister'}},
+    local watch=Proof.captureBindings({{owner=_G,keys={'ISVehicleMechanics',spec.body,'ISVehiclePartMenu'}},
         {owner=class,keys=methods},{owner=parts,keys={'toPlayerInventory'}}})
     if watch then spec.binding=installClientToolMenu(menu,method,mode,{callback=callback,class=class,methods=methods},watch) end
 end
@@ -1883,9 +1883,9 @@ end
 -- Both the inventory and world device menus call this shared producer.
 function Scrap.installMusicDisassembly()
     local env,class,selector=NMContextMenusEnv,NMDisassembleDeviceAction,NMDeviceDisassembly
-    if clientTools.musicDisassembly.binding or not env or not class or not selector or P4TidyUpMeister then return end
+    if clientTools.musicDisassembly.binding or not env or not class or not selector then return end
     local mods=getActivatedMods()
-    if not mods or not mods:contains('NewMusic') or mods:contains('P4TidyUpMeister') then return end
+    if not mods or not mods:contains('NewMusic') then return end
     local callback=Proof.own(env,'queueDeviceDisassembleAction')
     local methods={'new','isValid','start','update','stop','perform'}
     if not Proof.closure(callback,'NMContextMenusHelpers.lua') or firstLine(callback)~=279

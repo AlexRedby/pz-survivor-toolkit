@@ -447,8 +447,7 @@ function Equipment.install(ui)
         local handle = panels[panel]
         local episode = handle and episodes[handle]
         -- P4 and unproved/delegating producers retain their existing UI behavior.
-        -- Only this exact observed no-P4 native workout opts into completion-only cleanup.
-        if P4TidyUpMeister ~= nil or getActivatedMods():contains('P4TidyUpMeister') then return end
+        -- Only this exact observed native workout opts into completion-only cleanup.
         if not episode or episode.workout or action.character ~= episode.player or action.fitnessUI ~= panel
             or panel.currentExercice ~= action.exeData.type or type(finished) ~= 'function' then return end
         episode.workout, episode.finished = action, finished

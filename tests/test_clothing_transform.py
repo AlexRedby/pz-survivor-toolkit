@@ -1,6 +1,6 @@
 """Source-backed Open Jackets/native/Toolkit contract; no game or Host launch.
 
-Run with PZ_GAME, PZ_P4_SOURCE, PZ_OPEN_JACKETS_BASE and PZ_OPEN_JACKETS set
+Run with PZ_GAME, PZ_OPEN_JACKETS_BASE and PZ_OPEN_JACKETS set
 (to the game Java directory and the corresponding complete Workshop mod roots).
 Engine objects and authoritative delivery are modeled, so this is not a live
 appearance, insulation or network synchronization check.
@@ -13,7 +13,7 @@ from lupa.lua51 import LuaRuntime
 from tools.queue_checks.mod_selection import game_version, mod_layers
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ('PZ_GAME', 'PZ_P4_SOURCE', 'PZ_OPEN_JACKETS_BASE', 'PZ_OPEN_JACKETS')
+INPUTS = ('PZ_GAME', 'PZ_OPEN_JACKETS_BASE', 'PZ_OPEN_JACKETS')
 
 
 def source(root, relative, version):
@@ -28,15 +28,11 @@ class ClothingTransformTests(unittest.TestCase):
         game = Path(os.environ['PZ_GAME'])
         version = game_version(game)
         self.assertTrue(version[:2] == (42, 22), 'Review the native contract for another game branch')
-        for p4, editor in ((True, True), (False, True), (False, False)):
-            with self.subTest(p4=p4, editor=editor):
+        for editor in (True, False):
+            with self.subTest(editor=editor):
                 lua = LuaRuntime(unpack_returned_tuples=True)
                 values = dict(ProjectRoot=str(ROOT), NativeActionRoot=str(game / 'media/lua'),
-                              P4Enabled=p4, QueueEnabled=editor)
-                for name, relative in (('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
-                                       ('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
-                                       ('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')):
-                    values[name] = source(Path(os.environ['PZ_P4_SOURCE']), relative, version)
+                              QueueEnabled=editor)
                 values['NativeClothingScript'] = (game / 'media/scripts/generated/items/clothing.txt').read_text()
                 values['OpenJacketsJacketScript'] = source(Path(os.environ['PZ_OPEN_JACKETS']),
                     'media/scripts/clothing/SpongieOpenJackets/Jackets.txt', version)

@@ -271,7 +271,6 @@ local function selectComposter(_,object,item,actor)
 end
 
 function Farming.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister') then return end
     local menu, world=ISFarmingMenu,ISWorldObjectContextMenu
     if not menu or not world or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
         or not Proof.matches(farmMenuPath,3613608424,nil,true)

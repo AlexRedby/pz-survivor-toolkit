@@ -156,8 +156,7 @@ local function boundary(binding)
     return function()class.start,class.update,class.clean,class.forceStop,class.stop,class.perform=start,update,clean,forceStop,stop,perform end
 end
 function Hutch.install()
-    if installed or not ISHutchUI or not ISHutchCleanFloor or P4TidyUpMeister
-        or getActivatedMods():contains('P4TidyUpMeister')
+    if installed or not ISHutchUI or not ISHutchCleanFloor
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local class=ISHutchCleanFloor
     local callback=Proof.own(ISHutchUI,'onCleanFloor')

@@ -1,15 +1,15 @@
 -- Source-backed composition; Java allocation/transport/world state is modeled.
 -- This is deliberately not Host authority or packet ordering evidence.
 local checks={'plain','singleton-guarded','merge-preserving','return-failure'}
-if not NativeActionRoot or not ((P4TidySource and P4RestoreSource and P4RestoreFloorSource)or NativeP4TidySource)then
+if not NativeActionRoot then
     for _,id in ipairs(checks)do
-        if TestCoverage then TestCoverage(id,'skipped','Native Lua and selected P4 source inputs are required.')end
+        if TestCoverage then TestCoverage(id,'skipped','Native Lua source inputs are required.')end
     end
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function run(mode,client)
-    local f=create(client);local e=f.env;local toolkit=e.PZSurvivorToolkit
+    local f=create(client,{anchored=true});local e=f.env;local toolkit=e.PZSurvivorToolkit
     assert(getmetatable(e)==nil and e._G==e,'composition must model the native plain global environment')
     local watch=e.require('PZSurvivorToolkit/SourceProof').captureBindings({{owner=e,keys={'ISTimedActionQueue','getSpecificPlayer'}}})
     assert(watch and watch(),'composition must retain actual source-owned binding proofs')
@@ -17,7 +17,7 @@ local function run(mode,client)
     e.ISInventoryPaneContextMenu.onLiteratureItems({book},0)
     local q=f.queue
     assert(#q.queue==4 and toolkit.ActionQueueApproach.isContainer(q.queue[1],f.source,f.player),
-        'real literature producer must defer approach before pickup/read/native return')
+        'real literature producer must retain the approach/pickup/read/native return order')
     local approach,pickup,reading,returned=unpack(q.queue)
     assert(pickup.Type=='ISInventoryTransferAction'and reading.Type=='ISReadABook'and returned.allowMissingItems==true)
     assert(approach.toolkitQueueOperation==pickup.toolkitQueueOperation and pickup.toolkitQueueOperation==reading.toolkitQueueOperation)
@@ -25,8 +25,7 @@ local function run(mode,client)
     local pending=assert(toolkit.ActionQueueSettlement.operationState(pickup))
     assert(#pending.borrowings==1 and pending.borrowings[1].state~='active','enqueue must not earn a pickup')
     f.start(approach);f.dispatch(approach,'perform')
-    assert(q.current.Type=='ISWalkToTimedAction','deferred real container helper did not insert native walking')
-    local walk=q.current;f.player.square=f.adjacent;f.dispatch(walk,'perform')
+    assert(q.current==pickup,'adjacent anchored source did not begin its real native pickup')
     assert(q.current==pickup and pickup.action,'full native first begin failed to reach pickup')
     if client then
         -- This public map is only the Java request-observer lookup hint. Its
@@ -45,10 +44,10 @@ local function run(mode,client)
     assert(q.current==returned,'read completion lost native optional return')
     f.start(returned);f.deliver(returned);f.dispatch(returned,'perform')
     assert(book.container==f.source and #q.queue==0,'native source return did not settle its exact borrowed item')
-    print('PASS borrowing composition '..mode..': native literature producer, deferred approach, real begin/observers and return')
+    print('PASS borrowing composition '..mode..': native literature producer, anchored approach, real begin/observers and return')
 end
 local function merge(mode,client)
-    local f=create(client);local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
+    local f=create(client,{anchored=true});local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
     f.player.square=f.adjacent
     local one,two=f.book(201),f.book(202)
     local command=toolkit.ActionQueueOperations.command(f.player,e.ISInventoryPaneContextMenu.transferIfNeeded,f.list({one,two}))
@@ -69,13 +68,12 @@ local function merge(mode,client)
         assert(next(child)==nil and q:indexOf(child)==-1,'native grouped pickup must remove and wipe the actual child')
     end
     local earned=assert(toolkit.ActionQueueSettlement.operationState(first)).borrowings
-    assert(#earned==2 and earned[1].state=='active'and earned[2].state=='active',
-        'native neighboring pickup execution did not earn both original borrowing episodes')
+    assert(#earned==0,'ordinary native transfers outside an owned producer acquired borrowing authority')
     assert(one.container==f.inventory and two.container==f.inventory and #f.effects==2 and #q.queue==0,
         'native neighboring pickup effects must occur once each')
 end
 local function directProducer(singleton,client)
-    local f=create(client);local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
+    local f=create(client,{anchored=true});local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
     f.player.square=f.adjacent
     local one,two=f.book(501),f.book(502)
     assert(#q.queue==0,'direct native producer must enter an empty queue')
@@ -107,25 +105,25 @@ local function directProducer(singleton,client)
         assert(first.onCompleteFunc==nil,'plain direct producer acquired a singleton merge sentinel')
     end
     local prepared=assert(toolkit.ActionQueueSettlement.operationState(first)).borrowings
-    assert(#prepared==1 and prepared[1].state~='active','post-enqueue observation must prepare without earning')
+    assert(#prepared==0,'direct native transfer acquired borrowing authority outside an owned producer')
     f.start(first);f.deliver(first);f.dispatch(first,'perform')
     local earned=assert(toolkit.ActionQueueSettlement.operationState(first)).borrowings
-    assert(#earned==1 and earned[1].state=='active'and one.container==f.inventory and two.container==f.source,
+    assert(#earned==0 and one.container==f.inventory and two.container==f.source,
         'synchronously begun first pickup failed to earn its exact effect after post-enqueue preparation')
     assert(q.current==child and child.item==two and child.action and next(child)~=nil,
         'independent direct additions must not be merged across operation tokens')
     f.start(child);f.deliver(child);f.dispatch(child,'perform')
     local second=assert(toolkit.ActionQueueSettlement.operationState(child)).borrowings
-    assert(#second==1 and second[1].state=='active'and two.container==f.inventory and #f.effects==2 and #q.queue==0,
+    assert(#second==0 and two.container==f.inventory and #f.effects==2 and #q.queue==0,
         'direct native sibling lost its own borrowing or repeated a pickup effect')
 end
 local function stopOrder(mode,client)
-    local f=create(client);local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
+    local f=create(client,{anchored=true});local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
     e.ISInventoryPaneContextMenu.onLiteratureItems({f.book(401)},0)
     local approach,pickup=unpack(q.queue)
     if mode~='plain'then toolkit.BulkActions.guardTransfer(pickup,mode=='merge-preserving')end
     f.start(approach);f.dispatch(approach,'perform')
-    local walk=q.current;f.player.square=f.adjacent;f.dispatch(walk,'perform')
+    assert(q.current==pickup,'adjacent anchored source did not begin its real native pickup')
     f.start(pickup)
     local token,transaction=pickup.toolkitQueueOperation,pickup.transactionId
     assert(pickup.begin==e.ISBaseTimedAction.begin and toolkit.ActionQueueLifecycle.hasNativeStopBridge(),
@@ -160,7 +158,7 @@ for _,mode in ipairs({'plain','singleton-guarded','merge-preserving'})do
     if TestCoverage then TestCoverage(mode,'passed')end
 end
 local function returnFailure(mode,client)
-    local f=create(client);local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
+    local f=create(client,{anchored=true});local e=f.env;local toolkit=e.PZSurvivorToolkit;local q=f.queue
     local borrowed,tailBook=f.book(301),f.book(302,f.inventory)
     e.ISInventoryPaneContextMenu.onLiteratureItems({borrowed},0)
     e.ISInventoryPaneContextMenu.onLiteratureItems({tailBook},0)
@@ -168,7 +166,7 @@ local function returnFailure(mode,client)
     assert(returned.allowMissingItems and tail.Type=='ISReadABook'and tail.toolkitQueueOperation~=reading.toolkitQueueOperation)
     if mode~='plain'then toolkit.BulkActions.guardTransfer(pickup,mode=='merge-preserving')end
     f.start(approach);f.dispatch(approach,'perform')
-    local walk=q.current;f.player.square=f.adjacent;f.dispatch(walk,'perform')
+    assert(q.current==pickup,'adjacent anchored source did not begin its real native pickup')
     f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
     assert(toolkit.ActionQueueSettlement.operationState(reading).borrowings[1].state=='active')
     f.source.room=false

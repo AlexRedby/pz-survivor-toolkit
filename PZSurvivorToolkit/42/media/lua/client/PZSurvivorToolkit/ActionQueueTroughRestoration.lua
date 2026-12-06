@@ -60,8 +60,7 @@ local function paid(action,target,snapshot)
 end
 function Trough.install()
     if installed then return true end
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local owner,class=ISWorldObjectContextMenu,ISAddFluidFromItemAction
     if not owner or not class or not ISInventoryPaneContextMenu
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)

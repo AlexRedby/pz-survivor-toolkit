@@ -648,9 +648,6 @@ end
 -- Explicit qualification only: normal provider-owned games do not load, hash
 -- or wrap the character menu. Keep the source-bound dispatch private to this owner.
 local function installRazorProducer()
-    if P4TidyUpMeister ~= nil or type(getActivatedMods) ~= "function" then return false end
-    local mods = getActivatedMods()
-    if not mods or type(mods.contains) ~= "function" or mods:contains("P4TidyUpMeister") ~= false then return false end
     if razorInstalled then return razorInstalled() end
     require "XpSystem/ISUI/ISCharacterScreen"
     local source = require "PZSurvivorToolkit/SourceProof"

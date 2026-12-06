@@ -71,12 +71,7 @@ local function fixture()
         local function verified()return true end
         ]]..factories..methods..'\n'..bcInstall..'\n'..fridgeInstall..'\n'..query..[[
         return {compat=Compat,bc=installContainerTransfers,tof=installFridgeTransfers,
-            instance=function(action,record)records[action]=record end,
-            dependencies=bindingDependencies,p4=function(guard,owner)
-                ready.P4TidyUpMeister=true
-                transferBindingRecords[guard]={kind='p4',id='P4TidyUpMeister',owner=owner,
-                    ownerMethods={registerActionPolicy=owner.registerActionPolicy,registerWornItemReplacement=owner.registerWornItemReplacement}}
-            end}
+            dependencies=bindingDependencies}
     end]],'@fixture/ActionQueueCompat.lua'))()(toolkit,operations,settlement,toolkit.ActionQueueTidyIntent,toolkit.ActionQueueTransfers,proof)
     build.proof,build.callbacks,build.proximity,build.toolkit=proof,callbacks,proximity,toolkit
     build.freeze=function()frozen=true end
@@ -103,52 +98,6 @@ do
     assert(not lease({schema=2,sourceParentTypes=false,destinationParentTypes={}}),'incomplete empty DTO must be rejected')
     s.proximity.isProximityType=function()end
     assert(not lease({schema=2,sourceParentTypes=false,destinationParentTypes=false}),'TOF lease must retain predecessor dependencies')
-end
-do
-    local s=fixture();local owner={registerActionPolicy=function()end,registerWornItemReplacement=function()end}
-    P4TidyUpMeister=owner
-    local guard=function()error('P4 guard executed')end;s.p4(guard,owner)
-    local lease=assert(s.compat.transferBinding(guard,{}));assert(lease())
-    owner.registerActionPolicy=function()end;assert(not lease())
-end
-do
-    local s=fixture();local originalPerform,originalStop=function()end,function()end
-    local wrappedPerform,wrappedStop=function()end,function()end
-    local action={perform=wrappedPerform,stop=function()error('outer Bulk stop invoked')end,onCompleteFunc=function()end}
-    local record={id='P4TidyUpMeister',class=ISInventoryTransferAction,fields={},transferBinding={performDelegate=originalPerform,
-        performWrapper=wrappedPerform,stopDelegate=originalStop,stopWrapper=wrappedStop,dependencies=s.dependencies()}}
-    s.instance(action,record)
-    local lease,description=s.compat.transferBinding(false,action)
-    assert(lease and lease()and description.wrappedPerform==wrappedPerform and description.perform==originalPerform
-        and description.wrappedStop==wrappedStop and description.stop==originalStop and description.completeWasAbsent)
-    record.transferBinding.completion=function()end
-    assert(not lease()and s.compat.transferBinding(false,action)==nil,'custom continuation completion cannot gain a source lease')
-end
-do
-    local s=fixture()
-    getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)return debug.getinfo(callback,'S').linedefined end
-    local previousRequire=require
-    require=function(name)if name=='PZSurvivorToolkit/SourceProof'then return s.proof end;return previousRequire(name)end
-    local bulkSource=read(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/BulkActions.lua')
-    local first=assert(bulkSource:find('local Actions = {}',1,true))
-    local last=assert(bulkSource:find('function Actions.transfer(',first,true))
-    local bulk=assert(loadstring(bulkSource:sub(first,last-1)..'\nreturn Actions','@fixture/BulkActions.lua'))()
-    local originalPerform,originalStop=function()end,function()end
-    local wrappedPerform,wrappedStop=function()end,function()end
-    local action={perform=wrappedPerform,stop=wrappedStop,setOnComplete=function(self,callback)self.onCompleteFunc=callback end}
-    local record={id='P4TidyUpMeister',class=ISInventoryTransferAction,fields={},transferBinding={performDelegate=originalPerform,
-        performWrapper=wrappedPerform,stopDelegate=originalStop,stopWrapper=wrappedStop,dependencies=s.dependencies()}}
-    s.instance(action,record)
-    bulk.guardTransfer(action)
-    local compatLease,compatDescription=s.compat.transferBinding(false,action)
-    local bulkLease,bulkDescription=bulk.transferBinding(action,compatDescription.wrappedStop)
-    assert(compatLease and bulkLease and bulkDescription.wrappedStop==action.stop
-        and bulkDescription.stop==compatDescription.wrappedStop and compatDescription.stop==originalStop
-        and bulkDescription.onComplete==action.onCompleteFunc,'sealed outer Bulk and private Compat ancestry must compose')
-    s.freeze()
-    assert(compatLease()and bulkLease(),'composed instance leases invoked metadata/gameplay')
-    action.stop=function()error('unknown outer stop invoked')end
-    assert(not compatLease(),'unknown later stop layer must invalidate the source lease')
 end
 local function transfersFixture(withIntent)
     getFilenameOfClosure=function()return 'fixture.lua'end
@@ -205,32 +154,23 @@ do
 end
 do
     local transfers,previous,_,intent=transfersFixture(true)
-    local function forbidden()error('old Tidy source guard/helper executed')end
-    ISInventoryPaneContextMenu={equipWeapon=forbidden,transferIfNeeded=forbidden,unequipItem=forbidden}
-    ISInventoryPane={getActualItems=forbidden};ISInventoryTransferUtil={newInventoryTransferAction=forbidden}
-    ISTimedActionQueue={add=forbidden,addAfter=forbidden,addToQueue=forbidden};Events={}
-    local wrapper=function()error('UI wrapper checker executed')end
-    local prepared=0
-    local trustedFactory
-    local factory=function(action,valid,approvedWrapper,events,trust)
-        assert(valid==forbidden and approvedWrapper==wrapper and events==nil and trust==trustedFactory);prepared=prepared+1
-        return function()return true end
-    end
-    intent.install(forbidden,wrapper,factory)
-    assert(transfers.queueObserverBinding(previous,ISInventoryTransferAction.checkQueueList,{character={}},
-        function(candidate)return candidate==factory end)==nil and prepared==0,
-        'untrusted explicit listener factory must not prepare its nested guard')
-    assert(transfers.queueObserverBinding(previous,ISInventoryTransferAction.checkQueueList,{character={}},
-        function(candidate)return candidate==intent.transferListenerBinding end)==nil and prepared==0,
-        'untrusted nested guard factory must not prepare or execute its guard')
-    trustedFactory=function(candidate)
-        return candidate==intent.transferListenerBinding or candidate==factory
-    end
-    local lease=assert(transfers.queueObserverBinding(previous,ISInventoryTransferAction.checkQueueList,{character={}},trustedFactory))
-    assert(lease()and prepared==1,'installed guard needs exact owner preparation without executing the old guard')
-    ISInventoryPaneContextMenu.transferIfNeeded=function()end
-    assert(not lease(),'one owner with several fixed helper slots must preserve every slot')
+    ISInventoryPaneContextMenu={equipWeapon=function()end,transferIfNeeded=function()end,unequipItem=function()end}
+    ISInventoryPane={getActualItems=function()end};ISInventoryTransferUtil={newInventoryTransferAction=function()end}
+    ISTimedActionQueue={add=function()end,addAfter=function()end,addToQueue=function()end};Events={}
+    local events={finish=function()end}
+    local factory=function()return function()return true end end
+    transfers.observeTransfers(function()end,nil,events,factory)
+    local action={character={}}
+    local trusted=function(candidate)return candidate==factory end
+    local oldLease=assert(transfers.queueObserverBinding(previous,ISInventoryTransferAction.checkQueueList,action,trusted))
+    assert(intent.install(function()return true end)==true)
+    assert(intent.transferListenerBinding==nil,'own equipment installer registered a retired private grab listener')
+    assert(oldLease(),'own equipment installation revoked an unrelated generic listener lease')
+    local lease=assert(transfers.queueObserverBinding(previous,ISInventoryTransferAction.checkQueueList,action,trusted))
+    assert(lease(),'own equipment installer changed another provider source factory')
+    events.finish=function()end
+    assert(not oldLease()and not lease(),'generic lease lost its exact immutable event binding')
 end
-print('Reviewed transfer sources: BC/P4/TOF dependencies, exact instance ancestry, dormant fridge branches and authenticated Tidy listeners passed.')
--- External BC/P4/TOF behavior is deliberately stubbed here. This receipt covers
+print('Reviewed transfer sources: BC/TOF dependencies, dormant fridge branches and independent generic listeners passed.')
+-- External BC/TOF behavior is deliberately stubbed here. This receipt covers
 -- the project's owner/dependency protocol, not actual external mod coverage.

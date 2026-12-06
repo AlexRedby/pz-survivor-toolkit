@@ -71,10 +71,9 @@ removeItemTransaction=function()end
 isClient=function()return client end;isServer=function()return false end
 PZSurvivorToolkit.Settings.actionQueue=function()return enabled end
 local optedOut={}
-local p4GeneralOwned=false
-getActivatedMods=function()return {contains=function(_,id)return id=='P4TidyUpMeister' and p4GeneralOwned end}end
+getActivatedMods=function()return {contains=function()return false end}end
 PZSurvivorToolkit.Settings.personalRestoration=function(actor)return actor~=nil and optedOut[actor]~=true end
-PZSurvivorToolkit.Settings.automaticRestoration=function(actor)return not p4GeneralOwned and PZSurvivorToolkit.Settings.personalRestoration(actor)end
+PZSurvivorToolkit.Settings.automaticRestoration=function(actor)return PZSurvivorToolkit.Settings.personalRestoration(actor)end
 getTimestampMs=function()return now end
 getCore=function()return {isTutorial=function()return false end,getGameMode=function()return 'Sandbox' end}end
 local quantizedCalendar=false
@@ -456,7 +455,7 @@ end
 local function reset()
     for _,callback in ipairs(menuCallbacks)do callback()end
     player.primary,player.secondary=nil,nil;player.worn={};player.inventory=container();player.vars={}
-    enabled,client,receipt=true,false,nil;optedOut[player]=nil;p4GeneralOwned=false;P4TidyUpMeister=nil
+    enabled,client,receipt=true,false,nil;optedOut[player]=nil
     currentExercise=nil
     preparationReceipts={}
     player.sitting=false
@@ -1608,10 +1607,8 @@ print('PASS native disabled Fitness observed pickup/Host hand sync, fresh carrie
 
 -- An unbound producer and P4 keep the historical native UI path. The new
 -- completion-only authority applies only to the exact observed no-P4 episode.
-for _,mode in ipairs({'direct-equipment','foreign-constructor','p4-selected','p4-global'})do
+for _,mode in ipairs({'direct-equipment','foreign-constructor'})do
  reset();enabled=false
- if mode=='p4-selected'then p4GeneralOwned=true end
- if mode=='p4-global'then P4TidyUpMeister={} end
  local bag=item('Bag_Schoolbag',nil,'BACK');player.worn.BACK=bag
  local prop=item('DumbBell',bag.inner);local primary,secondary=item('Hammer'),item('Screwdriver')
  player.primary,player.secondary=primary,secondary
@@ -1632,9 +1629,9 @@ for _,mode in ipairs({'direct-equipment','foreign-constructor','p4-selected','p4
  window:update();equipmentTick();removeCurrent(q)
  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
  assert(player.primary==primary and player.secondary==secondary and player.worn.BACK==bag
-  and prop:getContainer()==bag.inner and not bag:getWorldItem(),'unbound/P4 native fallback behavior changed: '..mode)
+  and prop:getContainer()==bag.inner and not bag:getWorldItem(),'unbound native fallback behavior changed: '..mode)
 end
-print('PASS unbound native producer, delegating constructor and selected/loaded P4 retain historical UI restoration')
+print('PASS unbound native producer, delegating constructor retain their native UI restoration')
 
 -- Personal opt-out applies to Toolkit additions, not the workout/native UI.
 for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
@@ -1667,26 +1664,6 @@ for _,kind in ipairs({'managed','standalone-sp','standalone-host'})do
   if body then assert(player.primary==prop,'opt-out emitted managed original-hand cleanup')
   else assert(player.primary==original and player.secondary==secondary,'opt-out suppressed original native UI hand restoration')end
  end
-end
-
--- Fitness existed alongside P4: ownership suppression must not disable its
--- own storage/hand cleanup when the character still wants restoration.
-for _,managed in ipairs({true,false})do
- reset();enabled=managed;p4GeneralOwned=true;P4TidyUpMeister={}
- assert(not PZSurvivorToolkit.Settings.automaticRestoration(player)and PZSurvivorToolkit.Settings.personalRestoration(player))
- local bag=item('Bag_Schoolbag',nil,'BACK');local prop=item('DumbBell',bag.inner);local original=item('Hammer')
- player.worn.BACK=bag;player.primary=original
- if managed then
-  pending,q,window=request('bicepscurl',10);expand(pending,q);workout=reachExercise(q);finish(q,workout)
- else
-  q=f.queue(head());window=panel('bicepscurl',10);assert(beginNativeEquipment(window))
-  window.currentExercice='bicepscurl';fitness:setCurrentExercise('bicepscurl');removeCurrent(q)
-  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
-  q.queue[1]=head();q.current=q.queue[1];completeNativeEquipment(window);equipmentTick();removeCurrent(q)
-  for _=1,20 do if not q.queue[1]then break end;runCurrent(q)end
- end
- assert(player.primary==original and player.worn.BACK==bag and prop:getContainer()==bag.inner and not bag:getWorldItem(),
-  'P4 general ownership suppressed existing Fitness storage/hand/prop restoration')
 end
 
 -- Turning off after a storage return started must not revoke its native effect.

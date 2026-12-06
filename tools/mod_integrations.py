@@ -91,34 +91,6 @@ INTEGRATIONS = {
         'tests': {'test_action_queue_current_craft_providers.lua': (NEAT_CRAFT_PANEL,)},
         'game_inputs': {'test_action_queue_current_craft_providers.lua': ('native_action_root',)},
     },
-    'P4TidyUpMeister': {
-        'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua',
-                   'client/PZSurvivorToolkit/ActionQueueTidyIntent.lua',
-                   'client/PZSurvivorToolkit/ActionQueueSettlement.lua',
-                   'client/PZSurvivorToolkit/ActionQueueRestoration.lua'],
-        'option': 'p4_source', 'root': '.',
-        'explicit_tests': ('test_action_queue_smart_radial_alarm.lua', 'test_action_queue_vro_special.lua'),
-        'tests': {'test_action_queue_smart_radial_alarm.lua': (
-            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
-            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
-            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')),
-            'test_action_queue_vro_special.lua': (
-            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua', optional=True),
-            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua', optional=True),
-            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua', optional=True)),
-            'test_action_queue_borrowing_composition.lua': (
-            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
-            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
-            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua')),
-            'test_action_queue_restoration_composition.lua': (
-            Source('P4TidySource', 'media/lua/client/P4TidyUpMeister.lua'),
-            Source('P4RestoreSource', 'media/lua/shared/TimedActions/P4RestoreAction.lua'),
-            Source('P4RestoreFloorSource', 'media/lua/shared/TimedActions/P4RestoreFloorAction.lua'))},
-        'game_inputs': {'test_action_queue_smart_radial_alarm.lua': ('native_action_root',),
-                        'test_action_queue_vro_special.lua': ('native_action_root',),
-                        'test_action_queue_borrowing_composition.lua': ('native_action_root',),
-                        'test_action_queue_restoration_composition.lua': ('native_action_root',)},
-    },
     'VehicleRepairOverhaul': {
         'owners': ['shared/PZSurvivorToolkit/VehicleGlass.lua',
                    'shared/000ToolkitVROGlassCompatibility.lua', 'client/000ToolkitVROGlassRecipes.lua',
@@ -391,7 +363,8 @@ def configure(args, project, requested):
         selected.update(id for id, spec in INTEGRATIONS.items() if checks.intersection(spec['tests']))
     if not args.pack_lock or not args.game:
         raise ValueError('Integration source checks require --pack-lock and --game')
-    if not selected:
+    native_composition = 'test_action_queue_borrowing_composition.lua' in checks
+    if not selected and not native_composition:
         raise ValueError('Select --integration or a mapped --test with --pack-lock; see --list-integrations')
     identifiers = native._metadata(project / 'SurvivorQoL-selected.ini')['Mods'].split(';')
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
@@ -408,6 +381,12 @@ def configure(args, project, requested):
         if previous is not None and previous.resolve() != toolkit:
             raise ValueError('--toolkit-source differs from locked integration inputs')
         args.toolkit_source = toolkit
+    if native_composition:
+        root = args.game.resolve() / GAME_SOURCES['native_action_root']
+        previous = getattr(args, 'native_action_root', None)
+        if previous is not None and previous.resolve() != root:
+            raise ValueError('--native-action-root differs from --game')
+        args.native_action_root = root
     args.integration_sources = {}
     for id in sorted(selected):
         spec = INTEGRATIONS[id]

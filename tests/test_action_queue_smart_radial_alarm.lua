@@ -1,17 +1,17 @@
--- Actual Workshop alarm submenu, native transfer/callbacks and selected P4.
+-- Actual Workshop alarm submenu, native transfer/callbacks and Toolkit restoration.
 -- Java/server inventory delivery and UI objects are modeled; no live Host claim.
-local checks={'radial-contract','p4-controls'}
-if not NativeActionRoot or not SmartRadialAlarmSource or not P4TidySource then
+local checks={'radial-contract'}
+if not NativeActionRoot or not SmartRadialAlarmSource then
     for _,id in ipairs(checks)do
-        if TestCoverage then TestCoverage(id,'skipped','Native, P4 and Smart Radial Workshop sources are required.')end
+        if TestCoverage then TestCoverage(id,'skipped','Native and Smart Radial Workshop sources are required.')end
     end
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local labels={set='IGUI_SetAlarm',enable='UI_Alarm UI_On',disable='UI_Alarm UI_Off',stop='ContextMenu_StopAlarm'}
-local function setup(client,p4,location,queueEnabled)
+local function setup(client,location,queueEnabled)
     local dialogs={}
-    local f=create(client,{p4=p4,queue=queueEnabled,alarm=true,activeMods={SmartRadialMenu=true},
+    local f=create(client,{queue=queueEnabled,alarm=true,activeMods={SmartRadialMenu=true},
         externalSources={SRMSliceActions={mod='SmartRadialMenu',path='media/lua/client/SRMSliceActions.lua',source=SmartRadialAlarmSource}},
         carried=location~='shelf',anchored=location=='shelf',
         beforeQueueLoad=function(e,native,nativeFunction)
@@ -91,7 +91,7 @@ local function setup(client,p4,location,queueEnabled)
             f.dispatch(action,'perform')
             if client and action.Type=='ISStopAlarmClockAction'then
                 local gate=f.queue.current
-                if not p4 and gate and gate.Type=='ISQueueActionsAction'then
+                if gate and gate.Type=='ISQueueActionsAction'then
                     assert(gate:waitToStart()and gate:waitToStart()and action.alarm.container==f.inventory,
                         'Host cleanup must wait for the terminal native stop receipt')
                 end
@@ -107,8 +107,8 @@ local function setup(client,p4,location,queueEnabled)
     end
     return f,clock,menu,drain,idle,dialogs
 end
-local function run(client,p4,location,choice,queueEnabled)
-    local f,clock,menu,drain,idle,dialogs=setup(client,p4,location,queueEnabled)
+local function run(client,location,choice,queueEnabled)
+    local f,clock,menu,drain,idle,dialogs=setup(client,location,queueEnabled)
     local set=choice=='disable'or choice=='stop'
     local item=clock(701,set,choice=='stop')
     local slices=menu(item)
@@ -134,7 +134,7 @@ local function run(client,p4,location,choice,queueEnabled)
     idle()
     local returns=choice=='stop'and location~='root'
     assert(item.container==(returns and f.source or f.inventory),
-        'unexpected isolated '..(p4 and 'P4' or 'Toolkit')..' radial '..choice..' outcome at '..location)
+        'unexpected Toolkit radial '..choice..' outcome at '..location)
     assert(#f.effects==(location=='root'and 0 or returns and 2 or 1),'pickup/return effects repeated or missing')
     if client and choice=='stop'then
         local debt
@@ -146,43 +146,38 @@ end
 for _,client in ipairs({false,true})do
     for _,location in ipairs({'bag','shelf','root'})do
         for _,choice in ipairs({'set','enable','disable','stop'})do
-            for _,queueEnabled in ipairs({false,true})do run(client,false,location,choice,queueEnabled)end
+            for _,queueEnabled in ipairs({false,true})do run(client,location,choice,queueEnabled)end
         end
     end
 end
 if TestCoverage then TestCoverage('radial-contract','passed')end
-for _,client in ipairs({false,true})do
-    for _,location in ipairs({'bag','shelf','root'})do
-        for _,choice in ipairs({'set','enable','disable','stop'})do run(client,true,location,choice)end
-    end
-end
 -- Filtering is upstream behavior: no-op enable/disable never fetch a clock,
 -- and Stop deduplicates only the ringing members of an actual group.
 for _,client in ipairs({false,true})do
-    for _,p4 in ipairs({false,true})do
+    do
         for _,choice in ipairs({'enable','disable'})do
-            local f,clock,menu,drain,idle=setup(client,p4,'bag')
+            local f,clock,menu,drain,idle=setup(client,'bag')
             local noOp=clock(711,choice=='enable',false)
             menu(noOp)[labels[choice]].callback()
             drain();idle()
             assert(noOp.container==f.source and #f.effects==0 and noOp.synced==0,
                 'upstream no-op choice fetched or modified an already matching clock')
         end
-        local f,clock,menu,drain,idle=setup(client,p4,'bag')
+        local f,clock,menu,drain,idle=setup(client,'bag')
         local ringing,quiet=clock(712,true,true),clock(713,false,false)
         menu(ringing,{ringing,quiet,ringing})[labels.stop].callback()
         drain();idle()
         assert(ringing.container==f.source and quiet.container==f.source and #f.effects==2
             and ringing.stopped==1 and quiet.stopped==0 and quiet.synced==0,
             'group Stop must fetch/stop/return only the unique ringing clock')
-        f,clock,menu,drain,idle=setup(client,p4,'shelf')
+        f,clock,menu,drain,idle=setup(client,'shelf')
         f.env.getPlayerLoot().backpacks={}
         local hidden=clock(714,true,true)
         menu(hidden)[labels.stop].callback()
         drain();idle()
         assert(hidden.container==f.inventory and #f.effects==1 and hidden.stopped==1,
             'closed source must preserve the paid stop without inventing an accessible return')
-        f,clock,menu,drain,idle=setup(client,p4,'shelf')
+        f,clock,menu,drain,idle=setup(client,'shelf')
         local closing=clock(715,true,true)
         menu(closing)[labels.stop].callback()
         local pickup=assert(f.queue.current)
@@ -199,7 +194,7 @@ end
 for _,client in ipairs({false,true})do
     for _,editor in ipairs({false,true})do
         for _,choice in ipairs({'equip','move'})do
-            local f,clock,menu,drain,idle=setup(client,false,'bag',editor)
+            local f,clock,menu,drain,idle=setup(client,'bag',editor)
             local item=clock(721,true,true)
             menu(item)[labels.stop].callback()
             local pickup=assert(f.queue.current)
@@ -222,5 +217,4 @@ for _,client in ipairs({false,true})do
         end
     end
 end
-if TestCoverage then TestCoverage('p4-controls','passed')end
-print('PASS actual Smart Radial alarm builder/callbacks: isolated P4/Toolkit return Stop only; other choices retain the clock')
+print('PASS actual Smart Radial alarm builder/callbacks: Toolkit returns Stop only; other choices retain the clock')

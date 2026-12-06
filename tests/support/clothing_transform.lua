@@ -1,7 +1,7 @@
 -- Real selected item graph and native action callbacks, with Java object doubles.
 -- No reverse transformation is registered: the selected upstream pack has none.
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local f=create(false,{p4=P4Enabled,queue=QueueEnabled})
+local f=create(false,{queue=QueueEnabled})
 local e,p=f.env,f.player
 local function execute(source,path)
  local chunk=assert(loadstring(source,'@'..path));setfenv(chunk,e);return chunk()

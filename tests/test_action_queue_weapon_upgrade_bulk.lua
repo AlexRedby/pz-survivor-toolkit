@@ -66,10 +66,6 @@ local function check(client,queueEnabled,stale,held,laterChoice)
     local bulk=e.PZSurvivorToolkit.BulkFirearms
     local selection={{item=first,parts={parts[1],parts[2]}},{item=second,parts={parts[3]}}}
     local pending=#f.queue.queue
-    e.P4TidyUpMeister={}
-    assert(adapter.queueAttachments(p,selection)==false and #f.queue.queue==pending,
-        'the P4 owner must retain the legacy bulk path before anything is queued')
-    e.P4TidyUpMeister=nil
     local original=e.ISInventoryPaneContextMenu.onRemoveUpgradeWeapon
     e.ISInventoryPaneContextMenu.onRemoveUpgradeWeapon=function()error('foreign producer must not run')end
     assert(adapter.queueAttachments(p,selection)==false and #f.queue.queue==pending,

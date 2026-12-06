@@ -7,12 +7,6 @@ local Toolkit = PZSurvivorToolkit
 if Toolkit.RecipeOutputReceipts then return Toolkit.RecipeOutputReceipts end
 local Receipts = {}
 Toolkit.RecipeOutputReceipts = Receipts
--- P4 remains the sole owner while selected. In particular, do not change the
--- methods it snapshots just because Toolkit's placement settings are disabled.
-if P4TidyUpMeister~=nil or getActivatedMods():contains('P4TidyUpMeister') then
-    Receipts.supported=function() return false end
-    return Receipts
-end
 local Floor = require 'PZSurvivorToolkit/RecipeFloorAuthority'
 local Packaged = require 'PZSurvivorToolkit/PackagedFood'
 local Can = require 'PZSurvivorToolkit/CanOpeningOutputs'
@@ -143,7 +137,6 @@ local function publicMethod(callback,method,own)
     return callback==own or cookMethod(callback,method,own)
 end
 local function live()
-    if P4TidyUpMeister~=nil or getActivatedMods():contains('P4TidyUpMeister') then return false,'p4-selected' end
     if class~=ISHandcraftAction or type(getFirstLineOfClosure)~='function' then return false,'native-class' end
     -- Project Cook's unmarked branch forwards to its live public predecessor.
     -- Support both reviewed load orders; neither a filename nor an imitation

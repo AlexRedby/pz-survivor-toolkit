@@ -234,15 +234,14 @@ end
 local function withFuelRestoration(callback, character, object, selected, ...)
     local scrap, settings = Toolkit.ActionQueueWorldScrap, Toolkit.Settings
     if not scrap or not scrap.deviceFuel or not settings.automaticRestoration or not settings.automaticRestoration(character)
-        or P4TidyUpMeister or getActivatedMods():contains("P4TidyUpMeister") or #selected == 0
+        or #selected == 0
         or not nativeClosure(callback, "ISWorldObjectContextMenu.lua")
         or not unchanged("ISAddFuel", character) or ISWorldObjectContextMenu.doAddFuelGenerator ~= bindings.doAddFuelGenerator then return callback(...) end
     local binding = {callback = callback, class = ISAddFuel, methods = fuelMethods, body = "ISAddFuel",
         preparation = fuelPreparation, matchesBody = fuelBody, observeStarted = fuelStarted, paid = fuelPaid,
         worldSource = fuelWorldSource, resultVisible = fuelResultVisible, batchEligible = batchFuelEligible}
     binding.current = function()
-        return not P4TidyUpMeister and not getActivatedMods():contains("P4TidyUpMeister")
-            and unchanged("ISAddFuel", character) and ISWorldObjectContextMenu.doAddFuelGenerator == bindings.doAddFuelGenerator
+        return unchanged("ISAddFuel", character) and ISWorldObjectContextMenu.doAddFuelGenerator == bindings.doAddFuelGenerator
     end
     if #selected > 1 then
         local worldobjects, _, list, item, player = ...

@@ -39,25 +39,3 @@ for action, idField in pairs({[ISCartPickupAction] = "itemId", [ISCartEquipActio
         return perform(self)
     end
 end
-
-if not getActivatedMods():contains("P4TidyUpMeister") then return end
-
-local function clearStaleCart(player, item)
-    if item and SaucedCarts.isCart(item)
-        and (item:getWorldItem() or not player:getInventory():contains(item)) then
-        player:removeFromHands(item)
-        return true
-    end
-    return false
-end
-
--- Tidy's cancellation restore can reference a cart already dropped for the tool.
-Events.OnPlayerUpdate.Add(function(player)
-    if not player:isLocalPlayer() then return end
-    local changed = clearStaleCart(player, player:getPrimaryHandItem())
-    changed = clearStaleCart(player, player:getSecondaryHandItem()) or changed
-    if changed then
-        player:resetEquippedHandsModels()
-        sendEquip(player)
-    end
-end)

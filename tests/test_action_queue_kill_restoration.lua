@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(client,options)
     options=options or {}
-    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(client,{p4=false,carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -88,9 +88,8 @@ local function fixture(client,options)
         end
     end
     kill.install()
-    assert((e.AnimalContextMenu.onKillAnimalConfirm~=callback)==(not options.provider and not options.sourceChanged),
-        'slaughter source/provider gate failed')
-    if options.providerLater then e.P4TidyUpMeister={}end
+    assert((e.AnimalContextMenu.onKillAnimalConfirm~=callback)==(not options.sourceChanged),
+        'slaughter source gate failed')
     e.AnimalContextMenu:onKillAnimalConfirm({internal=options.no and'NO'or'YES',parent={animal=animal,playerObj=p}})
     local body,equip
     for _,row in ipairs(f.queue.queue)do
@@ -154,7 +153,7 @@ for _,client in ipairs({false,true})do
             assert(not f.squareReads,'fast native presence unexpectedly scanned square animals')
         end
     end
-    for _,options in ipairs({{held=true},{noTool=true},{invincible=true},{provider=true},{providerLater=true},{sourceChanged=true}})do
+    for _,options in ipairs({{held=true},{noTool=true},{invincible=true},{sourceChanged=true}})do
         local f=fixture(client,options);start(f);complete(f)
         local expected=options.noTool and f.primary or f.tool
         assert(f.player.primary==expected,'unsupported/unpaid slaughter manufactured hand restoration')

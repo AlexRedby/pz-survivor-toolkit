@@ -18,7 +18,7 @@
 
 # Automatic restoration migration
 
-- [ ] Complete [R12](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка) from a stopped game without in-flight work: remove P4 from the selected pack and retire its replaced hooks, source guards, filtering and obsolete tests. Keep generic Settlement, native transfer/outcome logic and unrelated fixes; verify the migrated settings, final SP/menu-Host profiles, shipped versions, changelog and installation instructions.
+- [ ] Finish [R12 cleanup](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка). Retire the dormant P4 cancellation fallback in Settlement, the retired clothing and session helpers in Compat, and the historical borrowing preflight that still invokes the removed `--p4-source` option. Preserve the active native observers, exact return and cancellation behavior, and unrelated source checks.
 
 # Next queue deliveries
 

@@ -3,9 +3,6 @@
 return function(client,options)
     options=options or {}
     local external=options.externalSources or {}
-    local p4Enabled=options.p4~=false
-    local p4Selected=options.p4Selected
-    if p4Selected==nil then p4Selected=p4Enabled end
     -- Native Kahlua globals are a plain table. A fallback __index would make
     -- the real SourceProof binding watcher reject this modeled environment.
     local env={}
@@ -46,12 +43,6 @@ return function(client,options)
         ActionQueueHealth=true,ActionQueueFitness=true,ActionQueueAnimalStops=true,ActionQueueReading=true,
         ActionQueueMedia=true,ActionQueueRecovery=true}
     if options.health then unrelated.ActionQueueHealth=nil end
-    local p4={['P4TidyUpMeister']={P4TidySource,'client/P4TidyUpMeister.lua'},
-        ['TimedActions/P4RestoreAction']={P4RestoreSource,'shared/TimedActions/P4RestoreAction.lua'},
-        ['TimedActions/P4RestoreFloorAction']={P4RestoreFloorSource,'shared/TimedActions/P4RestoreFloorAction.lua'}}
-    for _,entry in pairs(p4)do
-        if not entry[1]and NativeP4TidySource then entry[1]=text(NativeP4TidySource..'/media/lua/'..entry[2])end
-    end
     env.getGameFilesInput=function(path)
         if options.cleanUIContextSource and path=='media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'then
             return reader(options.cleanUIContextSource)
@@ -62,9 +53,7 @@ return function(client,options)
         for _,entry in pairs(external)do
             if id==entry.mod and path==entry.path then return reader(entry.source)end
         end
-        if id=='P4TidyUpMeister'then
-            for _,entry in pairs(p4)do if path=='media/lua/'..entry[2]then return reader(assert(entry[1]))end end
-        elseif id=='PZSurvivorToolkit'then
+        if id=='PZSurvivorToolkit'then
             local module=path:match('^media/lua/[^/]+/(.*)%.lua$')
             local actual=module and toolkitPath(module)
             if actual then return reader(text(actual))end
@@ -80,23 +69,17 @@ return function(client,options)
         -- Optional integrations do not participate in the native borrowing path.
         if unrelated[module:match('^PZSurvivorToolkit/(.*)$')]then return end
         local path=module:match('^PZSurvivorToolkit/')and toolkitPath(module)
-        local selected=p4[module]
         local upstream=external[module]
-        if selected and not p4Enabled then error('fixture module unavailable: '..module,0)end
-        if not path and not selected and not upstream and (module:match('^TimedActions/')or module:match('^Fluids/')or module=='RadioCom/ISRadioAction')then
+        if not path and not upstream and (module:match('^TimedActions/')or module:match('^Fluids/')or module=='RadioCom/ISRadioAction')then
             for _,branch in ipairs({'shared','client'})do
                 local candidate=NativeActionRoot..'/'..branch..'/'..module..'.lua'
                 if exists(candidate)then path=candidate;break end
             end
         end
-        if not path and not selected and not upstream then return end -- Unrelated native UI is outside this fixture.
+        if not path and not upstream then return end -- Unrelated native UI is outside this fixture.
         loading[module]=true
         local result
         if upstream then result=execute(upstream.source,upstream.filename or upstream.path)
-        elseif selected then
-            local ok,value=pcall(execute,assert(selected[1]),'media/lua/'..selected[2])
-            if not ok then env.sourceFailure=tostring(value);error(value,0)end
-            result=value
         else result=execute(text(path),path)end
         loading[module]=nil;loaded[module]=result or true;return result
     end
@@ -126,7 +109,7 @@ return function(client,options)
     env.ISBaseObject={derive=derive}
     env.PZSurvivorToolkit={Settings={actionQueue=function()return options.queue~=false end,
         automaticRestoration=function(actor)
-            if not actor or p4Enabled or p4Selected then return false end
+            if not actor then return false end
             local state=actor:getModData().P4TidyUpMeister
             return state==nil or type(state)=='table'and state.doNotReequip~=true
         end}}
@@ -174,7 +157,7 @@ return function(client,options)
     env.isClient=function()return client==true end;env.isServer=function()return false end;env.isMultiplayer=env.isClient
     env.getActivatedMods=function()
         if options.modProbe then options.modProbe(env)end
-        return {contains=function(_,id)return (p4Selected and id=='P4TidyUpMeister' or options.activeMods and options.activeMods[id]==true)and true or false end}
+        return {contains=function(_,id)return (options.activeMods and options.activeMods[id]==true)and true or false end}
     end
     env.getGameVersion=function()return '42.21'end
     local timestamp=100
@@ -518,12 +501,11 @@ return function(client,options)
     env.require('PZSurvivorToolkit/ActionQueuePolicy')
     env.require('PZSurvivorToolkit/ActionQueue')
     local compat=env.require('PZSurvivorToolkit/ActionQueueCompat')
-    assert(compat.isInstalled('P4TidyUpMeister')==p4Enabled,'selected P4 provider differs from fixture: '..tostring(env.sourceFailure))
     if options.razor then
         env.require('PZSurvivorToolkit/ActionQueueTidyIntent')
         local razor=env.require('PZSurvivorToolkit/ActionQueueRazorRestoration')
         for _,callback in ipairs(events.OnGameStart or {})do callback()end
-        assert(razor.enabled()==(not p4Enabled and not p4Selected),'incorrect grooming provider at startup')
+        assert(razor.enabled(),'incorrect grooming provider at startup')
     end
     local queue=env.ISTimedActionQueue.getTimedActionQueue(player)
     local function phase(action,name)

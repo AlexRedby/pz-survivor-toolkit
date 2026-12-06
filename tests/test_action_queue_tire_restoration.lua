@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(options)
     options=options or {}
-    local f=create(options.client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(options.client,{p4=false,carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -66,9 +66,9 @@ local function fixture(options)
     local restoration=e.require('PZSurvivorToolkit/ActionQueueTireRestoration')
     local originalInflate=e.ISVehiclePartMenu.onInflateTire
     local originalDeflate=e.ISVehiclePartMenu.onDeflateTire
-    assert((restoration.install()==true)==(not options.provider),'incorrect tire restoration provider')
+    assert(restoration.install()==true,'tire restoration did not bind')
     assert(e.ISVehiclePartMenu.onDeflateTire==originalDeflate,'deflation acquired equipment restoration')
-    assert((e.ISVehiclePartMenu.onInflateTire~=originalInflate)==(not options.provider),'stock inflation producer did not bind')
+    assert(e.ISVehiclePartMenu.onInflateTire~=originalInflate,'stock inflation producer did not bind')
     local bodyType=options.deflate and 'ISDeflateTire' or 'ISInflateTire'
     e.ISVehiclePartMenu[options.deflate and 'onDeflateTire' or 'onInflateTire'](p,part)
     local body
@@ -172,10 +172,6 @@ end
     drive(held)
     assert(held.part.amount==35 and held.pump.container==held.inventory and held.player.primary==held.pump
         and held.player.secondary==held.secondary and #held.effects==0,'held pump/overinflation created a borrowed return')
-    local provider=fixture({client=client,provider=true})
-    drive(provider)
-    assert(provider.part.amount==30 and provider.pump.container==provider.inventory
-        and provider.player.primary==provider.pump and #provider.effects==1,'selected provider fallback was overridden')
     local stopped=fixture({client=client})
     drive(stopped,stopped.body)
     stopped.start(stopped.body)
@@ -345,4 +341,4 @@ end
 end
 end
 if TestCoverage then TestCoverage('source-contract','passed') end
-print('Native tire producers: exact inflation/deflation pressure, borrowed pump and hand restoration, queue-off/on and provider controls passed.')
+print('Native tire producers: exact inflation/deflation pressure, borrowed pump and hand restoration, queue-off/on controls passed.')

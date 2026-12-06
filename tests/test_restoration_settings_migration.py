@@ -27,7 +27,7 @@ DEFAULTS = dict(UseContextMenu=True, ForceReequip=False, RestoreOpeningOutputs=F
 
 @unittest.skipUnless(NATIVE.is_file() and P4.is_file(), 'Requires PZ_GAME and PZ_P4_SOURCE effective sources')
 class RestorationSettingsMigrationTests(unittest.TestCase):
-    def boot(self, files=None, *, settings=True, selected_p4=False, fire=True):
+    def boot(self, files=None, *, settings=True, fire=True):
         lua = LuaRuntime(unpack_returned_tuples=True)
         sources = {
             'PZAPI/ModOptions': NATIVE,
@@ -36,13 +36,12 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
             'PZSurvivorToolkit/Settings': CLIENT / 'PZSurvivorToolkit/Settings.lua',
         }
         lua.globals().source = lambda name: sources[name].read_text()
-        lua.globals().selectedP4 = selected_p4
         lua.execute(r'''
             files={}; writes={}; logs={}; failures={}
             Keyboard={KEY_F8=66}
             getText=function(key)return key end
             getPlayer=function()error('global migration must not read a player')end
-            getActivatedMods=function()return{contains=function(_,id)return selectedP4 and id=='P4TidyUpMeister'end}end
+            getActivatedMods=function()return{contains=function()return false end}end
             luautils={split=function(text,separator)
                 local result={};for field in text:gmatch('[^'..separator..']+')do result[#result+1]=field end
                 return result
@@ -196,15 +195,6 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         self.assertEqual(restarted.eval('PZSurvivorToolkit.Settings.restorationDebugLevel()'), 2)
         self.assertIsNone(restarted.globals().writes[TARGET])
 
-    def test_selected_p4_does_not_import_or_register_competing_controls(self):
-        old = self.old_image(ForceReequip=True)
-        lua = self.boot({TARGET: old}, selected_p4=True)
-        self.assertEqual(lua.globals().files[TARGET], old)
-        self.assertEqual(dict(lua.globals().writes.items()), {})
-        self.assertIsNone(lua.eval("PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')"))
-        self.assertFalse(lua.eval('PZSurvivorToolkit.Settings.restorationContextMenu()'))
-        self.assertEqual(lua.eval('PZSurvivorToolkit.Settings.restorationDebugLevel()'), 1)
-
     def test_io_failure_is_not_a_completed_import_and_next_boot_retries(self):
         old = self.old_image(ForceReequip=True, DebugOutput=2)
         for path, fault in ((TARGET, 'read'), (RECOVERY, 'open')):
@@ -270,18 +260,15 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         ''')
         lua.execute((CLIENT / 'PZSurvivorToolkit/RestorationContext.lua').read_text())
 
-    def test_personal_preference_is_independent_of_p4_general_ownership(self):
-        for selected in (False, True):
-            lua = self.boot(selected_p4=selected)
-            self.load_context(lua)
-            lua.execute('''
-                local settings=PZSurvivorToolkit.Settings
-                assert(not settings.personalRestoration(players[0]) and settings.personalRestoration(players[1]))
-                P4TidyUpMeister={}
-                assert(not settings.automaticRestoration(players[0]) and not settings.automaticRestoration(players[1]))
-                assert(not settings.personalRestoration(players[0]) and settings.personalRestoration(players[1]))
-                assert(players[0].data.P4TidyUpMeister.doNotReequip and players[0].data.P4TidyUpMeister.other=='retained')
-            ''')
+    def test_saved_personal_preference_migrates_independently_per_character(self):
+        lua = self.boot()
+        self.load_context(lua)
+        lua.execute('''
+            local settings=PZSurvivorToolkit.Settings
+            assert(not settings.personalRestoration(players[0]) and settings.personalRestoration(players[1]))
+            assert(not settings.automaticRestoration(players[0]) and settings.automaticRestoration(players[1]))
+            assert(players[0].data.P4TidyUpMeister.doNotReequip and players[0].data.P4TidyUpMeister.other=='retained')
+        ''')
 
     def test_actual_context_keeps_character_choices_independent_and_click_idempotent(self):
         lua = self.boot({TARGET: self.old_image()})
@@ -309,7 +296,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         self.assertEqual(self.image(lua), image)
         self.assertEqual(dict(lua.globals().writes.items()), writes)
 
-    def test_actual_context_respects_global_switch_and_selected_or_loaded_p4(self):
+    def test_actual_context_respects_global_switch_and_exact_character(self):
         lua = self.boot()
         self.load_context(lua)
         lua.execute('''
@@ -318,17 +305,11 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
             own:getOption('RestorationContextMenu'):setValue(false)
             assert(#fillContext(0,false).rows==0);click(stale);assert(players[0].sent==0)
             own:getOption('RestorationContextMenu'):setValue(true)
-            P4TidyUpMeister={}
-            assert(#fillContext(0,false).rows==0);click(stale);assert(players[0].sent==0)
-            P4TidyUpMeister=nil
             stale.target=actor(0,{})
             click(stale);assert(stale.target.sent==0 and players[0].sent==0)
         ''')
-        selected = self.boot({TARGET: self.old_image(UseContextMenu=True)}, selected_p4=True)
-        self.load_context(selected)
-        selected.execute("assert(#fillContext(0,false).rows==0 and #fillContext(1,false).rows==0)")
 
-    def test_actual_feedback_levels_off_log_halo_and_p4_ownership(self):
+    def test_actual_feedback_levels_off_log_and_local_halo(self):
         lua = self.boot()
         self.load_context(lua)
         image, writes = self.image(lua), dict(lua.globals().writes.items())
@@ -345,9 +326,6 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
             assert(#logs==2 and #halos==1 and halos[1].who==players[0] and halos[1].text:find('Hammer',1,true))
             players[1].localPlayer=false
             PZSurvivorToolkit.restorationFeedback(players[1],'UI_PZST_RestorationReturned','Base.Hammer')
-            assert(#logs==3 and #halos==1)
-            P4TidyUpMeister={}
-            PZSurvivorToolkit.restorationFeedback(players[0],'UI_PZST_RestorationReturned','Base.Hammer')
             assert(#logs==3 and #halos==1)
         ''')
         self.assertEqual(self.image(lua), image)

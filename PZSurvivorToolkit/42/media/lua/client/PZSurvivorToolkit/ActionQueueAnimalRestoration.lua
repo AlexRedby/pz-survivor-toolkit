@@ -206,7 +206,7 @@ local function bind(owner,method,profile,source)
         'getHead','getSkull','getLeather','addAnimalPart','getAnimalBones','updateCorpseDatas',
         'isHookUsingSameCharacter','setUsingPlayerForHook'}
     local watched={
-        {owner=_G,keys={'P4TidyUpMeister','AnimalContextMenu','ISButcherHookUI',profile[1],
+        {owner=_G,keys={'AnimalContextMenu','ISButcherHookUI',profile[1],
             'ISWorldObjectContextMenu','ButcheringUtil','AnimalDefinitions','AnimalPartsDefinitions','ItemTag'}},
         {owner=Toolkit,keys={'ActionQueueAnimals','ActionQueueAnimalRestoration'}},
         {owner=ISWorldObjectContextMenu,keys={'equip','transferIfNeeded'}},
@@ -234,8 +234,7 @@ local function bind(owner,method,profile,source)
     if callback==selected then owner[method]=wrapper end
 end
 function Animal.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not AnimalContextMenu or not ISWorldObjectContextMenu or not ButcheringUtil or not AnimalDefinitions
+    if not AnimalContextMenu or not ISWorldObjectContextMenu or not ButcheringUtil or not AnimalDefinitions
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
         or not Proof.matches('media/lua/client/ISUI/Animal/ISAnimalContextMenu.lua',767223807,nil,true)
         or not Proof.matches('media/lua/shared/Definitions/animal/ButcheringUtil.lua',3798452904,nil,true)

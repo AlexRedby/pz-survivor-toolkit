@@ -6,9 +6,12 @@ from .. import receipts
 PREFIX = '[MOD_TOOL_RESTORATION] '
 PRODUCERS = {'medical-disinfect': 'MiniHealthTreatment.doBodyPartContextMenu/HDisinfect',
              'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch',
-             'music-disassemble': 'NMContextMenusEnv.queueDeviceDisassembleAction'}
+             'music-disassemble': 'NMContextMenusEnv.queueDeviceDisassembleAction',
+             'music-explicit-equip': 'ISInventoryPaneContextMenu.OnPrimaryWeapon',
+             'music-manual-transfer': 'ISInventoryTransferUtil.newInventoryTransferAction'}
 BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch',
-        'music-disassemble': 'NMDisassembleDeviceAction'}
+        'music-disassemble': 'NMDisassembleDeviceAction',
+        'music-explicit-equip': 'ISEquipWeaponAction', 'music-manual-transfer': 'ISInventoryTransferAction'}
 
 def field(case):
     return case.startswith('towel-') or case == 'ground-fill'
@@ -267,6 +270,9 @@ def cart_evidence_errors(ids, row, selection):
 
 
 def seed_errors(ids):
+    if ids.get('case') == 'compost':
+        from .consumable_restoration_verifier import seed_errors as check
+        return check(ids)
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import seed_errors as check
         return check(ids)
@@ -301,7 +307,7 @@ def seed_errors(ids):
         case = ids['case']; before = ids['baseline']; rows = row_map(before)
         names = ['bagId', 'otherBagId', 'inputId', 'decoyId', 'tailId']
         if case == 'medical-stitch': names.append('threadId')
-        if case == 'music-disassemble': names.append('deviceId')
+        if case.startswith('music-'): names.append('deviceId')
         values = [ids[name] for name in names]
         if (case not in PRODUCERS or len(set(values)) != len(values)
                 or any(type(v) is not int or v <= 0 for v in values)
@@ -309,7 +315,8 @@ def seed_errors(ids):
                 or before['otherBagId'] != ids['otherBagId'] or before['worn'] is not True or before['otherWorn'] is not True
                 or before['primary'] is not False or before['secondary'] is not False):
             return ['Medical/music exact seed identity or bag ownership differs']
-        kinds = {'medical-disinfect': 'Base.Disinfectant', 'medical-stitch': 'Base.Needle', 'music-disassemble': 'Base.Screwdriver'}
+        kinds = {'medical-disinfect': 'Base.Disinfectant', 'medical-stitch': 'Base.Needle', 'music-disassemble': 'Base.Screwdriver',
+                 'music-explicit-equip': 'Base.Screwdriver', 'music-manual-transfer': 'Base.Screwdriver'}
         input = rows[ids['inputId']]
         if input['type'] != kinds[case] or input['container'] != 'bag' or input['favorite'] is not True:
             return ['Exact medical/music input seed differs']
@@ -327,13 +334,16 @@ def seed_errors(ids):
             return ['Same-type separate-bag decoy seed differs']
         if case == 'medical-disinfect' and (not close(input['amount'], .3) or before['alcohol'] is not False):
             return ['Disinfectant native dose seed differs']
-        if case == 'music-disassemble' and (rows[ids['deviceId']]['type'] != 'NewMusic.WalkmanBlue'
-                                           or rows[ids['deviceId']]['container'] != 'root'):
+        if case.startswith('music-') and (rows[ids['deviceId']]['type'] != 'NewMusic.WalkmanBlue'
+                                           or rows[ids['deviceId']]['container'] != ('root' if case == 'music-disassemble' else 'bag')):
             return ['Exact New Music device seed differs']
         return []
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
+    if ids.get('case') == 'compost':
+        from .consumable_restoration_verifier import result_errors as check
+        return check(ids, result, authority=authority)
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import result_errors as check
         return check(ids, result, authority)
@@ -372,12 +382,13 @@ def result_errors(ids, result, *, authority, native_receipt=None):
         errors = []
         if (result.get('authority') is not authority or result['case'] != case
                 or result['bagId'] != ids['bagId'] or result['otherBagId'] != ids['otherBagId']
-                or result['worn'] is not True or result['otherWorn'] is not True or result['primary'] is not False or result['secondary'] is not False):
+                or result['worn'] is not True or result['otherWorn'] is not True
+                or result['primary'] != (ids['deviceId'] if case == 'music-explicit-equip' else False) or result['secondary'] is not False):
             errors.append('Final authority, exact bags or restored hands differ')
         changed = {ids['tailId']}
         if case == 'medical-disinfect': changed.add(ids['inputId'])
         if case == 'medical-stitch': changed.add(ids['threadId'])
-        if case == 'music-disassemble': changed.add(ids['deviceId'])
+        if case.startswith('music-'): changed.add(ids['deviceId'])
         for ident in before.keys() - changed:
             if before[ident] != after.get(ident): errors.append('Unrelated exact item, reusable tool or decoy changed')
         tail = dict(before[ids['tailId']], amount=0)
@@ -392,6 +403,10 @@ def result_errors(ids, result, *, authority, native_receipt=None):
                     or not (0 < item['delta'] < seed['delta']) or result['stitched'] is not True
                     or {k:v for k,v in item.items() if k not in ('uses','delta')} != {k:v for k,v in seed.items() if k not in ('uses','delta')}):
                 errors.append('Native stitch, exact paid thread or separate-bag return differs')
+        elif case in ('music-explicit-equip', 'music-manual-transfer'):
+            expected = dict(before[ids['deviceId']], container='other' if case == 'music-manual-transfer' else 'root')
+            if after.get(ids['deviceId']) != expected:
+                errors.append('Explicit New Music equipment or manual destination was overwritten')
         elif case == 'music-disassemble':
             if ids['deviceId'] in after: errors.append('Exact New Music device survived disassembly')
             outputs = [row for ident,row in after.items() if ident not in before]
@@ -443,6 +458,9 @@ def loan_transfer_errors(row, ids, loans):
     return errors
 
 def evidence_errors(row, ids, selection):
+    if ids.get('case') == 'compost':
+        from .release_acceptance_verifier import compost_evidence_errors
+        return compost_evidence_errors(row, ids, selection)
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import evidence_errors as check
         return check(ids, row)
@@ -481,10 +499,15 @@ def evidence_errors(row, ids, selection):
                 or row['bodyProgress'] is not True or row['tailProgress'] is not True
                 or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
                 or type(row['editorTicks']) is not int or row['editorTicks'] <= 0
-                or type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 1
+                or type(duration) not in (int,float) or not math.isfinite(duration)
+                or (duration < 0 if case == 'music-manual-transfer' else duration <= 1)
                 or not row['actions']): errors.append('Native producer, exact started body, tail or editor control differs')
         loans = [ids['inputId']] + ([ids['threadId']] if case == 'medical-stitch' else [])
-        errors.extend(loan_transfer_errors(row, ids, loans))
+        if case in ('music-explicit-equip', 'music-manual-transfer'):
+            from .release_acceptance_verifier import music_evidence_errors
+            errors.extend(music_evidence_errors(row, ids))
+        else:
+            errors.extend(loan_transfer_errors(row, ids, loans))
         if row['diagnostics']['blocked']: errors.append('Native return retained blocked debt')
         if case == 'medical-disinfect' and selection['kind'] == 'mp':
             delay = row['inventoryDelay']; samples = delay['samples']; held = delay['held']; released = delay['released']
@@ -513,6 +536,9 @@ def verify(root, selection, catalog):
         root = Path(root); owner = (root / 'client1-launch.log').read_text(errors='replace')
         server = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else owner
         if receipts.records(owner, PREFIX, 'COMPLETE') != [dict(cases=selection['cases'])]: errors.append('Native completion missing or duplicated')
+        legacy = receipts.records(owner, PREFIX, 'LEGACY_PROFILE')
+        expected_legacy = [dict(contextMenu=False, forceOptionRegistered=False)] if selection.get('options', {}).get('legacy_force_reequip') else []
+        if legacy != expected_legacy: errors.append('Legacy profile migration witness missing, duplicate or unexpected')
         seeds = receipts.records(server, PREFIX, 'PREPARED'); results = receipts.records(server, PREFIX, 'AUTHORITY'); evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
         for rows in (seeds, results, evidence):
             if [row.get('case') for row in rows] != selection['cases']: errors.append('Native bank cases missing, duplicated or reordered')
@@ -520,6 +546,11 @@ def verify(root, selection, catalog):
         if selection['kind'] == 'mp' and 'medical-disinfect' in selection['cases']:
             if len(held) != 1 or len(released) != 1: errors.append('Native authority stat hold/release missing or duplicated')
         elif held or released: errors.append('Unexpected authority stat intervention')
+        compost_held = receipts.records(server, PREFIX, 'COMPOST_HELD')
+        compost_released = receipts.records(server, PREFIX, 'COMPOST_RELEASED')
+        expected_delay = [row['compostDelay'] for row in evidence if row.get('case') == 'compost' and selection.get('options', {}).get('compost_confirmation_delay')]
+        if compost_held != [row['held'] for row in expected_delay] or compost_released != [row['released'] for row in expected_delay]:
+            errors.append('Client and authority delayed compost receipts differ or are missing')
         for event in ('CUT_PAID', 'CUT_RETAINED'):
             if receipts.records(server, PREFIX, event) != [row['paid'] for row in evidence if row['case'] == 'cut-tree-stop']:
                 errors.append('Paid tree stop is missing a matching authority snapshot: ' + event)

@@ -510,8 +510,6 @@ for kind, presentation in pairs({
         modes = {[true] = prefix .. "stove_on", [false] = prefix .. "stove_off"}},
     PJCK_SequenceWaitAction = {key = prefix .. "wait", role = "preparation"},
     WMI_WaitForInvUpdate = {key = prefix .. "wait", role = "preparation"},
-    P4RestoreAction = {key = prefix .. "restore", role = "return", targets = {"item"}},
-    P4RestoreFloorAction = {key = prefix .. "return", role = "return", targets = {"item"}},
     NEQ_AttachAction = {key = prefix .. "attach", role = "preparation", targets = {"item"}},
     PZSTUninstallToGround = {key = prefix .. "uninstall_ground", targets = {"vehicle", "part"}},
 }) do

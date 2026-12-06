@@ -3,10 +3,12 @@ local F=require 'QueueModToolRestoration'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
+local Compost=require 'QueueCompostAcceptanceServer'
 local index,state,previous,pending=1,nil,nil,nil
 local statDelay
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function fail(player,reason)
+ Compost.cleanup()
  if statDelay then
   sendItemStats=statDelay.original
   if statDelay.held and not statDelay.released then statDelay.original(statDelay.item)end
@@ -43,6 +45,7 @@ end
 Events.OnClientCommand.Add(function(module,command,player,args)
  if module~='ModToolRestorationTest'then return end
  local ok,reason=pcall(function()
+  if command=='CompostObserved'then Compost.observe(player,args);return end
   if command=='RemoveRepairStorage'then
    assert(state and state.player==player and state.ids.case=='repair-world-removed'
     and args.case==state.ids.case and not pending and not state.removedRepairStorage,'unexpected repair crate removal')
@@ -83,6 +86,8 @@ local function groupedSnapshots()
  state.groupedPaid[ordinal]=row;raw('GROUPED_PAID',row);sendServerCommand(state.player,'ModToolRestorationTest','GroupedPaid',row)
 end
 Events.OnTick.Add(function()
+ local compostOK,compostError=pcall(Compost.poll,raw)
+ if not compostOK then if state then fail(state.player,compostError)end;return end
  if state and state.pollBloodDrain then
   local ok,reason=pcall(state.pollBloodDrain,state)
   if not ok then state.pollBloodDrain=nil;fail(state.player,reason);return end
@@ -95,7 +100,7 @@ Events.OnTick.Add(function()
   assert(getTimestampMs()-pending.since<25000,'mod tool authority timeout '..pending.command)
   if pending.command=='Prepare'then
    local proof=P.poll(pending.arrival);if not proof then return end
-   state=F.prepare(player,pending.case,pending.target,proof,previous);previous=nil;installStatDelay();raw('PREPARED',state.ids);sendServerCommand(player,'ModToolRestorationTest','Prepared',state.ids);pending=nil
+   state=F.prepare(player,pending.case,pending.target,proof,previous);previous=nil;installStatDelay();Compost.install(state,config,raw);raw('PREPARED',state.ids);sendServerCommand(player,'ModToolRestorationTest','Prepared',state.ids);pending=nil
   else
    local value=F.verify(state)
    if not value then

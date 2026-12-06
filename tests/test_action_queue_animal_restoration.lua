@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(kind,client,options)
     options=options or {}
-    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(client,{p4=false,carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -136,7 +136,7 @@ local function fixture(kind,client,options)
         end
     end
     local inventoryProducer=e.AnimalContextMenu.onButcherAnimalFromInv
-    assert((restoration.install()==true)==(not options.provider),'incorrect animal provider')
+    assert(restoration.install()==true,'animal restoration did not bind')
     assert(e.AnimalContextMenu.onButcherAnimalFromInv==inventoryProducer,'inventory drop-only variant gained knife restoration')
     if kind=='ground'then e.AnimalContextMenu.onButcherAnimal(body,p,knife)
     elseif kind=='bleed' then e.ISButcherHookUI.onBleedAnimal(ui)
@@ -245,8 +245,6 @@ for _,client in ipairs({false,true})do
         'cut with no native drain incorrectly returned the knife')
     local blocked=fixture('ground',client,{unreachable=true});drain(blocked)
     assert(not blocked.bodies and blocked.knife.container==blocked.source,'failed approach borrowed a knife')
-    local provider=fixture('ground',client,{provider=true});drain(provider)
-    assert(provider.knife.container==provider.inventory and provider.player.primary==provider.knife,'disabled provider restored a native knife')
     local ambiguous=fixture('ground',client,{ambiguous=true});drain(ambiguous,true);ambiguous.step()
     expireUnpaid(ambiguous)
     assert(ambiguous.knife.container==ambiguous.inventory and ambiguous.player.primary==ambiguous.knife,

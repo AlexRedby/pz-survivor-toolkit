@@ -115,7 +115,6 @@ local function bind(menu,method,profile)
     menu[method]=wrapper
 end
 function Ground.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister') then return end
     local menu=ISWorldObjectContextMenu
     if not menu or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)

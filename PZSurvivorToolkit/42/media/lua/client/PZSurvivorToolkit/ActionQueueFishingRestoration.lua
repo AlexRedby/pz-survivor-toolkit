@@ -328,7 +328,6 @@ local function run(e,callback,...)
     return unpack(results,2)
 end
 function FishingReturn.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')then return false end
     local menu=ISInventoryPaneContextMenu
     if not menu or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()then return false end
     if not installed then
@@ -430,7 +429,7 @@ function FishingReturn.install()
                     return Toolkit.ActionQueueOperations.run(run,e,callback,player,rod,item,...)
                 end
                 menu[method]=wrapper
-                local watch=Proof.captureBindings({{owner=_G,keys={'ISInventoryPaneContextMenu',spec.body,'P4TidyUpMeister'}},
+                local watch=Proof.captureBindings({{owner=_G,keys={'ISInventoryPaneContextMenu',spec.body}},
                     {owner=class,keys=methods},{owner=menu,keys={'equipWeapon','transferIfNeeded',method}}})
                 binding.current=function()return watch and watch()and menu[method]==wrapper end
                 binding.wrapper=wrapper;bindings[method]=binding

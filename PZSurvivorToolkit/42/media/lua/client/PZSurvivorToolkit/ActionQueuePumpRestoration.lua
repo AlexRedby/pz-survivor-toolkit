@@ -98,7 +98,7 @@ end
 function Pump.install()
     if installed then return true end
     local menu,class=ISWorldObjectContextMenu,ISTakeFuel
-    if not menu or not class or P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
+    if not menu or not class
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(menu,'onTakeFuelNew')
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
@@ -131,7 +131,7 @@ function Pump.install()
     if not isClient() and not isServer() then class.update=observeDepletion(update) end
     menu.onTakeFuelNew=wrapper
     local watch=Proof.captureBindings({
-        {owner=_G,keys={'P4TidyUpMeister','ISWorldObjectContextMenu','ISTakeFuel','ISInventoryPaneContextMenu',
+        {owner=_G,keys={'ISWorldObjectContextMenu','ISTakeFuel','ISInventoryPaneContextMenu',
             'ISInventoryTransferUtil','luautils'}},
         {owner=menu,keys={'onTakeFuelNew','transferIfNeeded'}},
         {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}},

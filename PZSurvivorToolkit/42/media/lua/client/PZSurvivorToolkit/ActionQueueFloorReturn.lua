@@ -8,10 +8,6 @@ Toolkit.ActionQueueFloorReturn = Floor
 local ticketKey, pickupKey, commandKey, access = {}, {}, {}, {}
 local observerReady, readLine
 
-local function withoutP4()
-    return P4TidyUpMeister == nil and not getActivatedMods():contains('P4TidyUpMeister')
-end
-
 local function originalRead(callback)
     if not Proof.closure(callback, 'ISInventoryPaneContextMenu.lua') then return false end
     if readLine == nil then
@@ -117,7 +113,7 @@ function Floor.trackPickup(action, handle)
     if not token or sealed(action, pickupKey) or action.Type ~= 'ISInventoryTransferAction' or not item or not source
         or source:getType() ~= 'floor' or action.destContainer ~= actor:getInventory() or item:getContainer() ~= source
         or source ~= ISInventoryPage.GetFloorContainer(actor:getPlayerNum())
-        or not withoutP4() or not installObserver() then return end
+        or not installObserver() then return end
     local world = item:getWorldItem()
     local square = world and world:getSquare()
     if not square or world:getItem() ~= item or not square:getWorldObjects():contains(world) then return end
@@ -132,7 +128,7 @@ function Floor.placement(actor, ticket, class, native)
     ticket.used = true
     local item = rootItem(ticket)
     if not item or ticket.actor ~= actor or actor:isDead() or item:isFavorite()
-        or actor:isEquipped(item) or not withoutP4() then return end
+        or actor:isEquipped(item) then return end
     if not ticket.paid or ISTimedActionQueue.queues[actor] ~= ticket.queue
         or (ticket.queue.toolkitOperationGeneration or 0) ~= ticket.generation then
         retained(actor, item)

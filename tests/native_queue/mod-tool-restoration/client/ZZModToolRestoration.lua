@@ -2,6 +2,7 @@ require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'ISUI/ISInventoryPaneContextMenu'
 local F=require 'QueueModToolRestoration'
 local Medical=require 'QueueMedicalMusicRestorationClient'
+local Compost=require 'QueueCompostAcceptanceClient'
 local Field=require 'QueueFieldRestorationClient'
 local Fishing=require 'QueueFishingRestorationClient'
 local Farming=require 'QueueFarmingRestorationClient'
@@ -13,7 +14,7 @@ local config=require 'QueueTestSelection'
 local T=PZSurvivorToolkit
 local Operations=require 'PZSurvivorToolkit/ActionQueueOperations'
 local index,phase,started,ready,done=1,'prepare',false,false,false
-local ids,state,authority,previous,receipt,placing,placement,proof,quiet,evidence,bodyAction,bodyReceipt,delay
+local ids,state,authority,previous,receipt,placing,placement,proof,quiet,evidence,bodyAction,bodyReceipt,delay,compostDelay
 local since=getTimestampMs()
 local transfers,transferRows={},{}
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
@@ -22,6 +23,7 @@ local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
     local case=ids.case
+    if case=='compost'then return Compost end
     if case:match('^cut%-') then return require 'QueueVegetationStopClient' end
     if case:match('^archery%-') then return require 'QueueArcheryRestorationClient' end
     if case:match('^cart%-') then return require 'QueueCartRestorationClient' end
@@ -80,6 +82,11 @@ local function transferWitness(action,boundary,succeeded)
  elseif boundary=='finish-perform'then
   row.performed=succeeded==true and action.action~=nil and row.nativeRef==tostring(action.action)
   row.finishSourceCount=directCount(action.srcContainer,row.itemId);row.finishDestinationCount=directCount(action.destContainer,row.itemId)
+  if ids and ids.case=='music-manual-transfer'and row.itemId==ids.deviceId and row.performed
+   and row.startedSourceCount==1 and row.startedDestinationCount==0 and row.finishSourceCount==0 and row.finishDestinationCount==1 then
+   bodyAction=action;evidence.bodyProgress=true;evidence.bodyDuration=action.maxTime;evidence.bodyItemId=row.itemId
+   evidence.bodyProgressSource='exact-native-transfer-perform'
+  end
  end
 end
 assert(T.ActionQueueLifecycle.registerObserver('fixture-mod-tool-transfers',{
@@ -141,10 +148,16 @@ Events.OnTick.Add(function()
    if isClient()~=(config.kind=='mp')or isClient()and(player:getOnlineID()<0 or player:getUsername()~='client1')then return end
    assert(not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister'),'mod tool own-return provider required')
    assert(not player:isTimedActionInstant(),'ordinary native action durations required')
+   if config.options.legacy_force_reequip then
+    local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit')
+    assert(options:getOption('ForceReequip')==nil and not T.Settings.restorationContextMenu(),'legacy restoration profile did not migrate')
+    raw('LEGACY_PROFILE',{contextMenu=false,forceOptionRegistered=false})
+   end
    PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(wantedEditor())
    player:setGhostMode(true);player:setAutoDrink(false);getCore():setOptionAutoDrink(false);getCore():setOptionPauseOnFocusloss(false)
    if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end
    delay=require('QueueMedicalOutcomeDelay').install(config,{current=function()return state,evidence,bodyAction,bodyReceipt end,queue=q,snapshot=function()return F.snapshot(state)end})
+   compostDelay=Compost.install(config,{current=function()return state,evidence,bodyAction,bodyReceipt end,queue=q})
    ready=true
   end
   if phase=='prepare'and config.cases[index]:match('^repair%-')then
@@ -181,11 +194,12 @@ Events.OnTick.Add(function()
    end
    local module=clientModule();if module.tick then module.tick(state,evidence,q())end
    if delay then delay.poll()end
+   if compostDelay then compostDelay.poll()end
    if not empty()then quiet=nil;return end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1000 then return end
    if not animalCase() and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.bodyProgress,'native mod tool body did not progress')end
    if not animalCase() and string.sub(ids.case,1,6)~='towel-'and not Fishing.cancel(ids.case)and not Farming.cancel(ids.case)and not require('QueueFirearmRestoration').stopStage(ids.case)and not require('QueueWeaponUpgradeRestoration').stopStage(ids.case)then assert(evidence.tailProgress,'native independent tail did not progress')end
-   if module.done and module.done(state,evidence,bodyAction,bodyReceipt)==false then return end;if delay then delay.complete()end
+   if module.done and module.done(state,evidence,bodyAction,bodyReceipt)==false then return end;if delay then delay.complete()end;if compostDelay then compostDelay.complete()end
    evidence.diagnostics=diagnostics();raw('SETTLEMENT',{case=ids.case,diagnostics=evidence.diagnostics})
    assert(#T.ActionQueueSettlement.blockedReturns(player)==0,'mod tool return left blocked debt')
    phase='receipt';since=getTimestampMs();request('Verify')

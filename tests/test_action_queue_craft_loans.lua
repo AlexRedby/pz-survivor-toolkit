@@ -116,7 +116,6 @@ for _,opts in ipairs({{consume=true},{kind='food'},{kind='drainable'},{kind='con
 end
 local worldItem,worldSelection=tool(6,{world=true})
 assert(Loans.capture(player,body,{worldSelection},list({worldItem}))==nil)
-p4=true;assert(Loans.capture(player,body,selected,kept)==nil);p4=false
 enabled=false;assert(Loans.capture(player,body,selected,kept)==nil);enabled=true
 player.disorganized=true;assert(Loans.capture(player,body,selected,kept)==nil);player.disorganized=false
 local old=policy.matchesNative

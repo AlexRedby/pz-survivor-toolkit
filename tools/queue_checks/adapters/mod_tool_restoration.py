@@ -9,7 +9,7 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'mod-tool-restoration'
 PREFIX = '[MOD_TOOL_RESTORATION] '
-CASES = ['medical-disinfect', 'medical-stitch', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'upgrade-remove-bulk', 'upgrade-install-stop-pickup-force', 'upgrade-install-stop-prep', 'upgrade-install-stop-body', 'upgrade-remove-bulk-stop-prep', 'upgrade-remove-bulk-stop-body', 'upgrade-remove-bulk-stop-second', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-rack-eject-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-body', 'firearm-insert-stop-rack']
+CASES = ['medical-disinfect', 'medical-stitch', 'music-explicit-equip', 'music-manual-transfer', 'music-disassemble', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'upgrade-remove-bulk', 'upgrade-install-stop-pickup-force', 'upgrade-install-stop-prep', 'upgrade-install-stop-body', 'upgrade-remove-bulk-stop-prep', 'upgrade-remove-bulk-stop-body', 'upgrade-remove-bulk-stop-second', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-rack-eject-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-body', 'firearm-insert-stop-rack']
 
 
 CASES += ['worksite-build', 'worksite-grass', 'worksite-plumbing', 'worksite-barricade', 'worksite-grave', 'worksite-ore', 'worksite-demolition', 'worksite-metal-control', 'worksite-metal']
@@ -26,6 +26,7 @@ CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop']
+CASES += ['compost']
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
@@ -40,6 +41,9 @@ def validate(selection):
             or selection.get('clients') != 1 or type(selection.get('clients')) is not int
             or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
             or type(options.get('queue_editor_enabled', True)) is not bool
+            or type(options.get('legacy_force_reequip', False)) is not bool
+            or type(options.get('compost_confirmation_delay', False)) is not bool
+            or options.get('compost_confirmation_delay') and (selection['kind'] != 'mp' or 'compost' not in cases)
             or options.get('world_template') or options.get('seed_run')
             or selection['kind'] == 'mp' and options.get('mp_host') is not True):
         raise ValueError('Mod tool restoration requires ordered fresh SP/menu Host cases, selected pack without P4 and a boolean editor setting')
@@ -50,8 +54,9 @@ def sources(project, selection):
     return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'animal-fixes/shared/QueueAnimalFixSetup.lua',
             root / 'support/QueueEnergyPlacement.lua',
-            root / 'support/QueuePreflight.lua', *([root / SUITE / 'java/Main.java'] if _towel_cases(selection) else []),
+            root / 'support/QueuePreflight.lua', root / 'consumable-restoration/shared/QueueConsumableRestoration.lua', *([root / SUITE / 'java/Main.java'] if _towel_cases(selection) else []),
             Path(__file__), Path(__file__).with_name('razor_restoration.py'),
+            Path(__file__).with_name('consumable_restoration.py'),
             *verifier_sources(project, selection)]
 
 
@@ -97,7 +102,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for relative in ['startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua',
-                         'health/shared/QueueHealthEvents.lua','animal-fixes/shared/QueueAnimalFixSetup.lua']:
+                         'health/shared/QueueHealthEvents.lua','animal-fixes/shared/QueueAnimalFixSetup.lua',
+                         'consumable-restoration/shared/QueueConsumableRestoration.lua']:
             source = root / relative
             shutil.copy2(source, lua / source.parent.name / source.name)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
@@ -113,7 +119,10 @@ def complete(selection, role, text):
 
 def verifier_sources(project, selection):
     return [Path(__file__).with_name('mod_tool_restoration_verifier.py'), Path(receipts.__file__),
+            Path(__file__).with_name('consumable_restoration_verifier.py'),
+            Path(__file__).with_name('release_acceptance_verifier.py'),
             Path(project) / 'tests/test_queue_mod_tool_restoration.py',
+            Path(project) / 'tests/test_queue_release_acceptance.py',
             Path(__file__).with_name('field_restoration_verifier.py'),
             Path(__file__).with_name('worksite_restoration_verifier.py'),
             Path(__file__).with_name('worksite_build_verifier.py'),
@@ -151,3 +160,8 @@ def verifier_sources(project, selection):
 def verify(root, selection, catalog):
     from ..provenance import run_verifier
     return run_verifier(Path(__file__).with_name('mod_tool_restoration_verifier.py'), __package__, root, selection, catalog)
+
+
+def mode_mod_options(selection):
+    from .consumable_restoration import mode_mod_options as legacy_profile
+    return legacy_profile(selection)

@@ -66,8 +66,7 @@ end
 
 local function install()
     local menu, policy = ISWorldObjectContextMenu, Toolkit.ActionQueuePolicy
-    if not menu or not policy or not Toolkit.ActionQueueLifecycle or P4TidyUpMeister
-        or getActivatedMods():contains('P4TidyUpMeister') or not Collect.supported() then return end
+    if not menu or not policy or not Toolkit.ActionQueueLifecycle or not Collect.supported() then return end
     local original, equip = menu.onGetCompost, menu.equip
     if not Proof.closure(original,'ISWorldObjectContextMenu.lua') or not Proof.closure(equip,'ISWorldObjectContextMenu.lua')
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true) then return end

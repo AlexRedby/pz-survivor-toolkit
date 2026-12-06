@@ -92,9 +92,9 @@ local function paid(action,target,snapshot)
     return true
 end
 local function install(mode,owner,key,class,mod,menuFile,line,menuHash,bodyHash,serverFile,serverHash)
-    if installed[mode] or not owner or not class or P4TidyUpMeister or type(getFirstLineOfClosure)~='function' then return end
+    if installed[mode] or not owner or not class or type(getFirstLineOfClosure)~='function' then return end
     local mods=getActivatedMods()
-    if not mods or not mods:contains(mod) or mods:contains('P4TidyUpMeister') then return end
+    if not mods or not mods:contains(mod) then return end
     local callback=Proof.own(owner,key)
     local bodyFile=class.Type..'.lua'
     if not Proof.closure(callback,menuFile) or getFirstLineOfClosure(callback)~=line
@@ -160,7 +160,7 @@ local function install(mode,owner,key,class,mod,menuFile,line,menuHash,bodyHash,
     end
     owner[key]=wrapper
     local watch=Proof.captureBindings({{owner=owner,keys={key}},{owner=class,keys=methods},
-        {owner=_G,keys={'P4TidyUpMeister','ISVehicleMechanics','ISVehicleMenu','ISVehiclePartMenu','ISWorldObjectContextMenu',class.Type}},
+        {owner=_G,keys={'ISVehicleMechanics','ISVehicleMenu','ISVehiclePartMenu','ISWorldObjectContextMenu',class.Type}},
         {owner=ISVehiclePartMenu,keys={'toPlayerInventory'}},{owner=ISWorldObjectContextMenu,keys={'equip'}},
         {owner=Toolkit,keys={'ActionQueueWorldScrap'}},{owner=Toolkit.ActionQueueWorldScrap,keys={'vroRepair'}}})
     binding.current=function() return owner[key]==wrapper and watch and watch() end

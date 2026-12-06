@@ -414,9 +414,9 @@ class CoverageConsumerTests(unittest.TestCase):
         name = 'test_action_queue_smart_radial_alarm.lua'
         source = Path(__file__).with_name(name).read_text()
         for changed in (
-                source.replace("local checks={'radial-contract','p4-controls'}", "local checks=makeIds()", 1),
+                source.replace("local checks={'radial-contract'}", "local checks=makeIds()", 1),
                 source.replace('    return\nend', 'end', 1),
-                source.replace('Native, P4 and Smart Radial Workshop sources are required.', '   ', 1)):
+                source.replace('Native and Smart Radial Workshop sources are required.', '   ', 1)):
             self.assertNotEqual(changed, source)
             with self.assertRaises(AssertionError):
                 self.assert_receipts(name, changed, run_tests.SOURCE_CHECKS[name])

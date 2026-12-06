@@ -1,4 +1,4 @@
--- P4 owns grooming while present. Otherwise observe tools selected by the native menu.
+-- Observe tools selected by the native grooming menu.
 local Toolkit = PZSurvivorToolkit
 local Hand = require 'PZSurvivorToolkit/ActionQueueHandRestoration'
 local Heavy = require 'PZSurvivorToolkit/ActionQueueHeavyPickup'
@@ -292,7 +292,7 @@ function Razor.finish(episode)
 end
 
 if Events and Events.OnGameStart then Events.OnGameStart.Add(function()
-    if P4TidyUpMeister == nil and not getActivatedMods():contains('P4TidyUpMeister') then Razor.install() end
+    Razor.install()
 end) end
 
 return Razor

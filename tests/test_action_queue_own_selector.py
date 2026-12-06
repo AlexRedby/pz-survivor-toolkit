@@ -1,6 +1,6 @@
 """Actual Java compiler output and the own-intent UI selector source contract.
 
-Set PZ_GAME, PZ_JDK, PZ_CLEANUI_PANE and PZ_P4_SOURCE for the installed-source check.
+Set PZ_GAME, PZ_JDK and PZ_CLEANUI_PANE for the installed-source check.
 The native compiler only compiles Lua; gameplay runs in the existing offline model.
 """
 import hashlib
@@ -45,11 +45,11 @@ public final class OwnSelectorCompilerProbe {
 
 class OwnSelectorCompiler(unittest.TestCase):
     def test_actual_transformed_selector_retires_only_its_prior_native_loan(self):
-        inputs = [os.environ.get(name) for name in ('PZ_GAME', 'PZ_JDK', 'PZ_CLEANUI_PANE', 'PZ_P4_SOURCE')]
+        inputs = [os.environ.get(name) for name in ('PZ_GAME', 'PZ_JDK', 'PZ_CLEANUI_PANE')]
         if not all(inputs):
-            self.skipTest('Set PZ_GAME, PZ_JDK, PZ_CLEANUI_PANE and PZ_P4_SOURCE for actual compiler inputs')
+            self.skipTest('Set PZ_GAME, PZ_JDK and PZ_CLEANUI_PANE for actual compiler inputs')
         from lupa.lua51 import LuaRuntime
-        game, jdk, pane, p4 = map(Path, inputs)
+        game, jdk, pane = map(Path, inputs)
         jar = game / 'projectzomboid.jar'
         patches = ROOT / 'JavaPatches/build/PZToolkitJavaPatches/42/media/java/PZToolkitJavaPatches.jar'
         self.assertTrue(patches.is_file(), 'Build Java Patches before testing its actual compiler transform')
@@ -72,7 +72,6 @@ class OwnSelectorCompiler(unittest.TestCase):
             values = lua.globals()
             values.ProjectRoot = str(ROOT)
             values.NativeActionRoot = str(game / 'media/lua')
-            values.NativeP4TidySource = str(p4)
             values.CleanUIInventoryPaneSource = pane.read_text()
             values.CleanUIInventoryContextMenuSource = (pane.parent / 'ISInventoryPaneContextMenu.lua').read_text()
             values.CleanUIInventoryPaneCompiledSource = output.read_text()
@@ -83,7 +82,7 @@ class OwnSelectorCompiler(unittest.TestCase):
             self.assertNotEqual(values.CleanUIInventoryPaneCompiledSource, values.InvalidCompilerNamespaceSource)
             lua.execute('''
                 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-                local f=create(false,{p4=false,carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
+                local f=create(false,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
                     cleanUIContextSource=CleanUIInventoryContextMenuSource,
                     cleanUISelectorCompiledSource=InvalidCompilerNamespaceSource})
                 f.env.ISInventoryPaneContextMenu.onWringClothing({f.garment(714,f.inventory)},0)

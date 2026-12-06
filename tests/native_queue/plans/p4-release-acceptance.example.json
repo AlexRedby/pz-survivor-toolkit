@@ -1,0 +1,46 @@
+{
+  "game": "/path/to/game/Java",
+  "jdk": "/path/to/jdk",
+  "workshop": [
+    "/path/to/steamapps/workshop/content/108600"
+  ],
+  "options": {
+    "require_native_requests": true,
+    "preload_toolkit_fonts": true,
+    "queue_editor_enabled": true,
+    "desktop_mode": "auto",
+    "window_size": [
+      800,
+      600
+    ]
+  },
+  "resources": {
+    "exclusive": true
+  },
+  "jobs": [
+    {
+      "id": "release-sp",
+      "suite": "mod-tool-restoration",
+      "case": "music-explicit-equip,music-manual-transfer,music-disassemble,towel-stop,compost",
+      "kind": "sp",
+      "mode": "toolkit",
+      "timeout": 650,
+      "options": {
+        "legacy_force_reequip": true
+      }
+    },
+    {
+      "id": "release-host",
+      "suite": "mod-tool-restoration",
+      "case": "music-explicit-equip,music-manual-transfer,music-disassemble,towel-stop,compost",
+      "kind": "mp",
+      "mode": "toolkit",
+      "timeout": 650,
+      "options": {
+        "legacy_force_reequip": true,
+        "mp_host": true,
+        "compost_confirmation_delay": true
+      }
+    }
+  ]
+}

@@ -135,8 +135,7 @@ local function bind(owner,key,profile,mains)
     bindings[key]=binding
 end
 function Construction.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local world=ISWorldObjectContextMenu
     if not world or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')

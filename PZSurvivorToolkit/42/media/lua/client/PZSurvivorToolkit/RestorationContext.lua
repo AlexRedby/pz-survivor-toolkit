@@ -3,7 +3,7 @@ local Toolkit = PZSurvivorToolkit
 
 local function available(actor)
     return actor and getSpecificPlayer(actor:getPlayerNum()) == actor
-        and P4TidyUpMeister == nil and Toolkit.Settings.restorationContextMenu()
+        and Toolkit.Settings.restorationContextMenu()
 end
 
 local function setRestoration(actor, enabled)
@@ -16,7 +16,7 @@ local function setRestoration(actor, enabled)
         state = {}
         data.P4TidyUpMeister = state
     end
-    -- Keep the saved character preference readable in both mod configurations.
+    -- Keep the saved character preference in its existing slot.
     state.doNotReequip = not enabled
     actor:transmitModData()
 end
@@ -38,7 +38,7 @@ Events.OnFillWorldObjectContextMenu.Add(fill)
 -- halo output stay outside the transfer and its acknowledgement bookkeeping.
 function Toolkit.restorationFeedback(actor, key, fullType)
     local level = Toolkit.Settings.restorationDebugLevel()
-    if level < 2 or P4TidyUpMeister ~= nil then return end
+    if level < 2 then return end
     print("[PZ Survivor Toolkit] " .. getText(key, fullType))
     if level == 3 and actor:isLocalPlayer() then
         HaloTextHelper.addText(actor, getText(key, getItemNameFromFullType(fullType)))

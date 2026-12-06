@@ -45,6 +45,10 @@ function F.snapshot(s)
 end
 function F.dispose(s)
  assert(s.verified,'unverified medical/music cleanup');local root=s.player:getInventory()
+ if s.ids.case=='music-explicit-equip'then
+  assert(s.player:getPrimaryHandItem()and s.player:getPrimaryHandItem():getID()==s.ids.deviceId,'explicit New Music hand changed before cleanup')
+  s.player:setPrimaryHandItem(nil);if isServer()then sendEquip(s.player)end
+ end
  assert(not s.player:getPrimaryHandItem()and not s.player:getSecondaryHandItem(),'restored hands differ')
  local bag=assert(F.find(s.player,s.ids.bagId));local other=assert(F.find(s.player,s.ids.otherBagId))
  s.player:removeWornItem(bag,false);s.player:removeWornItem(other,false)
@@ -75,7 +79,7 @@ function F.prepare(player,case,target,proof)
   add('decoyId','Base.SutureNeedle',root)
  else
   add('inputId','Base.Screwdriver',bag:getItemContainer());add('decoyId','Base.Screwdriver',other:getItemContainer())
-  local device=add('deviceId','NewMusic.WalkmanBlue',root)
+  local device=add('deviceId','NewMusic.WalkmanBlue',case=='music-disassemble'and root or bag:getItemContainer())
   local profile=assert(NMDeviceProfiles.getForItem(device));local state=NMDeviceState.ensure(device,profile)
   state.isOn=false;state.desiredIsOn=false;state.batteryPresent=false;state.batteryCharge=0
   state.mediaFullType=nil;state.mediaEjectFullType=nil;state.headphoneItemFullType=nil
@@ -100,7 +104,7 @@ function F.prepare(player,case,target,proof)
  elseif case=='medical-stitch'then
   assert(rows[ids.threadId].container=='other'and rows[ids.threadId].uses>1 and ids.baseline.deep and not ids.baseline.stitched,'separate-bag needle/thread baseline differs')
  else
-  assert(rows[ids.deviceId].type=='NewMusic.WalkmanBlue'and rows[ids.deviceId].container=='root','native New Music device baseline differs')
+  assert(rows[ids.deviceId].type=='NewMusic.WalkmanBlue'and rows[ids.deviceId].container==(case=='music-disassemble'and'root'or'bag'),'native New Music device baseline differs')
  end
  return s
 end
@@ -110,7 +114,8 @@ function F.resolve(player,ids)
  if getTimestampMs()-resolveLoggedAt>3000 then resolveLoggedAt=getTimestampMs();print('[MOD_TOOL_RESTORATION] RESOLVE_WAIT '..J.encode({case=ids.case,baseline=ids.baseline,actual=F.snapshot(s)or false}))end
 end
 function F.verify(s)
- local value=F.snapshot(s);if not value or not value.worn or not value.otherWorn or value.primary~=false or value.secondary~=false then return end
+ local value=F.snapshot(s);local primary=s.ids.case=='music-explicit-equip'and s.ids.deviceId or false
+ if not value or not value.worn or not value.otherWorn or value.primary~=primary or value.secondary~=false then return end
  local ids=s.ids;local rows,before={},{};for _,v in ipairs(value.items)do rows[v.id]=v end
  for _,v in ipairs(ids.baseline.items)do before[v.id]=v end
  local input,tail=rows[ids.inputId],rows[ids.tailId]
@@ -120,6 +125,10 @@ function F.verify(s)
   if math.abs(input.amount-.15)>.0001 or not value.alcohol or #value.items~=#ids.baseline.items then return end
  elseif ids.case=='medical-stitch'then
   local thread=rows[ids.threadId];if not thread or thread.container~='other'or thread.uses~=before[ids.threadId].uses-1 or not value.stitched or #value.items~=#ids.baseline.items then return end
+ elseif ids.case=='music-explicit-equip'or ids.case=='music-manual-transfer'then
+  local expected={};for key,item in pairs(before[ids.deviceId])do expected[key]=item end
+  expected.container=ids.case=='music-manual-transfer'and'other'or'root'
+  if not F.same(rows[ids.deviceId],expected)or not F.same(input,before[ids.inputId])or #value.items~=#ids.baseline.items then return end
  else
   if rows[ids.deviceId]or not F.same(input,before[ids.inputId])then return end
   local scrap=0;for _,v in ipairs(value.items)do if not before[v.id]and v.type=='Base.ElectronicsScrap'and v.container=='root'then scrap=scrap+1 end end

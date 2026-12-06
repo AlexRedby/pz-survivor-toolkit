@@ -152,8 +152,7 @@ end
 function Upgrades.queueAttachments(actor,entries)
     local binding,scrap=removalBinding,Toolkit.ActionQueueWorldScrap
     local inventory=actor and actor:getInventory()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not binding or not binding.current() or not scrap or not scrap.weaponUpgradeBatch
+    if not binding or not binding.current() or not scrap or not scrap.weaponUpgradeBatch
         or not inventory or not Toolkit.Settings.automaticRestoration(actor) then return false end
     local target={actor=actor,inventory=inventory,weapons={},bodies={}}
     local selectedParts,seen={},{}
@@ -216,8 +215,7 @@ function Upgrades.queueAttachments(actor,entries)
 end
 
 function Upgrades.install()
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister')
-        or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
+    if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local menu=ISInventoryPaneContextMenu
     local role
     if Proof.matches(menuPath,3980587789) then role=4

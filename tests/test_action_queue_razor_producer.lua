@@ -80,8 +80,6 @@ local function fixture(change)
    local b=source:find('\n',at,true)or #source+1;local s=source:sub(at,b-1);at=b+1;return s
   end}
  end
- local selected=false;getActivatedMods=function()return {contains=function()return selected end}end
- P4TidyUpMeister=nil
  getModFileReader=function(_,path)
   local source=read(ProjectRoot..'/PZSurvivorToolkit/42/'..path);local at=1
   return {close=function()end,readLine=function()
@@ -137,8 +135,6 @@ local function fixture(change)
  if change=='metadata-throws'then getFirstLineOfClosure=function()error('metadata unavailable')end
  elseif change=='observer-throws'then consumer.observe=function()error('observer failed')end
  elseif change=='disabled'then enabled=false
- elseif change=='p4-selected'then selected=true
- elseif change=='p4-global'then P4TidyUpMeister={}
  elseif change=='root'then tool.container=root
  elseif change=='held'then actor.primary=tool;tool.container=root
  elseif change=='helper'then ISWorldObjectContextMenu.equip=function()end
@@ -147,13 +143,13 @@ local function fixture(change)
   ISTimedActionQueue.add=function(action)prior(action);if action.Type=='ISTrimBeard'then prior({Type='Unknown',character=actor})end end
  end
  wrapper(actor,'Moustache')
- return producer,finished,seen,queued,function()selected=true end,beltTools
+ return producer,finished,seen,queued,function()ISWorldObjectContextMenu.equip=function()end end,beltTools
 end
 local producer,finished,seen,queued,revoke=fixture()
 assert(#finished==1 and #seen==3 and #queued==3,'native menu/equip/transfer/trim chain was not qualified')
 assert(queued[1].Type=='ISInventoryTransferAction'and queued[2].Type=='ISEquipWeaponAction'and queued[3].Type=='ISTrimBeard')
 assert(not producer.owns(finished[1])and finished[1].source(),'synchronous ownership leaked or lasting source lease expired')
-revoke();assert(not finished[1].source(),'selected P4 retained lasting source lease')
+revoke();assert(not finished[1].source(),'replaced native equip helper retained lasting source lease')
 local _,beltFinished,beltSeen,beltNative,_,beltTools=fixture('belt')
 assert(#beltNative==2 and beltNative[1].Type=='ISEquipWeaponAction' and beltNative[1].fromHotbar
  and beltNative[2].Type=='ISTrimBeard','native belt grooming must equip and trim without a transfer')
@@ -172,7 +168,7 @@ assert(not beltTools.current(actor,tool),'a stale slot model must not qualify as
 local _,heldUses,heldPreparations,heldNative=fixture('held')
 assert(#heldUses==1 and heldUses[1].sharedUse and heldUses[1].body==heldNative[1] and #heldPreparations==0,
  'using a held tool creates no new pickup or equipment observation')
-for _,case in ipairs({'disabled','p4-selected','p4-global','root','helper','source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
+for _,case in ipairs({'disabled','root','helper','source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
  local _,done,_,native=fixture(case)
  assert(#done==0,'unsupported producer earned finish: '..case)
  assert(#native>=1,'fallback lost native work: '..case)

@@ -144,7 +144,7 @@ end
 function Parts.install()
     if installed then return true end
     local menu,world=ISVehiclePartMenu,ISWorldObjectContextMenu
-    if P4TidyUpMeister or getActivatedMods():contains('P4TidyUpMeister') or not menu or not world
+    if not menu or not world
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     if not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
@@ -208,7 +208,7 @@ function Parts.install()
     end
     for _,spec in ipairs(bindings) do
         spec.watch=Proof.captureBindings({
-            {owner=_G,keys={'P4TidyUpMeister','ISVehiclePartMenu',spec.body,'ISWorldObjectContextMenu','VehicleUtils','ISVehicleMechanics'}},
+            {owner=_G,keys={'ISVehiclePartMenu',spec.body,'ISWorldObjectContextMenu','VehicleUtils','ISVehicleMechanics'}},
             {owner=menu,keys={'onInstallPart','onUninstallPart','transferRequiredItems','equipRequiredItems','toPlayerInventory'}},
             {owner=spec.class,keys=methods},{owner=world,keys={'equip','transferIfNeeded'}},
             {owner=VehicleUtils,keys={'getItemScripts'}},

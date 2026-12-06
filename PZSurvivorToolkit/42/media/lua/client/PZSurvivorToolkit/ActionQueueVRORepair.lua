@@ -194,8 +194,8 @@ function Repair.install()
  local fixedStorage=adapters and adapters.fixedStorage
  if not Proof.closure(fixedStorage,'ActionQueueItemEditAdapters.lua')
   or not Proof.closure(adapters.worldContainer,'ActionQueueItemEditAdapters.lua')then return false end
- if P4TidyUpMeister or not vro or not menu or not scrap or not event or type(event.Remove)~='function'
-  or not getActivatedMods():contains('VehicleRepairOverhaul')or getActivatedMods():contains('P4TidyUpMeister')
+ if not vro or not menu or not scrap or not event or type(event.Remove)~='function'
+  or not getActivatedMods():contains('VehicleRepairOverhaul')
   or not Proof.closure(scrap.vroRepair,'ActionQueueWorldScrap.lua')or type(getFirstLineOfClosure)~='function'then return false end
  local mechanics=Proof.own(menu,'doPartContextMenu')
  local handler=vro.handlers and Proof.own(vro.handlers,'invMenu')
@@ -209,7 +209,7 @@ function Repair.install()
  })do if not Proof.matches('media/lua/'..entry[1],entry[2],'VehicleRepairOverhaul',true)then return false end end
  for _,key in ipairs(methods)do if not Proof.closure(class[key],'VRO_DoFixAction.lua')then return false end end
  local near=require 'VRO_NearbyInventory'
- local watch=Proof.captureBindings({{owner=_G,keys={'VRO','ISVehicleMechanics','P4TidyUpMeister','getFirstLineOfClosure','getActivatedMods'}},
+ local watch=Proof.captureBindings({{owner=_G,keys={'VRO','ISVehicleMechanics','getFirstLineOfClosure','getActivatedMods'}},
   {owner=vro,keys={'DoFixAction','handlers'}},{owner=class,keys=methods},
   {owner=near,keys={'stageBundlesThen','queueItemToPlayer','getEffectiveInventory'}},
   {owner=Toolkit,keys={'ActionQueueWorldScrap','ActionQueueItemEditAdapters'}},{owner=scrap,keys={'vroRepair'}},
@@ -221,7 +221,6 @@ function Repair.install()
   -- Outer mechanics decorators only produce UI. Exact native option and body
   -- proofs below own preparation; a later decorator may retain this observer.
   return watch()and vro.handlers.invMenu==inventoryWrapper
-   and P4TidyUpMeister==nil and getActivatedMods():contains('P4TidyUpMeister')==false
  end
  local function submenu(context,option)
   local sub=option.subOption
