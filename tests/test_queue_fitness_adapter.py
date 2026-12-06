@@ -481,11 +481,12 @@ class FitnessAdapterTests(unittest.TestCase):
 
     def test_p4_free_storage_requires_exact_pack_and_runtime_absence(self):
         pick = dict(self.selection, cases=['empty-restore'], options={'fitness_restoration_provider': 'native-returns'})
-        with self.assertRaises(ValueError):
-            fitness.validate(pick)
-        pick['mods'] = [mod for mod in fitness.MODS if mod != 'P4TidyUpMeister']
         fitness.validate(pick)
-        for changes in (dict(mods=pick['mods'][1:]), dict(cases=['storage-peer-pickup'])):
+        for changes in (
+            dict(mods=[*pick['mods'], 'P4TidyUpMeister']),
+            dict(mods=pick['mods'][1:]),
+            dict(cases=['storage-peer-pickup']),
+        ):
             with self.assertRaises(ValueError):
                 fitness.validate(dict(pick, **changes))
 
@@ -687,67 +688,6 @@ class FitnessAdapterTests(unittest.TestCase):
                 and on.generationBefore==6 and on.generationAfter==6 and on.actionRef==tostring(cleanup))
             editorCleanup(cleanup);assert(setCount==2)
             native=true;command.editorTransitions={};editorCleanup(cleanup);assert(setCount==2)
-        """)
-
-    def test_lua_editor_reenable_accepts_real_inherited_cleanup_without_root_marker(self):
-        try:
-            from lupa.lua51 import LuaRuntime
-        except ImportError:
-            self.skipTest('Lupa is required for the actual settlement cleanup topology')
-        lua=LuaRuntime();lua.globals().ProjectRoot=str(ROOT)
-        settlement_test=(ROOT/'tests/test_action_queue_settlement.lua').read_text()
-        # Reuse the real Settlement fixture, then retain an actual command and
-        # inherit its private proof into a native child through production code.
-        lua.execute(settlement_test[:settlement_test.index('-- Deferred native producers')]+"""
-            s=setup(false);T=PZSurvivorToolkit;Settlement=s.settlement
-            s.current.Type='ISFitnessAction'
-            T.ActionQueuePolicy.inspect=function()return {}end
-            T.ActionQueuePolicy.editUnchanged=function(q,snapshot)return q==s.queue and snapshot==s.queue end
-            T.ActionQueueOperations.invalidateQueue=function(q)
-                q.toolkitOperationGeneration=(q.toolkitOperationGeneration or 0)+1
-                for _,a in ipairs(q.queue)do a.toolkitQueueOperation.toolkitCancelled=true end
-            end
-            parent={Type='ISQueueActionsAction',character=s.player,toolkitQueueOperation=s.token,action={}}
-            s.settlement.register('test-earned-command',{retain=function(a)return a==parent end})
-            s.queue.queue={s.current,parent,s.tail}
-            local request={action=s.current,token=s.token}
-            assert(s.settlement.admitCancellation(s.queue,request,{allowed=true,first=1,snapshot=s.queue}))
-            s.queue.toolkitGroupCancel=request;s.token.toolkitCancelled=true;s.player.queueEnabled=false
-            s.settlement.invalidateEditor(s.queue)
-            assert(s.settlement.finish(s.queue,request,s.discard))
-            assert(s.settlement.isCleanup(parent)and s.settlement.requiredStep(parent))
-            s.settlement.completeCancellation(s.queue,s.current)
-            table.remove(s.queue.queue,1);s.queue.current=parent;s.queue.toolkitGroupCancel=nil
-            s.settlement.bindCancellation(parent)
-            child={Type='ISEquipWeaponAction',character=s.player,toolkitQueueOperation=parent.toolkitQueueOperation,
-                item=s.item(104,s.root),action={},isStarted=function()return true end}
-            assert(s.settlement.inheritCleanup(child,parent))
-            table.insert(s.queue.queue,2,child)
-            s.settlement.completeCancellation(s.queue,parent)
-            table.remove(s.queue.queue,1);s.queue.current=child;s.settlement.bindCancellation(child)
-            assert(not s.settlement.isCleanup(child)and s.settlement.requiredStep(child)and s.settlement.drainingAction(child),
-                'regression must exercise a real inherited child without its root cleanup marker')
-            native=false;tail=s.tail;state={ids={items={tail=100}}};command={editorTransitions={{}}}
-            case=function()return 'active-cancel-restore'end
-            config={options={fitness_editor_toggles={['active-cancel-restore']='reenable-during-cleanup'}}}
-            queue=function()return s.queue end
-            s.queue.indexOf=function(self,value)for i,a in ipairs(self.queue)do if a==value then return i end end;return -1 end
-            O={clock=function()return 1000 end};setCount=0
-            PZAPI={ModOptions={getOptions=function()return {getOption=function()return {
-                setValue=function(self,value)s.player.queueEnabled=value;setCount=setCount+1 end}end}end}}
-            raw=function()end
-        """)
-        source=(ROOT/'tests/native_queue/fitness/client/ZZFitnessQueue.lua').read_text()
-        start=source.index('local function editorToggle()');end=source.index('local function cancel(',start)
-        lua.execute(source[start:end].replace('local function ','function '))
-        lua.execute("""
-            editorCleanup(child)
-            assert(setCount==1 and s.player.queueEnabled and #command.editorTransitions==2,
-                'real inherited native cleanup failed to reenable the requested editor')
-            local witness=command.editorCleanupBoundary
-            assert(witness.requiredStep and witness.drainingAction and witness.actionRef==tostring(child)
-                and witness.nativeRef==tostring(child.action)and witness.tailRetained and not witness.requestRetained)
-            editorCleanup(child);assert(setCount==1,'one cleanup child toggled twice')
         """)
 
     def test_editor_raw_logs_must_match_and_precede_the_published_case(self):

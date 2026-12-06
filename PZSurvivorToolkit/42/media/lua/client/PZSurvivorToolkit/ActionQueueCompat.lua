@@ -15,7 +15,7 @@ local washWaterComplete
 local Compat = {}
 Toolkit.ActionQueueCompat = Compat
 local records = {}
-local classes, installed, sessions = {}, {}, {}
+local classes, installed = {}, {}
 local owners = {}
 local craftOwners = {}
 local projectCookConfig
@@ -32,12 +32,7 @@ local transferSourceSafe = true
 local reviewedTransferPerform, transferPerformGuard
 local containerHelpersUnchanged
 local washWalkHelper
-local tidyClassUnchanged, tidyActionUnchanged, tidyUnequipVariant
 local reviewedTransferClassUnchanged
-local tidyFloorPage, tidyFloorGetter
-local tidyFloorValid
--- Queued actions only; prune explicitly because Kahlua ignores weak-key modes.
-local repairedFloors = {}
 local Membership = require "PZSurvivorToolkit/ActionQueueMembership"
 local lifecycle = {"new", "isValid", "isValidStart", "waitToStart", "start", "update", "stop", "perform",
     "complete", "getDuration", "serverStart", "serverStop", "animEvent", "forceStop", "forceCancel"}
@@ -108,31 +103,14 @@ local sourceFiles = {
 local function pack(...) return {n = select("#", ...), ...} end
 
 function Compat.prune()
-    -- Sessions outlive their source actions for delayed Tidy restores. Only
-    -- their seen actions need queue membership, not the session/player keys.
-    local registries = {records, repairedFloors}
-    for _, session in pairs(sessions) do registries[#registries + 1] = session.seen end
-    local queued = Membership.find(registries)
+    -- Queued source actions only; Kahlua ignores weak-key modes.
+    local queued = Membership.find({records})
     for action in pairs(records) do if not queued[action] then records[action] = nil end end
-    for action in pairs(repairedFloors) do if not queued[action] then repairedFloors[action] = nil end end
-    for character, session in pairs(sessions) do
-        if character:isDead() or ISTimedActionQueue.queues[character] ~= session.queue
-            or (session.queue.toolkitOperationGeneration or 0) ~= session.generation then
-            Settlement.close(session)
-            sessions[character] = nil
-        else
-            Settlement.poll(session)
-            -- Delayed Tidy restores still need task/pickup history after the source action leaves the queue.
-            for action in pairs(session.seen) do if not queued[action] then session.seen[action] = nil end end
-        end
-    end
 end
 Events.OnTick.Add(Compat.prune)
 if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(function()
     worldGeneration = worldGeneration + 1
     for action in pairs(records) do records[action] = nil end
-    for action in pairs(repairedFloors) do repairedFloors[action] = nil end
-    for character, session in pairs(sessions) do Settlement.close(session); sessions[character] = nil end
 end) end
 
 -- getModFileReader resolves the selected B42 version, then common; no Workshop path is assumed.
@@ -177,8 +155,7 @@ end
 local function bindingDependencies()
     local result={}
     for _,specification in bindingEach({
-        {slot="ActionQueueSettlement",owner=Settlement,keys={"admittedPickupScope","refreshPickup","departure","pickupMatches","beforePickupMerge",
-            "beginPickup","finishPickup","refreshReturn","returnMatches","beginReturn","finishReturn","stopReturn"}},
+        {slot="ActionQueueSettlement",owner=Settlement,keys={"refreshReturn","returnMatches","beginReturn","finishReturn","stopReturn"}},
         {slot="ActionQueueOperations",owner=Operations,keys={"perform"}},
         {slot="ActionQueuePolicy",owner=bindingOwn(Toolkit,"ActionQueuePolicy"),keys={"matchesNative","isOrdinaryTransfer"}},
         {slot="Settings",owner=bindingOwn(Toolkit,"Settings"),keys={"actionQueue"}},
@@ -358,7 +335,7 @@ end
 
 -- BulkActions owns the stop delegate and optionally an empty completion that
 -- prevents merging. Validate those exact differences before admitting them
--- into Tidy's source proof; never call Policy.inspect from this binding check.
+-- into the native source proof; never call Policy.inspect from this binding check.
 local bulkTransferBinding
 local function ownedBulkStop(action, original)
     if getmetatable(action)~=ISInventoryTransferAction or action.Type~='ISInventoryTransferAction'then return false end
@@ -478,231 +455,6 @@ local function installCookBalance(class)
     end
     methods=snapshot(class)
     return true
-end
-
-local clothingSourceSafe
-local clothingMethods = {"isValid", "update", "start", "stop", "perform", "complete", "isAlreadyEquipped",
-    "getDuration", "stopSound", "isStopOnWalk"}
-local Clothing=require 'PZSurvivorToolkit/ActionQueueClothing'
-local clothingMeta=toolkitLuaMetatableMatches
-local clothingBindings=Clothing and Clothing.bindingsTrusted
-local ordinaryClothingItem=Clothing and Clothing.ordinaryClothingItem
-local ordinaryClothing=Clothing and Clothing.ordinaryClothing
-local clothingWornState=Clothing and Clothing.clothingWornState
-local nonnegativeFinite=Clothing and Clothing.nonnegativeFinite
-local displacedClothing=Clothing and Clothing.displacedClothing
-local ordinaryClothingWear=Clothing and Clothing.ordinaryClothingWear
-local clothingRemovalCapacity=Clothing and Clothing.clothingRemovalCapacity
-local clothingHelperSource
-local function nativeClothingMethods()
-    if type(clothingMeta)~="function" or type(Clothing)~="table" or not clothingMeta(Toolkit,nil)
-        or not clothingMeta(Clothing,nil) or Toolkit.ActionQueueClothing~=Clothing or Clothing.bindingsTrusted~=clothingBindings
-        or type(clothingBindings)~="function" or not clothingBindings() then return false end
-    if clothingHelperSource==nil then
-        clothingHelperSource=Proof.closure(clothingBindings,"ActionQueueClothing.lua")
-            and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",1576509318,"PZSurvivorToolkit",true)
-    end
-    if not clothingHelperSource then return false end
-    if clothingSourceSafe == nil then
-        clothingSourceSafe = Proof.matches("media/lua/shared/TimedActions/ISWearClothing.lua", 1104211581, nil, true)
-    end
-    if not clothingSourceSafe then return false end
-    for _, name in ipairs(clothingMethods) do
-        if not Proof.closure(ISWearClothing[name], "ISWearClothing.lua") then return false end
-    end
-    return true
-end
-local function clothingRestore(action, class)
-    if class ~= ISWearClothing or not nativeClothingMethods() then return end
-    for _, name in ipairs(clothingMethods) do if action[name] ~= class[name] then return end end
-    return ordinaryClothingWear(action)
-end
-
-local unequipSourceSafe
-local unequipMethods = {"new", "isValid", "update", "start", "stop", "animEvent", "perform", "complete"}
-local function nativeUnequipMethods(action)
-    if unequipSourceSafe == nil then
-        unequipSourceSafe = Proof.matches("media/lua/shared/TimedActions/ISUnequipAction.lua", 3541820703, nil, true)
-    end
-    if not unequipSourceSafe or not nativeClothingMethods() then return false end
-    local variant
-    for _, name in ipairs(unequipMethods) do
-        if not Proof.closure(ISUnequipAction[name], "ISUnequipAction.lua") then
-            if name ~= "new" and name ~= "complete" then return false end
-            if variant == nil then variant = tidyUnequipVariant and tidyUnequipVariant(action) or false end
-            if not variant then return false end
-        end
-    end
-    return true
-end
-local ordinaryClothingRemoval=Clothing and Clothing.ordinaryClothingRemoval
-local function clothingRemoval(action, class)
-    if class ~= ISUnequipAction or action.fromHotbar or action.reason ~= nil or not nativeUnequipMethods(action) then return end
-    for _, name in ipairs(unequipMethods) do if action[name] ~= class[name] then return end end
-    local location = ordinaryClothingRemoval(action)
-    local worn = location and action.character:getWornItem(location)
-    if not worn or worn:getID() ~= action.item:getID() or worn:getFullType() ~= action.item:getFullType() then return end
-    return location
-end
-
-local hotbarSourcesSafe, hotbarHelpers
-local function nativeHotbarHelpers(hotbar)
-    if hotbarSourcesSafe == nil then
-        hotbarSourcesSafe = Proof.matches("media/lua/client/Hotbar/ISHotbar.lua", 919776062, nil, true)
-            and Proof.matches("media/lua/client/ISUI/PlayerData/ISPlayerData.lua", 2353448738, nil, true)
-    end
-    if not hotbarSourcesSafe or not ISHotbar then return false end
-    if not hotbarHelpers then
-        if not Proof.closure(getPlayerHotbar, "ISPlayerData.lua") or not Proof.closure(getPlayerData, "ISPlayerData.lua")
-            or not Proof.closure(ISHotbar.isItemAttached, "ISHotbar.lua") or not Proof.closure(ISHotbar.setAttachAnim, "ISHotbar.lua") then return false end
-        hotbarHelpers = {owner = ISHotbar, getter = getPlayerHotbar, data = getPlayerData,
-            attached = ISHotbar.isItemAttached, animate = ISHotbar.setAttachAnim}
-    end
-    return ISHotbar == hotbarHelpers.owner and getPlayerHotbar == hotbarHelpers.getter and getPlayerData == hotbarHelpers.data
-        and ISHotbar.isItemAttached == hotbarHelpers.attached and ISHotbar.setAttachAnim == hotbarHelpers.animate
-        and hotbar and hotbar.isItemAttached == hotbarHelpers.attached and hotbar.setAttachAnim == hotbarHelpers.animate
-end
-local hotbarClassName = getClassSimpleName
-local function passiveHotbarComponents(item, script)
-    if not script:hasComponents() then return not item:hasComponents() end
-    if not ComponentType or not ComponentType.Attributes or not ComponentType.Script then return false end
-    for _, name in ipairs({"componentSize", "getComponentForIndex", "getAttributes", "getComponent", "getEntityScript"}) do
-        if type(item[name]) ~= "function" then return false end
-    end
-    if type(script.getComponentScripts) ~= "function" or type(script.getComponentScriptFor) ~= "function" then return false end
-    local scripts = script:getComponentScripts()
-    if not scripts or type(scripts.size) ~= "function" or type(scripts.get) ~= "function"
-        or scripts:size() ~= 1 or not item:hasComponents() or item:componentSize() ~= 2 then return false end
-    local definition, attributes = scripts:get(0), item:getAttributes()
-    if not definition or hotbarClassName(definition) ~= "AttributesScript"
-        or script:getComponentScriptFor(ComponentType.Attributes) ~= definition
-        or not attributes or hotbarClassName(attributes) ~= "AttributeContainer"
-        or type(attributes.getComponentType) ~= "function" or type(attributes.getOwner) ~= "function"
-        or attributes:getComponentType() ~= ComponentType.Attributes or attributes:getOwner() ~= item then return false end
-    -- The factory adds passive Script metadata to an entity with Attributes.
-    -- This is EntityScriptInfo, not an executable Lua callback/component.
-    local metadata = item:getComponent(ComponentType.Script)
-    if not metadata or hotbarClassName(metadata) ~= "EntityScriptInfo" then return false end
-    for _, name in ipairs({"getComponentType", "getOwner", "getScript", "getOriginalScript", "isOriginalIsItem"}) do
-        if type(metadata[name]) ~= "function" then return false end
-    end
-    if metadata:getComponentType() ~= ComponentType.Script or metadata:getOwner() ~= item
-        or metadata:getScript() ~= script or item:getEntityScript() ~= script
-        or metadata:getOriginalScript() ~= item:getFullType() or metadata:isOriginalIsItem() ~= true then return false end
-    local first, second = item:getComponentForIndex(0), item:getComponentForIndex(1)
-    return first == attributes and second == metadata or first == metadata and second == attributes
-end
-local function hotbarScript(item, class, kind)
-    if not instanceof(item, "InventoryItem") or type(hotbarClassName) ~= "function" or getClassSimpleName ~= hotbarClassName
-        or hotbarClassName(item) ~= class then return end
-    for _, name in ipairs({"getScriptItem", "hasComponents", "getFluidContainer", "isWet", "getItemWhenDry"}) do
-        if type(item[name]) ~= "function" then return end
-    end
-    local script = item:getScriptItem()
-    if not script then return end
-    for _, name in ipairs({"getFullName", "getItemType", "getLuaCreate", "getItemConfig", "getItemConfigKey", "hasComponents"}) do
-        if type(script[name]) ~= "function" then return end
-    end
-    if script:getFullName() ~= item:getFullType() or tostring(script:getItemType()) ~= kind
-        or script:getLuaCreate() or script:getItemConfig() or script:getItemConfigKey()
-        or item:getFluidContainer() or item:isWet() or item:getItemWhenDry() then return end
-    return passiveHotbarComponents(item, script) and script or nil
-end
-local function normalHotbarItem(item)
-    -- Native base:normal creates final ComboItem. Ordinary Attributes (including
-    -- sharpness) and factory Script metadata have no update/equipment hooks.
-    return hotbarScript(item, "ComboItem", "base:normal") ~= nil
-end
-local function radioHotbarItem(item)
-    if not instanceof(item, "Radio") or not hotbarScript(item, "Radio", "base:radio")
-        or type(item.getDeviceData) ~= "function" then return false end
-    local data = item:getDeviceData()
-    if not data or hotbarClassName(data) ~= "DeviceData" then return false end
-    for _, name in ipairs({"getParent", "getIsPortable", "getIsBatteryPowered", "getIsTelevision", "hasMedia", "isPlayingMedia"}) do
-        if type(data[name]) ~= "function" then return false end
-    end
-    -- DeviceData power is separate from InventoryItem activation. Native hand
-    -- removal changes the equipped-radio pointer and its update/audio path;
-    -- do not turn off, reset the battery clock or replace device synchronization.
-    return data:getParent() == item and data:getIsPortable() == true and data:getIsBatteryPowered() == true
-        and data:getIsTelevision() == false and data:hasMedia() == false and data:isPlayingMedia() == false
-end
-local function flashlightHotbarItem(item)
-    local script = instanceof(item, "DrainableComboItem") and hotbarScript(item, "DrainableComboItem", "base:drainable")
-    if not script or not ItemTag or not ItemTag.FLASHLIGHT then return false end
-    for _, name in ipairs({"hasTag", "isKeepOnDeplete", "isUseWhileEquiped", "isUseWhileUnequiped", "getUseDelta",
-        "getReplaceOnDeplete", "getReplaceOnDepleteFullType", "getReplaceOnCooked", "getOnCooked", "getOnEat",
-        "isCookable", "getLightStrength", "getLightDistance", "isTorchCone"}) do
-        if type(item[name]) ~= "function" then return false end
-    end
-    for _, name in ipairs({"getReplaceOnUse", "getOnBreak"}) do
-        if type(script[name]) ~= "function" or script[name](script) then return false end
-    end
-    local cooked = item:getReplaceOnCooked()
-    if cooked and (not instanceof(cooked, "List") or not cooked:isEmpty()) then return false end
-    local strength, distance, delta = item:getLightStrength(), item:getLightDistance(), item:getUseDelta()
-    -- Native depletion keeps this exact item but stops light emission. Unequip
-    -- start owns deactivation/sync; never pin charge, emission or activation in
-    -- the cleanup proof, refill the battery or manufacture replacement effects.
-    return item:hasTag(ItemTag.FLASHLIGHT) == true and item:canBeActivated() == true and item:isTorchCone() == true
-        and item:isKeepOnDeplete() == true and item:isUseWhileEquiped() == true and item:isUseWhileUnequiped() == false
-        and not item:getReplaceOnDeplete() and not item:getReplaceOnDepleteFullType()
-        and not item:getOnCooked() and not item:getOnEat() and item:isCookable() == false
-        and nonnegativeFinite(strength) and strength > 0 and nonnegativeFinite(distance) and distance > 0
-        and nonnegativeFinite(delta) and delta > 0 and delta <= 1
-end
-local function hotbarItem(item, character)
-    local flashlight = flashlightHotbarItem(item)
-    return (flashlight or instanceof(item, "HandWeapon") or normalHotbarItem(item) or radioHotbarItem(item)) and item:getContainer() == character:getInventory()
-        and (flashlight or not item:canBeActivated()) and not item:isBroken() and not isForceDropHeavyItem(item)
-        and not character:getWornItems():contains(item)
-end
-local function hotbarState(action, saved)
-    local item, character, hotbar = action.item, action.character, action.hotbar
-    if not hotbarItem(item, character) or not nativeHotbarHelpers(hotbar)
-        or hotbar.chr ~= character or getPlayerHotbar(character:getPlayerNum()) ~= hotbar then return end
-    local liveItem = character:getInventory():getItemById(item:getID())
-    if not liveItem or liveItem:getFullType() ~= item:getFullType() or not hotbarItem(liveItem, character) then return end
-    local index, kind, model, attachment = item:getAttachedSlot(), item:getAttachedSlotType(), item:getAttachedToModel(), item:getAttachmentType()
-    if type(index) ~= "number" or index < 1 or index % 1 ~= 0 or type(kind) ~= "string" or kind == ""
-        or type(model) ~= "string" or model == "" or model == "null" or type(attachment) ~= "string" or attachment == ""
-        or liveItem:getAttachedSlot() ~= index or liveItem:getAttachedSlotType() ~= kind
-        or liveItem:getAttachedToModel() ~= model or liveItem:getAttachmentType() ~= attachment then return end
-    local slots = hotbar.availableSlot
-    if type(slots) ~= "table" or getmetatable(slots) then return end
-    local slot = slots[index]
-    local definition = type(slot) == "table" and not getmetatable(slot) and slot.def
-    if type(definition) ~= "table" or getmetatable(definition) or slot.slotType ~= kind or definition.type ~= kind
-        or type(definition.attachments) ~= "table" or getmetatable(definition.attachments)
-        or type(definition.animset) ~= "string" or definition.animset == "" then return end
-    local count = 0
-    for _, candidate in pairs(slots) do
-        if type(candidate) ~= "table" or getmetatable(candidate) or type(candidate.def) ~= "table" or getmetatable(candidate.def) then return end
-        if candidate.def.type == kind then count = count + 1 end
-    end
-    if count ~= 1 then return end
-    local expected = definition.attachments[attachment]
-    if definition.name == "Back" and hotbar.replacements then
-        if type(hotbar.replacements) ~= "table" or getmetatable(hotbar.replacements) then return end
-        expected = hotbar.replacements[attachment] or expected
-    end
-    if expected ~= model or type(hotbar.attachedItems) ~= "table" or getmetatable(hotbar.attachedItems)
-        or hotbar.attachedItems[index] ~= liveItem or not hotbar:isItemAttached(liveItem) then return end
-    local attached = character:getAttachedItem(model)
-    if attached and (attached:getID() ~= item:getID() or attached:getFullType() ~= item:getFullType()) then return end
-    if saved then
-        return saved.index == index and saved.kind == kind and saved.model == model and saved.attachment == attachment
-            and saved.definition == definition and saved.name == definition.name and saved.animset == definition.animset or nil
-    end
-    return {index = index, kind = kind, model = model, attachment = attachment, definition = definition,
-        name = definition.name, animset = definition.animset}
-end
-local function hotbarRestore(action, class)
-    if class ~= ISUnequipAction or action.fromHotbar ~= true or action.reason ~= nil or not nativeUnequipMethods(action) then return end
-    for _, name in ipairs(unequipMethods) do if action[name] ~= class[name] then return end end
-    local item, character = action.item, action.character
-    if item ~= character:getPrimaryHandItem() and item ~= character:getSecondaryHandItem() then return end
-    return hotbarState(action)
 end
 
 local function sourceMatches(action, record)
@@ -1015,9 +767,6 @@ local function inspect(action)
             result.items[item:getID()] = true; result.itemTypes[item:getFullType()] = true
         end
     end
-    for id, entry in pairs(record.clothingDisplaced or {}) do
-        result.items[id] = true; result.itemTypes[entry.fullType] = true
-    end
     if action.sink then result.targets[action.sink] = true end
     if record.class == ISWashClothing and action.soaps then
         if not instanceof(action.soaps, "List") then return end
@@ -1037,9 +786,6 @@ local function inspect(action)
         Toolkit.ActionQueuePolicy.addContainerResources(result, container)
     end
     if record.target then result.targets[record.target] = true end
-    -- Claim every admitted headwear visual, including initially plain hair:
-    -- native hair edits/sync mutate this stable object before cleanup runs.
-    if record.clothingVisual then result.targets[record.clothingVisual] = true end
     if record.id ~= "WashFix" then result.hands = action.character end
     if record.class == ISQueueActionsAction then result.deferred, result.knownInputs = true, false end
     if record.class == ISWashClothing or record.class == ISAddItemInRecipe then result.unknownOutputs = true end
@@ -1417,19 +1163,7 @@ function Compat.install()
     end
     if transferSourceSafe then
         local previous=ISInventoryTransferAction.checkQueueList
-        local function pickupScope(action)
-            return action and (Settlement.admittedPickupScope(action) or sessions[action.character])
-        end
-        local function pickupGuard(action)
-            return getmetatable(action) == ISInventoryTransferAction and tidyActionUnchanged and tidyActionUnchanged(action)
-                and Toolkit.ActionQueuePolicy.isOrdinaryTransfer(action)
-        end
         local onMerged=function(action)
-            local session = pickupScope(action)
-            if session then
-                Settlement.refreshPickup(session, action)
-                if pickupGuard(action) then Settlement.departure(session, action) end
-            end
             local record = records[action]
             if record and record.mergeCandidates then
                 local queue = ISTimedActionQueue.queues[action.character]
@@ -1452,9 +1186,7 @@ function Compat.install()
         end
         local canObserve=function(action)
             local record = records[action]
-            local session = pickupScope(action)
             return record and record.class == ISInventoryTransferAction and matches(action, record)
-                or session and Settlement.pickupMatches(session, action)
         end
         local events={
             merging = function(action)
@@ -1478,20 +1210,6 @@ function Compat.install()
                     end
                     record.mergeCandidates = candidates
                 end
-                local session = pickupScope(action)
-                return session and pickupGuard(action) and Settlement.beforePickupMerge(session, action, pickupGuard)
-            end,
-            begin = function(action)
-                local session = pickupScope(action)
-                if session and pickupGuard(action) then
-                    Settlement.departure(session, action)
-                    return Settlement.beginPickup(session, action, pickupGuard)
-                end
-                return false
-            end,
-            finish = function(action, succeeded)
-                local session = pickupScope(action)
-                return session and Settlement.finishPickup(session, action, succeeded) or false
             end,
         }
         transferListenerRecord={callback=onMerged,canObserve=canObserve,events=events,dependencies=bindingDependencies()}

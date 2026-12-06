@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.104
+
+- Remove inactive P4 compatibility hooks and cancellation fallback.
+
 ### 0.2.103
 
 - Retire the P4 restoration adapter. Toolkit keeps the saved restoration preferences and returns borrowed items after normal completion. Interrupted actions retain the equipment they already took and the effects they already applied.

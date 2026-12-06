@@ -16,10 +16,6 @@
 
 - [ ] Diagnose the B42.22.2 `wring-return` source-fixture failure in `test_action_queue_restoration_composition.lua` on `4a8352c1`. With the reference P4 2.0.8 inputs, the fixture finds no earned optional return between wringing and the independent tail. Trace eligibility and placement while preserving the exact order assertion.
 
-# Automatic restoration migration
-
-- [ ] Finish [R12 cleanup](docs/design/P4_RESTORATION_MIGRATION.md#порядок-закрытия-остатка). Retire the dormant P4 cancellation fallback in Settlement, the retired clothing and session helpers in Compat, and the historical borrowing preflight that still invokes the removed `--p4-source` option. Preserve the active native observers, exact return and cancellation behavior, and unrelated source checks.
-
 # Next queue deliveries
 
 - [ ] Qualify individual queue cancellation of ongoing eating and fluid emptying after pickup, with an independent action already waiting. Both SP and menu Host rejected the active meal with `edit_unknown` and the active emptying action with `operation_active`. Preserve actual paid use and the pending independent command when admitting these edits.

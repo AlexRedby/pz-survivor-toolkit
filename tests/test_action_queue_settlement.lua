@@ -254,115 +254,21 @@ do
     local live = s.item(10, s.root)
     s.root.items[10] = live
     s.token.toolkitPickups = {[old] = s.source}
-    local first, body, second = s.action(), s.action(), s.action()
-    first.restore, second.restore = true, true
-    local nativeReturn = s.action()
+    local body, nativeReturn = s.action(), s.action()
     nativeReturn.Type, nativeReturn.item = 'ISInventoryTransferAction', live
-    nativeReturn.srcContainer, nativeReturn.destContainer, nativeReturn.allowMissingItems = s.root, s.source, true
-    s.queue.queue = {s.current, first, body, nativeReturn, second, s.tail}
-    s.settlement.register('fixture-equipment', {retain = function(value) return value.restore == true end})
+    nativeReturn.srcContainer, nativeReturn.destContainer = s.root, s.source
+    s.queue.queue = {s.current, body, nativeReturn, s.tail}
     local request = {action = s.current, token = s.token}
     assert(s.settlement.finish(s.queue, request, s.discard))
-    local returned = s.queue.queue[4]
-    assert(#s.queue.queue == 5 and s.queue.queue[1] == s.current and s.queue.queue[2] == first
-        and s.queue.queue[3] == second and s.queue.queue[5] == s.tail,
-        'retained native cleanup must keep its order before the unchanged independent tail')
-    assert(returned.item == live and returned.srcContainer == s.root and returned.destContainer == s.source
-        and returned.allowMissingItems and old.container == nil and live.container == s.root,
-        'resolve the exact surviving object once; settlement itself cannot move or recreate it')
-    local n, guards, dropped, released = s.counts()
-    assert(n == 1 and guards == 1 and dropped == 2 and released == 1)
-    for _, value in ipairs({first, second, returned}) do
-        assert(s.settlement.isCleanup(value) and value.toolkitQueueOperation ~= s.token)
-    end
-    assert(not s.settlement.isCleanup(s.tail) and not s.settlement.isCleanup({toolkitQueueReturn = true}))
-    assert(request.settlement.phase == 'scheduled' and #request.settlement.obligations == 3
-        and request.settlement.obligations[1].kind == 'cleanup'
-        and request.settlement.obligations[3].kind == 'return'
-        and request.settlement.obligations[3].itemId == 10)
-    assert(not s.settlement.finish(s.queue, request, s.discard), 'a repeated completion cannot settle or allocate twice')
-    local n2, _, dropped2, released2 = s.counts()
-    assert(n2 == n and dropped2 == dropped and released2 == released and #s.queue.queue == 5)
-end
-
-for _, mode in ipairs({'absent', 'consumed', 'nested', 'unreachable', 'removed-source'}) do
-    local s = setup(); local old, live = s.item(11, nil), s.item(11, s.root)
-    s.root.items[11] = live; s.token.toolkitPickups = {[old] = s.source}
-    local body = s.action(); s.queue.queue = {s.current, body, s.tail}
-    if mode == 'absent' then s.root.items[11] = nil
-    elseif mode == 'consumed' then live.consumed = true
-    elseif mode == 'nested' then live.container = {}
-    elseif mode == 'unreachable' then s.source.reachable = false
-    else s.source.exists = false end
-    assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    local n, _, dropped, released = s.counts()
-    assert(n == 0 and dropped == 1 and released == 1 and #s.queue.queue == 2 and s.queue.queue[2] == s.tail,
-        mode .. ': unavailable returns must not recreate resources or discard the independent tail')
-end
-
--- A generic return needs one unambiguous ID/type/source tuple. Other returns
--- and the independent tail must survive when one item's history is unsafe.
-for _, conflict in ipairs({'live-type', 'pickup-type', 'pickup-source', 'queued-type', 'queued-source'}) do
-    local s = setup()
-    local old, duplicate = s.item(61, nil), s.item(61, nil)
-    local live, other = s.item(61, s.root), s.item(62, s.root)
-    s.root.items[61], s.root.items[62] = live, other
-    s.token.toolkitPickups = {[old] = s.source, [other] = s.source}
-    local alternative = {isExistYet = function() return true end, reachable = true}
-    local body = s.action()
-    s.queue.queue = {s.current, body, s.tail}
-    if conflict == 'live-type' then live.fullType = 'Base.Other'
-    elseif conflict:match('^pickup') then
-        if conflict == 'pickup-type' then duplicate.fullType = 'Base.Other' end
-        s.token.toolkitPickups[duplicate] = conflict == 'pickup-source' and alternative or s.source
-    else
-        if conflict == 'queued-type' then duplicate.fullType = 'Base.Other' end
-        local nativeReturn = s.action()
-        nativeReturn.Type, nativeReturn.item = 'ISInventoryTransferAction', duplicate
-        nativeReturn.srcContainer = s.root
-        nativeReturn.destContainer = conflict == 'queued-source' and alternative or s.source
-        nativeReturn.allowMissingItems = true
-        table.insert(s.queue.queue, 3, nativeReturn)
-    end
-    assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    assert(#s.queue.queue == 3 and s.queue.queue[1] == s.current and s.queue.queue[3] == s.tail
-        and s.queue.queue[2].item == other and s.queue.queue[2].destContainer == s.source
-        and s.counts() == 1,
-        conflict .. ': ambiguous or changed-type returns must be skipped without losing a safe return or the tail')
-    assert(live.container == s.root and other.container == s.root,
-        conflict .. ': settlement must not execute either native transfer')
-end
-
-do
-    local s = setup()
-    local old, duplicate, live = s.item(63, nil), s.item(63, nil), s.item(63, s.root)
-    s.root.items[63] = live
-    s.token.toolkitPickups = {[old] = s.source, [duplicate] = s.source}
-    local nativeReturn = s.action()
-    nativeReturn.Type, nativeReturn.item = 'ISInventoryTransferAction', old
-    nativeReturn.srcContainer, nativeReturn.destContainer, nativeReturn.allowMissingItems = s.root, s.source, true
-    s.queue.queue = {s.current, nativeReturn, s.tail}
-    assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    local returned = s.queue.queue[2]
-    assert(#s.queue.queue == 3 and s.queue.queue[3] == s.tail and returned.item == live
-        and returned.srcContainer == s.root and returned.destContainer == s.source and s.counts() == 1,
-        'duplicate exact tuples must produce one return using the surviving same-ID/same-type proxy')
-    assert(old.container == nil and duplicate.container == nil and live.container == s.root,
-        'deduplication must not revive stale proxies or execute the return')
-end
-
-do
-    local s = setup(); local live = s.item(12, s.root); s.root.items[12] = live
-    s.token.toolkitPickups = {[live] = s.source}
-    local cleanup = s.action(); s.queue.queue = {s.current, cleanup, s.tail}
-    local calls = 0
-    s.settlement.register('fixture-owned-prop', {retain = function() error('superseded registration must not run') end})
-    s.settlement.register('fixture-owned-prop', {retain = function(value) calls = calls + 1; return value == cleanup end,
-        ownsPickup = function(current, id) return current == s.current and id == 12 end})
-    assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    local n = s.counts()
-    assert(n == 0 and calls == 1 and s.queue.queue[2] == cleanup and s.queue.queue[3] == s.tail,
-        'the family that already owns a prop return must not receive another generic transfer')
+    local constructed, guarded, dropped, released = s.counts()
+    assert(#s.queue.queue == 2 and s.queue.queue[1] == s.current and s.queue.queue[2] == s.tail,
+        'group cancellation must drop pending work and preserve the independent tail')
+    assert(constructed == 0 and guarded == 0 and dropped == 2 and released == 1
+        and old.container == nil and s.root.items[10] == live and live.container == s.root,
+        'group cancellation must preserve the paid pickup without synthesizing a return')
+    assert(not s.settlement.finish(s.queue, request, s.discard), 'a repeated completion cannot settle twice')
+    local _, _, droppedAgain, releasedAgain = s.counts()
+    assert(droppedAgain == dropped and releasedAgain == released)
 end
 
 for _, mode in ipairs({'head', 'owner', 'token'}) do
@@ -1872,8 +1778,8 @@ for _, client in ipairs({false, true}) do
     assert(state.borrowings[1].state == 'waived' and state.borrowings[2].state == 'active',
         'the old intent must not contaminate a distinct earned borrowing')
     assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    assert(s.counts() == 1 and s.queue.queue[2].item == value and s.queue.queue[3] == s.tail,
-        'a fresh exact loan needs its own required return despite the historical waiver')
+    assert(s.counts() == 0 and s.queue.queue[2] == s.tail and s.root.items[181] == value,
+        'group cancellation must leave the fresh paid pickup in inventory')
 end
 for _, client in ipairs({false, true}) do
     local s = pendingReturnFixture(client)
@@ -1893,8 +1799,8 @@ for _, client in ipairs({false, true}) do
     assert(handle and s.settlement.waivePendingReturn(handle, s.pendingReturn, s.returnGuard))
     table.remove(s.queue.queue, 2)
     assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    assert(s.counts() == 1 and s.queue.queue[2].item == secondItem and s.queue.queue[3] == s.tail,
-        'waiving one loan must preserve required settlement for another exact item')
+    assert(s.counts() == 0 and s.queue.queue[2] == s.tail and s.root.items[182] == secondItem,
+        'cancelling the group must leave both paid pickups in inventory')
     assert(s.settlement.operationState(s.current).borrowings[1].state == 'waived'
         and s.settlement.operationState(s.current).borrowings[2].state == 'active')
 end
@@ -2204,9 +2110,8 @@ for _, client in ipairs({false, true}) do
             s.queue.current, s.queue.queue = s.current, {s.current, restore, s.tail} -- source removal is already pruned
             local request = {action = s.current, token = s.token}
             assert(s.settlement.finish(s.queue, request, s.discard))
-            assert((s.queue.queue[2] == restore) == earned,
-                outcome .. ': only a confirmed preparation retains restoration after source pruning')
-            assert(s.queue.queue[#s.queue.queue] == s.tail)
+            assert(#s.queue.queue == 2 and s.queue.queue[2] == s.tail,
+                outcome .. ': cancellation must drop pending restoration without changing earned effects')
             assert(not s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard),
                 'a new request object cannot settle the same operation twice')
         else
@@ -2247,8 +2152,7 @@ for _, outcome in ipairs({'completed', 'rejected', 'timeout'}) do
     end
 end
 
--- Cancellation planning consumes the exact earned P4 episode. A legacy hint
--- may not resurrect an already-returned, shared, rejected or unresolved pickup.
+-- Isolate cancellation only after the actual pickup outcome is known.
 for _, client in ipairs({false, true}) do
     for _, outcome in ipairs(client and {'earned', 'shared', 'returned', 'rejected', 'unresolved'}
         or {'earned', 'shared', 'returned', 'unresolved'}) do
@@ -2271,27 +2175,11 @@ for _, client in ipairs({false, true}) do
             assert(s.settlement.cancellationState(s.queue, s.current) == 'failed')
         else
             assert(s.settlement.finish(s.queue, request, s.discard), outcome .. ': isolated cancellation must settle')
-            local n = s.counts()
-            assert(n == (outcome == 'earned' and 1 or 0), outcome .. ': only exclusively earned borrowing creates a return')
-            assert(s.queue.queue[#s.queue.queue] == s.tail)
-            if outcome == 'earned' then
-                local action = s.queue.queue[2]
-                s.queue.current = action; table.remove(s.queue.queue, 1)
-                action.action, action.transactionId = {}, 80
-                action.queueList = {{items = {action.item}}}
-                s.transaction.done, s.transaction.rejected = true, false
-                assert(s.settlement.beginPlannedReturn(action, s.guard))
-                assert(s.settlement.requiredStep(action))
-                local copy = {}; for key, value in pairs(action) do copy[key] = value end
-                assert(not s.settlement.requiredStep(copy), 'copied cleanup presentation cannot acquire required ownership')
-                action.queueList, action.transactionId = {}, 0
-                assert(s.settlement.finishPlannedReturn(action, true))
-                assert(s.settlement.completionState(s.queue, action) == 'waiting',
-                    'retokenized return cannot release its tail before exact endpoint replication')
-                s.root.items[181], s.members[1].container, s.source.items[181] = nil, s.source, s.members[1]
-                assert(s.settlement.completionState(s.queue, action) == 'ready')
-                assert(s.settlement.operationState(s.current).borrowings[1].state == 'completed',
-                    'native return receipt retires the same borrowed episode')
+            assert(s.counts() == 0 and #s.queue.queue == 2 and s.queue.queue[2] == s.tail)
+            if outcome == 'earned' or outcome == 'shared' then
+                assert(s.root.items[181] == s.members[1] and s.members[1].container == s.root)
+            else
+                assert(s.root.items[181] == nil and s.source.items[181] == s.members[1])
             end
         end
     end
@@ -2436,21 +2324,6 @@ for _, client in ipairs({false, true}) do
         assert(state.captures == (outcome == 'missing-start' and 0 or 1))
     end
 end
--- Cancellation retains required cleanup under a FRESH operation. Observation
--- handles bound to the retired owner cannot authorize that new execution. A
--- future producer must enroll its children at their actual cleanup boundary.
-do
-    local s, action, _, specification = cleanupEffectFixture(false)
-    local old = assert(s.settlement.observeCleanupEffect(action, specification))
-    s.queue.current, s.queue.queue = s.current, {s.current, action, s.tail}
-    assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-    assert(s.queue.queue[2] == action and s.settlement.requiredStep(action)
-        and not s.settlement.earned(old), 'cancellation lost cleanup or revived its old effect handle')
-    local state = s.settlement.operationState(action)
-    assert(state.steps[1].phase == 'cleanup' and not state.steps[1].observedCleanup)
-    local fresh = assert(s.settlement.observeCleanupEffect(action, specification))
-    assert(fresh ~= old and not s.settlement.earned(fresh), 'fresh cleanup borrowed retired observation authority')
-end
 -- Host completion may arrive before hand replication, or the physical hand
 -- write may precede authority. Both halves must meet at this same exact step.
 for _, first in ipairs({'receipt', 'effect'}) do
@@ -2514,7 +2387,7 @@ for _, invalid in ipairs({'body', 'unearned', 'transfer', 'allocated', 'started'
     assert(not s.settlement.observeCleanupEffect(action, specification), invalid .. ': manufactured cleanup observation')
 end
 
--- Normal and cancelled cleanup consume the same private borrowing episode.
+-- Normal completion can schedule the private borrowing once. Cancellation preserves the paid pickup.
 -- Scheduling a return is not payment and cannot schedule it a second time.
 for _, client in ipairs({false, true}) do
     for _, cancelled in ipairs({false, true}) do
@@ -2546,9 +2419,7 @@ for _, client in ipairs({false, true}) do
         if cancelled then
             s.queue.current, s.queue.queue = s.current, {s.current, restoration, s.tail}
             assert(s.settlement.finish(s.queue, {action = s.current, token = s.token}, s.discard))
-            assert(s.queue.queue[2] == restoration and s.queue.queue[3].Type == 'ISInventoryTransferAction')
-            s.queue.current = restoration; table.remove(s.queue.queue, 1)
-            assert(ownReturns(s, {handle}) == 0, 'retained command must not duplicate a planned return')
+            assert(s.counts() == 0 and s.queue.queue[2] == s.tail and not s.queue.queue[3])
         else
             s.queue.current, s.queue.queue = restoration, {restoration, s.tail}
             local foreign = {character = s.player, toolkitQueueOperation = {}, Type = 'ISQueueActionsAction'}
@@ -2571,7 +2442,7 @@ for _, client in ipairs({false, true}) do
             assert(action and s.settlement.requiredStep(action) and action.toolkitQueueOperation == s.token)
             assert(ownReturns(s, {handle}) == 0)
         end
-        assert(s.counts() == 1 and value.container == s.root,
+        assert(s.counts() == (cancelled and 0 or 1) and value.container == s.root,
             'return scheduling must not synthesize item transfer or spend a confirmed borrowing')
         assert(s.settlement.operationState(pickup).borrowings[1].state == 'active')
     end
@@ -2619,32 +2490,9 @@ local function ownedBatchFixture(client)
 end
 
 for _, client in ipairs({false, true}) do
-    for _, mode in ipairs({'normal', 'caller-mutation', 'reentry', 'source-lost', 'destination-lost', 'callback-error', 'cancel-editor-off'}) do
+    for _, mode in ipairs({'normal', 'caller-mutation', 'reentry', 'source-lost', 'destination-lost', 'callback-error'}) do
         local s = ownedBatchFixture(client)
         local handles = {s.handles[1], s.handles[1], s.handles[2]}
-        if mode == 'cancel-editor-off' then
-            -- Cancellation cannot preplan a return while its carried owner is
-            -- temporarily missing. The admitted cleanup later recovers it.
-            s.root.items[201] = nil
-            s.queue.current, s.queue.queue = s.current, {s.current, s.parent, s.tail}
-            PZSurvivorToolkit.ActionQueuePolicy.editUnchanged = function(q, snapshot) return q == s.queue and snapshot == q end
-            PZSurvivorToolkit.ActionQueueOperations.invalidateQueue = function(q)
-                q.toolkitOperationGeneration = (q.toolkitOperationGeneration or 0) + 1
-                for _, action in ipairs(q.queue) do action.toolkitQueueOperation.toolkitCancelled = true end
-            end
-            local request = {action = s.current, token = s.token}
-            assert(s.settlement.admitCancellation(s.queue, request, {allowed = true, first = 1, snapshot = s.queue}))
-            s.queue.toolkitGroupCancel, s.token.toolkitCancelled = request, true
-            assert(s.settlement.finish(s.queue, request, s.discard))
-            assert(s.counts() == 0 and s.queue.queue[2] == s.parent)
-            s.root.items[201] = s.bag
-            s.settlement.completeCancellation(s.queue, s.current)
-            s.queue.current = s.parent; table.remove(s.queue.queue, 1)
-            s.queue.toolkitGroupCancel = nil
-            s.settlement.bindCancellation(s.parent)
-            s.player.queueEnabled = false
-            s.settlement.invalidateEditor(s.queue)
-        end
         local sourceMethod = s.settlement.enqueueBorrowedReturn
         local callbacks = 0
         local function annotate(action)
@@ -2715,7 +2563,7 @@ for _, mode in ipairs({'sparse', 'named', 'batch-meta', 'handle-meta', 'bad-elem
         mode .. ': invalid source/batch gained producer authority')
     assert(s.counts() == 0 and #s.enqueued == 0, mode .. ': rejected batch performed partial work')
 end
-print('Owned restoration batches: private earned loans, native order, mutation/reentry, source loss and admitted editor-off cleanup passed.')
+print('Owned restoration batches: private earned loans, native order, mutation/reentry and source loss passed.')
 
 -- P4 sees synchronous enqueue first. Family preparation must reuse its exact
 -- borrowing episode, including P4's foreign-task claims and transaction history.
@@ -2919,20 +2767,6 @@ for _, client in ipairs({false,true}) do
         assert(s.settlement.cleanup(parent,handle))
         s.queue.current,s.queue.queue=parent,{parent,s.tail}
         ISTimedActionQueue.add=function(action)table.insert(s.queue.queue,2,action)end
-        if ownerState=='replaced' then
-            -- A cancelled workout cannot return its prop while its bag is still
-            -- on the ground. Its retained restoration later recovers that owner.
-            s.root.items[221]=nil
-            s.queue.current,s.queue.queue=s.current,{s.current,parent,s.tail}
-            assert(s.settlement.finish(s.queue,{action=s.current,token=s.token},s.discard))
-            assert(s.counts()==0 and s.queue.queue[2]==parent)
-            s.root.items[221]=owner
-            s.queue.current,s.queue.queue=parent,{parent,s.tail}
-            local child={Type='ISQueueActionsAction',character=s.player,toolkitQueueOperation=parent.toolkitQueueOperation}
-            assert(s.settlement.remember(scope,child,{knownInputs=true,items={[222]=true}}))
-            assert(not s.settlement.enqueueBorrowedReturn(handle),'an unproved new-token claim remains shared')
-            assert(s.settlement.inheritCleanup(child,parent))
-        end
         local action
         local scheduled=ownReturns(s,{handle},function(value)action=value end)
         assert(scheduled==(ownerState=='replaced' and 1 or 0),ownerState..': source owner proof must remain exact and carried')
@@ -2950,243 +2784,26 @@ for _, client in ipairs({false,true}) do
     end
 end
 
--- A genuine accepted cancellation may settle old receipts across editor-only
--- invalidation. Optional deferred contexts and unrelated actions cannot use it.
+-- Editor invalidation preserves the admitted native cancellation and its independent tail.
 for _, client in ipairs({false, true}) do
-    for _, timing in ipairs({'before-finish', 'during-return', 'twice'}) do
-        local s = pendingReturnFixture(client)
-        local T = PZSurvivorToolkit
-        T.ActionQueuePolicy.editUnchanged = function(q, snapshot) return q == s.queue and snapshot == s.queue end
-        T.ActionQueueOperations.invalidateQueue = function(q)
-            q.toolkitOperationGeneration = (q.toolkitOperationGeneration or 0) + 1
-            for _, action in ipairs(q.queue) do action.toolkitQueueOperation.toolkitCancelled = true end
-        end
-        local context = s.settlement.context(s.scope)
-        local request = {action = s.current, token = s.token}
-        assert(s.settlement.admitCancellation(s.queue, request, {allowed=true,first=1,snapshot=s.queue}))
-        s.queue.toolkitGroupCancel, s.token.toolkitCancelled = request, true
-        local function disable()
-            s.player.queueEnabled = false
-            s.settlement.invalidateEditor(s.queue)
-            assert(not s.settlement.isLive(context), 'admitted cleanup revived an optional deferred context')
-        end
-        if timing ~= 'during-return' then disable() end
-        assert(s.settlement.finish(s.queue, request, s.discard), timing .. ': exact borrowing did not settle')
-        local action = s.queue.queue[2]
-        assert(action ~= s.tail and action ~= s.pendingReturn and action.item == s.members[1]
-            and action.destContainer == s.source and s.queue.queue[3] == s.tail
-            and s.settlement.requiredStep(action), 'admitted cleanup lost its private exact-return proof')
-        s.settlement.completeCancellation(s.queue,s.current)
-        table.remove(s.queue.queue,1); s.queue.current = action; s.queue.toolkitGroupCancel = nil
-        action.action,action.transactionId,action.queueList = {},71,{{items={action.item}}}
-        s.settlement.bindCancellation(action)
-        if timing ~= 'before-finish' then disable() end
-        assert(s.settlement.drainingAction(action) and not s.settlement.drainingAction(s.tail))
-        assert(s.settlement.beginPlannedReturn(action,s.guard), timing .. ': native cleanup could not bind its original scope')
-        s.root.items[181],s.source.items[181],action.item.container = nil,action.item,s.source
-        action.queueList,action.transactionId = {},0
-        assert(s.settlement.finishPlannedReturn(action,true)
-            and s.settlement.completionState(s.queue,action) == 'ready', timing .. ': exact return was not observed once')
-        assert(not s.settlement.finish(s.queue,request,s.discard), 'a settled cancellation ran twice')
-        s.settlement.completeCancellation(s.queue,action)
-        table.remove(s.queue.queue,1); s.queue.current=s.tail
-        assert(not s.settlement.drainingAction(s.tail) and not s.settlement.drainingAction(action),
-            'cleanup authority escaped into independent work')
+    local s = pendingReturnFixture(client)
+    local T = PZSurvivorToolkit
+    T.ActionQueuePolicy.editUnchanged = function(q, snapshot) return q == s.queue and snapshot == q end
+    T.ActionQueueOperations.invalidateQueue = function(q)
+        q.toolkitOperationGeneration = (q.toolkitOperationGeneration or 0) + 1
+        for _, action in ipairs(q.queue) do action.toolkitQueueOperation.toolkitCancelled = true end
     end
-end
-
--- Closing the optional P4 producer session must not revoke debt captured at
--- actual cancellation admission. Exercise the real generation-pruning callback,
--- not a second implementation of its close decision.
-do
-    local path = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'
-    local source
-    if NativeReadText then source = NativeReadText(path)
-    else local file = assert(io.open(path)); source = file:read('*a'); file:close() end
-    source = source:gsub('\r', '')
-    local body = assert(source:match('function Compat%.prune%(%)\n(.-)\nend\nEvents%.OnTick%.Add%(Compat%.prune%)'),
-        'actual Compat.prune source boundary changed')
-    local prune = assert((loadstring or load)('return function(records,repairedFloors,sessions,Membership,Settlement,ISTimedActionQueue)\n'
-        .. body .. '\nend'))()
-    local function admit(s)
-        local T = PZSurvivorToolkit
-        T.ActionQueuePolicy.editUnchanged = function(q, snapshot) return q == s.queue and snapshot == s.queue end
-        T.ActionQueueOperations.invalidateQueue = function(q)
-            q.toolkitOperationGeneration = (q.toolkitOperationGeneration or 0) + 1
-            for _, action in ipairs(q.queue) do action.toolkitQueueOperation.toolkitCancelled = true end
-        end
-        local request = {action=s.current,token=s.token}
-        assert(s.settlement.admitCancellation(s.queue,request,{allowed=true,first=1,snapshot=s.queue}))
-        s.queue.toolkitGroupCancel,s.token.toolkitCancelled=request,true
-        s.player.queueEnabled=false;s.settlement.invalidateEditor(s.queue)
-        return request
-    end
-    local function revoked(s,context)
-        assert(s.scope.phase=='retired'and not s.settlement.isLive(context)
-            and not s.settlement.context(s.scope),'closed producer regained an optional context')
-        local value=s.item(182,s.source);s.source.items[182]=value
-        local action={Type='ISInventoryTransferAction',character=s.player,toolkitQueueOperation=s.token,
-            item=value,srcContainer=s.source,destContainer=s.root,action={},queueList={{items={value}}}}
-        assert(not s.settlement.remember(s.scope,action,{knownInputs=true,items={[182]=true}})
-            and not s.settlement.preparePickup(s.scope,action),
-            'retired producer admitted new pickup work through the cancellation drain')
-        assert(not s.settlement.owner(s.scope,181,'Base.Test',s.source),
-            'retired producer regained optional pickup ownership')
-    end
-    local function close(s,path,context)
-        if path=='compat-prune'then
-            local sessions={[s.player]=s.scope}
-            local membership={find=function()
-                local queued={};for _,action in ipairs(s.queue.queue)do queued[action]=true end;return queued
-            end}
-            prune({},{},sessions,membership,s.settlement,ISTimedActionQueue)
-            assert(sessions[s.player]==nil,'generation-invalidated P4 session was not pruned')
-        else s.settlement.close(s.scope) end -- disabled producer update closes this same scope
-        revoked(s,context)
-    end
-    for _,client in ipairs({false,true})do
-        for _,path in ipairs({'compat-prune','producer-close'})do
-            for _,timing in ipairs({'before-finish','after-construction','during-return'})do
-                local s=pendingReturnFixture(client)
-                local context=assert(s.settlement.context(s.scope));local request=admit(s)
-                if timing=='before-finish'then close(s,path,context)end
-                assert(s.settlement.finish(s.queue,request,s.discard),path..': admitted cancellation did not settle')
-                local action=s.queue.queue[2]
-                assert(s.counts()==1 and action~=s.tail and action~=s.pendingReturn and action.item==s.members[1]
-                    and action.destContainer==s.source and s.queue.queue[3]==s.tail and s.settlement.requiredStep(action),
-                    path..' '..timing..': closing the producer lost its already-earned exact return')
-                if timing=='after-construction'then close(s,path,context)end
-                s.settlement.completeCancellation(s.queue,s.current)
-                table.remove(s.queue.queue,1);s.queue.current=action;s.queue.toolkitGroupCancel=nil
-                action.action,action.transactionId,action.queueList={},71,{{items={action.item}}}
-                s.settlement.bindCancellation(action)
-                assert(s.settlement.beginPlannedReturn(action,s.guard),path..': retired source rejected its exact admitted cleanup')
-                if timing=='during-return'then close(s,path,context)end
-                -- Re-enabling the editor cannot revive a retired producer or
-                -- let it enqueue another pickup while the debt is still live.
-                s.player.queueEnabled=true;revoked(s,context)
-                s.root.items[181],s.source.items[181],action.item.container=nil,action.item,s.source
-                action.queueList,action.transactionId={},0
-                assert(s.settlement.finishPlannedReturn(action,true)
-                    and s.settlement.completionState(s.queue,action)=='ready',path..': native return failed after producer close')
-                assert(not s.settlement.finishPlannedReturn(action,true)and not s.settlement.finish(s.queue,request,s.discard)
-                    and s.counts()==1,'retired producer replayed a settled return')
-                s.settlement.completeCancellation(s.queue,action)
-                table.remove(s.queue.queue,1);s.queue.current=s.tail
-                assert(s.queue.queue[1]==s.tail and not s.settlement.drainingAction(s.tail)
-                    and s.source.items[181]==s.members[1]and s.root.items[181]==nil,
-                    'exact return did not precede unrelated native tail work')
-                revoked(s,context)
-            end
-        end
-    end
-    for _,mutation in ipairs({'closed-before-admission','reset','dead','queue','native','request','generation'})do
-        local s=pendingReturnFixture(false)
-        local context=assert(s.settlement.context(s.scope))
-        if mutation=='closed-before-admission'then s.settlement.close(s.scope)end
-        local request=admit(s)
-        s.settlement.close(s.scope);revoked(s,context)
-        if mutation=='reset'then s.settlement.resetCancellation(s.queue)
-        elseif mutation=='dead'then s.player.dead=true
-        elseif mutation=='queue'then ISTimedActionQueue.queues[s.player]={}
-        elseif mutation=='native'then s.current.action={}
-        elseif mutation=='request'then s.queue.toolkitGroupCancel={action=s.current,token=s.token}
-        elseif mutation=='generation'then s.queue.toolkitOperationGeneration=2 end
-        s.settlement.finish(s.queue,request,s.discard)
-        assert(s.counts()==0 and not s.settlement.requiredStep(s.pendingReturn),
-            mutation..': a closed or revoked drain acquired new return authority')
-        s.player.queueEnabled=true;revoked(s,context)
-    end
-end
-
--- The actual Compat observer resolves its admitted pickup even after the
--- optional producer registry has detached the retired session.
-do
-    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'
-    local source
-    if NativeReadText then source=NativeReadText(path)
-    else local file=assert(io.open(path));source=file:read('*a');file:close()end
-    source=source:gsub('\r','')
-    local lookup=assert(source:match('(local function pickupScope%(action%).-\n        end)'))
-    local finish=assert(source:match('finish = function%(action, succeeded%)\n(                local session = pickupScope%(action%)[^\n]*\n                return session and Settlement.finishPickup%(session, action, succeeded%) or false)\n            end'))
-    local factory=assert(loadstring('local sessions,Settlement=...; '..lookup..'\nreturn function(action,succeeded)\n'..finish..'\nend'))
-    for _,client in ipairs({false,true})do
-        for _,mode in ipairs({'finish','reset','native','unrelated','new-producer'})do
-            local s=pickupFixture(client)
-            assert(s.settlement.beginPickup(s.scope,s.pickup,s.guard))
-            local T=PZSurvivorToolkit
-            T.ActionQueuePolicy.editUnchanged=function()return true end
-            T.ActionQueueOperations.invalidateQueue=function(q)q.toolkitOperationGeneration=(q.toolkitOperationGeneration or 0)+1 end
-            local request={action=s.pickup,token=s.token}
-            assert(s.settlement.admitCancellation(s.queue,request,{allowed=true,first=1,snapshot={}}))
-            s.queue.toolkitGroupCancel=request;s.token.toolkitCancelled=true;s.player.queueEnabled=false
-            s.settlement.invalidateEditor(s.queue);s.settlement.close(s.scope)
-            local sessions={}
-            if mode=='new-producer'then
-                s.player.queueEnabled=true
-                sessions[s.player]=s.settlement.deferred(s.player,{})
-            end
-            local callback=factory(sessions,s.settlement)
-            s.movePickup(1);s.pickup.queueList={};s.pickup.transactionId=0
-            if mode=='reset'then s.settlement.resetCancellation(s.queue)
-            elseif mode=='native'then s.pickup.action={}
-            elseif mode=='unrelated'then
-                local foreign={character=s.player,action={},toolkitQueueOperation={}}
-                assert(not s.settlement.admittedPickupScope(foreign),'foreign action borrowed the admitted observer')
-            end
-            local valid=mode=='finish'or mode=='unrelated'or mode=='new-producer'
-            assert((s.settlement.admittedPickupScope(s.pickup)==s.scope)==valid,
-                mode..': retired producer observation escaped its exact admitted native episode')
-            assert((callback(s.pickup,true)==true)==valid,mode..': actual Compat finish lost or invented its exact observer')
-            if valid then
-                assert(s.settlement.cancellationState(s.queue,s.pickup)=='ready',
-                    'a closed producer left its completed native preparation waiting forever')
-                assert(s.settlement.finish(s.queue,request,function(member,completed)
-                    assert(completed and member==s.pickup,'unexpected native work was discarded')
-                end))
-                assert(#s.queue.queue==3 and s.queue.queue[2].item==s.members[1]
-                    and s.queue.queue[2].destContainer==s.source and s.queue.queue[3]==s.tail,
-                    'the exact acknowledged pickup did not earn one return before the independent tail')
-            end
-            assert(s.scope.phase=='retired'and not s.settlement.context(s.scope),
-                'retained observation reopened an optional producer')
-        end
-    end
-end
-
--- Cleanup can be constructed before editor invalidation and allocated after
--- it. A second toggle must keep its exact native Started receipt, not grant
--- arbitrary intermediate generations or a replaced Java episode.
-do
-    local s=pendingReturnFixture(true)
-    PZSurvivorToolkit.ActionQueuePolicy.editUnchanged=function()return true end
-    PZSurvivorToolkit.ActionQueueOperations.invalidateQueue=function(q)
-        q.toolkitOperationGeneration=(q.toolkitOperationGeneration or 0)+1
-    end
-    local request={action=s.current,token=s.token}
-    assert(s.settlement.admitCancellation(s.queue,request,{allowed=true,first=1,snapshot={}}))
-    s.queue.toolkitGroupCancel=request;s.token.toolkitCancelled=true;s.player.queueEnabled=false
-    assert(s.settlement.finish(s.queue,request,s.discard))
-    local action=s.queue.queue[2]
-    s.settlement.completeCancellation(s.queue,s.current)
-    table.remove(s.queue.queue,1);s.queue.current=action;s.queue.toolkitGroupCancel=nil
+    local context = s.settlement.context(s.scope)
+    local request = {action = s.current, token = s.token}
+    assert(s.settlement.admitCancellation(s.queue, request, {allowed = true, first = 1, snapshot = s.queue}))
+    s.queue.toolkitGroupCancel, s.token.toolkitCancelled = request, true
+    s.player.queueEnabled = false
     s.settlement.invalidateEditor(s.queue)
-    action.action={};s.settlement.bindCancellation(action)
-    action.toolkitNativeTransaction,action.toolkitNativeKind=31,'ISInventoryTransferAction'
-    s.receipt(action,'started');local receipt=assert(s.acknowledgements.capture(action))
-    s.player.queueEnabled=true;s.player.queueEnabled=false;s.settlement.invalidateEditor(s.queue)
-    assert(s.queue.toolkitOperationGeneration==2 and s.settlement.cancellationGeneration(action,1)
-        and s.acknowledgements.state(action,receipt)=='started',
-        'second toggle revoked the cleanup receipt allocated after its first invalidation')
-    assert(not s.settlement.cancellationGeneration(action,3),'cleanup accepted an unobserved generation')
-    s.receipt(action,'completed');assert(s.acknowledgements.state(action,receipt)=='completed')
-    action.action={}
-    assert(not s.settlement.cancellationGeneration(action,1)and not s.acknowledgements.capture(action),
-        'replaced native cleanup reused its old Started receipt')
+    assert(not s.settlement.isLive(context) and s.settlement.finish(s.queue, request, s.discard))
+    assert(s.counts() == 0 and #s.queue.queue == 2 and s.queue.queue[2] == s.tail
+        and s.root.items[181] == s.members[1] and not s.settlement.drainingAction(s.tail))
+    assert(not s.settlement.finish(s.queue, request, s.discard))
 end
-
-print('Native cleanup receipt generations: second toggle retains only its allocated native episode; replacement revokes it.')
-print('Shared settlement: persistent phases, earned-only cleanup, late isolation and exact native P4 returns passed.')
 
 -- Exact earned return execution uses the same private borrowing and outcome
 -- records as cancellation, including no-effect admission/server/SP results.
@@ -3539,31 +3156,6 @@ for _,changed in ipairs({'native-started','transaction','still-stacked','generat
     elseif changed=='consumed'then action.item.consumed=true
     elseif changed=='dependent-tail'then s.unsafeTail=true end
     assert(not s.settlement.rejectReturnExecution(action,'admission',guard),changed..': unsafe admission cannot create a debt')
-end
--- Cancelling the reader creates a required native cleanup step, but its
--- original exact optional-return intent must survive that scheduling boundary.
-for _,client in ipairs({false,true})do
-    local s=returnExecutionFixture(client);local old=s.pendingReturn;local guard=s.executionGuard
-    PZSurvivorToolkit.ActionQueuePolicy.editUnchanged=function()return true end
-    PZSurvivorToolkit.ActionQueueExecution.admitEditMember=function(action)
-        return s.settlement.authorizeReturnRetention(action,guard)
-    end
-    local request={action=s.current,token=s.token}
-    assert(s.settlement.admitCancellation(s.queue,request,{allowed=true,first=1,last=2,snapshot={}}))
-    s.queue.toolkitGroupCancel=request;s.token.toolkitCancelled=true
-    assert(s.settlement.finish(s.queue,request,s.discard))
-    local returning=s.queue.queue[2]
-    assert(returning~=old and returning.Type=='ISInventoryTransferAction','fixture must use the scheduled native cleanup')
-    s.queue.toolkitGroupCancel=nil;s.queue.current,s.queue.queue=returning,{returning,s.tail}
-    s.pendingReturn=returning;returning.queueList={{items={returning.item}}};returning.transactionId=0;returning.started=false
-    assert(s.settlement.returnExecutionSupported(returning,guard),'scheduled optional return lost its isolation contract')
-    assert(s.settlement.prepareReturnExecution(returning,guard),'scheduled optional return cannot bind')
-    returning.action={isStarted=function()return false end};s.stack=false
-    assert(s.settlement.rejectReturnExecution(returning,'admission',guard),'scheduled cleanup failure cancelled independent work')
-    assert(s.settlement.completionState(s.queue,returning)=='ready')
-    local failure=s.settlement.blockedReturns(s.player)[1]
-    assert(failure and s.settlement.keepReturn(s.player,failure.id),'scheduled debt cannot retain the exact item')
-    assert(s.root.items[181]==returning.item and s.queue.queue[2]==s.tail)
 end
 -- Reset revokes execution rights, while a historical notice can be explicitly
 -- forgotten without looking up or mutating any current item/borrow state.

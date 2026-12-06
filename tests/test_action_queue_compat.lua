@@ -421,7 +421,7 @@ compatSource,proofSeams=compatSource:gsub('local carts=ready%.SaucedCartsTransfe
     'local carts=Toolkit.ActionQueueCarts')
 assert(proofSeams==1,'late-hook fixture must replace only the Carts proof capture')
 local compat = assert(loadstring((compatSource:gsub('\nreturn Compat',
-    '\nCompat.fixtureRegistries = {records, sessions}\nCompat.fixtureScoped = scoped\nCompat.fixtureLoadSource = loadSource\nreturn Compat'))))()
+    '\nCompat.fixtureRegistries = {records}\nCompat.fixtureScoped = scoped\nCompat.fixtureLoadSource = loadSource\nreturn Compat'))))()
 assert(not compat.isInstalled('MPFastForward'),'server wrapper waits for the server loading boundary')
 assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/server/000_PZSurvivorToolkitReadCompat.lua'))()
 for name, available in pairs({WS=WS~=nil, NEQ_Dresser=NEQ_Dresser~=nil,
@@ -1060,10 +1060,10 @@ end
 
 do
     local function count(registry) local n=0; for _ in pairs(registry) do n=n+1 end; return n end
-    local records, sessions = unpack(compat.fixtureRegistries)
+    local records = compat.fixtureRegistries[1]
     for i=1,500 do
         reset(); wash(item(bag,10000+i)); compat.prune()
-        assert(count(records)==1 and count(sessions[player].seen)==1, 'completed source actions must not accumulate in registries')
+        assert(count(records)==1, 'completed source actions must not accumulate in registries')
     end
     reset()
     local visits = assert(loadfile(ProjectRoot .. '/tests/support/queue_registry_visits.lua'))()
@@ -1076,9 +1076,9 @@ do
         'queued compatibility source must not scan an unrelated long tail')
     table.remove(queue.queue, 1)
     compat.prune()
-    assert(not records[queuedSource] and sessions[player] and count(sessions[player].seen) == 0)
-    assert(visits(queue.queue, compat.prune) == 0 and sessions[player],
-        'delayed Tidy history with no seen actions must retain its session without scanning the queue')
+    assert(not records[queuedSource])
+    assert(visits(queue.queue, compat.prune) == 0,
+        'an empty source registry must not scan unrelated queued work')
     reset(); dirty=item(bag,1)
     -- Native completion may dispatch this callback after the queue has already released its parent.
     local delayed=wash(dirty); local later=tail()
@@ -1095,7 +1095,6 @@ do
         elseif state=='replacement' then ISTimedActionQueue.queues[player]={queue={later},character=player}
         else ISTimedActionQueue.queues={} end
         compat.prune(); assert(count(records)==0, state..' must release source records')
-        if state~='cancel' then assert(count(sessions)==0, state..' must release Tidy session ownership') end
         stale.onCompleteFunc(unpack(stale.onCompleteArgs))
         assert(queue.queue[#queue.queue]==later, state..' must not append a stale source chain')
         ISTimedActionQueue.queues[player]=queue; dead=false
@@ -1103,32 +1102,10 @@ do
     reset(); local stale=wash(item(bag,12000)); local later=tail()
     queue.queue,queue.current={later},later; compat.prune()
     for _,callback in ipairs(events.OnMainMenuEnter or {}) do callback() end
-    assert(count(records)==0 and count(sessions)==0, 'main menu must release the departed world immediately')
+    assert(count(records)==0, 'main menu must release the departed world immediately')
     -- Even reusing the same player/queue with its original generation must not revive an old callback.
     stale.onCompleteFunc(unpack(stale.onCompleteArgs))
     assert(#queue.queue==1 and queue.queue[1]==later, 'a new world cannot revive an already pruned source callback')
-    -- Floor repair receipts can outlive all other compatibility registries.
-    -- Inspect entries directly, without relying on Lua's weak-key GC behavior.
-    local floorRepairs=compat.fixtureFloorRepairs
-    for _, lifecycle in ipairs({'completed','dead','replacement','world','menu'}) do
-        reset()
-        for _,callback in ipairs(events.OnMainMenuEnter or {}) do callback() end
-        local repaired={character=player}
-        queue.queue,queue.current={repaired},repaired
-        floorRepairs[repaired]={queue=queue,character=player}
-        assert(count(records)==0 and count(sessions)==0,
-            'floor-only cleanup must exercise prune without another registry keeping it active')
-        compat.prune()
-        assert(floorRepairs[repaired], 'queued floor placement must retain its repair receipt')
-        if lifecycle=='completed' then queue.queue,queue.current={},nil
-        elseif lifecycle=='dead' then dead=true
-        elseif lifecycle=='replacement' then ISTimedActionQueue.queues[player]={queue={},character=player}
-        elseif lifecycle=='world' then ISTimedActionQueue.queues={}
-        else for _,callback in ipairs(events.OnMainMenuEnter or {}) do callback() end end
-        if lifecycle~='menu' then compat.prune() end
-        assert(not floorRepairs[repaired], lifecycle..' must release departed floor placement receipts')
-        ISTimedActionQueue.queues[player]=queue; dead=false
-    end
     reset(); dirty=item(bag,1)
 end
 local transfer = wash(dirty); local unrelated = tail()
@@ -2040,7 +2017,7 @@ do
         end
         if mode=='foreign-retired'or mode=='wash-foreign'then
             PZSurvivorToolkit.ActionQueue.updateOperationState(queue);compat.prune()
-            assert(token.toolkitCancelled and not compat.fixtureRegistries[2][player],
+            assert(token.toolkitCancelled,
                 'disabled queue retirement must precede the mixed native merge')
         end
         local wipe=table.wipe

@@ -111,20 +111,26 @@ print('PASS native expansion/continuation denies without consuming or invalidati
 local settlement=f.project('ActionQueueSettlement')
 local wrapper,owner,fluid=vessel()
 local preparation,cleanup,tail=empty(wrapper),empty(),book('Base.BookFirstAid3')
+local parent=f.action(ISQueueActionsAction,{})
+parent.toolkitQueueOperation=preparation.toolkitQueueOperation
 cleanup.toolkitQueueOperation=preparation.toolkitQueueOperation
-queue=f.queue(preparation,cleanup,tail)
+queue=f.queue(preparation,parent,tail)
 local handle=assert(settlement.track(preparation,'prepare'))
 local effect=settlement.captureEffect(preparation)
 assert(preparation:complete()and fluid.amount==0,'actual native empty completion did not occur')
-assert(settlement.earn(handle,effect,fluid.amount==0)and settlement.cleanup(cleanup,handle),
- 'native completed effect did not earn its exact private cleanup prerequisite')
-ISInventoryPaneContextMenu.getContainers=function()return {contains=function()return false end}end
-local released=0
-assert(settlement.finish(queue,{action=preparation,token=preparation.toolkitQueueOperation},function(action,completed)
- assert(action==preparation and completed);released=released+1
-end))
-assert(released==1 and queue.queue[2]==cleanup and queue.queue[3]==tail and settlement.requiredStep(cleanup),
- 'retained cleanup did not acquire genuine required-step ownership')
+assert(settlement.earn(handle,effect,fluid.amount==0)and settlement.cleanup(parent,handle),
+ 'native completed effect did not earn its exact cleanup prerequisite')
+queue.current,queue.queue=parent,{parent,cleanup,tail}
+local inspect=policy.inspect
+policy.inspect=function(action)
+ if action==parent then return {} end
+ return inspect(action)
+end
+local inherited=settlement.inheritCleanup(cleanup,parent)
+policy.inspect=inspect
+assert(inherited and settlement.requiredStep(cleanup),
+ 'successful cleanup expansion did not pass its private required-step ownership')
+queue.current,queue.queue=head,{head,cleanup,tail}
 cancelDenied(queue,cleanup,false,'dependent','edit_required_cleanup',cleanup)
 cancelDenied(queue,cleanup,true,'operation_dependent','edit_required_cleanup',cleanup)
 local copy=f.action(ISFluidEmptyAction,{container=cleanup.container,amount=5,toolkitQueueReturn=cleanup.toolkitQueueReturn})

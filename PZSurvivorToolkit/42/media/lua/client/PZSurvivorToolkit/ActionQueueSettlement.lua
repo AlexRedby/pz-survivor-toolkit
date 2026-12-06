@@ -1,4 +1,4 @@
--- Cancellation settles already-earned obligations; it never undoes native effects.
+-- Track native effects through completion, interruption and restoration.
 local Toolkit = PZSurvivorToolkit
 local Settlement = {}
 Toolkit.ActionQueueSettlement = Settlement
@@ -164,8 +164,6 @@ function Settlement.completeCancellation(queue, action)
     local state = cancellation(queue)
     if not state then return end
     local member = state.members[action]
-    -- Keep the generation bridge until the ended expansion publishes its debt.
-    if member and member.returnOwner and (member.returnOwner.reservation or member.returnOwner.reservations) then return end
     if member then state.members[action] = nil end
     for _ in pairs(state.members) do return end
     cancellations[queue] = nil
@@ -703,20 +701,6 @@ function Settlement.register(id, provider)
     providerRevision = providerRevision + 1
 end
 
-local function retained(action, current, queue)
-    if requiredCleanup(action) then return "operation-effect" end
-    for _, provider in ipairs(providers) do
-        if provider.retain(action, current, queue) then return provider.id end
-    end
-end
-
-local function ownedPickup(current, id)
-    for _, provider in ipairs(providers) do
-        if provider.ownsPickup and provider.ownsPickup(current, id) then return true end
-    end
-    return false
-end
-
 function Settlement.requiredStep(action)
     local record = action and operation(action.character, action.toolkitQueueOperation)
     local step = record and record.actions[action]
@@ -725,22 +709,6 @@ end
 
 function Settlement.isCleanup(action)
     return action and action.toolkitQueueReturn == cleanupMarker or false
-end
-
-local function insert(queue, action, index)
-    local previous = operation(action.character, action.toolkitQueueOperation)
-    local inherited = previous and previous.actions[action]
-    -- Required work gets a fresh operation: cancelling its former owner cannot revoke it.
-    action.toolkitQueueOperation, action.toolkitQueueReturn = {}, cleanupMarker
-    admitCleanup(queue, action)
-    local step = stepProof(Settlement.track(action, "cleanup"))
-    if step then
-        step.required, step.kind = true, action.Type
-        step.prerequisites = inherited and inherited.prerequisites
-        if action.item then step.item = {id = action.item:getID(), fullType = action.item:getFullType()} end
-    end
-    table.insert(queue.queue, index, action)
-    return step
 end
 
 -- A local effect is not an authoritative outcome. Marked client actions need
@@ -4739,9 +4707,6 @@ function Settlement.enqueueClaimedReturns(expansion, handles)
     return ok and accepted == true, ok and actions or nil
 end
 
--- Called only after the current native step/Host receipt has settled. Pickup
--- locations are intents: only the surviving exact direct-root item can activate
--- a return. Family adapters own any stronger effect/cleanup proof they require.
 function Settlement.finish(queue, request, discard)
     local current, token = request.action, request.token
     if request.settlement or not queue or Settlement.cancellationState(queue, current) ~= "ready" or queue.current ~= current or queue.queue[1] ~= current
@@ -4752,129 +4717,19 @@ function Settlement.finish(queue, request, discard)
         local plan = binding.candidate.returnSuccess
         if plan and (plan == returnSuccessEnrolling or plan.evaluating or plan.issuing) then return false end
     end
-    local state = {phase = "body", obligations = {}, discarded = 0}
-    record.settlement, record.phase = state, "body"
-    request.settlement = state
-    local operations = Toolkit.ActionQueueOperations
-    local inventory = queue.character:getInventory()
+    record.settlement, record.phase = true, "body"
+    request.settlement = true
     local last = 1
     while token and queue.queue[last + 1] and queue.queue[last + 1].toolkitQueueOperation == token do last = last + 1 end
-    local toolkitReturns = returnProvider()
-    if toolkitReturns() then
-        -- The current native step or its Host transaction has already settled.
-        -- An explicit group cancellation retires only this group's waiting rows.
-        -- Leave the paid pickups, equipment and outputs at their actual endpoints.
-        for i = last, 2, -1 do
-            local member = table.remove(queue.queue, i)
-            discard(member, false)
-            state.discarded = state.discarded + 1
-        end
-        discard(current, true)
-        state.phase, record.phase = "scheduled", "cleanup"
-        local drain = cancellation(queue)
-        if drain then drain.scheduled = true end
-        return true
-    end
-    local returns, cleanup, observed = {}, {}, {}
-    -- Receipt-backed borrowing episodes supersede enqueue-only hints. A shared,
-    -- returned, rejected or unresolved episode must never become an exclusive
-    -- synthetic return just because its source action left the queue.
-    for _, binding in ipairs(record.borrowings) do
-        local scope, candidate = binding.scope, binding.candidate
-        pollPickups(scope)
-        observed[candidate.id] = true
-        if borrowingLive(scope) and candidate.phase == "active" and not candidate.ambiguous
-            and not candidate.returning and not candidate.plannedReturn and not sharedBorrowing(scope, candidate) then
-            if candidate.returnSuccess then
-                -- Cancellation cannot manufacture a return around the bound
-                -- cleanup's exact success outcome, even after its rows retire.
-                if returnSuccessState(candidate.returnSuccess) ~= "earned" then
-                    returnSuccessBlocked(candidate.returnSuccess, "cleanup-canceled")
-                else
-                    returns[candidate.id] = {fullType = candidate.fullType, destination = candidate.source, borrowed = candidate, scope = scope}
-                end
-            else
-            local previous = returns[candidate.id]
-            if previous then previous.ambiguous = true
-            else returns[candidate.id] = {fullType = candidate.fullType, destination = candidate.source, borrowed = candidate, scope = scope} end
-            end
-        end
-    end
-    local function rememberReturn(item, destination)
-        local id, fullType = item:getID(), item:getFullType()
-        if observed[id] then return end
-        local previous = returns[id]
-        if previous then
-            if previous.fullType ~= fullType or previous.destination ~= destination then previous.ambiguous = true end
-        else
-            returns[id] = {fullType = fullType, destination = destination, ambiguous = destination == nil}
-        end
-    end
+    -- The current native step or its Host transaction has already settled.
+    -- An explicit group cancellation retires only this group's waiting rows.
+    -- Leave the paid pickups, equipment and outputs at their actual endpoints.
     for i = last, 2, -1 do
         local member = table.remove(queue.queue, i)
-        if operations.isTransfer(member) and member.allowMissingItems and member.item
-            and member.srcContainer == inventory and member.destContainer ~= inventory then
-            rememberReturn(member.item, member.destContainer)
-        end
-        local provider = retained(member, current, queue)
-        if provider then
-            table.insert(cleanup, 1, {kind = "cleanup", provider = provider, action = member})
-        else
-            discard(member, false)
-            state.discarded = state.discarded + 1
-        end
+        discard(member, false)
     end
-    -- The current effect is already native/authoritative. Only release its owned
-    -- bookkeeping; never force-cancel it again or synthesize a compensating effect.
     discard(current, true)
-    for item, source in pairs(type(token) == "table" and token.toolkitPickups or {}) do rememberReturn(item, source) end
-    local containers = ISInventoryPaneContextMenu.getContainers(queue.character)
-    local index = 2
-    state.phase, record.phase = "cleanup", "cleanup"
-    for _, obligation in ipairs(cleanup) do
-        local member = obligation.action
-        local original = record.actions[member]
-        local claims = original and (original.returnClaims or original.returnClaim and {original.returnClaim})
-        local fresh = insert(queue, member, index)
-        if fresh and claims and obligation.provider == "operation-effect" then
-            local batch = original.returnClaims ~= nil
-            if batch then fresh.returnClaims = claims end
-            for _, claim in ipairs(claims) do
-                local binding = claim.loan.borrowing
-                local candidate = binding.candidate
-                local expected = returns[candidate.id]
-                if expected and not expected.ambiguous and expected.borrowed == candidate
-                    and claim.provider() and claim.source() and candidate.returnClaim == claim and not candidate.returnSuccess
-                    and candidate.phase == "active" and not candidate.ambiguous and not candidate.returning and not candidate.plannedReturn
-                    and claim.loan.state == "earned" and not member.action and not member.started and not fresh.started
-                    and fresh.operation.token == member.toolkitQueueOperation
-                    and ISTimedActionQueue.queues[record.character] == queue and queue.queue[index] == member
-                    and queue.current == current and queue.queue[1] == current then
-                    reserveReturn(fresh, claim, binding.scope, candidate, member, batch)
-                    local drain = cancellation(queue)
-                    if drain and drain.members[member] then drain.members[member].returnOwner = fresh end
-                    returns[candidate.id] = nil
-                end
-            end
-        end
-        state.obligations[#state.obligations + 1] = obligation
-        index = index + 1
-    end
-    for id, expected in pairs(returns) do
-        -- Replica replacement must preserve the exact ID/type. Conflicting history
-        -- cannot choose a source by table iteration order or reclaim another item.
-        local action = not ownedPickup(current, id) and makeReturn(queue, id, expected, containers)
-        if action then
-            insert(queue, action, index)
-            if expected.borrowed and action.Type == "ISInventoryTransferAction" then
-                bindPlannedReturn(action, expected.scope, expected.borrowed)
-            end
-            state.obligations[#state.obligations + 1] = {kind = "return", itemId = id,
-                itemType = expected.fullType, destination = action.destContainer, action = action}
-            index = index + 1
-        end
-    end
-    state.phase, record.phase = "scheduled", "cleanup"
+    record.phase = "cleanup"
     local drain = cancellation(queue)
     if drain then drain.scheduled = true end
     return true
