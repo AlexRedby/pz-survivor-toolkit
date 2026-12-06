@@ -1231,7 +1231,7 @@
     {
       "id": "runtime-observations-to-resolve",
       "title": "Runtime observations to resolve",
-      "todo": "TODO.md#runtime-observations-to-resolve",
+      "todo": "TODO.md#shared-in-game-verification-campaign",
       "jobs": [
         "retention-host",
         "warehouse-sp",
@@ -1286,8 +1286,7 @@
         "door-icon-sp"
       ],
       "gates": [
-        "Audit full startup/case/cleanup logs on every selected run, classifying the historical font/container/Piano/mannequin observations against exact sources.",
-        "On recurrence capture Host child first-output/stderr/termination timing without bypassing desktop or readiness guards."
+        "Audit full startup/case/cleanup logs on every selected run, classifying the historical font/container/Piano/mannequin observations against exact sources."
       ]
     },
     {

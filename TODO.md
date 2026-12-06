@@ -118,14 +118,6 @@ Collect missing recipe inputs and original-episode diagnostics before reserving 
 
 - [ ] Capture the next live `SyncVisualsPacket` 7/8 mismatch in a two-client Host health run with `health_visual_trace: true`. B42.22.2 controls reported matching ordered IDs, including 8/8 with `health_visual_outfit: true`. `SyncClothing` briefly restored the same removed bandage ID before state converged. These controls did not reproduce 7/8 or establish visible flicker. Compare ordered IDs, asset readiness and in-flight snapshots in a reproducing session. Verify any fix with a positive regression, correct 8/8 packets, normal treatment effects and comparable MP controls with log audit. Preserve the count guard.
 
-## Startup, restart and runtime diagnostics
-
-Capture these during relevant campaign launches rather than adding an unrelated launch for every observation. Required clean-start/restart/platform controls still need their own process lifecycle.
-
-### Runtime observations to resolve
-
-- [ ] Diagnose a new menu-Host child stall before first stdout or between ZombieBuddy premain and engine startup. The B42.22.2 audit found no recurrence of those early stalls. The two retained server-readiness timeouts with an owned child already had engine output and were still advancing when the old fixed deadline expired. Replaying those logs through the current progress-based deadline gives both more time. The native `CoopMaster.watchServer()` still stops a child after 20 seconds without a stdout line. On recurrence correlate the first child stdout, `server-startup-diagnostics.json`, `server-stderr.log`, native termination reason and a bounded owned-child thread sample before cleanup. Treat `Stream closed` as pipe-closure evidence and early exits without a captured child as unclassified. Preserve readiness, watchdog, ownership and cleanup guards.
-
 ## Development-gated additions to this campaign
 
 - [ ] Collect native acceptance cases from the remaining [queue root fixes](#root-fix-for-the-action-queue), [cancelled recovery](#extend-cancelled-queue-recovery) and [family migrations](#further-action-queue-migration) when their source audits/contracts or implementations are ready. Keep original cases, queue-on/off controls, exact consumption/cleanup and two-client reset/death/disconnect requirements; unresolved implementation work is not a runnable verification item. Add compatible cases to shared sessions instead of launching after each small fix.
