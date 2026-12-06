@@ -20,6 +20,7 @@ local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,window,owner,logic,tail,actions
 local evolvedRun
 local preparation,preparationToken,preparationPickups
+local pickupAction,pickupTrace
 local preparationTokenRefs = {}
 local function tokenRef(token)
  local reference=preparationTokenRefs[token]
@@ -48,9 +49,10 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'end
+local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'end
+local function pickupCase()return case()=='neat-cancel-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
-local function failure()return case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
+local function failure()return pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
 local function refreshSources(player)
@@ -145,6 +147,27 @@ Events.OnServerCommand.Add(function(module,command,value)
  if command=='Prepared'then ids=value elseif command=='Verified'then authority=value elseif command=='Removed'then removal=value
  elseif command=='PlacementBlockerCleared'then placementCleared=value end
 end)
+-- Observe the unchanged vanilla transfer at the native callback boundary.
+-- Host uses vanilla item transactions rather than the handcraft State protocol.
+local function pickupSample(action,stage,succeeded)
+ if action~=pickupAction then return false end
+ local transaction=action.transactionId or 0
+ local item=state.root:getItemById(action.item:getID())
+ local row={stage=stage,transaction=transaction,
+  done=isClient()and transaction~=0 and isItemTransactionDone(transaction)==true or false,
+  rejected=isClient()and transaction~=0 and isItemTransactionRejected(transaction)==true or false,
+  inRoot=item and item:getContainer()==state.root or false}
+ if stage=='finish'then row.succeeded=succeeded==true end
+ pickupTrace[#pickupTrace+1]=row
+ return true
+end
+assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup',{
+ begin=function(action,nativePhase)
+  if nativePhase=='perform'then return pickupSample(action,'begin')end
+ end,
+ finish=function(action,nativePhase,succeeded)
+  if nativePhase=='perform'then pickupSample(action,'finish',succeeded)end
+ end}), 'Neat pickup native observer unavailable')
 local begin=Toolkit.ActionQueueLifecycle.begin
 Toolkit.ActionQueueLifecycle.begin=function(action,nativePhase)
  local active=begin(action,nativePhase)
@@ -290,9 +313,10 @@ local function enqueue(player)
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
   if preparationCase()then
    assert(enabled,'Neat preparation edit requires Toolkit')
-   preparationPickups={}
+   preparationPickups={};pickupTrace={}
    for _,action in ipairs(queue().queue)do
     if action.Type=='ISInventoryTransferAction'then
+     if pickupCase()and not pickupAction then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
     elseif action.Type=='NC_InputTransferWait'then
@@ -384,6 +408,34 @@ local function observe()
  end
 end
 local function intervene()
+ if pickupCase()then
+  if interrupted then return end
+  local current=queue().current
+  if current~=pickupAction or not current:isStarted()or current:getJobDelta()<=0 then return end
+  local transaction=current.transactionId or 0
+  if isClient()and (transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
+  local id=current.item:getID();local sourceBag
+  for i,meta in ipairs(ids.toolMeta)do
+   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+   assert(item and item:getContainer()==bag:getItemContainer(),'Neat pickup edit missed physically unpaid gate')
+   if meta.id==id then sourceBag=ids.bags[i]end
+  end
+  assert(sourceBag and #actions==0,'Neat first pickup identity/body differs')
+  local wait
+  for _,action in ipairs(queue().queue)do
+   if action.Type=='NC_InputTransferWait'then wait=action end
+   assert(action.Type~='ISHandcraftAction','Neat pickup edit missed pre-body gate')
+  end
+  assert(wait and wait.toolkitQueueOperation==preparationToken,'Neat pending wait escaped pickup operation')
+  interruptionProgress=current:getJobDelta()
+  preparation={groupToken=tokenRef(preparationToken),pickupTokens={{id=id,token=tokenRef(current.toolkitQueueOperation)}},
+   waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
+   completedPickupIds={},pickupId=id,sourceBag=sourceBag,physicallyUnpaid=true,bodyAbsent=true,
+   transactionAtCancel=transaction,nativeTrace=pickupTrace}
+  local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),current)
+  assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
+  return
+ end
  if preparationCase()then
   if interrupted or preparation then return end
   -- A real paid pickup must be visible at its exact endpoint before editing.
@@ -475,6 +527,7 @@ local function advance(retain)
  outcomeTrace={};tailProgress=false;evolvedRun=nil
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups=nil,nil,nil
+ pickupAction,pickupTrace=nil,nil
  preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
 end
@@ -542,6 +595,10 @@ local function finish()
    preparation.panelCleared=owner.progressiveCraftBatch==nil and owner.ncPendingTransferIds==nil
     and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil
     and #(owner.ncReturnEntries or {})==0 and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
+   if pickupCase()then
+    local item=state.root:getItemById(preparation.pickupId)
+    if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
+   end
    value.preparation=preparation
    assert(not stockReturnSeen and #actions==0,'Neat cancellation started body or automatic returns')
   end

@@ -42,6 +42,10 @@ local modules={
  ['Neat_Crafting/NC_ReturnPlacedItemAction']='shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua'}
 local loaded={}
 local adapterProof,adapterToken
+local transactionStates,nextTransaction={},0
+function isClient()return neatFixtureClient==true end
+function isItemTransactionDone(id)return transactionStates[id]=='completed'end
+function isItemTransactionRejected(id)return transactionStates[id]=='rejected'end
 function require(name)
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/SourceProof'then return adapterProof end
  assert(not name:find('P4',1,true)and not name:find('PZSurvivorToolkit',1,true),'foreign restoration owner')
@@ -103,9 +107,10 @@ end
 function ISTimedActionQueue.clear(player)player.clears=player.clears+1;player.queue.queue={}end
 ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,source,destination)
  local a=setmetatable({Type='ISInventoryTransferAction',character=player,item=item,source=source,destination=destination,
-  srcContainer=source,destContainer=destination},ISInventoryTransferAction)
+  srcContainer=source,destContainer=destination,started=false,transactionId=0,
+  queueList={{items={item},type=item:getFullType(),time=30}}},ISInventoryTransferAction)
  function a:stop()self.stopped=true;self.stopCalls=(self.stopCalls or 0)+1 end
- function a:setAllowMissingItems(value)self.allowMissing=value end
+ function a:setAllowMissingItems(value)self.allowMissing=value;self.allowMissingItems=value end
  function a:setOnComplete(fn,...)self.callback=fn;self.args={...}end
  return a
 end}
@@ -116,6 +121,7 @@ local function container(kind,id)
  local c={kind=kind,items={}}
  function c:getItemById(id)return self.items[id]end
  function c:getType()return self.kind end
+ function c:isInCharacterInventory(player)return self==player:getInventory() or self.kind=='bag'end
  function c:getContainingItem()if id then return {getID=function()return id end}end end
  return c
 end
@@ -262,7 +268,14 @@ function NeatNativeFixture.installAdapter(source)
  end
  local behavior
  PZSurvivorToolkit={Settings={actionQueue=function()return true end},ActionQueuePolicy={
-  addContainerResources=function(resources,c)resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true end},
+  addContainerResources=function(resources,c)resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true end,
+  isOrdinaryTransfer=function(action)
+   return action.srcContainer and action.destContainer and action.srcContainer:getType()~='floor'
+    and action.destContainer:getType()~='floor' and not action.fixtureUnsupportedTransfer
+  end,
+  matchesNeatTransferBinding=function(action,stop)
+   return action.stop==stop and not action.fixtureChangedNativeBinding
+  end},
   ActionQueueDefinitions={registerBehavior=function(name,value)
    assert(name=='compat.neat-progressive-single');behavior=value
   end},ActionQueueOperations={}}
@@ -325,6 +338,97 @@ function adapterSingleBehavior(source)
  assert(behavior.inspect(changed.barrier),'restored callback arguments did not restore authority')
  NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
  assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
+end
+function adapterActivePickupBehavior(source,client)
+ neatFixtureClient=client
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=NeatNativeFixture.startOrdinarySingle()
+ -- Pay the earlier pickups; adjacent native transfer merging remains outside
+ -- the positive slice. The last pickup has the actual native wait as suffix.
+ NeatNativeFixture.pickup(f,2)
+ local current=f.transfers[3];f.player.queue.current=current
+ local native={started=true}
+ function native:isStarted()return self.started end
+ function native:finished()return false end
+ function native:isForceComplete()return false end
+ current.action=native;current.started=true
+ nextTransaction=nextTransaction+1;current.transactionId=nextTransaction
+ local token=current.toolkitQueueOperation
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ f.player.queue.queue[#f.player.queue.queue+1]=tail
+ local function allowed()
+  local contract=assert(behavior.inspect(current),'exact active pickup lost its contract')
+  assert(contract.interrupt==nil and contract.preparationFinish and contract.cancelOperation,
+   'exact active pickup was not admitted as native finish-step')
+  local pending=assert(behavior.inspect(f.barrier),'owned pending preparation lost its contract')
+  assert(pending.cancelOperation and pending.cancelWaiting,'qualified current did not admit its untouched suffix')
+ end
+ local function denied(message)
+  for index=1,2 do
+   local contract=behavior.inspect(f.player.queue.queue[index])
+   assert(not contract or not contract.cancelOperation,message)
+  end
+ end
+ allowed()
+ current.started=false;denied('unstarted Lua transfer retained cancellation');current.started=true
+ native.started=false;denied('unstarted native allocation retained cancellation');native.started=true
+ current.action=nil;denied('missing allocation retained cancellation');current.action=native
+ current.queueList[2]=current.queueList[1]
+ denied('merged native transfer groups retained cancellation');current.queueList[2]=nil
+ current.queueList[1].items[2]=f.bagTool
+ denied('mixed native transfer items retained cancellation');current.queueList[1].items[2]=nil
+ current.queueList[1].items[1]=f.bagTool
+ denied('different native transfer item retained cancellation');current.queueList[1].items[1]=current.item
+ current.allowMissingItems=true;denied('allow-missing transfer retained cancellation');current.allowMissingItems=nil
+ current.fixtureChangedNativeBinding=true;denied('changed native transfer binding retained cancellation')
+ current.fixtureChangedNativeBinding=nil
+ local copied=setmetatable({},getmetatable(current))
+ for key,value in pairs(current)do copied[key]=value end
+ f.player.queue.queue[1]=copied;f.player.queue.current=copied
+ assert(not behavior.matches(copied) and not behavior.inspect(copied),'copied action inherited an enrollment receipt')
+ f.player.queue.queue[1]=current;f.player.queue.current=current
+ local originalList=f.player.queue.queue
+ f.player.queue.queue={current,f.barrier,tail}
+ assert(not behavior.inspect(current),'replaced queue list retained a stale batch receipt')
+ f.player.queue.queue=originalList
+ current.fixtureUnsupportedTransfer=true
+ denied('nonordinary current pickup retained operation cancellation');current.fixtureUnsupportedTransfer=nil
+ local originalArgs=f.barrier.onCompleteArgs;f.barrier.onCompleteArgs={f.panel,true}
+ denied('changed suffix wait retained finish-step');f.barrier.onCompleteArgs=originalArgs
+ local originalSource=current.srcContainer;current.srcContainer=f.root
+ denied('stale pickup source retained operation cancellation');current.srcContainer=originalSource
+ f.barrier.started=true;denied('started suffix wait retained finish-step');f.barrier.started=nil
+ f.barrier.action={};denied('allocated suffix wait retained finish-step');f.barrier.action=nil
+ local stop=f.barrier.stop;f.barrier.stop=function()end
+ denied('changed suffix stop retained finish-step');f.barrier.stop=stop
+ table.insert(f.player.queue.queue,2,f.transfers[2])
+ denied('adjacent native transfer retained finish-step');table.remove(f.player.queue.queue,2)
+ table.insert(f.player.queue.queue,3,f.barrier)
+ denied('duplicate same-token wait retained finish-step');table.remove(f.player.queue.queue,3)
+ if client then
+  local id=current.transactionId;current.transactionId=0
+  denied('missing Host transaction retained cancellation');current.transactionId=id
+  transactionStates[id]='completed';denied('already-completed Host transaction retained new cancellation')
+  transactionStates[id]='rejected';denied('rejected Host transaction retained cancellation');transactionStates[id]=nil
+ end
+ allowed()
+ -- Model the production finish-step sequence: accept the exact current step,
+ -- invalidate its operation, finish its paid native transfer, then remove only
+ -- the untouched suffix. Production Policy/Lifecycle/Settlement are not loaded.
+ f.player.queue.toolkitGroupCancel={action=current,token=token};token.toolkitCancelled=true
+ assert(not behavior.inspect(current),'invalidated producer retained a new edit permission')
+ effect(current);transactionStates[current.transactionId]='completed'
+ table.remove(f.player.queue.queue,2):forceCancel()
+ assert(f.panel.stops==1 and f.panel.stopAll and f.panel.outputCancelCalls==1,
+  'suffix wait did not reset the native panel exactly once')
+ assert(f.root.items[1]==f.bagTool and f.root.items[2]==f.placed and f.root.items[3]==f.consumed,
+  'finish-step lost already-paid pickup effects')
+ assert(f.panel.progressiveCraftBatch==nil and f.panel.ncPendingTransferIds==nil and #f.panel.ncReturnEntries==0)
+ assert(table.remove(f.player.queue.queue,1)==current and f.player.queue.queue[1]==tail)
+ f.player.queue.current=tail;f.barrier:perform()
+ for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player)
+  and #f.player.queue.queue==1,'finished pickup created craft/returns or disturbed independent work')
 end
 function singleCraftBarrier()
  local f=NeatNativeFixture.startSingle()

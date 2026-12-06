@@ -573,12 +573,12 @@ local function callbacksSafe(action, observedCompletion)
             and action.onCompleteFunc == action.toolkitQueueSafeOnComplete and action.toolkitTransferGuard
             and Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, action.toolkitTransferGuard.original)))
 end
-local function nativeMatches(action, snapshot, observingCleanup, observedCompletion)
+local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)
     if snapshot.preflight and not snapshot.preflight(action) then return false end
     local binding = snapshot.binding
     if binding then
         return binding.guard() and binding.applies(action)
-            and nativeMatches(action, binding.variant, observingCleanup, observedCompletion)
+            and nativeMatches(action, binding.variant, observingCleanup, observedCompletion, observedStop)
     end
     if getmetatable(action) ~= snapshot.class or action.Type ~= snapshot.class.Type or not callbacksSafe(action, observedCompletion) then return false end
     if snapshot.startHelperGuard and not snapshot.startHelperGuard() then return false end
@@ -592,7 +592,8 @@ local function nativeMatches(action, snapshot, observingCleanup, observedComplet
     end
     for _, name in ipairs(lifecycle) do
         if action[name] ~= snapshot.methods[name] and not (name == "stop" and action.Type == "ISInventoryTransferAction"
-            and Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, snapshot.methods.stop)) then return false end
+            and (observedStop and action.stop == observedStop
+                or Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, snapshot.methods.stop))) then return false end
     end
     for name, value in pairs(snapshot.helpers) do
         if (action[name] or false) ~= value then
@@ -618,6 +619,15 @@ function Policy.matchesTransferCompletionBinding(action, callback)
     return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
         and type(callback) == "function" and action.onCompleteFunc == callback
         and nativeMatches(action, snapshot, false, callback)
+end
+
+-- Neat owns only the transfer stop callback. Its pickup contract separately
+-- proves the live singleton, endpoint and whole operation boundary.
+function Policy.matchesNeatTransferBinding(action, stop)
+    local snapshot = snapshots[getmetatable(action)]
+    return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
+        and action.stop == stop and Proof.closure(stop, "NC_VanillaInputTransfer.lua")
+        and nativeMatches(action, snapshot, false, nil, stop)
 end
 
 -- Binding verification only: this does not grant queue edit permission. Shared

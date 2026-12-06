@@ -122,7 +122,10 @@ local function enrollAction(batch, action)
     end
     local record = {action = action, batch = batch, kind = kind, item = action.item,
         source = action.srcContainer, destination = action.destContainer, args = action.onCompleteArgs}
-    if kind == pendingType then wrapWait(action, record) end
+    if kind == pendingType then
+        batch.wait = action
+        wrapWait(action, record)
+    end
     record.stop, record.perform, record.forceCancel = action.stop, action.perform, action.forceCancel
     record.onComplete = action.onCompleteFunc
     action[actionKey] = record
@@ -144,6 +147,7 @@ enroll = function(batch, first, last)
                 batch.unreviewed = true
                 return
             end
+            batch.approaches[action] = transfer
         elseif not enrollAction(batch, action) then
             batch.unreviewed = true
             return
@@ -177,25 +181,100 @@ local function ordinaryInputs(panel)
     return recipe, resources
 end
 
-local function inspect(action)
+local function recordMatches(record, batch, action)
+    if not record or record.batch ~= batch or action.character ~= batch.actor or action.Type ~= record.kind
+        or action.toolkitQueueOperation ~= batch.token or action.stop ~= record.stop or action.perform ~= record.perform
+        or action.forceCancel ~= record.forceCancel or action.onCompleteFunc ~= record.onComplete
+        or action.onCompleteArgs ~= record.args then return false end
+    if record.kind == "ISInventoryTransferAction" then
+        return action.srcContainer == record.source and action.destContainer == record.destination
+            and action.item == record.item
+    end
+    return record.kind ~= pendingType or waitArgsMatch(record.args, batch.panel)
+end
+
+local function carriedPickup(action, record, batch)
+    local source, item = record.source, record.item
+    local policy = Toolkit.ActionQueuePolicy
+    return record.kind == "ISInventoryTransferAction" and record.destination == batch.root
+        and batch.actor:getInventory() == batch.root and source and source ~= batch.root
+        and source:isInCharacterInventory(batch.actor) and item:getContainer() == source
+        and source:getItemById(item:getID()) == item and not action.allowMissingItems
+        and policy.isOrdinaryTransfer(action) and policy.matchesNeatTransferBinding(action, record.stop)
+end
+
+local function singletonPickup(action, item)
+    local queueList = action.queueList
+    local entry = queueList and queueList[1]
+    if not entry or not entry.items or entry.items[1] ~= item then return false end
+    for key in pairs(queueList) do if key ~= 1 then return false end end
+    for key in pairs(entry.items) do if key ~= 1 then return false end end
+    return true
+end
+
+local function pickupCanFinish(batch)
+    local action, list = batch.queue.current, batch.list
+    local record = action and actionRecord(action)
+    if action ~= list[1] or not recordMatches(record, batch, action)
+        or not action.action or not action.started or not action.action:isStarted()
+        or not carriedPickup(action, record, batch) or not singletonPickup(action, record.item) then return false end
+    if isClient() then
+        local transaction = action.transactionId
+        if type(transaction) ~= "number" or transaction == 0
+            or isItemTransactionDone(transaction) or isItemTransactionRejected(transaction) then return false end
+    end
+    -- A pending native command or wait separates the current pickup from later
+    -- transfers. B42's transfer perform can otherwise merge those before it pays.
+    if list[2] ~= batch.wait and not batch.approaches[list[2]] then return false end
+    local approach = Toolkit.ActionQueueApproach
+    local containerApproach = approach and approach.isContainer
+    for index = 2, #list do
+        local member = list[index]
+        if member.character ~= batch.actor or member.toolkitQueueOperation ~= batch.token
+            or member.action or member.started or member._isAddingActions then return false end
+        if member == batch.wait then
+            return recordMatches(actionRecord(member), batch, member)
+                and (not list[index + 1] or list[index + 1].toolkitQueueOperation ~= batch.token)
+        end
+        local transfer = batch.approaches[member]
+        if transfer then
+            if list[index + 1] ~= transfer or member.forceCancel ~= nativeForceCancel
+                or not Proof.closure(containerApproach, "ActionQueueApproach.lua")
+                or not containerApproach(member, transfer.srcContainer, batch.actor) then return false end
+        else
+            local pending = actionRecord(member)
+            if not recordMatches(pending, batch, member) or not carriedPickup(member, pending, batch)
+                or not singletonPickup(member, pending.item) then return false end
+        end
+    end
+    return false
+end
+
+local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
     if not batch or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
-        or batch.token.toolkitCancelled or action.character ~= batch.actor or action.Type ~= record.kind
-        or action.toolkitQueueOperation ~= batch.token or action.stop ~= record.stop or action.perform ~= record.perform
-        or action.forceCancel ~= record.forceCancel or action.onCompleteFunc ~= record.onComplete
-        or action.onCompleteArgs ~= record.args then return end
-    if record.kind == "ISInventoryTransferAction" and (action.srcContainer ~= record.source
-        or action.destContainer ~= record.destination or action.item ~= record.item) then return end
-    if record.kind == pendingType and not waitArgsMatch(record.args, batch.panel) then return end
+        or batch.token.toolkitCancelled or not recordMatches(record, batch, action) then return end
     local active = batch.queue.current == action and batch.list[1] == action
-    local activeWait = active and record.kind == pendingType
-    local prepared = activeWait and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel)
-    local allow = prepared == true
+    local prepared = active and record.kind == pendingType
+        and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
+    local pickup
+    if record.kind ~= "ISHandcraftAction" and not prepared then
+        local cache = context and context.neatPickup
+        if not cache and context then cache = {}; context.neatPickup = cache end
+        pickup = cache and cache[batch]
+        if pickup == nil then
+            pickup = pickupCanFinish(batch)
+            if cache then cache[batch] = pickup end
+        end
+    end
+    local allow = prepared or pickup == true
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow,
         cancelWaiting = allow, cancelAsOperation = true, forceCancel = record.forceCancel,
+        preparationFinish = active and pickup == true,
+        -- Inventory transfers wait for their own native item transaction.
         interrupt = prepared and "audited-stop" or nil}
 end
 
@@ -253,7 +332,7 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, root = actor:getInventory(), recipe = recipe, resources = resources}
+                    state = state, root = actor:getInventory(), recipe = recipe, resources = resources, approaches = {}}
                 enroll(batch, first + 1, last)
             end
         end

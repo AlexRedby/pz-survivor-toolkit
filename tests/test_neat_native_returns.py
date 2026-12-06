@@ -90,3 +90,11 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     def test_adapter_binds_native_single_and_enrolls_continuation_before_reader(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterSingleBehavior(source.read_text())
+
+    def test_exact_active_pickup_finishes_before_native_suffix_cleanup(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterActivePickupBehavior(source.read_text(), False)
+
+    def test_host_active_pickup_requires_live_native_transaction(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterActivePickupBehavior(source.read_text(), True)

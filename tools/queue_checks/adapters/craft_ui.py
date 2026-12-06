@@ -12,12 +12,13 @@ SUCCESS_CASES = ['context', 'vanilla-batch', 'vanilla-auto', 'neat-batch', 'neat
 AUTO_CASES = {'vanilla-auto', 'neat-auto', 'cook-auto'}
 PREPARATION_CASE = 'neat-cancel-preparation'
 PREPARATION_COMPLETE = 'neat-complete-preparation'
-PREPARATION_CASES = [PREPARATION_COMPLETE, PREPARATION_CASE]
+PICKUP_CASE = 'neat-cancel-pickup'
+PREPARATION_CASES = [PREPARATION_COMPLETE, PREPARATION_CASE, PICKUP_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
-FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE]
+FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, PICKUP_CASE]
 EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
@@ -323,8 +324,8 @@ def _placement_issues(case, row, prep):
 def _case(selection, case, row, prep, receipt, removal=None):
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
-    if case == PREPARATION_CASE:
-        return _preparation_case(selection, row, prep, receipt)
+    if case in (PREPARATION_CASE, PICKUP_CASE):
+        return _preparation_case(selection, row, prep, receipt, case)
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
@@ -453,17 +454,21 @@ def _completed_preparation(row, tools):
     return []
 
 
-def _preparation_case(selection, row, prep, receipt):
+def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     issues = []
-    if not _prepared_valid(prep, PREPARATION_CASE):
+    if not _prepared_valid(prep, case):
         return ['Neat preparation identity/metadata differs'], None
     tools = sorted(meta['id'] for meta in prep['toolMeta'])
     if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
         issues.append('Neat preparation authority actor differs')
+    proof = row.get('preparation')
+    pickup = case == PICKUP_CASE
+    pickup_id = proof.get('pickupId') if type(proof) is dict else None
+    picked = [pickup_id] if pickup else tools
     expected = dict(requested=1, actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
                     callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
                     sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
-                    pickupIds=tools, returnIds=[], returnsBeforeRead=False,
+                    pickupIds=picked, returnIds=[], returnsBeforeRead=False,
                     stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
                     materialIds=prep['materials'], consumed=0, outputs=0, outputIds=[],
                     bookId=prep['book'], tailRead=True, tailProgress=True, tokenCancelled=True,
@@ -472,14 +477,17 @@ def _preparation_case(selection, row, prep, receipt):
                     interrupted=True, outcomeTrace=[], status='passed', reason=None)
     if not craft._matches(row, expected):
         issues.append('Neat preparation cancellation changed paid effects, owner state or independent reader')
-    keys = _receipt_keys(PREPARATION_CASE)
-    if (set(receipt) != keys | {'case'} or receipt.get('case') != PREPARATION_CASE
+    keys = _receipt_keys(case)
+    if (set(receipt) != keys | {'case'} or receipt.get('case') != case
             or not craft._matches(row, {key: receipt.get(key) for key in keys})):
         issues.append('Neat preparation authority differs from client')
-    resources = [dict(meta, sourceCount=0, rootCount=1) for meta in prep['toolMeta']]
-    if not craft._matches(row, dict(resources=resources, toolsReturned=0)):
+    resources = [dict(meta, sourceCount=int(meta['id'] not in picked), rootCount=int(meta['id'] in picked))
+                 for meta in prep['toolMeta']]
+    if not craft._matches(row, dict(resources=resources, toolsReturned=1 if pickup else 0)):
         issues.append('Neat preparation must retain exact unchanged picked tools in inventory')
-    proof = row.get('preparation')
+    if pickup:
+        issues.extend(_pickup_proof(selection, row, prep, proof, tools))
+        return issues, None
     fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds',
               'waitCurrent', 'waitType', 'bodyAbsent', 'cancelAllowed', 'panelCleared'}
     if (type(proof) is not dict or set(proof) != fields
@@ -493,6 +501,41 @@ def _preparation_case(selection, row, prep, receipt):
             or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken']) for identity in tools]):
         issues.append('Neat real preparation wait/group cancellation proof differs')
     return issues, None
+
+
+def _pickup_proof(selection, row, prep, proof, tools):
+    fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds', 'pickupId',
+              'sourceBag', 'physicallyUnpaid', 'bodyAbsent', 'cancelAllowed', 'panelCleared',
+              'transactionAtCancel', 'nativeTrace'}
+    if type(proof) is not dict or set(proof) != fields or proof.get('pickupId') not in tools:
+        return ['Neat first active pickup proof identity differs']
+    identity = proof['pickupId']
+    source_bag = prep['bags'][next(i for i, meta in enumerate(prep['toolMeta']) if meta['id'] == identity)]
+    progress = row.get('interruptionProgress')
+    if (not craft._matches(proof, dict(completedPickupIds=[identity], sourceBag=source_bag, physicallyUnpaid=True,
+                                       bodyAbsent=True, cancelAllowed=True, panelCleared=True))
+            or not _number(progress) or not 0 < progress < 1
+            or type(proof.get('groupToken')) is not str or not proof['groupToken']
+            or proof.get('waitToken') != proof['groupToken']
+            or type(proof.get('tailToken')) is not str or not proof['tailToken']
+            or proof['tailToken'] == proof['groupToken']
+            or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken'])]):
+        return ['Neat active unpaid pickup/group cancellation proof differs']
+    trace = proof['nativeTrace']
+    transaction = proof['transactionAtCancel']
+    if (type(transaction) is not int or (transaction == 0 if selection['kind'] == 'mp' else transaction != 0)
+            or type(trace) is not list or len(trace) != 2):
+        return ['Neat natural pickup completion lifecycle missing']
+    begin, finish = trace
+    if (type(begin) is not dict or set(begin) != {'stage', 'transaction', 'done', 'rejected', 'inRoot'}
+            or type(finish) is not dict or set(finish) != set(begin) | {'succeeded'}
+            or not craft._matches(begin, dict(stage='begin', transaction=transaction,
+                                              done=selection['kind'] == 'mp', rejected=False))
+            or type(begin.get('inRoot')) is not bool
+            or not craft._matches(finish, dict(stage='finish', transaction=0, done=False, rejected=False,
+                                               inRoot=True, succeeded=True))):
+        return ['Neat paid pickup did not finish through its unchanged native transaction/perform']
+    return []
 
 
 def _failure(selection, case, row, prep):
@@ -660,7 +703,9 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat preparation success queues the independent reader before dispatch continuation; the body precedes the reader and stock PutBack finishes after it.'
+        ('Neat active pickup cancellation observes the unchanged vanilla perform and its Host transaction outcome; exact authority endpoints prove the paid tool remains at root and the untouched tool remains in its source.'
+         if PICKUP_CASE in cases else
+         'Neat preparation success queues the independent reader before dispatch continuation; the body precedes the reader and stock PutBack finishes after it.'
          if PREPARATION_COMPLETE in cases else
          'Neat preparation cancellation retains paid pickups at root, with the independent reader queued before cancellation; no craft or automatic return is allowed.'
          if PREPARATION_CASE in cases else
