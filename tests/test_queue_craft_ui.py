@@ -42,6 +42,53 @@ class CraftUIAdapterTests(unittest.TestCase):
                     if row['id'] == craft_ui.PREPARATION_CASE)
         self.assertEqual(['toolkit'], case['modes'])
 
+    def test_neat_keep_materialized_return_audits_prepayment_and_exact_effect(self):
+        self.selection.update(cases=[craft_ui.KEEP_RETURN_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                first, second = [meta['id'] for meta in prep['toolMeta']]
+                host = kind == 'mp'
+                completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+                retained = dict(completed, performBegin=0, performFinish=0, stopBegin=1, stopFinish=1)
+                receipt['resources'][0].update(sourceCount=int(host), rootCount=int(not host))
+                receipt['toolsReturned'] = 2 if host else 1
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                row.update(tailProgress=True, returnsBeforeRead=False,
+                           pickupIds=[first, second], returnIds=[first, second],
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True))
+                row['keepReturn'] = dict(first=dict(id=first, bag=prep['bags'][0]), transaction=7 if host else 0,
+                                         progress=.2, currentNative=True, beforePerform=True, bodyPaid=True,
+                                         outputId=receipt['outputIds'][0], readerPending=True,
+                                         readerIndependent=True, readerRetained=True, outputMode='inventory',
+                                         click=dict(source='ActionQueuePanel.row', header=False,
+                                                    pressCaptured=not host, releaseAccepted=not host, rejected=host),
+                                         order=[first, 'reader', second],
+                                         transfers=[dict(id=tool, bag=bag, pickup=completed.copy(), putback=put_back.copy())
+                                                    for tool, bag, put_back in zip((first, second), prep['bags'],
+                                                        (completed if host else retained, completed))],
+                                         **{'nativeContinued' if host else 'nativeRemoved': True})
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('transaction', 0 if host else 7), ('outputId', 9999),
+                                     ('readerRetained', False), ('beforePerform', False),
+                                     ('order', ['reader', first, second])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['keepReturn'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['keepReturn']['transfers'][0]['putback']['performFinish'] = 2
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['keepReturn']['click']['releaseAccepted'] = host
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                for target in (changed[0][1], changed[1][1][1]):
+                    target['resources'][0].update(sourceCount=int(not host), rootCount=int(host))
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_preparation_receipts_require_paid_pickups_and_preserved_reader(self):
         case = craft_ui.PREPARATION_CASE
         selection = dict(self.selection, cases=[case], options={'neat_stock_returns': True})

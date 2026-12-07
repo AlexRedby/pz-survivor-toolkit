@@ -614,11 +614,13 @@ end
 if type(clothingBindNative)=="function" then clothingBindNative(Policy,Policy.matchesNative)end
 -- Match transfer methods for a producer that separately authenticated its
 -- completion callback. Edit policy still checks every callback normally.
-function Policy.matchesTransferCompletionBinding(action, callback)
+function Policy.matchesTransferCompletionBinding(action, callback, wrappedStop, originalStop)
     local snapshot = snapshots[getmetatable(action)]
     return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
         and type(callback) == "function" and action.onCompleteFunc == callback
-        and nativeMatches(action, snapshot, false, callback)
+        and (not wrappedStop or action.stop == wrappedStop and snapshot.methods.stop == originalStop
+            and Proof.closure(wrappedStop, "ActionQueueNeatCraft.lua"))
+        and nativeMatches(action, snapshot, false, callback, wrappedStop)
 end
 
 -- Neat owns only the transfer stop callback. Its pickup contract separately
@@ -3348,10 +3350,13 @@ function Policy.evaluateCancel(queue, action, whole, context)
         if not returnWaiver then reason = "unavailable" end
     end
     local mode = returnWaiver and "pending-return" or queue and action == queue.current and "active" or "pending"
-    if not reason and whole and first == 1 and last == 1 and queue.current == action and action.Type == "ISHandcraftAction" then
+    if not reason and whole and first == 1 and last == 1 and queue.current == action then
         local contract, source = inspect(action, context)
-        if source == "compat.neat-progressive-single" and contract and contract.interrupt == "finish-step" then
+        if source == "compat.neat-progressive-single" and action.Type == "ISHandcraftAction"
+            and contract and contract.interrupt == "finish-step" then
             mode = "finish-current-craft"
+        elseif source == "compat.neat-putback" and contract and contract.interrupt == "audited-stop" then
+            mode = "keep-neat-putback"
         end
     end
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end

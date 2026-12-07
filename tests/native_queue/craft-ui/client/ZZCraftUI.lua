@@ -9,6 +9,8 @@ local Volume=require 'QueueCraftUIVolume'
 local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
+-- Keep fixture helpers on the existing context to respect Kahlua's upvalue bound.
+config.keepReturnFixture=require 'QueueNeatKeepReturn'
 local JSON=require 'QueueHealthEvents'
 local actor=config.actor or 'client1'
 local joined=actor=='client2'
@@ -295,6 +297,7 @@ local function returnUnchanged()
 end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
+  config.keepReturnFixture.event(action,'starts')
   if volumeCase()and moveRun.reading and moveRun.reading.volume then
    observeVolumePosition(action)
    local proof=moveRun.reading.volume;local role
@@ -359,6 +362,8 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  begin=function(action,nativePhase)
+  if nativePhase=='perform'then config.keepReturnFixture.event(action,'performBegin')
+  elseif nativePhase=='stop'then config.keepReturnFixture.event(action,'stopBegin')end
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
    local proof=moveRun.reading.volume;proof.performBegin=proof.performBegin+1
   end
@@ -375,6 +380,8 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
  end,
  finish=function(action,nativePhase,succeeded)
   BatchCancel.finished(action,nativePhase,succeeded)
+  if nativePhase=='perform'then config.keepReturnFixture.event(action,'performFinish',succeeded)
+  elseif nativePhase=='stop'then config.keepReturnFixture.event(action,'stopFinish',succeeded)end
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
    local proof=moveRun.reading.volume;proof.performFinish=proof.performFinish+1;proof.succeeded=proof.succeeded and succeeded==true
   end
@@ -628,7 +635,9 @@ local function enqueue(player)
   if case():match('^vanilla%-')then
    owner:setCraftQuantity(2);if not owner.buttonCraft.enable then return false end;owner.buttonCraft:forceClick()
   else
-   owner.quantityInput:setText(tostring(#ids.materials));if not owner.craftButton.enable then return false end;owner.craftButton:forceClick()
+   owner.quantityInput:setText(tostring(#ids.materials));if not owner.craftButton.enable then return false end
+    if config.keepReturnFixture.isCase(case())then config.keepReturnFixture.start(player,state,ids,owner)end
+   owner.craftButton:forceClick()
   end
  end
  actions={}
@@ -999,6 +1008,7 @@ local function moveWaiting()
  print('[CRAFT_UI_TEST] WAITING_MOVE '..JSON.encode(preparation))
 end
 local function intervene()
+ if config.keepReturnFixture.isCase(case())then tail=config.keepReturnFixture.tick(queue(),actions,boundaries)or tail;return end
  if moveCase()then moveWaiting();return end
  if waitingCase()then
   if interrupted then return end
@@ -1187,7 +1197,7 @@ local function advance(retain)
  interrupted,interruptionProgress=nil,nil
  removal,poolPhaseProof,manualMaterialIds,manualMaterialIdsAfterRemoval=nil,nil,nil,nil
  secondAllocated,secondStarted=false,false
- outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset()
+ outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.keepReturnFixture.reset()
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil
@@ -1223,7 +1233,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -1239,6 +1249,7 @@ local function finish()
   value.preparation=preparation;value.tailProgress=tailProgress
   value.tokenCancelled=preparationToken.toolkitCancelled==true
  end
+ if config.keepReturnFixture.isCase(case())then value.keepReturn=config.keepReturnFixture.finish();value.tailProgress=tailProgress end
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
   if ids.placement then
@@ -1383,11 +1394,11 @@ require('QueuePreflight').onTick(Events,function()
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
     if moveCase()and not moveRun.finalized then return end
-    if (preparationComplete()or moveCase()or BatchCancel.after(case()))and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
+    if (preparationComplete()or moveCase()or BatchCancel.after(case())or config.keepReturnFixture.isCase(case()))and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
       or neatTransfers.isReturningInputs(player))then return end
     if neatStock and not tail then
      if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
-     assert(#actions==(failure()and 1 or 2),'Neat stock batch action count differs')
+     assert(#actions==(config.keepReturnFixture.isCase(case())and 1 or failure()and 1 or 2),'Neat stock batch action count differs')
      if ids.placement then
       if ids.placement.ballast and not placementManual then recoverPlacement(player);return end
       local item=Placement.find(ids.placement.pose,ids.placement.id)

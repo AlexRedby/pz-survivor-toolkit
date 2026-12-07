@@ -16,7 +16,7 @@ local checksums = {
     NC_OutputDestination = 61980807, NC_BatchGameSpeed = 2798358632, NC_ReturnToPlace = 1726696580,
 }
 local actionKey, resumedReaderKey, progressiveBatchKey = {}, {}, {}
-local panelClass, panelMethods, scopeIsCurrent
+local panelClass, panelMethods, scopeIsCurrent, stockReturnJobs
 local nativeForceCancel = ISBaseTimedAction.forceCancel
 
 local function capturePanelMethods(panel)
@@ -214,7 +214,7 @@ local function carriedPickup(action, record, batch)
     return trackedPickup(action, record, batch) and record.source:isInCharacterInventory(batch.actor)
 end
 
-local function singletonPickup(action, item)
+local function singletonTransfer(action, item)
     local queueList = action.queueList
     local entry = queueList and queueList[1]
     if not entry or not entry.items or entry.items[1] ~= item then return false end
@@ -244,7 +244,7 @@ local function pendingPreparationMatches(batch, first, last, original)
                 or not containerApproach(member, transfer.srcContainer, batch.actor) then return false end
         else
             local record = actionRecord(member)
-            if not recordMatches(record, batch, member) or not singletonPickup(member, record.item) then return false end
+            if not recordMatches(record, batch, member) or not singletonTransfer(member, record.item) then return false end
             if original then
                 if (member.transactionId and member.transactionId ~= 0)
                     or not trackedPickup(member, record, batch) then return false end
@@ -268,7 +268,7 @@ local function pickupCanFinish(batch)
     local record = action and actionRecord(action)
     if action ~= list[1] or not recordMatches(record, batch, action)
         or not action.action or not action.started or not action.action:isStarted()
-        or not carriedPickup(action, record, batch) or not singletonPickup(action, record.item) then return false end
+        or not carriedPickup(action, record, batch) or not singletonTransfer(action, record.item) then return false end
     if isClient() then
         local transaction = action.transactionId
         if type(transaction) ~= "number" or transaction == 0
@@ -544,6 +544,90 @@ local function inspect(action, context)
         interrupt = (prepared or startedCraft) and "audited-stop" or finishIteration and "finish-step" or nil}
 end
 
+local function ownedPutBack(action)
+    local job = stockReturnJobs and stockReturnJobs[action.character]
+    local pending = job and job.pending
+    if pending and pending.action == action then return job, pending end
+end
+
+local function carriedPutBack(action, wrappedStop, originalStop)
+    local job, pending = ownedPutBack(action)
+    if not job or not NC_VanillaInputTransfer or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
+    local entry = pending.entry
+    local actor, item, destination = action.character, action.item, action.destContainer
+    local callback = NC_ReturnToPlace.onContainerTransferComplete
+    local args = action.onCompleteArgs
+    if not entry or job.entries[job.index] ~= entry or job.panel.player ~= actor
+        or job.panel.ncReturnEntries ~= job.entries or not panelIsCurrent(job.panel)
+        or entry.worldOrigin or entry.originalContainer ~= destination or not action.allowMissingItems
+        or not item or item:getID() ~= entry.itemId or action.dontAdd or not singletonTransfer(action, item)
+        or type(args) ~= "table" or getmetatable(args) or args[1] ~= item or args[2] ~= destination
+        or not Toolkit.ActionQueuePolicy.matchesTransferCompletionBinding(action, callback, wrappedStop, originalStop) then return end
+    for index in pairs(args) do if index ~= 1 and index ~= 2 then return end end
+    local root = actor:getInventory()
+    local bag = destination and destination:getContainingItem()
+    if action.srcContainer ~= root or item:getContainer() ~= root or root:getItemById(entry.itemId) ~= item
+        or not bag or bag:getItemContainer() ~= destination or bag:getContainer() ~= root
+        or root:getItemById(bag:getID()) ~= bag then return end
+    return job, pending
+end
+
+local function canKeepPutBack(action)
+    local lifecycle = Toolkit.ActionQueueLifecycle
+    if isClient() or action.transactionId ~= 0 or not action.started or not action.action
+        or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge() then return false end
+    local native = action.action
+    local queue = ISTimedActionQueue.queues[action.character]
+    return queue and queue.current == action and queue.queue[1] == action
+        and native:isStarted() and not native:finished() and not native:isForceComplete()
+end
+
+local function inspectPutBack(action)
+    if not carriedPutBack(action) or not canKeepPutBack(action) then
+        return {cancelOperation = false, waitingOrder = false}
+    end
+    local resources = {items = {[action.item:getID()] = true}, itemTypes = {[action.item:getFullType()] = true},
+        targets = {}, cancelAsOperation = true, cancelOperation = true, callbacksSafe = true,
+        waitingOrder = false, interrupt = "audited-stop"}
+    Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer)
+    return resources
+end
+
+function Neat.requestKeepPutBack(queue, action, decision)
+    if not decision.allowed or decision.first ~= 1 or decision.last ~= 1
+        or not Toolkit.ActionQueuePolicy.editUnchanged(queue, decision.snapshot)
+        or queue.current ~= action or not canKeepPutBack(action) then return false end
+    local job, pending = carriedPutBack(action)
+    if not job then return false end
+    local lifecycle = Toolkit.ActionQueueLifecycle
+    local originalStop, ownStop = action.stop, rawget(action, "stop")
+    local function wrappedStop(candidate, ...)
+        if candidate ~= action then return originalStop(candidate, ...) end
+        return lifecycle.runStop(candidate, originalStop, ...)
+    end
+    local function release()
+        if rawget(action, "stop") == wrappedStop then action.stop = ownStop end
+    end
+    local function stillOwned(candidate)
+        local currentJob, currentPending = carriedPutBack(candidate, wrappedStop, originalStop)
+        return not isClient() and candidate.transactionId == 0
+            and currentJob == job and currentPending == pending
+    end
+    local function keep(candidate)
+        if not stillOwned(candidate) then return end
+        -- Only skip this entry after the native stop has succeeded and the
+        -- item is still in hand. Leave its manual return hint and later tools.
+        job.pending = nil
+        job.index = job.index + 1
+        job.busyTicks, job.prepareTicks = 0, 0
+    end
+    if not lifecycle.prepareStop(queue, action, "cancel", "action",
+        {guarded = true, validate = stillOwned, cleanup = keep, release = release}) then return false end
+    action.stop = wrappedStop
+    action:forceStop()
+    return true
+end
+
 function Neat.linkReader(reader, anchor, returned)
     if not anchor or reader.Type ~= "ISReadABook" then return end
     local record = actionRecord(anchor)
@@ -721,6 +805,12 @@ function Neat.install()
         types = {"ISInventoryTransferAction", pendingType, "ISHandcraftAction"},
         matches = function(action) return actionRecord(action) ~= nil end, inspect = inspect,
     })
+    Definitions.registerBehavior("compat.neat-putback", {
+        types = {"ISInventoryTransferAction"},
+        matches = function(action) return ownedPutBack(action) ~= nil end,
+        inspect = inspectPutBack,
+    })
+    stockReturnJobs = transfer.activeReturnJobs
     installReaderReturns(transfer)
     Toolkit.ActionQueueNeatCraft = Neat
     return true

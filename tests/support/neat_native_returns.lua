@@ -121,7 +121,10 @@ ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,source,
   queueList={{items={item},type=item:getFullType(),time=30}}},ISInventoryTransferAction)
  function a:stop()self.stopped=true;self.stopCalls=(self.stopCalls or 0)+1 end
  function a:setAllowMissingItems(value)self.allowMissing=value;self.allowMissingItems=value end
- function a:setOnComplete(fn,...)self.callback=fn;self.args={...}end
+ function a:setOnComplete(fn,...)
+  self.callback=fn;self.args={...}
+  self.onCompleteFunc,self.onCompleteArgs=self.callback,self.args
+ end
  return a
 end}
 luautils={haveToBeTransfered=function(player,item)return item:getContainer()~=player:getInventory()end,
@@ -305,11 +308,14 @@ function NeatNativeFixture.installAdapter(source)
    return true
   end
  end
- local behavior,observer
+ local behavior,observer,putBackBehavior
  local ticks={}
  Events.OnTick.Add=function(callback)ticks[#ticks+1]=callback end
  PZSurvivorToolkit={Settings={actionQueue=function()return true end},ActionQueuePolicy={
-  addContainerResources=function(resources,c)resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true end,
+  addContainerResources=function(resources,c)
+   assert(type(resources.targets)=='table'and type(resources.itemTypes)=='table','transfer resources need both maps')
+   resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true
+  end,
   isOrdinaryTransfer=function(action)
    return action.srcContainer and action.destContainer and action.srcContainer:getType()~='floor'
     and action.destContainer:getType()~='floor' and not action.fixtureUnsupportedTransfer
@@ -326,7 +332,8 @@ function NeatNativeFixture.installAdapter(source)
    assert(name=='toolkit.neat-reader-returns');observer=value;return true
   end},
   ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
-   assert(name=='compat.neat-progressive-single');behavior=value
+   if name=='compat.neat-putback'then putBackBehavior=value
+   else assert(name=='compat.neat-progressive-single');behavior=value end
   end},ActionQueueOperations={}}
  local operations=PZSurvivorToolkit.ActionQueueOperations
  function operations.runWith(token,fn,...)
@@ -359,7 +366,7 @@ function NeatNativeFixture.installAdapter(source)
  local adapter=assert(loadstring(source,'@ActionQueueNeatCraft.lua'))()
  assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
  assert(behavior and observer and #ticks==2)
- return behavior,adapter,observer,ticks
+ return behavior,adapter,observer,ticks,putBackBehavior
 end
 function adapterBatchCancellation(source,client)
  neatFixtureClient=client
@@ -468,6 +475,76 @@ function adapterLaterBatchCancellation(source)
  assert(NC_VanillaInputTransfer.isReturningInputs(f.player))
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
+end
+function adapterKeepMaterializedPutBack(source)
+ neatFixtureClient=false
+ local _,adapter,_,_,behavior=NeatNativeFixture.installAdapter(source)
+ local toolkit=PZSurvivorToolkit
+ local f=fixture(true,true)
+ local queue=f.player.queue
+ local bagItem=item(41,f.root)
+ function bagItem:getItemContainer()return f.bag end
+ function f.bag:getContainingItem()return bagItem end
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ local output=item(4,f.root)
+ craft.onCompleteFunc(f.panel)
+ table.remove(queue.queue,1);queue.current=nil
+ for _=1,3 do NC_VanillaInputTransfer.onReturnTick()end
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[f.player])
+ local ret=assert(queue.queue[1]);queue.current=ret
+ assert(job.pending.action==ret and ret.item==f.bagTool)
+ local oldOrigin=assert(NC_ReturnToPlace.getSavedContainerOrigin(ret.item))
+ ret.started=true;ret.action={isStarted=function()return true end,finished=function()return false end,
+  isForceComplete=function()return false end}
+ function ret:forceStop()self.forceStopped=true end
+ local stop, stopEntered
+ local originalStop=ret.stop
+ toolkit.ActionQueueLifecycle.runStop=function(action, callback, ...)
+  assert(action==ret and callback==originalStop and stop.validate(ret))
+  stopEntered=true
+  return callback(action,...)
+ end
+ toolkit.ActionQueueLifecycle.prepareStop=function(q,action,reason,scope,options)
+  assert(q==queue and action==ret and reason=='cancel'and scope=='action'and options.guarded)
+  stop=options;return true
+ end
+ toolkit.ActionQueueLifecycle.hasNativeStopBridge=function()return true end
+ toolkit.ActionQueuePolicy.matchesTransferCompletionBinding=function(action,callback,wrapped,original)
+  return action.onCompleteFunc==callback and not action.fixtureChangedNativeBinding
+   and (not wrapped or action.stop==wrapped and original==originalStop)
+ end
+ toolkit.ActionQueuePolicy.editUnchanged=function(q,snapshot)return q.queue==snapshot end
+ local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
+ assert(behavior.matches(ret))
+ ret.fixtureChangedNativeBinding=true
+ assert(not behavior.inspect(ret).cancelOperation)
+ ret.fixtureChangedNativeBinding=nil
+ neatFixtureClient=true;ret.transactionId=7
+ assert(not behavior.inspect(ret).cancelOperation and not adapter.requestKeepPutBack(queue,ret,decision),
+  'a sent return became a keep request')
+ neatFixtureClient=false;ret.transactionId=0
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=tail
+ assert(behavior.inspect(ret).interrupt=='audited-stop' and adapter.requestKeepPutBack(queue,ret,decision))
+ assert(ret.forceStopped and stop.validate(ret) and job.pending.action==ret,
+  'request skipped the obligation before the stock transfer stopped')
+ local previous=job.pending
+ job.pending={entry=previous.entry,action=ret}
+ assert(not stop.validate(ret),'replaced stock worker admission remained valid')
+ job.pending=previous
+ ret:stop();stop.cleanup(ret);stop.release(ret)
+ assert(stopEntered and ret.stop==originalStop)
+ assert(not job.pending and job.index==2 and f.root.items[1]==f.bagTool
+  and NC_ReturnToPlace.getSavedContainerOrigin(ret.item)==oldOrigin and queue.queue[2]==tail)
+ table.remove(queue.queue,1);queue.current=tail
+ for _=1,4 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(#queue.queue==1 and queue.queue[1]==tail and job.index==2)
+ table.remove(queue.queue,1);queue.current=nil
+ assert(#settle(f)==1 and f.root.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.root.items[4]==output)
 end
 function adapterShelfReturnDeferral(source)
  local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)
