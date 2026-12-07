@@ -262,6 +262,62 @@ local function recipeCallbacksSafe(recipe)
     return true
 end
 
+local function addResourceType(types, name)
+    if type(name) ~= "string" or not name:match("^[%w_]+%.[%w_]+$") then return false end
+    types[name] = true
+    return true
+end
+-- Native use/removal does not invoke OnBreak. CraftRecipeData can damage a
+-- kept input through degradation, sharpness and smithing rules.
+local function keptInputMayBreak(recipe, input)
+    return input:isKeep() and (recipe:isSmithing()
+        or input:hasFlag(InputFlag.MayDegradeHeavy) or input:hasFlag(InputFlag.MayDegrade)
+        or input:hasFlag(InputFlag.MayDegradeLight) or input:hasFlag(InputFlag.MayDegradeVeryLight)
+        or input:hasFlag(InputFlag.SharpnessCheck))
+end
+
+local function addScriptItems(list, types, input, checkOnBreak)
+    if list:size() <= 0 then return false end
+    for i = 0, list:size() - 1 do
+        local script = list:get(i)
+        if not instanceof(script, "Item") or not addResourceType(types, script:getFullName()) then return false end
+        if input then
+            -- Depleted/used items and broken tools can create undeclared items or run callbacks.
+            if script:isItemType(ItemType.CONTAINER) or script:getReplaceOnUse()
+                or script:getReplaceOnDeplete() or (checkOnBreak and script:getOnBreak()) then return false end
+        end
+    end
+    return true
+end
+
+local function handcraftResources(recipe, result, checkReachableBreaksOnly)
+    local function output(script)
+        if not instanceof(script, "OutputScript") or script:getResourceType() ~= ResourceType.Item
+            or script:getCreateToItemScript() then return false end
+        return addScriptItems(script:getPossibleResultItems(), result.outputTypes)
+    end
+    local inputs = recipe:getInputs()
+    if inputs:size() <= 0 then return end
+    for i = 0, inputs:size() - 1 do
+        local input = inputs:get(i)
+        if not instanceof(input, "InputScript") or input:getResourceType() ~= ResourceType.Item
+            or input:isAcceptsAnyItem() or input:getConsumeFromItemScript() then return end
+        local checkOnBreak = not checkReachableBreaksOnly or keptInputMayBreak(recipe, input)
+        if not addScriptItems(input:getPossibleInputItems(), result.dynamicInputs, true, checkOnBreak) then return end
+        if input:getCreateToItemScript() and not output(input:getCreateToItemScript()) then return end
+        if input:isReplace() and not output(input:getReplaceOutputScript()) then return end
+    end
+    local outputs = recipe:getOutputs()
+    for i = 0, outputs:size() - 1 do if not output(outputs:get(i)) then return end end
+    return result
+end
+
+-- Neat's transfer barrier has a recipe but no native action yet.
+function Craft.plainHandcraftResources(recipe)
+    if not instanceof(recipe, "CraftRecipe") or not recipeCallbacksSafe(recipe) then return end
+    return handcraftResources(recipe, {dynamicInputs = {}, outputTypes = {}}, true)
+end
+
 function Craft.futureResources(action)
     if not Craft.supports(action) then return end
     local Food = PZSurvivorToolkit.BulkFood
@@ -283,42 +339,8 @@ function Craft.futureResources(action)
             for _, item in ipairs(owner.returnToContainer) do if not instanceof(item, "InventoryItem") then return end end
         end
         if not recipeCallbacksSafe(recipe) then return end
-        local function addType(types, name)
-            if type(name) ~= "string" or not name:match("^[%w_]+%.[%w_]+$") then return false end
-            types[name] = true
-            return true
-        end
-        local function addScriptItems(list, types, input)
-            if list:size() <= 0 then return false end
-            for i = 0, list:size() - 1 do
-                local script = list:get(i)
-                if not instanceof(script, "Item") or not addType(types, script:getFullName()) then return false end
-                if input then
-                    -- Depleted/used items and broken tools can create undeclared items or run callbacks.
-                    if script:isItemType(ItemType.CONTAINER) or script:getReplaceOnUse()
-                        or script:getReplaceOnDeplete() or script:getOnBreak() then return false end
-                end
-            end
-            return true
-        end
         if class == ISHandcraftAction then
-            local function output(script)
-                if not instanceof(script, "OutputScript") or script:getResourceType() ~= ResourceType.Item
-                    or script:getCreateToItemScript() then return false end
-                return addScriptItems(script:getPossibleResultItems(), result.outputTypes)
-            end
-            local inputs = recipe:getInputs()
-            if inputs:size() <= 0 then return end
-            for i = 0, inputs:size() - 1 do
-                local input = inputs:get(i)
-                if not instanceof(input, "InputScript") or input:getResourceType() ~= ResourceType.Item
-                    or input:isAcceptsAnyItem() or input:getConsumeFromItemScript() then return end
-                if not addScriptItems(input:getPossibleInputItems(), result.dynamicInputs, true) then return end
-                if input:getCreateToItemScript() and not output(input:getCreateToItemScript()) then return end
-                if input:isReplace() and not output(input:getReplaceOutputScript()) then return end
-            end
-            local outputs = recipe:getOutputs()
-            for i = 0, outputs:size() - 1 do if not output(outputs:get(i)) then return end end
+            return handcraftResources(recipe, result)
         else
             if not instanceof(recipe, "Recipe") or instanceof(recipe, "MovableRecipe") then return end
             if recipe:isRequiresWorkstation() or recipe:getNearItem() or recipe:getHeat() ~= 0 then return end
@@ -329,7 +351,7 @@ function Craft.futureResources(action)
                 if types:size() <= 0 then return end
                 for j = 0, types:size() - 1 do
                     local name = types:get(j)
-                    if not addType(result.dynamicInputs, name) then return end
+                    if not addResourceType(result.dynamicInputs, name) then return end
                     local script = getScriptManager():FindItem(name)
                     if not script or script:isItemType(ItemType.CONTAINER) or script:getReplaceOnUse()
                         or script:getReplaceOnDeplete() or script:getOnBreak() then return end
@@ -338,7 +360,7 @@ function Craft.futureResources(action)
             local outputs = recipe:getResults()
             if outputs:size() <= 0 then return end
             for i = 0, outputs:size() - 1 do
-                if not addType(result.outputTypes, outputs:get(i):getFullType()) then return end
+                if not addResourceType(result.outputTypes, outputs:get(i):getFullType()) then return end
             end
         end
         return result
@@ -402,11 +424,7 @@ function Craft.canSkip(action)
                         or script:isItemType(ItemType.FOOD) or script:isItemType(ItemType.CONTAINER)
                         or script:getReplaceOnUse() or script:getReplaceOnDeplete()
                         or input:getRelativeScale(item:getFullType()) ~= 1 then return false end
-                    -- Native use/removal does not invoke OnBreak; only degrading kept tools can reach it.
-                    if script:getOnBreak() and input:isKeep() and (action.craftRecipe:isSmithing()
-                        or input:hasFlag(InputFlag.MayDegradeHeavy) or input:hasFlag(InputFlag.MayDegrade)
-                        or input:hasFlag(InputFlag.MayDegradeLight) or input:hasFlag(InputFlag.MayDegradeVeryLight)
-                        or input:hasFlag(InputFlag.SharpnessCheck)) then return false end
+                    if script:getOnBreak() and keptInputMayBreak(action.craftRecipe, input) then return false end
                 end
             end
         end

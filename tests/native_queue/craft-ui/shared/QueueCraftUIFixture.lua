@@ -102,10 +102,16 @@ function Fixture.prepare(player,case,previous)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()then sendAddItemToContainer(root,bag)end
  end
- for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting')and 1 or 2 do
+ for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting')and 1 or 2 do
   local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end
+ end
+ if case=='neat-move-waiting'then
+  local book=assert(root:AddItem('Base.BookMechanic1'));state.activeBook=book:getID()
+  book:setAlreadyReadPages(book:getNumberOfPages()-1)
+  player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+  if isServer()then sendAddItemToContainer(root,book)end
  end
  local book=assert(root:AddItem('Base.BookCarpentry1'));state.book=book:getID()
  book:setAlreadyReadPages(book:getNumberOfPages()-1)
@@ -117,7 +123,7 @@ function Fixture.descriptor(state)
  if sandwich(state.case)then return require('QueueCookSandwichFixture').descriptor(state)end
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
-  book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement}
+  book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -140,7 +146,7 @@ function Fixture.resolve(player,ids)
    if ids.placement.ballast and not Placement.find(ids.placement.pose,ids.placement.ballast)then return end
   elseif not root:getItemById(meta.id)then return end
  end
- local book=root:getItemById(ids.book);if not book then return end
+ local book=root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
  return {root=root,containers=containers,book=book,placed=placed}
 end
 function Fixture.clearPlacementBlocker(state)
@@ -244,6 +250,13 @@ function Fixture.verify(state)
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
+ if state.activeBook then
+  local active=root:getItemById(state.activeBook)
+  if not active or active:getFullType()~='Base.BookMechanic1'or active:getContainer()~=root or count(root,state.activeBook)~=1 then
+   return nil,'Neat independent current book changed'
+  end
+  value.activeBookId=state.activeBook;value.activeRead=active:getAlreadyReadPages()==active:getNumberOfPages()
+ end
  if failure(state.case)then
   value.materialStates=materialStates;value.sparePlanks=state.sparePlanks
  end
@@ -262,6 +275,7 @@ function Fixture.verify(state)
  if state.introducedSpare then cleanup[#cleanup+1]=metadata(root:getItemById(state.introducedSpare.id))end
  for _,id in ipairs(outputIds)do cleanup[#cleanup+1]=metadata(root:getItemById(id))end
  cleanup[#cleanup+1]=metadata(book)
+ if state.activeBook then cleanup[#cleanup+1]=metadata(root:getItemById(state.activeBook))end
  for _,meta in ipairs(rootTools)do cleanup[#cleanup+1]=meta end
  state.cleanupRootItems=cleanup;state.cleanupBags=bags
  state.verified=true

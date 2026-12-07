@@ -131,6 +131,65 @@ class CraftUIAdapterTests(unittest.TestCase):
                     row['toolsReturned'] = 1
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_pending_move_keeps_original_members_current_and_native_effects(self):
+        self.selection.update(cases=[craft_ui.MOVE_WAITING_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            tools = [meta['id'] for meta in prep['toolMeta']]
+            prep['activeBook'] = 999
+            receipt.update(activeBookId=999, activeRead=True)
+            members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
+                            token='group', allocated=False, started=False) for index, identity in enumerate(tools, 1)]
+            members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+            row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, activeBookId=999, activeRead=True,
+                       stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                       tailProgress=True, tokenCancelled=False,
+                       preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
+                                        currentToken='current', pendingMembers=members, bodyAbsent=True,
+                                        outputMode='inventory', bodyBeforeRead=True, panelCleared=True, currentProgress=True,
+                                        pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
+                                        moves=[dict(after=after, allowed=True, memberOrder=[1, 2, 3], currentSame=True,
+                                                    currentNativeSame=True, currentStarted=True, currentProgress=.1,
+                                                    readerPending=True, bodyAbsent=True, unpaid=True, groupToken='group')
+                                               for after in (True, False)],
+                                        nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
+                                                                                      original=True, token='group'),
+                                                              putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools]))
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('waitToken', 'other'), ('bodyToken', 'other'), ('tailToken', 'group'),
+                                     ('currentToken', 'reader'), ('bodyBeforeRead', False), ('panelCleared', False),
+                                     ('currentProgress', False), ('outputMode', 'ground'), ('pendingMembers', [])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for index in (0, 1):
+                    for field, value in (('after', index != 0), ('allowed', False),
+                                         ('memberOrder', [1, 3, 2]), ('currentSame', False), ('currentNativeSame', False),
+                                         ('currentStarted', False), ('currentProgress', 0), ('readerPending', False),
+                                         ('bodyAbsent', False), ('unpaid', False), ('groupToken', 'foreign')):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['moves'][index][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (index, field))
+                for index in range(len(members)):
+                    for field, value in (('member', 99), ('allocated', True), ('started', True), ('token', 'foreign')):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['pendingMembers'][index][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (index, field))
+                for direction in ('pickup', 'putback'):
+                    for field, value in (('begin', 2), ('finish', 0), ('succeeded', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['nativeTransfers'][0][direction][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (direction, field))
+                for field, value in (('activeRead', False), ('activeBookId', prep['book']), ('consumed', 0),
+                                     ('outputs', 0), ('tailRead', False), ('toolsReturned', 1)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = changed[1][1][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+
     def test_neat_active_body_cancels_without_native_recipe_completion(self):
         self.selection.update(cases=[craft_ui.BODY_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):

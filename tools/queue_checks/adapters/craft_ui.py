@@ -15,7 +15,8 @@ PREPARATION_COMPLETE = 'neat-complete-preparation'
 PICKUP_CASE = 'neat-cancel-pickup'
 BODY_CASE = 'neat-cancel-body'
 WAITING_CASE = 'neat-cancel-waiting'
-PREPARATION_CASES = [PREPARATION_COMPLETE, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
+MOVE_WAITING_CASE = 'neat-move-waiting'
+PREPARATION_CASES = [PREPARATION_COMPLETE, MOVE_WAITING_CASE, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
@@ -25,7 +26,7 @@ EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + [PREPARATION_COMPLETE] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, MOVE_WAITING_CASE] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
 COUNTS = {case: 1 if case.startswith('context') or case in PREPARATION_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
@@ -50,6 +51,7 @@ def _receipt_keys(case):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'placement'} if case in PLACED_CASES else set())
+            | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -245,6 +247,10 @@ def _prepared_valid(prep, case):
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
     if case in PLACED_CASES:
         extra.add('placement')
+    if case == MOVE_WAITING_CASE:
+        extra.add('activeBook')
+        if type(prep.get('activeBook')) is not int:
+            return False
     if (set(prep) != {'case', 'materials', 'bags', 'toolMeta', 'book', 'baselineOutputIds'} | extra
             or not craft._matches(prep, {'case': case}) or not craft._ids(prep.get('materials'), COUNTS[case])
             or not craft._ids(prep.get('bags'), 2) or not craft._ids(prep.get('baselineOutputIds'))
@@ -276,7 +282,7 @@ def _prepared_valid(prep, case):
         if spares != sorted(spares):
             return False
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
-                      + prep['baselineOutputIds'] + spares)
+                      + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case == MOVE_WAITING_CASE else []))
 
 
 def _pose_matches(actual, expected):
@@ -331,7 +337,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
-    preparation_complete = case == PREPARATION_COMPLETE
+    preparation_complete = case in (PREPARATION_COMPLETE, MOVE_WAITING_CASE)
     neat_stock = selection.get('options', {}).get('neat_stock_returns', False)
     completed = (1 if pooled else 0) if failure else count
     expected_outputs = row.get('outputs') if pooled and not enabled else completed
@@ -373,7 +379,9 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI preparation identity/metadata differs: ' + case)
         return issues, reason
     tools = [meta['id'] for meta in prep['toolMeta']]
-    if preparation_complete:
+    if case == MOVE_WAITING_CASE:
+        issues.extend(_moved_preparation(row, prep))
+    elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
     placed = case in PLACED_CASES
     if placed:
@@ -402,6 +410,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     outputs = row.get('outputIds')
     if (not craft._ids(outputs, expected_outputs) or not craft._ids(prep['materials'] + prep['bags'] + tools
                                                        + [prep['book']] + prep['baselineOutputIds']
+                                                       + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
                                                        + [meta['id'] for meta in prep.get('sparePlanks', [])]
                                                        + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
                                                        + (outputs or []))):
@@ -436,6 +445,49 @@ def _case(selection, case, row, prep, receipt, removal=None):
     if pooled:
         issues.extend(_pool(selection, case, row, prep, removal or {}))
     return issues, reason
+
+
+def _moved_preparation(row, prep):
+    proof = row.get('preparation')
+    fields = {'groupToken', 'waitToken', 'tailToken', 'currentToken', 'pendingMembers', 'moves',
+              'bodyAbsent', 'outputMode', 'bodyToken', 'bodyBeforeRead', 'panelCleared',
+              'currentProgress', 'pickupTokens', 'nativeTransfers'}
+    if (type(proof) is not dict or set(proof) != fields
+            or not craft._matches(row, dict(tailProgress=True, tokenCancelled=False, activeRead=True,
+                                            activeBookId=prep['activeBook']))
+            or not craft._matches(proof, dict(bodyAbsent=True, outputMode='inventory', bodyBeforeRead=True,
+                                              panelCleared=True, currentProgress=True))):
+        return ['Neat pending move completion/current/owner proof differs']
+    token = proof.get('groupToken')
+    tokens = [token, proof.get('tailToken'), proof.get('currentToken')]
+    if (any(type(value) is not str or not value for value in tokens) or len(set(tokens)) != 3
+            or proof.get('waitToken') != token or proof.get('bodyToken') != token):
+        return ['Neat pending move changed its group or independent operation identities']
+    tools = [meta['id'] for meta in prep['toolMeta']]
+    issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
+    if issues:
+        return issues
+    moves = proof['moves']
+    order = list(range(1, len(proof['pendingMembers']) + 1))
+    move_fields = {'after', 'allowed', 'memberOrder', 'currentSame', 'currentNativeSame', 'currentStarted',
+                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'}
+    if type(moves) is not list or len(moves) != 2:
+        return ['Neat pending move did not cross the waiting reader in both directions']
+    for move, after in zip(moves, (True, False)):
+        if (type(move) is not dict or set(move) != move_fields
+                or not craft._matches(move, dict(after=after, allowed=True, memberOrder=order, currentSame=True,
+                                                currentNativeSame=True, currentStarted=True, readerPending=True,
+                                                bodyAbsent=True, unpaid=True, groupToken=token))
+                or not _number(move.get('currentProgress')) or not 0 < move['currentProgress'] < 1):
+            issues.append('Neat pending move split, replaced, started or reordered the original preparation')
+    if proof['pickupTokens'] != [dict(id=identity, token=token) for identity in sorted(tools)]:
+        issues.append('Neat moved original pickups lost their preparation token')
+    transfers = proof['nativeTransfers']
+    expected = [dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True, original=True, token=token),
+                     putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools]
+    if not craft._same(transfers, expected):
+        issues.append('Neat moved pickups or PutBack replayed or bypassed original native completion')
+    return issues
 
 
 def _completed_preparation(row, tools):
@@ -531,17 +583,21 @@ def _waiting_proof(proof, tools):
             or type(proof.get('tailToken')) is not str or not proof['tailToken']
             or proof['tailToken'] == proof['groupToken']):
         return ['Neat waiting cancellation did not preserve the already started independent reader']
-    members = proof['pendingMembers']
+    return _pending_members(proof['pendingMembers'], proof['groupToken'], tools)
+
+
+def _pending_members(members, token, tools, numbered=False):
     if type(members) is not list or not members:
         return ['Neat exact unallocated preparation members missing']
     transfers, wait_seen, approach = [], False, False
-    for member in members:
+    for index, member in enumerate(members, 1):
         if (type(member) is not dict
-                or not craft._matches(member, dict(token=proof['groupToken'], allocated=False, started=False))
+                or not craft._matches(member, dict(token=token, allocated=False, started=False))
+                or numbered and (type(member.get('member')) is not int or member['member'] != index)
                 or wait_seen):
             return ['Neat waiting preparation contains allocated, started or foreign members']
         kind = member.get('kind')
-        fields = {'kind', 'token', 'allocated', 'started'}
+        fields = {'kind', 'token', 'allocated', 'started'} | ({'member'} if numbered else set())
         if kind == 'ISInventoryTransferAction':
             if set(member) != fields | {'id'} or type(member['id']) is not int:
                 return ['Neat waiting pickup identity differs']
@@ -738,6 +794,8 @@ def verify(root, selection, catalog):
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
+                if case == MOVE_WAITING_CASE:
+                    owned.append(prep['activeBook'])
                 if case == 'neat-placed-recovery':
                     owned.append(prep['placement']['ballast'])
             if cleanup_ids.intersection(retained):
@@ -779,7 +837,9 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'
+        ('Neat pending move crosses an independent waiting reader in both directions while preserving the original unstarted preparation and unrelated current; native pickups, craft, PutBack and both authoritative readings complete without replay.'
+         if MOVE_WAITING_CASE in cases else
+         'Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'
          if WAITING_CASE in cases else
          'Neat active cancellation verifies exact inputs, cleared panel, zero recipe effects and a surviving reader; Host correlates started/canceled State receipts. Native stop callback order is covered offline.'
          if BODY_CASE in cases else

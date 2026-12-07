@@ -281,5 +281,57 @@ do
     assert(policy.evaluateMove(q,power,volume).reason=='edit_required_state','same move now turns off before setter')
 end
 
+do
+    -- A producer can prove its original waiting membership and publish a
+    -- move-only footprint. The shared policy still owns crossing and commits.
+    local previousSkillBook = SkillBook
+    SkillBook = {Woodwork = {}}
+    local readerItem = f.item('Base.BookCarpentry1')
+    readerItem.getSkillTrained = function() return 'Woodwork' end
+    readerItem.getLearnedRecipes = function() end
+    readerItem.hasModData = function() return false end
+    local inventory, previousLookup = f.player.inventory, f.player.inventory.getItemById
+    inventory.getItemById = function(_, id) return id == readerItem:getID() and readerItem or nil end
+    local reader = f.action(ISReadABook, {item = readerItem})
+    local Waiting = ISBaseTimedAction:derive('FixturePreparedWaitingOrder')
+    definitions.registerBehavior('fixture.waiting-order', {
+        types = {Waiting.Type},
+        matches = function(action) return getmetatable(action) == Waiting end,
+        inspect = function(action, context)
+            return {knownInputs = false, unknownOutputs = true, items = action.inputs, targets = {},
+                waitingOrder = context and context.movePlanning and not action.disabled}
+        end,
+    })
+    local first, barrier = f.action(Waiting, {inputs = {}}), f.action(Waiting, {inputs = {}})
+    first.toolkitQueueOperation = barrier.toolkitQueueOperation
+    local q = f.queue(head, first, barrier, reader)
+    assert(Queue.move(q, barrier, reader, true), 'a selected child moves the intact waiting range down')
+    assert(q.current == head and q.queue[2] == reader and q.queue[3] == first and q.queue[4] == barrier)
+    assert(Queue.move(q, barrier, reader, false), 'the intact waiting range can move back up')
+    assert(q.current == head and q.queue[2] == first and q.queue[3] == barrier and q.queue[4] == reader)
+    assert(Queue.move(q, reader, first, false), 'the independent reader can also cross the waiting range')
+    assert(q.queue[2] == reader and q.queue[3] == first and q.queue[4] == barrier)
+    assert(not Queue.move(q, barrier, head, false), 'the bounded move does not preempt the current reader')
+    assert(not Queue.move(q, head, barrier, true), 'lowering the active reader cannot bypass the pending boundary')
+    barrier.inputs[readerItem:getID()] = true
+    assert(policy.evaluateMove(q, barrier, reader).reason == 'move_shared_item',
+        'exact shared inputs still take precedence over a move-only footprint')
+    assert(not Queue.move(q, reader, barrier, true), 'the shared dependency is symmetric')
+    barrier.inputs[readerItem:getID()] = nil
+    readerItem.getLearnedRecipes = function() return {isEmpty = function() return false end} end
+    assert(not Queue.move(q, barrier, reader), 'a recipe-teaching reader is not an independent crossing')
+    readerItem.getLearnedRecipes = function() end
+    reader.item = f.item('Base.Hammer')
+    assert(not Queue.move(q, barrier, reader), 'an unsupported reading item is refused without calling literature methods')
+    reader.item = readerItem
+    q = f.queue(head, on, first, barrier)
+    assert(not Queue.move(q, barrier, on) and not Queue.move(q, on, barrier, true),
+        'a state-writing neighbor cannot commute with waiting recipe effects through either move direction')
+    barrier.disabled = true
+    q = f.queue(head, reader, first, barrier)
+    assert(not Queue.move(q, first, reader), 'an unqualified group member denies the whole move')
+    inventory.getItemById, SkillBook = previousLookup, previousSkillBook
+end
+
 print('Queue edit policy: changed outcomes, downstream prerequisites, removal, fallback, native execution and stale edits passed.')
 if TestCoverage then TestCoverage('source-contract','passed')end

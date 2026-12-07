@@ -333,6 +333,15 @@ do
     input.isKeep=function() return false end;kept.isKeep=function() return true end
     input.hasFlag=function() return false end;kept.hasFlag=input.hasFlag
     manualRecipe.isSmithing=function() return false end
+    local plain = craft.plainHandcraftResources(manualRecipe)
+    assert(plain and plain.dynamicInputs['Base.Plank'] and plain.outputTypes['Base.WoodenStick2'],
+        'waiting crossing may ignore unreachable OnBreak hooks on consumed and nondegrading kept inputs')
+    kept.hasFlag=function(_,flag) return flag==InputFlag.MayDegrade end
+    assert(not craft.plainHandcraftResources(manualRecipe),'waiting crossing must protect reachable kept-item break effects')
+    kept.hasFlag=input.hasFlag
+    manualRecipe.getScriptLines=function() return list('OnCreate = UnknownCallback') end
+    assert(not craft.plainHandcraftResources(manualRecipe),'waiting crossing must protect recipe callbacks')
+    manualRecipe.getScriptLines=lines
     input.getAmount=function() return input:getIntAmount() end;kept.getAmount=function() return kept:getIntAmount() end
     local second,third=supply(102),supply(103)
     local ownerLogic={class='HandcraftLogic',getPlayer=function() return actor end,

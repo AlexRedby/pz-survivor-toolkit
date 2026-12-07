@@ -333,6 +333,23 @@ local function craftCanStop(action, batch)
     return exactCarriedInputs(applied, batch) and (action.items == applied or exactCarriedInputs(action.items, batch))
 end
 
+local function waitingMoveResources(batch, context)
+    local cache = context.neatMoveResources
+    if not cache then cache = {}; context.neatMoveResources = cache end
+    if cache[batch] ~= nil then return cache[batch] end
+    cache[batch] = false
+    for _, action in ipairs(batch.initialPreparation) do
+        -- Carried approaches need no relocation. World access retains its own boundary.
+        if action.Type == "ISInventoryTransferAction"
+            and not action.srcContainer:isInCharacterInventory(batch.actor) then return false end
+    end
+    local craft = Toolkit.ActionQueueCraft
+    local qualify = craft and craft.plainHandcraftResources
+    if not Proof.closure(qualify, "ActionQueueCraft.lua") then return false end
+    cache[batch] = qualify(batch.recipe) or false
+    return cache[batch]
+end
+
 local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
@@ -342,11 +359,15 @@ local function inspect(action, context)
     local prepared = active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
     local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context)
-    local allow = prepared or mode == "finish-pickup" or mode == "cancel-waiting"
+    local waiting = mode == "cancel-waiting"
+    local allow = prepared or mode == "finish-pickup" or waiting
+    local move = waiting and context and context.movePlanning and waitingMoveResources(batch, context)
     local startedCraft = active and record.kind == "ISHandcraftAction" and craftCanStop(action, batch)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft,
+        waitingOrder = not not move, dynamicInputs = move and move.dynamicInputs or nil,
+        outputTypes = move and move.outputTypes or nil,
         cancelWaiting = allow, cancelAsOperation = true, forceCancel = record.forceCancel,
         preparationFinish = active and mode == "finish-pickup",
         -- The craft owns its native cancel and completion notifications.

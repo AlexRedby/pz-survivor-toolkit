@@ -297,11 +297,11 @@ local function sharedItem(a, b, context)
     if owners then for item in pairs(owners) do if left[item] then return item end end end
 end
 
-local function knownCraftInputs(action, context)
+local function knownCraftInputs(action, context, moving)
     if action.toolkitWorldOperation == "fuel" or action.toolkitWorldOperation == "wreck" then return false end
     if craft(action) and not Toolkit.ActionQueueCraft.futureResources then return Toolkit.ActionQueueCraft.collectItems(action, {}) end
     local contract = inspect(action, context)
-    return contract ~= nil and contract.knownInputs ~= false, contract
+    return contract ~= nil and (contract.knownInputs ~= false or moving and contract.waitingOrder == true), contract
 end
 
 -- Two audited factories creating fresh instances do not share an output
@@ -2606,9 +2606,26 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
     return nil, 1, rangeFirst, rangeLast, true, nil, nil, true
 end
 
+-- Waiting operations whose continuations still own their effects can commute
+-- with native reading that neither teaches recipes nor changes inventory.
+local function stableWaitingCrossing(action, context)
+    local contract, source = inspect(action, context)
+    if not contract or source ~= "native.ISReadABook" then return false end
+    local book = action.item
+    if not book.getSkillTrained or not book.getLearnedRecipes
+        or not (SkillBook and SkillBook[book:getSkillTrained()]) then return false end
+    local root = action.character:getInventory()
+    if not root or book:getContainer() ~= root or root:getItemById(book:getID()) ~= book then return false end
+    local recipes = book:getLearnedRecipes()
+    if recipes and not recipes:isEmpty() then return false end
+    local data = book:hasModData() and book:getModData()
+    return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
+end
+
 function Policy.moveReason(queue, action, target, after, context)
     context = context or {contracts = {}, items = {}}
     context.editFallback = nil
+    context.movePlanning = true
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2619,20 +2636,22 @@ function Policy.moveReason(queue, action, target, after, context)
     if first == 1 then
         return demoteReading(queue, first, last, targetFirst, targetLast, after, context)
     end
-    local projectionRequired = false
+    local projectionRequired, waitingOrder = false, false
     for i = first, last do
         local member = queue.queue[i]
         if member.action or member == queue.current or i == 1 then return "move_active" end
         if member._isAddingActions then return deny(context, "move_dependent", "edit_in_flight", member) end
-        local known, contract = knownCraftInputs(member, context)
+        local known, contract = knownCraftInputs(member, context, true)
         if not known and not repairInputs(member) then
             return craft(member) and "move_craft_inputs" or unknownDenial(context, "move_dependent", member)
         end
         projectionRequired = projectionRequired or (type(contract) == "table" and contract.moveRequiresProjection == true)
+        waitingOrder = waitingOrder or contract and contract.waitingOrder == true
     end
     if first == targetFirst then return nil, first, first, last end
     local to = after and targetLast + 1 or targetFirst
     local preempt = to == 1
+    if preempt and waitingOrder then return "move_active" end
     if preempt then
         if projectionRequired then return deny(context, "move_dependent", "edit_in_flight", queue.current) end
         local supported, reason = resumableWorld(queue.current)
@@ -2652,16 +2671,30 @@ function Policy.moveReason(queue, action, target, after, context)
     local capacityCheck = {first = first, last = last, to = to}
     -- Structural/callback guards apply even when the declarative model proves
     -- resource conditions. An incomplete contract never upgrades these gates.
+    local crossedWaitingOrder
     for i = math.min(first, to), math.min(#queue.queue, math.max(last, to - 1)) do
         if i < first or i > last then
             local crossed = queue.queue[i]
             if crossed._isAddingActions then return deny(context, "move_dependent", "edit_in_flight", crossed), nil, nil, nil, nil, crossed end
-            if not knownCraftInputs(crossed, context) and not repairInputs(crossed) then
+            local known, contract = knownCraftInputs(crossed, context, true)
+            if not known and not repairInputs(crossed) then
                 return craft(crossed) and "move_craft_inputs" or unknownDenial(context, "move_dependent", crossed), nil, nil, nil, nil, crossed
+            end
+            if waitingOrder and not stableWaitingCrossing(crossed, context) then
+                return "move_dependent", nil, nil, nil, nil, crossed
+            end
+            if contract and contract.waitingOrder == true then crossedWaitingOrder = crossed end
+        end
+    end
+    if crossedWaitingOrder then
+        if preempt then return "move_active" end
+        for i = first, last do
+            if not stableWaitingCrossing(queue.queue[i], context) then
+                return "move_dependent", nil, nil, nil, nil, crossedWaitingOrder
             end
         end
     end
-    if not preempt then
+    if not preempt and not waitingOrder and not crossedWaitingOrder then
         local edit = proposedEdit(queue, first, last, to, context, projectionRequired)
         if edit.status == "denied" then return edit.reason, nil, nil, nil, nil, edit.blocker, edit.resource end
         if edit.status == "allowed" then
@@ -2677,7 +2710,7 @@ function Policy.moveReason(queue, action, target, after, context)
         if i < first or i > last then
             local crossed = queue.queue[i]
             if crossed._isAddingActions then return deny(context, "move_dependent", "edit_in_flight", crossed), nil, nil, nil, nil, crossed end
-            if not knownCraftInputs(crossed, context) and not repairInputs(crossed) then
+            if not knownCraftInputs(crossed, context, true) and not repairInputs(crossed) then
                 return craft(crossed) and "move_craft_inputs" or unknownDenial(context, "move_dependent", crossed), nil, nil, nil, nil, crossed
             end
             if mayShareGroupResource(groupItems, crossed, context) then

@@ -427,7 +427,40 @@ function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)
    end
   end
  end
+ local function canMove()
+  local contract=behavior.inspect(f.barrier,{movePlanning=true})
+  return contract and contract.waitingOrder
+ end
+ local craft=PZSurvivorToolkit.ActionQueueCraft
+ local inspected=0
+ craft.plainHandcraftResources=function()
+  inspected=inspected+1
+  return {dynamicInputs={['Base.Plank']=true},outputTypes={['Base.TestOutput']=true}}
+ end
+ assert(behavior.inspect(f.barrier).waitingOrder==false and inspected==0,
+  'non-move inspection scanned future recipe effects')
+ local moving={movePlanning=true}
+ for _,action in ipairs(f.members)do
+  if action.Type~='ISQueueActionsAction'then
+   local contract=assert(behavior.inspect(action,moving))
+   assert(contract.waitingOrder and contract.dynamicInputs['Base.Plank'] and contract.unknownOutputs,
+    'exact waiting member did not expose a move-only footprint')
+  end
+ end
+ assert(inspected==1,'one move decision re-scanned the same recipe')
+ local qualifier=craft.plainHandcraftResources
+ craft.plainHandcraftResources=function()return nil end
+ assert(not canMove(),'unsupported recipe acquired waiting move permission')
+ craft.plainHandcraftResources=qualifier
+ if not rootInputs then
+  local original=f.bag.isInCharacterInventory
+  f.bag.isInCharacterInventory=function()return false end
+  assert(not canMove() and behavior.inspect(f.barrier).cancelOperation,
+   'noncarried prep must retain cancellation without moving')
+  f.bag.isInCharacterInventory=original
+ end
  local function denied(message)
+  assert(not canMove(),message..' / move')
   for _,action in ipairs(f.members)do
    if action.Type~='ISQueueActionsAction'then
     local contract=behavior.inspect(action)

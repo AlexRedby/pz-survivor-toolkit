@@ -21,6 +21,7 @@ local ids,state,authorityState,authority,previousAuthority,window,owner,logic,ta
 local evolvedRun
 local preparation,preparationToken,preparationPickups,preparationMembers
 local pickupAction,pickupTrace
+local moveRun={}
 local equipAttempts,equipRetryAt
 local preparationTokenRefs = {}
 local function tokenRef(token)
@@ -50,8 +51,10 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
+local function moveCase()return case()=='neat-move-waiting'end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
 local function waitingCase()return case()=='neat-cancel-waiting'end
+local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return case()=='neat-cancel-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
@@ -85,7 +88,7 @@ local function equipBodySources(player)
  local now=getTimestampMs()
  if now<equipRetryAt then return false end
  assert(equipAttempts<3,'Neat source bags did not settle: worn='..tostring(not needsWear)..' held='..tostring(not needsHold))
- if waitingCase()then print('[CRAFT_UI_TEST] WAITING_EQUIPMENT attempt='..tostring(equipAttempts+1)
+ if waitingPreparation()then print('[CRAFT_UI_TEST] WAITING_EQUIPMENT attempt='..tostring(equipAttempts+1)
   ..' worn='..tostring(not needsWear)..' held='..tostring(not needsHold))end
  -- Host may still be attaching the local player when a prepared bag is first visible.
  if needsWear then ISInventoryPaneContextMenu.onWearItems({worn},player:getPlayerNum())end
@@ -185,12 +188,31 @@ local function pickupSample(action,stage,succeeded)
  pickupTrace[#pickupTrace+1]=row
  return true
 end
+local function moveTransferSample(action,stage,succeeded)
+ if not moveCase()or not moveRun.transfers or action.Type~='ISInventoryTransferAction'then return false end
+ local id=action.item and action.item:getID()
+ for _,entry in ipairs(moveRun.transfers)do if id==entry.id then
+  local direction=action.destContainer==state.root and 'pickup'or action.srcContainer==state.root and 'putback'
+  local witness=direction and entry[direction]
+  if not witness then return false end
+  witness[stage]=witness[stage]+1
+  if direction=='pickup'then
+   witness.original=witness.original and entry.action==action
+   witness.token=tokenRef(action.toolkitQueueOperation)
+  end
+  if stage=='finish'then witness.succeeded=witness.succeeded and succeeded==true end
+  return true
+ end end
+ return false
+end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup',{
  begin=function(action,nativePhase)
-  if nativePhase=='perform'then return pickupSample(action,'begin')end
+  if nativePhase=='perform'then
+   local moved=moveTransferSample(action,'begin');return pickupSample(action,'begin')or moved
+  end
  end,
  finish=function(action,nativePhase,succeeded)
-  if nativePhase=='perform'then pickupSample(action,'finish',succeeded)end
+  if nativePhase=='perform'then pickupSample(action,'finish',succeeded);moveTransferSample(action,'finish',succeeded)end
  end}), 'Neat pickup native observer unavailable')
 local begin=Toolkit.ActionQueueLifecycle.begin
 Toolkit.ActionQueueLifecycle.begin=function(action,nativePhase)
@@ -291,13 +313,13 @@ local function captureMaterialIds()
  end
  return result
 end
-local function enqueueReader(player)
- local book=state.book
+local function reader(player,book)
  book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
- tail=ISReadABook:new(player,book)
- assert(tail.minutesPerPage==2.0 and tail.maxTime>1,'UI reader duration changed')
- ISTimedActionQueue.add(tail)
+ local action=ISReadABook:new(player,book)
+ assert(action.minutesPerPage==2.0 and action.maxTime>1,'UI reader duration changed')
+ ISTimedActionQueue.add(action);return action
 end
+local function enqueueReader(player)tail=reader(player,state.book)end
 local function enqueue(player)
  if sandwich()then
   sandwichRun=sandwichRun or Sandwich.start(player,state,ids,enabled)
@@ -321,6 +343,11 @@ local function enqueue(player)
   if not window then openUI(player,recipe);return false end
   logic:canPerformCurrentRecipe()
   if not logic:canPerformCurrentRecipe()then return false end
+  if moveCase()then
+   if not moveRun.current then moveRun.current=reader(player,assert(state.root:getItemById(ids.activeBook)));return false end
+   if queue().current~=moveRun.current or not moveRun.current:isStarted()or moveRun.current:getJobDelta()<=0 then return false end
+   assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')
+  end
   if waitingCase()then
    if not tail then enqueueReader(player);return false end
    if queue().current~=tail or not tail:isStarted()or tail:getJobDelta()<=0 then return false end
@@ -345,7 +372,7 @@ local function enqueue(player)
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
-    if waitingCase()and action~=tail then
+    if waitingPreparation()and action~=tail and action~=moveRun.current then
      assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
      preparationMembers[#preparationMembers+1]=action
     end
@@ -360,6 +387,18 @@ local function enqueue(player)
    assert(preparationToken,'Neat preparation operation absent before first craft')
    if not waitingCase()then enqueueReader(player)end
    assert(tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
+   if moveCase()then
+    moveRun.transfers={}
+    for _,meta in ipairs(ids.toolMeta)do
+     local original
+     for _,member in ipairs(preparationMembers)do
+      if member.Type=='ISInventoryTransferAction'and member.item:getID()==meta.id then original=member end
+     end
+     assert(original,'Neat moving original pickup absent')
+     moveRun.transfers[#moveRun.transfers+1]={id=meta.id,action=original,
+      pickup={begin=0,finish=0,succeeded=true,original=true},putback={begin=0,finish=0,succeeded=true}}
+    end
+   end
   end
   return true
  end
@@ -386,13 +425,14 @@ local function observe()
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
+ if moveCase()and current==moveRun.current and moveRun.current:isStarted()and moveRun.current:getJobDelta()>0 then moveRun.currentProgress=true end
  if neatStock then
   stockReturnSeen=stockReturnSeen or neatTransfers.isReturningInputs(getPlayer())==true
   if current and current.Type=='ISHandcraftAction' and current.craftRecipe==stockRecipe
    and current~=actions[#actions]then
    assert(stockCallbacks(current)and current:getDuration()==150 and not current.character:isTimedActionInstant(),
     'Neat stock callbacks or duration differ')
-   if preparationComplete()or bodyCase()then
+   if preparationComplete()or bodyCase()or moveCase()then
     assert(preparation and current.toolkitQueueOperation==preparationToken,'Neat body escaped observed preparation group')
     preparation.bodyToken=tokenRef(current.toolkitQueueOperation)
    end
@@ -429,7 +469,7 @@ local function observe()
  end
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil then
   tailProgress=true;returnsBeforeRead=true
-  if preparationComplete()then
+  if preparationComplete()or moveCase()then
    local body=actions[1];local queued=false
    for _,action in ipairs(queue().queue)do if action==body then queued=true end end
    preparation.bodyBeforeRead=#actions==1 and progress[1]==true and not queued
@@ -441,7 +481,86 @@ local function observe()
   end
  end
 end
+local function finishMovePreparation()
+ preparation.currentProgress=moveRun.currentProgress==true
+ preparation.pickupTokens={};preparation.nativeTransfers={}
+ for _,id in ipairs(sorted(preparationPickups))do
+  preparation.pickupTokens[#preparation.pickupTokens+1]={id=id,token=preparationPickups[id]}
+ end
+ for _,entry in ipairs(moveRun.transfers)do
+  preparation.nativeTransfers[#preparation.nativeTransfers+1]={id=entry.id,pickup=entry.pickup,putback=entry.putback}
+ end
+ preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()
+  and (owner.craftTimes or 0)==0 and owner.ncPendingTransferIds==nil
+  and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil and #(owner.ncReturnEntries or {})==0
+ assert(preparation.panelCleared,'Neat moved owner retained stale preparation state')
+ moveRun.finalized=true
+end
+local function moveWaiting()
+ if preparation then
+  if not moveRun.finalized and #queue().queue==0 and not getPlayer():hasTimedActions()
+   and not owner.progressiveCraftBatch and not neatTransfers.isReturningInputs(getPlayer())then finishMovePreparation()end
+  return
+ end
+ local q=queue();local native=assert(moveRun.current.action,'Neat moving current has no native action')
+ assert(q.current==moveRun.current and moveRun.current:isStarted()and moveRun.current:getJobDelta()>0,
+  'Neat moving missed the independent current reader')
+ assert(#q.queue==#preparationMembers+2 and q.queue[1]==moveRun.current and q.queue[#q.queue]==tail,
+  'Neat moving initial queue shape differs')
+ assert(not tail.action and not tail.started and not tail:isStarted(),'Neat moving reader is not pending')
+ local members,wait={},nil
+ for index,action in ipairs(preparationMembers)do
+  assert(q.queue[index+1]==action and action.toolkitQueueOperation==preparationToken,
+   'Neat moving exact original preparation changed')
+  local member={member=index,kind=action.Type,token=tokenRef(action.toolkitQueueOperation),
+   allocated=action.action~=nil,started=action.started==true or action:isStarted()==true}
+  assert(not member.allocated and not member.started,'Neat moving preparation already started')
+  if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()
+  elseif action.Type=='NC_InputTransferWait'then wait=action
+  else assert(action.Type=='ISQueueActionsAction','unexpected Neat moving preparation member')end
+  members[#members+1]=member
+ end
+ assert(wait and #actions==0 and #sorted(picked)==0 and #sorted(returned)==0,'Neat moving produced premature effects')
+ local currentToken,tailToken=moveRun.current.toolkitQueueOperation,tail.toolkitQueueOperation
+ assert(currentToken and tailToken and currentToken~=tailToken and currentToken~=preparationToken
+  and tailToken~=preparationToken,'Neat moving independent operations joined')
+ preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
+  tailToken=tokenRef(tailToken),currentToken=tokenRef(currentToken),pendingMembers=members,moves={},
+  bodyAbsent=true,outputMode='inventory'}
+ for _,after in ipairs({true,false})do
+  local allowed,reason=Toolkit.ActionQueue.move(q,wait,tail,after)
+  if not allowed then
+   local decision=Toolkit.ActionQueuePolicy.evaluateMove(q,wait,tail,after)
+   local contract,source=Toolkit.ActionQueueDefinitions.inspect(wait,{movePlanning=true})
+   error(tostring(reason)..' blocker='..tostring(decision.blocker and decision.blocker.Type)
+    ..' waitSource='..tostring(source)..' waitingOrder='..tostring(contract and contract.waitingOrder))
+  end
+  assert(q.current==moveRun.current and q.queue[1]==moveRun.current and moveRun.current.action==native
+   and moveRun.current.toolkitQueueOperation==currentToken and moveRun.current:isStarted(),
+   'Neat moving replaced or interrupted the unrelated current')
+  assert(#q.queue==#preparationMembers+2 and q.queue[after and 2 or #q.queue]==tail
+   and tail.toolkitQueueOperation==tailToken and not tail.action and not tail.started and not tail:isStarted(),
+   'Neat moving allocated or replaced the independent waiting reader')
+  local order={}
+  for index,action in ipairs(preparationMembers)do
+   assert(q.queue[index+(after and 2 or 1)]==action and action.toolkitQueueOperation==preparationToken
+    and not action.action and not action.started and not action:isStarted(),
+    'Neat moving split, replaced, started or reordered an original preparation member')
+   order[#order+1]=index
+  end
+  for i,meta in ipairs(ids.toolMeta)do
+   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+   assert(item and item:getContainer()==bag:getItemContainer(),'Neat moving debited an unpaid pickup')
+  end
+  assert(#actions==0,'Neat moving allocated a body')
+  preparation.moves[#preparation.moves+1]={after=after,allowed=allowed,memberOrder=order,
+   currentSame=true,currentNativeSame=true,currentStarted=true,currentProgress=moveRun.current:getJobDelta(),
+   readerPending=true,bodyAbsent=true,unpaid=true,groupToken=tokenRef(preparationToken)}
+ end
+ print('[CRAFT_UI_TEST] WAITING_MOVE '..JSON.encode(preparation))
+end
 local function intervene()
+ if moveCase()then moveWaiting();return end
  if waitingCase()then
   if interrupted then return end
   assert(queue().current==tail and tail:isStarted()and tail:getJobDelta()>0,
@@ -596,6 +715,7 @@ local function advance(retain)
  end
  ISInventoryPaneContextMenu.onUnEquip(bags,getPlayer():getPlayerNum())
  for _,id in ipairs(not retain and authority.materialIds or {})do previousCleanupIds[#previousCleanupIds+1]=id end
+ if not retain and authority.activeBookId then previousCleanupIds[#previousCleanupIds+1]=authority.activeBookId end
  if authority.introducedSpare then previousCleanupIds[#previousCleanupIds+1]=authority.introducedSpare.id end
  for _,resource in ipairs(not retain and authority.resources or {})do
   previousCleanupIds[#previousCleanupIds+1]=resource.id
@@ -612,6 +732,7 @@ local function advance(retain)
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil
+ moveRun={}
  preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
 end
@@ -643,7 +764,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()or case()=='neat-move-waiting') and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -653,7 +774,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()then
+ if preparationComplete()or case()=='neat-move-waiting'then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress
@@ -778,17 +899,17 @@ require('QueuePreflight').onTick(Events,function()
    state=state or Fixture.resolve(player,ids)
    if not state or not state.containers then return end
    if sandwich()then phase='ui';return end
-   if bodyCase()or waitingCase()then equipAttempts=0;equipRetryAt=0;idle=0;phase='equip';return end
+   if bodyCase()or waitingPreparation()then equipAttempts=0;equipRetryAt=0;idle=0;phase='equip';return end
    ISInventoryPaneContextMenu.onWearItems({state.root:getItemById(ids.bags[1])},player:getPlayerNum())
    ISInventoryPaneContextMenu.OnSecondWeapon({state.root:getItemById(ids.bags[2])},player:getPlayerNum())
    phase='equip';return
   end
   if phase=='equip'then
    if #queue().queue>0 or player:hasTimedActions()or idle<10 then return end
-   if bodyCase()or waitingCase()then
+   if bodyCase()or waitingPreparation()then
     if not equipBodySources(player)then return end
    else refreshSources(player)end
-   if waitingCase()then print('[CRAFT_UI_TEST] WAITING_READY worn=true held=true sources=true')end
+   if waitingPreparation()then print('[CRAFT_UI_TEST] WAITING_READY worn=true held=true sources=true')end
    phase='ui';return
   end
   if phase=='ui'then
@@ -799,7 +920,7 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='running'then
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
-    if preparationComplete()and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
+    if (preparationComplete()or moveCase())and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
       or neatTransfers.isReturningInputs(player))then return end
     if neatStock and not tail then
      if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
