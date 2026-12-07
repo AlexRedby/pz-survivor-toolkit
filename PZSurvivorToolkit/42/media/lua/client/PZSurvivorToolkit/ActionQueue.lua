@@ -164,6 +164,13 @@ function Queue.cancelOperation(queue, action, expected)
     decision = Policy.evaluateCancel(queue, action, true)
     if not decision.allowed then return false, decision.reason, decision end
     if decision.first ~= first or decision.last ~= last then return false, "unavailable" end
+    if decision.mode == "finish-current-craft" then
+        local neat = Toolkit.ActionQueueNeatCraft
+        local request = neat and neat.requestStopAfterFirst
+        local proof = require "PZSurvivorToolkit/SourceProof"
+        if proof.closure(request, "ActionQueueNeatCraft.lua") and request(queue, action, decision) then return true end
+        return false, "unavailable"
+    end
     local request, stopCurrent
     if first == 1 and queue.current == queue.queue[1] then
         local current = queue.current

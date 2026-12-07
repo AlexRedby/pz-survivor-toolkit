@@ -81,6 +81,64 @@ class CraftUIAdapterTests(unittest.TestCase):
                 changed = dict(row, preparation=dict(row['preparation'], **changes))
                 self.assertTrue(craft_ui._case(selection, case, changed, prep, receipt)[0])
 
+    def test_neat_batch_cancellation_waiting_and_after_first(self):
+        self.selection.update(cases=craft_ui.BATCH_CANCEL_CASES, options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            row, prep, receipt = evidence[0][2], evidence[1][2][1], evidence[1][3][1]
+            tools = sorted(meta['id'] for meta in prep['toolMeta'])
+            # Native selection may allocate either original; prove the actual applied ID.
+            for first in prep['materials']:
+                paid = copy.deepcopy(evidence)
+                row, receipt = paid[0][2], paid[1][3][1]
+                receipt.update(consumed=1, outputs=1, outputIds=[5010],
+                               materialStates=[dict(meta, state='spent' if meta['id'] == first else 'surviving')
+                                               for meta in prep['materialMeta']])
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                if kind == 'mp':
+                    row['outcomeTrace'][1]['state'] = 'completed'
+                row.update(actions=1, progressIds=[1], sharedPerformCount=1, sharedCompleteCount=int(kind == 'sp'),
+                           pickupIds=tools, returnIds=tools, returnsBeforeRead=False, tokenCancelled=False,
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                           preparation=dict(groupToken='group', pickupTokens=[dict(id=i, token='group') for i in tools],
+                                            waitToken='group', tailToken='reader', completedPickupIds=tools,
+                                            waitCurrent=True, waitType='NC_InputTransferWait', bodyAbsent=True,
+                                            bodyToken='group', cancelAllowed=True, panelCleared=True,
+                                            batch=dict(firstMaterial=first, inputIds=sorted([first] + tools), progress=.1,
+                                                       nativeContinued=True, performFinish=1, completeFinish=int(kind == 'sp'),
+                                                       succeeded=True, tailPending=True, canonicalInputsAtRoot=True, outputMode='inventory',
+                                                       operationClick=craft_ui._operation_click(header=False))))
+                with self.subTest(kind=kind, first=first):
+                    self.assertEqual([], self.verify(paid)['issues'])
+                    for field, value in (('nativeContinued', False), ('performFinish', 0), ('performFinish', 2),
+                                         ('completeFinish', 1 if kind == 'mp' else 0), ('succeeded', False),
+                                         ('tailPending', False), ('canonicalInputsAtRoot', False), ('inputIds', tools), ('firstMaterial', 9999),
+                                         ('progress', 0), ('progress', 1), ('progress', True), ('operationClick', {})):
+                        changed = copy.deepcopy(paid)
+                        changed[0][2]['preparation']['batch'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    for field, value in (('actions', 2), ('progressIds', [1, 2]), ('tokenCancelled', True),
+                                         ('tailRead', False), ('tailProgress', False), ('returnIds', []),
+                                         ('toolsReturned', 1), ('outputs', 2), ('consumed', 2),
+                                         ('materialStates', [dict(meta, state='surviving') for meta in prep['materialMeta']])):
+                        changed = copy.deepcopy(paid)
+                        changed[0][2][field] = value
+                        if field in receipt:
+                            changed[1][3][1][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    changed = copy.deepcopy(paid)
+                    changed[0][1]['preparation']['operationClick']['header'] = False
+                    self.assertTrue(self.verify(changed)['issues'])
+                    changed = copy.deepcopy(paid)
+                    changed[0][1]['requested'] = 1
+                    self.assertTrue(self.verify(changed)['issues'])
+                    if kind == 'mp':
+                        changed = copy.deepcopy(paid)
+                        changed[0][2]['outcomeTrace'][1]['state'] = 'canceled'
+                        self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_waiting_cancellation_keeps_started_reader_and_unallocated_preparation(self):
         self.selection.update(cases=[craft_ui.WAITING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -781,7 +839,7 @@ print('server role barrier passed')
                 row.update(progressIds=[1], sharedPerformCount=0, sharedCompleteCount=0,
                            interrupted=True, interruptionProgress=.1, outcomeTrace=trace, playerId=prep['playerId'],
                            tailProgress=True, tokenCancelled=enabled)
-            if case == craft_ui.WAITING_CASE:
+            if case in (craft_ui.WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
                 tools = sorted(meta['id'] for meta in prep['toolMeta'])
                 receipt.update(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
                                toolsReturned=2)
@@ -797,6 +855,8 @@ print('server role barrier passed')
                                             completedPickupIds=[], pendingMembers=members, readerCurrent=True,
                                             readerStarted=True, readerProgress=.1, bodyAbsent=True,
                                             cancelAllowed=True, panelCleared=True, outputMode='inventory'))
+            if case == craft_ui.BATCH_WAITING_CASE:
+                row['preparation']['operationClick'] = craft_ui._operation_click()
             if case in craft_ui.POOL_CASES:
                 introduced = dict(id=9500 + index, kind='Base.Plank', condition=10, uses=0)
                 receipt.update(introducedSpare=introduced, outputs=1, outputIds=[5000 + index * 10], outputPlankCounts=[1],

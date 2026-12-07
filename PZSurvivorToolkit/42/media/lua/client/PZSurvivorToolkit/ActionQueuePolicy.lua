@@ -2406,6 +2406,7 @@ function Policy.cancelOperationReason(queue, action, context)
         pendingRemovalOnly = pendingRemovalOnly and member.forceCancel == nativeForceCancel
             and not member.onCancelFunc and not auditedCraft
         local contract = inspect(member, context)
+        if active and i == first and contract and contract.finishRequested then return "stopping" end
         tailCancellation = tailCancellation or contract and contract.cancelTailOnly == true
         if contract and contract.cancelOperation == false then return protectedDenial(context, "operation_dependent", member), nil, nil, member end
         local auditedCallbacks = contract and contract.callbacksSafe
@@ -3346,9 +3347,15 @@ function Policy.evaluateCancel(queue, action, whole, context)
         returnWaiver = Toolkit.ActionQueueSettlement.pendingReturnWaiver(action, pendingReturnGuard)
         if not returnWaiver then reason = "unavailable" end
     end
+    local mode = returnWaiver and "pending-return" or queue and action == queue.current and "active" or "pending"
+    if not reason and whole and first == 1 and last == 1 and queue.current == action and action.Type == "ISHandcraftAction" then
+        local contract, source = inspect(action, context)
+        if source == "compat.neat-progressive-single" and contract and contract.interrupt == "finish-step" then
+            mode = "finish-current-craft"
+        end
+    end
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end
-    return {allowed = reason == nil, reason = reason, first = first, last = last,
-        mode = returnWaiver and "pending-return" or queue and action == queue.current and "active" or "pending",
+    return {allowed = reason == nil, reason = reason, first = first, last = last, mode = mode,
         returnWaiver = returnWaiver, blocker = blocker, resource = resource, snapshot = snapshot}
 end
 

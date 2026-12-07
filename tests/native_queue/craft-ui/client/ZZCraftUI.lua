@@ -3,6 +3,7 @@ require 'ISUI/Crafting/ISHandcraftWindow'
 require 'Neat_Crafting/NC_CraftActionPanel'
 require 'Project_Cook/PJCK_Window'
 local Fixture=require 'QueueCraftUIFixture'
+local BatchCancel=require 'QueueNeatBatchCancel'
 local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
 local Placement=require 'QueueNeatPlacement'
@@ -57,13 +58,13 @@ local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
-local function waitingCase()return case()=='neat-cancel-waiting'end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or BatchCancel.isCase(case())end
+local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return case()=='neat-cancel-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
-local function failure()return waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
+local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
 local function observeVolumePosition(action)
@@ -367,6 +368,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  finish=function(action,nativePhase,succeeded)
+  BatchCancel.finished(action,nativePhase,succeeded)
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
    local proof=moveRun.reading.volume;proof.performFinish=proof.performFinish+1;proof.succeeded=proof.succeeded and succeeded==true
   end
@@ -615,18 +617,18 @@ local function enqueue(player)
    assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat waiting output destination differs')
    print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
   end
-  local requested=preparationCase()and 1 or 2
+  local requested=#ids.materials
   assert(logic:getPossibleCraftCount(true)>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
    owner:setCraftQuantity(2);if not owner.buttonCraft.enable then return false end;owner.buttonCraft:forceClick()
   else
-   owner.quantityInput:setText(preparationCase()and '1'or '2');if not owner.craftButton.enable then return false end;owner.craftButton:forceClick()
+   owner.quantityInput:setText(tostring(#ids.materials));if not owner.craftButton.enable then return false end;owner.craftButton:forceClick()
   end
  end
  actions={}
  if neatStock then
   local batch=owner.progressiveCraftBatch
-  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==(preparationCase()and 1 or 2),
+  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==(#ids.materials),
    'Neat control did not start a vanilla-transfer batch with ALL off')
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
   if preparationCase()then
@@ -727,7 +729,7 @@ local function observe()
    and current~=actions[#actions]then
    assert(stockCallbacks(current)and current:getDuration()==150 and not current.character:isTimedActionInstant(),
     'Neat stock callbacks or duration differ')
-   if preparationComplete()or bodyCase()or moveCase()then
+   if preparationComplete()or bodyCase()or moveCase()or BatchCancel.after(case())then
     assert(preparation and current.toolkitQueueOperation==preparationToken,'Neat body escaped observed preparation group')
     preparation.bodyToken=tokenRef(current.toolkitQueueOperation)
    end
@@ -1016,7 +1018,10 @@ local function intervene()
   preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
    tailToken=tokenRef(tail.toolkitQueueOperation),completedPickupIds={},pendingMembers=members,
    readerCurrent=true,readerStarted=true,readerProgress=tail:getJobDelta(),bodyAbsent=true,outputMode='inventory'}
-  local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)
+  local allowed,reason
+  if BatchCancel.waiting(case())then
+   preparation.operationClick=BatchCancel.click(queue(),preparationToken);allowed=true
+  else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
   assert(queue().current==tail and #queue().queue==1 and queue().queue[1]==tail,
    'Neat waiting cancellation removed or replaced the independent reader')
@@ -1051,7 +1056,7 @@ local function intervene()
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
   return
  end
- if preparationCase()and not (bodyCase()and preparation)then
+ if preparationCase()and not ((bodyCase()or BatchCancel.after(case()))and preparation)then
   if interrupted or preparation then return end
   -- A real paid pickup must be visible at its exact endpoint before editing.
   -- Do not lengthen the one-tick wait or replace its native continuation.
@@ -1078,7 +1083,7 @@ local function intervene()
   preparation={groupToken=tokenRef(preparationToken),pickupTokens=pickupTokens,
    waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
    completedPickupIds=sorted(completed),waitCurrent=current==wait,waitType=wait.Type,bodyAbsent=#actions==0}
-  if preparationComplete()or bodyCase()then return end
+  if preparationComplete()or bodyCase()or BatchCancel.after(case())then return end
   local allowed,reason,decision=Toolkit.ActionQueue.cancelOperation(queue(),wait)
   if not allowed then
    local waitContract, binding = Toolkit.ActionQueueDefinitions.inspect(wait)
@@ -1103,6 +1108,11 @@ local function intervene()
     poolPhaseProof={secondAllocatedAtRequest=false,observedBeforeSecondAllocation=false}
     request('RemovePool')
    elseif enabled then
+    if BatchCancel.after(case())then
+     preparation.batch=BatchCancel.cancelFirst(queue(),first,ids,state,tail,owner)
+     preparation.cancelAllowed=true
+     return
+    end
     if bodyCase()then
      local expected={};for _,id in ipairs(ids.materials)do expected[id]=true end
      for _,meta in ipairs(ids.toolMeta)do expected[meta.id]=true end
@@ -1236,7 +1246,9 @@ local function finish()
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
    end
    value.preparation=preparation
-   assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')
+   if case()=='neat-cancel-batch-after-first'then
+    assert(stockReturnSeen and #actions==1,'Neat batch cancellation lost stock returns or started second body')
+   else assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
   end
   if pool()then
    assert(poolPhaseProof.observedBeforeSecondAllocation,'UI shared-pool prestart removal gate was not reached')
@@ -1353,7 +1365,7 @@ require('QueuePreflight').onTick(Events,function()
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
     if moveCase()and not moveRun.finalized then return end
-    if (preparationComplete()or moveCase())and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
+    if (preparationComplete()or moveCase()or BatchCancel.after(case()))and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
       or neatTransfers.isReturningInputs(player))then return end
     if neatStock and not tail then
      if owner.progressiveCraftBatch or (owner.craftTimes or 0)>0 or neatTransfers.isReturningInputs(player)then return end
@@ -1369,7 +1381,7 @@ require('QueuePreflight').onTick(Events,function()
      end
      enqueueReader(player);idle=0;return
     end
-    if failure()and (not preparationCase()or bodyCase())and config.kind=='mp'then
+    if failure()and (not preparationCase()or bodyCase()or BatchCancel.after(case()))and config.kind=='mp'then
      if #outcomeTrace<2 then return end
      assert(#outcomeTrace==2 and outcomeTrace[1].state=='started','UI native State lifecycle differs')
     end

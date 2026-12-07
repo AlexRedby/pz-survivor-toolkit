@@ -212,9 +212,10 @@ local function fixture(single,ordinary,options)
  assert(not NC_VanillaInputTransfer.isDirectCraftEnabled(),'default progressive transfer was bypassed')
  if single then
   panel.craftTimes=nil;panel.progressiveCraftBatch=nil
-  panel:startHandcraft(false,1)
+  local quantity=options.quantity or 1
+  panel:startHandcraft(false,quantity)
   assert(panel.progressiveCraftBatch and panel.progressiveCraftBatch.useVanillaTransfers
-   and not panel.progressiveCraftBatch.allCompatible and panel.craftTimes==1 and panel.tracked,
+   and not panel.progressiveCraftBatch.allCompatible and panel.craftTimes==quantity and panel.tracked,
    'ordinary single craft did not enter default progressive path')
  else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
  local first=independent and 2 or 1
@@ -359,6 +360,60 @@ function NeatNativeFixture.installAdapter(source)
  assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
  assert(behavior and observer and #ticks==2)
  return behavior,adapter,observer,ticks
+end
+function adapterBatchCancellation(source,client)
+ neatFixtureClient=client
+ local behavior,adapter=NeatNativeFixture.installAdapter(source)
+ local toolkit=PZSurvivorToolkit
+ toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
+ local waiting=fixture(true,true,{waiting=true,quantity=2})
+ local w=waiting.player.queue
+ assert(behavior.inspect(waiting.barrier).cancelOperation and not behavior.inspect(waiting.barrier,{movePlanning=true}).waitingOrder)
+ waiting.barrier.toolkitQueueOperation.toolkitCancelled=true
+ for i=#w.queue,2,-1 do table.remove(w.queue,i):forceCancel()end
+ assert(w.queue[1]==waiting.independent and #w.queue==1 and not waiting.panel.craftTimes)
+ assert(waiting.bag.items[1]==waiting.bagTool and waiting.bag.items[2]==waiting.placed
+  and waiting.bag.items[3]==waiting.consumed and not NC_VanillaInputTransfer.isReturningInputs(waiting.player),
+  'waiting batch cancellation paid inputs or queued return work')
+
+ local f=fixture(true,true,{quantity=2})
+ NeatNativeFixture.pickup(f)
+ local queue=f.player.queue;queue.current=f.barrier
+ local action=NeatNativeFixture.crossBarrier(f);queue.current=action
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=tail
+ local native={isStarted=function()return true end}
+ action.action=native;action.craftStarted=true
+ action.onStartFunc(action.onStartTarget,action)
+ local receipt={native=native,state='started'};craftReceipts[action]=receipt
+ assert(behavior.inspect(action).interrupt=='finish-step','first iteration did not offer to finish')
+ local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
+ assert(not adapter.requestStopAfterFirst(queue,action,{allowed=true,first=1,last=1,snapshot={}}),
+  'stale decision requested cancellation')
+ assert(adapter.requestStopAfterFirst(queue,action,decision))
+ assert(not adapter.requestStopAfterFirst(queue,action,decision) and behavior.inspect(action).finishRequested)
+ assert(not action.toolkitQueueOperation.toolkitCancelled and queue.current==action and queue.queue[2]==tail
+  and f.panel.craftTimes==2 and f.root.items[3]==f.consumed,'request prematurely touched active work')
+ -- Model native recipe payment. Run the exact Neat completion callback;
+ -- a positive lifecycle scope is the only permission to decline its next iteration.
+ local remaining=item(4,f.root)
+ local output=item(5,f.root)
+ f.root.items[3]=nil;f.consumed.container=nil;receipt.state='completed'
+ toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return action end end
+ action.onCompleteFunc(action.onCompleteTarget)
+ toolkit.ActionQueueLifecycle.current=function()end
+ assert(not f.panel.craftTimes and not f.panel.progressiveCraftBatch and f.panel.logic.handcraftCreated==1
+  and f.panel.stops==1 and not f.panel.stopAll and queue.queue[2]==tail and #queue.queue==2,
+  'native completion lost the paid iteration or scheduled a second one')
+ assert(f.root.items[4]==remaining and f.root.items[5]==output and not f.root.items[3])
+ assert(NC_VanillaInputTransfer.isReturningInputs(f.player))
+ assert(table.remove(queue.queue,1)==action and table.remove(queue.queue,1)==tail)
+ queue.current=nil
+ local returns=settle(f)
+ assert(#returns==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed,
+  'native early finish lost the original tool destinations')
+ assert(f.root.items[4]==remaining and f.root.items[5]==output and #queue.queue==0)
 end
 function adapterShelfReturnDeferral(source)
  local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)

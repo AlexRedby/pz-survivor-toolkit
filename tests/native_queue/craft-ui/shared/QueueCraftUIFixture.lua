@@ -5,7 +5,7 @@ local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -214,6 +214,7 @@ function Fixture.verify(state)
  if sandwich(state.case)then return require('QueueCookSandwichFixture').verify(state)end
  if Evolved.isCase(state.case)then return Evolved.verify(state)end
  local root=state.player:getInventory();local baseline={};local outputIds={}
+ local afterFirst=state.case=='neat-cancel-batch-after-first'
  local materialStates,consumed={},0
  local spentMaterials,survivingMaterials,removedMaterials={},{},{}
  if failure(state.case)then
@@ -223,8 +224,10 @@ function Fixture.verify(state)
   end
   for _,meta in ipairs(state.materialMeta)do
    local item=root:getItemById(meta.id);local number=count(root,meta.id)
-   local status=pool(state.case)and 'removed'or 'surviving'
-   if status=='removed'then
+   local status=pool(state.case)and 'removed'or afterFirst and number==0 and 'spent'or 'surviving'
+   if status=='spent'then
+    consumed=consumed+1;spentMaterials[#spentMaterials+1]=meta
+   elseif status=='removed'then
     if number~=0 then return nil,'UI exact removed pool material remains'end
     removedMaterials[#removedMaterials+1]=meta
    else
@@ -252,8 +255,9 @@ function Fixture.verify(state)
    outputIds[#outputIds+1]=item:getID()
   end
  end
- local expected=failure(state.case)and 0 or #state.materials
- if not pool(state.case)and #outputIds~=expected then return nil,'UI craft output count differs'end
+ local expected=afterFirst and 1 or failure(state.case)and 0 or #state.materials
+ if afterFirst and consumed~=1 then return nil,'Neat batch must spend exactly one original plank'end
+ if not pool(state.case)and #outputIds~=expected then return nil,'UI craft output count differs: '..#outputIds..' actual, '..expected..' expected'end
  table.sort(outputIds)
  local resources,returned,rootTools,bags={},0,{},{}
  local placementResult

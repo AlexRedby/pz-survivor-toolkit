@@ -255,7 +255,7 @@ end
 
 local function waitingCanCancel(batch)
     local original, panel = batch.initialPreparation, batch.panel
-    if not original or batch.token.toolkitStarted or panel.logic ~= batch.logic or panel.craftTimes ~= 1 then return false end
+    if not original or batch.token.toolkitStarted or panel.logic ~= batch.logic or panel.craftTimes ~= batch.quantity then return false end
     for _ in pairs(panel.queuedCraftActions or {}) do return false end
     local first, last = Operations.bounds(batch.queue, batch.wait)
     return first and first > 1 and last - first + 1 == #original
@@ -287,7 +287,7 @@ local function preparationMode(batch, context)
     local mode = cache and cache[batch]
     if mode ~= nil then return mode end
     if current.toolkitQueueOperation == batch.token then
-        mode = pickupCanFinish(batch) and "finish-pickup" or false
+        mode = batch.quantity == 1 and pickupCanFinish(batch) and "finish-pickup" or false
     else
         mode = waitingCanCancel(batch) and "cancel-waiting" or false
     end
@@ -331,6 +331,47 @@ local function craftCanStop(action, batch)
     local data = logic:getRecipeData()
     local applied = data and data:getAllInputItems()
     return exactCarriedInputs(applied, batch) and (action.items == applied or exactCarriedInputs(action.items, batch))
+end
+
+local function canFinishFirst(action, batch)
+    local panel = batch.panel
+    return batch.quantity > 1 and not batch.finishRequest and panel.craftTimes == batch.quantity
+        and not panel._ncOutputCapture and not panel._ncOutputPending
+        and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
+        and craftCanStop(action, batch)
+end
+
+function Neat.requestStopAfterFirst(queue, action, decision)
+    local record = actionRecord(action)
+    if not record or record.kind ~= "ISHandcraftAction" or record.batch.quantity == 1 then return end
+    local batch = record.batch
+    if batch.queue ~= queue or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
+        or queue.current ~= action or batch.list[1] ~= action or batch.token.toolkitCancelled
+        or not decision.allowed or decision.first ~= 1 or decision.last ~= 1
+        or not Toolkit.ActionQueuePolicy.editUnchanged(queue, decision.snapshot)
+        or not recordMatches(record, batch, action) or not canFinishFirst(action, batch) then return false end
+    -- Keep native execution and its receipt live. This request affects only
+    -- the next iteration decision made by the stock completion callback.
+    batch.finishRequest = {action = action, native = action.action, generation = queue.toolkitOperationGeneration}
+    return true
+end
+
+local function finishRequestedIteration(panel)
+    local queue = ISTimedActionQueue.queues[panel.player]
+    local action = queue and queue.current
+    local record = action and actionRecord(action)
+    local batch = record and record.batch
+    local request = batch and batch.finishRequest
+    if not request or batch.panel ~= panel or request.action ~= action or request.native ~= action.action
+        or request.generation ~= queue.toolkitOperationGeneration or batch.token.toolkitCancelled
+        or queue.toolkitCancel or queue.toolkitGroupCancel or queue.toolkitResume
+        or not currentBatch(batch) or not panelIsCurrent(panel) or not recordMatches(record, batch, action)
+        or batch.list[1] ~= action or panel.craftTimes ~= batch.quantity - 1
+        or Toolkit.ActionQueueLifecycle.current(batch.actor) ~= action then return false end
+    batch.finishRequest = nil
+    -- Returning false from queueNextProgressiveCraft selects Neat's existing
+    -- finishProgressiveCraftBatchEarly path, including the stock PutBack job.
+    return true
 end
 
 local function waitingMoveResources(batch, context)
@@ -417,23 +458,27 @@ local function inspect(action, context)
     if not batch or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
         or batch.token.toolkitCancelled or not recordMatches(record, batch, action) then return end
     local active = batch.queue.current == action and batch.list[1] == action
-    local prepared = active and record.kind == pendingType
+    local single = batch.quantity == 1
+    local prepared = single and active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
     local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context)
     local waiting = mode == "cancel-waiting"
     local allow = prepared or mode == "finish-pickup" or waiting
-    local move = waiting and context and context.movePlanning and waitingMoveResources(batch, context)
-    local startedCraft = active and record.kind == "ISHandcraftAction" and craftCanStop(action, batch)
+    local move = single and waiting and context and context.movePlanning and waitingMoveResources(batch, context)
+    local crafting = active and record.kind == "ISHandcraftAction"
+    local startedCraft = single and crafting and craftCanStop(action, batch)
+    local finishFirst = not single and crafting and canFinishFirst(action, batch)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
-        knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft,
+        knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft or finishFirst,
         waitingOrder = not not move, dynamicInputs = move and move.dynamicInputs or nil,
         outputTypes = move and move.outputTypes or nil,
-        cancelWaiting = allow, cancelAsOperation = true, forceCancel = record.forceCancel,
-        preparationFinish = active and mode == "finish-pickup",
+        cancelWaiting = allow or finishFirst, cancelAsOperation = true, forceCancel = record.forceCancel,
+        finishRequested = batch.finishRequest ~= nil,
+        preparationFinish = active and (mode == "finish-pickup" or finishFirst),
         -- The craft owns its native cancel and completion notifications.
         -- Inventory transfers instead settle through their item transaction.
-        interrupt = (prepared or startedCraft) and "audited-stop" or nil}
+        interrupt = (prepared or startedCraft) and "audited-stop" or finishFirst and "finish-step" or nil}
 end
 
 function Neat.linkReader(reader, anchor, returned)
@@ -555,22 +600,33 @@ function Neat.install()
     scopeIsCurrent = Proof.captureBindings(watch)
     if not scopeIsCurrent then return false end
     panelClass = class
-    local start = class.startHandcraft
+    local start, queueNext = class.startHandcraft, class.queueNextProgressiveCraft
+    class.queueNextProgressiveCraft = function(panel, ...)
+        if finishRequestedIteration(panel) then return false end
+        return queueNext(panel, ...)
+    end
     class.startHandcraft = function(panel, force, quantity)
         local recipe, resources, inputTypes
-        if Toolkit.Settings.actionQueue() and not force and (quantity == nil or quantity == 1)
+        local requested = quantity or 1
+        if Toolkit.Settings.actionQueue() and not force and type(requested) == "number"
+            and requested >= 1 and requested % 1 == 0
             and not panel.allCompatibleConsumables and not panel:isBatchCraftQueued()
             and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
             recipe, resources, inputTypes = ordinaryInputs(panel)
+            if recipe and requested > 1 then
+                local craft = Toolkit.ActionQueueCraft
+                local plain = craft and craft.plainHandcraftResources
+                if not Proof.closure(plain, "ActionQueueCraft.lua") or not plain(recipe) then recipe = nil end
+            end
         end
         if not recipe then return start(panel, force, quantity) end
         local actor, token = panel.player, {}
         local result = Operations.runWith(token, start, panel, force, quantity)
         local state = panel.progressiveCraftBatch
         local queue = ISTimedActionQueue.queues[actor]
-        if queue and state and state.useVanillaTransfers and panel.craftTimes == 1 then
+        if queue and state and state.useVanillaTransfers and panel.craftTimes == requested then
             -- Native startup can replace the original list. Claim only the
             -- suffix stamped by this exact producer invocation.
             local list = queue.queue
@@ -579,7 +635,7 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, root = actor:getInventory(), recipe = recipe, logic = panel.logic,
+                    state = state, root = actor:getInventory(), recipe = recipe, logic = panel.logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, approaches = {}}
                 enroll(batch, first + 1, last)
                 if first > 0 and not batch.unreviewed and batch.wait == list[last] then

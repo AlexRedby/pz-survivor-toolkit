@@ -97,6 +97,16 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterShelfReturnDeferral(source.read_text())
 
+    def batch_cancellation(self, client):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterBatchCancellation(source.read_text(), client)
+
+    def test_batch_cancel_before_payment_and_after_one_paid_iteration(self):
+        self.batch_cancellation(False)
+
+    def test_host_batch_finish_current_keeps_the_native_receipt_live(self):
+        self.batch_cancellation(True)
+
     def waiting_preparation(self, approach=False, root_inputs=False):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingPreparationBehavior(source.read_text(), approach, root_inputs)
