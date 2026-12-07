@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.105
+
+- Create the usage-tag variation table only for script previews.
+
 ### 0.2.104
 
 - Remove inactive P4 compatibility hooks and cancellation fallback.

@@ -269,6 +269,15 @@ states = preview({name = "Base.PropaneTank", drainable = true})
 assert(#states == 2 and states[1].fuel == false and states[2].fuel == true)
 states = preview({tags = {firefuel = true}, drainable = true})
 assert(#states == 2 and states[1].fuel == false and states[2].fuel == true)
+for _, case in ipairs({
+    {options = {name = "Base.PropaneTank", drainable = true}, getter = "getCurrentUsesFloat"},
+    {options = {tags = {firefuel = true}, drainable = true}, getter = "getCurrentUses"},
+}) do
+    local item = live(case.options)
+    item[case.getter] = nil
+    local current, liveStates = Usage.read(nil, item)
+    assert(current.fuel == nil and #liveStates == 0, "missing live fuel uses must stay unknown")
+end
 local contents = {[whiskey] = 1}
 local item = live({contents = contents})
 assert(Usage.read(nil, item).disinfectant == true)

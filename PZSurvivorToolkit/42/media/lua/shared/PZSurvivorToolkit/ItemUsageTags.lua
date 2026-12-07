@@ -133,7 +133,7 @@ function Usage.read(script, item, context)
     local source, isDrainable = item or script, drainable(script, item)
     local fullType = item and item.getFullType and item:getFullType()
         or script and script.getFullName and script:getFullName()
-    local varying = {}
+    local varying = not item and {}
     local bandage = power(script, item, "getBandagePower", toolkitScriptBandagePower)
     if type(bandage) == "number" then roles.bandage = bandage > 0 end
     if roles.bandage == false then roles.dirty = false
@@ -149,7 +149,7 @@ function Usage.read(script, item, context)
     if isFluid == false then
         local fuel, fuelMode = solidFuel(script, item, isDrainable)
         roles.fuel = fuel
-        if fuelMode then varying.fuel = fuelMode end
+        if not item and fuelMode then varying.fuel = fuelMode end
         if isDrainable == false then roles.disinfectant = false
         elseif isDrainable then
             local alcohol = power(script, item, "getAlcoholPower", toolkitScriptAlcoholPower)
