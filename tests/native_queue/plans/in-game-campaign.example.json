@@ -1079,7 +1079,7 @@
     {
       "id": "warehouse-client-workload",
       "title": "Warehouse client workload",
-      "todo": "TODO.md#warehouse-client-workload",
+      "todo": "tests/native_queue/warehouse-workload/README.md",
       "jobs": [
         "warehouse-peer-host",
         "warehouse-walk-sp",
@@ -1088,11 +1088,7 @@
         "warehouse-dense-sp",
         "warehouse-dense-host"
       ],
-      "gates": [
-        "Reproduce the visible personal-page quick-transfer callback after a peer changes hidden loot item type/category; raw hidden-cache staleness alone does not establish a gameplay failure.",
-        "For further dense timing comparisons, preserve the fixed eight-item actor load, source-resolved nested observer, exclusive warehouse-dense-sp/warehouse-dense-host admission and exact source/workload/authority/restoration checks. Keep detached collision-safe seeding and exact rollback ownership; exclude failed captures.",
-        "Keep GPU/FPS and actual user-save stutter conclusions separate from Lua/UI timings."
-      ]
+      "gates": []
     },
     {
       "id": "configure-container-ui-repairs",
@@ -1103,16 +1099,6 @@
         "container-ui-host"
       ],
       "gates": []
-    },
-    {
-      "id": "item-catalogue-test-world",
-      "title": "Item catalogue test world",
-      "todo": "tests/native_queue/SCENARIOS.md#item-catalogue-test-world",
-      "jobs": [],
-      "gates": [
-        "Use item-catalog/browse with verify_browse=true and inspect the native inventory and copy-menu screenshots.",
-        "Export the clean, stopped seed with save-world. Reopen the sealed copy under the same pack lock and compare the persistence evidence."
-      ]
     },
     {
       "id": "food-age-and-cooling",
@@ -1127,9 +1113,9 @@
       "gates": []
     },
     {
-      "id": "cart-motion-full-pack-compatibility",
-      "title": "Cart motion full-pack compatibility",
-      "todo": "TODO.md#cart-motion-full-pack-compatibility",
+      "id": "cart-motion-regressions",
+      "title": "Cart motion regressions",
+      "todo": "tests/native_queue/SCENARIOS.md#cart-capture",
       "jobs": [
         "wooden-wheelbarrow-injury",
         "wooden-wheelbarrow-injury-reference",
@@ -1156,21 +1142,26 @@
         "shopping-cart-host-right-mild",
         "shopping-cart-host-right-heavy"
       ],
-      "gates": [
-        "Qualify the full metal-wheelbarrow SP injury bank; preserve rejected attempts and all runtime/timing guards.",
-        "Review the injured foot and each hand on its handle in matched bare and cart walks before and after healing, in both screen directions.",
-        "Qualify the explicit metal/shopping injury selections in a complete-pack Host session and verify matched-effective-weight speed for all three variants."
-      ]
+      "gates": []
     },
     {
       "id": "shopping-cart-turn-footwork",
       "title": "Shopping cart turn footwork",
-      "todo": "TODO.md#cart-motion-full-pack-compatibility",
+      "todo": "tests/native_queue/SCENARIOS.md#cart-capture",
       "jobs": [
         "cart-controls-sp",
         "shopping-view-host"
       ],
       "gates": []
+    },
+    {
+      "id": "cart-motion-full-pack-compatibility",
+      "title": "Cart motion full-pack compatibility",
+      "todo": "TODO.md#cart-motion-full-pack-compatibility",
+      "jobs": [],
+      "gates": [
+        "Port the optional cart action-admission prototype to the 42.22 connection-bound player API before scheduling its Host incarnation, receipt and cleanup controls."
+      ]
     },
     {
       "id": "vehicle-dashboard-checks",
@@ -1220,17 +1211,8 @@
       ]
     },
     {
-      "id": "medical-visual-packet-reproduction",
-      "title": "Medical visual packet reproduction",
-      "todo": "TODO.md#medical-visual-packet-reproduction",
-      "jobs": [],
-      "gates": [
-        "Use the preserved visual-sync diagnostic setup to reproduce the specific SyncVisualsPacket 7/8 mismatch, compare ordered IDs/readiness/in-flight snapshots and keep normal-treatment and MP controls."
-      ]
-    },
-    {
-      "id": "runtime-observations-to-resolve",
-      "title": "Runtime observations to resolve",
+      "id": "runtime-log-audit",
+      "title": "Runtime log audit",
       "todo": "TODO.md#shared-in-game-verification-campaign",
       "jobs": [
         "retention-host",
@@ -1255,6 +1237,8 @@
         "food-age-host",
         "food-cooling-sp",
         "food-cooling-host",
+        "warehouse-dense-sp",
+        "warehouse-dense-host",
         "wooden-wheelbarrow-injury",
         "wooden-wheelbarrow-injury-reference",
         "wooden-wheelbarrow-speed-parity",
@@ -1283,11 +1267,13 @@
         "shopping-view-host",
         "dashboard-controls-sp",
         "dashboard-controls-host",
+        "vva-lamps-host",
+        "vva-lamps-sp",
+        "vva-pickup-reload-sp",
+        "vva-driving-host",
         "door-icon-sp"
       ],
-      "gates": [
-        "Audit full startup/case/cleanup logs on every selected run, classifying the historical font/container/Piano/mannequin observations against exact sources."
-      ]
+      "gates": []
     },
     {
       "id": "development-gated-additions-to-this-campaign",

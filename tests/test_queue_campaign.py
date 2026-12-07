@@ -166,8 +166,14 @@ class CampaignTests(unittest.TestCase):
                   and line!='### Remaining campaign migration'}
         self.assertLessEqual(expected,{item['title'] for item in plan['campaign']})
         items={item['title']:item for item in plan['campaign']}
-        for title in ('Vehicle ownership desync','Medical visual packet reproduction','Item catalogue test world'):
+        for title in ('Sandwich ingredient consumption on a joining client', 'Vehicle ownership desync',
+                      'Cart motion full-pack compatibility', 'Development-gated additions to this campaign'):
             self.assertTrue(items[title]['gates'],title)
+            self.assertFalse(items[title]['jobs'],title)
+        for title in ('Warehouse client workload', 'Cart motion regressions', 'Runtime log audit'):
+            self.assertTrue(items[title]['jobs'],title)
+            self.assertFalse(items[title]['gates'],title)
+        self.assertEqual(set(items['Runtime log audit']['jobs']), {job['id'] for job in plan['jobs']})
         self.assertEqual(next(job for job in plan['jobs'] if job['id']=='wishlist-host')['control_job'],'wishlist-host-control')
         for identifier in ('wishlist-host-control', 'wishlist-host'):
             self.assertEqual(next(job for job in plan['jobs'] if job['id']==identifier)['case'], 'visual,full')
@@ -183,7 +189,6 @@ class CampaignTests(unittest.TestCase):
             self.assertIn('warehouse-peer-host', plan['sets'][name])
         self.assertNotIn('warehouse-peer-host', plan['sets']['sp'])
         self.assertIn('warehouse-peer-host', items['Warehouse client workload']['jobs'])
-        self.assertTrue(items['Warehouse client workload']['gates'])
 
     def test_full_example_preflights_and_keeps_subset_report_without_launching(self):
         plan=json.loads((ROOT/'tests/native_queue/plans/in-game-campaign.example.json').read_text())
