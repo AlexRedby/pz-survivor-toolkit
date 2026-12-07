@@ -15,7 +15,7 @@ local checksums = {
     NC_InputUseFilter = 2667664749, NC_RecipeAtHandBenefit = 1292584508,
     NC_OutputDestination = 61980807, NC_BatchGameSpeed = 2798358632, NC_ReturnToPlace = 1726696580,
 }
-local actionKey = {}
+local actionKey, resumedReaderKey = {}, {}
 local panelClass, panelMethods, scopeIsCurrent
 local nativeForceCancel = ISBaseTimedAction.forceCancel
 
@@ -375,6 +375,78 @@ local function inspect(action, context)
         interrupt = (prepared or startedCraft) and "audited-stop" or nil}
 end
 
+function Neat.linkReader(reader, anchor)
+    if not anchor or reader.Type ~= "ISReadABook" then return end
+    local record = actionRecord(anchor)
+    local batch = record and record.batch
+    if not batch or record.kind ~= pendingType or not currentBatch(batch) or not panelIsCurrent(batch.panel)
+        or reader.character ~= batch.actor or not recordMatches(record, batch, anchor) then return end
+    local resume = {reader = reader, batch = batch, token = reader.toolkitQueueOperation,
+        generation = batch.queue.toolkitOperationGeneration or 0}
+    batch.resumedReader = resume
+    reader[resumedReaderKey] = resume
+end
+
+local function readerStillOwned(resume)
+    local batch, reader = resume.batch, resume.reader
+    local queue = batch.queue
+    return Toolkit.Settings.actionQueue() and ISTimedActionQueue.queues[batch.actor] == queue
+        and queue.queue == batch.list and (queue.toolkitOperationGeneration or 0) == resume.generation
+        and not queue.toolkitCancel and not queue.toolkitGroupCancel and not batch.token.toolkitCancelled
+        and reader.character == batch.actor and reader.toolkitQueueOperation == resume.token
+        and not (type(resume.token) == "table" and resume.token.toolkitCancelled)
+        and not batch.actor:isDead() and batch.actor:getInventory() == batch.root
+end
+
+local function installReaderReturns(transfer)
+    local jobs, returnTick = transfer.activeReturnJobs, transfer.onReturnTick
+    Toolkit.ActionQueueLifecycle.registerObserver("toolkit.neat-reader-returns", {
+        begin = function(action, phase)
+            local record = actionRecord(action)
+            if not record or record.kind ~= "ISHandcraftAction"
+                or phase ~= (isClient() and "perform" or "complete") then return end
+            local batch = record.batch
+            local resume = batch.resumedReader
+            if resume and not resume.returnJob and readerStillOwned(resume)
+                and currentBatch(batch) and panelIsCurrent(batch.panel)
+                and batch.queue.current == action and recordMatches(record, batch, action)
+                and not jobs[batch.actor] then
+                record.readerReturnPhase = phase
+                return true
+            end
+        end,
+        finish = function(action, phase, succeeded)
+            local record = actionRecord(action)
+            if not record or record.readerReturnPhase ~= phase then return end
+            record.readerReturnPhase = nil
+            local batch = record.batch
+            local resume, job = batch.resumedReader, jobs[batch.actor]
+            if succeeded and resume and readerStillOwned(resume) and job and job.panel == batch.panel
+                and job.entries == batch.panel.ncReturnEntries and panelIsCurrent(batch.panel) then
+                resume.returnJob, resume.returnEntries = job, job.entries
+            end
+        end,
+    })
+    -- Neat's native tick is already registered. Its idle gate stays in charge
+    -- of every transfer. An intentionally resumed reader consumes no busy
+    -- grace from the exact return job created by the preceding craft.
+    Events.OnTick.Add(function()
+        if transfer.activeReturnJobs ~= jobs or transfer.onReturnTick ~= returnTick
+            or transfer.ncPriorReturnTick ~= returnTick then return end
+        for actor, job in pairs(jobs) do
+            local queue = ISTimedActionQueue.queues[actor]
+            local reader = queue and queue.current
+            local resume = reader and rawget(reader, resumedReaderKey)
+            if resume and resume.returnJob == job and queue.queue[1] == reader
+                and reader:isStarted() and not job.pending and job.index <= #job.entries
+                and job.entries == resume.returnEntries and job.busyTicks > 0 and readerStillOwned(resume) then
+                if not resume.native then resume.native = reader.action end
+                if reader.action == resume.native then job.busyTicks = job.busyTicks - 1 end
+            end
+        end
+    end)
+end
+
 function Neat.install()
     if _G[panelName] then return false end
     for name, checksum in pairs(checksums) do
@@ -383,6 +455,9 @@ function Neat.install()
     if not pcall(require, "Neat_Crafting/" .. panelName) then return false end
     local class = _G[panelName]
     if not class or not Proof.closure(class.startHandcraft, panelSource) then return false end
+    local transfer = NC_VanillaInputTransfer
+    if not transfer or type(transfer.activeReturnJobs) ~= "table" or type(transfer.onReturnTick) ~= "function"
+        or transfer.ncPriorReturnTick ~= transfer.onReturnTick then return false end
     local globals = {panelName}
     local watch = {{owner = _G, keys = globals}}
     for name in pairs(checksums) do
@@ -448,6 +523,8 @@ function Neat.install()
         types = {"ISInventoryTransferAction", pendingType, "ISHandcraftAction"},
         matches = function(action) return actionRecord(action) ~= nil end, inspect = inspect,
     })
+    installReaderReturns(transfer)
+    Toolkit.ActionQueueNeatCraft = Neat
     return true
 end
 

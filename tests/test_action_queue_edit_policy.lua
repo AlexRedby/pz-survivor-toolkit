@@ -311,8 +311,8 @@ do
     assert(q.current == head and q.queue[2] == first and q.queue[3] == barrier and q.queue[4] == reader)
     assert(Queue.move(q, reader, first, false), 'the independent reader can also cross the waiting range')
     assert(q.queue[2] == reader and q.queue[3] == first and q.queue[4] == barrier)
-    assert(not Queue.move(q, barrier, head, false), 'the bounded move does not preempt the current reader')
-    assert(not Queue.move(q, head, barrier, true), 'lowering the active reader cannot bypass the pending boundary')
+    assert(not Queue.move(q, barrier, head, false), 'the waiting range cannot preempt an unqualified current reader')
+    assert(not Queue.move(q, head, barrier, true), 'lowering an unqualified reader cannot bypass the pending boundary')
     barrier.inputs[readerItem:getID()] = true
     assert(policy.evaluateMove(q, barrier, reader).reason == 'move_shared_item',
         'exact shared inputs still take precedence over a move-only footprint')
@@ -327,7 +327,62 @@ do
     q = f.queue(head, on, first, barrier)
     assert(not Queue.move(q, barrier, on) and not Queue.move(q, on, barrier, true),
         'a state-writing neighbor cannot commute with waiting recipe effects through either move direction')
+    local stopCalls = 0
+    reader.action = {isStarted = function() return true end, finished = function() return false end,
+        isForceComplete = function() return false end, forceStop = function() stopCalls = stopCalls + 1 end}
+    for _, lowerReader in ipairs({false, true}) do
+        local selected, destination = barrier, reader
+        if lowerReader then selected, destination = reader, barrier end
+        q = f.queue(reader, first, barrier, on)
+        local decision = policy.evaluateMove(q, selected, destination, lowerReader)
+        assert(decision.allowed and decision.preempt, 'either gesture can suspend an active independent skill reader')
+        assert(Queue.move(q, selected, destination, lowerReader), 'qualified active edit must commit')
+        assert(q.current == reader and q.toolkitCancel == reader and q.toolkitResume == barrier
+            and reader.toolkitReadingMove and q.queue[1] == reader
+            and q.queue[2] == first and q.queue[3] == barrier and q.queue[4] == on,
+            'stop must keep the original current and anchor its resumption after the intact waiting range')
+    end
+    assert(stopCalls == 2, 'each authorized gesture requests one native stop')
+    q = f.queue(reader, first, barrier)
+    isClient = function() return true end
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'Host needs a correlated native start before requesting a stop')
+    local originalAcknowledgements = PZSurvivorToolkit.ActionQueueAcknowledgements
+    local receipt = {}
+    PZSurvivorToolkit.ActionQueueAcknowledgements = {
+        capture = function(action) if action == reader then return receipt end end,
+        state = function(_, result) if result == receipt then return 'started' end end,
+    }
+    local previousPages = f.player.getAlreadyReadPages
+    f.player.getAlreadyReadPages = function() return 20 end
+    readerItem.getAlreadyReadPages = function() return 21 end
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'Host must wait for the matching native checkpoint before stopping the reader')
+    f.player.getAlreadyReadPages = previousPages
+    PZSurvivorToolkit.ActionQueueAcknowledgements = originalAcknowledgements
+    isClient = function() return false end
+    barrier.inputs[readerItem:getID()] = true
+    assert(policy.evaluateMove(q, barrier, reader, false).reason == 'move_shared_item'
+        and policy.evaluateMove(q, reader, barrier, true).reason == 'move_shared_item',
+        'neither active gesture can bypass the shared item guard')
+    barrier.inputs[readerItem:getID()] = nil
+    readerItem.getLearnedRecipes = function() return {isEmpty = function() return false end} end
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'recipe-teaching readers cannot be suspended across waiting recipe effects')
+    readerItem.getLearnedRecipes = function() end
+    q = f.queue(reader, on, first, barrier)
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'active preemption remains bounded to a single adjacent waiting operation')
+    local returning = f.action(ISInventoryTransferAction, {item = readerItem, srcContainer = inventory})
+    returning.toolkitQueueOperation = reader.toolkitQueueOperation
+    q = f.queue(reader, returning, first, barrier)
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'a borrowed reader with an inventory return requires a separate active edit proof')
     barrier.disabled = true
+    q = f.queue(reader, first, barrier)
+    assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
+        'neither active gesture can move a partially qualified waiting operation')
+    reader.action = nil
     q = f.queue(head, reader, first, barrier)
     assert(not Queue.move(q, first, reader), 'an unqualified group member denies the whole move')
     inventory.getItemById, SkillBook = previousLookup, previousSkillBook

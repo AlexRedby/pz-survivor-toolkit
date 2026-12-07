@@ -298,7 +298,9 @@ function Queue.move(queue, action, target, after)
     if not decision.allowed then return false, decision.reason end
     local to, first, last, preempt = decision.to, decision.first, decision.last, decision.preempt
     if to == first then return true end
-    if decision.demote then Toolkit.ActionQueueReading.capture(queue, first, last) end
+    if decision.demote or decision.captureReading then
+        Toolkit.ActionQueueReading.capture(queue, first, last, decision.captureReading)
+    end
     local world = Toolkit.ActionQueueWorld
     local acknowledgement = preempt and world and world.buildAcknowledgement and world.buildAcknowledgement(queue.current)
     if not Policy.editUnchanged(queue, decision.snapshot) then return false, "unavailable" end
@@ -471,7 +473,7 @@ local function insertResumed(queue, action, index, receipt)
         or Toolkit.ActionQueueWorld.resume(action, receipt)
     if resumed then
         resumed.toolkitQueueOperation = action.toolkitQueueOperation
-        if Toolkit.ActionQueueReading then Toolkit.ActionQueueReading.resumed(action, resumed) end
+        if Toolkit.ActionQueueReading then Toolkit.ActionQueueReading.resumed(action, resumed, queue.queue[index]) end
         table.insert(queue.queue, index + 1, resumed)
     end
 end

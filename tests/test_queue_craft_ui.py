@@ -190,6 +190,99 @@ class CraftUIAdapterTests(unittest.TestCase):
                     changed[0][1][field] = changed[1][1][1][field] = value
                     self.assertTrue(self.verify(changed)['issues'], field)
 
+    def test_neat_promotion_requires_paid_checkpoint_fresh_resume_and_exact_native_effects(self):
+        self.selection.update(cases=[craft_ui.BEFORE_READING_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            prep['reading'] = dict(initialPages=188, total=200)
+            receipt.update(bookPages=200, characterPages=200)
+            tools = [meta['id'] for meta in prep['toolMeta']]
+            members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
+                            token='group', allocated=False, started=False) for index, identity in enumerate(tools, 1)]
+            members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+            original = dict(starts=1, stopRequested=True, nativeRemoved=True, performBegin=0, performFinish=0, succeeded=True)
+            resumed = dict(starts=1, performBegin=1, performFinish=1, succeeded=True,
+                           nativeProgress=True, sameBook=True, sameToken=True, bodyCompleted=True,
+                           startPage=196, pages=196, characterPages=196 if kind == 'sp' else 188)
+            if kind == 'mp':
+                original['outcome'], resumed['outcome'] = 'canceled', 'completed'
+                for index, record in enumerate((original, resumed), 1):
+                    record['ack'] = dict(kind='ISReadABook', transaction=index,
+                                         token=f'12345678-1234-1234-1234-{index:012x}', started=True)
+            row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, bookPages=200, characterPages=200,
+                       stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                       tailProgress=True, tokenCancelled=False,
+                       preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
+                                        pendingMembers=members, bodyAbsent=True, outputMode='inventory',
+                                        bodyBeforeRead=True, panelCleared=True,
+                                        move=dict(after=False, allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True),
+                                        pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
+                                        nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
+                                                                                      original=True, token='group'),
+                                                              putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools],
+                                        reading=dict(memberStarts=[1, 2, 3], original=original, resumed=resumed,
+                                                     checkpoint=dict(id=prep['book'], fullType='Base.BookCarpentry1',
+                                                                     stage='before-stop', pages=196, total=200,
+                                                                     characterPages=196 if kind == 'sp' else 188,
+                                                                     delta=.981, policyObserved=True))))
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('waitToken', 'foreign'), ('bodyToken', 'foreign'), ('tailToken', 'group'),
+                                     ('bodyBeforeRead', False), ('panelCleared', False), ('pendingMembers', [])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('after', True), ('allowed', False), ('originalCurrent', False), ('unpaid', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['move'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('pages', 188), ('pages', 200), ('characterPages', 187), ('delta', .94),
+                                     ('delta', 1), ('id', 999), ('policyObserved', False), ('stage', 'after-stop')):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['checkpoint'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], (field, value))
+                for side, field, value in [('original', 'starts', 2), ('original', 'performBegin', 1),
+                                          ('original', 'stopRequested', False), ('original', 'nativeRemoved', False),
+                                          ('resumed', 'starts', 2),
+                                          ('resumed', 'startPage', 195), ('resumed', 'pages', 195),
+                                          ('resumed', 'characterPages', 187), ('resumed', 'sameBook', False),
+                                          ('resumed', 'sameToken', False), ('resumed', 'nativeProgress', False),
+                                          ('resumed', 'bodyCompleted', False), ('resumed', 'performFinish', 2)]:
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading'][side][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], (side, field))
+                if kind == 'mp':
+                    for side, value in (('original', 'completed'), ('resumed', 'canceled')):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['reading'][side]['outcome'] = value
+                        self.assertTrue(self.verify(changed)['issues'], side)
+                    for side in ('original', 'resumed'):
+                        for field, value in (('started', False), ('kind', 'ISHandcraftAction'), ('transaction', 0), ('token', 'fake')):
+                            changed = copy.deepcopy(evidence)
+                            changed[0][1]['preparation']['reading'][side]['ack'][field] = value
+                            self.assertTrue(self.verify(changed)['issues'], (side, field))
+                    changed = copy.deepcopy(evidence)
+                    reading = changed[0][1]['preparation']['reading']
+                    reading['resumed']['ack'] = copy.deepcopy(reading['original']['ack'])
+                    self.assertTrue(self.verify(changed)['issues'])
+                for order in ([1, 3, 2], [1, 2, 2, 3], [1, 2]):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['memberStarts'] = order
+                    self.assertTrue(self.verify(changed)['issues'], order)
+                for direction in ('pickup', 'putback'):
+                    for field, value in (('begin', 2), ('finish', 0), ('succeeded', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['nativeTransfers'][0][direction][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (direction, field))
+                for field, value in (('bookPages', 199), ('characterPages', 195), ('consumed', 0),
+                                     ('outputs', 0), ('toolsReturned', 1), ('tailRead', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = changed[1][1][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+
     def test_neat_active_body_cancels_without_native_recipe_completion(self):
         self.selection.update(cases=[craft_ui.BODY_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):

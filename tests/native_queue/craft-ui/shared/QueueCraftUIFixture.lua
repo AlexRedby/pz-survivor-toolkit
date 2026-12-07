@@ -102,7 +102,7 @@ function Fixture.prepare(player,case,previous)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()then sendAddItemToContainer(root,bag)end
  end
- for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting')and 1 or 2 do
+ for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or case=='neat-before-reading')and 1 or 2 do
   local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end
@@ -114,8 +114,14 @@ function Fixture.prepare(player,case,previous)
   if isServer()then sendAddItemToContainer(root,book)end
  end
  local book=assert(root:AddItem('Base.BookCarpentry1'));state.book=book:getID()
- book:setAlreadyReadPages(book:getNumberOfPages()-1)
- player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+ -- Host publishes native page progress in eight-page animation intervals.
+ local initial=book:getNumberOfPages()-(case=='neat-before-reading'and 12 or 1)
+ book:setAlreadyReadPages(initial)
+ player:setAlreadyReadPages(book:getFullType(),initial)
+ if case=='neat-before-reading'then
+  state.reading={initialPages=initial,total=book:getNumberOfPages()}
+  player:setPerkLevelDebug(Perks.Woodwork,0)
+ end
  if isServer()then sendAddItemToContainer(root,book)end
  return state
 end
@@ -123,7 +129,8 @@ function Fixture.descriptor(state)
  if sandwich(state.case)then return require('QueueCookSandwichFixture').descriptor(state)end
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
-  book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook}
+  book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
+  reading=state.reading}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -250,6 +257,10 @@ function Fixture.verify(state)
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
+ if state.reading then
+  value.bookPages=book:getAlreadyReadPages()
+  value.characterPages=state.player:getAlreadyReadPages(book:getFullType())
+ end
  if state.activeBook then
   local active=root:getItemById(state.activeBook)
   if not active or active:getFullType()~='Base.BookMechanic1'or active:getContainer()~=root or count(root,state.activeBook)~=1 then

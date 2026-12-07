@@ -2565,6 +2565,43 @@ function spatialEdits.recognizeActive(queue,first,last,context)
     scope.commonActiveEdit,scope.commonActiveEditRoute=true,"native-stateless"
 end
 
+-- Waiting operations whose continuations still own their effects can commute
+-- with native reading that neither teaches recipes nor changes inventory.
+local function stableWaitingCrossing(action, context)
+    local contract, source = inspect(action, context)
+    if not contract or source ~= "native.ISReadABook" then return false end
+    local book = action.item
+    if not book.getSkillTrained or not book.getLearnedRecipes
+        or not (SkillBook and SkillBook[book:getSkillTrained()]) then return false end
+    local root = action.character:getInventory()
+    if not root or book:getContainer() ~= root or root:getItemById(book:getID()) ~= book then return false end
+    local recipes = book:getLearnedRecipes()
+    if recipes and not recipes:isEmpty() then return false end
+    local data = book:hasModData() and book:getModData()
+    return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
+end
+
+local function stableWaitingPreemption(queue, first, last, context)
+    -- One intact waiting group can cross one reader without also moving a
+    -- borrowed book's return or reordering other operations around the stop.
+    if first ~= 2 then return false end
+    local _, readingLast = Operations.bounds(queue, queue.current)
+    if readingLast ~= 1 then return false end
+    local groupFirst, groupLast = Operations.bounds(queue, queue.queue[first])
+    local reader = queue.current
+    if reader.character ~= queue.character or groupFirst ~= first or groupLast ~= last
+        or not stableWaitingCrossing(reader, context) then return false end
+    if not isClient() then return true end
+    -- In Host wait for the real terminal outcome to distinguish a stopped
+    -- reader from one that reached its last page before the stop arrived.
+    local acknowledgements = Toolkit.ActionQueueAcknowledgements
+    local receipt = acknowledgements and acknowledgements.capture(reader)
+    if not receipt or acknowledgements.state(reader, receipt) ~= "started" then return false end
+    -- The native constructor reads the character's saved pages. If the item
+    -- replica has progressed further, wait for the two native views to agree.
+    return reader.character:getAlreadyReadPages(reader.item:getFullType()) == reader.item:getAlreadyReadPages()
+end
+
 -- Lowering a reader promotes the intervening range without changing its internal order.
 -- Keep the native current action in slot 1 until stop/removal; Queue.move reconstructs it
 -- after that range, immediately before its still-owned returns/cleanup.
@@ -2584,12 +2621,22 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
     local rangeFirst, rangeLast = last + 1, after and targetLast or targetFirst - 1
     if rangeLast < rangeFirst then return nil, first, first, last end
     local capacityCheck = {first = rangeFirst, last = rangeLast, to = 1, readDemotion = true}
+    local waitingOrder
     for i = rangeFirst, rangeLast do
         local member = queue.queue[i]
         local opFirst, opLast = Operations.bounds(queue, member)
-        if not opFirst or opFirst < rangeFirst or opLast > rangeLast or member.action
-            or member._isAddingActions or (not knownCraftInputs(member, context) and not repairInputs(member)) then
-            if opFirst and opFirst >= rangeFirst and opLast <= rangeLast and not member.action then
+        local bounded = opFirst and opFirst >= rangeFirst and opLast <= rangeLast
+        local known
+        if bounded and not member.action and not member._isAddingActions then
+            local contract
+            known, contract = knownCraftInputs(member, context)
+            if i == rangeFirst and contract and contract.waitingOrder == true then
+                waitingOrder = stableWaitingPreemption(queue, rangeFirst, rangeLast, context)
+            end
+            known = known or waitingOrder and contract and contract.waitingOrder == true or repairInputs(member)
+        end
+        if not known then
+            if bounded and not member.action then
                 return unknownDenial(context, "move_dependent", member), nil, nil, nil, nil, member
             end
             return "move_dependent", nil, nil, nil, nil, member
@@ -2603,29 +2650,15 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
         end
     end
     spatialEdits.recognizeActive(queue,rangeFirst,rangeLast,context)
+    context.captureReading = waitingOrder
     return nil, 1, rangeFirst, rangeLast, true, nil, nil, true
-end
-
--- Waiting operations whose continuations still own their effects can commute
--- with native reading that neither teaches recipes nor changes inventory.
-local function stableWaitingCrossing(action, context)
-    local contract, source = inspect(action, context)
-    if not contract or source ~= "native.ISReadABook" then return false end
-    local book = action.item
-    if not book.getSkillTrained or not book.getLearnedRecipes
-        or not (SkillBook and SkillBook[book:getSkillTrained()]) then return false end
-    local root = action.character:getInventory()
-    if not root or book:getContainer() ~= root or root:getItemById(book:getID()) ~= book then return false end
-    local recipes = book:getLearnedRecipes()
-    if recipes and not recipes:isEmpty() then return false end
-    local data = book:hasModData() and book:getModData()
-    return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
 function Policy.moveReason(queue, action, target, after, context)
     context = context or {contracts = {}, items = {}}
     context.editFallback = nil
     context.movePlanning = true
+    context.captureReading = nil
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2651,7 +2684,7 @@ function Policy.moveReason(queue, action, target, after, context)
     if first == targetFirst then return nil, first, first, last end
     local to = after and targetLast + 1 or targetFirst
     local preempt = to == 1
-    if preempt and waitingOrder then return "move_active" end
+    if preempt and waitingOrder and not stableWaitingPreemption(queue, first, last, context) then return "move_active" end
     if preempt then
         if projectionRequired then return deny(context, "move_dependent", "edit_in_flight", queue.current) end
         local supported, reason = resumableWorld(queue.current)
@@ -2680,7 +2713,7 @@ function Policy.moveReason(queue, action, target, after, context)
             if not known and not repairInputs(crossed) then
                 return craft(crossed) and "move_craft_inputs" or unknownDenial(context, "move_dependent", crossed), nil, nil, nil, nil, crossed
             end
-            if waitingOrder and not stableWaitingCrossing(crossed, context) then
+            if waitingOrder and not preempt and not stableWaitingCrossing(crossed, context) then
                 return "move_dependent", nil, nil, nil, nil, crossed
             end
             if contract and contract.waitingOrder == true then crossedWaitingOrder = crossed end
@@ -2721,7 +2754,10 @@ function Policy.moveReason(queue, action, target, after, context)
             end
         end
     end
-    if preempt then spatialEdits.recognizeActive(queue,first,last,context)end
+    if preempt then
+        spatialEdits.recognizeActive(queue,first,last,context)
+        context.captureReading = waitingOrder
+    end
     if first < to then to = to - (last - first + 1) end
     return nil, to, first, last, preempt
 end
@@ -3197,6 +3233,7 @@ function Policy.evaluateMove(queue, action, target, after, context)
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end
     return {allowed = reason == nil, reason = reason, to = to, first = first, last = last,
         mode = preempt and "audited-resume" or "move", preempt = preempt, demote = demote,
+        captureReading = context.captureReading,
         blocker = blocker, resource = resource, snapshot = snapshot}
 end
 

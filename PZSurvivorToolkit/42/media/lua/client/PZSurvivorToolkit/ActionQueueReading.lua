@@ -11,9 +11,9 @@ local function remember(action, kind)
     return record
 end
 
-function Reading.capture(queue, first, last)
+function Reading.capture(queue, first, last, waitingCraft)
     local current = queue.current
-    remember(current, "read")
+    remember(current, "read").waitingCraft = waitingCraft
     for i = 2, first - 1 do
         local action = queue.queue[i]
         if action.Type == "ISInventoryTransferAction" and action.item == current.item and action.allowMissingItems
@@ -78,9 +78,13 @@ function Reading.completedPickup(queue, action)
     end
 end
 
-function Reading.resumed(previous, resumed)
+function Reading.resumed(previous, resumed, anchor)
     local record = previous.toolkitReadingMove
-    if record and record.marker == marker and record.kind == "read" then remember(resumed, "read") end
+    if record and record.marker == marker and record.kind == "read" then
+        remember(resumed, "read")
+        local neat = Toolkit.ActionQueueNeatCraft
+        if neat and record.waitingCraft then neat.linkReader(resumed, anchor) end
+    end
 end
 
 -- Native validity runs before the update that observes Done. Preserve only an
