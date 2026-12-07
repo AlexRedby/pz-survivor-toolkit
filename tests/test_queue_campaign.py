@@ -166,10 +166,9 @@ class CampaignTests(unittest.TestCase):
                   and line!='### Remaining campaign migration'}
         self.assertLessEqual(expected,{item['title'] for item in plan['campaign']})
         items={item['title']:item for item in plan['campaign']}
-        for title in ('Sandwich ingredient consumption on a joining client', 'Vehicle ownership desync',
-                      'Cart motion full-pack compatibility', 'Development-gated additions to this campaign'):
-            self.assertTrue(items[title]['gates'],title)
-            self.assertFalse(items[title]['jobs'],title)
+        development_gate = items['Development-gated additions to this campaign']
+        self.assertTrue(development_gate['gates'])
+        self.assertFalse(development_gate['jobs'])
         for title in ('Warehouse client workload', 'Cart motion regressions', 'Runtime log audit'):
             self.assertTrue(items[title]['jobs'],title)
             self.assertFalse(items[title]['gates'],title)

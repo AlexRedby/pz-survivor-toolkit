@@ -1155,15 +1155,6 @@
       "gates": []
     },
     {
-      "id": "cart-motion-full-pack-compatibility",
-      "title": "Cart motion full-pack compatibility",
-      "todo": "TODO.md#cart-motion-full-pack-compatibility",
-      "jobs": [],
-      "gates": [
-        "Port the optional cart action-admission prototype to the 42.22 connection-bound player API before scheduling its Host incarnation, receipt and cleanup controls."
-      ]
-    },
-    {
       "id": "vehicle-dashboard-checks",
       "title": "Vehicle dashboard checks",
       "todo": "tests/native_queue/README.md#vehicle-lamp-and-passenger-checks",
@@ -1191,24 +1182,6 @@
         "vva-pickup-reload-sp"
       ],
       "gates": []
-    },
-    {
-      "id": "sandwich-ingredient-consumption-on-a-joining-client",
-      "title": "Sandwich ingredient consumption on a joining client",
-      "todo": "TODO.md#sandwich-ingredient-consumption-on-a-joining-client",
-      "jobs": [],
-      "gates": [
-        "Obtain original bread add-ins and sandwich toppings, then compare actual costs on joiner/host/server with queue on/off; no replacement reproduction or guessed recipe."
-      ]
-    },
-    {
-      "id": "vehicle-ownership-desync",
-      "title": "Vehicle ownership desync",
-      "todo": "TODO.md#vehicle-ownership-desync",
-      "jobs": [],
-      "gates": [
-        "Capture the original two-position episode with synchronous VEHICLE_SYNC logs and actual WAN conditions; localhost race or absence of failure cannot close it."
-      ]
     },
     {
       "id": "runtime-log-audit",

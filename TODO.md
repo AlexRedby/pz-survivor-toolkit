@@ -89,26 +89,6 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 | Save/reload continuation | Compatible persistence checks from a verified stopped seed | Real save/quit, sealed export/copy and restart remain required. Preserve identities and exact pack/build; reuse worlds only where the suite contract supports it. |
 | Controls and external environments | Compatible controls within each unchanged mode/platform | Native/queue-disabled modes and real WAN reproduction remain distinct. |
 
-## Vehicle and cart block
-
-Group compatible visual checks around prepared vehicles. Keep speed/healing measurements free of leftover injuries, load or capture overhead; put destructive salvage and persistent environment changes after checks needing the original state. Remote-view gates require an actual second client.
-
-### Cart motion full-pack compatibility
-
-- [ ] Port the optional cart action-admission prototype's owner/connection-slot proofs to the new connection-bound player API before enabling it on 42.22. Its legacy exact-bytecode gate deliberately rejects the new engine; migrate NativeTime, LeaseControl, observer association and invalidation together, then rerun incarnation/receipt/cleanup controls. The prototype remains outside supported runtime.
-
-## Reproductions requiring missing inputs or specific peers
-
-Collect missing recipe inputs and original-episode diagnostics before reserving a session. Localhost cannot replace the requested WAN episode; absence of an intermittent failure is not a fix.
-
-### Sandwich ingredient consumption on a joining client
-
-- [ ] Reproduce the reported Project Cook “+” then Cook ingredient-consumption issue with the original bread add-ins and sandwich toppings, which are not yet identified. Compare actual raw hunger/nutrition deductions and the joining-client, host and server container states. If reproduced, fix the demonstrated shared cause while preserving native portions, completed costs and unrelated actions; require a failing regression and full-pack Host qualification with the queue enabled and disabled.
-
-### Vehicle ownership desync
-
-- [ ] Capture synchronous `[VEHICLE_SYNC]` logs from the original episode with two different vehicle positions: the controlled localhost race confirms ownership loss but does not establish the cause of the user's case. Check real WAN latency/packet loss.
-
 ## Development-gated additions to this campaign
 
 - [ ] Collect native acceptance cases from the remaining [queue root fixes](#root-fix-for-the-action-queue), [cancelled recovery](#extend-cancelled-queue-recovery) and [family migrations](#further-action-queue-migration) when their source audits/contracts or implementations are ready. Keep original cases, queue-on/off controls, exact consumption/cleanup and two-client reset/death/disconnect requirements; unresolved implementation work is not a runnable verification item. Add compatible cases to shared sessions instead of launching after each small fix.
@@ -192,7 +172,3 @@ These families need contract/coverage audits. Missing verification or continued 
 - [ ] Dynamic-resource selection: narrow conflicts to a proven inventory/reachability scope only where safe, starting with concrete blocked cases such as MP washing soap selection. Cover server reselection and newly reachable resources. Do not expand permissions based on a single Type or an empty inspect.
 
 For each migrated family, add an independent positive example and a dangerous example with a shared resource in both directions. When lifecycle changes, run the corresponding live gate. Changing a label/icon must remain a presentation/translation change; changing cancellation/transfer permission requires a separate behavior contract and check.
-
-# Measured stabilization candidates
-
-- [ ] Assess remaining temporary-result allocation inside `ItemUsageTags.read` only when current source-resolved captures identify a plausible useful contribution to large-inventory refresh. Distinguish required live instance checks from temporary tables before changing helper APIs; use the native Nails/PetrolCan/Whiskey cohorts and actual type/contents receipts where applicable. Choose checks by the changed behavior and intended claim: use matched exclusive SP/Host comparisons for performance claims that warrant them, and require exact restoration in native scenarios. Preserve live item state, custom/retired tags, selection/retention and ordinary owned preview/snapshot APIs; distinguish registered-reader time from whole-thread allocation and GPU/FPS. Local pure-read cleanup follows focused semantic checks rather than an automatic timing gate.
