@@ -1,8 +1,12 @@
 import copy
+import hashlib
+import re
+import zipfile
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.queue_checks.adapters import warehouse_walking_profile as observer
 
@@ -24,6 +28,35 @@ def receipt():
 
 
 class WarehouseWalkingObserverChecks(unittest.TestCase):
+    def test_read_only_native_preflight_rejects_changed_or_missing_input(self):
+        resources = {name: name.encode() for name in observer.NATIVE_HASHES}
+        hashes = {name: hashlib.sha256(value).hexdigest() for name, value in resources.items()}
+        with tempfile.TemporaryDirectory() as folder, patch.object(observer, 'NATIVE_HASHES', hashes), patch.object(observer, '_run') as command:
+            game = Path(folder)
+            def write(values):
+                with zipfile.ZipFile(game / 'projectzomboid.jar', 'w') as jar:
+                    for name, value in values.items():
+                        jar.writestr(name, value)
+            write(resources)
+            observer.validate_native(game)
+            for name in resources:
+                with self.subTest(changed=name):
+                    write(dict(resources, **{name: b'unsupported'}))
+                    with self.assertRaisesRegex(ValueError, 'Unsupported warehouse native observer input: ' + re.escape(name)):
+                        observer.compile_check(ROOT, game, game, game / 'build')
+            values = dict(resources); missing = next(iter(values)); del values[missing]
+            write(values)
+            with self.assertRaisesRegex(ValueError, 'Missing warehouse native observer input: ' + re.escape(missing)):
+                observer.validate_native(game)
+            self.assertEqual(list(game.iterdir()), [game / 'projectzomboid.jar'])
+            command.assert_not_called()
+
+    def test_runtime_and_preflight_transport_fingerprints_match(self):
+        source = (ROOT / 'tests/native_queue/warehouse-walking/java/OrderedCommands.java').read_text()
+        pins = dict(re.findall(r'Map.entry\("([^\"]+)","([a-f0-9]{64})"\)', source))
+        self.assertEqual(pins, {name: value for name, value in observer.NATIVE_HASHES.items()
+                                if not name.startswith('se/krka/kahlua/')})
+
     def test_valid_and_hidden_rows(self):
         value = receipt()
         for row in value['metrics'][1:]:

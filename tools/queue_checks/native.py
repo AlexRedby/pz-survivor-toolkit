@@ -242,6 +242,9 @@ def _source_inputs(project, game, jdk, selection, workshop=(), *, pack_cache=Non
     adapter = adapters.get(selection['suite'])
     if adapter and validate_adapter:
         adapter.validate(selection)
+    preflight_native = getattr(adapter, 'preflight_native', None)
+    if preflight_native is not None:
+        preflight_native(game)
     adapters.preflight(selection)
     overrides = selection.get('options', {}).get('mod_sources', {})
     locked = selection.get('options', {}).get('pack_lock')

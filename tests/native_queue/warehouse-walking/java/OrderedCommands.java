@@ -23,20 +23,20 @@ public final class OrderedCommands {
     static final Map<String,Integer> CLIENT_CHANNELS=Map.of("Prepare",0,"Baseline",0,"Normalized",0);
     static final Map<String,Integer> SERVER_CHANNELS=Map.of("CaptureBaseline",0,"Normalize",0,"Prepared",1,"Abortd",1,"Done",1);
     static final Map<String,String> NATIVE_HASHES=Map.ofEntries(
-        Map.entry("zombie/network/GameClient.class","99d1778ab2c2627ddcbc04fdbb435461289c3c3075c96cf70eae5c216193352b"),
-        Map.entry("zombie/network/GameServer.class","308ee5247dc8bba4df2283d40d753c6839497767b9342a4adeea60e7c08cfacc"),
-        Map.entry("zombie/network/PacketTypes$PacketType.class","aa6718ed4e2e33b199734c8cfa4b85a64c193ccc307b2cc4deafe18e0a43d5f5"),
-        Map.entry("zombie/core/raknet/UdpConnection.class","9c9bb471ff0c3dccdd0e52a3bb3c770327d02f0ad262187f950e660b2730e763"),
+        Map.entry("zombie/network/GameClient.class","25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb"),
+        Map.entry("zombie/network/GameServer.class","efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf"),
+        Map.entry("zombie/network/PacketTypes$PacketType.class","fe3411ff586ab5cb1c051be844e99fd58b8411712115d44411b46625d70a4116"),
+        Map.entry("zombie/core/raknet/UdpConnection.class","9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622"),
         Map.entry("zombie/core/network/ByteBufferWriter.class","b8f4a1aeace9d91b7b252965a52afe6dfaa32bd2569fbd875eaf5aeb89470b6a"),
         Map.entry("zombie/core/network/ByteBufferReader.class","1c2731f2a49b57d2ad895069d499705f8492e3cb6ac275a8f1163b4940e370ff"),
-        Map.entry("zombie/network/TableNetworkUtils.class","e25d6af0dfd36f6f08538463ee63d08f8d0990e64f61e52768c1506841bfe827"),
-        Map.entry("zombie/network/packets/SyncClothingPacket.class","09e83606c9de4555802b2171e26df4739a78c787afeb8b2907d46c19be311dff"),
-        Map.entry("zombie/network/packets/INetworkPacket.class","616a8d2e86a03952e16c45e756dae12910f637716568a74571defdc1884ce7e9"),
-        Map.entry("zombie/network/packets/AddInventoryItemToContainerPacket.class","ebbd2e60b7430b6478498257cae19f21eb9d3e656bb1f03ac1dfa4422d2947f1"),
-        Map.entry("zombie/network/packets/RemoveInventoryItemFromContainerPacket.class","9eaceabf11a0fc4b2e0dc843fecfeada2417f76155de03aa059e7dae766fa983"),
+        Map.entry("zombie/network/TableNetworkUtils.class","f13dc31a2197bb78e2423a3cab0a4159b3ac8ee237e4b60ab41c295d4e44b3be"),
+        Map.entry("zombie/network/packets/SyncClothingPacket.class","757ae09568620f6d6b5a5c78b06c77cd2cab5a563cc08f646939dae0435a440e"),
+        Map.entry("zombie/network/packets/INetworkPacket.class","379d43baf329ab04ee27c390b72f19906007a0f296c6932028966e9f8cd00a71"),
+        Map.entry("zombie/network/packets/AddInventoryItemToContainerPacket.class","be172c878be965b2541b0617ffdd5ed0b16a428404912dd739c7a436de68d9f6"),
+        Map.entry("zombie/network/packets/RemoveInventoryItemFromContainerPacket.class","8be205de3b421010aca57e460d4908be57ae2872b4b6714d1094e01b64fe6b08"),
         Map.entry("zombie/network/packets/AddItemToMapPacket.class","bd27fa5f01bb071122156d1b915cd8d75e9de62404b68175b83dd9614e58463d"),
-        Map.entry("zombie/network/packets/ObjectModDataPacket.class","1d6f806ee95bf6d22f5a69d0535b375a60085039311697eecd6b85dff8e9d9c2"),
-        Map.entry("zombie/network/packets/RemoveItemFromSquarePacket.class","13fc4649b4dadba1d03f3bc1cc211f98b96116c7179c33ba681127daf3affb0c"));
+        Map.entry("zombie/network/packets/ObjectModDataPacket.class","298cdd8686751b5434f7938587887fdd0ecd09ac88da95896dd562fe5ca612d6"),
+        Map.entry("zombie/network/packets/RemoveItemFromSquarePacket.class","ae95745d14311a63927c65afe296af23e036a52ec3266249b18c10a2f22b1a55"));
     private static boolean nativeVerified;
     private OrderedCommands() {}
     static void require(boolean condition,String reason){if(!condition)throw new IllegalStateException("Private ordered warehouse command: "+reason);}

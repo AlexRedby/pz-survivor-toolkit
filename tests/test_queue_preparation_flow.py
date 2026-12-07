@@ -73,6 +73,25 @@ class PreparationFlowTests(unittest.TestCase):
         self.assertEqual(admission.status()['waiting'], [])
         self.fixture.compile_mock.assert_not_called()
 
+    def test_native_adapter_preflight_rejects_before_snapshotting(self):
+        output = self.fixture.root / 'unsupported'
+        adapter = self.fixture.fixture_adapter(None)
+
+        def preflight_native(game):
+            self.assertEqual(game, self.fixture.game)
+            self.assertEqual(len(admission.status()['preparing']), 1)
+            raise ValueError('unsupported fixture bytecode')
+
+        adapter.preflight_native = preflight_native
+        with patch.object(native.adapters, 'get', return_value=adapter), \
+                patch.object(native, '_locations') as locate:
+            with self.assertRaisesRegex(ValueError, 'unsupported fixture bytecode'):
+                self.fixture.prepare(output.name)
+            locate.assert_not_called()
+        self.assertFalse(output.exists())
+        self.assertEqual(admission.status()['preparing'], [])
+        self.fixture.compile_mock.assert_not_called()
+
     def test_adapter_validation_runs_under_lease_after_seed_port_normalization(self):
         seed = self.fixture.root / 'seed'
         seed.mkdir()

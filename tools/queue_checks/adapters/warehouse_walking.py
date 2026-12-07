@@ -41,6 +41,11 @@ def validate(selection):
         raise ValueError('External inventory owners are unsupported by warehouse walking')
 
 
+def preflight_native(game):
+    from . import warehouse_walking_profile
+    warehouse_walking_profile.validate_native(game)
+
+
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / SUITE / 'java').glob('*.java')),
@@ -55,6 +60,7 @@ def sources(project, selection):
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
+    preflight_native(game)
     root = Path(project) / 'tests/native_queue'
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'

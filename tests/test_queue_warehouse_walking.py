@@ -198,15 +198,28 @@ class WarehouseWalkingTests(unittest.TestCase):
 
     def test_startup_has_one_owner_and_all_observer_sources_are_tracked(self):
         for kind in ('sp', 'mp'):
-            with tempfile.TemporaryDirectory() as folder, patch('queue_checks.adapters.warehouse_walking_profile.stage') as observer:
+            with tempfile.TemporaryDirectory() as folder, patch('queue_checks.adapters.warehouse_walking.preflight_native') as guard, patch('queue_checks.adapters.warehouse_walking_profile.stage') as observer:
                 runtime = {'roles': {role: {'cache': str(Path(folder)/role)} for role in (['client1'] if kind == 'sp' else ['server','client1','client2'])}}
                 A.stage(ROOT, Path(folder), None, None, selection(kind), {}, runtime)
+                guard.assert_called_once_with(None)
                 observer.assert_called_once()
                 for value in runtime['roles'].values():
                     lua = Path(value['cache'])/'mods/ActionQueueTest/42/media/lua'
                     self.assertEqual((lua/'client/ZZStartup.lua').exists(), kind == 'mp')
                     self.assertTrue((lua/'client/WarehouseWorkloadUI.lua').is_file())
                 self.assertIn(Path(V.__file__), A.sources(ROOT, selection(kind)))
+
+    def test_unsupported_native_stage_fails_before_fixture_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            with zipfile.ZipFile(game / 'projectzomboid.jar', 'w') as jar:
+                jar.writestr(next(iter(observer.NATIVE_HASHES)), b'unsupported')
+            with patch.object(A.shutil, 'copy2') as copy_fixture, patch.object(observer, 'stage') as stage_observer:
+                with self.assertRaisesRegex(ValueError, 'Unsupported warehouse native observer input'):
+                    A.stage(ROOT, game, game, game, selection(), {}, {'roles': {'client1': {'cache': str(game / 'cache')}}})
+                copy_fixture.assert_not_called()
+                stage_observer.assert_not_called()
+            self.assertEqual(list(game.iterdir()), [game / 'projectzomboid.jar'])
 
     def test_missing_peer_and_replayed_barrier_fail(self):
         for mutate in (lambda rows: rows['client2'].clear(),

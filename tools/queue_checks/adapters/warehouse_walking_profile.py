@@ -11,24 +11,25 @@ import tempfile
 import zipfile
 
 MOD_ID = 'PZWarehouseWalkingProfile'
+# Reviewed installed B42.22.2 revision 3d39148846; no version fallback.
 NATIVE_HASHES = {
     'se/krka/kahlua/vm/LuaCallFrame.class': '7d910d19d1008b2427f4e1409e6c0eb1f8c40e32132fce176b5123ae27192e30',
     'se/krka/kahlua/vm/Coroutine.class': 'b0ecb5f6f004ed43e356d5177403fee4b190e58f659709cc34b9bc89beb6dfa4',
     'se/krka/kahlua/vm/KahluaThread.class': '25f4c0dea91800dcb3fadd3d482ed5f7d5cf17908bf167afd308b85c99856bb6',
-    'zombie/network/GameClient.class': '99d1778ab2c2627ddcbc04fdbb435461289c3c3075c96cf70eae5c216193352b',
-    'zombie/network/GameServer.class': '308ee5247dc8bba4df2283d40d753c6839497767b9342a4adeea60e7c08cfacc',
-    'zombie/network/PacketTypes$PacketType.class': 'aa6718ed4e2e33b199734c8cfa4b85a64c193ccc307b2cc4deafe18e0a43d5f5',
-    'zombie/core/raknet/UdpConnection.class': '9c9bb471ff0c3dccdd0e52a3bb3c770327d02f0ad262187f950e660b2730e763',
+    'zombie/network/GameClient.class': '25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb',
+    'zombie/network/GameServer.class': 'efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf',
+    'zombie/network/PacketTypes$PacketType.class': 'fe3411ff586ab5cb1c051be844e99fd58b8411712115d44411b46625d70a4116',
+    'zombie/core/raknet/UdpConnection.class': '9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622',
     'zombie/core/network/ByteBufferWriter.class': 'b8f4a1aeace9d91b7b252965a52afe6dfaa32bd2569fbd875eaf5aeb89470b6a',
     'zombie/core/network/ByteBufferReader.class': '1c2731f2a49b57d2ad895069d499705f8492e3cb6ac275a8f1163b4940e370ff',
-    'zombie/network/TableNetworkUtils.class': 'e25d6af0dfd36f6f08538463ee63d08f8d0990e64f61e52768c1506841bfe827',
-    'zombie/network/packets/SyncClothingPacket.class': '09e83606c9de4555802b2171e26df4739a78c787afeb8b2907d46c19be311dff',
-    'zombie/network/packets/INetworkPacket.class': '616a8d2e86a03952e16c45e756dae12910f637716568a74571defdc1884ce7e9',
-    'zombie/network/packets/AddInventoryItemToContainerPacket.class': 'ebbd2e60b7430b6478498257cae19f21eb9d3e656bb1f03ac1dfa4422d2947f1',
-    'zombie/network/packets/RemoveInventoryItemFromContainerPacket.class': '9eaceabf11a0fc4b2e0dc843fecfeada2417f76155de03aa059e7dae766fa983',
+    'zombie/network/TableNetworkUtils.class': 'f13dc31a2197bb78e2423a3cab0a4159b3ac8ee237e4b60ab41c295d4e44b3be',
+    'zombie/network/packets/SyncClothingPacket.class': '757ae09568620f6d6b5a5c78b06c77cd2cab5a563cc08f646939dae0435a440e',
+    'zombie/network/packets/INetworkPacket.class': '379d43baf329ab04ee27c390b72f19906007a0f296c6932028966e9f8cd00a71',
+    'zombie/network/packets/AddInventoryItemToContainerPacket.class': 'be172c878be965b2541b0617ffdd5ed0b16a428404912dd739c7a436de68d9f6',
+    'zombie/network/packets/RemoveInventoryItemFromContainerPacket.class': '8be205de3b421010aca57e460d4908be57ae2872b4b6714d1094e01b64fe6b08',
     'zombie/network/packets/AddItemToMapPacket.class': 'bd27fa5f01bb071122156d1b915cd8d75e9de62404b68175b83dd9614e58463d',
-    'zombie/network/packets/ObjectModDataPacket.class': '1d6f806ee95bf6d22f5a69d0535b375a60085039311697eecd6b85dff8e9d9c2',
-    'zombie/network/packets/RemoveItemFromSquarePacket.class': '13fc4649b4dadba1d03f3bc1cc211f98b96116c7179c33ba681127daf3affb0c',
+    'zombie/network/packets/ObjectModDataPacket.class': '298cdd8686751b5434f7938587887fdd0ecd09ac88da95896dd562fe5ca612d6',
+    'zombie/network/packets/RemoveItemFromSquarePacket.class': 'ae95745d14311a63927c65afe296af23e036a52ec3266249b18c10a2f22b1a55',
 }
 JAVA_SOURCES = {'Main.java', 'Profile.java', 'ProfileChecks.java', 'OrderedCommands.java', 'OrderedCommandChecks.java'}
 ORDERED_TRANSPORT = {'scope': 'warehouse-setup-and-owned-cleanup-only', 'reliability': 3,
@@ -64,12 +65,24 @@ def _run(command):
                          + (error.stdout + '\n' + error.stderr)[-6000:]) from error
 
 
+def validate_native(game):
+    """Read-only preflight for the reviewed native VM and ordered transport inputs."""
+    try:
+        with zipfile.ZipFile(Path(game) / 'projectzomboid.jar') as jar:
+            for name, expected in NATIVE_HASHES.items():
+                try:
+                    actual = hashlib.sha256(jar.read(name)).hexdigest()
+                except KeyError as error:
+                    raise ValueError('Missing warehouse native observer input: ' + name) from error
+                if actual != expected:
+                    raise ValueError('Unsupported warehouse native observer input: ' + name)
+    except (OSError, zipfile.BadZipFile) as error:
+        raise ValueError('Invalid warehouse native observer JAR: ' + str(error)) from error
+
+
 def compile_check(project, game, jdk, build):
     project, game, jdk, build = map(Path, (project, game, jdk, build))
-    with zipfile.ZipFile(game / 'projectzomboid.jar') as jar:
-        for name, expected in NATIVE_HASHES.items():
-            if hashlib.sha256(jar.read(name)).hexdigest() != expected:
-                raise ValueError('Unsupported warehouse native observer input: ' + name)
+    validate_native(game)
     java = sorted((project / 'tests/native_queue/warehouse-walking/java').glob('*.java'))
     if {path.name for path in java} != JAVA_SOURCES:
         raise ValueError('Warehouse native observer/check source missing')
@@ -103,7 +116,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             version = mod / '42'
             (version / 'media/java').mkdir(parents=True)
             (version / 'mod.info').write_text('name=Disposable warehouse native call observer\n'
-                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.21\nversionMax=42.21\n'
+                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.22\nversionMax=42.22\n'
                 'require=\\ZombieBuddy\nZBVersionMin=2.3.4\njavaPkgName=toolkit.warehousewalking\n'
                 'javaJarFile=media/java/' + MOD_ID + '.jar\n')
             with zipfile.ZipFile(version / 'media/java' / (MOD_ID + '.jar'), 'w', zipfile.ZIP_DEFLATED) as jar:

@@ -42,7 +42,7 @@ public final class OrderedCommandChecks {
                     "baseline",table("rootIds",table(1.0,31.0,2.0,32.0),"equipment",table("primaryEmpty",true,"worn",table())))}) {
                 GameServer.sendServerCommand(OrderedCommands.MODULE,"CaptureBaseline",args,sink);
                 byte[] nativeServer=sink.payload;
-                check(sink.reliability==2&&sink.channel==0,"pinned native server command is unordered channel0");
+                check(sink.priority==1&&sink.reliability==2&&sink.channel==0,"pinned native server command is unordered channel0");
                 ByteBuffer encoded=OrderedCommands.encode(true,0,OrderedCommands.MODULE,"CaptureBaseline",args);
                 check(Arrays.equals(nativeServer,bytes(encoded)),"server encoding equals actual GameServer serializer including header/nil/table");
                 OrderedCommands.dispatch(sink,encoded,OrderedCommands.channel(true,"CaptureBaseline"));
@@ -50,6 +50,7 @@ public final class OrderedCommandChecks {
                 check(Arrays.equals(nativeServer,sink.payload),"ordered transport preserves native server payload exactly");
                 GameClient.instance.sendClientCommand(null,OrderedCommands.MODULE,"Baseline",args);
                 byte[] nativeClient=sink.payload;
+                check(sink.priority==1&&sink.reliability==2&&sink.channel==0,"pinned native client command is unordered channel0");
                 check(Arrays.equals(nativeClient,bytes(OrderedCommands.encode(false,-1,OrderedCommands.MODULE,"Baseline",args))),
                     "client encoding equals actual GameClient serializer including null actor header and nil/table");
                 var input=new ByteBufferReader(ByteBuffer.wrap(bytes(OrderedCommands.encode(false,3,OrderedCommands.MODULE,"Baseline",args))));
@@ -69,6 +70,29 @@ public final class OrderedCommandChecks {
         rejects(()->OrderedCommands.encode(true,0,"x","y",table("n",Double.NaN)),"nonfinite payload rejected");
         var changed=table("case","walk");changed.rawset("callback",(JavaFunction)(frame,count)->0);
         rejects(()->OrderedCommands.encode(true,0,"x","y",changed),"changed payload cannot be silently dropped by native serializer");
+    }
+    static void unsupportedNative()throws Exception {
+        // Reload just the fixture guard, substituting one resource read. This
+        // exercises rejection without changing the installed JAR or a socket.
+        for(String changed:OrderedCommands.NATIVE_HASHES.keySet()) {
+            var loader=new ClassLoader(OrderedCommands.class.getClassLoader()) {
+                Class<?> guard()throws Exception {
+                    try(var input=getParent().getResourceAsStream("toolkit/warehousewalking/OrderedCommands.class")) {
+                        byte[] bytes=input.readAllBytes();return defineClass(null,bytes,0,bytes.length);
+                    }
+                }
+                @Override public java.io.InputStream getResourceAsStream(String name) {
+                    return name.equals(changed)?new java.io.ByteArrayInputStream(new byte[]{0}):super.getResourceAsStream(name);
+                }
+            };
+            var verify=loader.guard().getDeclaredMethod("verifyNative");verify.setAccessible(true);
+            boolean rejected=false;
+            try{verify.invoke(null);}catch(java.lang.reflect.InvocationTargetException failure) {
+                rejected=failure.getCause() instanceof IllegalStateException
+                    &&failure.getCause().getMessage().endsWith("unsupported native bytecode: "+changed);
+            }
+            check(rejected,"changed native input fails closed: "+changed);
+        }
     }
     static void gates()throws Exception {
         var selection=table("suite","warehouse-walking","kind","mp","mode","toolkit","cases",table(1.0,"walk"));
@@ -120,6 +144,10 @@ public final class OrderedCommandChecks {
             var sink=new Sink();OrderedCommands.dispatch(sink,OrderedCommands.encode(true,0,OrderedCommands.MODULE,entry.getKey(),table()),OrderedCommands.channel(true,entry.getKey()));
             check(sink.reliability==3&&sink.channel==entry.getValue(),"actual per-command server ordering metadata: "+entry.getKey());
         }
+        for(var entry:OrderedCommands.CLIENT_CHANNELS.entrySet()) {
+            var sink=new Sink();OrderedCommands.dispatch(sink,OrderedCommands.encode(false,0,OrderedCommands.MODULE,entry.getKey(),table()),OrderedCommands.channel(false,entry.getKey()));
+            check(sink.priority==1&&sink.reliability==3&&sink.channel==entry.getValue(),"actual per-command client ordering metadata: "+entry.getKey());
+        }
         for(Class<?> type:new Class<?>[]{zombie.network.packets.AddInventoryItemToContainerPacket.class,
             zombie.network.packets.RemoveInventoryItemFromContainerPacket.class,zombie.network.packets.AddItemToMapPacket.class,
             zombie.network.packets.ObjectModDataPacket.class,zombie.network.packets.RemoveItemFromSquarePacket.class}) {
@@ -152,7 +180,7 @@ public final class OrderedCommandChecks {
         } finally {zombie.ui.UIManager.defaultthread=oldDefault;}
     }
     static void run()throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();OrderedCommands.verifyNative();payloads();gates();
+        zombie.core.random.RandStandard.INSTANCE.init();OrderedCommands.verifyNative();unsupportedNative();payloads();gates();
         var setting=zombie.network.packets.SyncClothingPacket.class.getAnnotation(zombie.network.PacketSetting.class);
         check(setting.reliability()==3&&setting.ordering()==0,"ordered fence matches actual native clothing channel");
         check(me.zed_0xff.zombie_buddy.Exposer.hasGlobalLuaMethod(OrderedCommands.class),"standard private mod loader discovers both annotated globals");

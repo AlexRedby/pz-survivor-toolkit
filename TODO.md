@@ -81,7 +81,6 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 - [ ] Qualify preserved wring prefix cases independently before automatic targeted retries can omit them. The adapter retains validated case outcomes and `evidence.completedPrefix`, while the common matrix correctly rejects a failed session as a whole. Bind actual run/cleanup boundaries to sealed execution and unchanged source/selection inputs, audit relevant case failures, then teach retry selection to reuse only accepted case evidence. Never manufacture a successful reduced-selection report from a failed bank.
 
 - [ ] Execute the resolved sets from `tests/native_queue/plans/in-game-campaign.example.json` after the remaining fixture compatibility gates are resolved, retaining its campaign coverage report. Group by exact source lock, SP/Host topology, language, sandbox, control mode and world lifecycle; record actual launch count and reasons for splits. Run setup checks first, stop dependent phases after setup/cleanup failures, and rerun only failed or newly affected phases. Preserve ordinary action durations, independent native/queue-disabled controls, desktop ownership and full runtime-log auditing; functional success alone does not close a gate.
-  - Finish the `qualification` preflight with the current selected-pack lock before starting its native sessions.
 
 | Session group | Combine after fixture qualification | Required separate boundaries |
 |---|---|---|
