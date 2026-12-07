@@ -199,14 +199,18 @@ local function recordMatches(record, batch, action)
     return record.kind ~= pendingType or waitArgsMatch(record.args, batch.panel)
 end
 
-local function carriedPickup(action, record, batch)
+local function trackedPickup(action, record, batch)
     local source, item = record.source, record.item
     local policy = Toolkit.ActionQueuePolicy
     return record.kind == "ISInventoryTransferAction" and record.destination == batch.root
         and batch.actor:getInventory() == batch.root and source and source ~= batch.root
-        and source:isInCharacterInventory(batch.actor) and item:getContainer() == source
+        and item:getContainer() == source
         and source:getItemById(item:getID()) == item and not action.allowMissingItems
         and policy.isOrdinaryTransfer(action) and policy.matchesNeatTransferBinding(action, record.stop)
+end
+
+local function carriedPickup(action, record, batch)
+    return trackedPickup(action, record, batch) and record.source:isInCharacterInventory(batch.actor)
 end
 
 local function singletonPickup(action, item)
@@ -216,6 +220,46 @@ local function singletonPickup(action, item)
     for key in pairs(queueList) do if key ~= 1 then return false end end
     for key in pairs(entry.items) do if key ~= 1 then return false end end
     return true
+end
+
+local function pendingPreparationMatches(batch, first, last, original)
+    local list = batch.list
+    local approach = Toolkit.ActionQueueApproach
+    local containerApproach = approach and approach.isContainer
+    local canCheckApproach = Proof.closure(containerApproach, "ActionQueueApproach.lua")
+    for index = first, last do
+        local member = list[index]
+        if member.character ~= batch.actor or member.toolkitQueueOperation ~= batch.token
+            or member.action or member.started or member._isAddingActions then return false end
+        if original and (original[index - first + 1] ~= member or member.onStartFunc
+            or member.onCancelFunc or member.onFailFunc) then return false end
+        if member == batch.wait then
+            return (not original or index == last) and recordMatches(actionRecord(member), batch, member)
+                and (not list[index + 1] or list[index + 1].toolkitQueueOperation ~= batch.token)
+        end
+        local transfer = batch.approaches[member]
+        if transfer then
+            if list[index + 1] ~= transfer or member.forceCancel ~= nativeForceCancel or not canCheckApproach
+                or not containerApproach(member, transfer.srcContainer, batch.actor) then return false end
+        else
+            local record = actionRecord(member)
+            if not recordMatches(record, batch, member) or not singletonPickup(member, record.item) then return false end
+            if original then
+                if (member.transactionId and member.transactionId ~= 0)
+                    or not trackedPickup(member, record, batch) then return false end
+            elseif not carriedPickup(member, record, batch) then return false end
+        end
+    end
+    return false
+end
+
+local function waitingCanCancel(batch)
+    local original, panel = batch.initialPreparation, batch.panel
+    if not original or batch.token.toolkitStarted or panel.logic ~= batch.logic or panel.craftTimes ~= 1 then return false end
+    for _ in pairs(panel.queuedCraftActions or {}) do return false end
+    local first, last = Operations.bounds(batch.queue, batch.wait)
+    return first and first > 1 and last - first + 1 == #original
+        and pendingPreparationMatches(batch, first, last, original)
 end
 
 local function pickupCanFinish(batch)
@@ -232,28 +276,23 @@ local function pickupCanFinish(batch)
     -- A pending native command or wait separates the current pickup from later
     -- transfers. B42's transfer perform can otherwise merge those before it pays.
     if list[2] ~= batch.wait and not batch.approaches[list[2]] then return false end
-    local approach = Toolkit.ActionQueueApproach
-    local containerApproach = approach and approach.isContainer
-    for index = 2, #list do
-        local member = list[index]
-        if member.character ~= batch.actor or member.toolkitQueueOperation ~= batch.token
-            or member.action or member.started or member._isAddingActions then return false end
-        if member == batch.wait then
-            return recordMatches(actionRecord(member), batch, member)
-                and (not list[index + 1] or list[index + 1].toolkitQueueOperation ~= batch.token)
-        end
-        local transfer = batch.approaches[member]
-        if transfer then
-            if list[index + 1] ~= transfer or member.forceCancel ~= nativeForceCancel
-                or not Proof.closure(containerApproach, "ActionQueueApproach.lua")
-                or not containerApproach(member, transfer.srcContainer, batch.actor) then return false end
-        else
-            local pending = actionRecord(member)
-            if not recordMatches(pending, batch, member) or not carriedPickup(member, pending, batch)
-                or not singletonPickup(member, pending.item) then return false end
-        end
+    return pendingPreparationMatches(batch, 2, #list)
+end
+
+local function preparationMode(batch, context)
+    local current = batch.queue.current
+    if not current or current ~= batch.list[1] then return false end
+    local cache = context and context.neatPreparation
+    if not cache and context then cache = {}; context.neatPreparation = cache end
+    local mode = cache and cache[batch]
+    if mode ~= nil then return mode end
+    if current.toolkitQueueOperation == batch.token then
+        mode = pickupCanFinish(batch) and "finish-pickup" or false
+    else
+        mode = waitingCanCancel(batch) and "cancel-waiting" or false
     end
-    return false
+    if cache then cache[batch] = mode end
+    return mode
 end
 
 local function exactCarriedInputs(items, batch)
@@ -302,23 +341,14 @@ local function inspect(action, context)
     local active = batch.queue.current == action and batch.list[1] == action
     local prepared = active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
-    local pickup
-    if record.kind ~= "ISHandcraftAction" and not prepared then
-        local cache = context and context.neatPickup
-        if not cache and context then cache = {}; context.neatPickup = cache end
-        pickup = cache and cache[batch]
-        if pickup == nil then
-            pickup = pickupCanFinish(batch)
-            if cache then cache[batch] = pickup end
-        end
-    end
-    local allow = prepared or pickup == true
+    local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context)
+    local allow = prepared or mode == "finish-pickup" or mode == "cancel-waiting"
     local startedCraft = active and record.kind == "ISHandcraftAction" and craftCanStop(action, batch)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft,
         cancelWaiting = allow, cancelAsOperation = true, forceCancel = record.forceCancel,
-        preparationFinish = active and pickup == true,
+        preparationFinish = active and mode == "finish-pickup",
         -- The craft owns its native cancel and completion notifications.
         -- Inventory transfers instead settle through their item transaction.
         interrupt = (prepared or startedCraft) and "audited-stop" or nil}
@@ -378,9 +408,16 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, root = actor:getInventory(), recipe = recipe,
+                    state = state, root = actor:getInventory(), recipe = recipe, logic = panel.logic,
                     resources = resources, inputTypes = inputTypes, approaches = {}}
                 enroll(batch, first + 1, last)
+                if first > 0 and not batch.unreviewed and batch.wait == list[last] then
+                    -- A future removal must still contain every original prep row, in order.
+                    batch.initialPreparation = {}
+                    for index = first + 1, last do
+                        batch.initialPreparation[#batch.initialPreparation + 1] = list[index]
+                    end
+                end
             end
         end
         return result

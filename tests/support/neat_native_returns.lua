@@ -110,6 +110,12 @@ function ISTimedActionQueue.add(action)
 end
 function ISTimedActionQueue.clear(player)player.clears=player.clears+1;player.queue.queue={}end
 ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,source,destination)
+ -- Explicit shared-approach double, inserted at the native constructor boundary.
+ -- The production Approach adapter and its provenance are not qualified here.
+ if player.fixtureApproach then
+  ISTimedActionQueue.add(setmetatable({Type='ISQueueActionsAction',character=player,
+   fixtureContainer=source,fixtureApproach=true},ISBaseTimedAction))
+ end
  local a=setmetatable({Type='ISInventoryTransferAction',character=player,item=item,source=source,destination=destination,
   srcContainer=source,destContainer=destination,started=false,transactionId=0,
   queueList={{items={item},type=item:getFullType(),time=30}}},ISInventoryTransferAction)
@@ -145,7 +151,8 @@ local function item(id,c)
  function t:setWorldZRotation(v)self.rotation[3]=v end
  return t
 end
-local function fixture(single,ordinary)
+local function fixture(single,ordinary,options)
+ options=options or {}
  local root,bag,floor=container('inventory'),container('bag',41),container('floor')
  local square={}
  function square:getX()return 100 end;function square:getY()return 200 end;function square:getZ()return 0 end
@@ -157,6 +164,12 @@ local function fixture(single,ordinary)
   for i,v in ipairs(self.queue)do if v==action then return i end end;return -1
  end
  function player:getInventory()return root end;function player:hasTrait()return false end
+ local independent
+ if options.waiting then
+  independent={Type='ISReadABook',character=player,toolkitQueueOperation={},started=true,action={}}
+  player.queue.queue[1]=independent;player.queue.current=independent
+ end
+ player.fixtureApproach=options.approach
  function player:getCurrentSquare()return square end;function player:hasTimedActions()return #self.queue.queue>0 end
  getCell=function()return {getGridSquare=function(_,x,y,z)
   if x==100 and y==200 and z==0 then return square end
@@ -166,6 +179,11 @@ local function fixture(single,ordinary)
   isExtendedPlacement=function()return true end,getOffX=function()return .21 end,
   getOffY=function()return .32 end,getOffZ=function()return .43 end}
  if ordinary then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
+ if options.rootInputs then
+  for _,input in ipairs({bagTool,placed,consumed})do
+   input.container.items[input.id]=nil;root.items[input.id]=input;input.container=root;input.world=nil
+  end
+ end
  -- An old world hint on a now-bag item must never override the true bag source.
  NC_ReturnToPlace.saveOrigin(bagTool,{x=999,y=999,z=0})
  local inputs=list({bagTool,placed,consumed});local scripts=list()
@@ -199,16 +217,25 @@ local function fixture(single,ordinary)
    and not panel.progressiveCraftBatch.allCompatible and panel.craftTimes==1 and panel.tracked,
    'ordinary single craft did not enter default progressive path')
  else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
- assert(#player.queue.queue==4 and #panel.ncReturnEntries==3,'real transfer capture did not own preparation')
+ local first=independent and 2 or 1
+ local memberCount=options.rootInputs and 1 or (options.approach and 7 or 4)
+ assert(#player.queue.queue==first+memberCount-1
+  and #panel.ncReturnEntries==(options.rootInputs and 0 or 3),'real transfer capture did not own preparation')
+ if not options.rootInputs then
  assert(not NC_ReturnToPlace.getSavedOrigin(bagTool),'stale placement displaced actual bag source')
  assert(panel.ncReturnEntries[1].originalContainer==bag and (ordinary and panel.ncReturnEntries[2].originalContainer==bag
   or not ordinary and panel.ncReturnEntries[2].worldOrigin.x==100),
   'return entries were not captured before actual pickup')
+ end
  local f={root=root,bag=bag,floor=floor,square=square,player=player,panel=panel,
   bagTool=bagTool,placed=placed,consumed=consumed,scripts=scripts,transfers=player.queue.queue}
  if single then
-  f.transfers={player.queue.queue[1],player.queue.queue[2],player.queue.queue[3]}
-  f.barrier=player.queue.queue[4];return f
+  f.transfers={};f.members={};f.independent=independent
+  for index=first,#player.queue.queue do
+   local action=player.queue.queue[index];f.members[#f.members+1]=action
+   if action.Type=='ISInventoryTransferAction'then f.transfers[#f.transfers+1]=action end
+  end
+  f.barrier=player.queue.queue[#player.queue.queue];return f
  end
  -- Execute only the modeled transfer effects. The barrier/craft stays unexecuted:
  -- these tests cannot establish stock UI allocation or recipe effects.
@@ -243,6 +270,9 @@ end
 -- captured stop/callback objects without inventing progressive state themselves.
 NeatNativeFixture={startSingle=function()return fixture(true)end,settle=settle}
 NeatNativeFixture.startOrdinarySingle=function()return fixture(true,true)end
+NeatNativeFixture.startWaitingSingle=function(approach,rootInputs)
+ return fixture(true,true,{waiting=true,approach=approach,rootInputs=rootInputs})
+end
 function NeatNativeFixture.pickup(f,count)
  for _=1,count or #f.transfers do
   local action=table.remove(f.player.queue.queue,1)
@@ -285,6 +315,10 @@ function NeatNativeFixture.installAdapter(source)
    return action.stop==stop and not action.fixtureChangedNativeBinding
   end},
   ActionQueueCraft={matchesHandcraftBinding=function(action)return not action.fixtureChangedNativeBinding end},
+  ActionQueueApproach={isContainer=function(action,source,actor)
+   return action.fixtureApproach==true and not action.fixtureChangedApproach
+    and action.fixtureContainer==source and action.character==actor
+  end},
   ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
    assert(name=='compat.neat-progressive-single');behavior=value
   end},ActionQueueOperations={}}
@@ -293,6 +327,18 @@ function NeatNativeFixture.installAdapter(source)
   local previous=adapterToken;adapterToken=token
   local ok,result=pcall(fn,...);adapterToken=previous
   if not ok then error(result)end;return result
+ end
+ -- Same contiguous-token bounds and split-token refusal as the production API.
+ function operations.bounds(queue,action)
+  local index=queue:indexOf(action);if index==-1 then return end
+  local token=action.toolkitQueueOperation;if not token then return index,index end
+  local first,last=index,index
+  while first>1 and queue.queue[first-1].toolkitQueueOperation==token do first=first-1 end
+  while last<#queue.queue and queue.queue[last+1].toolkitQueueOperation==token do last=last+1 end
+  for i,member in ipairs(queue.queue)do
+   if (i<first or i>last)and member.toolkitQueueOperation==token then return end
+  end
+  return first,last
  end
  function operations.performNativeContinuation(action,fn,...)return fn(action,...)end
  local acknowledgements=PZSurvivorToolkit.ActionQueueAcknowledgements
@@ -356,6 +402,116 @@ function adapterSingleBehavior(source)
  assert(behavior.inspect(changed.barrier),'restored callback arguments did not restore authority')
  NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
  assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
+end
+function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ -- The unchanged Neat entry point queues its actual transfer/wait sequence
+ -- behind existing work. No pickup, native allocation or craft start is modeled.
+ local f=NeatNativeFixture.startWaitingSingle(withApproach,rootInputs)
+ local token=f.barrier.toolkitQueueOperation
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ f.player.queue.queue[#f.player.queue.queue+1]=tail
+ local originalList=f.player.queue.queue
+ local function allowed()
+  for _,action in ipairs(f.members)do
+   if action.Type~='ISQueueActionsAction'then
+    local contract=assert(behavior.inspect(action),'untouched pending preparation lost its contract')
+    assert(contract.cancelOperation and contract.cancelWaiting and contract.cancelAsOperation
+     and contract.callbacksSafe and not contract.preparationFinish and not contract.interrupt,
+     'pending preparation did not expose whole-operation-only cancellation')
+    assert(contract.forceCancel==action.forceCancel,'pending cleanup authority did not match its enrolled member')
+    assert(contract.items[1]and contract.items[2]and contract.items[3]and contract.itemTypes['Base.Hammer']
+     and contract.containerOwners[rootInputs and f.root or f.bag]
+     and contract.knownInputs==false and contract.unknownOutputs==true,
+     'pending preparation lost conservative shared resource facts')
+   end
+  end
+ end
+ local function denied(message)
+  for _,action in ipairs(f.members)do
+   if action.Type~='ISQueueActionsAction'then
+    local contract=behavior.inspect(action)
+    assert(not contract or not contract.cancelOperation,message)
+   end
+  end
+ end
+ allowed()
+ assert(f.player.queue.current==f.independent and originalList[1]==f.independent
+  and not f.panel.logic.handcraftCreated and not next(f.panel.queuedCraftActions),
+  'pending fixture started a craft or replaced independent work')
+ for _,member in ipairs(f.members)do
+  for _,field in ipairs({'action','started','_isAddingActions'})do
+   local original=member[field];member[field]=field=='action'and {}or true
+   denied('allocated, started or expanding pending member retained cancellation: '..field)
+   member[field]=original
+  end
+  local original=member.forceCancel;member.forceCancel=function()end
+  denied('changed pending forceCancel retained operation authority');member.forceCancel=original
+ end
+ token.toolkitStarted=true;denied('started producer token retained all-waiting permission');token.toolkitStarted=nil
+ f.player.queue.current=nil;denied('missing exact independent current retained waiting permission')
+ f.player.queue.current=f.independent
+ f.independent.toolkitQueueOperation=token;denied('same-operation current retained all-waiting permission')
+ f.independent.toolkitQueueOperation={}
+ local originalLogic=f.panel.logic;f.panel.logic={}
+ denied('replaced panel logic retained cleanup ownership');f.panel.logic=originalLogic
+ local originalArgs=f.barrier.onCompleteArgs;f.barrier.onCompleteArgs={f.panel,true}
+ denied('changed pending continuation arguments retained cancellation');f.barrier.onCompleteArgs=originalArgs
+ local originalStop=f.barrier.stop;f.barrier.stop=function()end
+ denied('changed pending wait stop retained operation authority');f.barrier.stop=originalStop
+ if f.transfers[1]then
+  local pickup=f.transfers[1]
+  local original=pickup.stop;pickup.stop=function()end
+  denied('changed pending pickup stop retained whole-operation authority');pickup.stop=original
+  pickup.queueList[1].items[2]=f.placed
+  denied('merged pending transfer retained cancellation');pickup.queueList[1].items[2]=nil
+  pickup.fixtureUnsupportedTransfer=true
+  denied('unsupported pending pickup retained cancellation');pickup.fixtureUnsupportedTransfer=nil
+  local source=pickup.item.container;pickup.item.container=f.root
+  denied('moved pending input retained source ownership');pickup.item.container=source
+ end
+ if withApproach then
+  local approach=f.members[1]
+  approach.fixtureChangedApproach=true
+  denied('changed approach retained pending operation authority');approach.fixtureChangedApproach=nil
+  local source=approach.fixtureContainer;approach.fixtureContainer=f.root
+  denied('different approach source retained operation authority');approach.fixtureContainer=source
+ end
+ local unknown={Type='UnknownPreparation',character=f.player,toolkitQueueOperation=token}
+ table.insert(originalList,#originalList,unknown)
+ denied('unknown same-token member retained operation authority');table.remove(originalList,#originalList-1)
+ local member=table.remove(originalList,2)
+ denied('missing original pending member retained operation authority');table.insert(originalList,2,member)
+ originalList[#originalList+1]=f.barrier
+ denied('split producer token retained operation authority');table.remove(originalList)
+ local copy={};for index,action in ipairs(originalList)do copy[index]=action end
+ f.player.queue.queue=copy;denied('replacement list retained stale waiting authority');f.player.queue.queue=originalList
+ allowed()
+ -- Match the shared editor's removal plus captured forceCancel ordering. This
+ -- fixture does not load or qualify the production controller or native reset.
+ local contracts={}
+ for _,action in ipairs(f.members)do contracts[action]=behavior.inspect(action)end
+ token.toolkitCancelled=true
+ for index=#f.members,1,-1 do
+  local action=table.remove(originalList,index+1)
+  assert(action==f.members[index])
+  local contract=contracts[action]
+  if contract then contract.forceCancel(action)else action:forceCancel()end
+ end
+ f.barrier:forceCancel();f.barrier:stop()
+ assert(f.panel.stops==1 and f.panel.stopAll and f.panel.outputCancelCalls==1 and f.panel.untracked,
+  'pending operation did not clean native panel ownership exactly once')
+ assert(f.panel.craftTimes==nil and f.panel.progressiveCraftBatch==nil and f.panel.queuedCraftActions==nil
+  and f.panel.ncPendingTransferIds==nil and f.panel.ncIterationInputs==nil and #f.panel.ncReturnEntries==0)
+ local storage=rootInputs and f.root or f.bag
+ assert(storage.items[1]==f.bagTool and storage.items[2]==f.placed and storage.items[3]==f.consumed
+  and (rootInputs or not next(f.root.items)), 'pending cancellation moved or consumed untouched inputs')
+ f.barrier:perform()
+ for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player)
+  and #originalList==2 and originalList[1]==f.independent and originalList[2]==tail
+  and f.player.queue.current==f.independent and not f.independent.forceCancelled and not tail.forceCancelled
+  and f.player.clears==0,'pending cancellation disturbed independent work or scheduled craft/returns')
 end
 function adapterActivePickupBehavior(source,client)
  neatFixtureClient=client

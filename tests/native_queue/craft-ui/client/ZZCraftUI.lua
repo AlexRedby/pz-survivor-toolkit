@@ -19,7 +19,7 @@ local step,failed,phase,since,idle=1,0,'prepare',0,0
 local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,window,owner,logic,tail,actions
 local evolvedRun
-local preparation,preparationToken,preparationPickups
+local preparation,preparationToken,preparationPickups,preparationMembers
 local pickupAction,pickupTrace
 local equipAttempts,equipRetryAt
 local preparationTokenRefs = {}
@@ -50,11 +50,12 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'end
+local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
+local function waitingCase()return case()=='neat-cancel-waiting'end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return case()=='neat-cancel-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
-local function failure()return bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
+local function failure()return waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
 local function refreshSources(player,waitForSources)
@@ -83,7 +84,9 @@ local function equipBodySources(player)
  if not needsWear and not needsHold then return refreshSources(player,true)end
  local now=getTimestampMs()
  if now<equipRetryAt then return false end
- assert(equipAttempts<3,'Neat body source bags did not settle in the exact worn/held slots')
+ assert(equipAttempts<3,'Neat source bags did not settle: worn='..tostring(not needsWear)..' held='..tostring(not needsHold))
+ if waitingCase()then print('[CRAFT_UI_TEST] WAITING_EQUIPMENT attempt='..tostring(equipAttempts+1)
+  ..' worn='..tostring(not needsWear)..' held='..tostring(not needsHold))end
  -- Host may still be attaching the local player when a prepared bag is first visible.
  if needsWear then ISInventoryPaneContextMenu.onWearItems({worn},player:getPlayerNum())end
  if needsHold then ISInventoryPaneContextMenu.OnSecondWeapon({held},player:getPlayerNum())end
@@ -318,6 +321,12 @@ local function enqueue(player)
   if not window then openUI(player,recipe);return false end
   logic:canPerformCurrentRecipe()
   if not logic:canPerformCurrentRecipe()then return false end
+  if waitingCase()then
+   if not tail then enqueueReader(player);return false end
+   if queue().current~=tail or not tail:isStarted()or tail:getJobDelta()<=0 then return false end
+   assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat waiting output destination differs')
+   print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
+  end
   local requested=preparationCase()and 1 or 2
   assert(logic:getPossibleCraftCount(true)>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
@@ -334,8 +343,12 @@ local function enqueue(player)
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
   if preparationCase()then
    assert(enabled,'Neat preparation edit requires Toolkit')
-   preparationPickups={};pickupTrace={}
+   preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
+    if waitingCase()and action~=tail then
+     assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
+     preparationMembers[#preparationMembers+1]=action
+    end
     if action.Type=='ISInventoryTransferAction'then
      if pickupCase()and not pickupAction then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
@@ -345,7 +358,7 @@ local function enqueue(player)
     end
    end
    assert(preparationToken,'Neat preparation operation absent before first craft')
-   enqueueReader(player)
+   if not waitingCase()then enqueueReader(player)end
    assert(tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
   end
   return true
@@ -429,6 +442,38 @@ local function observe()
  end
 end
 local function intervene()
+ if waitingCase()then
+  if interrupted then return end
+  assert(queue().current==tail and tail:isStarted()and tail:getJobDelta()>0,
+   'Neat waiting cancellation missed already started independent reader')
+  local members,wait={},nil
+  assert(#queue().queue==#preparationMembers+1 and queue().queue[1]==tail,'Neat waiting queue shape changed')
+  for index,action in ipairs(preparationMembers)do
+   assert(queue().queue[index+1]==action and action.toolkitQueueOperation==preparationToken,
+    'Neat waiting exact preparation member changed')
+   local member={kind=action.Type,token=tokenRef(action.toolkitQueueOperation),
+    allocated=action.action~=nil,started=action.started==true or action:isStarted()==true}
+   assert(not member.allocated and not member.started,'Neat waiting member already allocated or started')
+   if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()
+   elseif action.Type=='NC_InputTransferWait'then wait=action
+   else assert(action.Type=='ISQueueActionsAction','unexpected Neat waiting native preparation member')end
+   members[#members+1]=member
+  end
+  assert(wait and #actions==0 and #sorted(picked)==0 and #sorted(returned)==0,'Neat waiting preparation produced effects')
+  for i,meta in ipairs(ids.toolMeta)do
+   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+   assert(item and item:getContainer()==bag:getItemContainer(),'Neat waiting tool moved before cancellation')
+  end
+  preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
+   tailToken=tokenRef(tail.toolkitQueueOperation),completedPickupIds={},pendingMembers=members,
+   readerCurrent=true,readerStarted=true,readerProgress=tail:getJobDelta(),bodyAbsent=true,outputMode='inventory'}
+  local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)
+  assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
+  assert(queue().current==tail and #queue().queue==1 and queue().queue[1]==tail,
+   'Neat waiting cancellation removed or replaced the independent reader')
+  print('[CRAFT_UI_TEST] WAITING_CANCEL '..JSON.encode(preparation))
+  return
+ end
  if pickupCase()then
   if interrupted then return end
   local current=queue().current
@@ -565,7 +610,7 @@ local function advance(retain)
  secondAllocated,secondStarted=false,false
  outcomeTrace={};tailProgress=false;evolvedRun=nil
  stockRecipe,stockReturnSeen=nil,nil
- preparation,preparationToken,preparationPickups=nil,nil,nil
+ preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil
  preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
@@ -733,16 +778,17 @@ require('QueuePreflight').onTick(Events,function()
    state=state or Fixture.resolve(player,ids)
    if not state or not state.containers then return end
    if sandwich()then phase='ui';return end
-   if bodyCase()then equipAttempts=0;equipRetryAt=0;idle=0;phase='equip';return end
+   if bodyCase()or waitingCase()then equipAttempts=0;equipRetryAt=0;idle=0;phase='equip';return end
    ISInventoryPaneContextMenu.onWearItems({state.root:getItemById(ids.bags[1])},player:getPlayerNum())
    ISInventoryPaneContextMenu.OnSecondWeapon({state.root:getItemById(ids.bags[2])},player:getPlayerNum())
    phase='equip';return
   end
   if phase=='equip'then
    if #queue().queue>0 or player:hasTimedActions()or idle<10 then return end
-   if bodyCase()then
+   if bodyCase()or waitingCase()then
     if not equipBodySources(player)then return end
    else refreshSources(player)end
+   if waitingCase()then print('[CRAFT_UI_TEST] WAITING_READY worn=true held=true sources=true')end
    phase='ui';return
   end
   if phase=='ui'then

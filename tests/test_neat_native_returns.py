@@ -93,6 +93,19 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterSingleBehavior(source.read_text())
 
+    def waiting_preparation(self, approach=False, root_inputs=False):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterWaitingPreparationBehavior(source.read_text(), approach, root_inputs)
+
+    def test_waiting_native_pickups_and_barrier_cancel_without_paying_inputs(self):
+        self.waiting_preparation()
+
+    def test_waiting_approach_transfer_wait_group_preserves_current_and_tail(self):
+        self.waiting_preparation(approach=True)
+
+    def test_wait_only_native_preparation_cancels_without_constructing_a_craft(self):
+        self.waiting_preparation(root_inputs=True)
+
     def test_exact_active_pickup_finishes_before_native_suffix_cleanup(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterActivePickupBehavior(source.read_text(), False)

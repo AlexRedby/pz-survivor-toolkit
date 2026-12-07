@@ -81,6 +81,56 @@ class CraftUIAdapterTests(unittest.TestCase):
                 changed = dict(row, preparation=dict(row['preparation'], **changes))
                 self.assertTrue(craft_ui._case(selection, case, changed, prep, receipt)[0])
 
+    def test_neat_waiting_cancellation_keeps_started_reader_and_unallocated_preparation(self):
+        self.selection.update(cases=[craft_ui.WAITING_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                # No approach row is required when the native route has nothing to walk to.
+                without_approach = copy.deepcopy(evidence)
+                members = without_approach[0][1]['preparation']['pendingMembers']
+                members[:] = [member for member in members if member['kind'] != 'ISQueueActionsAction']
+                self.assertEqual([], self.verify(without_approach)['issues'])
+                for field, value in (('readerCurrent', False), ('readerStarted', False), ('readerProgress', 0),
+                                     ('readerProgress', 1), ('readerProgress', True), ('waitToken', 'other'),
+                                     ('tailToken', 'group'), ('completedPickupIds', [120]), ('bodyAbsent', False),
+                                     ('cancelAllowed', False), ('panelCleared', False), ('pendingMembers', []), ('outputMode', 'ground')):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for index in range(len(evidence[0][1]['preparation']['pendingMembers'])):
+                    for field, value in (('allocated', True), ('started', True), ('token', 'foreign')):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['pendingMembers'][index][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (index, field))
+                for change in ('missing-wait', 'duplicate-pickup', 'foreign-pickup', 'body', 'dangling-approach'):
+                    changed = copy.deepcopy(evidence)
+                    members = changed[0][1]['preparation']['pendingMembers']
+                    if change == 'missing-wait': members.pop()
+                    elif change == 'duplicate-pickup': members[3]['id'] = members[1]['id']
+                    elif change == 'foreign-pickup': members[1]['id'] = 999
+                    elif change == 'body': members[-1]['kind'] = 'ISHandcraftAction'
+                    else: members[-1]['kind'] = 'ISQueueActionsAction'
+                    self.assertTrue(self.verify(changed)['issues'], change)
+                for field, value in (('actions', 1), ('progressIds', [1]), ('pickupIds', [120]), ('returnIds', [120]),
+                                     ('tailProgress', False), ('tokenCancelled', False), ('ownerIdle', False),
+                                     ('outcomeTrace', [dict(state='started')])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('consumed', 1), ('outputs', 1), ('tailRead', False), ('toolsReturned', 1)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = changed[1][1][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                for row in (changed[0][1], changed[1][1][1]):
+                    row['resources'][0].update(sourceCount=0, rootCount=1)
+                    row['toolsReturned'] = 1
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_active_body_cancels_without_native_recipe_completion(self):
         self.selection.update(cases=[craft_ui.BODY_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -380,6 +430,22 @@ print('server role barrier passed')
                 row.update(progressIds=[1], sharedPerformCount=0, sharedCompleteCount=0,
                            interrupted=True, interruptionProgress=.1, outcomeTrace=trace, playerId=prep['playerId'],
                            tailProgress=True, tokenCancelled=enabled)
+            if case == craft_ui.WAITING_CASE:
+                tools = sorted(meta['id'] for meta in prep['toolMeta'])
+                receipt.update(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
+                               toolsReturned=2)
+                members = []
+                for identity in tools:
+                    members.extend([dict(kind='ISQueueActionsAction', token='group', allocated=False, started=False),
+                                    dict(kind='ISInventoryTransferAction', id=identity, token='group',
+                                         allocated=False, started=False)])
+                members.append(dict(kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+                row.update(actions=0, progressIds=[], pickupIds=[], returnIds=[], outcomeTrace=[],
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
+                           preparation=dict(groupToken='group', waitToken='group', tailToken='reader',
+                                            completedPickupIds=[], pendingMembers=members, readerCurrent=True,
+                                            readerStarted=True, readerProgress=.1, bodyAbsent=True,
+                                            cancelAllowed=True, panelCleared=True, outputMode='inventory'))
             if case in craft_ui.POOL_CASES:
                 introduced = dict(id=9500 + index, kind='Base.Plank', condition=10, uses=0)
                 receipt.update(introducedSpare=introduced, outputs=1, outputIds=[5000 + index * 10], outputPlankCounts=[1],
