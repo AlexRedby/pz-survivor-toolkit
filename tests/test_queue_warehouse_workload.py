@@ -253,6 +253,69 @@ class WarehouseWorkloadTests(unittest.TestCase):
         find(bad,'client2','ACTIONS','peer-transfer')['records'].append(foreign)
         self.assertTrue(self.result(bad)['issues'])
 
+    def test_neat_transfer_barrier_binds_the_delayed_native_handcraft(self):
+        def delayed(*, approach=True, waits=1):
+            rows=fixture()
+            for event,row in rows['client2']:
+                if event!='ACTIONS' or row['step']!='peer-craft':continue
+                dispatch=row['craftDispatch']
+                dispatch.update(controlType='NC_CraftActionPanel', inputLifecycle='transfer-wait',
+                                waitCount=waits, preparationCount=int(approach))
+                start=next(i for i,a in enumerate(row['records']) if a['step']=='peer-craft')
+                if approach:
+                    row['records'].insert(start, dict(type='ISQueueActionsAction', step='peer-craft', duration=-1,
+                        progressSamples=0, sourceMethodsUnchanged=True,
+                        preparation=dict(producer='toolkit.approach', source='crate4', inputId=dispatch['inputId'],
+                                         operationBound=True, callbackBound=True)))
+                craft=next(a for a in row['records'] if a['type']=='ISHandcraftAction')
+                craft['continuation']=dict(producer='neat.input-transfer', source='crate4', destination='client2',
+                    inputId=dispatch['inputId'], ownerBound=True, callbackBound=True, selectedInputBound=True, replicaBound=True)
+                index=row['records'].index(craft)
+                for _ in range(waits):
+                    row['records'].insert(index, dict(type='NC_InputTransferWait', step='peer-craft', duration=1,
+                        progressSamples=0, sourceMethodsUnchanged=True,
+                        inputBarrier=dict(producer='neat.input-transfer', source='crate4', inputId=dispatch['inputId'],
+                                          ownerBound=True, callbackBound=True, selectedInputBound=True)))
+            return rows
+        for approach in (False,True):
+            for waits in (1,2):
+                with self.subTest(approach=approach,waits=waits):
+                    self.assertEqual(self.result(delayed(approach=approach,waits=waits))['issues'],[])
+        def barrier(row):return next(a for a in row['records'] if a['type']=='NC_InputTransferWait')
+        def craft(row):return next(a for a in row['records'] if a['type']=='ISHandcraftAction')
+        changes=(lambda r:r['craftDispatch'].update(inputLifecycle='foreign'),
+                 lambda r:r['craftDispatch'].pop('inputLifecycle'),
+                 lambda r:r['craftDispatch'].update(controlType='ISWidgetHandCraftControl'),
+                 lambda r:r['craftDispatch'].update(waitCount=True),
+                 lambda r:r['craftDispatch'].update(waitCount=0),
+                 lambda r:r['craftDispatch'].update(waitCount=62),
+                 lambda r:r['craftDispatch'].update(waitCount=2),
+                 lambda r:barrier(r).update(duration=0),
+                 lambda r:barrier(r).pop('inputBarrier'),
+                 lambda r:barrier(r)['inputBarrier'].update(producer='foreign'),
+                 lambda r:barrier(r)['inputBarrier'].update(source='crate3'),
+                 lambda r:barrier(r)['inputBarrier'].update(inputId=999),
+                 lambda r:barrier(r)['inputBarrier'].update(callbackBound=False),
+                 lambda r:barrier(r)['inputBarrier'].update(ownerBound=False),
+                 lambda r:barrier(r)['inputBarrier'].update(selectedInputBound=False),
+                 lambda r:craft(r).pop('continuation'),
+                 lambda r:craft(r)['continuation'].update(callbackBound=False),
+                 lambda r:craft(r)['continuation'].update(ownerBound=False),
+                 lambda r:craft(r)['continuation'].update(replicaBound=False),
+                 lambda r:craft(r)['continuation'].update(selectedInputBound=False),
+                 lambda r:craft(r)['continuation'].update(inputId=999),
+                 lambda r:craft(r)['continuation'].update(destination='crate4'),
+                 lambda r:craft(r).update(duration=1),
+                 lambda r:r['records'].remove(craft(r)),
+                 lambda r:r['records'].append(r['records'].pop(r['records'].index(barrier(r)))))
+        for change in changes:
+            rows=delayed();change(find(rows,'client2','ACTIONS','peer-craft'))
+            with self.subTest(change=change):self.assertTrue(self.result(rows)['issues'])
+        rows=delayed()
+        foreign=copy.deepcopy(barrier(find(rows,'client2','ACTIONS','peer-craft')));foreign['step']='peer-transfer'
+        find(rows,'client2','ACTIONS','peer-transfer')['records'].append(foreign)
+        self.assertTrue(self.result(rows)['issues'],'input barrier must not enter another workload step')
+
     def test_native_consumed_input_return_is_exact_optional_and_ordered(self):
         rows=fixture()
         for event,row in rows['client2']:

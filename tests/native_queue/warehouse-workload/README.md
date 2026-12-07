@@ -15,8 +15,10 @@ and categories after the installed reopen callback. No fixture refresh is added
 to manufacture convergence. Cleanup checks
 original items/equipment, UI/options, player placement and removal of only owned
 items and crates. The craft receipt binds the actual control and callback: Neat
-Crafting consumes directly from source containers; the native control first
-queues an ingredient pickup. Selection alone does not identify the active
+Crafting can consume directly from source containers or transfer the exact
+ingredient and create its handcraft from the native input-wait callback. The
+receipt binds that delayed continuation to the installed owner, input ID and
+received physical replica. The vanilla control first queues an ingredient pickup. Selection alone does not identify the active
 control because its toggle or dependency fallback can restore vanilla. Abort
 cleanup waits for both native action queues to drain.
 

@@ -424,7 +424,7 @@ def _actions(row, phase, step, mode):
     current = [action for action in all_actions if action.get('step') == step]
     for action in current:
         require(action, sourceMethodsUnchanged=True)
-        ensure(action['type'] in ('ISInventoryTransferAction', 'ISWalkToTimedAction', 'ISHandcraftAction', 'ISQueueActionsAction'), 'foreign native action')
+        ensure(action['type'] in ('ISInventoryTransferAction', 'ISWalkToTimedAction', 'ISHandcraftAction', 'ISQueueActionsAction', 'NC_InputTransferWait'), 'foreign native action')
         number(action['duration'])
         number(action['progressSamples'], 0)
         if 'transactionDuration' in action:
@@ -433,6 +433,7 @@ def _actions(row, phase, step, mode):
     transfers = [action for action in current if action['type'] == 'ISInventoryTransferAction']
     crafts = [action for action in current if action['type'] == 'ISHandcraftAction']
     preparation = [action for action in current if action['type'] == 'ISQueueActionsAction']
+    barriers = [action for action in current if action['type'] == 'NC_InputTransferWait']
     craft_transfers = []
     if step == 'peer-craft':
         dispatch = row['craftDispatch']
@@ -447,19 +448,35 @@ def _actions(row, phase, step, mode):
         if returns:
             require(transfers[-1].get('optionalReturn'), source='client2', destination='crate4',
                     inputId=phase['craftInputId'], nativeReturnList=True, operationBound=True, allowMissingItems=True)
+        delayed = dispatch.get('inputLifecycle') == 'transfer-wait'
+        ensure(dispatch.get('inputLifecycle') in (None, 'transfer-wait'), 'unsupported native craft input lifecycle')
+        if delayed:
+            ensure(control == 'NC_CraftActionPanel', 'foreign delayed craft control')
+            waits = dispatch.get('waitCount')
+            ensure(type(waits) is int and 1 <= waits <= 61 and len(barriers) == waits, 'Neat input barrier count differs')
+            for barrier in barriers:
+                require(barrier, duration=1)
+                require(barrier.get('inputBarrier'), producer='neat.input-transfer', source='crate4',
+                        inputId=phase['craftInputId'], ownerBound=True, callbackBound=True, selectedInputBound=True)
+            ensure(len(crafts) == 1, 'Neat continuation handcraft missing/duplicated')
+            require(crafts[0].get('continuation'), producer='neat.input-transfer', source='crate4', destination='client2',
+                    inputId=phase['craftInputId'], ownerBound=True, callbackBound=True, selectedInputBound=True, replicaBound=True)
+        else:
+            ensure(not barriers and 'waitCount' not in dispatch and not any('continuation' in a for a in crafts),
+                   'unbound native input barrier/continuation')
         if preparation:
-            ensure(control == 'ISWidgetHandCraftControl', 'unsupported craft preparation producer')
+            ensure(control == 'ISWidgetHandCraftControl' or delayed, 'unsupported craft preparation producer')
             require(preparation[0].get('preparation'), producer='toolkit.approach', source='crate4',
                     inputId=phase['craftInputId'], operationBound=True, callbackBound=True)
-        # Neat Crafting passes the exact source containers to the handcraft
-        # action; the native control first picks up this recipe's ingredient.
+        # Neat supports a direct-container legacy path and a native transfer
+        # barrier. Bind the path observed from the active control, never mod presence.
         # Mod presence alone cannot identify the active control (toggle/fallback).
-        if control == 'ISWidgetHandCraftControl':
+        if control == 'ISWidgetHandCraftControl' or delayed:
             craft_transfers = [(phase['craftInputId'], 'crate4', 'client2')]
             if returns:craft_transfers.append((phase['craftInputId'], 'client2', 'crate4'))
         ensure([a['type'] for a in current if a['type'] != 'ISWalkToTimedAction']
-               == ['ISQueueActionsAction']*count + ['ISInventoryTransferAction']*(control == 'ISWidgetHandCraftControl')
-               + ['ISHandcraftAction'] + ['ISInventoryTransferAction']*returns,
+               == ['ISQueueActionsAction']*count + ['ISInventoryTransferAction']*(control == 'ISWidgetHandCraftControl' or delayed)
+               + ['NC_InputTransferWait']*len(barriers) + ['ISHandcraftAction'] + ['ISInventoryTransferAction']*returns,
                'native preparation/transfer/craft/return order differs')
     expected = {
         'peer-transfer': [(phase['transferId'], 'crate1', 'client2'), (phase['transferId'], 'client2', 'crate2')],
@@ -477,7 +494,7 @@ def _actions(row, phase, step, mode):
         require(crafts[0], recipe='OpenHotdogPack', started=True)
         number(crafts[0]['progressSamples'], 1)
     else:
-        ensure(not crafts and not preparation, 'unexpected native craft/preparation action')
+        ensure(not crafts and not preparation and not barriers, 'unexpected native craft/preparation/barrier action')
     if step == 'hidden-loot':
         require(row['quick'], installedButton=True, hiddenBefore=True, hiddenAfter=True, id=phase['quickId'],
                 source='crate5', destination='client1', callback='ISInventoryPage.onTransferByNameClick' if mode == 'clean' else 'ISInventoryPage.lootAll')

@@ -260,7 +260,8 @@ queue.queue={};queue.current=nil;run.actions={};run.records={};run.step='peer-cr
 local pack=item(4,'HotdogPack');local craftSource=container({pack});run.state.stores[4]=craftSource
 run.state.stores[2]=container({});run.state.stores[3]=container({})
 run.phase.craftInputId=4;run.owned[4]=true;run.phase.mode='clean'
-local recipe={getInputs=function()return list({{}})end,getName=function()return 'OpenHotdogPack'end,getTime=function()return 15 end}
+local inputScript={}
+local recipe={getIndexForIO=function(_,script)assert(script==inputScript);return 0 end,getInputs=function()return list({inputScript})end,getName=function()return 'OpenHotdogPack'end,getTime=function()return 15 end}
 getScriptManager=function()return {getCraftRecipe=function(_,name)assert(name=='OpenHotdogPack');return recipe end}end
 local chosen,usedContainers,dispatchCount=nil,nil,0
 local deferred,returning=false,false;local trusted={}
@@ -406,6 +407,95 @@ assert(latePickup.item==pack);N.observe(run)
 assert(lateLease.accepted==replica,'first replica observation after completed pickup was rejected')
 root.values=originalRoot;craftSource.values={pack}
 queue.queue={};queue.current=nil;N.closeCraft(run);opened=false;deferred=false;returning=false
+
+-- Neat 1.7.9's native transfer barrier builds the craft after the server's
+-- physical input replica arrives. Both inventory modes retain the same owner.
+local Wait={Type='NC_InputTransferWait'};Wait.__index=Wait
+setmetatable(owner,NC_CraftActionPanel);owner.craftButton=button;owner.buttonCraft=nil
+owner.quantityInput={setText=function(_,value)assert(value=='1')end};owner.player=player;owner.logic=logic
+window.handCraftPanel=nil;window.HandCraftPanel={logic=logic,craftActionPanel=owner}
+NC_CraftActionPanel.onHandcraftActionStart=function()end
+NC_CraftActionPanel.onHandcraftActionComplete=function()end
+NC_CraftActionPanel.onHandcraftActionCancelled=function()end
+local function waitAction()
+ local wait=setmetatable(action(nil,nil,nil,'NC_InputTransferWait',1),Wait)
+ wait.onCompleteFunc=NC_CraftActionPanel.onNCInputTransfersReady;wait.onCompleteArgs={owner}
+ return wait
+end
+NC_CraftActionPanel.onNCInputTransfersReady=function(target)
+ assert(target==owner)
+ local received=root:getItemById(4)
+ if not received then queue.queue[#queue.queue+1]=waitAction();return end
+ local craft=action(nil,nil,nil,'ISHandcraftAction',75)
+ craft.craftRecipe=recipe;craft.manualInputs={[0]=list({received})}
+ craft.onStartTarget=owner;craft.onCompleteTarget=owner;craft.onCancelTarget=owner
+ craft.onStartFunc=owner.onHandcraftActionStart;craft.onCompleteFunc=owner.onHandcraftActionComplete
+ craft.onCancelFunc=owner.onHandcraftActionCancelled
+ -- An asynchronous native callback may start a fresh operation.
+ craft.toolkitQueueOperation={};queue.queue[#queue.queue+1]=craft
+end
+local withApproach=true
+NC_CraftActionPanel.onCraftButtonClick=function(target,selected)
+ assert(target==owner and selected==button)
+ local token={};local pickup=action(pack,craftSource,root);pickup.toolkitQueueOperation=token
+ owner.ncIterationInputs={{script=inputScript,items={{id=4,item=pack}}}};owner.ncPendingTransferIds={4}
+ local wait=waitAction();wait.toolkitQueueOperation=token
+ queue.queue={pickup,wait};queue.current=pickup
+ if withApproach then
+  local command=action(nil,nil,nil,'ISQueueActionsAction');command.toolkitQueueOperation=token
+  command.addActionsFunction=function()end;trusted[command]=command.addActionsFunction
+  command.toolkitQueueCommand={snapshot={args={n=2,craftSource,0}}}
+  table.insert(queue.queue,1,command);queue.current=command
+ end
+end
+button.onclick=NC_CraftActionPanel.onCraftButtonClick
+for _,mode in ipairs({'clean','vanilla'})do
+ run.phase.mode=mode;run.actions={};run.records={};run.neatContinuation=nil
+ queue.queue={};queue.current=nil;pack.container=craftSource;craftSource.values={pack};root.values=originalRoot
+ N.craft(run)
+ local delayed=assert(run.neatContinuation);local pickup=delayed.pickup;local wait=queue.queue[#queue.queue]
+ assert(run.craftDispatch.inputLifecycle=='transfer-wait'and run.craftDispatch.waitCount==1
+  and run.craftDispatch.preparationCount==(withApproach and 1 or 0),'Neat delayed dispatch lost exact observed prefix')
+ assert(not pcall(N.actionProof,run),'barrier without materialized handcraft was accepted')
+ for _,fault in ipairs({'callback','args','extra-arg','owner-callback','duration','phase','generation','pickup'})do
+  local undo
+  if fault=='callback'then local old=wait.onCompleteFunc;wait.onCompleteFunc=function()end;undo=function()wait.onCompleteFunc=old end
+  elseif fault=='args'then wait.onCompleteArgs[1]={};undo=function()wait.onCompleteArgs[1]=owner end
+  elseif fault=='extra-arg'then wait.onCompleteArgs[2]={};undo=function()wait.onCompleteArgs[2]=nil end
+  elseif fault=='owner-callback'then owner.onNCInputTransfersReady=function()end;undo=function()owner.onNCInputTransfersReady=nil end
+  elseif fault=='duration'then wait.duration=0;undo=function()wait.duration=1 end
+  elseif fault=='phase'then local old=run.phase.phaseToken;run.phase.phaseToken='stale';undo=function()run.phase.phaseToken=old end
+  elseif fault=='generation'then queue.toolkitOperationGeneration=99;undo=function()queue.toolkitOperationGeneration=nil end
+  else pickup.item=item(4,'HotdogPack');undo=function()pickup.item=pack end end
+  assert(not pcall(N.observe,run),'foreign delayed Neat binding accepted: '..fault);undo();N.observe(run)
+ end
+ if withApproach then table.remove(queue.queue,1)end
+ -- Native pickup can complete before the authoritative inventory replica.
+ table.remove(queue.queue,1);table.remove(pickup.queueList,1);queue.current=wait
+ wait.onCompleteFunc(wait.onCompleteArgs[1]);table.remove(queue.queue,1);wait=queue.queue[1];queue.current=wait
+ N.observe(run);assert(run.craftDispatch.waitCount==2,'confirmation barrier was not observed')
+ wait.onCompleteArgs[1]={};assert(not pcall(N.observe,run),'foreign confirmation owner accepted');wait.onCompleteArgs[1]=owner
+ replica=item(4,'HotdogPack');replica.container=root;root.values={replica};craftSource.values={}
+ wait.onCompleteFunc(wait.onCompleteArgs[1]);table.remove(queue.queue,1);queue.current=queue.queue[1]
+ local craft=queue.queue[1]
+ local old=craft.manualInputs[0];craft.manualInputs[0]=list({item(4,'HotdogPack')})
+ assert(not pcall(N.observe,run),'unreceived same-ID Neat material accepted');craft.manualInputs[0]=old
+ craft.onCompleteTarget={};assert(not pcall(N.observe,run),'foreign delayed handcraft owner accepted');craft.onCompleteTarget=owner
+ craft.manualInputs={[99]=old};assert(not pcall(N.observe,run),'foreign delayed handcraft input script accepted');craft.manualInputs={[0]=old}
+ craft.duration=1;assert(not pcall(N.observe,run),'accelerated delayed handcraft accepted');craft.duration=75
+ N.observe(run)
+ assert(delayed.craft==craft and delayed.received==replica and craft.toolkitQueueOperation~=delayed.token,
+  'Neat callback did not bind its physical replica and independent native operation')
+ local accepted=craft.manualInputs;craft.manualInputs={[0]=old}
+ assert(not pcall(N.observe,run),'replaced delayed manual input snapshot accepted');craft.manualInputs=accepted
+ local proof=N.actionProof(run);local last=proof[#proof]
+ assert(last.type=='ISHandcraftAction'and last.duration==75 and last.progressSamples>0 and last.continuation.replicaBound,
+  'delayed Neat handcraft proof lacks native lifecycle evidence')
+ table.remove(queue.queue,1);queue.current=nil;root.values={};N.actionProof(run) -- consumed replica need not remain in inventory
+ N.closeCraft(run);opened=false;withApproach=false
+end
+run.neatContinuation=nil;root.values=originalRoot;craftSource.values={pack};pack.container=craftSource
+queue.queue={};queue.current=nil
 
 -- A later legitimate decorator remains owned by that installer. Counter
 -- observations never replace or restore a foreign callback.

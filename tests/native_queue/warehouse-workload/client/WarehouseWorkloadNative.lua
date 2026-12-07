@@ -49,7 +49,7 @@ local function preparation(run,action)
  local approach=PZSurvivorToolkit.ActionQueueApproach
  assert(approach==lease.approach and approach.isContainer==lease.predicate
   and lease.predicate(action,lease.source,run.player),'warehouse preparation callback/source changed')
- local token=lease.token;local transfer,craft=lease.transfer,lease.craft
+ local token=lease.token;local transfer,craft=lease.transfer,lease.craft or lease.wait
  local commandIndex,transferIndex,craftIndex
  for index,queued in ipairs(q.queue)do
   if queued==action then assert(not commandIndex,'duplicate warehouse preparation');commandIndex=index
@@ -65,7 +65,8 @@ local function preparation(run,action)
   and run.state.stores[4]==lease.source and transfer.item==lease.input
   and lease.input:getID()==run.phase.craftInputId and lease.input:getFullType()=='Base.HotdogPack'
   and transfer.srcContainer==lease.source and transfer.destContainer==run.player:getInventory()
-  and craft.craftRecipe==run.recipe and craft.onStartTarget==lease.owner and craft.onCompleteTarget==lease.owner,
+  and (lease.wait and craft.onCompleteFunc==lease.owner.onNCInputTransfersReady and craft.onCompleteArgs[1]==lease.owner
+   or not lease.wait and craft.craftRecipe==run.recipe and craft.onStartTarget==lease.owner and craft.onCompleteTarget==lease.owner),
   'warehouse preparation consumer/input changed')
  local request=action.toolkitQueueCommand.snapshot
  assert(request==lease.request and request.args==lease.args and request.args.n==2
@@ -118,8 +119,78 @@ local function optionalReturn(run,action)
   and lease.craft.craftRecipe==run.recipe and lease.craft.onStartTarget==lease.owner
   and lease.craft.onCompleteTarget==lease.owner,'warehouse craft return consumer changed')
 end
+-- Neat's transfer mode creates the handcraft only in the native wait callback.
+-- Observe that lifecycle without replacing the callback or synthesizing its action.
+local function neatContinuation(run,q)
+ local lease=run.neatContinuation
+ if not lease or run.step~='peer-craft'then return end
+ local owner=lease.owner;local root=run.player:getInventory()
+ assert(q==lease.queue and q.queue==lease.list and q.toolkitOperationGeneration==lease.generation
+  and run.phase.phaseToken==lease.phaseToken and run.phase.craftInputId==lease.input:getID()
+  and run.state.stores[4]==lease.source and getmetatable(owner)==lease.class and owner.logic==lease.logic
+  and owner.player==run.player,'foreign/stale Neat warehouse continuation')
+ for name,callback in pairs(lease.callbacks)do
+  assert(lease.class[name]==callback and owner[name]==callback,'Neat warehouse owner callback changed: '..name)
+ end
+ local pickupQueued=false
+ for _,action in ipairs(q.queue)do if action==lease.pickup then pickupQueued=true end end
+ for _,action in ipairs(q.queue)do
+  if action.Type=='NC_InputTransferWait'then
+   assert(not lease.craft and action.character==run.player and getmetatable(action)==lease.waitClass
+    and action:getDuration()==1 and action.onCompleteFunc==lease.callbacks.onNCInputTransfersReady
+    and type(action.onCompleteArgs)=='table'and action.onCompleteArgs[1]==owner,
+    'foreign Neat warehouse input barrier')
+   for key in pairs(action.onCompleteArgs)do assert(key==1,'extra Neat warehouse barrier argument')end
+   if not lease.barriers[action] then
+    run.craftDispatch.waitCount=run.craftDispatch.waitCount+1
+    assert(run.craftDispatch.waitCount<=61,'excess Neat warehouse confirmation barriers')
+    lease.barriers[action]={producer='neat.input-transfer',inputId=run.phase.craftInputId,source='crate4',
+     ownerBound=true,callbackBound=true,selectedInputBound=true}
+   end
+  elseif action.Type=='ISInventoryTransferAction'and action.srcContainer==lease.source then
+   assert(action==lease.pickup and action.character==run.player and action.destContainer==root
+    and action.toolkitQueueOperation==lease.token,'Neat warehouse pickup changed')
+   if action.item~=lease.input then
+    assert(action.item:getID()==run.phase.craftInputId and action.item:getFullType()=='Base.HotdogPack'
+     and action.item:getContainer()==root and root:getItemById(run.phase.craftInputId)==action.item
+     and not lease.source:getItemById(run.phase.craftInputId),'Neat warehouse pickup replica unconfirmed')
+    assert(not lease.received or lease.received==action.item,'Neat warehouse pickup replica replaced')
+    lease.received=action.item
+   end
+  elseif action.Type=='ISHandcraftAction'then
+   assert(not pickupQueued and (not lease.craft or lease.craft==action),'Neat warehouse handcraft duplicated/before pickup')
+   assert(action.character==run.player and action.craftRecipe==run.recipe and action:getDuration()==run.craftDispatch.nativeDuration
+    and action.onStartTarget==owner and action.onCompleteTarget==owner and action.onCancelTarget==owner
+    and action.onStartFunc==lease.callbacks.onHandcraftActionStart
+    and action.onCompleteFunc==lease.callbacks.onHandcraftActionComplete
+    and action.onCancelFunc==lease.callbacks.onHandcraftActionCancelled,'Neat warehouse handcraft callback/recipe changed')
+   local selected=action.manualInputs
+   assert(type(selected)=='table','Neat warehouse handcraft concrete input missing')
+   local count=0;local material
+   for index,items in pairs(selected)do
+    assert(index==lease.inputIndex,'Neat warehouse handcraft input script changed')
+    assert(items:size()==1,'Neat warehouse handcraft material count changed');count=count+1;material=items:get(0)
+   end
+   assert(count==1 and material and material:getID()==run.phase.craftInputId
+    and material:getFullType()=='Base.HotdogPack','Neat warehouse handcraft selected another input')
+   if not lease.craft then
+    assert(root:getItemById(run.phase.craftInputId)==material and material:getContainer()==root
+     and not lease.source:getItemById(run.phase.craftInputId)
+     and (not lease.received or lease.received==material),'Neat warehouse handcraft input is not the physical received replica')
+    lease.craft=action;lease.received=material;lease.manualInputs=selected;lease.craftToken=action.toolkitQueueOperation
+    N.remember(run,action)
+    run.actions[action].continuation={producer='neat.input-transfer',inputId=run.phase.craftInputId,
+     source='crate4',destination=run.player:getUsername(),ownerBound=true,callbackBound=true,
+     selectedInputBound=true,replicaBound=true}
+   end
+   assert(action.manualInputs==lease.manualInputs and material==lease.received
+    and action.toolkitQueueOperation==lease.craftToken,'Neat warehouse handcraft binding changed')
+  end
+ end
+end
 function N.observe(run)
  local q=N.queue(run.player)
+ neatContinuation(run,q)
  for _,action in ipairs(q.queue)do
   if action.Type=='ISInventoryTransferAction'then
    assert(action.item and run.owned[action.item:getID()],'native warehouse action selected an unowned item');N.remember(run,action)
@@ -135,6 +206,9 @@ function N.observe(run)
    local record=run.actions[action]
    record.preparation={producer='toolkit.approach',source='crate4',inputId=run.phase.craftInputId,
     operationBound=true,callbackBound=true}
+  elseif action.Type=='NC_InputTransferWait'then
+   assert(run.neatContinuation and run.step=='peer-craft'and run.neatContinuation.barriers[action],'unbound Neat warehouse input barrier')
+   N.remember(run,action);run.actions[action].inputBarrier=run.neatContinuation.barriers[action]
   elseif action.Type=='ISWalkToTimedAction'then N.remember(run,action)
   else error('unexpected native warehouse timed action: '..tostring(action.Type))end
  end
@@ -150,7 +224,9 @@ function N.observe(run)
  end
 end
 function N.actionProof(run)
- N.observe(run);local out={};for _,record in ipairs(run.records)do
+ N.observe(run)
+ if run.neatContinuation and run.step=='peer-craft'then assert(run.neatContinuation.craft,'Neat warehouse barrier never produced a handcraft')end
+ local out={};for _,record in ipairs(run.records)do
   local value={};for key,v in pairs(record)do if key~='methods'then value[key]=v end end
   value.sourceMethodsUnchanged=true;out[#out+1]=value
  end;return out
@@ -206,21 +282,42 @@ function N.craft(run)
  button:forceClick()
  -- Vanilla collects this exact ingredient before crafting. Toolkit defers the
  -- native container approach in the same synchronous button operation. Neat
- -- consumes directly from its source containers and has no such preparation.
+ -- transfer mode defers handcraft creation until its native input barrier.
  local q=N.queue(player);local command
- run.craftPreparation=nil;run.craftReturn=nil;run.craftDispatch.preparationCount=0;run.craftDispatch.returnCount=0
+ run.craftPreparation=nil;run.craftReturn=nil;run.neatContinuation=nil;run.craftDispatch.preparationCount=0;run.craftDispatch.returnCount=0
  for _,action in ipairs(q.queue)do if action.Type=='ISQueueActionsAction'then
   assert(not command,'multiple warehouse preparation commands');command=action
  end end
+ local barrier=q.queue[#q.queue]
+ local delayed=controlType=='NC_CraftActionPanel'and barrier and barrier.Type=='NC_InputTransferWait'
+ if delayed then
+  local pickup=q.queue[command and 2 or 1]
+  assert(#q.queue==(command and 3 or 2)and pickup.Type=='ISInventoryTransferAction'
+   and pickup.item==input and pickup.srcContainer==run.state.stores[4]and pickup.destContainer==player:getInventory(),
+   'unsupported Neat warehouse transfer/barrier sequence')
+  local callbacks={}
+  for _,name in ipairs({'onNCInputTransfersReady','onHandcraftActionStart','onHandcraftActionComplete','onHandcraftActionCancelled'})do
+   assert(type(NC_CraftActionPanel[name])=='function'and owner[name]==NC_CraftActionPanel[name],'Neat warehouse callback absent/changed')
+   callbacks[name]=NC_CraftActionPanel[name]
+  end
+  local snapshot=owner.ncIterationInputs;local selected=snapshot and snapshot[1]and snapshot[1].items
+  assert(snapshot and #snapshot==1 and snapshot[1].script==recipe:getInputs():get(0)and selected and #selected==1 and selected[1].item==input
+   and selected[1].id==input:getID()and owner.ncPendingTransferIds and #owner.ncPendingTransferIds==1
+   and owner.ncPendingTransferIds[1]==input:getID(),'Neat warehouse iteration lost the exact selected input')
+  run.neatContinuation={barriers={},inputIndex=recipe:getIndexForIO(recipe:getInputs():get(0)),owner=owner,class=NC_CraftActionPanel,logic=logic,callbacks=callbacks,
+   pickup=pickup,input=input,source=run.state.stores[4],phaseToken=run.phase.phaseToken,
+   queue=q,list=q.queue,generation=q.toolkitOperationGeneration,token=pickup.toolkitQueueOperation,waitClass=getmetatable(barrier)}
+  run.craftDispatch.inputLifecycle='transfer-wait';run.craftDispatch.waitCount=0
+ end
  if command then
   local transfer,craft=q.queue[2],q.queue[3]
   local shape={};for _,action in ipairs(q.queue)do shape[#shape+1]=tostring(action.Type)end
-  assert(controlType=='ISWidgetHandCraftControl'and (#q.queue==3 or #q.queue==4)and q.queue[1]==command
-   and transfer.Type=='ISInventoryTransferAction'and craft.Type=='ISHandcraftAction',
+  assert((controlType=='ISWidgetHandCraftControl'and (#q.queue==3 or #q.queue==4)and craft.Type=='ISHandcraftAction'
+   or delayed and #q.queue==3 and craft==barrier)and q.queue[1]==command and transfer.Type=='ISInventoryTransferAction',
    'unsupported warehouse preparation sequence: '..controlType..' '..table.concat(shape,','))
   local approach=assert(PZSurvivorToolkit.ActionQueueApproach,'warehouse approach contract absent')
   local request=assert(command.toolkitQueueCommand and command.toolkitQueueCommand.snapshot,'foreign warehouse preparation')
-  run.craftPreparation={command=command,transfer=transfer,craft=craft,owner=owner,input=input,source=run.state.stores[4],
+  run.craftPreparation={command=command,transfer=transfer,craft=not delayed and craft or nil,wait=delayed and barrier or nil,owner=owner,input=input,source=run.state.stores[4],
    phase=run.phase,phaseToken=run.phase.phaseToken,queue=q,list=q.queue,generation=q.toolkitOperationGeneration,
    token=craft.toolkitQueueOperation,approach=approach,predicate=approach.isContainer,
    request=request,args=request.args,playerNum=num}
@@ -243,7 +340,7 @@ function N.craft(run)
   count=count+1;assert(action.craftRecipe==recipe and action:getDuration()==recipe:getTime(player)*5,'native OpenHotdogPack duration/recipe changed')
   assert(action.onStartTarget==owner and action.onCompleteTarget==owner,'native craft callback owner changed')
  end end
- assert(count==1,'native craft button did not queue exactly one handcraft action')
+ assert(delayed and count==0 or not delayed and count==1,'native craft button did not queue exactly one handcraft action')
 end
 function N.closeCraft(run)
  if not run.craftWindow then return end
