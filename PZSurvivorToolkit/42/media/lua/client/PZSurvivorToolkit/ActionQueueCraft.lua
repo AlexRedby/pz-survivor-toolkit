@@ -145,7 +145,7 @@ function Craft.isLegacyAll(action)
         and legacyComplete ~= nil and Craft.callbacksSafe(action)
 end
 
-local function supports(action, placement)
+local function nativeBinding(action, placement)
     if type(action) ~= "table" then return false end
     local class = getmetatable(action)
     local methods = classes[class]
@@ -156,6 +156,17 @@ local function supports(action, placement)
     for name, method in pairs(methods) do
         if action[name] ~= method and not (placement and methodMatches(action, name, method)) then return false end
     end
+    return class
+end
+
+function Craft.matchesHandcraftBinding(action)
+    return nativeBinding(action, false) == ISHandcraftAction
+        and action.craftRecipe and instanceof(action.craftRecipe, "CraftRecipe")
+end
+
+local function supports(action, placement)
+    local class = nativeBinding(action, placement)
+    if not class then return false end
     if class == ISHandcraftAction then
         if not action.craftRecipe or not instanceof(action.craftRecipe, "CraftRecipe") then return false end
     elseif not action.item or not instanceof(action.item, "InventoryItem") then

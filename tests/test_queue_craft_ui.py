@@ -81,6 +81,38 @@ class CraftUIAdapterTests(unittest.TestCase):
                 changed = dict(row, preparation=dict(row['preparation'], **changes))
                 self.assertTrue(craft_ui._case(selection, case, changed, prep, receipt)[0])
 
+    def test_neat_active_body_cancels_without_native_recipe_completion(self):
+        self.selection.update(cases=[craft_ui.BODY_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            evidence = self.evidence()
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            tools = sorted(meta['id'] for meta in prep['toolMeta'])
+            resources = [dict(meta, sourceCount=0, rootCount=1) for meta in prep['toolMeta']]
+            receipt.update(resources=resources, toolsReturned=0)
+            row.update(resources=resources, toolsReturned=0, pickupIds=tools, returnIds=[], returnsBeforeRead=False,
+                       stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
+                       preparation=dict(groupToken='group', pickupTokens=[dict(id=i, token='group') for i in tools],
+                                        waitToken='group', tailToken='reader', completedPickupIds=tools,
+                                        waitCurrent=True, waitType='NC_InputTransferWait', bodyAbsent=True,
+                                        bodyToken='group', bodyInputIds=sorted(prep['materials'] + tools),
+                                        canonicalInputsAtRoot=True, cancelAllowed=True, panelCleared=True))
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('bodyToken', 'other'), ('bodyInputIds', tools),
+                                     ('canonicalInputsAtRoot', False), ('panelCleared', False),
+                                     ('cancelAllowed', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['sharedPerformCount'] = 1
+                self.assertTrue(self.verify(changed)['issues'])
+                if kind == 'mp':
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['outcomeTrace'][1]['state'] = 'completed'
+                    self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_first_pickup_finishes_naturally_after_unpaid_cancellation(self):
         self.selection.update(cases=[craft_ui.PICKUP_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):

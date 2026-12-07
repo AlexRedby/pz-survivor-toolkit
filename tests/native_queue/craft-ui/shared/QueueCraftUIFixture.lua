@@ -3,7 +3,7 @@ local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -102,7 +102,7 @@ function Fixture.prepare(player,case,previous)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()then sendAddItemToContainer(root,bag)end
  end
- for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup')and 1 or 2 do
+ for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body')and 1 or 2 do
   local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end

@@ -15,6 +15,8 @@ from lupa.lua51 import LuaRuntime
 from tools.queue_checks.mod_selection import game_version, mod_layers
 
 ROOT = Path(__file__).resolve().parents[1]
+HANDCRAFT_SOURCE = 'shared/Entity/TimedActions/ISHandcraftAction.lua'
+HANDCRAFT_SHA256 = 'f00613e1f2fb8b0f2b1297fa5aada0935ef22ecda104243a2f2364ec0c67b4c7'
 SOURCES = {
     'client/Neat_Crafting/NC_CraftActionPanel.lua': 'd059c49a7f7f3d1dc09b4583ebed2b00ae8667d7155525a27954c667a898f430',
     'client/Neat_Crafting/NC_VanillaInputTransfer.lua': '1a52a453f68d4a7777860c2eee06e4f3dbb574188abcccf1004b980d829d330f',
@@ -98,3 +100,16 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     def test_host_active_pickup_requires_live_native_transaction(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterActivePickupBehavior(source.read_text(), True)
+
+    def active_craft(self, client):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        native = (Path(os.environ['PZ_GAME']) / 'media/lua' / HANDCRAFT_SOURCE).read_bytes()
+        self.assertEqual(hashlib.sha256(native).hexdigest(), HANDCRAFT_SHA256,
+                         'Review native Handcraft stop ordering on changed source')
+        self.lua.globals().adapterActiveCraftBehavior(source.read_text(), native.decode('utf-8-sig'), client)
+
+    def test_active_single_craft_requires_started_paid_inputs_and_native_cancel_order(self):
+        self.active_craft(False)
+
+    def test_host_active_single_craft_requires_exact_started_receipt(self):
+        self.active_craft(True)

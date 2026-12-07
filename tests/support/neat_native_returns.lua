@@ -43,6 +43,7 @@ local modules={
 local loaded={}
 local adapterProof,adapterToken
 local transactionStates,nextTransaction={},0
+local craftReceipts={}
 function isClient()return neatFixtureClient==true end
 function isItemTransactionDone(id)return transactionStates[id]=='completed'end
 function isItemTransactionRejected(id)return transactionStates[id]=='rejected'end
@@ -84,10 +85,13 @@ function ISEntityUI.HandcraftStart(player,logic,force,queue)
   assert(script.item:getContainer()==player:getInventory(),'handcraft constructed before pickup')
  end
  logic.handcraftCreated=(logic.handcraftCreated or 0)+1
- local action=setmetatable({Type='ISHandcraftAction',character=player,logic=logic,craftRecipe=logic:getRecipe()},ISHandcraftAction)
- function action:setOnStart(fn,panel)self.onStartFunc=fn;self.onStartTarget=panel end
- function action:setOnComplete(fn,panel)self.onCompleteFunc=fn;self.onCompleteTarget=panel end
- function action:setOnCancel(fn,panel)self.onCancelFunc=fn;self.onCancelTarget=panel end
+ local action=setmetatable({Type='ISHandcraftAction',character=player,logic=logic,craftRecipe=logic:getRecipe(),
+  items=logic:getRecipeData():getAllInputItems(),craftStarted=false},ISHandcraftAction)
+ if not action.setOnStart then
+  function action:setOnStart(fn,panel)self.onStartFunc=fn;self.onStartTarget=panel end
+  function action:setOnComplete(fn,panel)self.onCompleteFunc=fn;self.onCompleteTarget=panel end
+  function action:setOnCancel(fn,panel)self.onCancelFunc=fn;self.onCancelTarget=panel end
+ end
  return action
 end
 ISTimedActionQueue={queues={}}
@@ -132,6 +136,7 @@ local function item(id,c)
  function t:getFullType()return 'Base.Hammer'end;function t:getModData()return self.data end
  function t:getWorldItem()return self.world end;function t:getUnequippedWeight()return 1 end
  function t:getIsCraftingConsumed()return false end
+ function t:setJobDelta(value)self.jobDelta=value end
  function t:getWorldXRotation()return self.rotation[1]end
  function t:getWorldYRotation()return self.rotation[2]end
  function t:getWorldZRotation()return self.rotation[3]end
@@ -181,7 +186,10 @@ local function fixture(single,ordinary)
   quantityInput={setText=function(self,text)self.text=text end},
   refreshAfterCraftBatch=function(self)self.refreshed=true end,updateCraftAction=function(self)self.updated=true end},NC_CraftActionPanel)
  if ordinary then panel.refreshAfterCraftBatch=nil;panel.updateCraftAction=nil end
- function logic:stopCraftAction(all)panel.stopAll=all==true;panel.stops=(panel.stops or 0)+1 end
+ function logic:stopCraftAction(all)
+  panel.stopAll=all==true;panel.stops=(panel.stops or 0)+1
+  panel.stopModes=panel.stopModes or {};panel.stopModes[#panel.stopModes+1]=all==true
+ end
  function logic:startCraftAction(action)self.startedAction=action end
  assert(not NC_VanillaInputTransfer.isDirectCraftEnabled(),'default progressive transfer was bypassed')
  if single then
@@ -276,7 +284,8 @@ function NeatNativeFixture.installAdapter(source)
   matchesNeatTransferBinding=function(action,stop)
    return action.stop==stop and not action.fixtureChangedNativeBinding
   end},
-  ActionQueueDefinitions={registerBehavior=function(name,value)
+  ActionQueueCraft={matchesHandcraftBinding=function(action)return not action.fixtureChangedNativeBinding end},
+  ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
    assert(name=='compat.neat-progressive-single');behavior=value
   end},ActionQueueOperations={}}
  local operations=PZSurvivorToolkit.ActionQueueOperations
@@ -286,6 +295,15 @@ function NeatNativeFixture.installAdapter(source)
   if not ok then error(result)end;return result
  end
  function operations.performNativeContinuation(action,fn,...)return fn(action,...)end
+ local acknowledgements=PZSurvivorToolkit.ActionQueueAcknowledgements
+ function acknowledgements.capture(action)
+  local receipt=craftReceipts[action]
+  local queue=action.character.queue
+  if receipt and receipt.native==action.action and queue.current==action and queue.queue[1]==action then return receipt end
+ end
+ function acknowledgements.state(action,receipt)
+  if acknowledgements.capture(action)==receipt then return receipt.state end
+ end
  local adapter=assert(loadstring(source,'@ActionQueueNeatCraft.lua'))()
  assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
  assert(behavior);return behavior
@@ -429,6 +447,90 @@ function adapterActivePickupBehavior(source,client)
  for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
  assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player)
   and #f.player.queue.queue==1,'finished pickup created craft/returns or disturbed independent work')
+end
+function adapterActiveCraftBehavior(source,nativeSource,client)
+ neatFixtureClient=client
+ -- Execute the hash-pinned game's unchanged stop(), including its native
+ -- onCancel then onComplete order. Action construction/start and authority
+ -- receipts remain explicit doubles; no production controller is loaded.
+ assert(loadstring(nativeSource,'@ISHandcraftAction.lua'))()
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=NeatNativeFixture.startOrdinarySingle();NeatNativeFixture.pickup(f)
+ f.player.queue.current=f.barrier
+ local action=NeatNativeFixture.crossBarrier(f)
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ f.player.queue.queue[#f.player.queue.queue+1]=tail;f.player.queue.current=action
+ local function denied(message)
+  local contract=behavior.inspect(action)
+  assert(not contract or not contract.cancelOperation,message)
+ end
+ denied('waiting craft gained active cancellation before native start')
+ local native={started=true}
+ function native:isStarted()return self.started end
+ function native:finished()return false end
+ function native:isForceComplete()return false end
+ action.action=native;action.craftStarted=true
+ -- Native start owns an action logic distinct from the UI panel logic.
+ action.logic={getPlayer=function()return f.player end,getRecipe=function()return action.craftRecipe end,
+  getRecipeData=function()return f.panel.logic:getRecipeData()end}
+ action.onStartFunc(action.onStartTarget,action)
+ assert(f.panel.logic.startedAction==action)
+ local receipt={native=native,state='started'};craftReceipts[action]=receipt
+ local function allowed()
+  local contract=assert(behavior.inspect(action),'started ordinary craft lost its active contract')
+  assert(contract.cancelOperation and contract.interrupt=='audited-stop' and contract.callbacksSafe,
+   'paid started ordinary craft was not eligible for native stop')
+ end
+ allowed()
+ action.craftStarted=false;denied('craft without native start marker retained cancellation');action.craftStarted=true
+ native.started=false;denied('unstarted native craft retained cancellation');native.started=true
+ action.action=nil;denied('craft with no native allocation retained cancellation');action.action=native
+ action.fixtureChangedNativeBinding=true;denied('unsupported native binding retained active cancellation')
+ action.fixtureChangedNativeBinding=nil
+ action.force=true;denied('forced craft retained ordinary stop authority');action.force=nil
+ action.recipeItem=f.bagTool;denied('recipe-at-hand craft retained ordinary stop authority');action.recipeItem=nil
+ for _,name in ipairs({'onStartFunc','onCancelFunc','onCompleteFunc','onStartTarget','onCancelTarget','onCompleteTarget'})do
+  local original=action[name];action[name]=name:find('Func')and function()end or {}
+  denied('changed craft callback/target retained cancellation: '..name);action[name]=original
+ end
+ local recipe=action.craftRecipe;action.craftRecipe={}
+ denied('different craft recipe retained cancellation');action.craftRecipe=recipe
+ f.root.items[3]=nil;denied('lost paid material retained active craft cancellation');f.root.items[3]=f.consumed
+ f.consumed.container=f.bag;denied('moved paid material retained active craft cancellation');f.consumed.container=f.root
+ local consumed=f.consumed.getIsCraftingConsumed;f.consumed.getIsCraftingConsumed=function()return true end
+ denied('already-consumed material retained active craft cancellation');f.consumed.getIsCraftingConsumed=consumed
+ local inputs=action.items;action.items=list({f.bagTool,f.placed})
+ denied('incomplete action input snapshot retained cancellation');action.items=inputs
+ local data=action.logic.getRecipeData
+ action.logic.getRecipeData=function()return {getAllInputItems=function()return list({f.bagTool,f.placed})end}end
+ denied('lost live applied material retained cancellation');action.logic.getRecipeData=data
+ f.player.queue.current=tail;denied('noncurrent craft retained active cancellation');f.player.queue.current=action
+ local tailToken=tail.toolkitQueueOperation;tail.toolkitQueueOperation=action.toolkitQueueOperation
+ denied('craft with a same-token suffix retained singleton stop authority');tail.toolkitQueueOperation=tailToken
+ local copied=setmetatable({},getmetatable(action))
+ for key,value in pairs(action)do copied[key]=value end
+ assert(not behavior.matches(copied) and not behavior.inspect(copied),'copied craft inherited its enrollment receipt')
+ if client then
+  craftReceipts[action]=nil;denied('Host craft without Started authority retained cancellation');craftReceipts[action]=receipt
+  receipt.state='completed';denied('completed Host craft retained new stop permission');receipt.state='started'
+  receipt.native={};denied('stale Host allocation receipt retained cancellation');receipt.native=native
+ end
+ allowed()
+ local token=action.toolkitQueueOperation
+ f.player.queue.toolkitGroupCancel={action=action,token=token};token.toolkitCancelled=true
+ action:stop()
+ assert(action.stopped and f.panel.outputCancelCalls==1,'native onCancel did not execute exactly once')
+ assert(f.panel.stops==2 and f.panel.stopModes[1]==true and f.panel.stopModes[2]==false and f.panel.outputDone,
+  'native stop lost cancel-then-complete callback order')
+ assert(f.panel.craftTimes==nil and f.panel.progressiveCraftBatch==nil and f.panel.queuedCraftActions==nil
+  and f.panel.ncPendingTransferIds==nil and #f.panel.ncReturnEntries==0)
+ assert(f.root.items[1]==f.bagTool and f.root.items[2]==f.placed and f.root.items[3]==f.consumed,
+  'native craft cancellation lost paid inputs or ran recipe effects')
+ assert(table.remove(f.player.queue.queue,1)==action and f.player.queue.queue[1]==tail)
+ f.player.queue.current=tail
+ for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not NC_VanillaInputTransfer.isReturningInputs(f.player) and #f.player.queue.queue==1,
+  'active craft cancellation queued returns or disturbed independent work')
 end
 function singleCraftBarrier()
  local f=NeatNativeFixture.startSingle()

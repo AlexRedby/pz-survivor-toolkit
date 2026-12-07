@@ -99,6 +99,15 @@ local function wrapWait(action, record)
     end
 end
 
+local function craftOwnerMatches(action, batch)
+    return action.craftRecipe == batch.recipe
+        and action.onStartTarget == batch.panel and action.onCompleteTarget == batch.panel
+        and action.onCancelTarget == batch.panel
+        and action.onStartFunc == panelMethods.onHandcraftActionStart
+        and action.onCompleteFunc == panelMethods.onHandcraftActionComplete
+        and action.onCancelFunc == panelMethods.onHandcraftActionCancelled
+end
+
 local function enrollAction(batch, action)
     local kind = action.Type
     if kind == "ISInventoryTransferAction" then
@@ -111,12 +120,7 @@ local function enrollAction(batch, action)
             or action.onCompleteFunc ~= panelMethods.onNCInputTransfersReady
             or not waitArgsMatch(action.onCompleteArgs, batch.panel) then return false end
     elseif kind == "ISHandcraftAction" then
-        if getmetatable(action) ~= ISHandcraftAction or action.craftRecipe ~= batch.recipe
-            or action.onStartTarget ~= batch.panel or action.onCompleteTarget ~= batch.panel
-            or action.onCancelTarget ~= batch.panel
-            or action.onStartFunc ~= panelMethods.onHandcraftActionStart
-            or action.onCompleteFunc ~= panelMethods.onHandcraftActionComplete
-            or action.onCancelFunc ~= panelMethods.onHandcraftActionCancelled then return false end
+        if getmetatable(action) ~= ISHandcraftAction or not craftOwnerMatches(action, batch) then return false end
     else
         return false
     end
@@ -167,18 +171,20 @@ local function ordinaryInputs(panel)
         local input = inputs:get(index)
         if input:getResourceType() ~= ResourceType.Item or input:hasConsumeFromItem() then return end
     end
-    local items, itemTypes = {}, {}
-    local resources = {items = items, itemTypes = itemTypes, targets = {}}
+    local resources = {items = {}, itemTypes = {}, targets = {}}
+    local inputTypes = {}
     for index = 0, applied:size() - 1 do
         local item = applied:get(index)
         if not instanceof(item, "InventoryItem") then return end
         local container = item:getContainer()
         if not container or container:getType() == "floor" or item:getWorldItem() then return end
-        items[item:getID()], itemTypes[item:getFullType()] = true, true
+        local id, fullType = item:getID(), item:getFullType()
+        resources.items[id], resources.itemTypes[fullType] = true, true
+        inputTypes[id] = fullType
         Toolkit.ActionQueuePolicy.addContainerResources(resources, container)
         if resources.knownInputs == false then return end
     end
-    return recipe, resources
+    return recipe, resources, inputTypes
 end
 
 local function recordMatches(record, batch, action)
@@ -250,6 +256,44 @@ local function pickupCanFinish(batch)
     return false
 end
 
+local function exactCarriedInputs(items, batch)
+    if not items then return false end
+    local seen = {}
+    local root = batch.root
+    for index = 0, items:size() - 1 do
+        local item = items:get(index)
+        if not instanceof(item, "InventoryItem") then return false end
+        local id = item:getID()
+        if batch.inputTypes[id] ~= item:getFullType() or item:getContainer() ~= root
+            or root:getItemById(id) ~= item or item:getIsCraftingConsumed() then return false end
+        seen[id] = true
+    end
+    for id in pairs(batch.inputTypes) do
+        if not seen[id] then return false end
+    end
+    return true
+end
+
+local function craftCanStop(action, batch)
+    local nextAction = batch.list[2]
+    local craft = Toolkit.ActionQueueCraft
+    if nextAction and nextAction.toolkitQueueOperation == batch.token then return false end
+    if not action.craftStarted or not action.action or not action.action:isStarted()
+        or action.force or action.recipeItem or action.retriggerLastAction or action.onFailFunc or action.additionalTest
+        or not craft or not craft.matchesHandcraftBinding(action) or not craftOwnerMatches(action, batch) then return false end
+    if isClient() then
+        local acks = Toolkit.ActionQueueAcknowledgements
+        local receipt = acks and acks.capture(action)
+        if not receipt or acks.state(action, receipt) ~= "started" then return false end
+    end
+    local logic = action.logic
+    if not logic or logic:getPlayer() ~= batch.actor or logic:getRecipe() ~= batch.recipe
+        or batch.actor:getInventory() ~= batch.root then return false end
+    local data = logic:getRecipeData()
+    local applied = data and data:getAllInputItems()
+    return exactCarriedInputs(applied, batch) and (action.items == applied or exactCarriedInputs(action.items, batch))
+end
+
 local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
@@ -269,13 +313,15 @@ local function inspect(action, context)
         end
     end
     local allow = prepared or pickup == true
+    local startedCraft = active and record.kind == "ISHandcraftAction" and craftCanStop(action, batch)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
-        knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow,
+        knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft,
         cancelWaiting = allow, cancelAsOperation = true, forceCancel = record.forceCancel,
         preparationFinish = active and pickup == true,
-        -- Inventory transfers wait for their own native item transaction.
-        interrupt = prepared and "audited-stop" or nil}
+        -- The craft owns its native cancel and completion notifications.
+        -- Inventory transfers instead settle through their item transaction.
+        interrupt = (prepared or startedCraft) and "audited-stop" or nil}
 end
 
 function Neat.install()
@@ -310,13 +356,13 @@ function Neat.install()
     panelClass = class
     local start = class.startHandcraft
     class.startHandcraft = function(panel, force, quantity)
-        local recipe, resources
+        local recipe, resources, inputTypes
         if Toolkit.Settings.actionQueue() and not force and (quantity == nil or quantity == 1)
             and not panel.allCompatibleConsumables and not panel:isBatchCraftQueued()
             and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
-            recipe, resources = ordinaryInputs(panel)
+            recipe, resources, inputTypes = ordinaryInputs(panel)
         end
         if not recipe then return start(panel, force, quantity) end
         local actor, token = panel.player, {}
@@ -332,7 +378,8 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, root = actor:getInventory(), recipe = recipe, resources = resources, approaches = {}}
+                    state = state, root = actor:getInventory(), recipe = recipe,
+                    resources = resources, inputTypes = inputTypes, approaches = {}}
                 enroll(batch, first + 1, last)
             end
         end

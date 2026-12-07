@@ -21,6 +21,7 @@ local ids,state,authorityState,authority,previousAuthority,window,owner,logic,ta
 local evolvedRun
 local preparation,preparationToken,preparationPickups
 local pickupAction,pickupTrace
+local equipAttempts,equipRetryAt
 local preparationTokenRefs = {}
 local function tokenRef(token)
  local reference=preparationTokenRefs[token]
@@ -49,18 +50,20 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'end
+local function preparationCase()return case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'end
+local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return case()=='neat-cancel-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
-local function failure()return pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
+local function failure()return bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
-local function refreshSources(player)
+local function refreshSources(player,waitForSources)
  getPlayerInventory(player:getPlayerNum()):refreshBackpacks();getPlayerLoot(player:getPlayerNum()):refreshBackpacks()
  local containers=ISInventoryPaneContextMenu.getContainers(player)
  for _,id in ipairs(ids.bags)do
   local bag=assert(state.root:getItemById(id));local found=false
   for i=0,containers:size()-1 do if containers:get(i)==bag:getItemContainer()then found=true end end
+  if not found and waitForSources then return false end
   assert(found,'UI did not expose an equipped exact tool source')
  end
  if ids.placement then
@@ -70,6 +73,22 @@ local function refreshSources(player)
   if not containers:contains(floor)then containers:add(floor)end
  end
  state.containers=containers
+ return true
+end
+local function equipBodySources(player)
+ local worn=assert(state.root:getItemById(ids.bags[1]))
+ local held=assert(state.root:getItemById(ids.bags[2]))
+ local needsWear=player:getWornItem(worn:canBeEquipped())~=worn
+ local needsHold=player:getSecondaryHandItem()~=held
+ if not needsWear and not needsHold then return refreshSources(player,true)end
+ local now=getTimestampMs()
+ if now<equipRetryAt then return false end
+ assert(equipAttempts<3,'Neat body source bags did not settle in the exact worn/held slots')
+ -- Host may still be attaching the local player when a prepared bag is first visible.
+ if needsWear then ISInventoryPaneContextMenu.onWearItems({worn},player:getPlayerNum())end
+ if needsHold then ISInventoryPaneContextMenu.OnSecondWeapon({held},player:getPlayerNum())end
+ equipAttempts=equipAttempts+1;equipRetryAt=now+1000;idle=0
+ return false
 end
 local function emit(value)
  value.suite='craft-ui';value.kind=config.kind;value.mode=config.mode
@@ -113,12 +132,14 @@ local function request(command)
  end
 end
 Events.OnServerCommand.Add(function(module,command,value)
- local first=actions and actions[1]
- if module=='PZSurvivorToolkitActions'and command=='State'and failure()and first
-  and value.player==ids.playerId and value.transaction==first.toolkitNativeTransaction and value.kind==first.toolkitNativeKind then
-  local row={protocol=value.protocol,player=value.player,transaction=value.transaction,kind=value.kind,token=value.token,state=value.state}
-  outcomeTrace[#outcomeTrace+1]=row
-  print('[CRAFT_UI_TEST] OUTCOME '..JSON.encode({case=case(),receipt=row}));return
+ if module=='PZSurvivorToolkitActions'and command=='State'and value.kind=='ISHandcraftAction'and ids and failure()then
+  local first=actions and actions[1]or bodyCase()and queue().current
+  if first and value.player==ids.playerId and value.transaction==first.toolkitNativeTransaction
+   and value.kind==first.toolkitNativeKind then
+   local row={protocol=value.protocol,player=value.player,transaction=value.transaction,kind=value.kind,token=value.token,state=value.state}
+   outcomeTrace[#outcomeTrace+1]=row
+   print('[CRAFT_UI_TEST] OUTCOME '..JSON.encode({case=case(),receipt=row}));return
+  end
  end
  if module~='CraftUITest'then return end
  assert(command~='Failed',value.error)
@@ -358,7 +379,7 @@ local function observe()
    and current~=actions[#actions]then
    assert(stockCallbacks(current)and current:getDuration()==150 and not current.character:isTimedActionInstant(),
     'Neat stock callbacks or duration differ')
-   if preparationComplete()then
+   if preparationComplete()or bodyCase()then
     assert(preparation and current.toolkitQueueOperation==preparationToken,'Neat body escaped observed preparation group')
     preparation.bodyToken=tokenRef(current.toolkitQueueOperation)
    end
@@ -436,7 +457,7 @@ local function intervene()
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
   return
  end
- if preparationCase()then
+ if preparationCase()and not (bodyCase()and preparation)then
   if interrupted or preparation then return end
   -- A real paid pickup must be visible at its exact endpoint before editing.
   -- Do not lengthen the one-tick wait or replace its native continuation.
@@ -463,7 +484,7 @@ local function intervene()
   preparation={groupToken=tokenRef(preparationToken),pickupTokens=pickupTokens,
    waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
    completedPickupIds=sorted(completed),waitCurrent=current==wait,waitType=wait.Type,bodyAbsent=#actions==0}
-  if preparationComplete()then return end
+  if preparationComplete()or bodyCase()then return end
   local allowed,reason,decision=Toolkit.ActionQueue.cancelOperation(queue(),wait)
   if not allowed then
    local waitContract, binding = Toolkit.ActionQueueDefinitions.inspect(wait)
@@ -488,7 +509,25 @@ local function intervene()
     poolPhaseProof={secondAllocatedAtRequest=false,observedBeforeSecondAllocation=false}
     request('RemovePool')
    elseif enabled then
+    if bodyCase()then
+     local expected={};for _,id in ipairs(ids.materials)do expected[id]=true end
+     for _,meta in ipairs(ids.toolMeta)do expected[meta.id]=true end
+     local applied={}
+     assert(first.items,'Neat body has no real canonical input allocation')
+     for index=0,first.items:size()-1 do
+      local item=first.items:get(index)
+      assert(item and expected[item:getID()]and item:getContainer()==state.root
+       and state.root:getItemById(item:getID())==item,'Neat body input is not the canonical exact root item')
+      applied[item:getID()]=true
+     end
+     local actual,wanted=sorted(applied),sorted(expected)
+     assert(#actual==#wanted,'Neat body input allocation differs')
+     for index,id in ipairs(wanted)do assert(actual[index]==id,'Neat body canonical input identity differs')end
+     assert(preparation.bodyToken==tokenRef(first.toolkitQueueOperation),'Neat body group differs before cancellation')
+     preparation.bodyInputIds=actual;preparation.canonicalInputsAtRoot=true
+    end
     local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),first);assert(allowed,reason)
+    if bodyCase()then preparation.cancelAllowed=allowed end
    else first:forceStop()end
   end
  end
@@ -600,7 +639,7 @@ local function finish()
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
    end
    value.preparation=preparation
-   assert(not stockReturnSeen and #actions==0,'Neat cancellation started body or automatic returns')
+   assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')
   end
   if pool()then
    assert(poolPhaseProof.observedBeforeSecondAllocation,'UI shared-pool prestart removal gate was not reached')
@@ -694,13 +733,17 @@ require('QueuePreflight').onTick(Events,function()
    state=state or Fixture.resolve(player,ids)
    if not state or not state.containers then return end
    if sandwich()then phase='ui';return end
+   if bodyCase()then equipAttempts=0;equipRetryAt=0;idle=0;phase='equip';return end
    ISInventoryPaneContextMenu.onWearItems({state.root:getItemById(ids.bags[1])},player:getPlayerNum())
    ISInventoryPaneContextMenu.OnSecondWeapon({state.root:getItemById(ids.bags[2])},player:getPlayerNum())
    phase='equip';return
   end
   if phase=='equip'then
    if #queue().queue>0 or player:hasTimedActions()or idle<10 then return end
-   refreshSources(player);phase='ui';return
+   if bodyCase()then
+    if not equipBodySources(player)then return end
+   else refreshSources(player)end
+   phase='ui';return
   end
   if phase=='ui'then
    if joined and not actorStarted then return end
@@ -726,7 +769,7 @@ require('QueuePreflight').onTick(Events,function()
      end
      enqueueReader(player);idle=0;return
     end
-    if failure()and not preparationCase()and config.kind=='mp'then
+    if failure()and (not preparationCase()or bodyCase())and config.kind=='mp'then
      if #outcomeTrace<2 then return end
      assert(#outcomeTrace==2 and outcomeTrace[1].state=='started','UI native State lifecycle differs')
     end
