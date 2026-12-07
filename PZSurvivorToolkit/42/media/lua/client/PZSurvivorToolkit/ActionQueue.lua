@@ -166,7 +166,7 @@ function Queue.cancelOperation(queue, action, expected)
     if decision.first ~= first or decision.last ~= last then return false, "unavailable" end
     if decision.mode == "finish-current-craft" then
         local neat = Toolkit.ActionQueueNeatCraft
-        local request = neat and neat.requestStopAfterFirst
+        local request = neat and neat.requestStopAfterCraft
         local proof = require "PZSurvivorToolkit/SourceProof"
         if proof.closure(request, "ActionQueueNeatCraft.lua") and request(queue, action, decision) then return true end
         return false, "unavailable"

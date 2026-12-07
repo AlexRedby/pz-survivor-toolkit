@@ -17,7 +17,8 @@ BODY_CASE = 'neat-cancel-body'
 WAITING_CASE = 'neat-cancel-waiting'
 BATCH_WAITING_CASE = 'neat-cancel-batch-waiting'
 BATCH_AFTER_CASE = 'neat-cancel-batch-after-first'
-BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, BATCH_AFTER_CASE]
+BATCH_LATER_CASE = 'neat-cancel-batch-later'
+BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, BATCH_AFTER_CASE, BATCH_LATER_CASE]
 MOVE_WAITING_CASE = 'neat-move-waiting'
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
@@ -36,7 +37,7 @@ WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'c
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
 CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
-COUNTS = {case: 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
+COUNTS = {case: 3 if case == BATCH_LATER_CASE else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
 MODS = craft.MODS + ['NeatUI_Framework', 'Neat_Crafting', 'Project_Cook']
@@ -375,8 +376,8 @@ def _case(selection, case, row, prep, receipt, removal=None):
         return _evolved_case(selection, row, prep, receipt)
     if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, BATCH_WAITING_CASE):
         return _preparation_case(selection, row, prep, receipt, case)
-    if case == BATCH_AFTER_CASE:
-        return _batch_after_case(selection, row, prep, receipt)
+    if case in (BATCH_AFTER_CASE, BATCH_LATER_CASE):
+        return _batch_after_case(selection, row, prep, receipt, case)
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
@@ -769,17 +770,20 @@ def _operation_click(header=True):
     return dict(source='ActionQueuePanel.operation', header=header, pressCaptured=True, releaseAccepted=True)
 
 
-def _batch_after_case(selection, row, prep, receipt):
-    if not _prepared_valid(prep, BATCH_AFTER_CASE):
+def _batch_after_case(selection, row, prep, receipt, case=BATCH_AFTER_CASE):
+    later = case == BATCH_LATER_CASE
+    completed = 2 if later else 1
+    if not _prepared_valid(prep, case):
         return ['Neat batch cancellation preparation differs'], None
     issues = []
     tools = sorted(meta['id'] for meta in prep['toolMeta'])
     proof = row.get('preparation')
     batch = proof.get('batch') if type(proof) is dict else None
-    first = batch.get('firstMaterial') if type(batch) is dict else None
+    first = batch.get('activeMaterial' if later else 'firstMaterial') if type(batch) is dict else None
     if (type(first) is not int or first not in prep['materials'] or type(batch) is not dict
-            or set(batch) != {'firstMaterial', 'inputIds', 'progress', 'nativeContinued', 'performFinish',
-                              'completeFinish', 'succeeded', 'tailPending', 'canonicalInputsAtRoot', 'outputMode', 'operationClick'}):
+            or set(batch) != {'activeMaterial' if later else 'firstMaterial', 'inputIds', 'progress', 'nativeContinued', 'performFinish',
+                              'completeFinish', 'succeeded', 'tailPending', 'canonicalInputsAtRoot', 'outputMode', 'operationClick'}
+                              | ({'iteration', 'sameOperation', 'readerEnqueuedWhileSecondCurrent', 'previous'} if later else set())):
         return ['Neat batch first applied input proof differs'], None
     if (not craft._matches(batch, dict(inputIds=sorted([first] + tools), nativeContinued=True,
                                        performFinish=1, completeFinish=int(selection['kind'] == 'sp'),
@@ -787,32 +791,49 @@ def _batch_after_case(selection, row, prep, receipt):
                                        operationClick=_operation_click(header=False)))
             or not _number(batch.get('progress')) or not 0 < batch['progress'] <= .25
             or not craft._same(row.get('interruptionProgress'), batch.get('progress'))):
-        issues.append('Neat batch first native iteration was stopped, replaced or replayed')
+        issues.append('Neat batch active native iteration was stopped, replaced or replayed')
+    spent = [first]
+    if later:
+        previous = batch.get('previous')
+        if (type(previous) is not dict or set(previous) != {'material', 'inputIds', 'progress', 'performFinish',
+                                                         'completeFinish', 'succeeded', 'consumedBeforeCancel', 'outputId'}
+                or type(previous.get('material')) is not int or previous['material'] not in prep['materials']
+                or previous['material'] == first or type(previous.get('outputId')) is not int):
+            return ['Neat later batch first native payment proof differs'], None
+        spent.append(previous['material'])
+        if (not craft._matches(batch, dict(iteration=2, sameOperation=True, readerEnqueuedWhileSecondCurrent=True))
+                or not craft._matches(previous, dict(inputIds=sorted([previous['material']] + tools),
+                                                      performFinish=1, completeFinish=int(selection['kind'] == 'sp'),
+                                                      succeeded=True, consumedBeforeCancel=True))
+                or not _number(previous.get('progress')) or not 0 < previous['progress'] <= .25
+                or not craft._ids(row.get('outputIds'), completed)
+                or previous['outputId'] not in row['outputIds']):
+            issues.append('Neat later batch lost the completed first iteration or independent tail admission')
     # The prepared wait and native body retain the same admitted operation.
     body_proof = dict(proof)
     body_proof.pop('batch', None)
     body_proof.update(bodyInputIds=batch['inputIds'], canonicalInputsAtRoot=batch.get('canonicalInputsAtRoot'))
     issues.extend(_body_proof(prep, body_proof, tools, input_ids=sorted([first] + tools)))
-    states = [dict(meta, state='spent' if meta['id'] == first else 'surviving') for meta in prep['materialMeta']]
-    expected = dict(requested=2, actions=1, progressIds=[1], callbacksUnchanged=True, callbackSafe=True,
+    states = [dict(meta, state='spent' if meta['id'] in spent else 'surviving') for meta in prep['materialMeta']]
+    expected = dict(requested=COUNTS[case], actions=completed, progressIds=list(range(1, completed + 1)), callbacksUnchanged=True, callbackSafe=True,
                     callbackClass='NC_CraftActionPanel', nativeDuration=150, localDeferrals=0,
-                    sharedPerformCount=1, sharedCompleteCount=int(selection['kind'] == 'sp'),
+                    sharedPerformCount=completed, sharedCompleteCount=completed * int(selection['kind'] == 'sp'),
                     ownerIdle=True, remaining=0, pickupIds=tools, returnIds=tools, returnsBeforeRead=False,
                     stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
-                    materialIds=prep['materials'], consumed=1, outputs=1, materialStates=states,
+                    materialIds=prep['materials'], consumed=completed, outputs=completed, materialStates=states,
                     sparePlanks=prep['sparePlanks'], resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
                     toolsReturned=2, bookId=prep['book'], tailRead=True, tailProgress=True,
                     tokenCancelled=False, playerId=prep['playerId'], interrupted=True, status='passed', reason=None)
     if not craft._matches(row, expected):
-        issues.append('Neat batch cancellation changed exact first payment, stock returns or independent reader')
-    keys = _receipt_keys(BATCH_AFTER_CASE)
-    if set(receipt) != keys | {'case'} or receipt.get('case') != BATCH_AFTER_CASE or not craft._matches(row, {k: receipt.get(k) for k in keys}):
+        issues.append('Neat batch cancellation changed exact payment, stock returns or independent reader')
+    keys = _receipt_keys(case)
+    if set(receipt) != keys | {'case'} or receipt.get('case') != case or not craft._matches(row, {k: receipt.get(k) for k in keys}):
         issues.append('Neat batch cancellation authority differs from client')
     output = row.get('outputIds')
-    if (not craft._ids(output, 1) or not craft._ids(prep['materials'] + prep['bags'] + tools + [prep['book']]
+    if (not craft._ids(output, completed) or not craft._ids(prep['materials'] + prep['bags'] + tools + [prep['book']]
             + prep['baselineOutputIds'] + [meta['id'] for meta in prep['sparePlanks']] + (output or []))):
-        issues.append('Neat batch cancellation output is not one new exact identity')
-    issues.extend(_failure(selection, BATCH_AFTER_CASE, row, prep))
+        issues.append('Neat batch cancellation outputs are not new exact identities')
+    issues.extend(_failure(selection, case, row, prep))
     return issues, None
 
 
@@ -927,30 +948,36 @@ def _failure(selection, case, row, prep):
             or type(row.get('tailProgress')) is not bool or row.get('tailRead') is not row.get('tailProgress')
             or (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0)):
         issues.append('Craft UI intervention/reader/actor proof differs: ' + case)
-    first = row.get('preparation', {}).get('batch', {}).get('firstMaterial') if case == BATCH_AFTER_CASE else None
-    states = [dict(meta, state='spent' if case == BATCH_AFTER_CASE and meta['id'] == first else
+    batch = row.get('preparation', {}).get('batch', {}) if case in (BATCH_AFTER_CASE, BATCH_LATER_CASE) else {}
+    spent = ([batch.get('activeMaterial'), batch.get('previous', {}).get('material')] if case == BATCH_LATER_CASE else
+             [batch.get('firstMaterial')] if case == BATCH_AFTER_CASE else [])
+    states = [dict(meta, state='spent' if meta['id'] in spent else
                    'removed' if case in POOL_CASES else 'surviving') for meta in prep['materialMeta']]
     if (not craft._matches(row, dict(materialStates=states, sparePlanks=prep['sparePlanks']))
             or type(row.get('tokenCancelled')) is not bool
-            or selection['mode'] == 'toolkit' and row['tokenCancelled'] is not (case != BATCH_AFTER_CASE)):
+            or selection['mode'] == 'toolkit' and row['tokenCancelled'] is not (case not in (BATCH_AFTER_CASE, BATCH_LATER_CASE))):
         issues.append('Craft UI exact surviving material evidence differs: ' + case)
     trace = row.get('outcomeTrace')
     if selection['kind'] == 'sp':
         if not craft._same(trace, []):
             issues.append('SP craft UI cannot claim remote native State receipts: ' + case)
-    elif type(trace) is not list or len(trace) != 2:
+    elif type(trace) is not list or len(trace) != (4 if case == BATCH_LATER_CASE else 2):
         issues.append('Craft UI native State lifecycle missing/duplicated: ' + case)
     else:
-        for entry, state in zip(trace, ('started', 'completed' if case in POOL_CASES or case == BATCH_AFTER_CASE else 'canceled')):
+        for entry, state in zip(trace, ('started', 'completed' if case in POOL_CASES or case in (BATCH_AFTER_CASE, BATCH_LATER_CASE) else 'canceled')
+                                * (2 if case == BATCH_LATER_CASE else 1)):
             if (type(entry) is not dict or set(entry) != craft.STATE_KEYS
                     or not craft._matches(entry, dict(protocol=1, player=prep['playerId'], kind='ISHandcraftAction', state=state))
                     or type(entry.get('transaction')) is not int or not -128 <= entry['transaction'] <= 127
                     or entry['transaction'] == 0 or type(entry.get('token')) is not str
                     or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', entry['token'])):
                 issues.append('Craft UI native State identity/order differs: ' + case)
-        if (all(type(entry) is dict for entry in trace)
-                and any(not craft._same(trace[0].get(key), trace[1].get(key)) for key in craft.STATE_KEYS - {'state'})):
-            issues.append('Craft UI terminal State does not match its started transaction/token: ' + case)
+        for start in range(0, len(trace), 2):
+            if (all(type(entry) is dict for entry in trace[start:start + 2])
+                    and any(not craft._same(trace[start].get(key), trace[start + 1].get(key)) for key in craft.STATE_KEYS - {'state'})):
+                issues.append('Craft UI terminal State does not match its started transaction/token: ' + case)
+        if case == BATCH_LATER_CASE and all(type(entry) is dict for entry in trace) and trace[0].get('token') == trace[2].get('token'):
+            issues.append('Neat later batch native State identities were replayed')
     return issues
 
 

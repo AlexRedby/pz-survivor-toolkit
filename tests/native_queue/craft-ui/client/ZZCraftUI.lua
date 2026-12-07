@@ -167,6 +167,12 @@ end
 Events.OnServerCommand.Add(function(module,command,value)
  if module=='PZSurvivorToolkitActions'and command=='State'and value.kind=='ISHandcraftAction'and ids and failure()then
   local first=actions and actions[1]or bodyCase()and queue().current
+  if BatchCancel.later(case())then
+   first=queue().current
+   for _,action in ipairs(actions or {})do
+    if value.transaction==action.toolkitNativeTransaction and value.kind==action.toolkitNativeKind then first=action;break end
+   end
+  end
   if first and value.player==ids.playerId and value.transaction==first.toolkitNativeTransaction
    and value.kind==first.toolkitNativeKind then
    local row={protocol=value.protocol,player=value.player,transaction=value.transaction,kind=value.kind,token=value.token,state=value.state}
@@ -654,8 +660,9 @@ local function enqueue(player)
     assert(moveRun.independent and moveRun.independent.toolkitQueueOperation~=preparationToken
      and moveRun.independent.toolkitQueueOperation~=tail.toolkitQueueOperation,'shelf independent tail operation missing')
    end
-   if not waitingCase()and not beforeReading()then enqueueReader(player)end
-   assert(tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
+   -- Stock appends subsequent iterations; add the later-case reader only after the second is current.
+   if not waitingCase()and not beforeReading()and not BatchCancel.later(case())then enqueueReader(player)end
+   assert(BatchCancel.later(case())or tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
    if moveCase()then
     moveRun.transfers={}
     for _,meta in ipairs(ids.toolMeta)do
@@ -1081,7 +1088,7 @@ local function intervene()
    pickupTokens[#pickupTokens+1]={id=id,token=preparationPickups[id]}
   end
   preparation={groupToken=tokenRef(preparationToken),pickupTokens=pickupTokens,
-   waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
+   waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tail and tokenRef(tail.toolkitQueueOperation)or nil,
    completedPickupIds=sorted(completed),waitCurrent=current==wait,waitType=wait.Type,bodyAbsent=#actions==0}
   if preparationComplete()or bodyCase()or BatchCancel.after(case())then return end
   local allowed,reason,decision=Toolkit.ActionQueue.cancelOperation(queue(),wait)
@@ -1097,6 +1104,15 @@ local function intervene()
  end
  if not failure()then return end
  local first=actions[1]
+ if BatchCancel.later(case())then
+  if #actions==1 and queue().current==first and first:isStarted()and first:getJobDelta()>0 then
+   BatchCancel.trackFirst(queue(),first,ids,state,owner)
+  end
+  first=actions[2]
+  if first and queue().current==first and not tail then
+   enqueueReader(getPlayer());preparation.tailToken=tokenRef(tail.toolkitQueueOperation)
+  end
+ end
  if not first then return end
  if not interrupted and queue().current==first and first.craftStarted==true and first:isStarted()and first:getJobDelta()>0 then
   local ack=config.kind=='mp'and Toolkit.ActionQueueAcknowledgements.capture(first)
@@ -1109,7 +1125,9 @@ local function intervene()
     request('RemovePool')
    elseif enabled then
     if BatchCancel.after(case())then
-     preparation.batch=BatchCancel.cancelFirst(queue(),first,ids,state,tail,owner)
+     if BatchCancel.later(case())then
+      preparation.batch=BatchCancel.cancelLater(queue(),first,ids,state,tail,owner,config.kind)
+     else preparation.batch=BatchCancel.cancelFirst(queue(),first,ids,state,tail,owner)end
      preparation.cancelAllowed=true
      return
     end
@@ -1169,7 +1187,7 @@ local function advance(retain)
  interrupted,interruptionProgress=nil,nil
  removal,poolPhaseProof,manualMaterialIds,manualMaterialIdsAfterRemoval=nil,nil,nil,nil
  secondAllocated,secondStarted=false,false
- outcomeTrace={};tailProgress=false;evolvedRun=nil
+ outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset()
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil
@@ -1246,8 +1264,8 @@ local function finish()
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
    end
    value.preparation=preparation
-   if case()=='neat-cancel-batch-after-first'then
-    assert(stockReturnSeen and #actions==1,'Neat batch cancellation lost stock returns or started second body')
+   if case()=='neat-cancel-batch-after-first'or case()=='neat-cancel-batch-later'then
+    assert(stockReturnSeen and #actions==(case()=='neat-cancel-batch-later'and 2 or 1),'Neat batch cancellation lost stock returns or started second body')
    else assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
   end
   if pool()then
@@ -1382,8 +1400,8 @@ require('QueuePreflight').onTick(Events,function()
      enqueueReader(player);idle=0;return
     end
     if failure()and (not preparationCase()or bodyCase()or BatchCancel.after(case()))and config.kind=='mp'then
-     if #outcomeTrace<2 then return end
-     assert(#outcomeTrace==2 and outcomeTrace[1].state=='started','UI native State lifecycle differs')
+     if #outcomeTrace<(BatchCancel.later(case())and 4 or 2)then return end
+     assert(#outcomeTrace==(BatchCancel.later(case())and 4 or 2) and outcomeTrace[1].state=='started','UI native State lifecycle differs')
     end
     request('Verify');phase='receipt'
    end

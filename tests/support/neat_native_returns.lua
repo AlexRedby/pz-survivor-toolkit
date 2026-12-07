@@ -389,10 +389,10 @@ function adapterBatchCancellation(source,client)
  local receipt={native=native,state='started'};craftReceipts[action]=receipt
  assert(behavior.inspect(action).interrupt=='finish-step','first iteration did not offer to finish')
  local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
- assert(not adapter.requestStopAfterFirst(queue,action,{allowed=true,first=1,last=1,snapshot={}}),
+ assert(not adapter.requestStopAfterCraft(queue,action,{allowed=true,first=1,last=1,snapshot={}}),
   'stale decision requested cancellation')
- assert(adapter.requestStopAfterFirst(queue,action,decision))
- assert(not adapter.requestStopAfterFirst(queue,action,decision) and behavior.inspect(action).finishRequested)
+ assert(adapter.requestStopAfterCraft(queue,action,decision))
+ assert(not adapter.requestStopAfterCraft(queue,action,decision) and behavior.inspect(action).finishRequested)
  assert(not action.toolkitQueueOperation.toolkitCancelled and queue.current==action and queue.queue[2]==tail
   and f.panel.craftTimes==2 and f.root.items[3]==f.consumed,'request prematurely touched active work')
  -- Model native recipe payment. Run the exact Neat completion callback;
@@ -414,6 +414,60 @@ function adapterBatchCancellation(source,client)
  assert(#returns==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed,
   'native early finish lost the original tool destinations')
  assert(f.root.items[4]==remaining and f.root.items[5]==output and #queue.queue==0)
+end
+function adapterLaterBatchCancellation(source)
+ neatFixtureClient=true
+ local behavior,adapter=NeatNativeFixture.installAdapter(source)
+ local toolkit=PZSurvivorToolkit
+ toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
+ local f=fixture(true,true,{quantity=3})
+ local queue=f.player.queue
+ toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local first=NeatNativeFixture.crossBarrier(f);queue.current=first
+ first.onStartFunc(first.onStartTarget,first)
+ local token=first.toolkitQueueOperation
+ local firstOutput=item(4,f.root)
+ local secondInput=item(5,f.root)
+ local thirdInput=item(6,f.root)
+ f.root.items[3]=nil;f.consumed.container=nil
+ f.scripts[3].item=secondInput
+ local applied=list({f.bagTool,f.placed,secondInput})
+ f.panel.logic:getRecipeData().getAllInputItems=function()return applied end
+ local earlier={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=earlier
+ first.onCompleteFunc(f.panel)
+ assert(f.panel.craftTimes==2 and f.panel.logic.handcraftCreated==1 and queue.queue[2]==earlier
+  and queue.queue[3].Type=='NC_InputTransferWait','stock continuation changed independent queue order')
+ table.remove(queue.queue,1);table.remove(queue.queue,1)
+ local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
+ local ready=queue.queue[1];queue.current=ready;ready:perform();table.remove(queue.queue,1)
+ local second=queue.queue[1];queue.current=second
+ assert(second~=first and second.toolkitQueueOperation==token and second.items==applied
+  and f.panel.logic.handcraftCreated==2,'later craft was not rebound to its concrete inputs')
+ second.onStartFunc(second.onStartTarget,second)
+ second.action={isStarted=function()return true end};second.craftStarted=true
+ local receipt={native=second.action,state='started'};craftReceipts[second]=receipt
+ assert(behavior.inspect(second).interrupt=='finish-step' and behavior.inspect(second).items[5]
+  and not behavior.inspect(second).items[3],'later craft still describes the first allocation')
+ second.items=list({f.bagTool,f.placed,thirdInput})
+ assert(not behavior.inspect(second).cancelOperation,'admitted a substituted later input')
+ second.items=applied
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=tail
+ assert(adapter.requestStopAfterCraft(queue,second,{allowed=true,first=1,last=1,snapshot=queue.queue}))
+ assert(not token.toolkitCancelled and f.root.items[5]==secondInput)
+ local secondOutput=item(7,f.root)
+ f.root.items[5]=nil;secondInput.container=nil;receipt.state='completed'
+ second.onCompleteFunc(f.panel)
+ assert(not f.panel.progressiveCraftBatch and not f.panel.craftTimes
+  and f.panel.logic.handcraftCreated==2 and queue.queue[2]==tail and #queue.queue==2)
+ assert(f.root.items[4]==firstOutput and f.root.items[7]==secondOutput and f.root.items[6]==thirdInput)
+ assert(NC_VanillaInputTransfer.isReturningInputs(f.player))
+ table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
+ assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
 function adapterShelfReturnDeferral(source)
  local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)
