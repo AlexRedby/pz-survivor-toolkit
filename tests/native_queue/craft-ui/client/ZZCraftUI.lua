@@ -3,7 +3,7 @@ require 'ISUI/Crafting/ISHandcraftWindow'
 require 'Neat_Crafting/NC_CraftActionPanel'
 require 'Project_Cook/PJCK_Window'
 local Fixture=require 'QueueCraftUIFixture'
-local Shelf=require 'QueueCraftUIShelf'
+local Shelf=require 'QueueCraftUIBorrowedSource'
 local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
@@ -232,8 +232,9 @@ local function shelfTransferSample(action,stage,succeeded)
 end
 local function canonicalShelfBook()
  local book=state.root:getItemById(ids.book)
- if not book then return end
- assert(book:getFullType()=='Base.BookCarpentry1'and book:getContainer()==state.root,'shelf canonical root book changed')
+ -- getItemById also sees items inside the worn bag before native pickup.
+ if not book or book:getContainer()~=state.root then return end
+ assert(book:getFullType()=='Base.BookCarpentry1','canonical borrowed book type changed')
  state.book=book;return book
 end
 local function sealShelfReturn()
@@ -282,6 +283,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
     local proof=moveRun.shelfProof
     proof.returnOriginalAtAdmission=returnUnchanged()and action.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
     proof.returnAfterRead=moveRun.reading.resumed.performFinish==1
+    if proof.bagSource then proof.bagSource.wornAtReturn=Shelf.present(state.shelf,getPlayer())end
    elseif action==moveRun.independent then
     moveRun.shelfProof.independentStarts=moveRun.shelfProof.independentStarts+1
     moveRun.shelfProof.independentAfterRead=moveRun.reading.resumed.performFinish==1
@@ -309,6 +311,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
    if shelfCase()then
     local shelfProof=moveRun.shelfProof
     shelfProof.returnOriginalAtResume=returnUnchanged()and moveRun.bookReturn.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
+    if shelfProof.bagSource then shelfProof.bagSource.wornAtResume=Shelf.present(state.shelf,getPlayer())end
     local view=Toolkit.ActionQueueSettlement.operationState(moveRun.current)
     for _,loan in ipairs(view and view.borrowings or{})do
      if loan.id==ids.book and loan.fullType=='Base.BookCarpentry1'and loan.state=='active'then shelfProof.borrowingObserved=true end
@@ -484,16 +487,22 @@ local function enqueue(player)
       local proof={producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem',sourceBound=true,pickup={begin=0,finish=0,succeeded=true},
        putback={begin=0,finish=0,succeeded=true},returnOriginalAtAdmission=false,returnAfterRead=false,independentStarts=0,intervention=false}
       moveRun.shelfProof=proof;moveRun.reading.shelf=proof
+      if Shelf.bagCase(case())then
+       assert(Shelf.present(state.shelf,player),'native literature source is not the directly worn bag')
+       proof.bagSource={id=state.shelf:getID(),location=ids.shelf.location,wornAtStart=true}
+      end
       state.book:setAlreadyReadPages(ids.reading.initialPages);player:setAlreadyReadPages(state.book:getFullType(),ids.reading.initialPages)
       ISInventoryPaneContextMenu.onLiteratureItems({state.book},player:getPlayerNum())
       for _,action in ipairs(queue().queue)do
        if action.Type=='ISReadABook'and action.item==state.book then moveRun.current=action
        elseif action.Type=='ISInventoryTransferAction'and action.item==state.book then
         if action.destContainer==state.root then moveRun.bookPickup=action
-        elseif action.srcContainer==state.root and action.destContainer==state.shelf:getContainer()then moveRun.bookReturn=action end
+        elseif action.srcContainer==state.root and action.destContainer==Shelf.container(state.shelf)then moveRun.bookReturn=action end
        end
       end
       assert(moveRun.current and moveRun.bookPickup and moveRun.bookReturn,'native shelf producer omitted exact pickup/read/return')
+      assert(moveRun.bookPickup.srcContainer==Shelf.container(state.shelf)and moveRun.bookPickup.destContainer==state.root,
+       'native borrowed book pickup source changed')
       assert(moveRun.current.minutesPerPage==2.0 and moveRun.current.maxTime>1,'native shelf reader duration changed')
       local action=moveRun.bookReturn;local group=assert(action.queueList[1])
       assert(#action.queueList==1 and #group.items==1 and group.items[1]==state.book,'native shelf return is not singleton')
@@ -620,7 +629,7 @@ local function observe()
    if shelfCase()and moveRun.shelfProof.intervention then
     local proof=moveRun.shelfProof;local variant=ids.shelf.variant
     if variant~='normal'and not proof.interventionObserved then
-     local present=Shelf.present(state.shelf);local room=present and state.shelf:getContainer():hasRoomFor(getPlayer(),state.book)
+     local present=Shelf.present(state.shelf,getPlayer());local room=present and Shelf.container(state.shelf):hasRoomFor(getPlayer(),state.book)
      if variant=='unavailable'and not present and not room then
       proof.interventionObserved=true;proof.interventionWhileReading=queue().current==moveRun.resumed and moveRun.resumed:isStarted()
      end
@@ -785,6 +794,7 @@ local function moveWaiting()
     and not moveRun.bookReturn.action and not moveRun.bookReturn:isStarted()and returnUnchanged(),
     'shelf native return or independent tail changed before promotion')
    moveRun.shelfProof.returnOriginalAtMove=true
+   if moveRun.shelfProof.bagSource then moveRun.shelfProof.bagSource.wornAtMove=Shelf.present(state.shelf,getPlayer())end
   end
   local members,wait={},nil
   for index,action in ipairs(preparationMembers)do
@@ -1033,7 +1043,7 @@ local function intervene()
  end
 end
 local function advance(retain)
- previousCleanupIds=retain and {} or (ids.shelf and ids.shelf.variant=='normal'and {}or {authority.bookId})
+ previousCleanupIds=retain and {} or (ids.shelf and ids.shelf.variant=='normal'and not ids.shelf.bag and {}or {authority.bookId})
  if ids.shelf then previousCleanupIds[#previousCleanupIds+1]=ids.shelf.tail end
  if not retain then for _,id in ipairs(authority.outputIds)do previousCleanupIds[#previousCleanupIds+1]=id end end
  previousBagIds=ids.bags
@@ -1271,7 +1281,17 @@ require('QueuePreflight').onTick(Events,function()
     end
     request('Verify');phase='receipt'
    end
-  elseif phase=='receipt'and authority then finish()end
+  elseif phase=='receipt'and authority then
+   if ids.shelf and ids.shelf.bag then
+    moveRun.bagReceiptAt=moveRun.bagReceiptAt or getTimestampMs()
+    local endpoint=Fixture.wornBookEndpoint(player,ids)
+    local matches=endpoint.bookCount==1 and endpoint.sourceBagId==ids.shelf.bag
+      and endpoint.sourceWorn and endpoint.sourceCount==1 and endpoint.rootCount==0
+    if not matches and getTimestampMs()-moveRun.bagReceiptAt<2500 then return end
+    moveRun.shelfProof.clientEndpoint=endpoint
+   end
+   finish()
+  end
  end)
  if not ok then print('[QUEUE_TEST] FAIL craft UI '..tostring(problem));done=true end
 end)

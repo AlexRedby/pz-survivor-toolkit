@@ -2523,7 +2523,7 @@ local function moveConflict(queue, member, crossed, crossedLast, capacityCheck, 
     local target = sharedWorldTarget(member, crossed, context)
     if target then return "move_dependent", target end
     -- This exact return follows the resumed book. The waiting craft already
-    -- fits with the book carried, and native admission owns the shelf later.
+    -- fits with the book carried, and native admission checks its destination later.
     local retained = capacityCheck.retainedReadingReturn
     if retained and (member == retained or crossed == retained) then return end
     local capacity = transferCapacityConflict(queue, member, crossed, crossedLast, capacityCheck, context)
@@ -2609,14 +2609,17 @@ local function stableWaitingPreemption(queue, first, last, context)
         local groups = returned.queueList
         local settlement = Toolkit.ActionQueueSettlement
         local ownsReturn = settlement and settlement.canWaivePendingReturn
-        local worldContainer = ItemEditAdapters and ItemEditAdapters.worldContainer
         if returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
             or type(groups) ~= "table" or not groups[1]
-            or not Proof.closure(ownsReturn, "ActionQueueSettlement.lua")
-            or not Proof.closure(worldContainer, "ActionQueueItemEditAdapters.lua") then return false end
-        local endpoints = worldContainer(returned.destContainer, queue.character)
-        if not endpoints or #endpoints ~= 1 or endpoints[1] ~= returned.destContainer
-            or not ownsReturn(returned, pendingReturnGuard)
+            or not Proof.closure(ownsReturn, "ActionQueueSettlement.lua") then return false end
+        local destination, actor = returned.destContainer, queue.character
+        local worn = ItemEditAdapters and ItemEditAdapters.directWornContainer
+        if not (Proof.closure(worn, "ActionQueueItemEditAdapters.lua") and worn(destination, actor)) then
+            local worldContainer = ItemEditAdapters and ItemEditAdapters.worldContainer
+            local endpoints = Proof.closure(worldContainer, "ActionQueueItemEditAdapters.lua") and worldContainer(destination, actor)
+            if not endpoints or #endpoints ~= 1 or endpoints[1] ~= destination then return false end
+        end
+        if not ownsReturn(returned, pendingReturnGuard)
             or not waitingReturnTailIndependent(queue, returned, last) then return false end
         local neat = Toolkit.ActionQueueNeatCraft
         local fits = neat and neat.waitingCraftFits

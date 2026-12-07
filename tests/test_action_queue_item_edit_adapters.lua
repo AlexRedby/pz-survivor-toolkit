@@ -1519,6 +1519,22 @@ do
     end
 end
 do
+    local s=setup()
+    local player,bag,container=s.f.player,s.bag,s.bagInventory
+    local worn,member=bag,bag
+    bag.canBeEquipped=function()return 'Back'end
+    player.getWornItem=function(_,slot)if slot=='Back'then return worn end end
+    s.root.getItemWithID=function(_,id)if id==bag:getID()then return member end end
+    assert(s.adapters.directWornContainer(container,player),'exact worn root member is an ordinary return endpoint')
+    member=s.item()
+    assert(not s.adapters.directWornContainer(container,player),'a worn pointer cannot substitute for physical ownership')
+    member,worn=bag,nil
+    assert(not s.adapters.directWornContainer(container,player),'an unworn bag needs its own edit proof')
+    worn=bag
+    container.getAcceptItemFunction=function()return 'fixtureFilter'end
+    assert(not s.adapters.directWornContainer(container,player),'custom acceptance is outside native bag proof')
+end
+do
     for _,client in ipairs({false,true})do
         local s=setup();isClient=function()return client end
         local storage,parent,tile=s.world();local food=s.food();food.container=storage

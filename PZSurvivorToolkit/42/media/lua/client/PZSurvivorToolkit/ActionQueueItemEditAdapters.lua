@@ -496,6 +496,14 @@ local function pendingCarriedContainer(container,player)
     end
 end
 Adapters.pendingCarriedContainer=pendingCarriedContainer
+function Adapters.directWornContainer(container,player)
+    if not instanceof(player,"IsoPlayer") or not instanceof(container,"ItemContainer") then return false end
+    local owner=container:getContainingItem()
+    if not instanceof(owner,"InventoryContainer") or owner:getInventory()~=container
+        or owner:getContainer()~=player:getInventory() then return false end
+    local slot=owner:canBeEquipped()
+    return slot~=nil and player:getWornItem(slot)==owner and pendingCarriedContainer(container,player)~=nil
+end
 function Adapters.pendingCarriedItemLocation(item,player)
     if not instanceof(item,"InventoryItem") then return end
     local facts=itemLocation(item)

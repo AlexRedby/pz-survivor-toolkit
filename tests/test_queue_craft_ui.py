@@ -296,6 +296,71 @@ class CraftUIAdapterTests(unittest.TestCase):
                             changed[0][1]['preparation']['reading']['shelf']['intervention'][field] = value
                             self.assertTrue(self.verify(changed)['issues'], field)
 
+    def test_neat_worn_bag_reading_preserves_original_source_and_native_return_in_both_gestures(self):
+        case = craft_ui.WORN_BAG_READING_CASE
+        for kind in ('sp', 'mp'):
+            self.selection.update(cases=[case], kind=kind, options={'neat_stock_returns': True})
+            craft_ui.validate(self.selection)
+            evidence = self.reading_evidence(kind)
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            bag = prep['bags'][0]
+            prep['shelf'] = dict(bag=bag, location='base:back', tail=999, variant='normal')
+            proof = dict(producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem', sourceBound=True,
+                         pickup=dict(begin=1, finish=1, succeeded=True), putback=dict(begin=1, finish=1, succeeded=True),
+                         returnOriginalAtMove=True, returnOriginalAtResume=True, canonicalRootBeforeMove=True,
+                         returnOriginalAtAdmission=True, returnAfterRead=True, independentStarts=1, independentAfterRead=True,
+                         debtAbsent=True, borrowingObserved=True, readerCancelled=False, returnRetired=True, intervention=False,
+                         bagSource=dict(id=bag, location='base:back', wornAtStart=True, wornAtMove=True,
+                                        wornAtResume=True, wornAtReturn=True))
+            row['preparation']['reading']['shelf'] = proof
+            row['preparation']['move']['after'] = kind == 'mp'
+            result = dict(bookCount=1, bookContainer='bag', sourcePresent=True, sourceBagId=bag, sourceWorn=True,
+                          sourceCount=1, rootCount=0, independentBookId=999, independentRead=True, intervention=False)
+            row['shelfResult'], receipt['shelfResult'] = copy.deepcopy(result), copy.deepcopy(result)
+            proof['clientEndpoint'] = {key: result[key] for key in ('bookCount', 'sourceBagId', 'sourceWorn', 'sourceCount', 'rootCount')}
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('bag', prep['bags'][1]), ('location', ''), ('tail', prep['book']), ('variant', 'full')):
+                    changed = copy.deepcopy(evidence)
+                    changed[1][0][1]['shelf'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('id', prep['bags'][1]), ('location', 'other'), ('wornAtStart', False),
+                                     ('wornAtMove', False), ('wornAtResume', False), ('wornAtReturn', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['shelf']['bagSource'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('bookContainer', 'root'), ('bookCount', 2), ('sourcePresent', False),
+                                     ('sourceBagId', prep['bags'][1]), ('sourceWorn', False), ('sourceCount', 0),
+                                     ('rootCount', 1), ('independentBookId', prep['book']), ('independentRead', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['shelfResult'][field] = changed[1][1][1]['shelfResult'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[1][1][1]['shelfResult']['sourceWorn'] = False
+                self.assertTrue(self.verify(changed)['issues'], 'client/authority disagreement')
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['preparation']['reading']['shelf']['clientEndpoint']['rootCount'] = 1
+                self.assertTrue(self.verify(changed)['issues'], 'client book did not return')
+                for direction in ('pickup', 'putback'):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['shelf'][direction]['finish'] = 2
+                    self.assertTrue(self.verify(changed)['issues'], direction)
+                for field in ('returnOriginalAtMove', 'returnOriginalAtResume', 'returnOriginalAtAdmission',
+                              'returnAfterRead', 'independentAfterRead', 'debtAbsent'):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['shelf'][field] = False
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['preparation']['reading']['resumed']['startPage'] = 188
+                self.assertTrue(self.verify(changed)['issues'], 'paid pages lost')
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['preparation']['move']['after'] = kind != 'mp'
+                self.assertTrue(self.verify(changed)['issues'], 'wrong gesture')
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['resources'][0]['sourceCount'] = changed[1][1][1]['resources'][0]['sourceCount'] = 0
+                changed[0][1]['resources'][0]['rootCount'] = changed[1][1][1]['resources'][0]['rootCount'] = 1
+                self.assertTrue(self.verify(changed)['issues'], 'tool left in root')
+
     def test_neat_promotion_requires_paid_checkpoint_fresh_resume_and_exact_native_effects(self):
         self.selection.update(cases=[craft_ui.BEFORE_READING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):

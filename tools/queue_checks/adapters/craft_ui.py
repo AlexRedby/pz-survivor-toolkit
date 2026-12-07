@@ -18,7 +18,9 @@ WAITING_CASE = 'neat-cancel-waiting'
 MOVE_WAITING_CASE = 'neat-move-waiting'
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
-BEFORE_READING_CASES = [BEFORE_READING_CASE, *SHELF_READING_CASES]
+WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
+BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE]
+BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
 PREPARATION_CASES = [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
@@ -56,7 +58,7 @@ def _receipt_keys(case):
             | ({'placement'} if case in PLACED_CASES else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
-            | ({'shelfResult'} if case in SHELF_READING_CASES else set())
+            | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -263,11 +265,17 @@ def _prepared_valid(prep, case):
                 or any(type(reading.get(key)) is not int for key in ('initialPages', 'total'))
                 or reading['initialPages'] <= 0 or reading['total'] - reading['initialPages'] != 12):
             return False
-    if case in SHELF_READING_CASES:
+    if case in BORROWED_READING_CASES:
         extra.add('shelf')
         shelf = prep.get('shelf')
         variant = 'full' if case.endswith('-full') else 'unavailable' if case.endswith('-unavailable') else 'normal'
-        if (type(shelf) is not dict or set(shelf) != {'x', 'y', 'z', 'index', 'tail', 'variant'}
+        if case == WORN_BAG_READING_CASE:
+            if (type(shelf) is not dict or set(shelf) != {'bag', 'location', 'tail', 'variant'}
+                    or shelf.get('variant') != 'normal' or type(shelf.get('location')) is not str or not shelf['location']
+                    or type(shelf.get('bag')) is not int or type(shelf.get('tail')) is not int
+                    or type(prep.get('bags')) is not list or not prep['bags'] or shelf['bag'] != prep['bags'][0]):
+                return False
+        elif (type(shelf) is not dict or set(shelf) != {'x', 'y', 'z', 'index', 'tail', 'variant'}
                 or shelf.get('variant') != variant or any(type(shelf.get(key)) is not int for key in ('x', 'y', 'z', 'index', 'tail'))
                 or shelf['index'] < 0 or shelf['tail'] <= 0):
             return False
@@ -303,7 +311,7 @@ def _prepared_valid(prep, case):
             return False
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
                       + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
-                                                       + ([prep['shelf']['tail']] if case in SHELF_READING_CASES else []))
+                                                       + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else []))
 
 
 def _pose_matches(actual, expected):
@@ -434,7 +442,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     if (not craft._ids(outputs, expected_outputs) or not craft._ids(prep['materials'] + prep['bags'] + tools
                                                        + [prep['book']] + prep['baselineOutputIds']
                                                        + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
-                                                       + ([prep['shelf']['tail']] if case in SHELF_READING_CASES else [])
+                                                       + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
                                                        + [meta['id'] for meta in prep.get('sparePlanks', [])]
                                                        + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
                                                        + (outputs or []))):
@@ -530,10 +538,10 @@ def _before_reading(selection, row, prep):
     issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
     if issues:
         return issues
-    if not craft._same(proof.get('move'), dict(after=prep['case'] == SHELF_READING_CASES[0] and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
+    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
         issues.append('Neat promotion did not move the entirely waiting operation before the active reader')
     reading = proof.get('reading')
-    shelf_case = prep['case'] in SHELF_READING_CASES
+    shelf_case = prep['case'] in BORROWED_READING_CASES
     if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()):
         return issues + ['Neat native reader checkpoint/resume lifecycle missing']
     checkpoint = reading.get('checkpoint')
@@ -607,6 +615,10 @@ def _shelf_reading(selection, row, prep, proof):
                         returnOriginalAtAdmission=True, returnAfterRead=True, intervention=False)
     else:
         expected.update(interventionObserved=True, interventionWhileReading=True)
+    if prep['case'] == WORN_BAG_READING_CASE:
+        expected['bagSource'] = dict(id=prep['bags'][0], location=prep['shelf']['location'],
+                                    wornAtStart=True, wornAtMove=True, wornAtResume=True, wornAtReturn=True)
+        expected['clientEndpoint'] = dict(bookCount=1, sourceBagId=prep['bags'][0], sourceWorn=True, sourceCount=1, rootCount=0)
     fields = set(expected) | ({'intervention', 'putback', 'returnOriginalAtAdmission', 'returnAfterRead', 'blocked', 'keep'} if not normal else set())
     if type(proof) is not dict or set(proof) != fields or not craft._matches(proof, expected):
         return ['Neat shelf native producer/return identity, lifecycle, independent tail or settled borrowing differs']
@@ -638,6 +650,8 @@ def _shelf_reading(selection, row, prep, proof):
             return ['Neat shelf Keep did not retire only observed debt after the independent tail']
     result = dict(bookCount=1, bookContainer='world' if normal else 'root', sourcePresent=variant != 'unavailable',
                   independentBookId=prep['shelf']['tail'], independentRead=True, intervention=intervention)
+    if prep['case'] == WORN_BAG_READING_CASE:
+        result.update(bookContainer='bag', sourceBagId=prep['bags'][0], sourceWorn=True, sourceCount=1, rootCount=0)
     if not craft._same(row.get('shelfResult'), result):
         return ['Neat shelf authoritative exact book/source endpoint or independent tail differs']
     return []
@@ -949,7 +963,7 @@ def verify(root, selection, catalog):
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
                 if case == MOVE_WAITING_CASE:
                     owned.append(prep['activeBook'])
-                if case in SHELF_READING_CASES:
+                if case in BORROWED_READING_CASES:
                     owned.append(prep['shelf']['tail'])
                 if case == 'neat-placed-recovery':
                     owned.append(prep['placement']['ballast'])
