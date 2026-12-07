@@ -226,6 +226,65 @@ class CraftUIAdapterTests(unittest.TestCase):
                                                                  delta=.981, policyObserved=True))))
         return evidence
 
+    def test_neat_shelf_volume_requires_native_order_exact_effect_and_original_return(self):
+        case = craft_ui.VOLUME_READING_CASE
+        for kind in ('sp', 'mp'):
+            self.selection.update(cases=[case], kind=kind, options={'neat_stock_returns': True})
+            craft_ui.validate(self.selection)
+            evidence = self.reading_evidence(kind)
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            prep['shelf'] = dict(x=1, y=2, z=0, index=4, tail=999, variant='normal')
+            prep['volume'] = dict(x=0, y=3, z=0, index=5, initial=.5, target=.25)
+            row['preparation']['move']['after'] = kind == 'mp'
+            reading = row['preparation']['reading']
+            reading['shelf'] = dict(producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem', sourceBound=True,
+                                    pickup=dict(begin=1, finish=1, succeeded=True), putback=dict(begin=1, finish=1, succeeded=True),
+                                    returnOriginalAtMove=True, returnOriginalAtResume=True, canonicalRootBeforeMove=True,
+                                    returnOriginalAtAdmission=True, returnAfterRead=True, intervention=False,
+                                    independentStarts=1, independentAfterRead=True, debtAbsent=True, borrowingObserved=True,
+                                    readerCancelled=False, returnRetired=True)
+            reading['volume'] = dict(producer='RWMVolume.onVolumeChange', sourceBound=True, nativeDuration=30,
+                                    pendingAtMove=True, sameAction=True, sameToken=True, starts=1, performBegin=1, performFinish=1,
+                                    succeeded=True, producerUnchanged=True, observedVolume=.25, powered=True,
+                                    order=['approach', 'volume', 'craft', 'reader', 'return', 'tail'] if kind == 'mp'
+                                    else ['craft', 'reader', 'return', 'approach', 'volume', 'tail'],
+                                    sameTile=True, walkingStarts=0,
+                                    approach=dict(sourceBound=True, pendingAtMove=True, originalIndex=3, volumeIndex=4,
+                                                  starts=1, sameAction=True, sameToken=True))
+            result = dict(bookCount=1, bookContainer='world', sourcePresent=True, independentBookId=999,
+                          independentRead=True, intervention=False)
+            row['shelfResult'], receipt['shelfResult'] = copy.deepcopy(result), copy.deepcopy(result)
+            row['volumeResult'], receipt['volumeResult'] = dict(volume=.25, powered=True), dict(volume=.25, powered=True)
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('starts', 2), ('performBegin', 0), ('performFinish', 0), ('succeeded', False),
+                                     ('sourceBound', False), ('sameAction', False), ('sameToken', False), ('pendingAtMove', False),
+                                     ('producerUnchanged', False), ('observedVolume', .5), ('powered', False),
+                                     ('sameTile', False), ('walkingStarts', 1),
+                                     ('order', ['craft', 'volume', 'reader', 'return', 'tail'])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['volume'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('sourceBound', False), ('pendingAtMove', False), ('originalIndex', 4), ('volumeIndex', 3),
+                                     ('starts', 2), ('sameAction', False), ('sameToken', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['volume']['approach'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('volume', .5), ('powered', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['volumeResult'][field] = changed[1][1][1]['volumeResult'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field in ('returnOriginalAtMove', 'returnOriginalAtResume', 'returnOriginalAtAdmission', 'returnAfterRead'):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['reading']['shelf'][field] = False
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['preparation']['nativeTransfers'][0]['putback']['finish'] = 0
+                self.assertTrue(self.verify(changed)['issues'], 'stock tool PutBack missing')
+                changed = copy.deepcopy(evidence)
+                changed[1][1][1]['volumeResult']['volume'] = .5
+                self.assertTrue(self.verify(changed)['issues'], 'authority volume mismatch')
+
     def test_neat_shelf_reading_requires_original_native_return_and_late_authority_refusal(self):
         for case in craft_ui.SHELF_READING_CASES:
             for kind in ('sp', 'mp'):

@@ -144,7 +144,7 @@ These operations can execute normally while some queue controls remain disabled.
 Add contracts in Definitions/Policy/Operations for each family. Expose only verified capabilities; leave the rest with an explicit denial reason.
 
 - [ ] Extend Neat Crafting edits beyond the qualified single ordinary craft. Use `craft-ui` cases `neat-complete-preparation,neat-cancel-preparation,neat-cancel-pickup,neat-cancel-body,neat-cancel-waiting,neat-move-waiting` with `neat_stock_returns=true` as the SP/menu-Host control for default transfers, inventory output and ALL off.
-  - Extend move scope beyond an adjacent waiting craft and a single native book return to a fixed shelf or a directly worn bag. Qualify other attached returns, intervening operations, merged pickups, unavailable inputs and endpoints, and less constrained native receipts before permitting these edits.
+  - Extend move scope beyond a waiting ordinary craft, one native book return to a fixed shelf or directly worn bag, and intervening TV volume changes that require no movement. Qualify other attached returns and intervening operations, merged pickups, unavailable inputs and endpoints, and less constrained native receipts before permitting these edits.
   - Extend the exact-source and callback-owner proof to ALL, output routing, fluid inputs and placed-item returns. Keep per-iteration physical IDs distinct from later FullType selection.
   - Track progressive multi-craft continuations and already-materialized returns without replaying native effects. Qualify the delayed PutBack worker separately after it takes ownership from `ncReturnEntries`.
 

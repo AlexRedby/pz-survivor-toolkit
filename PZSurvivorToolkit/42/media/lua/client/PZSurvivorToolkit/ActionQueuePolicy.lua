@@ -1782,10 +1782,8 @@ function spatialEdits.rollback(scope,mark)
     for index=#scope.spatial,mark+1,-1 do
         local proof=scope.spatial[index]
         if spatialEdits.equal(proof.contract.edit,proof.edit)then proof.contract.edit=nil end
-        if proof.carried then
-            proof.contract.positions=proof.positions
-            proof.contract.containerOwners=proof.previousOwners
-        end
+        if proof.carried or proof.positionless then proof.contract.positions=proof.positions end
+        if proof.carried then proof.contract.containerOwners=proof.previousOwners end
         scope.spatial[index]=nil
     end
     -- Source checks may have invoked metadata callbacks before falling back.
@@ -2297,11 +2295,14 @@ pendingReturnGuard = function(action, reference)
 end
 local returnRadioInspector = EditAdapters and EditAdapters.radio
 local returnRadioClosure = Proof and Proof.closure
+function spatialEdits.radioInspectorCurrent()
+    return EditAdapters and Toolkit.ActionQueueEditAdapters == EditAdapters
+        and EditAdapters.radio == returnRadioInspector and type(returnRadioInspector) == "function"
+        and Proof and Proof.closure == returnRadioClosure
+        and returnRadioClosure(returnRadioInspector, "ActionQueueEditAdapters.lua")
+end
 local function returnRadioProjectionIndependent(own)
-    if not EditAdapters or Toolkit.ActionQueueEditAdapters ~= EditAdapters
-        or EditAdapters.radio ~= returnRadioInspector or type(returnRadioInspector) ~= "function"
-        or not Proof or Proof.closure ~= returnRadioClosure
-        or not returnRadioClosure(returnRadioInspector, "ActionQueueEditAdapters.lua") then return false end
+    if not spatialEdits.radioInspectorCurrent() then return false end
     -- The owned radio adapter adds only domain=device. The exact return has
     -- item/container edits; its plain resource footprint is otherwise unchanged.
     local edit = own.edit
@@ -2585,12 +2586,47 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
+-- A native volume setter affects only its fixed device. Neither an ordinary
+-- waiting craft nor a native skill reader changes that device's prerequisites.
+function spatialEdits.waitingDeviceGap(queue, first, last, context)
+    if first > last then return true end
+    if #queue.queue > spatialEdits.maxMembers or not targetCheckersUnchanged()
+        or not spatialEdits.radioInspectorCurrent() then return false end
+    local members, i = queue.queue, first
+    while i <= last do
+        local a, b = Operations.bounds(queue, members[i])
+        if a ~= i or b > last or b > i + 1 then return false end
+        local action = members[b]
+        if action.character ~= queue.character or action.Type ~= "ISRadioAction"
+            or action.mode ~= "SetVolume" or not instanceof(action.device, "IsoTelevision") then return false end
+        local contract, source = inspect(action, context)
+        if source ~= "native.ISRadioAction" or not spatialEdits.deviceOnly(contract) then return false end
+        local facts = contract.edit.resources[1].facts
+        if facts.on ~= true or facts.powered ~= true then return false end
+        if b ~= i then
+            -- The menu can queue a deferred walk even beside the TV. Accept
+            -- its original pair only with the common no-movement lease.
+            local scope = activeDecision
+            if not scope or scope.queue ~= queue or scope.context ~= context
+                or not spatialEdits.shapeWatch or not spatialEdits.shapeWatch() then return false end
+            scope.spatialQueueWatch = scope.spatialQueueWatch or editSourceShape(members, queue)
+            local proof = scope.spatialQueueWatch and spatialEdits.pair(queue, members, i, context)
+            if not proof then return false end
+            scope.spatial = scope.spatial or {}
+            scope.spatial[#scope.spatial + 1] = proof
+            proof.positionless, proof.positions = true, proof.contract.positions
+            proof.contract.edit, proof.contract.positions = proof.edit, nil
+        end
+        i = b + 1
+    end
+    return true
+end
+
 local waitingReturnTailIndependent
-local function stableWaitingPreemption(queue, first, last, context)
-    -- Cross exactly one reader, optionally with its original earned return.
-    -- Intervening operations still need their own effects proof.
+local function stableWaitingPreemption(queue, first, last, context, demote)
     local _, readingLast = Operations.bounds(queue, queue.current)
-    if (readingLast ~= 1 and readingLast ~= 2) or first ~= readingLast + 1 then return false end
+    if (readingLast ~= 1 and readingLast ~= 2) or first <= readingLast
+        or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context) then return false end
     local groupFirst, groupLast = Operations.bounds(queue, queue.queue[first])
     local reader = queue.current
     if reader.character ~= queue.character or groupFirst ~= first or groupLast ~= last
@@ -2620,7 +2656,7 @@ local function stableWaitingPreemption(queue, first, last, context)
             if not endpoints or #endpoints ~= 1 or endpoints[1] ~= destination then return false end
         end
         if not ownsReturn(returned, pendingReturnGuard)
-            or not waitingReturnTailIndependent(queue, returned, last) then return false end
+            or not waitingReturnTailIndependent(queue, returned, demote and readingLast + 1 or first, last) then return false end
         local neat = Toolkit.ActionQueueNeatCraft
         local fits = neat and neat.waitingCraftFits
         if not Proof.closure(fits, "ActionQueueNeatCraft.lua") then return false end
@@ -2652,6 +2688,22 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
     if rangeLast < rangeFirst then return nil, first, first, last end
     local capacityCheck = {first = rangeFirst, last = rangeLast, to = 1, readDemotion = true}
     local waitingOrder
+    local anchor = queue.queue[rangeLast]
+    local neat = Toolkit.ActionQueueNeatCraft
+    local ownsAnchor = neat and neat.ownsWaitingAnchor
+    -- A retained return needs the craft's capacity proof before crossing the
+    -- device gap. Identify the private Neat anchor without inspecting some
+    -- unrelated last member before an earlier native conflict.
+    if last > 1 and Proof.closure(ownsAnchor, "ActionQueueNeatCraft.lua") and ownsAnchor(queue, anchor) then
+        local _, contract = knownCraftInputs(anchor, context)
+        local craftFirst, craftLast = Operations.bounds(queue, anchor)
+        if contract and contract.waitingOrder == true and craftFirst and craftFirst >= rangeFirst and craftLast == rangeLast then
+            local reason, resource
+            waitingOrder, reason, resource = stableWaitingPreemption(queue, craftFirst, craftLast, context, true)
+            if reason then return reason, nil, nil, nil, nil, anchor, resource end
+            capacityCheck.retainedReadingReturn = context.retainedReadingReturn
+        end
+    end
     for i = rangeFirst, rangeLast do
         local member = queue.queue[i]
         local opFirst, opLast = Operations.bounds(queue, member)
@@ -2660,10 +2712,9 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
         if bounded and not member.action and not member._isAddingActions then
             local contract
             known, contract = knownCraftInputs(member, context)
-            -- A source-owned approach can precede the first waiting craft row.
-            if waitingOrder == nil and contract and contract.waitingOrder == true then
+            if waitingOrder == nil and opLast == rangeLast and contract and contract.waitingOrder == true then
                 local reason, resource
-                waitingOrder, reason, resource = stableWaitingPreemption(queue, rangeFirst, rangeLast, context)
+                waitingOrder, reason, resource = stableWaitingPreemption(queue, opFirst, opLast, context, true)
                 if reason then return reason, nil, nil, nil, nil, member, resource end
                 capacityCheck.retainedReadingReturn = context.retainedReadingReturn
             end
@@ -2847,7 +2898,7 @@ function returnFailureSuffix.wringPair(queue, action, index)
     return allowed and Toolkit.ActionQueueSettlement == owner and owner.pendingWringReturnSuffix == checker
         and Proof.closure == returnApproachClosure
 end
-local function returnFailureIndependent(queue, action, scope, tailAfter)
+local function returnFailureIndependent(queue, action, scope, movedFirst, movedLast)
     -- Unsupported is a closed result, never permission on budget exhaustion.
     -- The first slice intentionally has no large-queue or recipe-input forecast.
     if not queue or #queue.queue > MAX_RETURN_EXECUTION_MEMBERS then return false, "unsupported_queue_size" end
@@ -2863,9 +2914,11 @@ local function returnFailureIndependent(queue, action, scope, tailAfter)
     context.failureOverrides = {}
     -- Transfer reachability is a position prerequisite, not a position effect.
     -- A later walk remains independent of its terminal no-effect rejection.
-    local i, usedWringPair = (tailAfter or index) + 1, false
+    local i, usedWringPair = index + 1, false
     while i <= #queue.queue do
-        if queue.queue[i].Type == "ISInventoryTransferAction" and returnFailureSuffix.wringPair(queue, action, i) then
+        if i == movedFirst then
+            i = movedLast + 1
+        elseif queue.queue[i].Type == "ISInventoryTransferAction" and returnFailureSuffix.wringPair(queue, action, i) then
             usedWringPair = true
             i = i + 2
         else
@@ -2921,10 +2974,10 @@ local function returnFailureIndependent(queue, action, scope, tailAfter)
     return true, nil, usedWringPair
 end
 
--- After promotion the recipe runs before the return. Check isolation only
--- against the exact suffix which will still be after that native return.
-waitingReturnTailIndependent = function(queue, action, last)
-    return returnFailureIndependent(queue, action, nil, last)
+-- Only the moved range leaves the return's suffix. Raising the craft leaves
+-- any preceding device setters after the return; lowering the reader moves them.
+waitingReturnTailIndependent = function(queue, action, first, last)
+    return returnFailureIndependent(queue, action, nil, first, last)
 end
 
 function Policy.returnFailureIndependent(queue, action)

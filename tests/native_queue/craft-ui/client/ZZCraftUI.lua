@@ -4,6 +4,7 @@ require 'Neat_Crafting/NC_CraftActionPanel'
 require 'Project_Cook/PJCK_Window'
 local Fixture=require 'QueueCraftUIFixture'
 local Shelf=require 'QueueCraftUIBorrowedSource'
+local Volume=require 'QueueCraftUIVolume'
 local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
@@ -54,6 +55,7 @@ local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
+local function volumeCase()return Volume.isCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
 local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
 local function waitingCase()return case()=='neat-cancel-waiting'end
@@ -64,6 +66,14 @@ local function preparationComplete()return case()=='neat-complete-preparation'en
 local function failure()return waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
+local function observeVolumePosition(action)
+ local proof=moveRun.reading and moveRun.reading.volume
+ if not volumeCase()or not proof then return end
+ proof.sameTile=proof.sameTile and getPlayer():getSquare()==moveRun.volumeSquare
+ if action and(action.Type=='ISWalkToTimedAction'or action.Type=='ISPathFindAction'or action.Type=='ISWalkToTimedActionF')then
+  proof.walkingStarts=proof.walkingStarts+1
+ end
+end
 local function refreshSources(player,waitForSources)
  getPlayerInventory(player:getPlayerNum()):refreshBackpacks();getPlayerLoot(player:getPlayerNum()):refreshBackpacks()
  local containers=ISInventoryPaneContextMenu.getContainers(player)
@@ -278,6 +288,26 @@ local function returnUnchanged()
 end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
+  if volumeCase()and moveRun.reading and moveRun.reading.volume then
+   observeVolumePosition(action)
+   local proof=moveRun.reading.volume;local role
+   if action==moveRun.volumeApproach then
+    role='approach';proof.approach.starts=proof.approach.starts+1
+    proof.approach.sameAction=action.toolkitQueueCommand==moveRun.volumeApproachRecord
+     and action.addActionsFunction==moveRun.volumeApproachResolver and action.args==moveRun.volumeApproachArgs
+    proof.approach.sameToken=action.toolkitQueueOperation==moveRun.volumeToken
+   end
+   if action==moveRun.volume then
+    role='volume';proof.starts=proof.starts+1
+    proof.sameToken=action.toolkitQueueOperation==moveRun.volumeToken
+    proof.sameAction=action.device==state.tv and action.deviceData==state.tv:getDeviceData()
+     and action.secondaryItem==ids.volume.target and action.mode=='SetVolume'
+   elseif preparationMembers and action==preparationMembers[1]then role='craft'
+   elseif action.Type=='ISReadABook'and action~=moveRun.current and action.item and action.item:getID()==ids.book then role='reader'
+   elseif action==moveRun.bookReturn then role='return'
+   elseif action==moveRun.independent then role='tail'end
+   if role then proof.order[#proof.order+1]=role end
+  end
   if shelfCase()and moveRun.shelfProof then
    if action==moveRun.bookReturn then
     local proof=moveRun.shelfProof
@@ -322,6 +352,9 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  begin=function(action,nativePhase)
+  if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
+   local proof=moveRun.reading.volume;proof.performBegin=proof.performBegin+1
+  end
   if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
@@ -334,6 +367,9 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  finish=function(action,nativePhase,succeeded)
+  if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
+   local proof=moveRun.reading.volume;proof.performFinish=proof.performFinish+1;proof.succeeded=proof.succeeded and succeeded==true
+  end
   if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
@@ -532,6 +568,45 @@ local function enqueue(player)
      moveRun.reading.original.ack={kind=receipt.kind,transaction=receipt.transaction,token=receipt.token,started=true}
     end
    end
+   if volumeCase()and not moveRun.volume then
+    require 'RadioCom/RadioWindowModules/RWMMergedTV'
+    assert(Toolkit.ActionQueueOperations.installVolumeProducer(),'native RWM volume producer unavailable')
+    local proof=require 'PZSurvivorToolkit/SourceProof'
+    assert(proof.closure(RWMVolume.onVolumeChange,'ActionQueueOperations.lua')and proof.closure(ISRadioAction.new,'ISRadioAction.lua'),
+     'native volume producer/constructor source changed')
+    moveRun.volumeProducer=RWMVolume.onVolumeChange
+    local widget=RWMMergedTV:new(-1000,-1000,300,100);widget:initialise();widget:instantiate()
+    assert(widget:readFromObject(player,state.tv,state.tv:getDeviceData(),'IsoObject'))
+    local before=#queue().queue
+    widget.volumeBar.onVolumeChange(widget,ids.volume.target*widget.volumeBar:getVolumeSteps())
+    for _,action in ipairs(queue().queue)do
+     if action.Type=='ISRadioAction'and action.device==state.tv and action.mode=='SetVolume'then
+      assert(not moveRun.volume,'duplicate native volume operation');moveRun.volume=action
+     end
+    end
+    local action=assert(moveRun.volume,'native volume producer did not enqueue SetVolume')
+    local q=queue();local approach=q.queue[before+1]
+    assert(#q.queue==before+2 and q.queue[before+2]==action and approach.Type=='ISQueueActionsAction'
+     and approach.toolkitQueueApproach==true and Toolkit.ActionQueueApproach.isAction(approach)
+     and proof.closure(ISQueueActionsAction.new,'ISQueueActionsAction.lua')
+     and proof.closure(approach.addActionsFunction,'ActionQueueApproach.lua')
+     and proof.closure(approach.start,'ActionQueueOperations.lua')
+     and approach.toolkitQueueOperation==action.toolkitQueueOperation and not approach.action and not approach:isStarted(),
+     'native volume producer did not append the exact pending owned approach/volume pair')
+    moveRun.volumeApproach=approach;moveRun.volumeApproachRecord=approach.toolkitQueueCommand
+    moveRun.volumeApproachResolver=approach.addActionsFunction;moveRun.volumeApproachArgs=approach.args
+    moveRun.volumeSquare=player:getSquare()
+    local here,target=moveRun.volumeSquare,state.tv:getSquare()
+    assert(here:getZ()==target:getZ()and math.abs(here:getX()-target:getX())+math.abs(here:getY()-target:getY())==1,
+     'native volume fixture is not already adjacent to the TV')
+    assert(action.deviceData==state.tv:getDeviceData()and action.secondaryItem==ids.volume.target and action.maxTime==30
+     and not action.action and not action:isStarted()and state.tv:getDeviceData():getDeviceVolume()==ids.volume.initial,
+     'native volume admission identity/duration/effect changed')
+    moveRun.volumeToken=assert(action.toolkitQueueOperation,'native volume operation token absent')
+    moveRun.reading.volume={producer='RWMVolume.onVolumeChange',sourceBound=true,nativeDuration=30,
+     pendingAtMove=true,starts=0,performBegin=0,performFinish=0,succeeded=true,order={},sameTile=true,walkingStarts=0,
+     approach={sourceBound=true,pendingAtMove=true,originalIndex=before+1,volumeIndex=before+2,starts=0}}
+   end
    assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')
   end
   if waitingCase()then
@@ -558,11 +633,11 @@ local function enqueue(player)
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
-    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn then
+    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach then
      assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
      preparationMembers[#preparationMembers+1]=action
     end
-    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn then
+    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach then
      if pickupCase()and not pickupAction then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
@@ -759,6 +834,13 @@ local function finishMovePreparation()
    proof.returnRetired=true
    for _,action in ipairs(queue().queue)do if action==moveRun.bookReturn then proof.returnRetired=false end end
   end
+  if volumeCase()then
+   observeVolumePosition()
+   local proof=moveRun.reading.volume
+   proof.producerUnchanged=RWMVolume.onVolumeChange==moveRun.volumeProducer
+   proof.observedVolume=state.tv:getDeviceData():getDeviceVolume()
+   proof.powered=state.tv:getDeviceData():getIsTurnedOn()
+  end
   preparation.reading=moveRun.reading
  else preparation.currentProgress=moveRun.currentProgress==true end
  preparation.pickupTokens={};preparation.nativeTransfers={}
@@ -787,7 +869,7 @@ local function moveWaiting()
   local q=queue();local original=moveRun.current
   assert(q.current==original and q.queue[1]==original and original.action and original:isStarted(),
    'Neat promotion lost the active native reader')
-  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1),'Neat promotion initial queue shape differs')
+  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1)+(volumeCase()and 2 or 0),'Neat promotion initial queue shape differs')
   if shelfCase()then
    assert(q.queue[2]==moveRun.bookReturn and q.queue[#q.queue]==moveRun.independent
     and moveRun.bookReturn.toolkitQueueOperation==original.toolkitQueueOperation
@@ -798,7 +880,7 @@ local function moveWaiting()
   end
   local members,wait={},nil
   for index,action in ipairs(preparationMembers)do
-   assert(q.queue[index+(shelfCase()and 2 or 1)]==action and action.toolkitQueueOperation==preparationToken
+   assert(q.queue[index+(shelfCase()and 2 or 1)+(volumeCase()and 2 or 0)]==action and action.toolkitQueueOperation==preparationToken
     and not action.action and not action.started and not action:isStarted(),'Neat promotion preparation is no longer fully waiting')
    local member={member=index,kind=action.Type,token=tokenRef(action.toolkitQueueOperation),allocated=false,started=false}
    if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()
@@ -807,6 +889,17 @@ local function moveWaiting()
    members[#members+1]=member
   end
   assert(wait and #actions==0 and #sorted(picked)==0 and #sorted(returned)==0,'Neat promotion produced premature effects')
+  if volumeCase()then
+   assert(q.queue[3]==moveRun.volumeApproach and q.queue[4]==moveRun.volume
+    and Toolkit.ActionQueueApproach.isAction(moveRun.volumeApproach)
+    and moveRun.volumeApproach.toolkitQueueOperation==moveRun.volumeToken
+    and not moveRun.volumeApproach.action and not moveRun.volumeApproach:isStarted()
+    and not moveRun.volume.action and not moveRun.volume:isStarted()
+    and moveRun.volume.toolkitQueueOperation~=preparationToken
+    and moveRun.volume.toolkitQueueOperation~=original.toolkitQueueOperation
+    and moveRun.volume.toolkitQueueOperation~=moveRun.independent.toolkitQueueOperation,
+    'native volume operation lost pending identity/independence before move')
+  end
   local lower=shelfCase()and ids.shelf.variant=='normal'and isClient()
   local observed=Toolkit.ActionQueuePolicy.observeActiveEdit(q,{kind='move',action=lower and original or wait,target=lower and wait or original,after=lower==true})
   local checkpoint=assert(observed.checkpoint,'Neat promotion has no native read checkpoint')
@@ -1256,6 +1349,7 @@ require('QueuePreflight').onTick(Events,function()
    phase='running';since=getTimestampMs();return
   end
   if phase=='running'then
+   observeVolumePosition()
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
     if moveCase()and not moveRun.finalized then return end

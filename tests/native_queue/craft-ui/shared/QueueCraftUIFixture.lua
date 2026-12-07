@@ -2,6 +2,7 @@ local Fixture={}
 local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'
+local Volume=require 'QueueCraftUIVolume'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'end
@@ -91,6 +92,7 @@ function Fixture.prepare(player,case,previous)
      'UI cleanup borrowed book changed')
    end
   end
+  Volume.cleanup(previous)
   Shelf.cleanup(previous)
   if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
@@ -133,6 +135,7 @@ function Fixture.prepare(player,case,previous)
  local book
  if Shelf.isCase(case)then state.shelf,book,state.shelfSpec=Shelf.prepare(player,case,state.bags)
  else book=assert(root:AddItem('Base.BookCarpentry1'))end
+ if Volume.isCase(case)then Volume.prepare(state)end
  state.book=book:getID()
  -- Host publishes native page progress in eight-page animation intervals.
  local initial=book:getNumberOfPages()-(Shelf.beforeReading(case)and 12 or 1)
@@ -154,7 +157,7 @@ function Fixture.descriptor(state)
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
-  reading=state.reading,shelf=state.shelfSpec}
+  reading=state.reading,shelf=state.shelfSpec,volume=state.volume}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -180,7 +183,9 @@ function Fixture.resolve(player,ids)
  local shelf=ids.shelf and Shelf.object(ids.shelf,player)
  if ids.shelf and(not shelf or not root:getItemById(ids.shelf.tail))then return end
  local book=ids.shelf and Shelf.container(shelf):getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
- return {root=root,containers=containers,book=book,placed=placed,shelf=shelf}
+ local tv=ids.volume and Volume.object(ids.volume)
+ if ids.volume and not tv then return end
+ return {root=root,containers=containers,book=book,placed=placed,shelf=shelf,tv=tv}
 end
 function Fixture.clearPlacementBlocker(state)
  assert(state.case=='neat-placed-recovery'and not state.blockedPlacement,'unexpected Neat placement recovery')
@@ -309,6 +314,10 @@ function Fixture.verify(state)
     or value.shelfResult.sourceCount~=1 or value.shelfResult.rootCount~=0 then return nil,'borrowed worn bag endpoint changed'end
    bags[1].borrowedBook=metadata(book)
   end
+ end
+ if state.volume then
+  local result,reason=Volume.verify(state);if not result then return nil,reason end
+  value.volumeResult=result
  end
  if state.activeBook then
   local active=root:getItemById(state.activeBook)

@@ -18,8 +18,9 @@ WAITING_CASE = 'neat-cancel-waiting'
 MOVE_WAITING_CASE = 'neat-move-waiting'
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
+VOLUME_READING_CASE = 'neat-before-reading-shelf-volume'
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
-BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE]
+BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
 PREPARATION_CASES = [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
@@ -59,6 +60,7 @@ def _receipt_keys(case):
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
             | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
+            | ({'volumeResult'} if case == VOLUME_READING_CASE else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -264,6 +266,13 @@ def _prepared_valid(prep, case):
         if (type(reading) is not dict or set(reading) != {'initialPages', 'total'}
                 or any(type(reading.get(key)) is not int for key in ('initialPages', 'total'))
                 or reading['initialPages'] <= 0 or reading['total'] - reading['initialPages'] != 12):
+            return False
+    if case == VOLUME_READING_CASE:
+        extra.add('volume')
+        volume = prep.get('volume')
+        if (type(volume) is not dict or set(volume) != {'x', 'y', 'z', 'index', 'initial', 'target'}
+                or any(type(volume.get(key)) is not int for key in ('x', 'y', 'z', 'index'))
+                or volume['index'] < 0 or not craft._matches(volume, dict(initial=.5, target=.25))):
             return False
     if case in BORROWED_READING_CASES:
         extra.add('shelf')
@@ -538,11 +547,11 @@ def _before_reading(selection, row, prep):
     issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
     if issues:
         return issues
-    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
+    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE, VOLUME_READING_CASE) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
         issues.append('Neat promotion did not move the entirely waiting operation before the active reader')
     reading = proof.get('reading')
     shelf_case = prep['case'] in BORROWED_READING_CASES
-    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()):
+    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()) | ({'volume'} if prep['case'] == VOLUME_READING_CASE else set()):
         return issues + ['Neat native reader checkpoint/resume lifecycle missing']
     checkpoint = reading.get('checkpoint')
     checkpoint_fields = {'id', 'fullType', 'stage', 'pages', 'total', 'characterPages', 'delta', 'policyObserved'}
@@ -599,6 +608,19 @@ def _before_reading(selection, row, prep):
         issues.append('Neat promoted pickups or stock PutBack replayed or bypassed native completion')
     if shelf_case:
         issues.extend(_shelf_reading(selection, row, prep, reading.get('shelf')))
+    if prep['case'] == VOLUME_READING_CASE:
+        order = (['approach', 'volume', 'craft', 'reader', 'return', 'tail'] if selection['kind'] == 'mp'
+                 else ['craft', 'reader', 'return', 'approach', 'volume', 'tail'])
+        expected = dict(producer='RWMVolume.onVolumeChange', sourceBound=True, nativeDuration=30,
+                        pendingAtMove=True, sameAction=True, sameToken=True, starts=1, performBegin=1, performFinish=1,
+                        succeeded=True, producerUnchanged=True, observedVolume=prep['volume']['target'],
+                        powered=True, order=order, sameTile=True, walkingStarts=0,
+                        approach=dict(sourceBound=True, pendingAtMove=True, originalIndex=3, volumeIndex=4,
+                                      starts=1, sameAction=True, sameToken=True))
+        if not craft._same(reading.get('volume'), expected):
+            issues.append('Neat native SetVolume identity, lifecycle, exact observed effect or operation order differs')
+        if not craft._same(row.get('volumeResult'), dict(volume=prep['volume']['target'], powered=True)):
+            issues.append('Neat native SetVolume authoritative exact TV result differs')
     return issues
 
 

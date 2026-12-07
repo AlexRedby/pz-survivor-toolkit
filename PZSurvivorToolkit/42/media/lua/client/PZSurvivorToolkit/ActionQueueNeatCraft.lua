@@ -381,6 +381,13 @@ local function recipeOutputWeight(recipe)
     if total < math.huge then return total end
 end
 
+-- Read only private producer identity before choosing the demotion verifier.
+function Neat.ownsWaitingAnchor(queue, anchor)
+    local record = actionRecord(anchor)
+    local batch = record and record.batch
+    return batch ~= nil and queue == batch.queue and anchor == batch.wait
+end
+
 function Neat.waitingCraftFits(queue, anchor, context, weights)
     local record = actionRecord(anchor)
     local batch = record and record.batch
