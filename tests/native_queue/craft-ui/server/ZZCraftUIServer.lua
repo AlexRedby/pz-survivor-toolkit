@@ -56,6 +56,9 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    elseif command=='ClearPlacementBlocker'then
     local value=Fixture.clearPlacementBlocker(state)
     sendServerCommand(player,module,'PlacementBlockerCleared',value)
+   elseif command=='BlockShelf'then
+    local value=require('QueueCraftUIShelf').block(state)
+    sendServerCommand(player,module,'BlockShelf',value)
    elseif command=='RemovePool'then
     local value=Fixture.removePool(state)
     print('[CRAFT_UI_TEST] REMOVED '..JSON.encode(value));sendServerCommand(player,module,'Removed',value)

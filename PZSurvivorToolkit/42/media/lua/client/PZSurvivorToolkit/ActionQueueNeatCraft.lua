@@ -350,6 +350,60 @@ local function waitingMoveResources(batch, context)
     return cache[batch]
 end
 
+local function recipeOutputWeight(recipe)
+    -- Check a worst-case load of fresh plain outputs. Replacements, prepared
+    -- containers and equipped results need separate native weight evidence.
+    local inputs, outputs = recipe:getInputs(), recipe:getOutputs()
+    for i = 0, inputs:size() - 1 do
+        local input = inputs:get(i)
+        if input:isReplace() or input:getCreateToItemScript() then return end
+    end
+    local total = 0
+    for i = 0, outputs:size() - 1 do
+        local output = outputs:get(i)
+        if output:getResourceType() ~= ResourceType.Item or output:isVariableAmount() or output:isApplyOnTick()
+            or output:isReplaceInput() or output:hasFlag(OutputFlag.EquipSecondary)
+            or output:hasFlag(OutputFlag.SetActivated) then return end
+        local count = output:getIntAmount()
+        if count < 0 or count ~= output:getAmount() then return end
+        local weight, items = 0, output:getPossibleResultItems()
+        for j = 0, items:size() - 1 do
+            local item = items:get(j)
+            local kind, actual = tostring(item:getItemType()), item:getActualWeight()
+            if (kind ~= "base:normal" and not (kind == "base:weapon" and not item:getAmmoType()))
+                or item:getCount() ~= 1 or item:getObsolete() or item:hasComponents()
+                or item:getLuaCreate() or item:getItemConfig() or item:getItemConfigKey()
+                or type(actual) ~= "number" or actual ~= actual or actual < 0 or actual == math.huge then return end
+            weight = math.max(weight, actual)
+        end
+        total = total + weight * count
+    end
+    if total < math.huge then return total end
+end
+
+function Neat.waitingCraftFits(queue, anchor, context, weights)
+    local record = actionRecord(anchor)
+    local batch = record and record.batch
+    if not batch or queue ~= batch.queue or anchor ~= batch.wait or not currentBatch(batch)
+        or batch.actor:getVehicle() or batch.actor:getInventory() ~= batch.root
+        or batch.root:getAcceptItemFunction() or batch.root:getOnlyAcceptCategory()
+        or not waitingMoveResources(batch, context) then return false end
+    local extra = recipeOutputWeight(batch.recipe)
+    if not extra then return false end
+    for _, action in ipairs(batch.initialPreparation) do
+        if action.Type == "ISInventoryTransferAction" then
+            local weight = weights.unequipped(action.item)
+            if not weight then return false end
+            extra = extra + weight
+        end
+    end
+    -- The book is still in the live carried load. Credit neither ingredient
+    -- removal, reduced bag contents, nor the later return to the shelf.
+    local carried, capacity = weights.capacity(batch.root, batch.actor), batch.root:getEffectiveCapacity(batch.actor)
+    return carried ~= nil and type(capacity) == "number" and capacity < math.huge
+        and carried + extra + 0.01 <= capacity
+end
+
 local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
@@ -375,7 +429,7 @@ local function inspect(action, context)
         interrupt = (prepared or startedCraft) and "audited-stop" or nil}
 end
 
-function Neat.linkReader(reader, anchor)
+function Neat.linkReader(reader, anchor, returned)
     if not anchor or reader.Type ~= "ISReadABook" then return end
     local record = actionRecord(anchor)
     local batch = record and record.batch
@@ -385,6 +439,13 @@ function Neat.linkReader(reader, anchor)
         generation = batch.queue.toolkitOperationGeneration or 0}
     batch.resumedReader = resume
     reader[resumedReaderKey] = resume
+    if returned and batch.list[batch.queue:indexOf(anchor) + 1] == returned
+        and returned.Type == "ISInventoryTransferAction" and returned.item == reader.item
+        and returned.toolkitQueueOperation == resume.token and returned.character == batch.actor
+        and returned.srcContainer == batch.root and not returned.action then
+        resume.returnAction, resume.destination = returned, returned.destContainer
+        returned[resumedReaderKey] = resume
+    end
 end
 
 local function readerStillOwned(resume)
@@ -428,20 +489,27 @@ local function installReaderReturns(transfer)
         end,
     })
     -- Neat's native tick is already registered. Its idle gate stays in charge
-    -- of every transfer. An intentionally resumed reader consumes no busy
-    -- grace from the exact return job created by the preceding craft.
+    -- of every transfer. The intentionally resumed reader and its original
+    -- attached return consume no busy grace from this craft's exact job.
     Events.OnTick.Add(function()
         if transfer.activeReturnJobs ~= jobs or transfer.onReturnTick ~= returnTick
             or transfer.ncPriorReturnTick ~= returnTick then return end
         for actor, job in pairs(jobs) do
             local queue = ISTimedActionQueue.queues[actor]
-            local reader = queue and queue.current
-            local resume = reader and rawget(reader, resumedReaderKey)
-            if resume and resume.returnJob == job and queue.queue[1] == reader
-                and reader:isStarted() and not job.pending and job.index <= #job.entries
-                and job.entries == resume.returnEntries and job.busyTicks > 0 and readerStillOwned(resume) then
-                if not resume.native then resume.native = reader.action end
-                if reader.action == resume.native then job.busyTicks = job.busyTicks - 1 end
+            local action = queue and queue.current
+            local resume = action and rawget(action, resumedReaderKey)
+            if resume and resume.returnJob == job and queue.queue[1] == action and action.action
+                and not job.pending and job.index <= #job.entries and job.entries == resume.returnEntries
+                and job.busyTicks > 0 and readerStillOwned(resume) then
+                local ownedReader = action == resume.reader and action:isStarted()
+                local ownedReturn = action == resume.returnAction and action.character == actor
+                    and action.toolkitQueueOperation == resume.token and action.item == resume.reader.item
+                    and action.srcContainer == resume.batch.root and action.destContainer == resume.destination
+                if ownedReader or ownedReturn then
+                    local field = ownedReader and "native" or "returnNative"
+                    if not resume[field] then resume[field] = action.action end
+                    if action.action == resume[field] then job.busyTicks = job.busyTicks - 1 end
+                end
             end
         end
     end)

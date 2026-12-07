@@ -3264,12 +3264,28 @@ function Settlement.rejectReturnExecution(action, reason, guard)
         or queue ~= ISTimedActionQueue.queues[action.character] or queue.current ~= action or queue.queue[1] ~= action
         or (queue.toolkitOperationGeneration or 0) ~= execution.generation
         or queue.toolkitCancel or queue.toolkitGroupCancel or action.character:isPlayerMoving()
-        or action.character:pressedMovement(false) or not action.action or not guard(action)
+        or action.character:pressedMovement(false) or not guard(action)
         or action.srcContainer ~= execution.source or action.destContainer ~= execution.destination
         or not sameMember(action.item, execution) or not unmovedReturn(action, planned)
         or not independentReturnTail(queue, action) then return false end
     local native = action.action
-    if reason == "server" then
+    if reason ~= "pre-admission" and not native then return false end
+    if reason == "pre-admission" then
+        local owner=Toolkit.ActionQueueExecution
+        local missing=owner and owner.returnDestinationUnavailable
+        if native or action.started or action.transactionId ~= 0 or returnProof(planned.obligation)
+            or not executionProof.closure(missing, "ActionQueueExecution.lua") or missing(action)~=true
+            or not unmovedReturn(action, planned) then return false end
+        -- Endpoint getters may reenter. Refuse stale ownership after the final
+        -- physical observation, before publishing this unallocated disposition.
+        if queue ~= ISTimedActionQueue.queues[action.character] or queue.current ~= action or queue.queue[1] ~= action
+            or (queue.toolkitOperationGeneration or 0) ~= execution.generation or queue.toolkitCancel or queue.toolkitGroupCancel
+            or action.toolkitQueueOperation ~= record.token or record.token.toolkitCancelled
+            or record.actions[action] ~= step or step.returning ~= planned or planned.execution ~= execution
+            or Toolkit.ActionQueueExecution~=owner or owner.returnDestinationUnavailable~=missing
+            or action.action or action.started or action.transactionId ~= 0
+            or action.srcContainer ~= execution.source or action.destContainer ~= execution.destination then return false end
+    elseif reason == "server" then
         if not isClient() or returnAuthority(true, action.transactionId) ~= "rejected"
             or not Settlement.stopReturn(action, planned.obligation, guard)
             or Settlement.returnState(planned.obligation) ~= "rejected" then return false end
@@ -3377,6 +3393,8 @@ function Settlement.returnRestorationBlocked(action)
         else
         local planned, candidate, previous = failure.planned, failure.candidate, failure.action
         local step = failure.record.actions[previous]
+        local unallocated = failure.reason == "pre-admission" and failure.native == nil
+            and previous.action == nil and not previous.started and previous.transactionId == 0
         if action.item == failure.item and action.destContainer == failure.destination
             and failure.state == "blocked" and failure.queue == queue and operationLive(failure.record)
             and (queue.toolkitOperationGeneration or 0) == failure.generation
@@ -3385,9 +3403,9 @@ function Settlement.returnRestorationBlocked(action)
             and candidate and candidate.phase == "active" and not candidate.ambiguous
             and candidate.step and candidate.step.state == "earned" and candidate.plannedReturn == previous
             and approvedExecutionGuard(failure.execution.guard)
-            and failure.native and previous.action == failure.native and previous.stop == failure.stop
+            and (unallocated or failure.native and previous.action == failure.native) and previous.stop == failure.stop
             and previous.onCompleteFunc == failure.complete and previous.toolkitTransferGuard == failure.transferGuard
-            and not character:getCharacterActions():contains(failure.native)
+            and (unallocated or not character:getCharacterActions():contains(failure.native))
             and failure.execution.queue == queue and failure.execution.generation == failure.generation
             and failure.source == root and previous.srcContainer == root
             and previous.destContainer == failure.destination and action.destContainer == failure.destination

@@ -3,6 +3,7 @@ require 'ISUI/Crafting/ISHandcraftWindow'
 require 'Neat_Crafting/NC_CraftActionPanel'
 require 'Project_Cook/PJCK_Window'
 local Fixture=require 'QueueCraftUIFixture'
+local Shelf=require 'QueueCraftUIShelf'
 local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
@@ -51,7 +52,9 @@ local function sandwich()return case()=='cook-sandwich-plain-joined'or case()=='
 local function automatic()return case()=='vanilla-auto'or case()=='neat-auto'or case()=='cook-auto'end
 local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
-local function moveCase()return case()=='neat-move-waiting'or case()=='neat-before-reading'end
+local function beforeReading()return Shelf.beforeReading(case())end
+local function shelfCase()return Shelf.isCase(case())end
+local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
 local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'end
 local function waitingCase()return case()=='neat-cancel-waiting'end
 local function waitingPreparation()return waitingCase()or moveCase()end
@@ -124,11 +127,24 @@ local function observerTick(player)
   observerInstruction=nil;phase='observer-awaiting-done'
  end
 end
+local function shelfIntervention(value)
+ local proof=moveRun.shelfProof
+ assert(not proof.intervention and value.variant==ids.shelf.variant,'unexpected shelf authority reply')
+ proof.intervention=value
+ if value.variant=='full'then
+  -- In Host capacity can be authoritative only. The blocked return itself
+  -- will require the native server rejection when client admission succeeds.
+  proof.interventionObserved=true
+  proof.interventionWhileReading=queue().current==moveRun.resumed and moveRun.resumed:isStarted()
+ end
+end
 local function request(command)
  if isClient()then sendClientCommand('CraftUITest',command,{case=case()})
  elseif command=='Prepare'then
   authorityState=Fixture.prepare(getPlayer(),case(),previousAuthority);previousAuthority=nil;ids=Fixture.descriptor(authorityState)
   print('[CRAFT_UI_TEST] PREPARED '..JSON.encode(ids))
+ elseif command=='BlockShelf'then
+  shelfIntervention(Shelf.block(authorityState))
  elseif command=='RemovePool'then
   removal=Fixture.removePool(authorityState);print('[CRAFT_UI_TEST] REMOVED '..JSON.encode(removal))
  elseif command=='ClearPlacementBlocker'then
@@ -171,7 +187,8 @@ Events.OnServerCommand.Add(function(module,command,value)
   return
  end
  if command=='Start'then assert(joined and value.case==case()and not actorStarted,'actor start barrier differs');actorStarted=true;return end
- if command=='Prepared'then ids=value elseif command=='Verified'then authority=value elseif command=='Removed'then removal=value
+ if command=='BlockShelf'then shelfIntervention(value)
+ elseif command=='Prepared'then ids=value elseif command=='Verified'then authority=value elseif command=='Removed'then removal=value
  elseif command=='PlacementBlockerCleared'then placementCleared=value end
 end)
 -- Observe the unchanged vanilla transfer at the native callback boundary.
@@ -205,14 +222,79 @@ local function moveTransferSample(action,stage,succeeded)
  end end
  return false
 end
-assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup',{
+local function shelfTransferSample(action,stage,succeeded)
+ if not shelfCase()or not moveRun.shelfProof then return false end
+ local role=action==moveRun.bookPickup and'pickup'or action==moveRun.bookReturn and'putback'
+ if not role then return false end
+ local proof=moveRun.shelfProof[role];proof[stage]=proof[stage]+1
+ if stage=='finish'then proof.succeeded=proof.succeeded and succeeded==true end
+ return true
+end
+local function canonicalShelfBook()
+ local book=state.root:getItemById(ids.book)
+ if not book then return end
+ assert(book:getFullType()=='Base.BookCarpentry1'and book:getContainer()==state.root,'shelf canonical root book changed')
+ state.book=book;return book
+end
+local function sealShelfReturn()
+ if moveRun.returnPreview then return end
+ local action,before=moveRun.bookReturn,moveRun.returnStructure
+ local group=action.queueList and action.queueList[1]
+ assert(before and action.srcContainer==before.source and action.destContainer==before.destination
+  and action.item and action.item:getID()==ids.book and action.queueList==before.groups and #action.queueList==1
+  and group==before.group and group.items==before.items and #group.items==1 and group.items[1]:getID()==ids.book
+  and group.time==before.time and group.type==before.kind,'shelf original native return structure changed during pickup')
+ -- Native pickup may replace the root replica; seal each native alias exactly
+ -- as it exists at the progressed reader checkpoint, without repairing either.
+ moveRun.returnPreview={item=action.item,groups=action.queueList,group=group,items=group.items,member=group.items[1],
+  time=group.time,kind=group.type,source=action.srcContainer,destination=action.destContainer}
+end
+local function shelfReadiness(player)
+ local book=canonicalShelfBook();local original=moveRun.current;local q=queue();local found=false
+ for _,action in ipairs(q.queue)do if action==original then found=true end end
+ local elapsed=getTimestampMs()-moveRun.readerQueuedAt
+ if not found or elapsed>15000 and not moveRun.readinessPrinted then
+  moveRun.readinessPrinted=true
+  print('[CRAFT_UI_TEST] SHELF_READINESS '..JSON.encode({case=case(),elapsed=elapsed,readerQueued=found,
+   currentType=q.current and q.current.Type or false,currentReader=q.current==original,
+   nativeAllocated=original.action~=nil,nativeStarted=original:isStarted()==true,
+   canonicalRoot=book~=nil,sameReaderReplica=book~=nil and original.item==book,
+   bookPages=book and book:getAlreadyReadPages()or false,characterPages=player:getAlreadyReadPages('Base.BookCarpentry1'),
+   delta=original:getJobDelta()}))
+ end
+ assert(found,'shelf native reader left queue before paid checkpoint')
+ assert(elapsed<90000,'shelf native reader readiness deadline before paid checkpoint')
+ if book then assert(book:getAlreadyReadPages()<ids.reading.total,'shelf native reader completed before paid checkpoint')end
+ return book
+end
+local function returnUnchanged()
+ local action,before=moveRun.bookReturn,moveRun.returnPreview
+ local group=action and action.queueList and action.queueList[1]
+ return before and action.srcContainer==before.source and action.destContainer==before.destination
+  and action.item==before.item and action.queueList==before.groups and #action.queueList==1
+  and group==before.group and group.items==before.items and #group.items==1 and group.items[1]==before.member
+  and group.time==before.time and group.type==before.kind
+end
+assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
-  if case()=='neat-before-reading'and preparationMembers then
+  if shelfCase()and moveRun.shelfProof then
+   if action==moveRun.bookReturn then
+    local proof=moveRun.shelfProof
+    proof.returnOriginalAtAdmission=returnUnchanged()and action.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
+    proof.returnAfterRead=moveRun.reading.resumed.performFinish==1
+   elseif action==moveRun.independent then
+    moveRun.shelfProof.independentStarts=moveRun.shelfProof.independentStarts+1
+    moveRun.shelfProof.independentAfterRead=moveRun.reading.resumed.performFinish==1
+   end
+  end
+  if beforeReading()and preparationMembers then
    for index,member in ipairs(preparationMembers)do
     if action==member then moveRun.reading.memberStarts[#moveRun.reading.memberStarts+1]=index end
    end
   end
-  if case()~='neat-before-reading'or not moveRun.reading or action.Type~='ISReadABook'or action.item~=state.book then return end
+  if not beforeReading()or not moveRun.reading or action.Type~='ISReadABook'
+   or not action.item or action.item:getID()~=ids.book then return end
+  if shelfCase()then canonicalShelfBook()end
   local proof=moveRun.reading
   if not moveRun.current or action==moveRun.current then
    moveRun.current=action;proof.original.starts=proof.original.starts+1
@@ -224,30 +306,39 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup',{
    proof.resumed.startPage=action.startPage
    proof.resumed.pages=state.book:getAlreadyReadPages()
    proof.resumed.characterPages=getPlayer():getAlreadyReadPages(state.book:getFullType())
+   if shelfCase()then
+    local shelfProof=moveRun.shelfProof
+    shelfProof.returnOriginalAtResume=returnUnchanged()and moveRun.bookReturn.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
+    local view=Toolkit.ActionQueueSettlement.operationState(moveRun.current)
+    for _,loan in ipairs(view and view.borrowings or{})do
+     if loan.id==ids.book and loan.fullType=='Base.BookCarpentry1'and loan.state=='active'then shelfProof.borrowingObserved=true end
+    end
+   end
    proof.resumed.bodyCompleted=boundaries.perform==1 and #actions==1 and progress[1]==true
    tail=action
   end
  end,
  begin=function(action,nativePhase)
-  if case()=='neat-before-reading'and moveRun.reading then
+  if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
     record.performBegin=record.performBegin+1;return true
    end
   end
   if nativePhase=='perform'then
-   local moved=moveTransferSample(action,'begin');return pickupSample(action,'begin')or moved
+   local shelf=shelfTransferSample(action,'begin')
+   local moved=moveTransferSample(action,'begin');return pickupSample(action,'begin')or moved or shelf
   end
  end,
  finish=function(action,nativePhase,succeeded)
-  if case()=='neat-before-reading'and moveRun.reading then
+  if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
     record.performFinish=record.performFinish+1
     record.succeeded=record.succeeded and succeeded==true
    end
   end
-  if nativePhase=='perform'then pickupSample(action,'finish',succeeded);moveTransferSample(action,'finish',succeeded)end
+  if nativePhase=='perform'then shelfTransferSample(action,'finish',succeeded);pickupSample(action,'finish',succeeded);moveTransferSample(action,'finish',succeeded)end
  end}), 'Neat pickup native observer unavailable')
 local begin=Toolkit.ActionQueueLifecycle.begin
 Toolkit.ActionQueueLifecycle.begin=function(action,nativePhase)
@@ -381,19 +472,50 @@ local function enqueue(player)
   if not logic:canPerformCurrentRecipe()then return false end
   if moveCase()then
    if not moveRun.current then
-    if case()=='neat-before-reading'then
+    if beforeReading()then
      moveRun.reading={memberStarts={},original={starts=0,performBegin=0,performFinish=0,succeeded=true},
       resumed={starts=0,performBegin=0,performFinish=0,succeeded=true,nativeProgress=false}}
-     moveRun.current=reader(player,state.book,12);tail=moveRun.current
+     if shelfCase()then
+      local sourceProof=require 'PZSurvivorToolkit/SourceProof'
+      local producer,readProducer=ISInventoryPaneContextMenu.onLiteratureItems,ISInventoryPaneContextMenu.readItem
+      assert(sourceProof.closure(producer,'ISInventoryPaneContextMenu.lua')and sourceProof.closure(readProducer,'ActionQueueOperations.lua'),
+       'shelf native literature producer source changed')
+      moveRun.literatureProducer,moveRun.readProducer=producer,readProducer
+      local proof={producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem',sourceBound=true,pickup={begin=0,finish=0,succeeded=true},
+       putback={begin=0,finish=0,succeeded=true},returnOriginalAtAdmission=false,returnAfterRead=false,independentStarts=0,intervention=false}
+      moveRun.shelfProof=proof;moveRun.reading.shelf=proof
+      state.book:setAlreadyReadPages(ids.reading.initialPages);player:setAlreadyReadPages(state.book:getFullType(),ids.reading.initialPages)
+      ISInventoryPaneContextMenu.onLiteratureItems({state.book},player:getPlayerNum())
+      for _,action in ipairs(queue().queue)do
+       if action.Type=='ISReadABook'and action.item==state.book then moveRun.current=action
+       elseif action.Type=='ISInventoryTransferAction'and action.item==state.book then
+        if action.destContainer==state.root then moveRun.bookPickup=action
+        elseif action.srcContainer==state.root and action.destContainer==state.shelf:getContainer()then moveRun.bookReturn=action end
+       end
+      end
+      assert(moveRun.current and moveRun.bookPickup and moveRun.bookReturn,'native shelf producer omitted exact pickup/read/return')
+      assert(moveRun.current.minutesPerPage==2.0 and moveRun.current.maxTime>1,'native shelf reader duration changed')
+      local action=moveRun.bookReturn;local group=assert(action.queueList[1])
+      assert(#action.queueList==1 and #group.items==1 and group.items[1]==state.book,'native shelf return is not singleton')
+      moveRun.returnStructure={groups=action.queueList,group=group,items=group.items,time=group.time,kind=group.type,
+       source=action.srcContainer,destination=action.destContainer}
+      moveRun.readerQueuedAt=getTimestampMs()
+     else moveRun.current=reader(player,state.book,12)end
+     tail=moveRun.current
     else moveRun.current=reader(player,assert(state.root:getItemById(ids.activeBook)))end
     return false
    end
+   if shelfCase()then shelfReadiness(player)end
    if queue().current~=moveRun.current or not moveRun.current:isStarted()or moveRun.current:getJobDelta()<=0 then return false end
-   if case()=='neat-before-reading'then
+   if beforeReading()then
     local pages=state.book:getAlreadyReadPages()
     if pages<=ids.reading.initialPages or player:getAlreadyReadPages(state.book:getFullType())~=pages
      or moveRun.current:getJobDelta()<=ids.reading.initialPages/ids.reading.total then return false end
     assert(pages<ids.reading.total,'Neat promotion missed the unfinished native reader checkpoint')
+    if shelfCase()then
+     assert(moveRun.current.item==state.book,'native shelf reader did not bind the exact canonical root replica')
+     sealShelfReturn();moveRun.shelfProof.canonicalRootBeforeMove=true
+    end
     if isClient()then
      moveRun.originalAck=Toolkit.ActionQueueAcknowledgements.capture(moveRun.current)
      if not moveRun.originalAck or Toolkit.ActionQueueAcknowledgements.observe(moveRun.current,moveRun.originalAck)~='started'then return false end
@@ -427,11 +549,11 @@ local function enqueue(player)
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
-    if waitingPreparation()and action~=tail and action~=moveRun.current then
+    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn then
      assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
      preparationMembers[#preparationMembers+1]=action
     end
-    if action.Type=='ISInventoryTransferAction'then
+    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn then
      if pickupCase()and not pickupAction then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
@@ -440,7 +562,13 @@ local function enqueue(player)
     end
    end
    assert(preparationToken,'Neat preparation operation absent before first craft')
-   if not waitingCase()and case()~='neat-before-reading'then enqueueReader(player)end
+   if shelfCase()then
+    ISInventoryPaneContextMenu.onLiteratureItems({assert(state.root:getItemById(ids.shelf.tail))},player:getPlayerNum())
+    for _,action in ipairs(queue().queue)do if action.Type=='ISReadABook'and action.item:getID()==ids.shelf.tail then moveRun.independent=action end end
+    assert(moveRun.independent and moveRun.independent.toolkitQueueOperation~=preparationToken
+     and moveRun.independent.toolkitQueueOperation~=tail.toolkitQueueOperation,'shelf independent tail operation missing')
+   end
+   if not waitingCase()and not beforeReading()then enqueueReader(player)end
    assert(tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
    if moveCase()then
     moveRun.transfers={}
@@ -480,10 +608,24 @@ local function observe()
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
- if case()=='neat-before-reading'and moveRun.reading then
+ if beforeReading()and moveRun.reading then
   if moveRun.originalAck then moveRun.reading.original.outcome=Toolkit.ActionQueueAcknowledgements.observe(moveRun.current,moveRun.originalAck)end
   if moveRun.resumed and current==moveRun.resumed and moveRun.resumed:isStarted()then
-   if moveRun.resumed:getJobDelta()>moveRun.resumed.startPage/ids.reading.total then moveRun.reading.resumed.nativeProgress=true end
+   if moveRun.resumed:getJobDelta()>moveRun.resumed.startPage/ids.reading.total then
+    moveRun.reading.resumed.nativeProgress=true
+    if shelfCase()and ids.shelf.variant~='normal'and not moveRun.shelfRequested then
+     moveRun.shelfRequested=true;request('BlockShelf')
+    end
+   end
+   if shelfCase()and moveRun.shelfProof.intervention then
+    local proof=moveRun.shelfProof;local variant=ids.shelf.variant
+    if variant~='normal'and not proof.interventionObserved then
+     local present=Shelf.present(state.shelf);local room=present and state.shelf:getContainer():hasRoomFor(getPlayer(),state.book)
+     if variant=='unavailable'and not present and not room then
+      proof.interventionObserved=true;proof.interventionWhileReading=queue().current==moveRun.resumed and moveRun.resumed:isStarted()
+     end
+    end
+   end
    if isClient()and not moveRun.resumedAck then
     local receipt=Toolkit.ActionQueueAcknowledgements.capture(moveRun.resumed)
     if receipt and Toolkit.ActionQueueAcknowledgements.observe(moveRun.resumed,receipt)=='started'then
@@ -537,7 +679,7 @@ local function observe()
   end
  end
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 and returnsBeforeRead==nil
-  and (case()~='neat-before-reading'or tail==moveRun.resumed)then
+  and (not beforeReading()or tail==moveRun.resumed)then
   tailProgress=true;returnsBeforeRead=true
   if preparationComplete()or moveCase()then
    local body=actions[1];local queued=false
@@ -551,8 +693,64 @@ local function observe()
   end
  end
 end
+local function keepShelfReturn()
+ if not shelfCase()or ids.shelf.variant=='normal'then return true end
+ local proof=moveRun.shelfProof
+ if proof.keep then return true end
+ local execution=Toolkit.ActionQueueExecution;local entries=execution.blockedReturns(getPlayer());local entry
+ for _,value in ipairs(entries)do
+  if value.itemId==ids.book and value.itemType=='Base.BookCarpentry1'then assert(not entry,'duplicate exact shelf blocked return');entry=value end
+ end
+ if not entry then return false end
+ assert(entry.state=='blocked'and (ids.shelf.variant=='unavailable'and entry.reason=='pre-admission'
+  or ids.shelf.variant=='full'and(entry.reason=='admission'or entry.reason=='server'or entry.reason=='unmoved')),
+  'shelf native return lacks its correlated physical refusal')
+ local book=assert(state.root:getItemById(ids.book));local independent=assert(state.root:getItemById(ids.shelf.tail))
+ assert(book:getContainer()==state.root and independent:getAlreadyReadPages()==independent:getNumberOfPages()
+  and proof.independentStarts==1,'shelf Keep preceded the independent tail or lost its exact book')
+ proof.blocked=entry
+ Toolkit.ActionQueuePanel.refresh()
+ local windows=UIManager.getUI();local panel
+ for i=0,windows:size()-1 do local element=windows:get(i);local value=element and element.getTable and element:getTable()
+  if type(value)=='table'and getmetatable(value)==Toolkit.ActionQueuePanel and value.queue==queue()and value:getIsVisible()then panel=value;break end
+ end
+ assert(panel,'shelf blocked return did not retain its actual queue window');panel:update()
+ local button=assert(panel.keepReturnButton);assert(button:getIsVisible(),'shelf Keep footer missing')
+ local info=assert(execution.blockedReturnInfo(getPlayer()))
+ for i=1,info.count do
+  local selected=panel.returnEntries and panel.returnEntries[panel.returnIndex or 1]
+  if selected and selected.id==entry.id then break end
+  panel:nextFailedReturn()
+ end
+ assert(panel.returnEntries[panel.returnIndex or 1].id==entry.id,'shelf Keep selected another debt')
+ local keep={source='ActionQueuePanel.KeepReturn',visible=panel:getIsVisible()and button:getIsVisible(),
+  tailCompletedBeforeKeep=true,activeDebtBefore=Toolkit.ActionQueueSettlement.hasActiveBlockedReturn(getPlayer()),
+  returnNativeAllocated=moveRun.bookReturn.action~=nil,returnAdmissionObserved=proof.returnOriginalAtAdmission==true,
+  transaction=moveRun.bookReturn.transactionId}
+ button:onMouseDown(1,1);keep.pressCaptured=button.returnId==entry.id
+ panel:keepFailedReturn(button)
+ local after=execution.blockedReturnInfo(getPlayer());keep.cleared=not after or after.count==0
+ keep.activeDebtAfter=Toolkit.ActionQueueSettlement.hasActiveBlockedReturn(getPlayer())
+ keep.bookRetained=state.root:getItemById(ids.book)==book and book:getContainer()==state.root
+ assert(keep.pressCaptured and keep.cleared and keep.bookRetained and not keep.activeDebtAfter,'shelf Keep did not clear exact carried debt')
+ proof.keep=keep;return true
+end
 local function finishMovePreparation()
- if case()=='neat-before-reading'then preparation.reading=moveRun.reading
+ if beforeReading()then
+  if shelfCase()then
+   assert(ISInventoryPaneContextMenu.onLiteratureItems==moveRun.literatureProducer and ISInventoryPaneContextMenu.readItem==moveRun.readProducer,
+    'shelf native literature producer changed during execution')
+   local proof=moveRun.shelfProof;local view=Toolkit.ActionQueueSettlement.operationState(moveRun.current)
+   local settled=true
+   for _,loan in ipairs(view and view.borrowings or{})do
+    if loan.id==ids.book then settled=settled and(loan.state=='completed'or loan.state=='waived')end
+   end
+   proof.debtAbsent=settled;proof.borrowingObserved=proof.borrowingObserved==true
+   proof.readerCancelled=moveRun.current.toolkitQueueOperation.toolkitCancelled==true
+   proof.returnRetired=true
+   for _,action in ipairs(queue().queue)do if action==moveRun.bookReturn then proof.returnRetired=false end end
+  end
+  preparation.reading=moveRun.reading
  else preparation.currentProgress=moveRun.currentProgress==true end
  preparation.pickupTokens={};preparation.nativeTransfers={}
  for _,id in ipairs(sorted(preparationPickups))do
@@ -570,17 +768,27 @@ end
 local function moveWaiting()
  if preparation then
   if not moveRun.finalized and #queue().queue==0 and not getPlayer():hasTimedActions()
-   and not owner.progressiveCraftBatch and not neatTransfers.isReturningInputs(getPlayer())then finishMovePreparation()end
+   and not owner.progressiveCraftBatch and not neatTransfers.isReturningInputs(getPlayer())then
+   if not keepShelfReturn()then return end
+   finishMovePreparation()
+  end
   return
  end
- if case()=='neat-before-reading'then
+ if beforeReading()then
   local q=queue();local original=moveRun.current
   assert(q.current==original and q.queue[1]==original and original.action and original:isStarted(),
    'Neat promotion lost the active native reader')
-  assert(#q.queue==#preparationMembers+1,'Neat promotion initial queue shape differs')
+  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1),'Neat promotion initial queue shape differs')
+  if shelfCase()then
+   assert(q.queue[2]==moveRun.bookReturn and q.queue[#q.queue]==moveRun.independent
+    and moveRun.bookReturn.toolkitQueueOperation==original.toolkitQueueOperation
+    and not moveRun.bookReturn.action and not moveRun.bookReturn:isStarted()and returnUnchanged(),
+    'shelf native return or independent tail changed before promotion')
+   moveRun.shelfProof.returnOriginalAtMove=true
+  end
   local members,wait={},nil
   for index,action in ipairs(preparationMembers)do
-   assert(q.queue[index+1]==action and action.toolkitQueueOperation==preparationToken
+   assert(q.queue[index+(shelfCase()and 2 or 1)]==action and action.toolkitQueueOperation==preparationToken
     and not action.action and not action.started and not action:isStarted(),'Neat promotion preparation is no longer fully waiting')
    local member={member=index,kind=action.Type,token=tokenRef(action.toolkitQueueOperation),allocated=false,started=false}
    if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()
@@ -589,7 +797,8 @@ local function moveWaiting()
    members[#members+1]=member
   end
   assert(wait and #actions==0 and #sorted(picked)==0 and #sorted(returned)==0,'Neat promotion produced premature effects')
-  local observed=Toolkit.ActionQueuePolicy.observeActiveEdit(q,{kind='move',action=wait,target=original,after=false})
+  local lower=shelfCase()and ids.shelf.variant=='normal'and isClient()
+  local observed=Toolkit.ActionQueuePolicy.observeActiveEdit(q,{kind='move',action=lower and original or wait,target=lower and wait or original,after=lower==true})
   local checkpoint=assert(observed.checkpoint,'Neat promotion has no native read checkpoint')
   assert(observed.status=='observed'and checkpoint.stage=='before-stop'
    and checkpoint.id==ids.book and checkpoint.pages>ids.reading.initialPages and checkpoint.pages<ids.reading.total,
@@ -601,11 +810,22 @@ local function moveWaiting()
   preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
    tailToken=tokenRef(original.toolkitQueueOperation),pendingMembers=members,bodyAbsent=true,outputMode='inventory'}
   moveRun.originalNative=original.action
-  local allowed,reason=Toolkit.ActionQueue.move(q,wait,original,false)
+  local allowed,reason=Toolkit.ActionQueue.move(q,lower and original or wait,lower and wait or original,lower==true)
+  if not allowed then
+   local decision=Toolkit.ActionQueuePolicy.evaluateMove(q,lower and original or wait,lower and wait or original,lower==true)
+   local weight,extra=Toolkit.ActionQueueWeights.capacity(state.root,getPlayer())
+   print('[CRAFT_UI_TEST] MOVE_DENIED '..JSON.encode({case=case(),reason=reason or false,
+    blockerType=decision.blocker and decision.blocker.Type or false,capacityWeight=weight or false,capacityExtra=extra or false,
+    nativeWeight=state.root:getCapacityWeight(),effectiveCapacity=state.root:getEffectiveCapacity(getPlayer())}))
+  end
   assert(allowed,'Neat pending craft promotion denied: '..tostring(reason))
+  if shelfCase()then
+   assert(returnUnchanged()and moveRun.bookReturn.toolkitQueueOperation==original.toolkitQueueOperation,
+    'shelf original native return changed during promotion')
+  end
   moveRun.reading.original.stopRequested=q.toolkitCancel==original and q.toolkitStopIntent~=nil
    and q.toolkitStopIntent.reason=='preempt'
-  preparation.move={after=false,allowed=allowed,originalCurrent=true,bodyAbsent=true,unpaid=true}
+  preparation.move={after=lower==true,allowed=allowed,originalCurrent=true,bodyAbsent=true,unpaid=true}
   print('[CRAFT_UI_TEST] BEFORE_READING_MOVE '..JSON.encode(preparation))
   return
  end
@@ -813,7 +1033,8 @@ local function intervene()
  end
 end
 local function advance(retain)
- previousCleanupIds=retain and {} or {authority.bookId}
+ previousCleanupIds=retain and {} or (ids.shelf and ids.shelf.variant=='normal'and {}or {authority.bookId})
+ if ids.shelf then previousCleanupIds[#previousCleanupIds+1]=ids.shelf.tail end
  if not retain then for _,id in ipairs(authority.outputIds)do previousCleanupIds[#previousCleanupIds+1]=id end end
  previousBagIds=ids.bags
  local bags={}
@@ -871,7 +1092,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()or case()=='neat-move-waiting'or case()=='neat-before-reading') and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -881,7 +1102,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()or case()=='neat-move-waiting'or case()=='neat-before-reading'then
+ if preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress
@@ -1027,6 +1248,7 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='running'then
    observe();intervene()
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
+    if moveCase()and not moveRun.finalized then return end
     if (preparationComplete()or moveCase())and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0
       or neatTransfers.isReturningInputs(player))then return end
     if neatStock and not tail then

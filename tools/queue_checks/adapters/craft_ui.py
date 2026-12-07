@@ -17,7 +17,9 @@ BODY_CASE = 'neat-cancel-body'
 WAITING_CASE = 'neat-cancel-waiting'
 MOVE_WAITING_CASE = 'neat-move-waiting'
 BEFORE_READING_CASE = 'neat-before-reading'
-PREPARATION_CASES = [PREPARATION_COMPLETE, MOVE_WAITING_CASE, BEFORE_READING_CASE, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
+SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
+BEFORE_READING_CASES = [BEFORE_READING_CASE, *SHELF_READING_CASES]
+PREPARATION_CASES = [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
@@ -27,7 +29,7 @@ EVOLVED_CASE = 'cook-evolved-return'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, MOVE_WAITING_CASE, BEFORE_READING_CASE] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
 COUNTS = {case: 1 if case.startswith('context') or case in PREPARATION_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
@@ -53,7 +55,8 @@ def _receipt_keys(case):
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'placement'} if case in PLACED_CASES else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
-            | ({'bookPages', 'characterPages'} if case == BEFORE_READING_CASE else set())
+            | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
+            | ({'shelfResult'} if case in SHELF_READING_CASES else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -253,12 +256,20 @@ def _prepared_valid(prep, case):
         extra.add('activeBook')
         if type(prep.get('activeBook')) is not int:
             return False
-    if case == BEFORE_READING_CASE:
+    if case in BEFORE_READING_CASES:
         extra.add('reading')
         reading = prep.get('reading')
         if (type(reading) is not dict or set(reading) != {'initialPages', 'total'}
                 or any(type(reading.get(key)) is not int for key in ('initialPages', 'total'))
                 or reading['initialPages'] <= 0 or reading['total'] - reading['initialPages'] != 12):
+            return False
+    if case in SHELF_READING_CASES:
+        extra.add('shelf')
+        shelf = prep.get('shelf')
+        variant = 'full' if case.endswith('-full') else 'unavailable' if case.endswith('-unavailable') else 'normal'
+        if (type(shelf) is not dict or set(shelf) != {'x', 'y', 'z', 'index', 'tail', 'variant'}
+                or shelf.get('variant') != variant or any(type(shelf.get(key)) is not int for key in ('x', 'y', 'z', 'index', 'tail'))
+                or shelf['index'] < 0 or shelf['tail'] <= 0):
             return False
     if (set(prep) != {'case', 'materials', 'bags', 'toolMeta', 'book', 'baselineOutputIds'} | extra
             or not craft._matches(prep, {'case': case}) or not craft._ids(prep.get('materials'), COUNTS[case])
@@ -291,7 +302,8 @@ def _prepared_valid(prep, case):
         if spares != sorted(spares):
             return False
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
-                      + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case == MOVE_WAITING_CASE else []))
+                      + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
+                                                       + ([prep['shelf']['tail']] if case in SHELF_READING_CASES else []))
 
 
 def _pose_matches(actual, expected):
@@ -346,7 +358,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
-    preparation_complete = case in (PREPARATION_COMPLETE, MOVE_WAITING_CASE, BEFORE_READING_CASE)
+    preparation_complete = case in [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES]
     neat_stock = selection.get('options', {}).get('neat_stock_returns', False)
     completed = (1 if pooled else 0) if failure else count
     expected_outputs = row.get('outputs') if pooled and not enabled else completed
@@ -390,7 +402,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     tools = [meta['id'] for meta in prep['toolMeta']]
     if case == MOVE_WAITING_CASE:
         issues.extend(_moved_preparation(row, prep))
-    elif case == BEFORE_READING_CASE:
+    elif case in BEFORE_READING_CASES:
         issues.extend(_before_reading(selection, row, prep))
     elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
@@ -422,6 +434,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     if (not craft._ids(outputs, expected_outputs) or not craft._ids(prep['materials'] + prep['bags'] + tools
                                                        + [prep['book']] + prep['baselineOutputIds']
                                                        + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
+                                                       + ([prep['shelf']['tail']] if case in SHELF_READING_CASES else [])
                                                        + [meta['id'] for meta in prep.get('sparePlanks', [])]
                                                        + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
                                                        + (outputs or []))):
@@ -517,10 +530,11 @@ def _before_reading(selection, row, prep):
     issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
     if issues:
         return issues
-    if not craft._same(proof.get('move'), dict(after=False, allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
+    if not craft._same(proof.get('move'), dict(after=prep['case'] == SHELF_READING_CASES[0] and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
         issues.append('Neat promotion did not move the entirely waiting operation before the active reader')
     reading = proof.get('reading')
-    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'}:
+    shelf_case = prep['case'] in SHELF_READING_CASES
+    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()):
         return issues + ['Neat native reader checkpoint/resume lifecycle missing']
     checkpoint = reading.get('checkpoint')
     checkpoint_fields = {'id', 'fullType', 'stage', 'pages', 'total', 'characterPages', 'delta', 'policyObserved'}
@@ -575,7 +589,58 @@ def _before_reading(selection, row, prep):
                       putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools]
     if not craft._same(proof['nativeTransfers'], transfers):
         issues.append('Neat promoted pickups or stock PutBack replayed or bypassed native completion')
+    if shelf_case:
+        issues.extend(_shelf_reading(selection, row, prep, reading.get('shelf')))
     return issues
+
+
+def _shelf_reading(selection, row, prep, proof):
+    variant = prep['shelf']['variant']
+    normal = variant == 'normal'
+    expected = dict(producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem', sourceBound=True,
+                    pickup=dict(begin=1, finish=1, succeeded=True),
+                    returnOriginalAtMove=True, returnOriginalAtResume=True, canonicalRootBeforeMove=True,
+                    independentStarts=1, independentAfterRead=True, debtAbsent=True, borrowingObserved=True,
+                    readerCancelled=False, returnRetired=True)
+    if normal:
+        expected.update(putback=dict(begin=1, finish=1, succeeded=True),
+                        returnOriginalAtAdmission=True, returnAfterRead=True, intervention=False)
+    else:
+        expected.update(interventionObserved=True, interventionWhileReading=True)
+    fields = set(expected) | ({'intervention', 'putback', 'returnOriginalAtAdmission', 'returnAfterRead', 'blocked', 'keep'} if not normal else set())
+    if type(proof) is not dict or set(proof) != fields or not craft._matches(proof, expected):
+        return ['Neat shelf native producer/return identity, lifecycle, independent tail or settled borrowing differs']
+    intervention = proof['intervention']
+    if not normal:
+        if (type(intervention) is not dict or set(intervention) != {'variant', 'bookRoot', 'pages', 'sourcePresent', 'roomBefore', 'roomAfter', 'authority'}
+                or not craft._matches(intervention, dict(variant=variant, bookRoot=True, sourcePresent=variant != 'unavailable',
+                                                        roomBefore=True, roomAfter=False, authority=True))
+                or type(intervention.get('pages')) is not int
+                or not row['preparation']['reading']['checkpoint']['pages'] <= intervention['pages'] < prep['reading']['total']):
+            return ['Neat shelf late authority refusal does not follow the paid reading checkpoint']
+        blocked, keep = proof.get('blocked'), proof.get('keep')
+        reasons = {'pre-admission'} if variant == 'unavailable' else {'admission', 'server'} if selection['kind'] == 'mp' else {'admission', 'unmoved'}
+        if (type(blocked) is not dict or set(blocked) != {'id', 'itemId', 'itemType', 'title', 'reason', 'state'}
+                or not craft._matches(blocked, dict(itemId=prep['book'], itemType='Base.BookCarpentry1', state='blocked'))
+                or type(blocked.get('id')) is not int or blocked['id'] <= 0 or type(blocked.get('title')) is not str
+                or blocked.get('reason') not in reasons):
+            return ['Neat shelf lost the real exact blocked return or correlated refusal reason']
+        reason = blocked['reason']
+        keep_expected = dict(source='ActionQueuePanel.KeepReturn', visible=True, tailCompletedBeforeKeep=True,
+                             activeDebtBefore=True, activeDebtAfter=False, pressCaptured=True, cleared=True, bookRetained=True,
+                             returnNativeAllocated=reason != 'pre-admission', returnAdmissionObserved=reason != 'pre-admission')
+        if (type(keep) is not dict or set(keep) != set(keep_expected) | {'transaction'}
+                or not craft._matches(keep, keep_expected) or type(keep.get('transaction')) is not int
+                or keep['transaction'] != 0
+                or not craft._same(proof.get('putback'), dict(begin=int(reason == 'unmoved'), finish=int(reason == 'unmoved'), succeeded=True))
+                or proof.get('returnOriginalAtAdmission') is not (reason != 'pre-admission')
+                or proof.get('returnAfterRead') is not (reason != 'pre-admission')):
+            return ['Neat shelf Keep did not retire only observed debt after the independent tail']
+    result = dict(bookCount=1, bookContainer='world' if normal else 'root', sourcePresent=variant != 'unavailable',
+                  independentBookId=prep['shelf']['tail'], independentRead=True, intervention=intervention)
+    if not craft._same(row.get('shelfResult'), result):
+        return ['Neat shelf authoritative exact book/source endpoint or independent tail differs']
+    return []
 
 
 def _completed_preparation(row, tools):
@@ -884,6 +949,8 @@ def verify(root, selection, catalog):
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
                 if case == MOVE_WAITING_CASE:
                     owned.append(prep['activeBook'])
+                if case in SHELF_READING_CASES:
+                    owned.append(prep['shelf']['tail'])
                 if case == 'neat-placed-recovery':
                     owned.append(prep['placement']['ballast'])
             if cleanup_ids.intersection(retained):
@@ -926,7 +993,7 @@ def verify(root, selection, catalog):
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
         ('Neat ordinary craft is promoted before a natively progressed active skill-book reader; original preparation, paid checkpoint pages, fresh resumed native reading and exactly-once pickup/PutBack are checked. The opposite gesture is covered offline.'
-         if BEFORE_READING_CASE in cases else
+         if set(BEFORE_READING_CASES).intersection(cases) else
          'Neat pending move crosses an independent waiting reader in both directions while preserving the original unstarted preparation and unrelated current; native pickups, craft, PutBack and both authoritative readings complete without replay.'
          if MOVE_WAITING_CASE in cases else
          'Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'

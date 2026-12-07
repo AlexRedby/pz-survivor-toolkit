@@ -13,13 +13,17 @@ end
 
 function Reading.capture(queue, first, last, waitingCraft)
     local current = queue.current
-    remember(current, "read").waitingCraft = waitingCraft
+    local reader = remember(current, "read")
+    reader.waitingCraft = waitingCraft
     for i = 2, first - 1 do
         local action = queue.queue[i]
         if action.Type == "ISInventoryTransferAction" and action.item == current.item and action.allowMissingItems
             and action.srcContainer == queue.character:getInventory() then
             local record = remember(action, "return")
             record.destination, record.source = action.destContainer, action.srcContainer
+            reader.returnAction = action
+            local execution = Toolkit.ActionQueueExecution
+            if execution and type(execution.captureReturnOrigin) == "function" then execution.captureReturnOrigin(action) end
         end
     end
     local insertions, pickups = {}, {}
@@ -83,7 +87,7 @@ function Reading.resumed(previous, resumed, anchor)
     if record and record.marker == marker and record.kind == "read" then
         remember(resumed, "read")
         local neat = Toolkit.ActionQueueNeatCraft
-        if neat and record.waitingCraft then neat.linkReader(resumed, anchor) end
+        if neat and record.waitingCraft then neat.linkReader(resumed, anchor, record.returnAction) end
     end
 end
 
@@ -175,9 +179,19 @@ local function unavailable(action)
         return action.Type == "ISReadABook" and action.item == record.item
             and not action.character:getInventory():getItemById(record.item:getID())
     elseif record.kind == "return" then
-        return action.Type == "ISInventoryTransferAction" and action.item == record.item and action.allowMissingItems
-            and action.srcContainer == record.source and action.destContainer == record.destination
-            and (not record.destination:isExistYet() or not record.source:getItemById(record.item:getID()))
+        -- The execution owner retains an earned exact loan when its native
+        -- destination disappears. Let its pre-admission boundary publish debt
+        -- before advancing; forceCancel would erase this unallocated return.
+        if action.Type ~= "ISInventoryTransferAction" or action.item ~= record.item or not action.allowMissingItems
+            or action.srcContainer ~= record.source or action.destContainer ~= record.destination then return false end
+        local execution = Toolkit.ActionQueueExecution
+        local missingDestination = not record.destination:isExistYet()
+            or execution and type(execution.returnDestinationUnavailable) == "function"
+                and execution.returnDestinationUnavailable(action)
+        local present = record.source:getItemById(record.item:getID())
+        if missingDestination and present == record.item and record.item:getContainer() == record.source
+            and execution and type(execution.inspect) == "function" and execution.inspect(action) then return false end
+        return missingDestination or not present
     elseif record.kind == "pickup" then
         return action.Type == "ISInventoryTransferAction" and action.item == record.item
             and action.srcContainer == record.source and action.destContainer == record.destination

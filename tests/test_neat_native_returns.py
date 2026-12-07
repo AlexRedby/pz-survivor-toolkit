@@ -93,6 +93,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterSingleBehavior(source.read_text())
 
+    def test_exact_book_return_keeps_native_putback_job_while_unrelated_tail_spends_grace(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterShelfReturnDeferral(source.read_text())
+
     def waiting_preparation(self, approach=False, root_inputs=False):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingPreparationBehavior(source.read_text(), approach, root_inputs)

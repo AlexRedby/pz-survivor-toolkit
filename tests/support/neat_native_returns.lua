@@ -304,7 +304,9 @@ function NeatNativeFixture.installAdapter(source)
    return true
   end
  end
- local behavior
+ local behavior,observer
+ local ticks={}
+ Events.OnTick.Add=function(callback)ticks[#ticks+1]=callback end
  PZSurvivorToolkit={Settings={actionQueue=function()return true end},ActionQueuePolicy={
   addContainerResources=function(resources,c)resources.containerOwners=resources.containerOwners or {};resources.containerOwners[c]=true end,
   isOrdinaryTransfer=function(action)
@@ -318,6 +320,9 @@ function NeatNativeFixture.installAdapter(source)
   ActionQueueApproach={isContainer=function(action,source,actor)
    return action.fixtureApproach==true and not action.fixtureChangedApproach
     and action.fixtureContainer==source and action.character==actor
+  end},
+  ActionQueueLifecycle={registerObserver=function(name,value)
+   assert(name=='toolkit.neat-reader-returns');observer=value;return true
   end},
   ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
    assert(name=='compat.neat-progressive-single');behavior=value
@@ -352,7 +357,53 @@ function NeatNativeFixture.installAdapter(source)
  end
  local adapter=assert(loadstring(source,'@ActionQueueNeatCraft.lua'))()
  assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
- assert(behavior);return behavior
+ assert(behavior and observer and #ticks==2)
+ return behavior,adapter,observer,ticks
+end
+function adapterShelfReturnDeferral(source)
+ local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)
+ local f=NeatNativeFixture.startOrdinarySingle()
+ local queue=f.player.queue
+ function f.player:isDead()return false end
+ local book=item(77,f.root)
+ local reader={Type='ISReadABook',character=f.player,toolkitQueueOperation={},item=book,
+  action={},isStarted=function()return true end}
+ local returned={Type='ISInventoryTransferAction',character=f.player,
+  toolkitQueueOperation=reader.toolkitQueueOperation,item=book,srcContainer=f.root,destContainer=f.bag}
+ queue.queue[#queue.queue+1]=returned
+ adapter.linkReader(reader,f.barrier,returned)
+ table.insert(queue.queue,#queue.queue,reader)
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ assert(observer.begin(craft,'complete'),'craft did not claim its native return job')
+ craft.onCompleteFunc(craft.onCompleteTarget)
+ observer.finish(craft,'complete',true)
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[f.player])
+ assert(table.remove(queue.queue,1)==craft)
+ local tail={Type='other',character=f.player}
+ queue.queue[#queue.queue+1]=tail
+ local function tickFor(action,count)
+  assert(queue.queue[1]==action)
+  queue.current=action
+  for _=1,count do for _,callback in ipairs(ticks)do callback()end end
+ end
+ tickFor(reader,1000)
+ assert(job.busyTicks==0)
+ assert(table.remove(queue.queue,1)==reader)
+ returned.action={}
+ tickFor(returned,1000)
+ assert(job.busyTicks==0 and NC_VanillaInputTransfer.activeReturnJobs[f.player]==job,
+  'attached native book return exhausted the stock PutBack budget')
+ assert(table.remove(queue.queue,1)==returned)
+ tickFor(tail,10)
+ assert(job.busyTicks==10,'independent activity inherited the book return exemption')
+ assert(table.remove(queue.queue,1)==tail)
+ queue.current=nil
+ local returns=settle(f)
+ assert(#returns==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
 function adapterSingleBehavior(source)
  local behavior=NeatNativeFixture.installAdapter(source)

@@ -1,6 +1,7 @@
 local Fixture={}
 local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
+local Shelf=require 'QueueCraftUIShelf'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'end
@@ -75,6 +76,7 @@ function Fixture.prepare(player,case,previous)
      and not player:isEquipped(tool),'UI cleanup source tool changed')
    end
   end
+  Shelf.cleanup(previous)
   if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
@@ -102,7 +104,7 @@ function Fixture.prepare(player,case,previous)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()then sendAddItemToContainer(root,bag)end
  end
- for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or case=='neat-before-reading')and 1 or 2 do
+ for i=1,(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end
@@ -113,16 +115,21 @@ function Fixture.prepare(player,case,previous)
   player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
   if isServer()then sendAddItemToContainer(root,book)end
  end
- local book=assert(root:AddItem('Base.BookCarpentry1'));state.book=book:getID()
+ local book
+ if Shelf.isCase(case)then state.shelf,book,state.shelfSpec=Shelf.prepare(player,case)
+ else book=assert(root:AddItem('Base.BookCarpentry1'))end
+ state.book=book:getID()
  -- Host publishes native page progress in eight-page animation intervals.
- local initial=book:getNumberOfPages()-(case=='neat-before-reading'and 12 or 1)
+ local initial=book:getNumberOfPages()-(Shelf.beforeReading(case)and 12 or 1)
  book:setAlreadyReadPages(initial)
  player:setAlreadyReadPages(book:getFullType(),initial)
- if case=='neat-before-reading'then
+ if Shelf.beforeReading(case)then
   state.reading={initialPages=initial,total=book:getNumberOfPages()}
   player:setPerkLevelDebug(Perks.Woodwork,0)
  end
- if isServer()then sendAddItemToContainer(root,book)end
+ if isServer()then
+  if state.shelf then state.shelf:transmitCompleteItemToClients()else sendAddItemToContainer(root,book)end
+ end
  return state
 end
 function Fixture.descriptor(state)
@@ -130,7 +137,7 @@ function Fixture.descriptor(state)
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
-  reading=state.reading}
+  reading=state.reading,shelf=state.shelfSpec}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -153,8 +160,10 @@ function Fixture.resolve(player,ids)
    if ids.placement.ballast and not Placement.find(ids.placement.pose,ids.placement.ballast)then return end
   elseif not root:getItemById(meta.id)then return end
  end
- local book=root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
- return {root=root,containers=containers,book=book,placed=placed}
+ local shelf=ids.shelf and Shelf.object(ids.shelf)
+ if ids.shelf and(not shelf or not root:getItemById(ids.shelf.tail))then return end
+ local book=ids.shelf and shelf:getContainer():getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
+ return {root=root,containers=containers,book=book,placed=placed,shelf=shelf}
 end
 function Fixture.clearPlacementBlocker(state)
  assert(state.case=='neat-placed-recovery'and not state.blockedPlacement,'unexpected Neat placement recovery')
@@ -252,14 +261,27 @@ function Fixture.verify(state)
    resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=sourceCount,rootCount=rootCount}
   end
  end
- local book=root:getItemById(state.book)
- if not book or book:getFullType()~='Base.BookCarpentry1'or book:getContainer()~=root or count(root,book:getID())~=1 then return nil,'UI independent book changed'end
+ local source=state.shelf and state.shelf:getContainer()
+ local book=root:getItemById(state.book)or source and source:getItemById(state.book)
+ local worldCount=source and count(source,state.book)or 0
+ local rootCount=count(root,state.book)
+ local expectedWorld=state.shelfSpec and state.shelfSpec.variant=='normal'
+ if not book or book:getFullType()~='Base.BookCarpentry1'or rootCount+worldCount~=1
+  or book:getContainer()~=(expectedWorld and source or root)then return nil,'UI independent book changed'end
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
  if state.reading then
   value.bookPages=book:getAlreadyReadPages()
   value.characterPages=state.player:getAlreadyReadPages(book:getFullType())
+ end
+ if state.shelf then
+  local independent=root:getItemById(state.shelfSpec.tail)
+  if not independent or independent:getFullType()~='Base.BookMechanic1'or independent:getContainer()~=root
+   or count(root,independent:getID())~=1 then return nil,'shelf independent tail identity changed'end
+  value.shelfResult={bookCount=rootCount+worldCount,bookContainer=expectedWorld and'world'or'root',
+   sourcePresent=Shelf.present(state.shelf),independentBookId=independent:getID(),
+   independentRead=independent:getAlreadyReadPages()==independent:getNumberOfPages(),intervention=state.shelfIntervention or false}
  end
  if state.activeBook then
   local active=root:getItemById(state.activeBook)
@@ -285,7 +307,8 @@ function Fixture.verify(state)
  end
  if state.introducedSpare then cleanup[#cleanup+1]=metadata(root:getItemById(state.introducedSpare.id))end
  for _,id in ipairs(outputIds)do cleanup[#cleanup+1]=metadata(root:getItemById(id))end
- cleanup[#cleanup+1]=metadata(book)
+ if book:getContainer()==root then cleanup[#cleanup+1]=metadata(book)end
+ if state.shelf then cleanup[#cleanup+1]=metadata(root:getItemById(state.shelfSpec.tail))end
  if state.activeBook then cleanup[#cleanup+1]=metadata(root:getItemById(state.activeBook))end
  for _,meta in ipairs(rootTools)do cleanup[#cleanup+1]=meta end
  state.cleanupRootItems=cleanup;state.cleanupBags=bags

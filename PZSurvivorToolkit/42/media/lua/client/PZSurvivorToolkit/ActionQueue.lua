@@ -90,6 +90,14 @@ ISBaseTimedAction.begin = function(action)
     local handled, allowed
     if beginOptionalReturn then handled, allowed = beginOptionalReturn(action) end
     if handled and allowed ~= true then return end
+    if not handled and Execution and Execution.rejectBeforeStart then
+        local queue = ISTimedActionQueue.queues[action.character]
+        if Execution.rejectBeforeStart(queue, action) then
+            Toolkit.ActionQueueAcknowledgements.retireEditorMember(queue, action)
+            completed(queue, action)
+            return
+        end
+    end
     if not handled and Execution then Execution.begin(action) end
     if PickupFailure then PickupFailure.begin(action) end
     Toolkit.ActionQueueLifecycle.started(action)

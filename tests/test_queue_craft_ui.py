@@ -190,44 +190,119 @@ class CraftUIAdapterTests(unittest.TestCase):
                     changed[0][1][field] = changed[1][1][1][field] = value
                     self.assertTrue(self.verify(changed)['issues'], field)
 
+    def reading_evidence(self, kind):
+        evidence = self.evidence()
+        row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+        prep['reading'] = dict(initialPages=188, total=200)
+        receipt.update(bookPages=200, characterPages=200)
+        tools = [meta['id'] for meta in prep['toolMeta']]
+        members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
+                        token='group', allocated=False, started=False) for index, identity in enumerate(tools, 1)]
+        members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+        original = dict(starts=1, stopRequested=True, nativeRemoved=True, performBegin=0, performFinish=0, succeeded=True)
+        resumed = dict(starts=1, performBegin=1, performFinish=1, succeeded=True,
+                       nativeProgress=True, sameBook=True, sameToken=True, bodyCompleted=True,
+                       startPage=196, pages=196, characterPages=196 if kind == 'sp' else 188)
+        if kind == 'mp':
+            original['outcome'], resumed['outcome'] = 'canceled', 'completed'
+            for index, record in enumerate((original, resumed), 1):
+                record['ack'] = dict(kind='ISReadABook', transaction=index,
+                                     token=f'12345678-1234-1234-1234-{index:012x}', started=True)
+        row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, bookPages=200, characterPages=200,
+                   stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                   tailProgress=True, tokenCancelled=False,
+                   preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
+                                    pendingMembers=members, bodyAbsent=True, outputMode='inventory',
+                                    bodyBeforeRead=True, panelCleared=True,
+                                    move=dict(after=False, allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True),
+                                    pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
+                                    nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
+                                                                                  original=True, token='group'),
+                                                          putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools],
+                                    reading=dict(memberStarts=[1, 2, 3], original=original, resumed=resumed,
+                                                 checkpoint=dict(id=prep['book'], fullType='Base.BookCarpentry1',
+                                                                 stage='before-stop', pages=196, total=200,
+                                                                 characterPages=196 if kind == 'sp' else 188,
+                                                                 delta=.981, policyObserved=True))))
+        return evidence
+
+    def test_neat_shelf_reading_requires_original_native_return_and_late_authority_refusal(self):
+        for case in craft_ui.SHELF_READING_CASES:
+            for kind in ('sp', 'mp'):
+                self.selection.update(cases=[case], kind=kind, options={'neat_stock_returns': True})
+                craft_ui.validate(self.selection)
+                evidence = self.reading_evidence(kind)
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                variant = 'full' if case.endswith('-full') else 'unavailable' if case.endswith('-unavailable') else 'normal'
+                normal = variant == 'normal'
+                prep['shelf'] = dict(x=1, y=2, z=0, index=4, tail=999, variant=variant)
+                proof = dict(producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem', sourceBound=True,
+                             pickup=dict(begin=1, finish=1, succeeded=True),
+                             putback=dict(begin=int(normal), finish=int(normal), succeeded=True),
+                             returnOriginalAtMove=True, returnOriginalAtResume=True, canonicalRootBeforeMove=True,
+                             independentStarts=1, independentAfterRead=True, debtAbsent=True, borrowingObserved=True,
+                             readerCancelled=False, returnRetired=True)
+                if normal:
+                    proof.update(returnOriginalAtAdmission=True, returnAfterRead=True, intervention=False)
+                else:
+                    proof.update(returnOriginalAtAdmission=variant!='unavailable', returnAfterRead=variant!='unavailable',
+                                 blocked=dict(id=1, itemId=prep['book'], itemType='Base.BookCarpentry1', title='Book',
+                                              reason='pre-admission' if variant=='unavailable' else 'server' if kind=='mp' else 'admission',
+                                              state='blocked'),
+                                 keep=dict(source='ActionQueuePanel.KeepReturn', visible=True, tailCompletedBeforeKeep=True,
+                                           activeDebtBefore=True, activeDebtAfter=False, pressCaptured=True, cleared=True, bookRetained=True,
+                                           returnNativeAllocated=variant!='unavailable', returnAdmissionObserved=variant!='unavailable', transaction=0),
+                                 interventionObserved=True, interventionWhileReading=True,
+                                 intervention=dict(variant=variant, bookRoot=True, pages=197, sourcePresent=variant != 'unavailable',
+                                                   roomBefore=True, roomAfter=False, authority=True))
+                result = dict(bookCount=1, bookContainer='world' if normal else 'root', sourcePresent=variant != 'unavailable',
+                              independentBookId=999, independentRead=True, intervention=proof['intervention'])
+                row['preparation']['reading']['shelf'] = proof
+                if normal and kind == 'mp': row['preparation']['move']['after'] = True
+                row['shelfResult'] = copy.deepcopy(result)
+                receipt['shelfResult'] = copy.deepcopy(result)
+                with self.subTest(case=case, kind=kind):
+                    self.assertEqual([], self.verify(evidence)['issues'])
+                    for field, value in (('returnOriginalAtMove', False), ('returnOriginalAtResume', False), ('canonicalRootBeforeMove', False),
+                                         ('independentStarts', 2), ('independentAfterRead', False), ('debtAbsent', False),
+                                         ('borrowingObserved', False), ('readerCancelled', True), ('returnRetired', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['reading']['shelf'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    for direction in ('pickup', 'putback'):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['reading']['shelf'][direction]['finish'] += 1
+                        self.assertTrue(self.verify(changed)['issues'], direction)
+                    for field, value in (('bookCount', 2), ('bookContainer', 'other'), ('independentRead', False),
+                                         ('sourcePresent', variant == 'unavailable')):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['shelfResult'][field] = changed[1][1][1]['shelfResult'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    if variant == 'full':
+                        changed = copy.deepcopy(evidence)
+                        failed = changed[0][1]['preparation']['reading']['shelf']
+                        failed['blocked']['reason'] = 'admission' if kind == 'mp' else 'unmoved'
+                        if kind == 'sp':
+                            failed['putback'].update(begin=1, finish=1)
+                        self.assertEqual([], self.verify(changed)['issues'])
+                    if not normal:
+                        for field, value in (('activeDebtBefore', False), ('activeDebtAfter', True), ('pressCaptured', False),
+                                             ('bookRetained', False), ('returnNativeAllocated', variant=='unavailable'), ('transaction', 1)):
+                            changed = copy.deepcopy(evidence)
+                            changed[0][1]['preparation']['reading']['shelf']['keep'][field] = value
+                            self.assertTrue(self.verify(changed)['issues'], field)
+                        for field, value in (('pages', 188), ('pages', 200), ('roomAfter', True), ('bookRoot', False), ('authority', False)):
+                            changed = copy.deepcopy(evidence)
+                            changed[0][1]['preparation']['reading']['shelf']['intervention'][field] = value
+                            self.assertTrue(self.verify(changed)['issues'], field)
+
     def test_neat_promotion_requires_paid_checkpoint_fresh_resume_and_exact_native_effects(self):
         self.selection.update(cases=[craft_ui.BEFORE_READING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
             self.selection['kind'] = kind
             craft_ui.validate(self.selection)
-            evidence = self.evidence()
-            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
-            prep['reading'] = dict(initialPages=188, total=200)
-            receipt.update(bookPages=200, characterPages=200)
-            tools = [meta['id'] for meta in prep['toolMeta']]
-            members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
-                            token='group', allocated=False, started=False) for index, identity in enumerate(tools, 1)]
-            members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
-            original = dict(starts=1, stopRequested=True, nativeRemoved=True, performBegin=0, performFinish=0, succeeded=True)
-            resumed = dict(starts=1, performBegin=1, performFinish=1, succeeded=True,
-                           nativeProgress=True, sameBook=True, sameToken=True, bodyCompleted=True,
-                           startPage=196, pages=196, characterPages=196 if kind == 'sp' else 188)
-            if kind == 'mp':
-                original['outcome'], resumed['outcome'] = 'canceled', 'completed'
-                for index, record in enumerate((original, resumed), 1):
-                    record['ack'] = dict(kind='ISReadABook', transaction=index,
-                                         token=f'12345678-1234-1234-1234-{index:012x}', started=True)
-            row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, bookPages=200, characterPages=200,
-                       stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
-                       tailProgress=True, tokenCancelled=False,
-                       preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
-                                        pendingMembers=members, bodyAbsent=True, outputMode='inventory',
-                                        bodyBeforeRead=True, panelCleared=True,
-                                        move=dict(after=False, allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True),
-                                        pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
-                                        nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
-                                                                                      original=True, token='group'),
-                                                              putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools],
-                                        reading=dict(memberStarts=[1, 2, 3], original=original, resumed=resumed,
-                                                     checkpoint=dict(id=prep['book'], fullType='Base.BookCarpentry1',
-                                                                     stage='before-stop', pages=196, total=200,
-                                                                     characterPages=196 if kind == 'sp' else 188,
-                                                                     delta=.981, policyObserved=True))))
+            evidence = self.reading_evidence(kind)
+            prep = evidence[1][0][1]
             with self.subTest(kind=kind):
                 self.assertEqual([], self.verify(evidence)['issues'])
                 for field, value in (('waitToken', 'foreign'), ('bodyToken', 'foreign'), ('tailToken', 'group'),

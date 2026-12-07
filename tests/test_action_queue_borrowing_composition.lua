@@ -190,4 +190,68 @@ end
 for _,mode in ipairs({'plain','singleton-guarded','merge-preserving'})do
     for _,client in ipairs({false,true})do returnFailure(mode,client)end
 end
+-- Reproduce the promoted-reading capture on the genuine earned native shelf
+-- return. Java allocation and Host transport remain explicit fixture models.
+local function lostPromotedShelf(client,mode)
+    local f=create(client,{anchored=true});local e=f.env;local t=e.PZSurvivorToolkit;local q=f.queue
+    local book,tailBook=f.book(310),f.book(311,f.inventory)
+    e.ISInventoryPaneContextMenu.readItem(book,0)
+    e.ISInventoryPaneContextMenu.readItem(tailBook,0)
+    local approach,pickup,reader,returned,tail=unpack(q.queue)
+    f.start(approach);f.dispatch(approach,'perform')
+    f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
+    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueReading.lua'
+    local chunk
+    if NativeReadText then chunk=assert(loadstring(NativeReadText(path),'@'..path))
+    else chunk=assert(loadfile(path))end
+    setfenv(chunk,e);local reading=chunk()
+    reading.capture(q,3,3)
+    assert(returned.toolkitReadingMove and book.container==f.inventory)
+    local adjacent=f.player.square
+    f.player.square=f.origin;f.source.room=false
+    assert(not t.ActionQueueExecution.returnDestinationUnavailable(returned),
+        'distance and full capacity cannot impersonate destruction of the captured shelf')
+    f.player.square=adjacent;f.source.room=true
+    if mode=='native-missing' then f.source.available=false
+    elseif mode=='unlinked-parent' then table.remove(f.world.fixtureObjects,1)
+    elseif mode=='replaced-container' then f.world.container={class='ItemContainer'}
+    elseif mode=='detached-parent' then f.source.parent=nil
+    else error('unknown lost shelf case')end
+    assert(mode=='native-missing' or f.source:isExistYet(),
+        'fixed-world loss must be detected even when native world sync reports existence')
+    reading.skipUnavailable(q)
+    assert(q.queue[2]==returned and not returned.toolkitReadingMove.skipped,
+        'promoted reading silently removed an earned return before publishing its unpaid debt')
+    local effects,submitted=#f.effects,#f.transactions
+    f.dispatch(reader,'perform')
+    assert(q.current==tail and q:indexOf(returned)==-1 and not returned.action and not returned.started,
+        'lost shelf must retain debt and continue the independent tail before native allocation')
+    assert(book.container==f.inventory and #f.effects==effects and #f.transactions==submitted,
+        'pre-admission refusal moved or recreated the earned book')
+    local notices=t.ActionQueueExecution.blockedReturns(f.player)
+    assert(#notices==1 and notices[1].itemId==book:getID() and notices[1].state=='blocked'
+        and notices[1].reason=='pre-admission', 'lost shelf did not retain the exact unpaid return')
+    assert(t.ActionQueueSettlement.operationState(reader).borrowings[1].state=='active',
+        'pre-admission refusal fabricated settlement of the earned loan')
+    local revision=t.ActionQueueExecution.blockedReturnInfo(f.player).revision
+    q:tick();q:tick()
+    assert(t.ActionQueueExecution.blockedReturnInfo(f.player).revision==revision and not returned.action,
+        'repeated observation replayed or republished a refused return')
+    f.dispatch(tail,'perform')
+    assert(#q.queue==0 and book.container==f.inventory and #f.effects==effects,
+        'independent reading tail replayed the unpaid native shelf return')
+    local duplicate=e.ISInventoryTransferUtil.newInventoryTransferAction(f.player,book,f.inventory,f.source)
+    duplicate:setAllowMissingItems(true)
+    assert(t.ActionQueueSettlement.returnRestorationBlocked(duplicate),
+        'the retained unallocated native return must suppress an automatic duplicate')
+    assert(t.ActionQueueExecution.keepReturn(f.player,notices[1].id)
+        and t.ActionQueueSettlement.operationState(reader).borrowings[1].state=='waived'
+        and #t.ActionQueueExecution.blockedReturns(f.player)==0 and #f.effects==effects,
+        'explicit Keep must settle only the exact retained debt without replaying transfer')
+end
+for _,client in ipairs({false,true})do
+    for _,mode in ipairs({'native-missing','unlinked-parent','replaced-container','detached-parent'})do
+        lostPromotedShelf(client,mode)
+    end
+end
 if TestCoverage then TestCoverage('return-failure','passed')end

@@ -10,8 +10,9 @@ local transfer=ISInventoryTransferAction
 local episodes={}
 local activeActors={}
 local descriptorMarker={}
+local destinationMarker={}
 local dependencies
-local executionMatches
+local executionMatches, destinationUnavailable
 local names={'returnExecutionSupported','prepareReturnExecution','rejectReturnExecution',
     'resetReturnFailures','authorizeReturnRetention','blockedReturnInfo','blockedReturns','keepReturn'}
 local function finite(value)return type(value)=='number'and value==value and value>-math.huge and value<math.huge end
@@ -27,7 +28,8 @@ local function accepted(callback,...)
 end
 local function ready()
     if PZSurvivorToolkit~=Toolkit or Toolkit.ActionQueueExecution~=Execution or ISInventoryTransferAction~=transfer
-        or not Proof or Proof.closure~=closure or executionMatches and Execution.matches~=executionMatches then return false end
+        or not Proof or Proof.closure~=closure or executionMatches and Execution.matches~=executionMatches
+        or destinationUnavailable and Execution.returnDestinationUnavailable~=destinationUnavailable then return false end
     local policy,settlement,bulk,settings=Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement,Toolkit.BulkActions,Toolkit.Settings
     if not dependencies then
         if not policy or not settlement or not bulk or not settings
@@ -182,6 +184,56 @@ function Execution.capacityDeferred(action,descriptor)
         and Execution.matches(action)and guarded(action)
         and accepted(dependencies.methods.returnExecutionSupported,action,Execution.matches)or false
 end
+-- Capture only an already source-qualified fixed world endpoint. The seal
+-- stays on its action, avoiding a persistent action registry. These are endpoint
+-- facts, not eligibility, settlement or native admission permissions.
+local function rememberDestination(action)
+    local adapters=Toolkit.ActionQueueItemEditAdapters
+    local checker=adapters and adapters.worldContainer
+    if not owned(checker,'ActionQueueItemEditAdapters.lua') then return end
+    local actor,source,destination=action.character,action.srcContainer,action.destContainer
+    local queue=ISTimedActionQueue.queues[actor]
+    local generation=queue and (queue.toolkitOperationGeneration or 0)
+    local token,item=action.toolkitQueueOperation,action.item
+    local ok,chain=pcall(checker,destination,actor)
+    if not ok or not plain(chain) or #chain~=1 or chain[1]~=destination
+        or Toolkit.ActionQueueItemEditAdapters~=adapters or adapters.worldContainer~=checker
+        or not live(queue,actor) or (queue.toolkitOperationGeneration or 0)~=generation
+        or action.character~=actor or action.srcContainer~=source or action.destContainer~=destination
+        or action.toolkitQueueOperation~=token or action.item~=item then return end
+    local parent=destination:getParent()
+    if not instanceof(parent,'IsoObject') or not method(parent,'getSquare') then return end
+    local square=parent:getSquare()
+    if not square or not method(square,'getObjects') or not method(parent,'getContainerCount')
+        or not method(parent,'getContainerByIndex') or not method(destination,'getSourceGrid') then return end
+    action[destinationMarker]=function(current)
+        if current~=action or current.character~=actor or current.toolkitQueueOperation~=token
+            or current.srcContainer~=source or current.destContainer~=destination
+            or not live(queue,actor) or (queue.toolkitOperationGeneration or 0)~=generation then return false end
+        -- World sync may make isExistYet return true after removal. Observe the
+        -- original object's membership directly; distance/locks grant no loss.
+        if destination:getParent()~=parent or parent:getSquare()~=square
+            or destination:getSourceGrid()~=square or not square:getObjects():contains(parent) then return true end
+        local count=parent:getContainerCount()
+        if not finite(count) or count<0 or count%1~=0 or count>64 then return false end
+        for index=0,count-1 do if parent:getContainerByIndex(index)==destination then return false end end
+        return true
+    end
+    return true
+end
+function Execution.captureReturnOrigin(action)
+    if not Execution.matches(action) then return false end
+    local ok,captured=pcall(rememberDestination,action)
+    return ok and captured==true
+end
+function Execution.returnDestinationUnavailable(action)
+    if not returnShape(action) or not ready() or not method(action.destContainer,'isExistYet') then return false end
+    local ok,missing=pcall(action.destContainer.isExistYet,action.destContainer)
+    if ok and missing==false then return true end
+    local seal=action[destinationMarker]
+    return owned(seal,'ActionQueueExecution.lua') and accepted(seal,action) or false
+end
+destinationUnavailable=Execution.returnDestinationUnavailable
 function Execution.enqueued(action)
     if not returnShape(action)or not enabled()or not Execution.matches(action)then return false end
     local actor=action.character
@@ -213,6 +265,18 @@ function Execution.begin(action)
     if previous then retire(previous.action)end
     episodes[action]=episode
     activeActors[actor]={action=action,episode=episode}
+    return true
+end
+-- A known missing destination can be refused before allocating/submitting a
+-- native transfer. Only the already earned exact loan and independent suffix
+-- authorize this disposition; no multiplayer outcome is inferred.
+function Execution.rejectBeforeStart(queue,action)
+    if not returnShape(action) or action.action or action.started or action.transactionId~=0
+        or not enabled() or not idleEdit(queue,action.character) or queue.current~=action or queue.queue[1]~=action
+        or not Execution.returnDestinationUnavailable(action) then return false end
+    if not Execution.begin(action) then return false end
+    if not accepted(dependencies.methods.rejectReturnExecution,action,'pre-admission',Execution.matches) then return false end
+    retire(action)
     return true
 end
 function Execution.bind(action)

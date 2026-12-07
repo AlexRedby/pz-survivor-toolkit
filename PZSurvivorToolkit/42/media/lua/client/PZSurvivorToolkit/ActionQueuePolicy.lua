@@ -2522,6 +2522,10 @@ local function moveConflict(queue, member, crossed, crossedLast, capacityCheck, 
     end
     local target = sharedWorldTarget(member, crossed, context)
     if target then return "move_dependent", target end
+    -- This exact return follows the resumed book. The waiting craft already
+    -- fits with the book carried, and native admission owns the shelf later.
+    local retained = capacityCheck.retainedReadingReturn
+    if retained and (member == retained or crossed == retained) then return end
     local capacity = transferCapacityConflict(queue, member, crossed, crossedLast, capacityCheck, context)
     if capacity then return "container_capacity", capacity end
 end
@@ -2581,25 +2585,48 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
+local waitingReturnTailIndependent
 local function stableWaitingPreemption(queue, first, last, context)
-    -- One intact waiting group can cross one reader without also moving a
-    -- borrowed book's return or reordering other operations around the stop.
-    if first ~= 2 then return false end
+    -- Cross exactly one reader, optionally with its original earned return.
+    -- Intervening operations still need their own effects proof.
     local _, readingLast = Operations.bounds(queue, queue.current)
-    if readingLast ~= 1 then return false end
+    if (readingLast ~= 1 and readingLast ~= 2) or first ~= readingLast + 1 then return false end
     local groupFirst, groupLast = Operations.bounds(queue, queue.queue[first])
     local reader = queue.current
     if reader.character ~= queue.character or groupFirst ~= first or groupLast ~= last
         or not stableWaitingCrossing(reader, context) then return false end
-    if not isClient() then return true end
-    -- In Host wait for the real terminal outcome to distinguish a stopped
-    -- reader from one that reached its last page before the stop arrived.
-    local acknowledgements = Toolkit.ActionQueueAcknowledgements
-    local receipt = acknowledgements and acknowledgements.capture(reader)
-    if not receipt or acknowledgements.state(reader, receipt) ~= "started" then return false end
-    -- The native constructor reads the character's saved pages. If the item
-    -- replica has progressed further, wait for the two native views to agree.
-    return reader.character:getAlreadyReadPages(reader.item:getFullType()) == reader.item:getAlreadyReadPages()
+    if isClient() then
+        -- Wait for the real terminal outcome to distinguish a stopped reader
+        -- from one that reached its last page before the stop arrived.
+        local acknowledgements = Toolkit.ActionQueueAcknowledgements
+        local receipt = acknowledgements and acknowledgements.capture(reader)
+        if not receipt or acknowledgements.state(reader, receipt) ~= "started" then return false end
+        -- The native constructor reads the character's saved pages.
+        if reader.character:getAlreadyReadPages(reader.item:getFullType()) ~= reader.item:getAlreadyReadPages() then return false end
+    end
+    if readingLast == 2 then
+        local returned = queue.queue[2]
+        local groups = returned.queueList
+        local settlement = Toolkit.ActionQueueSettlement
+        local ownsReturn = settlement and settlement.canWaivePendingReturn
+        local worldContainer = ItemEditAdapters and ItemEditAdapters.worldContainer
+        if returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
+            or type(groups) ~= "table" or not groups[1]
+            or not Proof.closure(ownsReturn, "ActionQueueSettlement.lua")
+            or not Proof.closure(worldContainer, "ActionQueueItemEditAdapters.lua") then return false end
+        local endpoints = worldContainer(returned.destContainer, queue.character)
+        if not endpoints or #endpoints ~= 1 or endpoints[1] ~= returned.destContainer
+            or not ownsReturn(returned, pendingReturnGuard)
+            or not waitingReturnTailIndependent(queue, returned, last) then return false end
+        local neat = Toolkit.ActionQueueNeatCraft
+        local fits = neat and neat.waitingCraftFits
+        if not Proof.closure(fits, "ActionQueueNeatCraft.lua") then return false end
+        if not fits(queue, queue.queue[last], context, Weights) then
+            return false, "container_capacity", queue.character:getInventory()
+        end
+        context.retainedReadingReturn = returned
+    end
+    return true
 end
 
 -- Lowering a reader promotes the intervening range without changing its internal order.
@@ -2630,8 +2657,12 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
         if bounded and not member.action and not member._isAddingActions then
             local contract
             known, contract = knownCraftInputs(member, context)
-            if i == rangeFirst and contract and contract.waitingOrder == true then
-                waitingOrder = stableWaitingPreemption(queue, rangeFirst, rangeLast, context)
+            -- A source-owned approach can precede the first waiting craft row.
+            if waitingOrder == nil and contract and contract.waitingOrder == true then
+                local reason, resource
+                waitingOrder, reason, resource = stableWaitingPreemption(queue, rangeFirst, rangeLast, context)
+                if reason then return reason, nil, nil, nil, nil, member, resource end
+                capacityCheck.retainedReadingReturn = context.retainedReadingReturn
             end
             known = known or waitingOrder and contract and contract.waitingOrder == true or repairInputs(member)
         end
@@ -2659,6 +2690,7 @@ function Policy.moveReason(queue, action, target, after, context)
     context.editFallback = nil
     context.movePlanning = true
     context.captureReading = nil
+    context.retainedReadingReturn = nil
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2684,7 +2716,10 @@ function Policy.moveReason(queue, action, target, after, context)
     if first == targetFirst then return nil, first, first, last end
     local to = after and targetLast + 1 or targetFirst
     local preempt = to == 1
-    if preempt and waitingOrder and not stableWaitingPreemption(queue, first, last, context) then return "move_active" end
+    if preempt and waitingOrder then
+        local qualified, reason, resource = stableWaitingPreemption(queue, first, last, context)
+        if not qualified then return reason or "move_active", nil, nil, nil, nil, queue.current, resource end
+    end
     if preempt then
         if projectionRequired then return deny(context, "move_dependent", "edit_in_flight", queue.current) end
         local supported, reason = resumableWorld(queue.current)
@@ -2701,7 +2736,7 @@ function Policy.moveReason(queue, action, target, after, context)
             end
         end
     end
-    local capacityCheck = {first = first, last = last, to = to}
+    local capacityCheck = {first = first, last = last, to = to, retainedReadingReturn = context.retainedReadingReturn}
     -- Structural/callback guards apply even when the declarative model proves
     -- resource conditions. An incomplete contract never upgrades these gates.
     local crossedWaitingOrder
@@ -2809,7 +2844,7 @@ function returnFailureSuffix.wringPair(queue, action, index)
     return allowed and Toolkit.ActionQueueSettlement == owner and owner.pendingWringReturnSuffix == checker
         and Proof.closure == returnApproachClosure
 end
-local function returnFailureIndependent(queue, action, scope)
+local function returnFailureIndependent(queue, action, scope, tailAfter)
     -- Unsupported is a closed result, never permission on budget exhaustion.
     -- The first slice intentionally has no large-queue or recipe-input forecast.
     if not queue or #queue.queue > MAX_RETURN_EXECUTION_MEMBERS then return false, "unsupported_queue_size" end
@@ -2825,7 +2860,7 @@ local function returnFailureIndependent(queue, action, scope)
     context.failureOverrides = {}
     -- Transfer reachability is a position prerequisite, not a position effect.
     -- A later walk remains independent of its terminal no-effect rejection.
-    local i, usedWringPair = index + 1, false
+    local i, usedWringPair = (tailAfter or index) + 1, false
     while i <= #queue.queue do
         if queue.queue[i].Type == "ISInventoryTransferAction" and returnFailureSuffix.wringPair(queue, action, i) then
             usedWringPair = true
@@ -2881,6 +2916,12 @@ local function returnFailureIndependent(queue, action, scope)
         end
     end
     return true, nil, usedWringPair
+end
+
+-- After promotion the recipe runs before the return. Check isolation only
+-- against the exact suffix which will still be after that native return.
+waitingReturnTailIndependent = function(queue, action, last)
+    return returnFailureIndependent(queue, action, nil, last)
 end
 
 function Policy.returnFailureIndependent(queue, action)
