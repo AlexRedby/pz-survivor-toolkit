@@ -354,6 +354,32 @@ class CraftUIAdapterTests(unittest.TestCase):
                     row['toolsReturned'] = 1
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_waiting_output_bag_cancellation_keeps_preference_without_router_work(self):
+        self.selection.update(cases=[craft_ui.OUTPUT_BAG_WAITING_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('id', 999), ('kind', 'Base.Bag_DuffelBag'), ('worn', False),
+                                     ('captureAbsent', False), ('pendingAbsent', False), ('selectionRetained', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['outputBag'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('outputMode', 'inventory'), ('operationClick', {}), ('outputBag', {})):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('actions', 1), ('pickupIds', [120]), ('tokenCancelled', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                for row in (changed[0][1], changed[1][1][1]):
+                    row.update(consumed=1, outputs=1)
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_pending_move_keeps_original_members_current_and_native_effects(self):
         self.selection.update(cases=[craft_ui.MOVE_WAITING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -1026,7 +1052,7 @@ print('server role barrier passed')
                 row.update(progressIds=[1], sharedPerformCount=0, sharedCompleteCount=0,
                            interrupted=True, interruptionProgress=.1, outcomeTrace=trace, playerId=prep['playerId'],
                            tailProgress=True, tokenCancelled=enabled)
-            if case in (craft_ui.WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
+            if case in (craft_ui.WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
                 tools = sorted(meta['id'] for meta in prep['toolMeta'])
                 receipt.update(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
                                toolsReturned=2)
@@ -1042,7 +1068,10 @@ print('server role barrier passed')
                                             completedPickupIds=[], pendingMembers=members, readerCurrent=True,
                                             readerStarted=True, readerProgress=.1, bodyAbsent=True,
                                             cancelAllowed=True, panelCleared=True, outputMode='inventory'))
-            if case == craft_ui.BATCH_WAITING_CASE:
+            if case == craft_ui.OUTPUT_BAG_WAITING_CASE:
+                row['preparation'].update(outputMode='bag', outputBag=dict(id=prep['bags'][0], kind='Base.Bag_Schoolbag',
+                    worn=True, captureAbsent=True, pendingAbsent=True, selectionRetained=True))
+            if case in (craft_ui.BATCH_WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE):
                 row['preparation']['operationClick'] = craft_ui._operation_click()
             if case in craft_ui.POOL_CASES:
                 introduced = dict(id=9500 + index, kind='Base.Plank', condition=10, uses=0)

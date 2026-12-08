@@ -20,6 +20,7 @@ local checksums = {
 local actionKey, resumedReaderKey, progressiveBatchKey, deferredPutBackKey = {}, {}, {}, {}
 local panelClass, panelMethods, scopeIsCurrent, stockReturnJobs, mergeObserverInstalled
 local nativeForceCancel = ISBaseTimedAction.forceCancel
+local routedOutputModes = {bag = true, external = true, ground = true}
 
 local function capturePanelMethods(panel)
     local methods = {}
@@ -74,6 +75,9 @@ local function wrapWait(action, record, cleanupOnly)
         nativeForceCancel(self)
         if self == action then abort(batch) end
     end
+    -- An untouched routed craft only needs the stock cleanup on removal.
+    -- If it reaches the front, leave its native continuation and router alone.
+    if batch.waitingCancelOnly then return end
     if cleanupOnly then
         action.onCompleteFunc = function(panel, ...)
             local request = batch.queue.toolkitGroupCancel
@@ -320,9 +324,14 @@ local function pendingPreparationMatches(batch, first, last, original, skipped, 
     return false
 end
 
+local function idleOutputMode(panel)
+    if panel._ncOutputCapture or panel._ncOutputPending then return end
+    if not panel.outputDestination then return "inventory" end
+    return panel.outputDestination.mode
+end
+
 local function inventoryOutput(panel)
-    return not panel._ncOutputCapture and not panel._ncOutputPending
-        and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
+    return idleOutputMode(panel) == "inventory"
 end
 
 local function captureInitialPreparation(batch, first, last)
@@ -567,7 +576,7 @@ local function pickupCanFinish(batch)
         and pendingPreparationMatches(batch, 2, #original - currentIndex + 1, original, currentIndex)
 end
 
-local function preparationMode(batch, context)
+local function preparationMode(batch, context, allowActive)
     local current = batch.queue.current
     if not current or current ~= batch.list[1] then return false end
     local cache = context and context.neatPreparation
@@ -575,7 +584,8 @@ local function preparationMode(batch, context)
     local mode = cache and cache[batch]
     if mode ~= nil then return mode end
     if current.toolkitQueueOperation == batch.token then
-        mode = (batch.quantity == 1 or batch.allCompatible) and pickupCanFinish(batch) and "finish-pickup" or false
+        mode = allowActive and (batch.quantity == 1 or batch.allCompatible)
+            and pickupCanFinish(batch) and "finish-pickup" or false
     else
         mode = waitingCanCancel(batch) and "cancel-waiting" or false
     end
@@ -816,6 +826,7 @@ local function laterIterationReady(stock, panel, ...)
 end
 
 local function waitingMoveResources(batch, context)
+    if batch.waitingCancelOnly or not inventoryOutput(batch.panel) then return false end
     local cache = context.neatMoveResources
     if not cache then cache = {}; context.neatMoveResources = cache end
     if cache[batch] ~= nil then return cache[batch] end
@@ -911,6 +922,11 @@ local function inspect(action, context)
     local preparation = record and record.laterPreparation
     if not batch or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
         or batch.token.toolkitCancelled or not recordMatches(record, batch, action, record.mergedPreparation ~= nil) then return end
+    local single = batch.quantity == 1
+    local output = idleOutputMode(batch.panel)
+    local fullContract = output == "inventory" and not batch.waitingCancelOnly
+    if not fullContract and (not single or batch.allCompatible
+        or not (output == "inventory" or routedOutputModes[output])) then return end
     if preparation then
         local cache = context and context.neatPreparation
         if context and not cache then cache = {}; context.neatPreparation = cache end
@@ -938,14 +954,13 @@ local function inspect(action, context)
             preparationFinish = activePickup or ready, finishPickupGroup = activePickup and allowed == "merged"}
     end
     local active = batch.queue.current == action and batch.list[1] == action
-    local single = batch.quantity == 1
-    local prepared = single and active and record.kind == pendingType
+    local prepared = fullContract and single and active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
-    local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context)
+    local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context, fullContract)
     local waiting = mode == "cancel-waiting"
     local allow = prepared or mode == "finish-pickup" or waiting
     local move = single and waiting and context and context.movePlanning and waitingMoveResources(batch, context)
-    local crafting = active and record.kind == "ISHandcraftAction"
+    local crafting = fullContract and active and record.kind == "ISHandcraftAction"
     local startedCraft = single and crafting and craftCanStop(action, batch)
     local finishIteration = not single and crafting and canFinishIteration(action, record)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
@@ -1492,11 +1507,13 @@ function Neat.install()
         local recipe, resources, inputTypes, carriedOrigins, worldInputs
         local requested = quantity or 1
         local allCompatible = panel.allCompatibleConsumables == true
+        local output = idleOutputMode(panel)
+        local waitingCancelOnly = routedOutputModes[output] and requested == 1 and not allCompatible
         if Toolkit.Settings.actionQueue() and not force and type(requested) == "number"
             and requested >= 1 and requested % 1 == 0
             and (not panel.allCompatibleConsumables or allCompatible and requested > 1)
             and not panel:isBatchCraftQueued()
-            and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
+            and (output == "inventory" or waitingCancelOnly)
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
             recipe, resources, inputTypes, carriedOrigins, worldInputs = ordinaryInputs(panel, allCompatible, allCompatible)
@@ -1524,7 +1541,7 @@ function Neat.install()
                     state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
                     logic = panel.logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
-                    worldInputs = worldInputs, approaches = {}}
+                    worldInputs = worldInputs, waitingCancelOnly = waitingCancelOnly, approaches = {}}
                 enroll(batch, first + 1, last)
                 if requested > 1 and not batch.unreviewed then state[progressiveBatchKey] = batch end
                 if (first > 0 or allCompatible) and not batch.unreviewed and batch.wait == list[last] then

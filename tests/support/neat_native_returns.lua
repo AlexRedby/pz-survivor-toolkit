@@ -239,7 +239,7 @@ local function fixture(single,ordinary,options)
   canPerformCurrentRecipe=function()return true end,setManualSelectInputs=function()end,clearManualInputs=function()end,
   setManualInputsFor=function(_,script,items)script.selected=items;return true end}
  local panel=setmetatable({player=player,logic=logic,craftTimes=1,progressiveCraftBatch={useVanillaTransfers=true},
-  allCompatibleConsumables=options.allCompatible==true,outputDestination={mode='inventory'},
+  allCompatibleConsumables=options.allCompatible==true,outputDestination={mode=options.outputMode or 'inventory'},
   quantityInput={setText=function(self,text)self.text=text end},
   refreshAfterCraftBatch=function(self)self.refreshed=true end,updateCraftAction=function(self)self.updated=true end},NC_CraftActionPanel)
  if ordinary then panel.refreshAfterCraftBatch=nil;panel.updateCraftAction=nil end
@@ -1210,6 +1210,58 @@ function adapterSingleBehavior(source)
  NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
  assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
 end
+function adapterWaitingRoutedOutput(source,mode,letComplete)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,outputMode=mode})
+ local q,wait=f.player.queue,f.barrier
+ local token=assert(wait.toolkitQueueOperation,'Neat did not enroll an untouched routed craft')
+ local contract=assert(behavior.inspect(wait,{movePlanning=true}))
+ assert(contract.cancelOperation and contract.cancelWaiting and not contract.waitingOrder
+  and not contract.interrupt and not contract.preparationFinish,
+  'routed craft must support whole waiting cancellation only')
+ local function denied()
+  local seen=behavior.inspect(wait)
+  return not seen or not seen.cancelOperation
+ end
+ f.panel._ncOutputPending={}
+ assert(denied(),'a live output worker must protect its craft state')
+ f.panel._ncOutputPending=nil
+ f.panel._ncOutputCapture={}
+ assert(denied(),'an existing output capture must protect its craft state')
+ f.panel._ncOutputCapture=nil
+ local firstPickup=f.transfers[1]
+ assert(table.remove(q.queue,1)==f.independent)
+ q.current=firstPickup
+ assert(denied(),'routed preparation exposed cancellation after becoming current')
+ table.insert(q.queue,1,f.independent)
+ q.current=f.independent
+ if letComplete then
+  assert(table.remove(q.queue,1)==f.independent)
+  NeatNativeFixture.pickup(f)
+  q.current=wait
+  local body=NeatNativeFixture.crossBarrier(f)
+  assert(body.Type=='ISHandcraftAction' and not behavior.matches(body)
+   and body.onCompleteTarget==f.panel and body.onCompleteFunc==f.panel.onHandcraftActionComplete
+   and f.panel.outputDestination.mode==mode,
+   'continuing routed craft must retain its stock output callback')
+  return
+ end
+ token.toolkitCancelled=true
+ for index=#f.members,1,-1 do
+  local action=table.remove(q.queue,index+1)
+  assert(action==f.members[index])
+  action:forceCancel()
+ end
+ assert(q.current==f.independent and #q.queue==1 and q.queue[1]==f.independent
+  and not f.panel.logic.handcraftCreated and not f.panel.craftTimes
+  and not f.panel.progressiveCraftBatch and not f.panel.ncPendingTransferIds
+  and f.panel.outputDestination.mode==mode and f.panel.outputCancelCalls==1
+  and not NC_VanillaInputTransfer.isReturningInputs(f.player),
+  'routed waiting cancellation lost independent work or scheduled new effects')
+ assert(f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.bag.items[3]==f.consumed
+  and not next(f.root.items),'routed waiting cancellation moved an unpaid input')
+end
+
 function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)
  local behavior=NeatNativeFixture.installAdapter(source)
  -- The unchanged Neat entry point queues its actual transfer/wait sequence

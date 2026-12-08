@@ -65,8 +65,9 @@ local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or BatchCancel.isCase(case())end
-local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end
+local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or BatchCancel.isCase(case())end
+local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
@@ -450,6 +451,7 @@ local function openUI(player,recipe)
   logic=panel.logic;owner=assert(panel.craftActionPanel)
   assert(getmetatable(owner)==NC_CraftActionPanel,'Neat control replaced');callbackClass='NC_CraftActionPanel'
   if neatStock then
+   owner:setOutputDestination('inventory')
    local proof=require 'PZSurvivorToolkit/SourceProof'
    local prefix='media/lua/client/Neat_Crafting/'
    assert(proof.matches(prefix..'NC_CraftActionPanel.lua',1329549922,'Neat_Crafting',true)
@@ -666,7 +668,13 @@ local function enqueue(player)
   if waitingCase()then
    if not tail then enqueueReader(player);return false end
    if queue().current~=tail or not tail:isStarted()or tail:getJobDelta()<=0 then return false end
-   assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat waiting output destination differs')
+   if outputBagCase()then
+    local bag=assert(state.root:getItemById(ids.bags[1]))
+    assert(player:getWornItem(bag:canBeEquipped())==bag,'Neat output bag is not the exact worn source')
+    owner:setOutputDestination('bag',bag:getID(),bag:getFullType())
+    assert(owner.outputDestination.mode=='bag'and owner.outputDestination.bagId==bag:getID()
+     and owner.outputDestination.bagType==bag:getFullType(),'Neat waiting output bag selection differs')
+   else assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat waiting output destination differs')end
    print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
   end
   local requested=config.mergedFixture.isCase(case())and 3 or #ids.materials
@@ -1091,14 +1099,28 @@ local function intervene()
   end
   preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
    tailToken=tokenRef(tail.toolkitQueueOperation),completedPickupIds={},pendingMembers=members,
-   readerCurrent=true,readerStarted=true,readerProgress=tail:getJobDelta(),bodyAbsent=true,outputMode='inventory'}
+   readerCurrent=true,readerStarted=true,readerProgress=tail:getJobDelta(),bodyAbsent=true,outputMode=outputBagCase()and'bag'or'inventory'}
+  if outputBagCase()then
+   local bag=assert(state.root:getItemById(ids.bags[1]));local selection=owner.outputDestination
+   assert(owner._ncOutputCapture==nil and owner._ncOutputPending==nil,'Neat waiting output router already allocated work')
+   preparation.outputBag={id=bag:getID(),kind=bag:getFullType(),worn=getPlayer():getWornItem(bag:canBeEquipped())==bag,
+    captureAbsent=true,pendingAbsent=true,selectionRetained=false}
+   assert(selection.mode=='bag'and selection.bagId==bag:getID()and selection.bagType==bag:getFullType(),'Neat output selection changed before cancel')
+  end
   local allowed,reason
   local readerNative=tail.action
   if BatchCancel.before(case())then preparation.all=BatchCancel.preparationProof()end
-  if BatchCancel.waiting(case())then
+  if BatchCancel.waiting(case())or outputBagCase()then
    preparation.operationClick=BatchCancel.click(queue(),preparationToken);allowed=true
   else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
+  if outputBagCase()then
+   local selected=owner.outputDestination;local proof=preparation.outputBag
+   proof.selectionRetained=selected.mode=='bag'and selected.bagId==proof.id and selected.bagType==proof.kind
+   proof.captureAbsent=proof.captureAbsent and owner._ncOutputCapture==nil
+   proof.pendingAbsent=proof.pendingAbsent and owner._ncOutputPending==nil
+   assert(proof.selectionRetained and proof.captureAbsent and proof.pendingAbsent,'Neat waiting cancellation changed output preference or retained router work')
+  end
   assert(queue().current==tail and tail.action==readerNative and #queue().queue==1 and queue().queue[1]==tail,
    'Neat waiting cancellation removed or replaced the independent reader')
   print('[CRAFT_UI_TEST] WAITING_CANCEL '..JSON.encode(preparation))
@@ -1386,6 +1408,14 @@ local function finish()
    preparation.panelCleared=owner.progressiveCraftBatch==nil and owner.ncPendingTransferIds==nil
     and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil
     and #(owner.ncReturnEntries or {})==0 and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
+   if case()=='neat-cancel-waiting-output-bag'then
+    local proof=preparation.outputBag;local selected=owner.outputDestination
+    local bag=assert(state.root:getItemById(proof.id))
+    proof.worn=proof.worn and getPlayer():getWornItem(bag:canBeEquipped())==bag
+    proof.selectionRetained=proof.selectionRetained and selected.mode=='bag'and selected.bagId==proof.id and selected.bagType==proof.kind
+    proof.captureAbsent=proof.captureAbsent and owner._ncOutputCapture==nil
+    proof.pendingAbsent=proof.pendingAbsent and owner._ncOutputPending==nil
+   end
    if pickupCase()then
     if config.batchCancel.worldPickup(case())then config.worldPickupFixture.finish(ISTimedActionQueue.getTimedActionQueue(getPlayer()))end
     local item=state.root:getItemById(preparation.pickupId)
