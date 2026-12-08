@@ -2589,9 +2589,12 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
--- A native volume setter affects only its fixed device. Neither an ordinary
--- waiting craft nor a native skill reader changes that device's prerequisites.
-function spatialEdits.waitingDeviceGap(queue, first, last, context)
+spatialEdits.waitingCraftTVModes = {SetVolume = true, SetChannel = true}
+spatialEdits.putBackTVModes = {SetVolume = true}
+
+-- Neither a waiting ordinary craft nor a native skill reader changes the
+-- prerequisites of these fixed TV controls.
+function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
     if first > last then return true end
     if #queue.queue > spatialEdits.maxMembers or not targetCheckersUnchanged()
         or not spatialEdits.radioInspectorCurrent() then return false end
@@ -2601,7 +2604,7 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context)
         if a ~= i or b > last or b > i + 1 then return false end
         local action = members[b]
         if action.character ~= queue.character or action.Type ~= "ISRadioAction"
-            or action.mode ~= "SetVolume" or not instanceof(action.device, "IsoTelevision") then return false end
+            or not modes[action.mode] or not instanceof(action.device, "IsoTelevision") then return false end
         local contract, source = inspect(action, context)
         if source ~= "native.ISRadioAction" or not spatialEdits.deviceOnly(contract) then return false end
         local facts = contract.edit.resources[1].facts
@@ -2648,7 +2651,7 @@ local function canDeferPutBackPastTail(queue, action, context)
                 or member.retriggerLastAction then return false end
         end
         if not (first == last and stableWaitingCrossing(list[first], context))
-            and not spatialEdits.waitingDeviceGap(queue, first, last, context) then return false end
+            and not spatialEdits.waitingDeviceGap(queue, first, last, context, spatialEdits.putBackTVModes) then return false end
         first = last + 1
     end
     return true
@@ -2658,7 +2661,9 @@ local waitingReturnTailIndependent
 local function stableWaitingPreemption(queue, first, last, context, demote)
     local _, readingLast = Operations.bounds(queue, queue.current)
     if (readingLast ~= 1 and readingLast ~= 2) or first <= readingLast
-        or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context) then return false end
+        or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context, spatialEdits.waitingCraftTVModes) then
+        return false
+    end
     local groupFirst, groupLast = Operations.bounds(queue, queue.queue[first])
     local reader = queue.current
     if reader.character ~= queue.character or groupFirst ~= first or groupLast ~= last

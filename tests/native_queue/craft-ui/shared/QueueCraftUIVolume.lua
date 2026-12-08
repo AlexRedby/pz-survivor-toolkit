@@ -8,12 +8,16 @@ function F.object(spec)
   if value:getObjectIndex()==spec.index and instanceof(value,'IsoTelevision')then return value end
  end end
 end
-function F.prepare(state)
+function F.poweredTVScene(state)
  local square=assert(state.player:getSquare());local x,y,z=square:getX(),square:getY(),square:getZ()
  local tvSquare=assert(getCell():getGridSquare(x-1,y,z))
  local generator=IsoGenerator.new(assert(instanceItem('Base.Generator')),getCell(),assert(getCell():getGridSquare(x,y+1,z)))
  generator:setCondition(100);generator:setFuel(10);generator:setActivated(true)
  local tv=IsoTelevision.new(getCell(),tvSquare,assert(getSprite('appliances_television_01_4')));tvSquare:AddSpecialObject(tv)
+ return tv,generator,tvSquare
+end
+function F.prepare(state)
+ local tv,generator,tvSquare=F.poweredTVScene(state)
  local data=assert(tv:getDeviceData());data:setIsBatteryPowered(false);data:setIsPortable(false);data:setPower(1)
  data:setTurnedOnRaw(true);data:setDeviceVolumeRaw(.5);getGameTime():setTimeOfDay(12)
  assert(data:canBePoweredHere()and tvSquare:haveElectricity(),'craft volume TV power absent')

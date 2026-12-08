@@ -4,6 +4,7 @@ local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
+local Channel=require 'QueueCraftUIChannel'
 local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
@@ -111,6 +112,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
    end
   end
   Volume.cleanup(previous)
+  Channel.cleanup(previous)
   Shelf.cleanup(previous)
   if previous.cleanupWorldSources then cleanupMergedWorld(previous)else World.cleanup(previous)end
   if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
@@ -162,6 +164,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
  if Shelf.isCase(case)then state.shelf,book,state.shelfSpec=Shelf.prepare(player,case,state.bags)
  else book=assert(root:AddItem('Base.BookCarpentry1'))end
  if Volume.isCase(case)then Volume.prepare(state)end
+ if Channel.isCase(case)then Channel.prepare(state)end
  state.book=book:getID()
  -- Host publishes native page progress in eight-page animation intervals.
  local initial=book:getNumberOfPages()-(Shelf.beforeReading(case)and 12 or 1)
@@ -184,7 +187,7 @@ function Fixture.descriptor(state)
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
-  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,materialSource=state.materialSource,worldSources=state.worldSources}
+  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,channel=state.channel,materialSource=state.materialSource,worldSources=state.worldSources}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -216,8 +219,8 @@ function Fixture.resolve(player,ids)
  local shelf=ids.shelf and Shelf.object(ids.shelf,player)
  if ids.shelf and(not shelf or not root:getItemById(ids.shelf.tail))then return end
  local book=ids.shelf and Shelf.container(shelf):getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
- local tv=ids.volume and Volume.object(ids.volume)
- if ids.volume and not tv then return end
+ local tv=ids.volume and Volume.object(ids.volume)or ids.channel and Channel.object(ids.channel)
+ if (ids.volume or ids.channel)and not tv then return end
  return {root=root,containers=containers,book=book,placed=placed,shelf=shelf,tv=tv,worldSources=ids.worldSources}
 end
 function Fixture.clearPlacementBlocker(state)
@@ -387,6 +390,10 @@ function Fixture.verify(state)
  if state.volume then
   local result,reason=Volume.verify(state);if not result then return nil,reason end
   value.volumeResult=result
+ end
+ if state.channel then
+  local result,reason=Channel.verify(state);if not result then return nil,reason end
+  value.channelResult=result
  end
  if state.activeBook then
   local active=root:getItemById(state.activeBook)

@@ -15,6 +15,7 @@ config.mergedFixture=require 'QueueNeatMergedPickup'
 -- Keep fixture helpers on the existing context to respect Kahlua's upvalue bound.
 config.keepReturnFixture=require 'QueueNeatKeepReturn'
 config.pendingReturnFixture=require 'QueueNeatPendingReturns'
+config.channelFixture=require 'QueueNeatReadingChannel'
 local JSON=require 'QueueHealthEvents'
 local actor=config.actor or 'client1'
 local joined=actor=='client2'
@@ -74,6 +75,7 @@ local function failure()return BatchCancel.isCase(case())or waitingCase()or body
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function sorted(set)local out={};for id in pairs(set)do out[#out+1]=id end;table.sort(out);return out end
 local function observeVolumePosition(action)
+ config.channelFixture.position(moveRun,action)
  local proof=moveRun.reading and moveRun.reading.volume
  if not volumeCase()or not proof then return end
  proof.sameTile=proof.sameTile and getPlayer():getSquare()==moveRun.volumeSquare
@@ -317,6 +319,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   if BatchCancel.worldPickup(case())then config.worldPickupFixture.started(action)end
   config.keepReturnFixture.event(action,'starts')
   config.pendingReturnFixture.event(action,'starts')
+  config.channelFixture.started(moveRun,action,state,ids,preparationMembers)
   if volumeCase()and moveRun.reading and moveRun.reading.volume then
    observeVolumePosition(action)
    local proof=moveRun.reading.volume;local role
@@ -387,6 +390,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
    local proof=moveRun.reading.volume;proof.performBegin=proof.performBegin+1
   end
+  if nativePhase=='perform'then config.channelFixture.event(moveRun,action,'performBegin')end
   if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
@@ -407,6 +411,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
    local proof=moveRun.reading.volume;proof.performFinish=proof.performFinish+1;proof.succeeded=proof.succeeded and succeeded==true
   end
+  if nativePhase=='perform'then config.channelFixture.event(moveRun,action,'performFinish',succeeded)end
   if beforeReading()and moveRun.reading then
    local record=action==moveRun.current and moveRun.reading.original or action==moveRun.resumed and moveRun.reading.resumed
    if record and nativePhase=='perform'then
@@ -655,6 +660,7 @@ local function enqueue(player)
      pendingAtMove=true,starts=0,performBegin=0,performFinish=0,succeeded=true,order={},sameTile=true,walkingStarts=0,
      approach={sourceBound=true,pendingAtMove=true,originalIndex=before+1,volumeIndex=before+2,starts=0}}
    end
+   if ids.channel and not moveRun.channel then config.channelFixture.enqueue(moveRun,player,state,ids)end
    assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')
   end
   if waitingCase()then
@@ -688,11 +694,11 @@ local function enqueue(player)
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
-    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach then
+    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel then
      assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
      preparationMembers[#preparationMembers+1]=action
     end
-    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach then
+    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel then
      if pickupCase()and not pickupAction and (not BatchCancel.laterPickup(case())or action.item:getID()==ids.toolMeta[2].id)then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
@@ -904,6 +910,7 @@ local function finishMovePreparation()
    proof.observedVolume=state.tv:getDeviceData():getDeviceVolume()
    proof.powered=state.tv:getDeviceData():getIsTurnedOn()
   end
+  config.channelFixture.finalize(moveRun,state)
   preparation.reading=moveRun.reading
  else preparation.currentProgress=moveRun.currentProgress==true end
  preparation.pickupTokens={};preparation.nativeTransfers={}
@@ -932,7 +939,7 @@ local function moveWaiting()
   local q=queue();local original=moveRun.current
   assert(q.current==original and q.queue[1]==original and original.action and original:isStarted(),
    'Neat promotion lost the active native reader')
-  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1)+(volumeCase()and 2 or 0),'Neat promotion initial queue shape differs')
+  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1)+(volumeCase()and 2 or ids.channel and 1 or 0),'Neat promotion initial queue shape differs')
   if shelfCase()then
    assert(q.queue[2]==moveRun.bookReturn and q.queue[#q.queue]==moveRun.independent
     and moveRun.bookReturn.toolkitQueueOperation==original.toolkitQueueOperation
@@ -943,7 +950,7 @@ local function moveWaiting()
   end
   local members,wait={},nil
   for index,action in ipairs(preparationMembers)do
-   assert(q.queue[index+(shelfCase()and 2 or 1)+(volumeCase()and 2 or 0)]==action and action.toolkitQueueOperation==preparationToken
+   assert(q.queue[index+(shelfCase()and 2 or 1)+(volumeCase()and 2 or ids.channel and 1 or 0)]==action and action.toolkitQueueOperation==preparationToken
     and not action.action and not action.started and not action:isStarted(),'Neat promotion preparation is no longer fully waiting')
    local member={member=index,kind=action.Type,token=tokenRef(action.toolkitQueueOperation),allocated=false,started=false}
    if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()
@@ -963,6 +970,7 @@ local function moveWaiting()
     and moveRun.volume.toolkitQueueOperation~=moveRun.independent.toolkitQueueOperation,
     'native volume operation lost pending identity/independence before move')
   end
+  config.channelFixture.beforeMove(moveRun,q,preparationToken)
   local lower=shelfCase()and ids.shelf.variant=='normal'and isClient()
   local observed=Toolkit.ActionQueuePolicy.observeActiveEdit(q,{kind='move',action=lower and original or wait,target=lower and wait or original,after=lower==true})
   local checkpoint=assert(observed.checkpoint,'Neat promotion has no native read checkpoint')

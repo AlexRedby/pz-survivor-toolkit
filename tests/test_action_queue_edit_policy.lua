@@ -185,7 +185,7 @@ do
         'an external capacity requirement cannot be bypassed by a successful state projection')
 end
 
-local waitingVolume
+local waitingTVSetting
 -- Actual native controls/media: property-only crossings do not erase VHS
 -- inventory effects. Full component requirements decide playback/power edits.
 do
@@ -209,7 +209,9 @@ do
     local tape=f.item('Base.VHS_Retail')
     tape.isRecordedMedia=function()return true end;tape.getMediaType=function()return 1 end
     local function control(mode,value)return f.action(ISRadioAction,ISRadioAction:new(mode,f.player,tv,value))end
-    waitingVolume=function()return control('SetVolume',0.25),data end
+    waitingTVSetting=function(mode)
+        return control(mode,mode=='SetChannel'and 300 or 0.25),data
+    end
     local function cassette(remove)return ISDeviceMediaAction:new(f.player,remove,not remove and tape or nil,square)end
     for _,remove in ipairs({false,true})do
         data.media=remove
@@ -375,29 +377,37 @@ do
     q = f.queue(reader, on, first, barrier)
     assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
         'unproved intervening effects still prevent active preemption')
-    for _,lower in ipairs({false,true})do
-        local volume,data=waitingVolume()
-        local selected,target=barrier,reader
-        if lower then selected,target=reader,barrier end
-        q=f.queue(reader,volume,first,barrier)
-        local move=policy.evaluateMove(q,selected,target,lower)
-        assert(move.allowed and move.preempt,'trusted native volume can separate a reader from its waiting craft')
-        data.on=false
-        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'an unpowered volume request must stay in its native place')
-        data.on=true
-        volume.onCompleteFunc=function()error('foreign volume callback must not execute')end
-        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'unreviewed volume completion effects remain protected')
-        volume.onCompleteFunc=nil
-        local another=waitingVolume()
-        another.toolkitQueueOperation=volume.toolkitQueueOperation
-        q=f.queue(reader,volume,another,first,barrier)
-        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'a compound volume operation needs its own proof')
-        q=f.queue(reader,volume,first,barrier)
-        assert(Queue.move(q,selected,target,lower),'qualified volume crossing must commit')
-        assert(q.current==reader and q.toolkitResume==barrier and
-            (lower and q.queue[2]==volume and q.queue[3]==first and q.queue[4]==barrier
-                or not lower and q.queue[2]==first and q.queue[3]==barrier and q.queue[4]==volume),
-            'lowering moves the volume with the craft, raising leaves it behind the resumed reader')
+    for _,mode in ipairs({'SetVolume','SetChannel'}) do
+        for _,lower in ipairs({false,true}) do
+            local command,data=waitingTVSetting(mode)
+            local selected,target=barrier,reader
+            if lower then selected,target=reader,barrier end
+            q=f.queue(reader,command,first,barrier)
+            local move=policy.evaluateMove(q,selected,target,lower)
+            assert(move.allowed and move.preempt,'trusted native '..mode..' can separate a reader from its waiting craft')
+            data.on=false
+            assert(not policy.evaluateMove(q,selected,target,lower).allowed,'an off TV request must stay in its native place')
+            data.on=true
+            command.onCompleteFunc=function()error('foreign TV callback must not execute')end
+            assert(not policy.evaluateMove(q,selected,target,lower).allowed,'unreviewed TV completion effects remain protected')
+            command.onCompleteFunc=nil
+            if mode=='SetChannel' then
+                local channel=command.secondaryItem
+                command.secondaryItem=1001
+                assert(not policy.evaluateMove(q,selected,target,lower).allowed,'an out-of-range channel retained preemption')
+                command.secondaryItem=channel
+            end
+            local another=waitingTVSetting(mode)
+            another.toolkitQueueOperation=command.toolkitQueueOperation
+            q=f.queue(reader,command,another,first,barrier)
+            assert(not policy.evaluateMove(q,selected,target,lower).allowed,'a compound TV operation needs its own proof')
+            q=f.queue(reader,command,first,barrier)
+            assert(Queue.move(q,selected,target,lower),'qualified TV crossing must commit')
+            assert(q.current==reader and q.toolkitResume==barrier and
+                (lower and q.queue[2]==command and q.queue[3]==first and q.queue[4]==barrier
+                    or not lower and q.queue[2]==first and q.queue[3]==barrier and q.queue[4]==command),
+                'lowering moves the TV command with the craft, raising leaves it behind the resumed reader')
+        end
     end
     local returning = f.action(ISInventoryTransferAction, {item = readerItem, srcContainer = inventory})
     returning.toolkitQueueOperation = reader.toolkitQueueOperation
