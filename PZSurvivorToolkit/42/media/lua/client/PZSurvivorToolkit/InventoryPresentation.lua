@@ -55,8 +55,10 @@ local function render(pane, native, details, class, ...)
 end
 
 local function installPane(class)
-    if not class or panes[class] then return end
-    panes[class] = true
+    if not class then return end
+    if panes[class] then return panes[class] end
+    local state = {}
+    panes[class] = state
     local nativeDetails, nativeIcons = class.renderdetails, class.rendericons
     class.renderdetails = function(pane, dragged, ...)
         if dragged then return nativeDetails(pane, dragged, ...) end
@@ -71,6 +73,8 @@ local function installPane(class)
     end
     local nativeRefresh = class.refreshContainer
     class.refreshContainer = function(pane, ...)
+        -- Grouping, filtering and sorting read the current instance categories.
+        if state.categories then state.categories.prepareContainer(pane.inventory) end
         -- The filter can install after this class is wrapped or after a CleanUI toggle.
         local filter = PZSurvivorToolkit and PZSurvivorToolkit.InventoryFilter
         if filter then filter.beforeRefresh(pane, class) end
@@ -89,6 +93,12 @@ local function installPane(class)
         if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
         return result
     end
+    return state
+end
+
+function Presentation.enableCategoryPreparation(class)
+    local state = installPane(class)
+    state.categories = require "PZSurvivorToolkit/ItemCategories"
 end
 
 local function installPage(class)

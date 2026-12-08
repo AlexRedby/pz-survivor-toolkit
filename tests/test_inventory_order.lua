@@ -13,7 +13,7 @@ instanceof=function(value,kind)return kind=='InventoryItem' and value and value.
 local originalRequire=require
 require=function(name)
  if name=='ISUI/ISInventoryPane'then return end
- if name=='PZSurvivorToolkit/ItemCategories'then return {prepareContainer=function()end}end
+ if name=='PZSurvivorToolkit/InventoryPresentation'then return {enableCategoryPreparation=function()end}end
  if name=='PZSurvivorToolkit/LegacyItemCategories'then return {reset=function()end}end
  if name=='PZSurvivorToolkit/ItemTags'then return {enabled=function()return false end}end
  if name=='PZSurvivorToolkit/ItemRetention'then

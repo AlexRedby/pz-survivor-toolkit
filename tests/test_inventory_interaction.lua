@@ -20,7 +20,7 @@ local modules = {
     ['PZSurvivorToolkit/LegacyItemCategories']={reset=noop},
     ['PZSurvivorToolkit/ItemRetention']={isRetained=function() return false end},
 }
-local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true,
+local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true, InventoryPresentation=true,
     InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true}
 local sharedModules = {ItemTags=true, ItemTagSchema=true, ItemCategories=true}
 require = function(name)
@@ -332,7 +332,7 @@ local enhanced, hasAnchor = buildClass(CleanUIInventoryPaneSource or fallback, t
 ISInventoryPane, CleanUI_Vanilla_ISInventoryPane, CleanUI_Clean_ISInventoryPane = native, native, enhanced
 -- Production load order: the presentation entry point installs immediately;
 -- filter/input/category hooks install at game start after mod class replacement.
-dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryPresentation.lua')
+require 'PZSurvivorToolkit/InventoryPresentation'
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua')
 local filter = PZSurvivorToolkit.InventoryFilter
 local beforeRefresh = filter.beforeRefresh
@@ -342,19 +342,17 @@ filter.beforeRefresh = function(pane, class)
 end
 local refreshBeforeInteraction = {[native]=native.refreshContainer,[enhanced]=enhanced.refreshContainer}
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryInteraction.lua')
-local interactionStart = starts[#starts]
 for class, refresh in pairs(refreshBeforeInteraction) do
     assert(class.refreshContainer == refresh, 'interaction toggle callback installed another refresh wrapper')
 end
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/ToolkitItemCategories.lua')
 for _, boot in ipairs(boots) do boot() end
--- Interaction's start callback must not create another refresh owner.
-refreshBeforeInteraction = {[native]=native.refreshContainer,[enhanced]=enhanced.refreshContainer}
-interactionStart()
-for class, refresh in pairs(refreshBeforeInteraction) do
-    assert(class.refreshContainer == refresh, 'interaction installed another refresh wrapper')
-end
 for _, start in ipairs(starts) do start() end
+for _, create in ipairs(creates) do create() end
+for _, toggle in ipairs(toggles) do toggle() end
+for class, refresh in pairs(refreshBeforeInteraction) do
+    assert(class.refreshContainer == refresh, 'pane lifecycle installed an extra refresh wrapper')
+end
 
 local function item(category)
     return {isItem=true, category=category or 'Tool', getContainer=function() return playerInventory end,

@@ -121,7 +121,26 @@ function F.probe(pane, mode)
     assert(selectedRow,'Fixture physical child is not rendered')
     pane.selected={[selectedRow]=items[2]};pane.firstSelect=selectedRow
     pane.toolkitCategory=categories[2]
-    check('exact-right',{[items[2]]=true},items[2])
+    -- Exercise the same physical child while Better Containers sorts player pins.
+    -- Restore both settings even when a selection assertion fails.
+    local pins=require 'BetterContainers/Upgrades/PinnedItems'
+    local options=require 'BetterContainers/_Options'
+    local fullType=items[2]:getFullType()
+    local wasPinned=pins.isFavourite(fullType)
+    local showedPins=options.showFavouritesOnPlayerInventories
+    local ok,err=pcall(function()
+        options.showFavouritesOnPlayerInventories=true
+        pins.setFavourite(fullType,true)
+        assert(pins.isFavourite(fullType),'Fixture type was not pinned')
+        check('exact-right',{[items[2]]=true},items[2])
+        local row
+        for index,value in ipairs(pane.items) do if value==items[2] then row=index end end
+        assert(row and pane.selected[row]==items[2],'Pinned physical selection changed after refresh')
+        assert(pane.firstSelect==row,'Pinned physical selection lost its shift anchor')
+    end)
+    pins.setFavourite(fullType,wasPinned)
+    options.showFavouritesOnPlayerInventories=showedPins
+    assert(ok,err)
     pane.toolkitCategory=categories[1]
     check('exact-left',{[items[1]]=true})
     pane.toolkitCategory=nil;pane.toolkitTag='electrical'
@@ -151,7 +170,7 @@ function F.probe(pane, mode)
     print('[PIN_ITEMS] FILTERING {"mode":'..quote(mode)..',"status":"passed","provider":'..quote(provider)..
         ',"searchInput":'..quote(mode=='clean' and 'CleanUI.searchContainer' or 'unsupported')..
         ',"leftId":'..quote(items[1]:getID())..',"rightId":'..quote(items[2]:getID())..
-        ',"sameName":true,"distinctTypes":true,"itemCountBefore":'..count..',"itemCountAfter":'..pane.inventory:getItems():size()..
+        ',"sameName":true,"distinctTypes":true,"pinnedSelection":true,"itemCountBefore":'..count..',"itemCountAfter":'..pane.inventory:getItems():size()..
         ',"sourceCategoryCount":'..sourceCategoryCount..
         ',"checks":['..table.concat(checks,',')..']}')
 end
