@@ -1,4 +1,6 @@
 require "PZSurvivorToolkit/Settings"
+local Geometry = require "PZSurvivorToolkit/VehicleLampGeometry"
+local BeamIntegration = require "PZSurvivorToolkit/VehicleBeamIntegration"
 
 -- Small, client-local approximation of lamp spill/reflected road light. Native
 -- IsoLightSource supplies tile occlusion/falloff; this is not global ambient light.
@@ -12,172 +14,17 @@ local spill = options:addComboBox("VehicleLightSpill", getText("UI_PZST_VehicleL
 for i, key in ipairs({"Off", "Weak", "Normal", "Strong"}) do
     spill:addItem(getText("UI_PZST_VehicleLight" .. key), i == 3)
 end
-local shape = options:addTickBox("VehicleBeamShape", getText("UI_PZST_VehicleBeamShape"), true,
-    getText("UI_PZST_VehicleBeamShapeTip"))
-local reverse
-if getActivatedMods():contains("ReverseDriveLights") then
-    require "ReverseDriveLights/ReverseDriveLightsShared"
-    reverse = options:addComboBox("VehicleReverseLight", getText("UI_PZST_VehicleReverseLight"),
-        getText("UI_PZST_VehicleReverseLightTip"))
-    for i, key in ipairs({"Weak", "Normal", "Original"}) do
-        reverse:addItem(getText("UI_PZST_VehicleLight" .. key), i == 2)
-    end
-end
+local beams = BeamIntegration.create(options)
 local strengths = {0, 0.5, 1, 1.5}
-local reverseProfiles = {{8, .2}, {12, .3}}
-local originalReverse
-if reverse then
-    originalReverse = {ReverseDriveLights.REVERSE_DISTANCE, ReverseDriveLights.REVERSE_INTENSITY}
-end
 local out = Vector3f.new()
-local lampOrigins = require "PZSurvivorToolkit/VehicleLampOrigins"
+L.configureReverse = beams.configureReverse
+L.refreshBeams = beams.refresh
+L.lampOrigin = Geometry.origin
+
 local sides = {
     {front="HeadlightLeft", rear="HeadlightRearLeft", frontKey="frontLeft", rearKey="rearLeft", sign=1},
     {front="HeadlightRight", rear="HeadlightRearRight", frontKey="frontRight", rearKey="rearRight", sign=-1},
 }
-
-function L.configureReverse()
-    if not reverse then return end
-    local profile = reverseProfiles[reverse:getValue()] or originalReverse
-    ReverseDriveLights.REVERSE_DISTANCE = profile[1]
-    ReverseDriveLights.REVERSE_INTENSITY = profile[2]
-end
-
--- Separate VVA lens meshes are qualified by their actual part model, not just
--- the chassis name. Changed/tuned parts keep their upstream origin.
-local function matchingPart(vehicle, id, expected)
-    local part = vehicle:getPartById(id)
-    local scriptPart = part and part:getScriptPart()
-    local model = scriptPart and scriptPart:getModelById("Default")
-    if not model or model:getFile() ~= expected or model:getScale() ~= 1 then return end
-    local parentAttachment, selfAttachment = model:getAttachmentNameParent(), model:getAttachmentNameSelf()
-    if parentAttachment and parentAttachment ~= "" or selfAttachment and selfAttachment ~= "" then return end
-    local rotate, offset = model:getRotate(), model:getOffset()
-    if rotate:x() ~= 0 or rotate:y() ~= 0 or rotate:z() ~= 0
-            or offset:x() ~= 0 or offset:y() ~= 0 or offset:z() ~= 0 then return end
-    return part
-end
-
-local function popupOpen(vehicle, id, origins)
-    if not vehicle:getHeadlightsOn() then return false end
-    local part = matchingPart(vehicle, id, origins.partModels[id])
-    local host = matchingPart(vehicle, "LightsHost", origins.popup)
-    local door = host and host:getDoor()
-    return part and part:getInventoryItem() and part:getParent() == host
-        and host:getInventoryItem() and door and door:isOpen() or false
-end
-
--- Numeric centres of the actual lamp faces, extracted from the current FBX
--- and shader's separate left/right lamp mask zones. Loaded() already scales
--- the script extents and model offset; getWorldPos does not scale them again.
-function L.lampOrigin(vehicle, id, script)
-    script = script or vehicle:getScript()
-    local model = script:getModel()
-    local origins = model and lampOrigins[model:getFile()]
-    local anchor = origins and origins[id]
-    if not anchor then return end -- unknown models retain their upstream light
-    if origins.partModels and not matchingPart(vehicle, id, origins.partModels[id]) then return end
-    if origins.popup and (id == "HeadlightLeft" or id == "HeadlightRight")
-            and not popupOpen(vehicle, id, origins) then return end
-    local rotate = model:getRotate()
-    if rotate:x() ~= 0 or rotate:y() ~= 0 or rotate:z() ~= 0 then return end
-    local offset, scale, extents = script:getModelOffset(), script:getModelScale(), script:getExtents()
-    if extents:x() <= 0 or extents:z() <= 0 then return end
-    local x, y, z = offset:x()+anchor[1]*scale, offset:y()+anchor[2]*scale, offset:z()+anchor[3]*scale
-    -- createSpotLight takes fractions of HALF the loaded chassis dimensions.
-    return x, y, z, x*2/extents:x(), z*2/extents:z()
-end
-
--- Keep upstream switching, raw power/range, lamp colour and condition effects.
--- dot is a horizontal cone approximation, not a real low-beam vertical cutoff.
-function L.shapeFront(vehicle)
-    if not shape:getValue() then return end
-    local high = NepHBO7.getModData(vehicle).highBeamsOn == true
-    for _, side in ipairs(sides) do
-        local id = side.front
-        local part = vehicle:getPartById(id)
-        local light = part and part:getLight()
-        local _, _, _, x, z = L.lampOrigin(vehicle, id)
-        if light and x then
-            part:createSpotLight(x, z, light:getDistanization(),
-                light:getIntensity(), high and .98 or .94, light:getFocusing())
-        end
-    end
-end
-
-function L.installBeamHooks()
-    if NepHBO7 and not L.frontHook then
-        local original = NepHBO7.UpdateLights
-        L.frontHook = function(vehicle)
-            original(vehicle)
-            if vehicle then L.shapeFront(vehicle) end
-        end
-        NepHBO7.UpdateLights = L.frontHook
-    end
-    local client = reverse and ReverseDriveLights.Client
-    if client and not L.reverseHook then
-        local original = client.onPlayerUpdate
-        L.reverseHook = function(player)
-            original(player)
-            if not shape:getValue() or not player or not player:isLocalPlayer() then return end
-            local state = client.players[player:getPlayerNum()]
-            if not state then return end
-            for part in pairs(state.parts) do
-                local light = part:getLight()
-                if light and part:getInventoryItem() then
-                    local _, _, _, x, z = L.lampOrigin(state.vehicle, part:getId())
-                    if x then
-                        part:createSpotLight(x, z, light:getDistanization(),
-                            light:getIntensity(), .75, light:getFocusing())
-                    end
-                end
-            end
-        end
-        Events.OnPlayerUpdate.Remove(original)
-        client.onPlayerUpdate = L.reverseHook
-        Events.OnPlayerUpdate.Add(L.reverseHook)
-    end
-end
-
--- VVA changes its popup door after the headlight-toggle callback. Revisit only
--- vehicles occupied by local players, even with spill disabled. Native Lua does
--- not expose evaluated animation tracks: this targets the proven open endpoint;
--- the short moving-lid interval is not a per-frame optical simulation.
-function L.refreshPopupBeams()
-    if not L.frontHook then return end
-    local seen = {}
-    for i = 0, getNumActivePlayers() - 1 do
-        local player = getSpecificPlayer(i)
-        local vehicle = player and player:getVehicle()
-        if vehicle and not seen[vehicle] then
-            seen[vehicle] = true
-            local model = vehicle:getScript():getModel()
-            local origins = model and lampOrigins[model:getFile()]
-            local previous = L.popupStates and L.popupStates[vehicle]
-            if origins and origins.popup or previous then
-                local left = shape:getValue() and origins and origins.popup and popupOpen(vehicle, "HeadlightLeft", origins) or false
-                local right = shape:getValue() and origins and origins.popup and popupOpen(vehicle, "HeadlightRight", origins) or false
-                if not previous or previous.left ~= left or previous.right ~= right then
-                    NepHBO7.UpdateLights(vehicle)
-                    L.popupStates = L.popupStates or {}
-                    L.popupStates[vehicle] = {left=left, right=right}
-                end
-            end
-        end
-    end
-    for vehicle in pairs(L.popupStates or {}) do if not seen[vehicle] then L.popupStates[vehicle] = nil end end
-end
-
-function L.refreshBeams()
-    L.installBeamHooks()
-    local cell = getCell()
-    if not cell or not L.frontHook then return end
-    local iterator = cell:getVehicles():iterator()
-    while iterator:hasNext() do
-        local vehicle = iterator:next()
-        if not vehicle:isRemovedFromWorld() then NepHBO7.UpdateLights(vehicle) end
-    end
-end
 
 local function remove(state)
     for _, entry in pairs(state.lights) do state.cell:removeLamppost(entry.source) end
@@ -190,7 +37,7 @@ end
 
 function L.clear()
     clearSpill()
-    L.popupStates = {}
+    beams.clear()
 end
 
 local function lamp(vehicle, id)
@@ -245,23 +92,12 @@ local function nearby(vehicle, positions)
     return false
 end
 
-local function reversing(vehicle)
-    if reverse and ReverseDriveLights.Client then
-        for _, state in pairs(ReverseDriveLights.Client.players) do
-            if state.vehicle == vehicle then return true end
-        end
-    end
-    return false
-end
-
-function L.update()
-    L.configureReverse()
-    L.refreshPopupBeams()
+local function updateSpill()
     local strength = strengths[spill:getValue()] or 1
     local cell = getCell()
     if not cell or strength == 0 then clearSpill(); return end
     local seen = {}
-    local positions, registered
+    local positions, registered, reversing
     local vehicles = cell:getVehicles()
     local iterator = vehicles:iterator()
     while iterator:hasNext() do
@@ -279,19 +115,20 @@ function L.update()
             for _, entry in pairs(state.lights) do entry.keep = false end
             local script = vehicle:getScript()
             local extents = script:getExtents()
-            local reverseOn = reversing(vehicle)
+            reversing = reversing or beams.reverseVehicles()
+            local reverseOn = reversing[vehicle]
             -- Loaded script dimensions already include the model scale.
             local halfWidth, halfLength = extents:x() * .4, extents:z() * .5
             for _, side in ipairs(sides) do
                 local front = lamp(vehicle, side.front)
                 if front then
-                    local x, _, z = L.lampOrigin(vehicle, side.front, script)
+                    local x, _, z = Geometry.origin(vehicle, side.front, script)
                     put(state, registered, side.frontKey, vehicle, x or halfWidth*side.sign, z or halfLength,
                         4, .16*strength, .152*strength, .128*strength)
                 end
                 local rear = lamp(vehicle, side.rear)
                 if rear then
-                    local x, _, z = L.lampOrigin(vehicle, side.rear, script)
+                    local x, _, z = Geometry.origin(vehicle, side.rear, script)
                     x, z = x or halfWidth*side.sign, z or -halfLength
                     if reverseOn then
                         put(state, registered, side.rearKey, vehicle, x, z,
@@ -312,12 +149,26 @@ function L.update()
     end
 end
 
+function L.update()
+    beams.configureReverse()
+    beams.refreshPopups()
+    updateSpill()
+end
+
 local previousApply = options.apply
 options.apply = function(...)
     if previousApply then previousApply(...) end
-    L.configureReverse(); L.refreshBeams(); L.update()
+    beams.configureReverse()
+    beams.refresh()
+    beams.refreshPopups()
+    updateSpill()
 end
-Events.OnGameStart.Add(function() L.clear(); L.nextUpdate = 0; L.configureReverse(); L.refreshBeams() end)
+Events.OnGameStart.Add(function()
+    L.clear()
+    L.nextUpdate = 0
+    beams.configureReverse()
+    beams.refresh()
+end)
 Events.OnTick.Add(function()
     local now = getTimestampMs()
     if now >= L.nextUpdate then L.nextUpdate = now + 100; L.update() end
