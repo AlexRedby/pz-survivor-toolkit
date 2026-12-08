@@ -694,11 +694,11 @@ local function enqueue(player)
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
    for _,action in ipairs(queue().queue)do
-    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel then
+    if waitingPreparation()and action~=tail and action~=moveRun.current and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel and action~=moveRun.power then
      assert(not action.action and not action.started and not action:isStarted(),'Neat waiting member allocated during dispatch')
      preparationMembers[#preparationMembers+1]=action
     end
-    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel then
+    if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach and action~=moveRun.channel and action~=moveRun.power then
      if pickupCase()and not pickupAction and (not BatchCancel.laterPickup(case())or action.item:getID()==ids.toolMeta[2].id)then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
@@ -939,7 +939,7 @@ local function moveWaiting()
   local q=queue();local original=moveRun.current
   assert(q.current==original and q.queue[1]==original and original.action and original:isStarted(),
    'Neat promotion lost the active native reader')
-  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1)+(volumeCase()and 2 or ids.channel and 1 or 0),'Neat promotion initial queue shape differs')
+  assert(#q.queue==#preparationMembers+(shelfCase()and 3 or 1)+(volumeCase()and 2 or ids.channel and (moveRun.power and 2 or 1)or 0),'Neat promotion initial queue shape differs')
   if shelfCase()then
    assert(q.queue[2]==moveRun.bookReturn and q.queue[#q.queue]==moveRun.independent
     and moveRun.bookReturn.toolkitQueueOperation==original.toolkitQueueOperation
@@ -950,7 +950,7 @@ local function moveWaiting()
   end
   local members,wait={},nil
   for index,action in ipairs(preparationMembers)do
-   assert(q.queue[index+(shelfCase()and 2 or 1)+(volumeCase()and 2 or ids.channel and 1 or 0)]==action and action.toolkitQueueOperation==preparationToken
+   assert(q.queue[index+(shelfCase()and 2 or 1)+(volumeCase()and 2 or ids.channel and (moveRun.power and 2 or 1)or 0)]==action and action.toolkitQueueOperation==preparationToken
     and not action.action and not action.started and not action:isStarted(),'Neat promotion preparation is no longer fully waiting')
    local member={member=index,kind=action.Type,token=tokenRef(action.toolkitQueueOperation),allocated=false,started=false}
    if action.Type=='ISInventoryTransferAction'then member.id=action.item:getID()

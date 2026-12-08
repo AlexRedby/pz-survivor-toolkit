@@ -51,8 +51,10 @@ BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
 VOLUME_READING_CASE = 'neat-before-reading-shelf-volume'
 CHANNEL_READING_CASE = 'neat-before-reading-shelf-channel'
+POWER_CHANNEL_READING_CASE = 'neat-before-reading-shelf-power-channel'
+CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
-BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, CHANNEL_READING_CASE]
+BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
 PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
@@ -100,7 +102,7 @@ def _receipt_keys(case, cancel_pending=False):
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
             | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
             | ({'volumeResult'} if case in (VOLUME_READING_CASE, ACTIVE_RETURN_TAIL_CASE) else set())
-            | ({'channelResult'} if case == CHANNEL_READING_CASE else set())
+            | ({'channelResult'} if case in CHANNEL_READING_CASES else set())
             | (POOL_RECEIPT_KEYS if case in POOL_CASES else set()))
 
 
@@ -386,13 +388,13 @@ def _prepared_valid(prep, case):
                 or any(type(volume.get(key)) is not int for key in ('x', 'y', 'z', 'index'))
                 or volume['index'] < 0 or not craft._matches(volume, dict(initial=.5, target=.25))):
             return False
-    if case == CHANNEL_READING_CASE:
+    if case in CHANNEL_READING_CASES:
         extra.add('channel')
         channel = prep.get('channel')
         if (type(channel) is not dict or set(channel) != {'x', 'y', 'z', 'index', 'initial', 'target', 'baseline'}
                 or any(type(channel.get(key)) is not int for key in ('x', 'y', 'z', 'index'))
                 or channel['index'] < 0 or not craft._matches(channel, dict(initial=90000, target=95000))
-                or not _channel_baseline(channel.get('baseline'))):
+                or not _channel_baseline(channel.get('baseline'), powered=case != POWER_CHANNEL_READING_CASE)):
             return False
     if case in BORROWED_READING_CASES:
         extra.add('shelf')
@@ -1023,11 +1025,11 @@ def _before_reading(selection, row, prep):
     issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
     if issues:
         return issues
-    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE, VOLUME_READING_CASE, CHANNEL_READING_CASE) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
+    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
         issues.append('Neat promotion did not move the entirely waiting operation before the active reader')
     reading = proof.get('reading')
     shelf_case = prep['case'] in BORROWED_READING_CASES
-    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()) | ({'volume'} if prep['case'] == VOLUME_READING_CASE else set()) | ({'channel'} if prep['case'] == CHANNEL_READING_CASE else set()):
+    if type(reading) is not dict or set(reading) != {'checkpoint', 'original', 'resumed', 'memberStarts'} | ({'shelf'} if shelf_case else set()) | ({'volume'} if prep['case'] == VOLUME_READING_CASE else set()) | ({'channel'} if prep['case'] in CHANNEL_READING_CASES else set()) | ({'power'} if prep['case'] == POWER_CHANNEL_READING_CASE else set()):
         return issues + ['Neat native reader checkpoint/resume lifecycle missing']
     checkpoint = reading.get('checkpoint')
     checkpoint_fields = {'id', 'fullType', 'stage', 'pages', 'total', 'characterPages', 'delta', 'policyObserved'}
@@ -1097,14 +1099,26 @@ def _before_reading(selection, row, prep):
             issues.append('Neat native SetVolume identity, lifecycle, exact observed effect or operation order differs')
         if not craft._same(row.get('volumeResult'), dict(volume=prep['volume']['target'], powered=True)):
             issues.append('Neat native SetVolume authoritative exact TV result differs')
-    if prep['case'] == CHANNEL_READING_CASE:
-        result = dict(prep['channel']['baseline'], channel=prep['channel']['target'])
+    if prep['case'] in CHANNEL_READING_CASES:
+        power = prep['case'] == POWER_CHANNEL_READING_CASE
+        result = dict(prep['channel']['baseline'], channel=prep['channel']['target'], powered=True)
         order = (['channel', 'craft', 'reader', 'return', 'tail'] if selection['kind'] == 'mp'
                  else ['craft', 'reader', 'return', 'channel', 'tail'])
+        if power:
+            order.insert(0 if selection['kind'] == 'mp' else 3, 'power')
         expected = dict(producer='RWMMergedTV.doTuneInButton', sourceBound=True, nativeDuration=30,
-                        pendingAtMove=True, originalIndex=3, approach=False, sameAction=True, sameToken=True,
+                        pendingAtMove=True, originalIndex=4 if power else 3, approach=False, sameAction=True, sameToken=True,
                         starts=1, performBegin=1, performFinish=1, succeeded=True, producerUnchanged=True,
                         observed=result, order=order, sameTile=True, walkingStarts=0)
+        if power:
+            expected.update(powerReadyAtStart=True, independentTokens=True)
+            power_expected = dict(producer='RWMMergedTV.toggleOnOff', sourceBound=True, nativeDuration=30,
+                                  pendingAtMove=True, originalIndex=3, approach=False, sameAction=True, sameToken=True,
+                                  starts=1, performBegin=1, performFinish=1, succeeded=True, producerUnchanged=True,
+                                  offAtAdmission=True, offAtMove=True, offAtStart=True,
+                                  observed=dict(prep['channel']['baseline'], powered=True))
+            if not craft._same(reading.get('power'), power_expected):
+                issues.append('Neat native pending power-on singleton identity, lifecycle or exact settings differ')
         if not craft._same(reading.get('channel'), expected):
             issues.append('Neat native SetChannel singleton identity, lifecycle, exact settings or operation order differs')
         if not craft._same(row.get('channelResult'), result):
@@ -1112,10 +1126,10 @@ def _before_reading(selection, row, prep):
     return issues
 
 
-def _channel_baseline(value):
+def _channel_baseline(value, powered=True):
     fields = {'powered', 'power', 'powerable', 'volume', 'channel', 'micMuted', 'hasMedia', 'mediaIndex', 'mediaType', 'playing'}
     return (type(value) is dict and set(value) == fields
-            and craft._matches(value, dict(powered=True, power=1, powerable=True, volume=.5, channel=90000,
+            and craft._matches(value, dict(powered=powered, power=1, powerable=True, volume=.5, channel=90000,
                                           micMuted=False, hasMedia=False, mediaType=1, playing=False))
             and type(value.get('mediaIndex')) is int and value['mediaIndex'] >= -1)
 
@@ -1748,6 +1762,8 @@ def verify(root, selection, catalog):
          if ACTIVE_RETURN_TAIL_CASE in cases else
          'Neat active stock PutBack is dragged after the last exact independent root skill-book reader. SP stops the original native transfer before perform and naturally redispatches the same worker entry as one fresh successful transfer before its sibling; Host refuses the submitted transaction and continues both original returns. Authority checks both exact endpoints and one paid craft output.'
          if ACTIVE_RETURN_MOVE_CASE in cases else
+         'Neat craft crosses genuine pending native TV power-on then channel-up singleton operations while a borrowed shelf skill-book reader resumes from its paid checkpoint. SP raises craft; Host lowers reading. Original independent tokens, once-only lifecycle in power/channel order, initially off mains-powered bare TV, exact client/authority settings, stationary execution, native shelf return and independent reading are checked.'
+         if POWER_CHANNEL_READING_CASE in cases else
          'Neat craft crosses the unchanged native TV channel-up singleton while a borrowed shelf skill-book reader is stopped and resumed from its paid checkpoint. SP raises craft; Host lowers reading. Exact native SetChannel identity, once-only lifecycle, unchanged other powered bare-TV settings, stationary execution, original shelf return and independent reader are checked.'
          if CHANNEL_READING_CASE in cases else
          'Neat ordinary craft is promoted before a natively progressed active skill-book reader; original preparation, paid checkpoint pages, fresh resumed native reading and exactly-once pickup/PutBack are checked. The opposite gesture is covered offline.'

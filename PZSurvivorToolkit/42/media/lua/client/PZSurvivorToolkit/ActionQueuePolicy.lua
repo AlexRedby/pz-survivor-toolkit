@@ -2589,7 +2589,7 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
-spatialEdits.waitingCraftTVModes = {SetVolume = true, SetChannel = true}
+spatialEdits.waitingCraftTVModes = {SetVolume = true, SetChannel = true, ToggleOnOff = true}
 spatialEdits.putBackTVModes = {SetVolume = true}
 
 -- Neither a waiting ordinary craft nor a native skill reader changes the
@@ -2599,6 +2599,7 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
     if #queue.queue > spatialEdits.maxMembers or not targetCheckersUnchanged()
         or not spatialEdits.radioInspectorCurrent() then return false end
     local members, i = queue.queue, first
+    local deviceEdits = modes.ToggleOnOff and {}
     while i <= last do
         local a, b = Operations.bounds(queue, members[i])
         if a ~= i or b > last or b > i + 1 then return false end
@@ -2607,8 +2608,12 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
             or not modes[action.mode] or not instanceof(action.device, "IsoTelevision") then return false end
         local contract, source = inspect(action, context)
         if source ~= "native.ISRadioAction" or not spatialEdits.deviceOnly(contract) then return false end
-        local facts = contract.edit.resources[1].facts
-        if facts.on ~= true or facts.powered ~= true then return false end
+        if deviceEdits then
+            deviceEdits[#deviceEdits + 1] = {action = action, edit = contract.edit}
+        else
+            local facts = contract.edit.resources[1].facts
+            if facts.on ~= true or facts.powered ~= true then return false end
+        end
         if b ~= i then
             -- The menu can queue a deferred walk even beside the TV. Accept
             -- its original pair only with the common no-movement lease.
@@ -2625,7 +2630,10 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
         end
         i = b + 1
     end
-    return true
+    -- Moving the reading or craft keeps the gap's controls in this order.
+    return not deviceEdits or (Toolkit.ActionQueueEditModel == EditModel
+        and Proof.closure(EditModel.evaluate, "ActionQueueEditModel.lua")
+        and EditModel.evaluate(deviceEdits).status == "allowed")
 end
 
 -- Stock PutBack re-admits only at idle. Bound the exact crossed suffix to
@@ -2979,8 +2987,9 @@ local function returnFailureIndependent(queue, action, scope, movedFirst, movedL
             local other = queue.queue[i]
             local approach = other.Type == "ISQueueActionsAction" and returnFailureApproach(other)
             local sibling = other.Type == "ISInventoryTransferAction" and returnFailureSuffix.batchSibling(queue, action, other)
+            local tvPower = other.Type == "ISRadioAction" and other.mode == "ToggleOnOff"
             if not returnFailureSuffix[other.Type] and not approach and not sibling and other.Type ~= "ISWringClothing"
-                or other.Type == "ISRadioAction" and not deviceSetterModes[other.mode] then
+                or other.Type == "ISRadioAction" and not deviceSetterModes[other.mode] and not tvPower then
                 return false, "unsupported_tail_kind"
             end
             if other._isAddingActions or other.action then return false end
@@ -2990,7 +2999,7 @@ local function returnFailureIndependent(queue, action, scope, movedFirst, movedL
             -- effect contract; it is not a legacy snapshot registration.
             if not approach and not wringing and (not snapshot or not nativeMatches(other, snapshot)) then return false, "unsupported_tail_binding" end
             if scope and not approach and not wringing then scope.native[other] = snapshot end
-            if other.Type == "ISRadioAction" and radioProjectionIndependent and not context.contracts[other] then
+            if other.Type == "ISRadioAction" and not tvPower and radioProjectionIndependent and not context.contracts[other] then
                 local behavior, source = Definitions.behavior(other)
                 if behavior and source == "native.ISRadioAction" and behavior.inspect == radioResources then
                     -- Tail-only override: never publish a partial device edit into
@@ -2999,6 +3008,8 @@ local function returnFailureIndependent(queue, action, scope, movedFirst, movedL
                 end
             end
             local contract, source = inspect(other, context)
+            if tvPower and (not radioProjectionIndependent or source ~= "native.ISRadioAction"
+                or not spatialEdits.deviceOnly(contract)) then return false, "unsupported_tail_effects" end
             -- An independent clean-water drink already in root can follow a
             -- rejected vessel return. Its complete native effect certificate
             -- proves that it neither fetches nor replaces another inventory

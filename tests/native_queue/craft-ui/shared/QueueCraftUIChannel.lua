@@ -1,6 +1,7 @@
 -- Bare powered TV for crossing the native channel button's singleton setter.
 local F={}
-function F.isCase(case)return case=='neat-before-reading-shelf-channel'end
+function F.powerCase(case)return case=='neat-before-reading-shelf-power-channel'end
+function F.isCase(case)return case=='neat-before-reading-shelf-channel'or F.powerCase(case)end
 function F.object(spec)return require('QueueCraftUIVolume').object(spec)end
 function F.snapshot(tv)
  local data=assert(tv:getDeviceData())
@@ -12,7 +13,7 @@ function F.prepare(state)
  local tv,generator,tvSquare=require('QueueCraftUIVolume').poweredTVScene(state)
  local data=assert(tv:getDeviceData());data:setMediaType(1);data:setIsBatteryPowered(false);data:setIsPortable(false)
  data:setPower(1);data:setMinChannelRange(88000);data:setMaxChannelRange(108000)
- data:setChannelRaw(90000);data:setDeviceVolumeRaw(.5);data:setMicIsMuted(false);data:setTurnedOnRaw(true)
+ data:setChannelRaw(90000);data:setDeviceVolumeRaw(.5);data:setMicIsMuted(false);data:setTurnedOnRaw(not F.powerCase(state.case))
  local presets=data:getDevicePresets();presets:clearPresets();presets:addPreset('Initial',90000);presets:addPreset('Final',95000)
  getGameTime():setTimeOfDay(12)
  assert(not data:hasMedia()and not data:isPlayingMedia()and data:canBePoweredHere()and tvSquare:haveElectricity(),
@@ -27,7 +28,9 @@ function F.verify(state)
  if tv~=state.tv then return nil,'craft channel exact authoritative TV identity differs'end
  local value=F.snapshot(tv)
  for key,before in pairs(state.channel.baseline)do
-  if value[key]~=(key=='channel'and state.channel.target or before)then
+  local expected=key=='channel'and state.channel.target or before
+  if key=='powered'and F.powerCase(state.case)then expected=true end
+  if value[key]~=expected then
    return nil,'craft channel exact authoritative setting differs: '..key
   end
  end

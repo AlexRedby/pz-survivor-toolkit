@@ -204,13 +204,14 @@ do
     data.getDeviceVolume=function()return data.volume end;data.getChannel=function()return data.channel end
     data.getMicIsMuted=function()return data.mic end;data.getMinChannelRange=function()return 100 end
     data.getMaxChannelRange=function()return 1000 end;data.getIsBatteryPowered=function()return false end
-    data.canBePoweredHere=function()return true end;data.hasMedia=function()return data.media end
+    data.canBePoweredHere=function()return data.powerable~=false end;data.hasMedia=function()return data.media end
     data.isPlayingMedia=function()return false end
     local tape=f.item('Base.VHS_Retail')
     tape.isRecordedMedia=function()return true end;tape.getMediaType=function()return 1 end
     local function control(mode,value)return f.action(ISRadioAction,ISRadioAction:new(mode,f.player,tv,value))end
     waitingTVSetting=function(mode)
-        return control(mode,mode=='SetChannel'and 300 or 0.25),data
+        local values={SetChannel=300,SetVolume=0.25}
+        return control(mode,values[mode]),data
     end
     local function cassette(remove)return ISDeviceMediaAction:new(f.player,remove,not remove and tape or nil,square)end
     for _,remove in ipairs({false,true})do
@@ -409,7 +410,45 @@ do
                 'lowering moves the TV command with the craft, raising leaves it behind the resumed reader')
         end
     end
-    local returning = f.action(ISInventoryTransferAction, {item = readerItem, srcContainer = inventory})
+    for _,lower in ipairs({false,true}) do
+        local power,data=waitingTVSetting('ToggleOnOff')
+        local channel=waitingTVSetting('SetChannel')
+        local selected,target=barrier,reader
+        if lower then selected,target=reader,barrier end
+        data.on=false
+        q=f.queue(reader,channel,power,first,barrier)
+        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'channel cannot run before its queued power-on')
+        q=f.queue(reader,power,channel,first,barrier)
+        local move=policy.evaluateMove(q,selected,target,lower)
+        assert(move.allowed and move.preempt and not data.on,
+            'an original TV power-on then channel change qualifies without mutating the live TV')
+        data.on=true
+        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'a power-off cannot enable the next channel change')
+        data.on=false
+        data.powerable=false
+        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'unavailable mains power cannot enable the next channel change')
+        data.powerable=nil
+        power.onCompleteFunc=function()error('a foreign power callback must not execute')end
+        assert(not policy.evaluateMove(q,selected,target,lower).allowed,'foreign power callbacks remain protected')
+        power.onCompleteFunc=nil
+        assert(Queue.move(q,selected,target,lower),'qualified ordered TV crossing must commit')
+        assert(q.current==reader and q.toolkitResume==barrier and
+            (lower and q.queue[2]==power and q.queue[3]==channel and q.queue[4]==first and q.queue[5]==barrier
+                or not lower and q.queue[2]==first and q.queue[3]==barrier and q.queue[4]==power and q.queue[5]==channel),
+            'both gestures keep the original TV command order and reading anchor')
+        data.on=true
+    end
+    local shelf = {class='ItemContainer',getParent=function()end}
+    local returning = f.action(ISInventoryTransferAction, {item = readerItem, srcContainer = inventory, destContainer = shelf})
+    local power,channel=waitingTVSetting('ToggleOnOff'),waitingTVSetting('SetChannel')
+    q=f.queue(returning,power,channel)
+    assert(policy.returnFailureIndependent(q,returning),'the exact stationary TV commands survive an independent return failure')
+    shelf.getParent=function()return power.device end
+    assert(not policy.returnFailureIndependent(q,returning),'a return failure cannot ignore a shared device target')
+    shelf.getParent=function()end
+    power.onCompleteFunc=function()error('a foreign power callback must not execute')end
+    assert(not policy.returnFailureIndependent(q,returning),'return failure cannot assume a foreign power callback is independent')
+    power.onCompleteFunc=nil
     returning.toolkitQueueOperation = reader.toolkitQueueOperation
     q = f.queue(reader, returning, first, barrier)
     assert(not Queue.move(q, barrier, reader, false) and not Queue.move(q, reader, barrier, true),
