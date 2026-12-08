@@ -25,9 +25,13 @@ BATCH_WAITING_CASE = 'neat-cancel-batch-waiting'
 BATCH_AFTER_CASE = 'neat-cancel-batch-after-first'
 BATCH_LATER_CASE = 'neat-cancel-batch-later'
 BATCH_ALL_CASE = 'neat-cancel-all-later'
+ALL_WAITING_CASE = 'neat-cancel-all-waiting'
+ALL_PICKUP_CASE = 'neat-cancel-all-pickup'
+ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE)
+ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES)
 BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
 BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
-BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, *BATCH_AFTER_CASES]
+BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, *BATCH_AFTER_CASES, *ALL_PREPARATION_CASES]
 MOVE_WAITING_CASE = 'neat-move-waiting'
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
@@ -47,7 +51,7 @@ WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'c
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE, STRICT_EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
 CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
-COUNTS = {case: 3 if case in BATCH_LATER_CASES else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
+COUNTS = {case: 3 if case in (*BATCH_LATER_CASES, *ALL_PREPARATION_CASES) else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
 MODS = craft.MODS + ['NeatUI_Framework', 'Neat_Crafting', 'Project_Cook']
@@ -291,7 +295,7 @@ def sources(project, selection):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     craft.stage_common(project, output, game, jdk, selection, locations, runtime)
-    if BATCH_ALL_CASE in selection['cases']:
+    if set(ALL_CASES).intersection(selection['cases']):
         for role in runtime['roles'].values():
             shutil.copytree(Path(project) / 'tests/native_queue/craft-ui/scripts',
                             Path(role['cache']) / 'mods/ActionQueueTest/42/media/scripts', dirs_exist_ok=True)
@@ -327,6 +331,15 @@ def _prepared_valid(prep, case):
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
     if case in PLACED_CASES:
         extra.add('placement')
+    if case == ALL_PICKUP_CASE:
+        extra.add('materialSource')
+        source = prep.get('materialSource')
+        if (type(source) is not dict or set(source) != {'id', 'bag'}
+                or type(source.get('id')) is not int or type(source.get('bag')) is not int
+                or type(prep.get('materials')) is not list or not prep['materials']
+                or type(prep.get('bags')) is not list or not prep['bags']
+                or not craft._same(source, dict(id=prep['materials'][0], bag=prep['bags'][0]))):
+            return False
     if case == MOVE_WAITING_CASE:
         extra.add('activeBook')
         if type(prep.get('activeBook')) is not int:
@@ -382,7 +395,7 @@ def _prepared_valid(prep, case):
             spares.append(placed['ballast'])
     if failure:
         materials, spare = prep.get('materialMeta'), prep.get('sparePlanks')
-        if (type(materials) is not list or not all(_metadata(meta, 'Base.TreeBranch2' if case == BATCH_ALL_CASE and i > 0 else 'Base.Plank')
+        if (type(materials) is not list or not all(_metadata(meta, 'Base.TreeBranch2' if case in ALL_CASES and i > 0 else 'Base.Plank')
                                                     for i, meta in enumerate(materials))
                 or [meta['id'] for meta in materials] != prep['materials'] or type(spare) is not list
                 or not all(_metadata(meta) for meta in spare) or type(prep.get('playerId')) is not int):
@@ -442,7 +455,7 @@ def _placement_issues(case, row, prep):
 def _case(selection, case, row, prep, receipt, removal=None):
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
-    if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, BATCH_WAITING_CASE):
+    if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, BATCH_WAITING_CASE, *ALL_PREPARATION_CASES):
         return _preparation_case(selection, row, prep, receipt, case)
     if case in BATCH_AFTER_CASES:
         return _batch_after_case(selection, row, prep, receipt, case)
@@ -928,16 +941,17 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
         issues.append('Neat preparation authority actor differs')
     proof = row.get('preparation')
-    pickup = case == PICKUP_CASE
+    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE)
+    all_preparation = case in ALL_PREPARATION_CASES
     body = case == BODY_CASE
-    waiting = case in (WAITING_CASE, BATCH_WAITING_CASE)
+    waiting = case in (WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
     pickup_id = proof.get('pickupId') if type(proof) is dict else None
     picked = [] if waiting else [pickup_id] if pickup else tools
     expected = dict(requested=COUNTS[case], actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
                     callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
                     sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
                     pickupIds=picked, returnIds=[], returnsBeforeRead=False,
-                    stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=False),
+                    stock=dict(p4Absent=True, progressive=True, direct=False, all=all_preparation, returnWorker=False),
                     materialIds=prep['materials'], consumed=0, outputs=0, outputIds=[],
                     bookId=prep['book'], tailRead=True, tailProgress=True, tokenCancelled=True,
                     materialStates=[dict(meta, state='surviving') for meta in prep['materialMeta']],
@@ -954,19 +968,29 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if (set(receipt) != keys | {'case'} or receipt.get('case') != case
             or not craft._matches(row, {key: receipt.get(key) for key in keys})):
         issues.append('Neat preparation authority differs from client')
-    resources = [dict(meta, sourceCount=int(meta['id'] not in picked), rootCount=int(meta['id'] in picked))
-                 for meta in prep['toolMeta']]
-    if not craft._matches(row, dict(resources=resources, toolsReturned=2 if waiting else 1 if pickup else 0)):
+    resources = [dict(meta, sourceCount=int(case != ALL_PICKUP_CASE and meta['id'] not in picked),
+                      rootCount=int(case == ALL_PICKUP_CASE or meta['id'] in picked)) for meta in prep['toolMeta']]
+    if not craft._matches(row, dict(resources=resources, toolsReturned=0 if case == ALL_PICKUP_CASE else 2 if waiting else 1 if pickup else 0)):
         issues.append('Neat preparation exact unchanged tool endpoint differs')
+    if all_preparation:
+        issues.extend(_all_preparation(proof, prep))
     if waiting:
-        issues.extend(_waiting_proof(proof, tools, case == BATCH_WAITING_CASE))
+        base_proof = {key: value for key, value in proof.items() if key != 'all'} if all_preparation and type(proof) is dict else proof
+        issues.extend(_waiting_proof(base_proof, tools, case in (BATCH_WAITING_CASE, ALL_WAITING_CASE)))
         return issues, None
     if body:
         issues.extend(_body_proof(prep, proof, tools))
         issues.extend(_failure(selection, case, row, prep))
         return issues, None
     if pickup:
-        issues.extend(_pickup_proof(selection, row, prep, proof, tools))
+        base_proof = {key: value for key, value in proof.items() if key not in
+                      {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}} if all_preparation and type(proof) is dict else proof
+        issues.extend(_pickup_proof(selection, row, prep, base_proof, tools))
+        if case == ALL_PICKUP_CASE:
+            if (not craft._matches(proof, dict(operationClick=_operation_click(), singleton=True,
+                                               readyBarrier=True, nativeContinued=True, waitRetired=True, sourceWorn=True))
+                    or set(proof) != set(base_proof) | {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}):
+                issues.append('Neat ALL pickup did not retain the singleton original transfer and retire its ready barrier through the UI')
         return issues, None
     fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds',
               'waitCurrent', 'waitType', 'bodyAbsent', 'cancelAllowed', 'panelCleared'}
@@ -981,6 +1005,17 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
             or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken']) for identity in tools]):
         issues.append('Neat real preparation wait/group cancellation proof differs')
     return issues, None
+
+
+def _all_preparation(proof, prep):
+    all_proof = proof.get('all') if type(proof) is dict else None
+    expected = dict(allButtonNative=True, selectedTypeCount=1, compatibleCount=3,
+                    initialMaterial=prep['materials'][0], preferredType='Base.Plank',
+                    queuedCrafts=0, allocatedCrafts=0, thirdAbsent=True, originalTail=True,
+                    tailStarts=1, tailFinish=1, tailSucceeded=True)
+    if type(all_proof) is not dict or not craft._same(all_proof, expected):
+        return ['Neat ALL preparation native toggle, zero craft allocation or original reader lifecycle differs']
+    return []
 
 
 def _operation_click(header=True):
@@ -1140,10 +1175,11 @@ def _pickup_proof(selection, row, prep, proof, tools):
     fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds', 'pickupId',
               'sourceBag', 'physicallyUnpaid', 'bodyAbsent', 'cancelAllowed', 'panelCleared',
               'transactionAtCancel', 'nativeTrace'}
-    if type(proof) is not dict or set(proof) != fields or proof.get('pickupId') not in tools:
+    ingredient = prep['case'] == ALL_PICKUP_CASE
+    if type(proof) is not dict or set(proof) != fields or proof.get('pickupId') not in ([prep['materials'][0]] if ingredient else tools):
         return ['Neat first active pickup proof identity differs']
     identity = proof['pickupId']
-    source_bag = prep['bags'][next(i for i, meta in enumerate(prep['toolMeta']) if meta['id'] == identity)]
+    source_bag = prep['materialSource']['bag'] if ingredient else prep['bags'][next(i for i, meta in enumerate(prep['toolMeta']) if meta['id'] == identity)]
     progress = row.get('interruptionProgress')
     if (not craft._matches(proof, dict(completedPickupIds=[identity], sourceBag=source_bag, physicallyUnpaid=True,
                                        bodyAbsent=True, cancelAllowed=True, panelCleared=True))

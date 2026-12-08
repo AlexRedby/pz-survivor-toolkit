@@ -183,8 +183,9 @@ local function fixture(single,ordinary,options)
   isExtendedPlacement=function()return true end,getOffX=function()return .21 end,
   getOffY=function()return .32 end,getOffZ=function()return .43 end}
  if ordinary then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
- if options.rootInputs then
-  for _,input in ipairs({bagTool,placed,consumed})do
+ if options.rootInputs or options.onlyBorrowIngredient then
+  local carried=options.rootInputs and {bagTool,placed,consumed} or {bagTool,placed}
+  for _,input in ipairs(carried)do
    input.container.items[input.id]=nil;root.items[input.id]=input;input.container=root;input.world=nil
   end
  end
@@ -225,10 +226,11 @@ local function fixture(single,ordinary,options)
    'ordinary single craft did not enter default progressive path')
  else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
  local first=independent and 2 or 1
- local memberCount=options.rootInputs and 1 or (options.approach and 7 or 4)
+ local transferCount=options.rootInputs and 0 or (options.onlyBorrowIngredient and 1 or 3)
+ local memberCount=1+transferCount*(options.approach and 2 or 1)
  assert(#player.queue.queue==first+memberCount-1
-  and #panel.ncReturnEntries==(options.rootInputs and 0 or 3),'real transfer capture did not own preparation')
- if not options.rootInputs then
+  and #panel.ncReturnEntries==transferCount,'real transfer capture did not own preparation')
+ if transferCount==3 then
  assert(not NC_ReturnToPlace.getSavedOrigin(bagTool),'stale placement displaced actual bag source')
  assert(panel.ncReturnEntries[1].originalContainer==bag and (ordinary and panel.ncReturnEntries[2].originalContainer==bag
   or not ordinary and panel.ncReturnEntries[2].worldOrigin.x==100),
@@ -387,6 +389,27 @@ function adapterBatchCancellation(source,client)
   and waiting.bag.items[3]==waiting.consumed and not NC_VanillaInputTransfer.isReturningInputs(waiting.player),
   'waiting batch cancellation paid inputs or queued return work')
 
+ local allWaiting=fixture(true,true,{waiting=true,quantity=3,allCompatible=true})
+ local wait=allWaiting.barrier
+ local allQueue=allWaiting.player.queue
+ assert(behavior.inspect(wait).cancelOperation and not behavior.inspect(wait,{movePlanning=true}).waitingOrder)
+ local ids=allWaiting.panel.ncPendingTransferIds
+ allWaiting.panel.ncPendingTransferIds={}
+ assert(not behavior.inspect(wait).cancelOperation,'replacement preparation IDs retained ALL cancellation')
+ allWaiting.panel.ncPendingTransferIds=ids
+ local carried=allWaiting.bag.isInCharacterInventory
+ allWaiting.bag.isInCharacterInventory=function()return false end
+ assert(not behavior.inspect(wait).cancelOperation,'detached source retained ALL cancellation')
+ allWaiting.bag.isInCharacterInventory=carried
+ assert(behavior.inspect(wait).cancelOperation)
+ wait.toolkitQueueOperation.toolkitCancelled=true
+ for i=#allQueue.queue,2,-1 do table.remove(allQueue.queue,i):forceCancel()end
+ assert(#allQueue.queue==1 and allQueue.current==allWaiting.independent and not allWaiting.panel.craftTimes
+  and allWaiting.bag.items[1]==allWaiting.bagTool and allWaiting.bag.items[2]==allWaiting.placed
+  and allWaiting.bag.items[3]==allWaiting.consumed and not allWaiting.panel.logic.handcraftCreated
+  and not NC_VanillaInputTransfer.isReturningInputs(allWaiting.player),
+  'waiting ALL cancellation touched inputs, created a craft or lost independent work')
+
  local f=fixture(true,true,{quantity=2})
  NeatNativeFixture.pickup(f)
  local queue=f.player.queue;queue.current=f.barrier
@@ -434,7 +457,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  local f=fixture(true,true,{quantity=3,allCompatible=allCompatible})
  local queue=f.player.queue
  if allCompatible then
-  assert(not behavior.inspect(f.barrier).cancelOperation,'ALL waiting inputs gained an edit permission')
+  assert(not behavior.inspect(f.barrier).cancelOperation,'ALL preparation without a live queue head gained an edit permission')
  end
  toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
  NeatNativeFixture.pickup(f)
@@ -921,14 +944,19 @@ function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)
   and f.player.queue.current==f.independent and not f.independent.forceCancelled and not tail.forceCancelled
   and f.player.clears==0,'pending cancellation disturbed independent work or scheduled craft/returns')
 end
-function adapterActivePickupBehavior(source,client)
+function adapterActivePickupBehavior(source,client,allCompatible)
  neatFixtureClient=client
  local behavior=NeatNativeFixture.installAdapter(source)
- local f=NeatNativeFixture.startOrdinarySingle()
- -- Pay the earlier pickups; adjacent native transfer merging remains outside
- -- the positive slice. The last pickup has the actual native wait as suffix.
- NeatNativeFixture.pickup(f,2)
- local current=f.transfers[3];f.player.queue.current=current
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ local f
+ if allCompatible then
+  f=fixture(true,true,{quantity=3,allCompatible=true,onlyBorrowIngredient=true})
+ else
+  f=NeatNativeFixture.startOrdinarySingle()
+  -- Ordinary crafts can finish a later singleton once adjacent transfers are paid.
+  NeatNativeFixture.pickup(f,2)
+ end
+ local current=f.transfers[allCompatible and 1 or 3];f.player.queue.current=current
  local native={started=true}
  function native:isStarted()return self.started end
  function native:finished()return false end
@@ -983,8 +1011,17 @@ function adapterActivePickupBehavior(source,client)
  f.barrier.action={};denied('allocated suffix wait retained finish-step');f.barrier.action=nil
  local stop=f.barrier.stop;f.barrier.stop=function()end
  denied('changed suffix stop retained finish-step');f.barrier.stop=stop
- table.insert(f.player.queue.queue,2,f.transfers[2])
+ table.insert(f.player.queue.queue,2,f.transfers[2] or current)
  denied('adjacent native transfer retained finish-step');table.remove(f.player.queue.queue,2)
+ if allCompatible then
+  local late=fixture(true,true,{quantity=3,allCompatible=true})
+  NeatNativeFixture.pickup(late,2)
+  local latePickup=late.transfers[3]
+  late.player.queue.current=latePickup;latePickup.action=native;latePickup.started=true
+  latePickup.transactionId=current.transactionId
+  assert(not behavior.inspect(latePickup).cancelOperation and not behavior.inspect(late.barrier).cancelOperation,
+   'later ALL pickup acquired first-pickup cancellation')
+ end
  table.insert(f.player.queue.queue,3,f.barrier)
  denied('duplicate same-token wait retained finish-step');table.remove(f.player.queue.queue,3)
  if client then

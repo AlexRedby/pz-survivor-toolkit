@@ -151,6 +151,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterActivePickupBehavior(source.read_text(), True)
 
+    def test_all_first_pickup_finishes_only_the_original_transfer(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for client in (False, True):
+            with self.subTest(client=client):
+                self.setUp()
+                self.lua.globals().adapterActivePickupBehavior(source.read_text(), client, True)
+
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         native = (Path(os.environ['PZ_GAME']) / 'media/lua' / HANDCRAFT_SOURCE).read_bytes()

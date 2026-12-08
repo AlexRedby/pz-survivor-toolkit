@@ -1,11 +1,12 @@
 local Batch={}
-local observed,previous,allRun
-function Batch.waiting(case)return case=='neat-cancel-batch-waiting'end
-function Batch.all(case)return case=='neat-cancel-all-later'end
-function Batch.later(case)return case=='neat-cancel-batch-later'or Batch.all(case)end
+local observed,previous,allRun,allTail
+function Batch.before(case)return case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'end
+function Batch.waiting(case)return case=='neat-cancel-batch-waiting'or case=='neat-cancel-all-waiting'end
+function Batch.all(case)return case=='neat-cancel-all-later'or Batch.before(case)end
+function Batch.later(case)return case=='neat-cancel-batch-later'or case=='neat-cancel-all-later'end
 function Batch.after(case)return case=='neat-cancel-batch-after-first'or Batch.later(case)end
-function Batch.reset()observed,previous,allRun=nil,nil,nil end
-function Batch.isCase(case)return Batch.waiting(case)or Batch.after(case)end
+function Batch.reset()observed,previous,allRun,allTail=nil,nil,nil,nil end
+function Batch.isCase(case)return Batch.waiting(case)or Batch.after(case)or Batch.before(case)end
 -- Observe the genuine ALL control and native allocations without replacing Neat helpers.
 function Batch.prepareAll(owner,logic,ids)
  if allRun then return end
@@ -24,7 +25,8 @@ function Batch.prepareAll(owner,logic,ids)
  assert(compatible==3,'ALL fixture compatible count differs from three concrete materials')
  allRun={ids=ids,queued={},allocated={},proof={allButtonNative=true,selectedTypeCount=selected,
   compatibleCount=compatible,initialMaterial=ids.materials[1],preferredType='Base.Plank',
-  queuedCrafts=0,allocatedCrafts=0,thirdAbsent=true,tailStarts=0,tailFinish=0,tailSucceeded=true}}
+  queuedCrafts=0,allocatedCrafts=0,thirdAbsent=true,tailStarts=allTail and allTail.starts or 0,tailFinish=0,tailSucceeded=true}}
+ if allTail then allRun.tail,allRun.tailToken=allTail.action,allTail.token;allRun.proof.originalTail=true end
 end
 function Batch.observe(queue,recipe)
  if not allRun then return end
@@ -39,7 +41,22 @@ function Batch.observe(queue,recipe)
   end
  end
 end
+function Batch.enqueueReader(action)
+ assert(not allTail,'ALL original independent reader admitted twice')
+ allTail={action=action,starts=0}
+ ISTimedActionQueue.add(action)
+ allTail.token=assert(action.toolkitQueueOperation,'ALL original reader token absent')
+ if allRun then allRun.tail,allRun.tailToken=action,allTail.token;allRun.proof.originalTail=true end
+end
+function Batch.preparationProof()
+ assert(allRun and allTail,'ALL original preparation/reader proof missing')
+ return allRun.proof
+end
 function Batch.started(action)
+ if allTail and action==allTail.action then
+  assert(not allTail.token or action.toolkitQueueOperation==allTail.token,'ALL original reader regrouped')
+  allTail.starts=allTail.starts+1
+ end
  if not allRun or action.Type~='ISReadABook'or not action.item or action.item:getID()~=allRun.ids.book then return end
  assert(action==allRun.tail and action.toolkitQueueOperation==allRun.tailToken,'ALL independent reader was replaced or regrouped')
  allRun.proof.tailStarts=allRun.proof.tailStarts+1

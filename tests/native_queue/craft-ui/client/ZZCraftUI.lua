@@ -66,7 +66,7 @@ local function preparationCase()return moveCase()or case()=='neat-cancel-prepara
 local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
-local function pickupCase()return case()=='neat-cancel-pickup'end
+local function pickupCase()return case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'end
 local function preparationComplete()return case()=='neat-complete-preparation'end
 local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
@@ -497,14 +497,17 @@ local function captureMaterialIds()
  end
  return result
 end
-local function reader(player,book,remaining)
+local function reader(player,book,remaining,allPreparation)
  local pages=book:getNumberOfPages()-(remaining or 1)
  book:setAlreadyReadPages(pages);player:setAlreadyReadPages(book:getFullType(),pages)
  local action=ISReadABook:new(player,book)
  assert(action.minutesPerPage==2.0 and action.maxTime>1,'UI reader duration changed')
- ISTimedActionQueue.add(action);return action
+ if allPreparation then BatchCancel.enqueueReader(action)else ISTimedActionQueue.add(action)end
+ return action
 end
-local function enqueueReader(player)tail=reader(player,state.book)end
+local function enqueueReader(player)
+ tail=reader(player,state.book,nil,BatchCancel.before(case()))
+end
 local function enqueue(player)
  if sandwich()then
   sandwichRun=sandwichRun or Sandwich.start(player,state,ids,enabled)
@@ -766,6 +769,9 @@ local function observe()
  end
  for i,action in ipairs(actions)do if current==action and action:isStarted()and action:getJobDelta()>0 then progress[i]=true end end
  if current and current.Type=='ISInventoryTransferAction'and current:isStarted()and current:getJobDelta()>0 then
+  if ids.materialSource and current.item:getID()==ids.materialSource.id and current.destContainer==state.root then
+   picked[ids.materialSource.id]=true;preparationPickups[ids.materialSource.id]=tokenRef(current.toolkitQueueOperation)
+  end
   local items=current.queueList and current.queueList[1]and current.queueList[1].items or {current.item}
   for _,item in ipairs(items)do for _,meta in ipairs(ids.toolMeta)do
    if item:getID()==meta.id then
@@ -1045,11 +1051,13 @@ local function intervene()
    tailToken=tokenRef(tail.toolkitQueueOperation),completedPickupIds={},pendingMembers=members,
    readerCurrent=true,readerStarted=true,readerProgress=tail:getJobDelta(),bodyAbsent=true,outputMode='inventory'}
   local allowed,reason
+  local readerNative=tail.action
+  if BatchCancel.before(case())then preparation.all=BatchCancel.preparationProof()end
   if BatchCancel.waiting(case())then
    preparation.operationClick=BatchCancel.click(queue(),preparationToken);allowed=true
   else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
-  assert(queue().current==tail and #queue().queue==1 and queue().queue[1]==tail,
+  assert(queue().current==tail and tail.action==readerNative and #queue().queue==1 and queue().queue[1]==tail,
    'Neat waiting cancellation removed or replaced the independent reader')
   print('[CRAFT_UI_TEST] WAITING_CANCEL '..JSON.encode(preparation))
   return
@@ -1061,10 +1069,22 @@ local function intervene()
   local transaction=current.transactionId or 0
   if isClient()and (transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
   local id=current.item:getID();local sourceBag
-  for i,meta in ipairs(ids.toolMeta)do
-   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
-   assert(item and item:getContainer()==bag:getItemContainer(),'Neat pickup edit missed physically unpaid gate')
-   if meta.id==id then sourceBag=ids.bags[i]end
+  if BatchCancel.before(case())then
+   local origin=assert(ids.materialSource);local bag=assert(state.root:getItemById(origin.bag))
+   assert(id==origin.id and id==ids.materials[1]and current.srcContainer==bag:getItemContainer()
+    and current.destContainer==state.root and current.item:getContainer()==current.srcContainer
+    and bag:getItemContainer():getItemById(id)==current.item
+    and getPlayer():getWornItem(bag:canBeEquipped())==bag,'ALL selected ingredient missed exact unpaid worn source')
+   sourceBag=origin.bag
+   for _,meta in ipairs(ids.toolMeta)do
+    local tool=assert(state.root:getItemById(meta.id));assert(tool:getContainer()==state.root,'ALL pickup borrowed a keep-tool')
+   end
+  else
+   for i,meta in ipairs(ids.toolMeta)do
+    local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+    assert(item and item:getContainer()==bag:getItemContainer(),'Neat pickup edit missed physically unpaid gate')
+    if meta.id==id then sourceBag=ids.bags[i]end
+   end
   end
   assert(sourceBag and #actions==0,'Neat first pickup identity/body differs')
   local wait
@@ -1078,7 +1098,23 @@ local function intervene()
    waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
    completedPickupIds={},pickupId=id,sourceBag=sourceBag,physicallyUnpaid=true,bodyAbsent=true,
    transactionAtCancel=transaction,nativeTrace=pickupTrace}
-  local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),current)
+  local allowed,reason
+  if BatchCancel.before(case())then
+   local q=queue();local group=current.queueList and current.queueList[1]
+   assert(group and #current.queueList==1 and #group.items==1 and group.items[1]==current.item
+    and q.queue[1]==current and q.queue[2]==wait and q.queue[3]==tail and #q.queue==3
+    and not wait.action and not wait:isStarted()and not tail.action and not tail:isStarted(),
+    'ALL singleton ingredient transfer was merged or lost its ready barrier/original tail')
+   local native=current.action;local originalItem=current.item
+   preparation.all=BatchCancel.preparationProof()
+   preparation.operationClick=BatchCancel.click(q,preparationToken);allowed=true
+   preparation.singleton=true;preparation.readyBarrier=true;preparation.sourceWorn=true
+   preparation.nativeContinued=q.current==current and current.action==native and current:isStarted()
+    and current.item==originalItem and current.transactionId==transaction and current.srcContainer==originalItem:getContainer()
+   config.allPreparationWait=wait;preparation.waitRetired=false
+   assert(preparation.nativeContinued and q.queue[#q.queue]==tail,
+    'ALL pickup cancellation replaced transfer or removed original tail')
+  else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),current)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
   return
  end
@@ -1209,7 +1245,7 @@ local function advance(retain)
  outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.keepReturnFixture.reset();config.pendingReturnFixture.reset()
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
- pickupAction,pickupTrace=nil,nil
+ pickupAction,pickupTrace=nil,nil;config.allPreparationWait=nil
  moveRun={}
  preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
@@ -1285,6 +1321,13 @@ local function finish()
    if pickupCase()then
     local item=state.root:getItemById(preparation.pickupId)
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
+    if config.batchCancel.before(case())then
+     preparation.waitRetired=true
+     for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(getPlayer()).queue)do
+      if action==config.allPreparationWait then preparation.waitRetired=false end
+     end
+     assert(preparation.waitRetired,'ALL original waiting preparation did not retire after native pickup')
+    end
    end
    value.preparation=preparation
    if config.batchCancel.after(case())then
