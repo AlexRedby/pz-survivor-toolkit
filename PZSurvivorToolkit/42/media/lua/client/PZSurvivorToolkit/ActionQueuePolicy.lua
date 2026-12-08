@@ -2589,6 +2589,22 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
+-- Stock PutBack can only re-admit at idle. A sole pending native skill
+-- reader has no inventory or position effect that can depend on PutBack.
+function Policy.neatPutBackReader(queue, action, reader, context)
+    local list = queue.queue
+    if not reader or reader.Type ~= "ISReadABook" or reader.character ~= queue.character
+        or queue.current ~= action or list[1] ~= action or list[2] ~= reader or #list ~= 2
+        or reader.action or reader.started or reader._isAddingActions or reader.onStartFunc
+        or reader.onCompleteFunc or reader.onCancelFunc or reader.retriggerLastAction
+        or reader.toolkitQueueOperation == action.toolkitQueueOperation
+        or reader.item == action.item then return false end
+    local token = reader.toolkitQueueOperation
+    if type(token) == "table" and (token.toolkitStarted or token.toolkitCancelled
+        or Operations.isContinuationPending and Operations.isContinuationPending(token)) then return false end
+    return stableWaitingCrossing(reader, context or {contracts = {}, items = {}})
+end
+
 -- A native volume setter affects only its fixed device. Neither an ordinary
 -- waiting craft nor a native skill reader changes that device's prerequisites.
 function spatialEdits.waitingDeviceGap(queue, first, last, context)
@@ -2748,6 +2764,7 @@ function Policy.moveReason(queue, action, target, after, context)
     context.movePlanning = true
     context.captureReading = nil
     context.retainedReadingReturn = nil
+    context.deferPutBackReader = nil
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2755,6 +2772,26 @@ function Policy.moveReason(queue, action, target, after, context)
     local first, last = Operations.bounds(queue, action)
     local targetFirst, targetLast = Operations.bounds(queue, target or action)
     if not first or not targetFirst then return "move_dependent" end
+    local current = queue.current
+    local reader
+    if first == 1 and last == 1 then
+        -- The editor checks a self move at mouse-down before a drop exists.
+        if not target then reader = queue.queue[2]
+        elseif targetFirst == 2 and targetLast == 2 and after then reader = target end
+    elseif first == 2 and last == 2 and targetFirst == 1 and targetLast == 1 and not after then
+        reader = action
+    end
+    if reader and current and current.Type == "ISInventoryTransferAction"
+        and Policy.neatPutBackReader(queue, current, reader, context) then
+        local contract, source = inspect(current, context)
+        if source == "compat.neat-putback" and contract and contract.deferPutBack then
+            local reason, _, _, blocker, resource = Policy.cancelOperationReason(queue, current, context)
+            if reason then return reason, nil, nil, nil, nil, blocker, resource end
+            if not target then return nil, 1, 1, 1, false end
+            context.deferPutBackReader = reader
+            return nil, 2, 1, 1, false
+        end
+    end
     if first == 1 then
         return demoteReading(queue, first, last, targetFirst, targetLast, after, context)
     end
@@ -3332,8 +3369,9 @@ function Policy.evaluateMove(queue, action, target, after, context)
     reason, blocker, resource = editDenial(reason, blocker, resource, context)
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end
     return {allowed = reason == nil, reason = reason, to = to, first = first, last = last,
-        mode = preempt and "audited-resume" or "move", preempt = preempt, demote = demote,
-        captureReading = context.captureReading,
+        mode = context.deferPutBackReader and "defer-neat-putback" or preempt and "audited-resume" or "move",
+        preempt = preempt, demote = demote, captureReading = context.captureReading,
+        deferPutBackReader = context.deferPutBackReader,
         blocker = blocker, resource = resource, snapshot = snapshot}
 end
 

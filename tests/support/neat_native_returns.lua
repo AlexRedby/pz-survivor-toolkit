@@ -476,9 +476,9 @@ function adapterLaterBatchCancellation(source)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
-function adapterKeepMaterializedPutBack(source)
+function adapterStopMaterializedPutBack(source,defer)
  neatFixtureClient=false
- local _,adapter,_,_,behavior=NeatNativeFixture.installAdapter(source)
+ local _,adapter,_,ticks,behavior=NeatNativeFixture.installAdapter(source)
  local toolkit=PZSurvivorToolkit
  local f=fixture(true,true)
  local queue=f.player.queue
@@ -528,8 +528,30 @@ function adapterKeepMaterializedPutBack(source)
   'a sent return became a keep request')
  neatFixtureClient=false;ret.transactionId=0
  local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ local foreign={character=f.player,action={}}
  queue.queue[2]=tail
- assert(behavior.inspect(ret).interrupt=='audited-stop' and adapter.requestKeepPutBack(queue,ret,decision))
+ assert(behavior.inspect(ret).interrupt=='audited-stop')
+ if defer then
+  function f.player:isDead()return false end
+  function f.player:isAsleep()return false end
+  toolkit.ActionQueuePolicy.neatPutBackReader=function(q,action,reader)
+   return q==queue and q.current==action and q.queue[1]==action
+    and #q.queue==2 and q.queue[2]==reader and not reader.action
+  end
+  decision.deferPutBackReader=tail
+  assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack)
+  neatFixtureClient=true;ret.transactionId=7
+  assert(not adapter.requestDeferPutBack(queue,ret,decision))
+  neatFixtureClient=false;ret.transactionId=0
+  assert(adapter.requestDeferPutBack(queue,ret,decision))
+  queue.queue[3]=foreign
+  local token=tail.toolkitQueueOperation
+  tail.toolkitQueueOperation={}
+  assert(stop.validate(ret),'changing the tail invalidated the already requested native stop')
+  tail.toolkitQueueOperation=token
+ else
+  assert(adapter.requestKeepPutBack(queue,ret,decision))
+ end
  assert(ret.forceStopped and stop.validate(ret) and job.pending.action==ret,
   'request skipped the obligation before the stock transfer stopped')
  local previous=job.pending
@@ -538,13 +560,32 @@ function adapterKeepMaterializedPutBack(source)
  job.pending=previous
  ret:stop();stop.cleanup(ret);stop.release(ret)
  assert(stopEntered and ret.stop==originalStop)
- assert(not job.pending and job.index==2 and f.root.items[1]==f.bagTool
+ local returnIndex=defer and 1 or 2
+ assert(not job.pending and job.index==returnIndex and f.root.items[1]==f.bagTool
   and NC_ReturnToPlace.getSavedContainerOrigin(ret.item)==oldOrigin and queue.queue[2]==tail)
- table.remove(queue.queue,1);queue.current=tail
- for _=1,4 do NC_VanillaInputTransfer.onReturnTick()end
- assert(#queue.queue==1 and queue.queue[1]==tail and job.index==2)
- table.remove(queue.queue,1);queue.current=nil
- assert(#settle(f)==1 and f.root.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.root.items[4]==output)
+ table.remove(queue.queue,1);queue.current=tail;tail.action={}
+ -- Stock normally abandons the job after 900 busy ticks. In this fixture
+ -- ticks run in registration order, with the original worker before Toolkit.
+ for _=1,defer and 905 or 4 do for _,callback in ipairs(ticks)do callback()end end
+ assert(#queue.queue==(defer and 2 or 1) and queue.queue[1]==tail and job.index==returnIndex
+  and NC_VanillaInputTransfer.activeReturnJobs[f.player]==job and not job.pending)
+ table.remove(queue.queue,1)
+ if defer then
+  assert(queue.queue[1]==foreign,'stop lost work queued after the gesture')
+  queue.current=foreign
+  for _,callback in ipairs(ticks)do callback()end
+  assert(job.busyTicks==1,'unrelated work borrowed reader grace')
+  table.remove(queue.queue,1)
+ end
+ queue.current=nil
+ local returns=settle(f)
+ assert(#returns==(defer and 2 or 1) and f.bag.items[2]==f.placed and f.root.items[4]==output)
+ if defer then
+  assert(returns[1]~=ret and returns[1].item==ret.item and returns[1].destContainer==ret.destContainer
+   and f.bag.items[1]==f.bagTool)
+ else
+  assert(f.root.items[1]==f.bagTool)
+ end
 end
 function adapterPendingPutBackEdits(source)
  neatFixtureClient=true

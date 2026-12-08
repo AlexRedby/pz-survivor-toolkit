@@ -1254,7 +1254,9 @@ local function finish()
   value.preparation=preparation;value.tailProgress=tailProgress
   value.tokenCancelled=preparationToken.toolkitCancelled==true
  end
- if config.keepReturnFixture.isCase(case())then value.keepReturn=config.keepReturnFixture.finish();value.tailProgress=tailProgress end
+ if config.keepReturnFixture.isCase(case())then
+  value[config.keepReturnFixture.isMoveCase(case())and'activeReturnMove'or'keepReturn']=config.keepReturnFixture.finish();value.tailProgress=tailProgress
+ end
  if config.pendingReturnFixture.isCase(case())then value.pendingReturns=config.pendingReturnFixture.finish();value.tailProgress=tailProgress end
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}

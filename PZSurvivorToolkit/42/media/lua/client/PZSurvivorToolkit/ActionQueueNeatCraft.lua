@@ -15,7 +15,7 @@ local checksums = {
     NC_InputUseFilter = 2667664749, NC_RecipeAtHandBenefit = 1292584508,
     NC_OutputDestination = 61980807, NC_BatchGameSpeed = 2798358632, NC_ReturnToPlace = 1726696580,
 }
-local actionKey, resumedReaderKey, progressiveBatchKey = {}, {}, {}
+local actionKey, resumedReaderKey, progressiveBatchKey, deferredPutBackKey = {}, {}, {}, {}
 local panelClass, panelMethods, scopeIsCurrent, stockReturnJobs
 local nativeForceCancel = ISBaseTimedAction.forceCancel
 
@@ -658,7 +658,7 @@ function Neat.movePendingPutBack(actor, row, target, after)
     return true
 end
 
-local function canKeepPutBack(action)
+local function canStopPutBack(action)
     local lifecycle = Toolkit.ActionQueueLifecycle
     if isClient() or action.transactionId ~= 0 or not action.started or not action.action
         or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge() then return false end
@@ -668,23 +668,35 @@ local function canKeepPutBack(action)
         and native:isStarted() and not native:finished() and not native:isForceComplete()
 end
 
-local function inspectPutBack(action)
-    if not carriedPutBack(action) or not canKeepPutBack(action) then
+local function inspectPutBack(action, context)
+    local job, pending = carriedPutBack(action)
+    if not job or not canStopPutBack(action) then
         return {cancelOperation = false, waitingOrder = false}
     end
     local resources = {items = {[action.item:getID()] = true}, itemTypes = {[action.item:getFullType()] = true},
         targets = {}, cancelAsOperation = true, cancelOperation = true, callbacksSafe = true,
         waitingOrder = false, interrupt = "audited-stop"}
+    if context and context.movePlanning then
+        resources.deferPutBack = waitingPutBackItem(job, action.srcContainer, pending.entry) == action.item
+    end
     Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer)
     return resources
 end
 
-function Neat.requestKeepPutBack(queue, action, decision)
+local function requestPutBackStop(queue, action, decision, reader)
+    local policy = Toolkit.ActionQueuePolicy
     if not decision.allowed or decision.first ~= 1 or decision.last ~= 1
-        or not Toolkit.ActionQueuePolicy.editUnchanged(queue, decision.snapshot)
-        or queue.current ~= action or not canKeepPutBack(action) then return false end
+        or not policy.editUnchanged(queue, decision.snapshot)
+        or queue.current ~= action or not canStopPutBack(action) then return false end
     local job, pending = carriedPutBack(action)
     if not job then return false end
+    local deferred
+    if reader then
+        if not policy.neatPutBackReader(queue, action, reader)
+            or waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item then return false end
+        deferred = {entry = pending.entry, reader = reader, token = reader.toolkitQueueOperation,
+            list = queue.queue, queue = queue, generation = queue.toolkitOperationGeneration or 0}
+    end
     local lifecycle = Toolkit.ActionQueueLifecycle
     local originalStop, ownStop = action.stop, rawget(action, "stop")
     local function wrappedStop(candidate, ...)
@@ -699,19 +711,29 @@ function Neat.requestKeepPutBack(queue, action, decision)
         return not isClient() and candidate.transactionId == 0
             and currentJob == job and currentPending == pending
     end
-    local function keep(candidate)
+    local function settleStop(candidate)
         if not stillOwned(candidate) then return end
-        -- Only skip this entry after the native stop has succeeded and the
-        -- item is still in hand. Leave its manual return hint and later tools.
+        -- Keep skips the entry and preserves the manual hint. Move leaves
+        -- the exact entry at the worker's cursor for normal native admission.
         job.pending = nil
-        job.index = job.index + 1
+        if deferred then job[deferredPutBackKey] = deferred
+        else job.index = job.index + 1 end
         job.busyTicks, job.prepareTicks = 0, 0
     end
     if not lifecycle.prepareStop(queue, action, "cancel", "action",
-        {guarded = true, validate = stillOwned, cleanup = keep, release = release}) then return false end
+        {guarded = true, validate = stillOwned, cleanup = settleStop, release = release}) then return false end
     action.stop = wrappedStop
     action:forceStop()
     return true
+end
+
+function Neat.requestKeepPutBack(queue, action, decision)
+    return requestPutBackStop(queue, action, decision)
+end
+
+function Neat.requestDeferPutBack(queue, action, decision)
+    if not decision.deferPutBackReader then return false end
+    return requestPutBackStop(queue, action, decision, decision.deferPutBackReader)
 end
 
 function Neat.linkReader(reader, anchor, returned)
@@ -782,7 +804,24 @@ local function installReaderReturns(transfer)
         for actor, job in pairs(jobs) do
             local queue = ISTimedActionQueue.queues[actor]
             local action = queue and queue.current
-            local resume = action and rawget(action, resumedReaderKey)
+            local deferred = job[deferredPutBackKey]
+            if deferred then
+                local token = deferred.token
+                if queue ~= deferred.queue or queue.queue ~= deferred.list
+                    or (queue.toolkitOperationGeneration or 0) ~= deferred.generation
+                    or job.pending or job.entries[job.index] ~= deferred.entry
+                    or not Toolkit.Settings.actionQueue() or not panelIsCurrent(job.panel)
+                    or actor:isDead() or actor:isAsleep() or queue.toolkitCancel or queue.toolkitGroupCancel
+                    or (type(token) == "table" and token.toolkitCancelled)
+                    or deferred.reader.toolkitQueueOperation ~= token
+                    or not action or action ~= deferred.reader or queue.queue[1] ~= action or not action.action then
+                    job[deferredPutBackKey] = nil
+                elseif job.busyTicks > 0 then
+                    -- Only the chosen reader is exempt from the stock busy timeout.
+                    job.busyTicks = job.busyTicks - 1
+                end
+            end
+            local resume = not deferred and action and rawget(action, resumedReaderKey)
             if resume and resume.returnJob == job and queue.queue[1] == action and action.action
                 and not job.pending and job.index <= #job.entries and job.entries == resume.returnEntries
                 and job.busyTicks > 0 and readerStillOwned(resume) then

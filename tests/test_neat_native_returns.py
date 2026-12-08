@@ -113,7 +113,11 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
 
     def test_keep_materialized_return_requires_unpaid_exact_worker_entry(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
-        self.lua.globals().adapterKeepMaterializedPutBack(source.read_text())
+        self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), False)
+
+    def test_exact_deferred_putback_survives_reader_but_unrelated_activity_spends_grace(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), True)
 
     def test_pending_putback_edits_preserve_live_native_submission_and_exact_origins(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
