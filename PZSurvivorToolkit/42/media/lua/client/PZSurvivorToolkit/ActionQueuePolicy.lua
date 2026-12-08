@@ -3396,13 +3396,18 @@ function Policy.evaluateCancel(queue, action, whole, context)
         if not returnWaiver then reason = "unavailable" end
     end
     local mode = returnWaiver and "pending-return" or queue and action == queue.current and "active" or "pending"
-    if not reason and whole and first == 1 and last == 1 and queue.current == action then
-        local contract, source = inspect(action, context)
-        if source == "compat.neat-progressive-single" and action.Type == "ISHandcraftAction"
-            and contract and contract.interrupt == "finish-step" then
-            mode = "finish-current-craft"
-        elseif source == "compat.neat-putback" and contract and contract.interrupt == "audited-stop" then
-            mode = "keep-neat-putback"
+    if not reason and whole and first == 1 and queue.current == queue.queue[1] then
+        local current = queue.current
+        local contract, source = inspect(current, context)
+        if source == "compat.neat-progressive-single" and contract and contract.finishPickupGroup then
+            mode = "finish-neat-pickup-group"
+        elseif last == 1 and current == action then
+            if source == "compat.neat-progressive-single" and action.Type == "ISHandcraftAction"
+                and contract and contract.interrupt == "finish-step" then
+                mode = "finish-current-craft"
+            elseif source == "compat.neat-putback" and contract and contract.interrupt == "audited-stop" then
+                mode = "keep-neat-putback"
+            end
         end
     end
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end

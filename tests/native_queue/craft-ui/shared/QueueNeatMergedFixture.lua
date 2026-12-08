@@ -1,0 +1,91 @@
+local F={}
+function F.isCase(case)return case=='neat-cancel-all-merged-pickup'end
+local function meta(item)return {id=item:getID(),kind=item:getFullType(),condition=item:getCondition(),uses=0}end
+local function add(container,kind)
+ local item=assert(container:AddItem(kind));if isServer()then sendAddItemToContainer(container,item)end;return item
+end
+function F.prepare(player,case)
+ local root=player:getInventory()
+ local s={player=player,case=case,root=root,materials={},materialMeta={},bags={},toolMeta={},baselineOutputIds={},sparePlanks={}}
+ for i=0,root:getItems():size()-1 do
+  local item=root:getItems():get(i)
+  if item:getFullType()=='Base.WoodenStick2'then s.baselineOutputIds[#s.baselineOutputIds+1]=item:getID()end
+  if item:getFullType()=='Base.Plank'then s.sparePlanks[#s.sparePlanks+1]=meta(item)end
+ end
+ table.sort(s.sparePlanks,function(a,b)return a.id<b.id end)
+ for i=1,2 do s.bags[i]=add(root,'Base.Bag_Schoolbag'):getID()end
+ for _,kind in ipairs({'Base.Hammer','Base.Saw'})do s.toolMeta[#s.toolMeta+1]=meta(add(root,kind))end
+ local source=root:getItemById(s.bags[1]):getItemContainer()
+ for i=1,9 do
+  local item=add(i<=3 and root or source,i<=3 and 'Base.Plank'or 'Base.TreeBranch2')
+  assert(item:getWeight()>0.1,'merged fixture requires separate heavy native groups')
+  s.materials[i]=item:getID();s.materialMeta[i]=meta(item)
+ end
+ local book=assert(root:AddItem('Base.BookCarpentry1'));s.book=book:getID()
+ book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+ if isServer()then sendAddItemToContainer(root,book)end
+ return s
+end
+function F.descriptor(s)
+ return {case=s.case,materials=s.materials,materialMeta=s.materialMeta,bags=s.bags,toolMeta=s.toolMeta,
+  book=s.book,baselineOutputIds=s.baselineOutputIds,sparePlanks=s.sparePlanks,playerId=s.player:getOnlineID()}
+end
+function F.resolve(player,ids)
+ local root=player:getInventory();local containers=ArrayList.new();containers:add(root)
+ for _,id in ipairs(ids.bags)do local bag=root:getItemById(id);if not bag then return end;containers:add(bag:getItemContainer())end
+ for _,id in ipairs(ids.materials)do if not root:getItemById(id)then return end end
+ for _,m in ipairs(ids.toolMeta)do if not root:getItemById(m.id)then return end end
+ local book=root:getItemById(ids.book);if not book then return end
+ return {root=root,containers=containers,book=book}
+end
+local function matches(item,m)return item and item:getFullType()==m.kind and item:getCondition()==m.condition end
+local function count(container,id)
+ local n=0
+ for i=0,container:getItems():size()-1 do
+  local item=container:getItems():get(i)
+  if item:getID()==id then n=n+1 end
+  if instanceof(item,'InventoryContainer')then n=n+count(item:getItemContainer(),id)end
+ end
+ return n
+end
+function F.verify(s)
+ local root=s.player:getInventory();local bag=root:getItemById(s.bags[1]);local held=root:getItemById(s.bags[2])
+ if not bag or not held or bag:getContainer()~=root or held:getContainer()~=root
+  or s.player:getWornItem(bag:canBeEquipped())~=bag then return nil,'merged exact carried source differs'end
+ local source=bag:getItemContainer();local materials={};local consumed=0;local rootAlternates=0
+ for i,m in ipairs(s.materialMeta)do
+  local item=root:getItemById(m.id);local number=count(root,m.id)
+  if i<=3 then
+   if number~=0 then return nil,'merged first craft material remains'end
+   consumed=consumed+1;materials[i]={id=m.id,kind=m.kind,state='spent',sourceCount=0,rootCount=0,totalCount=0}
+  else
+   if not matches(item,m)or number~=1 then return nil,'merged exact alternative changed'end
+   local inRoot=item:getContainer()==root and 1 or 0;local inSource=item:getContainer()==source and 1 or 0
+   if inRoot+inSource~=1 then return nil,'merged alternative escaped source/root'end
+   rootAlternates=rootAlternates+inRoot
+   materials[i]={id=m.id,kind=m.kind,state='surviving',sourceCount=inSource,rootCount=inRoot,totalCount=number}
+  end
+ end
+ if rootAlternates~=2 then return nil,'merged current group did not settle without future groups'end
+ for _,m in ipairs(s.sparePlanks)do if not matches(root:getItemById(m.id),m)or count(root,m.id)~=1 then return nil,'merged spare plank changed'end end
+ local resources={}
+ for i,m in ipairs(s.toolMeta)do
+  local item=root:getItemById(m.id)
+  if not matches(item,m)or item:getContainer()~=root or count(root,m.id)~=1 then return nil,'merged keep tool changed'end
+  resources[i]={id=m.id,kind=m.kind,condition=m.condition,uses=m.uses,sourceCount=0,rootCount=1}
+ end
+ local baseline={};for _,id in ipairs(s.baselineOutputIds)do
+  local item=root:getItemById(id);if not item or item:getContainer()~=root or item:getFullType()~='Base.WoodenStick2'or count(root,id)~=1 then return nil,'merged baseline output changed'end
+  baseline[id]=true
+ end
+ local outputs={}
+ for i=0,root:getItems():size()-1 do local item=root:getItems():get(i)
+  if item:getFullType()=='Base.WoodenStick2'and not baseline[item:getID()]then outputs[#outputs+1]=item:getID()end
+ end
+ table.sort(outputs);if #outputs~=1 then return nil,'merged first output lost or second craft ran'end
+ local book=root:getItemById(s.book)
+ if not book or book:getContainer()~=root or count(root,s.book)~=1 then return nil,'merged independent book changed'end
+ return {case=s.case,materialIds=s.materials,materialStates=materials,consumed=consumed,outputIds=outputs,outputs=1,
+  resources=resources,toolsReturned=0,bookId=s.book,tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),sourceBag=s.bags[1],sourceWorn=true}
+end
+return F

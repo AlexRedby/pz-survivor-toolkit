@@ -169,6 +169,19 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterAllPaidPreparation(source.read_text(), client)
 
+    def test_all_merged_pickups_keep_the_active_payload_and_cut_the_pending_group(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        native = Path(os.environ['PZ_GAME']) / 'media/lua/client/TimedActions/ISInventoryTransferAction.lua'
+        merge = native.read_text(encoding='utf-8-sig').split('function ISInventoryTransferAction:canMergeAction', 1)[1]
+        merge = 'function ISInventoryTransferAction:canMergeAction' + merge.split(
+            '-- This is to support returning crafting ingredients', 1
+        )[0]
+        for client in (False, True):
+            for final_group in (False, True):
+                with self.subTest(client=client, final_group=final_group):
+                    self.setUp()
+                    self.lua.globals().adapterMergedPreparation(source.read_text(), merge, client, final_group)
+
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         native = (Path(os.environ['PZ_GAME']) / 'media/lua' / HANDCRAFT_SOURCE).read_bytes()

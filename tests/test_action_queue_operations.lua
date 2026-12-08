@@ -166,6 +166,20 @@ ISInventoryTransferAction.checkQueueList(t1)
 for _ in pairs(t2) do error('merged action was not wiped') end
 assert(#q.queue == 2 and q.queue[2] == t3 and t3.item == item)
 
+-- A committed cancellation must not absorb new rows while native work drains.
+for _, enabled in ipairs({true, false}) do
+    reset()
+    local current, follower = transfer(), transfer()
+    operations.run(function() ISTimedActionQueue.add(current); ISTimedActionQueue.add(follower) end)
+    operations.invalidate(current.toolkitQueueOperation)
+    local setting = PZSurvivorToolkit.Settings.actionQueue
+    PZSurvivorToolkit.Settings.actionQueue = function() return enabled end
+    ISInventoryTransferAction.checkQueueList(current)
+    PZSurvivorToolkit.Settings.actionQueue = setting
+    assert(#q.queue == 2 and q.queue[2] == follower and follower.item == item,
+        'cancelled native transfer absorbed pending groups during settlement')
+end
+
 -- Disabling the feature restores native coalescing without changing action tokens.
 -- Exercise the native removal/wipe path, then re-enable around the same executor.
 for _, barrier in ipairs({'none', 'source', 'destination', 'callback', 'allowMissing', 'type'}) do

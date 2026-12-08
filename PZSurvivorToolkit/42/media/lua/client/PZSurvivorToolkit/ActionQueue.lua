@@ -181,7 +181,15 @@ function Queue.cancelOperation(queue, action, expected)
         -- token is invalidated below. Preserve its reviewed native stop choice;
         -- never reclassify that accepted body as finish-step after revocation.
         stopCurrent = stoppable(current)
-        if not stopCurrent then
+        if decision.mode == "finish-neat-pickup-group" then
+            local neat = Toolkit.ActionQueueNeatCraft
+            local commit = neat and neat.commitPickupGroupCancellation
+            local proof = require "PZSurvivorToolkit/SourceProof"
+            if stopCurrent or not proof.closure(commit, "ActionQueueNeatCraft.lua") or not commit(queue, current, decision) then
+                Settlement.resetCancellation(queue)
+                return false, "unavailable"
+            end
+        elseif not stopCurrent then
             Toolkit.ActionQueueLifecycle.acceptFinishStepCancellation(queue, current, request, decision)
         end
     end

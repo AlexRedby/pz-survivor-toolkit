@@ -1,4 +1,5 @@
 local Fixture={}
+local function merged(case)return case=='neat-cancel-all-merged-pickup'end
 local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'
@@ -100,6 +101,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
   end
  end
+ if merged(case)then return require('QueueNeatMergedFixture').prepare(player,case)end
  if sandwich(case)then return require('QueueCookSandwichFixture').prepare(player,case)end
  if Evolved.isCase(case)then return Evolved.prepare(player,case,cancelPending)end
  local state={player=player,case=case,materials={},bags={},toolMeta={},baselineOutputIds={}}
@@ -157,6 +159,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
  return state
 end
 function Fixture.descriptor(state)
+ if merged(state.case)then return require('QueueNeatMergedFixture').descriptor(state)end
  if sandwich(state.case)then return require('QueueCookSandwichFixture').descriptor(state)end
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
@@ -168,6 +171,7 @@ function Fixture.descriptor(state)
  return value
 end
 function Fixture.resolve(player,ids)
+ if merged(ids.case)then return require('QueueNeatMergedFixture').resolve(player,ids)end
  if sandwich(ids.case)then return require('QueueCookSandwichFixture').resolve(player,ids)end
  if Evolved.isCase(ids.case)then return Evolved.resolve(player,ids)end
  local root=player:getInventory();local containers=ArrayList.new();containers:add(root)
@@ -215,6 +219,7 @@ function Fixture.removePool(state)
  return state.poolRemoval
 end
 function Fixture.verify(state)
+ if merged(state.case)then return require('QueueNeatMergedFixture').verify(state)end
  if sandwich(state.case)then return require('QueueCookSandwichFixture').verify(state)end
  if Evolved.isCase(state.case)then return Evolved.verify(state)end
  local root=state.player:getInventory();local baseline={};local outputIds={}

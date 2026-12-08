@@ -103,11 +103,19 @@ function ISTimedActionQueue.getTimedActionQueue(player)return player.queue end
 function ISTimedActionQueue.add(action)
  local q=action.character.queue.queue
  if neatAdapterBootstrap then
-  action.toolkitQueueOperation=adapterToken or {}
+  local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
+  local completing=lifecycle.current and lifecycle.current(action.character)
+  action.toolkitQueueOperation=adapterToken or completing and completing.toolkitQueueOperation or {}
   local current=q[1]
   if current and current._isAddingActions then
    current._numAddedActions=current._numAddedActions+1
    table.insert(q,1+current._numAddedActions,action);return action
+  end
+  if completing and current==completing and current.Type~='ISHandcraftAction'
+   and current.toolkitQueueOperation==action.toolkitQueueOperation then
+   local last=1
+   while q[last+1] and q[last+1].toolkitQueueOperation==current.toolkitQueueOperation do last=last+1 end
+   table.insert(q,last+1,action);return action
   end
  end
  q[#q+1]=action;return action
@@ -524,6 +532,109 @@ function adapterLaterBatchCancellation(source,allCompatible)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
+function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
+ neatFixtureClient=client
+ assert(loadstring(nativeMerge,'@ISInventoryTransferAction.lua'))()
+ table.wipe=function(value)for key in pairs(value)do value[key]=nil end end
+ round=function(value)return value end
+ local behavior,adapter,observer=NeatNativeFixture.installAdapter(source)
+ local toolkit=PZSurvivorToolkit
+ toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
+ local f=fixture(true,true,{quantity=3,allCompatible=true})
+ local queue=f.player.queue
+ toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ local token=craft.toolkitQueueOperation
+ f.root.items[3]=nil;f.consumed.container=nil
+ local output=item(4,f.root)
+ local inputs={item(5,f.bag),item(6,f.bag),item(7,f.bag)}
+ for i,input in ipairs(inputs)do
+  function input:getFullType()return 'Base.TreeBranch2'end
+  function input:getWeight()return 1 end
+  f.scripts[i].item=input
+ end
+ local applied=list(inputs)
+ f.panel.logic:getRecipeData().getAllInputItems=function()return applied end
+ craft.onCompleteFunc(f.panel)
+ table.remove(queue.queue,1)
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=tail
+ local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
+ local executor,child,last,wait,unrelated=unpack(queue.queue)
+ assert(unrelated==tail,'stock resolve failed to preserve the original queued reader')
+ queue.current=executor
+ assert(executor.item==inputs[1] and child.item==inputs[2] and last.item==inputs[3]
+  and wait.Type=='NC_InputTransferWait'and wait.toolkitQueueOperation==token)
+ for _,action in ipairs({executor,child,last})do action.maxTime=30 end
+ local native={isStarted=function()return true end}
+ executor.action=native;executor.started=true
+ executor.transactionId=client and 1 or 0
+ if client then
+  executor:checkQueueList()
+  transactionStates[1]='rejected'
+  assert(not observer.begin(executor,'perform'),'Host refusal was treated as paid')
+  transactionStates[1]='completed'
+ end
+ assert(observer.begin(executor,'perform'),'first original group was not observed')
+ if not client then executor:checkQueueList()end
+ assert(#executor.queueList==3 and #queue.queue==3 and queue.queue[2]==wait and queue.queue[3]==tail)
+ effect(executor);table.remove(executor.queueList,1)
+ executor.item=executor.queueList[1].items[1];executor.transactionId=client and 2 or 0
+ observer.finish(executor,'perform',true)
+ local decision={allowed=true,first=1,last=2,mode='finish-neat-pickup-group',snapshot=queue.queue}
+ local function canCancel()
+  local contract=behavior.inspect(executor)
+  return contract and contract.finishPickupGroup
+ end
+ local groups=executor.queueList
+ if finalGroup then
+  if client then transactionStates[2]='completed'end
+  assert(observer.begin(executor,'perform'))
+  effect(executor);table.remove(groups,1)
+  executor.item=groups[1].items[1];executor.transactionId=client and 3 or 0
+  observer.finish(executor,'perform',true)
+  assert(canCancel() and adapter.commitPickupGroupCancellation(queue,executor,decision)
+   and #groups==1 and groups[1].items[1]==inputs[3] and f.root.items[6]==inputs[2],
+   'last internal transfer cannot cancel the following craft')
+  return
+ end
+ local head,later=groups[1],groups[2]
+ local payload=head.items
+ assert(canCancel() and behavior.inspect(wait).cancelWaiting)
+ groups[1]={items=payload,type=head.type,time=head.time}
+ assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
+ groups[1]=head
+ groups[3]=later
+ assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
+ groups[3]=nil
+ inputs[1].container=f.bag
+ assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
+ inputs[1].container=f.root
+ if client then
+  transactionStates[2]='completed'
+  assert(not adapter.commitPickupGroupCancellation(queue,executor,decision))
+  transactionStates[2]=nil
+ end
+ local snapshot=decision.snapshot;decision.snapshot={}
+ assert(not adapter.commitPickupGroupCancellation(queue,executor,decision))
+ decision.snapshot=snapshot
+ assert(groups[1]==head and groups[2]==later,'failed admission changed native groups')
+ assert(adapter.commitPickupGroupCancellation(queue,executor,decision)
+  and executor.queueList==groups and #groups==1 and groups[1]==head and head.items==payload
+  and executor.action==native and executor.item==inputs[2] and executor.transactionId==(client and 2 or 0))
+ local stops=f.panel.stops
+ token.toolkitCancelled=true
+ effect(executor);table.remove(queue.queue,2):forceCancel();table.remove(queue.queue,1)
+ assert(queue.queue[1]==tail and #queue.queue==1 and f.root.items[4]==output
+  and f.root.items[5]==inputs[1] and f.root.items[6]==inputs[2] and f.bag.items[7]==inputs[3]
+  and f.panel.stops==stops+1 and f.panel.stopAll and not f.panel.craftTimes
+  and not NC_VanillaInputTransfer.isReturningInputs(f.player))
+end
+
 function adapterStopMaterializedPutBack(source,defer)
  neatFixtureClient=false
  local _,adapter,_,ticks,behavior=NeatNativeFixture.installAdapter(source)

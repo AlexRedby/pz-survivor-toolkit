@@ -10,6 +10,7 @@ local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
 config.batchCancel=BatchCancel
+config.mergedFixture=require 'QueueNeatMergedPickup'
 -- Keep fixture helpers on the existing context to respect Kahlua's upvalue bound.
 config.keepReturnFixture=require 'QueueNeatKeepReturn'
 config.pendingReturnFixture=require 'QueueNeatPendingReturns'
@@ -169,6 +170,8 @@ local function request(command)
  end
 end
 Events.OnServerCommand.Add(function(module,command,value)
+ if module=='PZSurvivorToolkitActions'and command=='State'and config.mergedFixture.isCase(case())
+  and config.mergedFixture.serverState(value)then return end
  if module=='PZSurvivorToolkitActions'and command=='State'and value.kind=='ISHandcraftAction'and ids and failure()then
   local first=actions and actions[1]or bodyCase()and queue().current
   if BatchCancel.later(case())then
@@ -299,6 +302,7 @@ local function returnUnchanged()
 end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
+  config.mergedFixture.started(action)
   BatchCancel.started(action)
   config.keepReturnFixture.event(action,'starts')
   config.pendingReturnFixture.event(action,'starts')
@@ -366,6 +370,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  begin=function(action,nativePhase)
+  if config.mergedFixture.begin(action,nativePhase)then return true end
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performBegin');config.keepReturnFixture.event(action,'performBegin')
   elseif nativePhase=='stop'then config.pendingReturnFixture.event(action,'stopBegin');config.keepReturnFixture.event(action,'stopBegin')end
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
@@ -383,6 +388,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  finish=function(action,nativePhase,succeeded)
+  config.mergedFixture.finished(action,nativePhase,succeeded)
   BatchCancel.finished(action,nativePhase,succeeded)
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performFinish',succeeded);config.keepReturnFixture.event(action,'performFinish',succeeded)
   elseif nativePhase=='stop'then config.pendingReturnFixture.event(action,'stopFinish',succeeded);config.keepReturnFixture.event(action,'stopFinish',succeeded)end
@@ -451,7 +457,7 @@ local function openUI(player,recipe)
  if automatic()then return end
  for index=0,recipe:getInputs():size()-1 do
   local input=recipe:getInputs():get(index);local items=ArrayList.new()
-  if index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
+  if index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 or config.mergedFixture.isCase(case())and i<=3 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
    items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
@@ -520,7 +526,7 @@ local function enqueue(player)
   if not evolvedRun.dispatched then Evolved.continueStart(evolvedRun)end
   return evolvedRun.dispatched==true
  end
- local recipe=assert(getScriptManager():getCraftRecipe(BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
+ local recipe=assert(getScriptManager():getCraftRecipe(config.mergedFixture.isCase(case())and 'QueueBorrowedToolsAllMerged'or BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
  if context()then
   callbackClass='context'
   local menu=ISContextMenu.get(player:getPlayerNum(),20,20)
@@ -637,13 +643,14 @@ local function enqueue(player)
    assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat waiting output destination differs')
    print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
   end
-  local requested=#ids.materials
-  if BatchCancel.all(case())then BatchCancel.prepareAll(owner,logic,ids)end
+  local requested=config.mergedFixture.isCase(case())and 3 or #ids.materials
+  if config.mergedFixture.isCase(case())then config.mergedFixture.prepareAll(owner,logic,ids)
+  elseif BatchCancel.all(case())then BatchCancel.prepareAll(owner,logic,ids)end
   assert((BatchCancel.all(case())and owner:getMaxCraftCount(true)or logic:getPossibleCraftCount(true))>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
    owner:setCraftQuantity(2);if not owner.buttonCraft.enable then return false end;owner.buttonCraft:forceClick()
   else
-   owner.quantityInput:setText(tostring(#ids.materials));if not owner.craftButton.enable then return false end
+   owner.quantityInput:setText(tostring(requested));if not owner.craftButton.enable then return false end
     if config.keepReturnFixture.isCase(case())then config.keepReturnFixture.start(player,state,ids,owner)end
     if config.pendingReturnFixture.isCase(case())then config.pendingReturnFixture.start(player,state,ids,owner)end
    owner.craftButton:forceClick()
@@ -653,9 +660,10 @@ local function enqueue(player)
  actions={}
  if neatStock then
   local batch=owner.progressiveCraftBatch
-  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==BatchCancel.all(case()) and owner.craftTimes==(#ids.materials),
+  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==BatchCancel.all(case()) and owner.craftTimes==(config.mergedFixture.isCase(case())and 3 or #ids.materials),
    'Neat control did not start the requested vanilla-transfer batch mode')
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
+  if config.mergedFixture.isCase(case())then config.mergedFixture.dispatched(owner,logic,ids,state,recipe);return true end
   if preparationCase()then
    assert(enabled,'Neat preparation edit requires Toolkit')
    preparationPickups={};pickupTrace={};preparationMembers={}
@@ -718,6 +726,7 @@ local function enqueue(player)
  return true
 end
 local function observe()
+ if config.mergedFixture.isCase(case())then config.mergedFixture.observe(queue());return end
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
@@ -1023,6 +1032,9 @@ local function moveWaiting()
  print('[CRAFT_UI_TEST] WAITING_MOVE '..JSON.encode(preparation))
 end
 local function intervene()
+ if config.mergedFixture.isCase(case())then
+  tail=config.mergedFixture.intervene(queue(),function()return reader(getPlayer(),state.book)end)or tail;return
+ end
  if config.pendingReturnFixture.isCase(case())then config.pendingReturnFixture.tick(queue(),actions,boundaries);return end
  if config.keepReturnFixture.isCase(case())then tail=config.keepReturnFixture.tick(queue(),actions,boundaries)or tail;return end
  if moveCase()then moveWaiting();return end
@@ -1253,7 +1265,7 @@ local function advance(retain)
  interrupted,interruptionProgress=nil,nil
  removal,poolPhaseProof,manualMaterialIds,manualMaterialIdsAfterRemoval=nil,nil,nil,nil
  secondAllocated,secondStarted=false,false
- outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.keepReturnFixture.reset();config.pendingReturnFixture.reset()
+ outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.mergedFixture.reset();config.keepReturnFixture.reset();config.pendingReturnFixture.reset()
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil;config.allPreparationWait=nil
@@ -1262,6 +1274,13 @@ local function advance(retain)
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
 end
 local function finish()
+ if config.mergedFixture.isCase(case())then
+  assert(step==#config.cases,'merged fixture must be the final ordered case')
+  emit(config.mergedFixture.finish(authority))
+  if window then window:setVisible(false);window:removeFromUIManager()end
+  emit({event='complete',cases=config.cases,expected=#config.cases,performed=#config.cases,failed=failed,skipped=0})
+  print('[CRAFT_UI_TEST] COMPLETE');done=true;return
+ end
  if sandwich()then
   local value,reason=Sandwich.finish(sandwichRun,authority)
   if reason then failed=failed+1 end;emit(value)
@@ -1467,6 +1486,7 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='running'then
    observeVolumePosition()
    observe();intervene()
+   if config.mergedFixture.isCase(case())and not config.mergedFixture.ready()then return end
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
     if moveCase()and not moveRun.finalized then return end
     if (preparationComplete()or moveCase()or BatchCancel.after(case())or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case()))and (owner.progressiveCraftBatch or (owner.craftTimes or 0)>0

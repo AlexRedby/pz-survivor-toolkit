@@ -624,8 +624,12 @@ end
 
 local canMerge = ISInventoryTransferAction.canMergeAction
 local function operationCanMerge(action, following)
+    local token = action.toolkitQueueOperation
+    -- An accepted cancellation can still drain its submitted transfer after
+    -- the setting changes. Native perform must not absorb new work meanwhile.
+    if type(token) == "table" and token.toolkitCancelled then return false end
     if PZSurvivorToolkit.Settings.actionQueue() and following
-        and action.toolkitQueueOperation ~= following.toolkitQueueOperation then return false end
+        and token ~= following.toolkitQueueOperation then return false end
     return canMerge(action, following)
 end
 ISInventoryTransferAction.canMergeAction = operationCanMerge

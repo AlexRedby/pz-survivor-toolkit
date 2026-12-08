@@ -67,13 +67,14 @@ local function waitArgsMatch(args, panel)
 end
 
 local enroll
-local function wrapWait(action, record)
+local function wrapWait(action, record, cleanupOnly)
     local batch = record.batch
     local perform, stop, continuation = action.perform, action.stop, action.onCompleteFunc
     action.forceCancel = function(self)
         nativeForceCancel(self)
         if self == action then abort(batch) end
     end
+    if cleanupOnly then return end
     action.stop = function(self, ...)
         local result = stop(self, ...)
         if self == action then abort(batch) end
@@ -112,7 +113,7 @@ local function craftOwnerMatches(action, batch)
         and action.onCancelFunc == panelMethods.onHandcraftActionCancelled
 end
 
-local function enrollAction(batch, action)
+local function enrollAction(batch, action, cleanupOnly)
     local kind = action.Type
     if kind == "ISInventoryTransferAction" then
         local item = action.item
@@ -134,7 +135,7 @@ local function enrollAction(batch, action)
         remaining = kind == "ISHandcraftAction" and batch.panel.craftTimes or nil}
     if kind == pendingType then
         batch.wait = action
-        wrapWait(action, record)
+        wrapWait(action, record, cleanupOnly)
     end
     record.stop, record.perform, record.forceCancel = action.stop, action.perform, action.forceCancel
     record.onComplete = action.onCompleteFunc
@@ -195,14 +196,14 @@ local function ordinaryInputs(panel, carriedOnly)
     return recipe, resources, inputTypes, carriedOrigins
 end
 
-local function recordMatches(record, batch, action)
+local function recordMatches(record, batch, action, mergedExecutor)
     if not record or record.batch ~= batch or action.character ~= batch.actor or action.Type ~= record.kind
         or action.toolkitQueueOperation ~= batch.token or action.stop ~= record.stop or action.perform ~= record.perform
         or action.forceCancel ~= record.forceCancel or action.onCompleteFunc ~= record.onComplete
         or action.onCompleteArgs ~= record.args then return false end
     if record.kind == "ISInventoryTransferAction" then
         return action.srcContainer == record.source and action.destContainer == record.destination
-            and action.item == record.item
+            and (mergedExecutor or action.item == record.item)
     end
     return record.kind ~= pendingType or waitArgsMatch(record.args, batch.panel)
 end
@@ -318,6 +319,82 @@ local function settledPreparationPrefix(batch, original, current)
                 or batch.root:getItemById(id) ~= record.item then return end
         end
     end
+end
+
+local function denseSequence(values, size)
+    if type(values) ~= "table" or getmetatable(values) or #values ~= size then return false end
+    local count = 0
+    for key in pairs(values) do
+        if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > size then return false end
+        count = count + 1
+    end
+    return count == size
+end
+
+local function originalTransferGroup(group, pickup)
+    return type(group) == "table" and not getmetatable(group)
+        and group.type == pickup.fullType and group.time == pickup.time
+        and denseSequence(group.items, 1) and group.items[1] == pickup.record.item
+end
+
+local function mergedGroupsMatch(preparation)
+    local groups, pickups, cursor = preparation.groups, preparation.pickups, preparation.cursor
+    if not denseSequence(groups, #pickups - cursor + 1)
+        or groups[1] ~= preparation.head or groups[1].items ~= preparation.headItems then return false end
+    for index, group in ipairs(groups) do
+        if not originalTransferGroup(group, pickups[cursor + index - 1]) then return false end
+    end
+    return true
+end
+
+local function mergedPickupCanFinish(batch, preparation)
+    local action, wait = preparation.executor, preparation.wait
+    local list, queue, panel = batch.list, batch.queue, batch.panel
+    local pickup = preparation.pickups[preparation.cursor]
+    local native, transaction = action.action, action.transactionId
+    if batch.mergedPreparation ~= preparation or panel.craftTimes ~= preparation.remaining
+        or panel.ncPendingTransferIds ~= preparation.ids or panel.logic ~= batch.logic
+        or panel.logic:getRecipe() ~= batch.recipe or panel.logic:isCraftActionInProgress() or not inventoryOutput(panel)
+        or not pickup or queue.current ~= action or list[1] ~= action or list[2] ~= wait
+        or (list[3] and list[3].toolkitQueueOperation == batch.token)
+        or not native or not action.started or not native:isStarted()
+        or preparation.native and (native ~= preparation.native or transaction ~= preparation.transaction)
+        or action.item ~= pickup.record.item or action.queueList ~= preparation.groups
+        or action.allowMissingItems or not recordMatches(preparation.pickups[1].record, batch, action, true)
+        or not recordMatches(actionRecord(wait), batch, wait) or wait.action or wait.started or wait._isAddingActions
+        or not Toolkit.ActionQueuePolicy.matchesNeatTransferBinding(action, preparation.pickups[1].record.stop)
+        or not action.srcContainer:isInCharacterInventory(batch.actor) or batch.actor:getInventory() ~= batch.root then return false end
+    if isClient() and (type(transaction) ~= "number" or transaction % 1 ~= 0 or transaction == 0
+        or isItemTransactionDone(transaction) or isItemTransactionRejected(transaction)) then return false end
+    for index, member in ipairs(preparation.pickups) do
+        if index > 1 then
+            -- A genuine native merge removes and wipes the original child.
+            for _ in pairs(member.record.action) do return false end
+        end
+        local item, source = member.record.item, member.record.source
+        local endpoint = index < preparation.cursor and batch.root or source
+        if preparation.ids[index] ~= member.id or item:getID() ~= member.id or item:getFullType() ~= member.fullType
+            or item:getIsCraftingConsumed() or item:getContainer() ~= endpoint
+            or endpoint:getItemById(member.id) ~= item then return false end
+    end
+    return currentBatch(batch) and not batch.token.toolkitCancelled and queue.current == action and list[1] == action
+        and list[2] == wait and not wait.action and action.item == pickup.record.item and action.action == native
+        and action.transactionId == transaction and action.queueList == preparation.groups and mergedGroupsMatch(preparation)
+end
+
+function Neat.commitPickupGroupCancellation(queue, action, decision)
+    local record = actionRecord(action)
+    local batch = record and record.batch
+    local preparation = record and record.mergedPreparation
+    if not batch or not preparation or preparation.executor ~= action or batch.queue ~= queue
+        or decision.mode ~= "finish-neat-pickup-group" or not decision.allowed or decision.first ~= 1 or decision.last ~= 2
+        or not panelIsCurrent(batch.panel) or not mergedPickupCanFinish(batch, preparation)
+        or not Toolkit.ActionQueuePolicy.editUnchanged(queue, decision.snapshot)
+        or not mergedGroupsMatch(preparation) then return false end
+    -- Admission and all instance checks precede this in-place edit. Keep the
+    -- current payload and transaction. Native perform owns payment and release.
+    for index = #preparation.groups, 2, -1 do preparation.groups[index] = nil end
+    return true
 end
 
 local function pickupCanFinish(batch)
@@ -472,21 +549,93 @@ local function includePendingReturns(batch, resources, carriedOrigins)
     return true
 end
 
-local function laterIterationReady(stock, panel, ...)
+local function laterIterationOwner(panel)
     local state = panel.progressiveCraftBatch
     local batch = state and rawget(state, progressiveBatchKey)
     local episode = batch and batch.nextIteration
     if not episode or batch.token.toolkitCancelled or not currentBatch(batch)
         or not Toolkit.Settings.actionQueue() or not panelIsCurrent(panel) or not inventoryOutput(panel)
         or panel.craftTimes ~= episode.remaining or batch.queue.toolkitOperationGeneration ~= episode.generation
-        or panel.logic ~= batch.logic or batch.actor:getInventory() ~= batch.root then return stock(panel, ...) end
-    local queue, list = batch.queue, batch.list
-    local wait = queue.current
-    if not wait or list[1] ~= wait or wait.Type ~= pendingType
-        or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel)
+        or panel.logic ~= batch.logic or batch.actor:getInventory() ~= batch.root then return end
+    return batch, episode
+end
+
+local function laterIterationWait(batch, callback)
+    local wait = batch.queue.current
+    if wait and batch.list[1] == wait and wait.Type == pendingType
+        and wait.onCompleteFunc == callback and waitArgsMatch(wait.onCompleteArgs, batch.panel)
+        and Proof.closure(wait.perform, transferSource) and Proof.closure(wait.stop, transferSource)
+        and Toolkit.ActionQueueLifecycle.current(batch.actor) == wait then return wait end
+end
+
+local function enrollMergedPreparation(batch, first, last, remaining)
+    local list, panel = batch.list, batch.panel
+    local ids, wait = panel.ncPendingTransferIds, list[last]
+    if last - first < 2 or not denseSequence(ids, last - first)
+        or not wait or wait.Type ~= pendingType or wait.character ~= batch.actor
+        or wait.toolkitQueueOperation ~= batch.token or wait.forceCancel ~= nativeForceCancel
+        or wait.action or wait.started or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
         or not Proof.closure(wait.perform, transferSource) or not Proof.closure(wait.stop, transferSource)
-        or Toolkit.ActionQueueLifecycle.current(batch.actor) ~= wait
+        or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel) then return end
+    local recipe, resources, inputTypes, origins = ordinaryInputs(panel, true)
+    if recipe ~= batch.recipe or not includePendingReturns(batch, resources, origins) then return end
+    local source = list[first] and list[first].srcContainer
+    local policy, seen = Toolkit.ActionQueuePolicy, {}
+    if not source or not source:isInCharacterInventory(batch.actor) then return end
+    for index = first, last - 1 do
+        local action = list[index]
+        local item = action and action.item
+        local id = ids[index - first + 1]
+        if not item or seen[id] or id ~= item:getID() or not inputTypes[id]
+            or action.Type ~= "ISInventoryTransferAction" or action.character ~= batch.actor
+            or action.toolkitQueueOperation ~= batch.token or action.forceCancel ~= nativeForceCancel
+            or action.action or action.started or action.onStartFunc or action.onCancelFunc or action.onFailFunc
+            or action.onCompleteFunc or action.srcContainer ~= source or action.destContainer ~= batch.root
+            or item:getContainer() ~= source or source:getItemById(id) ~= item or action.allowMissingItems
+            or not singletonTransfer(action, item) or not policy.matchesNeatTransferBinding(action, action.stop) then return end
+        seen[id] = true
+    end
+    local executor = list[first]
+    local preparation = {executor = executor, wait = wait, ids = ids, remaining = remaining,
+        groups = executor.queueList, head = executor.queueList[1], headItems = executor.queueList[1].items,
+        cursor = 1, pickups = {}}
+    batch.resources, batch.inputTypes, batch.carriedOrigins = resources, inputTypes, origins
+    for index = first, last - 1 do
+        local action = list[index]
+        if not enrollAction(batch, action) then return end
+        local record = actionRecord(action)
+        preparation.pickups[#preparation.pickups + 1] = {
+            record = record, id = action.item:getID(), fullType = action.item:getFullType(), time = action.queueList[1].time}
+    end
+    if not enrollAction(batch, wait, true) then return end
+    actionRecord(wait).mergedPreparation = preparation
+    actionRecord(executor).mergedPreparation = preparation
+    batch.mergedPreparation = preparation
+end
+
+local function laterIterationResolve(stock, panel, ...)
+    local batch, episode = laterIterationOwner(panel)
+    local resolve = batch and batch.allCompatible and laterIterationWait(batch, panelMethods.onNCProgressiveResolveReady)
+    if not resolve then return stock(panel, ...) end
+    local list = batch.list
+    local count, nextAction = #list, list[2]
+    local result = stock(panel, ...)
+    -- The operation router inserts synchronous continuation work directly
+    -- behind the current resolve, ahead of any unrelated pre-existing tail.
+    local last = 1 + #list - count
+    if currentBatch(batch) and list[1] == resolve and list[last + 1] == nextAction
+        and panel.craftTimes == episode.remaining then
+        enrollMergedPreparation(batch, 2, last, episode.remaining)
+    end
+    return result
+end
+
+local function laterIterationReady(stock, panel, ...)
+    local batch = laterIterationOwner(panel)
+    if not batch or not laterIterationWait(batch, panelMethods.onNCInputTransfersReady)
         or not NC_VanillaInputTransfer.arePendingTransfersInMain(panel) then return stock(panel, ...) end
+    local list = batch.list
+    batch.mergedPreparation = nil
     -- Let the stock barrier apply its exact concrete input snapshot and append
     -- the craft at its usual position. Prior iterations used different IDs.
     batch.nextIteration = nil
@@ -584,8 +733,25 @@ end
 local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
+    local preparation = record and record.mergedPreparation
     if not batch or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
-        or batch.token.toolkitCancelled or not recordMatches(record, batch, action) then return end
+        or batch.token.toolkitCancelled
+        or not recordMatches(record, batch, action, preparation and preparation.executor == action) then return end
+    if preparation then
+        local cache = context and context.neatPreparation
+        if context and not cache then cache = {}; context.neatPreparation = cache end
+        local allowed = cache and cache[preparation]
+        if allowed == nil then
+            allowed = mergedPickupCanFinish(batch, preparation) == true
+            if cache then cache[preparation] = allowed end
+        end
+        local activePickup = allowed and preparation.executor == action
+        return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
+            containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
+            knownInputs = false, unknownOutputs = true, callbacksSafe = true, forceCancel = record.forceCancel,
+            cancelAsOperation = true, cancelOperation = allowed, cancelWaiting = allowed,
+            preparationFinish = activePickup, finishPickupGroup = activePickup}
+    end
     local active = batch.queue.current == action and batch.list[1] == action
     local single = batch.quantity == 1
     local prepared = single and active and record.kind == pendingType
@@ -874,6 +1040,38 @@ local function finishInitialPickup(record, action, succeeded)
     end
 end
 
+local function beginMergedPickup(record, action)
+    local batch, preparation = record.batch, record.mergedPreparation
+    local pickup = preparation.pickups[preparation.cursor]
+    preparation.perform = nil
+    if not pickup or preparation.executor ~= action or batch.mergedPreparation ~= preparation
+        or not currentBatch(batch) or batch.token.toolkitCancelled or batch.queue.current ~= action
+        or batch.list[1] ~= action or not action.action or action.queueList ~= preparation.groups
+        or action.item ~= pickup.record.item or preparation.groups[1] ~= preparation.head
+        or preparation.head.items ~= preparation.headItems or not originalTransferGroup(preparation.head, pickup)
+        or not recordMatches(record, batch, action, true)
+        or not Toolkit.ActionQueuePolicy.matchesNeatTransferBinding(action, record.stop) then return end
+    local client = isClient()
+    if client and pickupAuthority(client, action.transactionId) ~= "completed" then return end
+    preparation.perform = action.action
+    return true
+end
+
+local function finishMergedPickup(record, action, succeeded)
+    local batch, preparation = record.batch, record.mergedPreparation
+    local native, oldHead = preparation.perform, preparation.head
+    preparation.perform = nil
+    local item = preparation.pickups[preparation.cursor].record.item
+    if succeeded and native == action.action and action.queueList == preparation.groups
+        and currentBatch(batch) and not batch.token.toolkitCancelled
+        and action.queueList[1] and action.queueList[1] ~= oldHead and recordMatches(record, batch, action, true)
+        and item:getContainer() == batch.root and batch.root:getItemById(item:getID()) == item then
+        preparation.cursor = preparation.cursor + 1
+        preparation.head, preparation.headItems = action.queueList[1], action.queueList[1].items
+        preparation.native, preparation.transaction = native, action.transactionId
+    end
+end
+
 local function installLifecycleObservers(transfer)
     local jobs, returnTick = transfer.activeReturnJobs, transfer.onReturnTick
     Toolkit.ActionQueueLifecycle.registerObserver("toolkit.neat-reader-returns", {
@@ -881,6 +1079,7 @@ local function installLifecycleObservers(transfer)
             local record = actionRecord(action)
             if not record then return end
             if phase == "perform" and record.initialPickup then return beginInitialPickup(record, action) end
+            if phase == "perform" and record.mergedPreparation then return beginMergedPickup(record, action) end
             if record.kind ~= "ISHandcraftAction" or phase ~= (isClient() and "perform" or "complete") then return end
             local batch = record.batch
             local resume = batch.resumedReader
@@ -896,6 +1095,8 @@ local function installLifecycleObservers(transfer)
             local record = actionRecord(action)
             if not record then return end
             if phase == "perform" and record.pickupPerform then return finishInitialPickup(record, action, succeeded) end
+            if phase == "perform" and record.mergedPreparation and record.mergedPreparation.perform
+                and record.mergedPreparation.executor == action then return finishMergedPickup(record, action, succeeded) end
             if record.readerReturnPhase ~= phase then return end
             record.readerReturnPhase = nil
             local batch = record.batch
@@ -984,12 +1185,15 @@ function Neat.install()
     if not scopeIsCurrent then return false end
     panelClass = class
     local start, queueNext = class.startHandcraft, class.queueNextProgressiveCraft
-    local inputsReady = class.onNCInputTransfersReady
+    local inputsReady, resolve = class.onNCInputTransfersReady, class.onNCProgressiveResolveReady
     class.queueNextProgressiveCraft = function(panel, ...)
         return queueNextIteration(queueNext, panel, ...)
     end
     class.onNCInputTransfersReady = function(panel, ...)
         return laterIterationReady(inputsReady, panel, ...)
+    end
+    class.onNCProgressiveResolveReady = function(panel, ...)
+        return laterIterationResolve(resolve, panel, ...)
     end
     class.startHandcraft = function(panel, force, quantity)
         local recipe, resources, inputTypes, carriedOrigins
