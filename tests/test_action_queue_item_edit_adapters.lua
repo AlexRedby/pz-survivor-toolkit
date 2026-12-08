@@ -1708,8 +1708,7 @@ do
     isClient=function()return true end
     assert(not s.adapters.food(eating)and not s.adapters.transfer(returning),'cold proof does not bypass Host world-bag exclusion')
     isClient=function()return false end;food.cookable=false
-    -- The legacy active path finishes the native step, then settles cleanup;
-    -- it must not turn pending-only projection into an early/duplicate effect.
+    -- A paid pickup stays at its actual endpoint when the group is cancelled.
     s.f.project('ActionQueueLabels')
     local completions=0
     ISTimedActionQueue.onCompleted=function(queue,action)
@@ -1746,17 +1745,11 @@ do
         'cancelling active pickup cannot stop it, rewrite its list, move items or drop the pending tail early')
     pickup:perform()
     assert(picked==1 and returned==0 and food.container==s.root and food.hunger==-.4
-        and spare.container==outerInventory and completions==1 and #q.queue==2 and q.queue[2]==tail,
-        'native pickup commits once; cancelled waiting pickup is not executed and independent tail survives')
-    local cleanup=q.queue[1]
-    assert(cleanup~=returning and cleanup.Type=='ISInventoryTransferAction'and cleanup.item==food
-        and cleanup.srcContainer==s.root and cleanup.destContainer==inventory and cleanup.allowMissingItems,
-        'settlement creates one native cleanup return to the exact discoverable nested source')
-    cleanup.action={stopTimedActionAnim=function()end,setLoopedAction=function()end,setTime=function()end}
-    cleanup:perform()
-    assert(picked==1 and returned==1 and food.container==inventory and food.hunger==-.4
-        and completions==2 and #q.queue==1 and q.current==tail and not tail.toolkitQueueOperation.toolkitCancelled,
-        'native cleanup returns the original once and preserves the unrelated operation')
+        and spare.container==outerInventory and completions==1,
+        'only the active pickup commits and the picked item stays at root')
+    assert(#q.queue==1 and q.current==tail and q.queue[1]==tail
+        and not tail.toolkitQueueOperation.toolkitCancelled and not q.toolkitGroupCancel,
+        'only the cancelled group retires, including its waiting pickup and original return')
     print('SP nested world bags: exact owner chain, each ancestor capacity, membership loss, owner/movement barriers and Host exclusion passed.')
 end
 do
