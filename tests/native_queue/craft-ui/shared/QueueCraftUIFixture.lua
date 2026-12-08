@@ -5,7 +5,7 @@ local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or case=='neat-cancel-all-later'end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -121,8 +121,8 @@ function Fixture.prepare(player,case,previous,cancelPending)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
  end
- for i=1,case=='neat-cancel-batch-later'and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
-  local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
+ for i=1,(case=='neat-cancel-batch-later'or case=='neat-cancel-all-later')and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+  local item=assert(root:AddItem(case=='neat-cancel-all-later'and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end
  end
@@ -214,7 +214,7 @@ function Fixture.verify(state)
  if sandwich(state.case)then return require('QueueCookSandwichFixture').verify(state)end
  if Evolved.isCase(state.case)then return Evolved.verify(state)end
  local root=state.player:getInventory();local baseline={};local outputIds={}
- local batchCount=state.case=='neat-cancel-batch-later'and 2 or state.case=='neat-cancel-batch-after-first'and 1 or nil
+ local batchCount=(state.case=='neat-cancel-batch-later'or state.case=='neat-cancel-all-later')and 2 or state.case=='neat-cancel-batch-after-first'and 1 or nil
  local materialStates,consumed={},0
  local spentMaterials,survivingMaterials,removedMaterials={},{},{}
  if failure(state.case)then

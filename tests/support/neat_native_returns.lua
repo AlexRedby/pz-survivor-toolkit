@@ -64,7 +64,8 @@ local function list(values)
  return t
 end
 ArrayList={new=function()return list()end}
-NC_InputUseFilter={repairZeroUseAssignments=function()end,requiresPositiveUses=function()return false end}
+NC_InputUseFilter={repairZeroUseAssignments=function()end,requiresPositiveUses=function()return false end,
+ contributes=function()return true end}
 NC_RecipeAtHandBenefit={isRequiredForCraft=function()return false end,clearUnneededActionItem=function()end}
 NC_BatchInputSelection={capture=function()return {}end,apply=function()return true end}
 NC_ExtendedCraftCount={getPossibleCraftCount=function()return 1 end}
@@ -195,15 +196,16 @@ local function fixture(single,ordinary,options)
  local recipe={getInputs=function()return scripts end,isCanBeDoneFromFloor=function()return false end,
   containsIO=function(_,script)return scripts:contains(script)end}
  local data={getAllInputItems=function()return inputs end,getAllPutBackInputItems=function()return inputs end,
+  containsInputItem=function(_,allocation,member)return allocation:getAppliedItem()==member end,
   getDataForInputScript=function(_,script)return {getAppliedItemsCount=function()return 1 end,
    getAppliedItem=function()return script.item end}end}
  local logic={getRecipe=function()return recipe end,getRecipeData=function()return data end,
   getPlayer=function()return player end,
   isCraftActionInProgress=function()return false end,
-  canPerformCurrentRecipe=function()return true end,setManualSelectInputs=function()end,
+  canPerformCurrentRecipe=function()return true end,setManualSelectInputs=function()end,clearManualInputs=function()end,
   setManualInputsFor=function(_,script,items)script.selected=items;return true end}
  local panel=setmetatable({player=player,logic=logic,craftTimes=1,progressiveCraftBatch={useVanillaTransfers=true},
-  allCompatibleConsumables=false,outputDestination={mode='inventory'},
+  allCompatibleConsumables=options.allCompatible==true,outputDestination={mode='inventory'},
   quantityInput={setText=function(self,text)self.text=text end},
   refreshAfterCraftBatch=function(self)self.refreshed=true end,updateCraftAction=function(self)self.updated=true end},NC_CraftActionPanel)
  if ordinary then panel.refreshAfterCraftBatch=nil;panel.updateCraftAction=nil end
@@ -218,7 +220,8 @@ local function fixture(single,ordinary,options)
   local quantity=options.quantity or 1
   panel:startHandcraft(false,quantity)
   assert(panel.progressiveCraftBatch and panel.progressiveCraftBatch.useVanillaTransfers
-   and not panel.progressiveCraftBatch.allCompatible and panel.craftTimes==quantity and panel.tracked,
+   and panel.progressiveCraftBatch.allCompatible==(options.allCompatible==true)
+   and panel.craftTimes==quantity and panel.tracked,
    'ordinary single craft did not enter default progressive path')
  else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
  local first=independent and 2 or 1
@@ -422,14 +425,17 @@ function adapterBatchCancellation(source,client)
   'native early finish lost the original tool destinations')
  assert(f.root.items[4]==remaining and f.root.items[5]==output and #queue.queue==0)
 end
-function adapterLaterBatchCancellation(source)
+function adapterLaterBatchCancellation(source,allCompatible)
  neatFixtureClient=true
  local behavior,adapter=NeatNativeFixture.installAdapter(source)
  local toolkit=PZSurvivorToolkit
  toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
  toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
- local f=fixture(true,true,{quantity=3})
+ local f=fixture(true,true,{quantity=3,allCompatible=allCompatible})
  local queue=f.player.queue
+ if allCompatible then
+  assert(not behavior.inspect(f.barrier).cancelOperation,'ALL waiting inputs gained an edit permission')
+ end
  toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
  NeatNativeFixture.pickup(f)
  queue.current=f.barrier
@@ -439,6 +445,11 @@ function adapterLaterBatchCancellation(source)
  local firstOutput=item(4,f.root)
  local secondInput=item(5,f.root)
  local thirdInput=item(6,f.root)
+ if allCompatible then
+  function secondInput:getFullType()return 'Base.TreeBranch2'end
+  function thirdInput:getFullType()return 'Base.TreeBranch2'end
+  assert(f.panel.progressiveCraftBatch.selectedRemaining==0,'stock ALL did not exhaust the selected phase')
+ end
  f.root.items[3]=nil;f.consumed.container=nil
  f.scripts[3].item=secondInput
  local applied=list({f.bagTool,f.placed,secondInput})
@@ -459,6 +470,17 @@ function adapterLaterBatchCancellation(source)
  local receipt={native=second.action,state='started'};craftReceipts[second]=receipt
  assert(behavior.inspect(second).interrupt=='finish-step' and behavior.inspect(second).items[5]
   and not behavior.inspect(second).items[3],'later craft still describes the first allocation')
+ if allCompatible then
+  assert(behavior.inspect(second).itemTypes['Base.TreeBranch2'])
+  local resolve=f.panel.onNCProgressiveResolveReady
+  f.panel.onNCProgressiveResolveReady=function()end
+  assert(not behavior.inspect(second),'replaced compatible selector kept cancellation authority')
+  f.panel.onNCProgressiveResolveReady=resolve
+  local carried=f.bag.isInCharacterInventory
+  f.bag.isInCharacterInventory=function()return false end
+  assert(not behavior.inspect(second).cancelOperation,'missing carried origin kept cancellation authority')
+  f.bag.isInCharacterInventory=carried
+ end
  second.items=list({f.bagTool,f.placed,thirdInput})
  assert(not behavior.inspect(second).cancelOperation,'admitted a substituted later input')
  second.items=applied

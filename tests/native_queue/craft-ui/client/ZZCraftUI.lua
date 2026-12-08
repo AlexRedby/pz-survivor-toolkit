@@ -9,6 +9,7 @@ local Volume=require 'QueueCraftUIVolume'
 local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
+config.batchCancel=BatchCancel
 -- Keep fixture helpers on the existing context to respect Kahlua's upvalue bound.
 config.keepReturnFixture=require 'QueueNeatKeepReturn'
 config.pendingReturnFixture=require 'QueueNeatPendingReturns'
@@ -298,6 +299,7 @@ local function returnUnchanged()
 end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
+  BatchCancel.started(action)
   config.keepReturnFixture.event(action,'starts')
   config.pendingReturnFixture.event(action,'starts')
   if volumeCase()and moveRun.reading and moveRun.reading.volume then
@@ -449,7 +451,7 @@ local function openUI(player,recipe)
  if automatic()then return end
  for index=0,recipe:getInputs():size()-1 do
   local input=recipe:getInputs():get(index);local items=ArrayList.new()
-  if index==0 then for _,id in ipairs(ids.materials)do items:add(assert(state.root:getItemById(id)))end
+  if index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
    items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
@@ -515,7 +517,7 @@ local function enqueue(player)
   if not evolvedRun.dispatched then Evolved.continueStart(evolvedRun)end
   return evolvedRun.dispatched==true
  end
- local recipe=assert(getScriptManager():getCraftRecipe('QueueBorrowedTools'))
+ local recipe=assert(getScriptManager():getCraftRecipe(BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
  if context()then
   callbackClass='context'
   local menu=ISContextMenu.get(player:getPlayerNum(),20,20)
@@ -633,7 +635,8 @@ local function enqueue(player)
    print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
   end
   local requested=#ids.materials
-  assert(logic:getPossibleCraftCount(true)>=requested,'UI batch has insufficient real inputs')
+  if BatchCancel.all(case())then BatchCancel.prepareAll(owner,logic,ids)end
+  assert((BatchCancel.all(case())and owner:getMaxCraftCount(true)or logic:getPossibleCraftCount(true))>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
    owner:setCraftQuantity(2);if not owner.buttonCraft.enable then return false end;owner.buttonCraft:forceClick()
   else
@@ -647,8 +650,8 @@ local function enqueue(player)
  actions={}
  if neatStock then
   local batch=owner.progressiveCraftBatch
-  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==false and owner.craftTimes==(#ids.materials),
-   'Neat control did not start a vanilla-transfer batch with ALL off')
+  assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==BatchCancel.all(case()) and owner.craftTimes==(#ids.materials),
+   'Neat control did not start the requested vanilla-transfer batch mode')
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
   if preparationCase()then
    assert(enabled,'Neat preparation edit requires Toolkit')
@@ -714,6 +717,7 @@ local function observe()
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
+ BatchCancel.observe(queue(),stockRecipe)
  if beforeReading()and moveRun.reading then
   if moveRun.originalAck then moveRun.reading.original.outcome=Toolkit.ActionQueueAcknowledgements.observe(moveRun.current,moveRun.originalAck)end
   if moveRun.resumed and current==moveRun.resumed and moveRun.resumed:isStarted()then
@@ -1259,7 +1263,7 @@ local function finish()
  end
  if config.pendingReturnFixture.isCase(case())then value.pendingReturns=config.pendingReturnFixture.finish();value.tailProgress=tailProgress end
  if neatStock then
-  value.stock={p4Absent=true,progressive=true,direct=false,all=false,returnWorker=stockReturnSeen}
+  value.stock={p4Absent=true,progressive=true,direct=false,all=config.batchCancel.all(case()),returnWorker=stockReturnSeen}
   if ids.placement then
    local owned=Placement.find(ids.placement.pose,ids.placement.id)
    local pose=Placement.pose(owned)
@@ -1283,8 +1287,8 @@ local function finish()
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
    end
    value.preparation=preparation
-   if case()=='neat-cancel-batch-after-first'or case()=='neat-cancel-batch-later'then
-    assert(stockReturnSeen and #actions==(case()=='neat-cancel-batch-later'and 2 or 1),'Neat batch cancellation lost stock returns or started second body')
+   if config.batchCancel.after(case())then
+    assert(stockReturnSeen and #actions==(config.batchCancel.later(case())and 2 or 1),'Neat batch cancellation lost stock returns or started second body')
    else assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
   end
   if pool()then

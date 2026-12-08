@@ -1,10 +1,49 @@
 local Batch={}
-local observed,previous
+local observed,previous,allRun
 function Batch.waiting(case)return case=='neat-cancel-batch-waiting'end
-function Batch.later(case)return case=='neat-cancel-batch-later'end
+function Batch.all(case)return case=='neat-cancel-all-later'end
+function Batch.later(case)return case=='neat-cancel-batch-later'or Batch.all(case)end
 function Batch.after(case)return case=='neat-cancel-batch-after-first'or Batch.later(case)end
-function Batch.reset()observed,previous=nil,nil end
+function Batch.reset()observed,previous,allRun=nil,nil,nil end
 function Batch.isCase(case)return Batch.waiting(case)or Batch.after(case)end
+-- Observe the genuine ALL control and native allocations without replacing Neat helpers.
+function Batch.prepareAll(owner,logic,ids)
+ if allRun then return end
+ assert(owner.allCompatibleConsumables==false,'ALL fixture initial toggle differs')
+ local selected=owner:getMaxCraftCount(true)
+ assert(selected==1,'ALL fixture preferred FullType is not exhausted after one craft')
+ local input=logic:getRecipe():getInputs():get(0)
+ local manual=logic:getManualInputsFor(input,ArrayList.new())
+ assert(manual and manual:size()==1 and manual:get(0):getID()==ids.materials[1]
+  and manual:get(0):getFullType()=='Base.Plank','ALL fixture initial selection is not the lone preferred Plank')
+ local button=assert(owner.allCompatibleButton)
+ assert(button.enable and button:getIsVisible(),'native ALL button unavailable')
+ button:forceClick()
+ assert(owner.allCompatibleConsumables==true and button.isActive==true,'native ALL toggle did not enable')
+ local compatible=owner:getMaxCraftCount(true)
+ assert(compatible==3,'ALL fixture compatible count differs from three concrete materials')
+ allRun={ids=ids,queued={},allocated={},proof={allButtonNative=true,selectedTypeCount=selected,
+  compatibleCount=compatible,initialMaterial=ids.materials[1],preferredType='Base.Plank',
+  queuedCrafts=0,allocatedCrafts=0,thirdAbsent=true,tailStarts=0,tailFinish=0,tailSucceeded=true}}
+end
+function Batch.observe(queue,recipe)
+ if not allRun then return end
+ for _,action in ipairs(queue.queue)do
+  if action.Type=='ISHandcraftAction'and action.craftRecipe==recipe then
+   if not allRun.queued[action]then allRun.queued[action]=true;allRun.proof.queuedCrafts=allRun.proof.queuedCrafts+1 end
+   if action.action and not allRun.allocated[action]then
+    allRun.allocated[action]=true;allRun.proof.allocatedCrafts=allRun.proof.allocatedCrafts+1
+   end
+   allRun.proof.thirdAbsent=allRun.proof.thirdAbsent and allRun.proof.queuedCrafts<=2 and allRun.proof.allocatedCrafts<=2
+   assert(allRun.proof.thirdAbsent,'ALL cancellation queued or allocated a third native craft')
+  end
+ end
+end
+function Batch.started(action)
+ if not allRun or action.Type~='ISReadABook'or not action.item or action.item:getID()~=allRun.ids.book then return end
+ assert(action==allRun.tail and action.toolkitQueueOperation==allRun.tailToken,'ALL independent reader was replaced or regrouped')
+ allRun.proof.tailStarts=allRun.proof.tailStarts+1
+end
 function Batch.click(queue,token,active)
  local Toolkit=PZSurvivorToolkit
  Toolkit.ActionQueuePanel.refresh()
@@ -88,12 +127,36 @@ function Batch.cancelLater(queue,second,ids,state,tail,owner,kind)
  assert(proof.firstMaterial~=paid.firstMaterial,'Neat second iteration reused consumed original')
  proof.activeMaterial=proof.firstMaterial;proof.firstMaterial=nil
  proof.iteration=2;proof.sameOperation=true;proof.readerEnqueuedWhileSecondCurrent=true
+ if allRun then
+  local batch=assert(owner.progressiveCraftBatch)
+  local active=assert(state.root:getItemById(proof.activeMaterial))
+  assert(batch.allCompatible==true and batch.selectedRemaining==0 and paid.firstMaterial==ids.materials[1]
+   and active:getFullType()=='Base.TreeBranch2','ALL second iteration did not switch from the exhausted preferred FullType')
+  local locks=assert(batch.selectedTypeLocks)
+  assert(#locks==1 and locks[1].types['Base.Plank']==true and not locks[1].types['Base.TreeBranch2'],
+   'ALL initial preferred FullType lock changed')
+  allRun.tail,allRun.tailToken=tail,tail.toolkitQueueOperation
+  allRun.proof.selectedRemaining=batch.selectedRemaining;allRun.proof.activeType=active:getFullType()
+  allRun.proof.originalTail=true
+  for _,id in ipairs(ids.materials)do
+   if id~=paid.firstMaterial and id~=proof.activeMaterial then
+    local unused=assert(state.root:getItemById(id));assert(unused:getFullType()=='Base.TreeBranch2'and unused:getContainer()==state.root)
+    allRun.proof.unusedMaterial=id
+   end
+  end
+  proof.all=allRun.proof
+ end
  proof.previous={material=paid.firstMaterial,inputIds=paid.inputIds,progress=paid.progress,
   performFinish=paid.performFinish,completeFinish=paid.completeFinish,succeeded=paid.succeeded,
   consumedBeforeCancel=true,outputId=outputs[1]}
  return proof
 end
 function Batch.finished(action,phase,succeeded)
+ if allRun and action==allRun.tail and phase=='perform'then
+  assert(action.toolkitQueueOperation==allRun.tailToken,'ALL reader token changed at finish')
+  allRun.proof.tailFinish=allRun.proof.tailFinish+1
+  allRun.proof.tailSucceeded=allRun.proof.tailSucceeded and succeeded==true
+ end
  local record=observed and action==observed.action and observed or previous and action==previous.action and previous
  if not record then return end
  local proof=record.proof

@@ -112,7 +112,11 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
 
     def test_later_iteration_uses_new_concrete_inputs_and_preserves_paid_results(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
-        self.lua.globals().adapterLaterBatchCancellation(source.read_text())
+        self.lua.globals().adapterLaterBatchCancellation(source.read_text(), False)
+
+    def test_all_iteration_uses_compatible_types_and_keeps_exact_stop_scope(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterLaterBatchCancellation(source.read_text(), True)
 
     def test_keep_materialized_return_requires_unpaid_exact_worker_entry(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

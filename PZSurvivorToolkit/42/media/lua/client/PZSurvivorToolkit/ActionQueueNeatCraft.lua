@@ -24,7 +24,8 @@ local function capturePanelMethods(panel)
     -- Quartermaster wraps rendering and the button dispatcher. Admission
     -- starts inside startHandcraft, where these native callbacks own the work.
     for _, name in ipairs({"startHandcraft", "isBatchCraftQueued", "queueNextProgressiveCraft",
-        "onNCInputTransfersReady", "registerAndQueueCraftAction", "finishProgressiveCraftBatchEarly",
+        "onNCProgressiveResolveReady", "onNCInputTransfersReady", "registerAndQueueCraftAction",
+        "finishProgressiveCraftBatchEarly",
         "onHandcraftActionStart", "onHandcraftActionComplete", "onHandcraftActionCancelled",
         "onNCInputTransferCancelled", "refreshAfterCraftBatch", "updateCraftAction"}) do
         methods[name] = panel[name]
@@ -42,6 +43,7 @@ end
 
 local function currentBatch(batch)
     return not batch.aborted and batch.panel.progressiveCraftBatch == batch.state
+        and batch.state.allCompatible == batch.allCompatible
         and ISTimedActionQueue.queues[batch.actor] == batch.queue and batch.queue.queue == batch.list
 end
 
@@ -114,6 +116,7 @@ local function enrollAction(batch, action)
         local item = action.item
         if getmetatable(action) ~= ISInventoryTransferAction or not item or not batch.resources.items[item:getID()]
             or action.destContainer ~= batch.root or not Proof.closure(action.stop, transferSource)
+            or batch.allCompatible and (not action.srcContainer or not action.srcContainer:isInCharacterInventory(batch.actor))
             or action.onCompleteFunc or action.onStartFunc or action.onCancelFunc then return false end
     elseif kind == pendingType then
         if not Proof.closure(action.perform, transferSource) or not Proof.closure(action.stop, transferSource)
@@ -160,7 +163,7 @@ enroll = function(batch, first, last)
     end
 end
 
-local function ordinaryInputs(panel)
+local function ordinaryInputs(panel, carriedOnly)
     local logic, actor = panel.logic, panel.player
     if not logic or not actor or logic:getPlayer() ~= actor or logic:isCraftActionInProgress() then return end
     local recipe = logic:getRecipe()
@@ -173,19 +176,21 @@ local function ordinaryInputs(panel)
         if input:getResourceType() ~= ResourceType.Item or input:hasConsumeFromItem() then return end
     end
     local resources = {items = {}, itemTypes = {}, targets = {}}
-    local inputTypes = {}
+    local inputTypes, carriedOrigins = {}, carriedOnly and {} or nil
     for index = 0, applied:size() - 1 do
         local item = applied:get(index)
         if not instanceof(item, "InventoryItem") then return end
         local container = item:getContainer()
-        if not container or container:getType() == "floor" or item:getWorldItem() then return end
+        if not container or container:getType() == "floor" or item:getWorldItem()
+            or carriedOnly and not container:isInCharacterInventory(actor) then return end
         local id, fullType = item:getID(), item:getFullType()
         resources.items[id], resources.itemTypes[fullType] = true, true
         inputTypes[id] = fullType
+        if carriedOrigins then carriedOrigins[container] = true end
         Toolkit.ActionQueuePolicy.addContainerResources(resources, container)
         if resources.knownInputs == false then return end
     end
-    return recipe, resources, inputTypes
+    return recipe, resources, inputTypes, carriedOrigins
 end
 
 local function recordMatches(record, batch, action)
@@ -341,8 +346,14 @@ end
 
 local function canFinishIteration(action, record)
     local batch = record.batch
-    return record.remaining > 1 and not batch.finishRequest and batch.panel.craftTimes == record.remaining
-        and inventoryOutput(batch.panel) and craftCanStop(action, batch)
+    if record.remaining <= 1 or batch.finishRequest or batch.panel.craftTimes ~= record.remaining
+        or not inventoryOutput(batch.panel) then return false end
+    if batch.carriedOrigins then
+        for container in pairs(batch.carriedOrigins) do
+            if not container:isInCharacterInventory(batch.actor) then return false end
+        end
+    end
+    return craftCanStop(action, batch)
 end
 
 function Neat.requestStopAfterCraft(queue, action, decision)
@@ -391,14 +402,16 @@ local function queueNextIteration(stock, panel, ...)
     return queued
 end
 
-local function includePendingReturns(batch, resources)
+local function includePendingReturns(batch, resources, carriedOrigins)
     for _, entry in ipairs(batch.panel.ncReturnEntries or {}) do
         local item = batch.root:getItemById(entry.itemId)
         if item and item:getContainer() == batch.root then
             local destination = entry.originalContainer
-            if entry.worldOrigin or not destination or destination:getType() == "floor" then return false end
+            if entry.worldOrigin or not destination or destination:getType() == "floor"
+                or batch.allCompatible and not destination:isInCharacterInventory(batch.actor) then return false end
             resources.items[entry.itemId] = true
             resources.itemTypes[item:getFullType()] = true
+            if carriedOrigins then carriedOrigins[destination] = true end
             Toolkit.ActionQueuePolicy.addContainerResources(resources, destination)
             if resources.knownInputs == false then return false end
         end
@@ -429,9 +442,9 @@ local function laterIterationReady(stock, panel, ...)
     local action = list[count + 1]
     if currentBatch(batch) and #list == count + 1 and action.Type == "ISHandcraftAction"
         and action.toolkitQueueOperation == batch.token then
-        local recipe, resources, inputTypes = ordinaryInputs(panel)
-        if recipe == batch.recipe and includePendingReturns(batch, resources) and enrollAction(batch, action) then
-            batch.resources, batch.inputTypes = resources, inputTypes
+        local recipe, resources, inputTypes, carriedOrigins = ordinaryInputs(panel, batch.allCompatible)
+        if recipe == batch.recipe and includePendingReturns(batch, resources, carriedOrigins) and enrollAction(batch, action) then
+            batch.resources, batch.inputTypes, batch.carriedOrigins = resources, inputTypes, carriedOrigins
         end
     end
     return result
@@ -524,7 +537,10 @@ local function inspect(action, context)
     local single = batch.quantity == 1
     local prepared = single and active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
-    local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context)
+    -- ALL reselects from the live pool after every paid craft. Only its
+    -- already started exact body can authorize stopping future iterations.
+    local mode = not batch.allCompatible and record.kind ~= "ISHandcraftAction"
+        and not prepared and preparationMode(batch, context)
     local waiting = mode == "cancel-waiting"
     local allow = prepared or mode == "finish-pickup" or waiting
     local move = single and waiting and context and context.movePlanning and waitingMoveResources(batch, context)
@@ -898,15 +914,17 @@ function Neat.install()
         return laterIterationReady(inputsReady, panel, ...)
     end
     class.startHandcraft = function(panel, force, quantity)
-        local recipe, resources, inputTypes
+        local recipe, resources, inputTypes, carriedOrigins
         local requested = quantity or 1
+        local allCompatible = panel.allCompatibleConsumables == true
         if Toolkit.Settings.actionQueue() and not force and type(requested) == "number"
             and requested >= 1 and requested % 1 == 0
-            and not panel.allCompatibleConsumables and not panel:isBatchCraftQueued()
+            and (not panel.allCompatibleConsumables or allCompatible and requested > 1)
+            and not panel:isBatchCraftQueued()
             and (not panel.outputDestination or panel.outputDestination.mode == "inventory")
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
-            recipe, resources, inputTypes = ordinaryInputs(panel)
+            recipe, resources, inputTypes, carriedOrigins = ordinaryInputs(panel, allCompatible)
             if recipe and requested > 1 then
                 local craft = Toolkit.ActionQueueCraft
                 local plain = craft and craft.plainHandcraftResources
@@ -918,7 +936,8 @@ function Neat.install()
         local result = Operations.runWith(token, start, panel, force, quantity)
         local state = panel.progressiveCraftBatch
         local queue = ISTimedActionQueue.queues[actor]
-        if queue and state and state.useVanillaTransfers and panel.craftTimes == requested then
+        if queue and state and state.useVanillaTransfers and state.allCompatible == allCompatible
+            and panel.craftTimes == requested then
             -- Native startup can replace the original list. Claim only the
             -- suffix stamped by this exact producer invocation.
             local list = queue.queue
@@ -927,8 +946,9 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, root = actor:getInventory(), recipe = recipe, logic = panel.logic, quantity = requested,
-                    resources = resources, inputTypes = inputTypes, approaches = {}}
+                    state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
+                    logic = panel.logic, quantity = requested,
+                    resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins, approaches = {}}
                 enroll(batch, first + 1, last)
                 if requested > 1 and not batch.unreviewed then state[progressiveBatchKey] = batch end
                 if first > 0 and not batch.unreviewed and batch.wait == list[last] then
