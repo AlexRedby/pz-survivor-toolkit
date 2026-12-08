@@ -103,6 +103,7 @@ local function refreshSources(player,waitForSources)
    if not containers:contains(source)and waitForSources then return false end
    assert(containers:contains(source),'ordinary loot UI did not expose fixed world pickup source')
   end
+  state.worldSourcesDiscovered=true
  end
  state.containers=containers
  return true

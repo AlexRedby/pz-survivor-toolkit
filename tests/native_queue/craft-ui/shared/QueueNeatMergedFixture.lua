@@ -1,6 +1,8 @@
 local F={}
+local World=require 'QueueNeatWorldSource'
+function F.worldLater(case)return case=='neat-cancel-all-later-world-pickup'end
 function F.inputReady(case)return case=='neat-cancel-all-input-ready'end
-function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'or F.inputReady(case)end
+function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'or F.inputReady(case)or F.worldLater(case)end
 function F.isCase(case)return case=='neat-cancel-all-merged-pickup'or F.multi(case)end
 function F.priorCount(case)return F.multi(case)and 4 or 3 end
 function F.pendingCount(case)return F.multi(case)and 4 or 3 end
@@ -17,11 +19,11 @@ function F.selectInput(index,ids,root,items)
  if F.multi(ids.case)then
   if index<3 then
    local slots={{1},{2,3},{4}}
-   for _,i in ipairs(slots[index+1])do items:add(assert(root:getItemById(ids.materials[i])))end
-  else items:add(assert(root:getItemById(ids.toolMeta[index-2].id)))end
+   for _,i in ipairs(slots[index+1])do local item=assert(root:getItemById(ids.materials[i]));items:add(item)end
+  else local item=assert(root:getItemById(ids.toolMeta[index-2].id));items:add(item)end
  else
-  if index==0 then for i=1,3 do items:add(assert(root:getItemById(ids.materials[i])))end
-  else items:add(assert(root:getItemById(ids.toolMeta[index].id)))end
+  if index==0 then for i=1,3 do local item=assert(root:getItemById(ids.materials[i]));items:add(item)end
+  else local item=assert(root:getItemById(ids.toolMeta[index].id));items:add(item)end
  end
 end
 local function meta(item)return {id=item:getID(),kind=item:getFullType(),condition=item:getCondition(),uses=0}end
@@ -42,7 +44,12 @@ function F.prepare(player,case)
  local source=root:getItemById(s.bags[1]):getItemContainer()
  local prior=F.priorCount(case)
  for i=1,prior+2*F.pendingCount(case)do
-  local item=add(i<=prior and root or source,F.materialKind(case,i))
+  local item
+  if F.worldLater(case)and i==prior+1 then
+   s.worldSources={};s.worldContainers={}
+   item,s.worldSources[1],source=World.prepare(player,F.materialKind(case,i),1)
+   s.worldContainers[1]=source
+  else item=add(i<=prior and root or source,F.materialKind(case,i))end
   if not F.multi(case)or item:getFullType()=='Base.TreeBranch2'then
    assert(item:getWeight()>0.1,'merged fixture requires separate heavy native groups')
   elseif i>prior then assert(item:getWeight()>0 and item:getWeight()<=0.1,'multi fixture requires native light items')end
@@ -55,15 +62,23 @@ function F.prepare(player,case)
 end
 function F.descriptor(s)
  return {case=s.case,materials=s.materials,materialMeta=s.materialMeta,bags=s.bags,toolMeta=s.toolMeta,
-  book=s.book,baselineOutputIds=s.baselineOutputIds,sparePlanks=s.sparePlanks,playerId=s.player:getOnlineID()}
+  book=s.book,baselineOutputIds=s.baselineOutputIds,sparePlanks=s.sparePlanks,worldSources=s.worldSources,playerId=s.player:getOnlineID()}
 end
 function F.resolve(player,ids)
  local root=player:getInventory();local containers=ArrayList.new();containers:add(root)
  for _,id in ipairs(ids.bags)do local bag=root:getItemById(id);if not bag then return end;containers:add(bag:getItemContainer())end
- for _,id in ipairs(ids.materials)do if not root:getItemById(id)then return end end
+ local source
+ if F.worldLater(ids.case)then
+  source=World.fixed(ids.worldSources[1],player);if not source then return end
+  containers:add(source)
+ end
+ for i,id in ipairs(ids.materials)do
+  local expected=source and i>F.priorCount(ids.case)and source or root
+  local item=expected:getItemById(id);if not item or source and item:getContainer()~=expected then return end
+ end
  for _,m in ipairs(ids.toolMeta)do if not root:getItemById(m.id)then return end end
  local book=root:getItemById(ids.book);if not book then return end
- return {root=root,containers=containers,book=book}
+ return {root=root,containers=containers,book=book,worldSources=ids.worldSources}
 end
 local function matches(item,m)return item and item:getFullType()==m.kind and item:getCondition()==m.condition end
 local function count(container,id)
@@ -79,9 +94,15 @@ function F.verify(s)
  local root=s.player:getInventory();local bag=root:getItemById(s.bags[1]);local held=root:getItemById(s.bags[2])
  if not bag or not held or bag:getContainer()~=root or held:getContainer()~=root
   or s.player:getWornItem(bag:canBeEquipped())~=bag then return nil,'merged exact carried source differs'end
- local source=bag:getItemContainer();local materials={};local consumed=0;local rootAlternates=0;local prior=F.priorCount(s.case)
+ local source=bag:getItemContainer()
+ if F.worldLater(s.case)then
+  source=World.fixed(s.worldSources[1],s.player,s.worldContainers and s.worldContainers[1])
+  if not source then return nil,'later world fixed source changed'end
+ end
+ local materials={};local consumed=0;local rootAlternates=0;local prior=F.priorCount(s.case)
  for i,m in ipairs(s.materialMeta)do
-  local item=root:getItemById(m.id);local number=count(root,m.id)
+  local item=root:getItemById(m.id)or F.worldLater(s.case)and source:getItemById(m.id)
+  local number=count(root,m.id)+(F.worldLater(s.case)and count(source,m.id)or 0)
   if i<=prior then
    if number~=0 then return nil,'merged first craft material remains'end
    consumed=consumed+1;materials[i]={id=m.id,kind=m.kind,state='spent',sourceCount=0,rootCount=0,totalCount=0}
@@ -116,7 +137,20 @@ function F.verify(s)
  if F.inputReady(s.case)then
   unspent={};for i=prior+1,#s.materials do unspent[#unspent+1]=s.materials[i]end;table.sort(unspent)
  end
- return {unspentIds=unspent,case=s.case,materialIds=s.materials,materialStates=materials,consumed=consumed,outputIds=outputs,outputs=1,
+ local value={unspentIds=unspent,case=s.case,materialIds=s.materials,materialStates=materials,consumed=consumed,outputIds=outputs,outputs=1,
   resources=resources,toolsReturned=0,bookId=s.book,tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),sourceBag=s.bags[1],sourceWorn=true}
+ if F.worldLater(s.case)then
+  local spec={};for key,item in pairs(s.worldSources[1])do spec[key]=item end
+  spec.sourceIds={};spec.rootIds={}
+  for _,entry in ipairs(materials)do
+   if entry.sourceCount==1 then spec.sourceIds[#spec.sourceIds+1]=entry.id end
+   if entry.rootCount==1 then spec.rootIds[#spec.rootIds+1]=entry.id end
+  end
+  table.sort(spec.sourceIds);table.sort(spec.rootIds)
+  if source:getItems():size()~=#spec.sourceIds then return nil,'later world source contains an unexpected item'end
+  spec.direct=true;spec.adjacent=true;spec.unlocked=true;spec.reachable=true
+  value.sourceBag=nil;value.sourceWorn=nil;value.worldSources={spec}
+ end
+ return value
 end
 return F

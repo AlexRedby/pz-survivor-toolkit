@@ -411,6 +411,12 @@ local function mergedGroupsMatch(preparation)
     return true
 end
 
+local function mergedSourceMatches(batch, preparation)
+    local first = preparation.pickups[1].record
+    -- Every original pickup in this executor came from the same container.
+    return preparation.executor.srcContainer == first.source and allPickupSource(batch, first.source, first.item)
+end
+
 local function mergedInputsAtEndpoints(batch, preparation)
     if not denseSequence(preparation.ids, #preparation.pickups) then return false end
     for index, member in ipairs(preparation.pickups) do
@@ -444,7 +450,7 @@ local function mergedPickupCanFinish(batch, preparation)
         or action.allowMissingItems or not recordMatches(preparation.pickups[1].record, batch, action, true)
         or not recordMatches(actionRecord(wait), batch, wait) or wait.action or wait.started or wait._isAddingActions
         or not Toolkit.ActionQueuePolicy.matchesNeatTransferBinding(action, preparation.pickups[1].record.stop)
-        or not action.srcContainer:isInCharacterInventory(batch.actor) or batch.actor:getInventory() ~= batch.root then return false end
+        or batch.actor:getInventory() ~= batch.root or not mergedSourceMatches(batch, preparation) then return false end
     if isClient() and (type(transaction) ~= "number" or transaction % 1 ~= 0 or transaction == 0
         or isItemTransactionDone(transaction) or isItemTransactionRejected(transaction)) then return false end
     if not mergedInputsAtEndpoints(batch, preparation) then return false end
@@ -657,16 +663,20 @@ local function enrollMergedPreparation(batch, first, last, remaining)
         or wait.action or wait.started or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
         or not Proof.closure(wait.perform, transferSource) or not Proof.closure(wait.stop, transferSource)
         or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel) then return end
-    local recipe, resources, inputTypes, origins = ordinaryInputs(panel, true)
+    local recipe, resources, inputTypes, origins, worldInputs = ordinaryInputs(panel, true, true)
     if recipe ~= batch.recipe or not includePendingReturns(batch, resources, origins) then return end
     local source = list[first] and list[first].srcContainer
     local policy, seen = Toolkit.ActionQueuePolicy, {}
-    if not source or not source:isInCharacterInventory(batch.actor) then return end
+    if not source then return end
+    local carried = source:isInCharacterInventory(batch.actor)
+    if not carried and not worldInputs then return end
     for index = first, last - 1 do
         local action = list[index]
         local item = action and action.item
         local id = ids[index - first + 1]
+        local world = worldInputs and worldInputs[id]
         if not item or seen[id] or id ~= item:getID() or not inputTypes[id]
+            or (not carried or world) and (not world or world.item ~= item or world.origin.source ~= source)
             or action.Type ~= "ISInventoryTransferAction" or action.character ~= batch.actor
             or action.toolkitQueueOperation ~= batch.token or action.forceCancel ~= nativeForceCancel
             or action.action or action.started or action.onStartFunc or action.onCancelFunc or action.onFailFunc
@@ -679,7 +689,7 @@ local function enrollMergedPreparation(batch, first, last, remaining)
     local preparation = {executor = executor, wait = wait, ids = ids, remaining = remaining,
         groups = executor.queueList, head = executor.queueList[1], headItems = executor.queueList[1].items,
         cursor = 1, pickups = {}, byItem = {}}
-    batch.resources, batch.inputTypes, batch.carriedOrigins = resources, inputTypes, origins
+    batch.resources, batch.inputTypes, batch.carriedOrigins, batch.worldInputs = resources, inputTypes, origins, worldInputs
     for index = first, last - 1 do
         local action = list[index]
         if not enrollAction(batch, action) then return end
@@ -1157,7 +1167,8 @@ local function beforeNativeMerge(action)
         or batch.queue.current ~= action or list[1] ~= action or not action.action
         or action.queueList ~= groups or not denseSequence(groups, 1)
         or groups[1] ~= preparation.head or groups[1].items ~= preparation.headItems
-        or list[#preparation.pickups + 1] ~= wait or not recordMatches(actionRecord(wait), batch, wait) then return end
+        or list[#preparation.pickups + 1] ~= wait or not recordMatches(actionRecord(wait), batch, wait)
+        or not mergedSourceMatches(batch, preparation) then return end
     local policy = Toolkit.ActionQueuePolicy
     for index, pickup in ipairs(preparation.pickups) do
         local member, item = pickup.record.action, pickup.record.item

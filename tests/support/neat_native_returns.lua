@@ -150,6 +150,18 @@ local function container(kind,id)
  function c:getContainingItem()if id then return {getID=function()return id end}end end
  return c
 end
+local function worldShelf(square,index)
+ local source=container('shelf')
+ local shelf={slot=source,index=index,square=square}
+ function source:getParent()return self.parent end
+ function source:getSourceGrid()return self.parent.square end
+ function shelf:getObjectIndex()return self.index end
+ function shelf:getContainerIndex(container)return container==self.slot and 0 or -1 end
+ function shelf:getContainerByIndex(slot)if slot==0 then return self.slot end end
+ function shelf:getSquare()return self.square end
+ source.parent=shelf;source.adjacent=true
+ return source
+end
 local function item(id,c)
  local t={kind='InventoryItem',id=id,container=c,data={},rotation={1.1,2.2,3.3}}
  if c then c.items[id]=t end
@@ -198,15 +210,7 @@ local function fixture(single,ordinary,options)
  if options.worldInputs then
   worldSources={}
   for index, input in ipairs({bagTool,placed}) do
-   local source=container('shelf')
-   local shelf={slot=source,index=index,square=square}
-   function source:getParent()return self.parent end
-   function source:getSourceGrid()return self.parent.square end
-   function shelf:getObjectIndex()return self.index end
-   function shelf:getContainerIndex(container)return container==self.slot and 0 or -1 end
-   function shelf:getContainerByIndex(slot)if slot==0 then return self.slot end end
-   function shelf:getSquare()return self.square end
-   source.parent=shelf;source.adjacent=true
+   local source=worldShelf(square,index)
    input.container.items[input.id]=nil;source.items[input.id]=input;input.container=source
    worldSources[index]=source
   end
@@ -366,7 +370,10 @@ function NeatNativeFixture.installAdapter(source)
    assert(name=='toolkit.neat-reader-returns');observer=value;return true
   end},
   ActionQueueSettlement={observePlannedReturns=function()return true end},
-  ActionQueueItemEditAdapters={registerSourceFactory=function(owner,key,value)return owner[key]==value end},
+  ActionQueueItemEditAdapters={registerSourceFactory=function(owner,key,value)return owner[key]==value end,
+   worldContainer=function(storage)
+    if storage.adjacent then return storage.fixtureNested and {storage,storage.fixtureNested} or {storage}end
+   end},
   ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
    if name=='compat.neat-putback'then putBackBehavior=value
    else assert(name=='compat.neat-progressive-single');behavior=value end
@@ -553,7 +560,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
-function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,readyOutcome)
+function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,readyOutcome,world)
  neatFixtureClient=client
  assert(loadstring(nativeMerge,'@ISInventoryTransferAction.lua'))()
  table.wipe=function(value)for key in pairs(value)do value[key]=nil end end
@@ -572,9 +579,10 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  local token=craft.toolkitQueueOperation
  f.root.items[3]=nil;f.consumed.container=nil
  local output=item(4,f.root)
- local inputs={item(5,f.bag),item(6,f.bag),item(7,f.bag)}
+ local storage=world and worldShelf(f.square,1)or f.bag
+ local inputs={item(5,storage),item(6,storage),item(7,storage)}
  if multi then
-  inputs[4]=item(8,f.bag)
+  inputs[4]=item(8,storage)
   f.scripts:add({getResourceType=function()return ResourceType.Item end,hasConsumeFromItem=function()return false end})
  end
  for i,input in ipairs(inputs)do
@@ -650,6 +658,11 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
    return
   end
   assert(canCancelReady()and f.panel.queuedCraftActions[craft],'previous completed craft denied the local wait')
+  if world then
+   storage.adjacent=false
+   assert(canCancelReady(),'unreachable former source blocked cancellation after final settlement')
+   storage.adjacent=true
+  end
   local callback=wait.onCompleteFunc
   wait.onCompleteFunc=function()end
   assert(not canCancelReady(),'replaced continuation retained cancellation')
@@ -674,7 +687,7 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
    and not NC_VanillaInputTransfer.isReturningInputs(f.player),
    'cancelling the continuation lost a paid effect, created a craft, or touched the reader')
   for _,input in ipairs(inputs)do
-   assert(f.root.items[input:getID()]==input and not f.bag.items[input:getID()])
+   assert(f.root.items[input:getID()]==input and not storage.items[input:getID()])
   end
   return
  end
@@ -694,6 +707,20 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  assert(#payload==(multi and 2 or 1) and (not multi or payload[2]==inputs[4]),
   'native same-type grouping did not span a distinct pending producer item')
  assert(canCancel() and behavior.inspect(wait).cancelWaiting)
+ if world then
+  storage.parent.index=2
+  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision),
+   'changed world object index retained grouped pickup cancellation')
+  storage.parent.index=1
+  storage.parent.slot=nil
+  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision),
+   'changed world slot retained grouped pickup cancellation')
+  storage.parent.slot=storage
+  storage.adjacent=false
+  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision),
+   'lost world source retained grouped pickup cancellation')
+  storage.adjacent=true
+ end
  if multi then
   payload[2]=inputs[3]
   assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
@@ -705,7 +732,7 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  groups[3]=later
  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
  groups[3]=nil
- inputs[1].container=f.bag
+ inputs[1].container=storage
  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
  inputs[1].container=f.root
  if client then
@@ -724,8 +751,8 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  token.toolkitCancelled=true
  payGroup();table.remove(queue.queue,2):forceCancel();table.remove(queue.queue,1)
  assert(queue.queue[1]==tail and #queue.queue==1 and f.root.items[4]==output
-  and f.root.items[5]==inputs[1] and f.root.items[6]==inputs[2] and f.bag.items[7]==inputs[3]
-  and (not multi or f.root.items[8]==inputs[4] and not f.bag.items[8])
+  and f.root.items[5]==inputs[1] and f.root.items[6]==inputs[2] and storage.items[7]==inputs[3]
+  and (not multi or f.root.items[8]==inputs[4] and not storage.items[8])
   and f.panel.stops==stops+1 and f.panel.stopAll and not f.panel.craftTimes
   and not NC_VanillaInputTransfer.isReturningInputs(f.player))
 end
@@ -1262,12 +1289,6 @@ function adapterAllWorldPickup(source,client,approach)
  neatFixtureClient=client
  local behavior=NeatNativeFixture.installAdapter(source)
  PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
- local adapters=PZSurvivorToolkit.ActionQueueItemEditAdapters
- adapters.worldContainer=function(storage)
-  if storage.adjacent then
-   return storage.fixtureNested and {storage,storage.fixtureNested} or {storage}
-  end
- end
  local f=fixture(true,true,{quantity=3,allCompatible=true,worldInputs=true,approach=approach})
  local first,second=f.transfers[1],f.transfers[2]
  local sourceA,sourceB=f.worldSources[1],f.worldSources[2]

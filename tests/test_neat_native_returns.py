@@ -197,6 +197,14 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                     self.setUp()
                     self.lua.globals().adapterMergedPreparation(source, merge, client, final_group, multi)
 
+    def test_later_world_pickup_requires_fixed_origin_until_settlement(self):
+        source, merge = self.merged_pickup_sources()
+        for client in (False, True):
+            for outcome in (None, 'cancel', 'continue'):
+                with self.subTest(client=client, outcome=outcome):
+                    self.setUp()
+                    self.lua.globals().adapterMergedPreparation(source, merge, client, False, True, outcome, True)
+
     def test_all_input_ready_wait_preserves_paid_pickups_and_owns_only_its_continuation(self):
         source, merge = self.merged_pickup_sources()
         for client, outcomes in ((False, ('cancel', 'continue', 'failed')),

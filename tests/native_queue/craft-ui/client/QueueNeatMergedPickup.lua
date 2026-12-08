@@ -35,6 +35,7 @@ function M.dispatched(owner,logic,ids,state,recipe)
  assert(prepared and prepared.owner==owner and prepared.logic==logic and prepared.ids==ids,'merged native ALL toggle was not observed')
  run={owner=owner,logic=logic,ids=ids,state=state,recipe=recipe,crafts={},states={},begins={},finishes={},
   craftPerform=0,craftComplete=0,tailStarts=0,tailFinish=0,returnWorker=false,proof={allButtonNative=true,selectedTypeCount=1,compatibleCount=3}}
+ if F.worldLater(ids.case)then run.proof.walkingStarts=0;run.proof.deferredApproachStarts=0 end
 end
 local function capture(action)
  local r=run
@@ -42,8 +43,12 @@ local function capture(action)
  if r.executor then return r.executor==action end
  local owner=r.owner;local pending=owner.ncPendingTransferIds
  if owner.craftTimes~=2 or not owner.progressiveCraftBatch or not pending or #pending~=F.pendingCount(r.ids.case)then return end
- local source=assert(r.state.root:getItemById(r.ids.bags[1])):getItemContainer()
- assert(action.srcContainer==source and getPlayer():getWornItem(source:getContainingItem():canBeEquipped())==source:getContainingItem(),
+ local source
+ if F.worldLater(r.ids.case)then
+  source=assert(require('QueueNeatWorldSource').fixed(r.ids.worldSources[1],getPlayer()))
+  assert(action.srcContainer==source and r.state.worldSourcesDiscovered==true,'later world source was not discovered through stock loot UI')
+ else source=assert(r.state.root:getItemById(r.ids.bags[1])):getItemContainer()end
+ assert(action.srcContainer==source and(F.worldLater(r.ids.case)or getPlayer():getWornItem(source:getContainingItem():canBeEquipped())==source:getContainingItem()),
   'merged pickup source is not the exact worn bag')
  local chosen,seen={},{}
  for _,id in ipairs(pending)do
@@ -62,7 +67,10 @@ local function capture(action)
  for _,id in ipairs(chosen)do assert(available[id],'merged stock selected a foreign alternative')end
  r.executor,r.native,r.source,r.token=action,action.action,source,assert(action.toolkitQueueOperation)
  r.proof.chosenIds=chosen;r.proof.stockSnapshot=true;r.proof.sourceWorn=true
- r.proof.executorStarts=0
+ r.proof.executorStarts=action.action and 1 or 0
+ if F.worldLater(r.ids.case)then
+  r.proof.sourceWorn=nil;r.proof.sourceWorld=r.ids.worldSources[1];r.proof.stockDiscovery=true
+ end
  if F.multi(r.ids.case)then
   r.proof.activePayloadIds={chosen[2],chosen[3]};r.proof.deferredIds={chosen[4]}
  end
@@ -70,6 +78,12 @@ local function capture(action)
 end
 function M.started(action)
  local r=run;if not r then return end
+ if F.worldLater(r.ids.case)then
+  if action.Type=='ISQueueActionsAction'then r.proof.deferredApproachStarts=r.proof.deferredApproachStarts+1 end
+  if action.Type=='ISWalkToTimedAction'or action.Type=='ISWalkToTimedActionF'or action.Type=='ISPathFindAction'then
+   r.proof.walkingStarts=r.proof.walkingStarts+1
+  end
+ end
  if action.Type=='ISHandcraftAction'and action.craftRecipe==r.recipe then
   assert(not r.crafts[1]or r.crafts[1]==action,'merged cancellation started a second craft')
   assert(action.onStartTarget==r.owner and action.onCompleteTarget==r.owner and action.onCancelTarget==r.owner
@@ -104,6 +118,10 @@ function M.begin(action,phase)
  if phase~='perform'and phase~='complete'then return end
  if action==r.crafts[1]then
   if phase=='perform'then
+   if F.worldLater(r.ids.case)then
+    assert(PZSurvivorToolkit.ActionQueueOperations.preparationScope(action.character)==nil,'later world continuation retained synchronous producer scope')
+    r.proof.continuationScopeAbsent=true
+   end
    r.craftNative=r.craftNative or action.action
    assert(action.action==r.craftNative,'merged first craft native allocation changed')
    local snapshot=assert(r.firstInputs,'merged first craft has no earlier canonical input witness')
@@ -289,7 +307,12 @@ function M.intervene(queue,enqueueReader)
  if F.inputReady(r.ids.case)then return cancelInputReady(r,queue,enqueueReader)end
  if r.cancelled or not r.executor or #r.finishes~=1 then return r.tail end
  local action=r.executor
- if queue.current~=action or not action:isStarted()or action:getJobDelta()<=0 or action:getJobDelta()>=1 then return end
+ if queue.current~=action or not action:isStarted()then return end
+ local progress=action:getJobDelta()
+ -- A light shelf pickup can receive Done before the world UI observes
+ -- positive progress. The original transaction is already live at zero.
+ local allowZero=isClient()and F.worldLater(r.ids.case)
+ if progress<0 or progress>=1 or(progress==0 and not allowZero)then return end
  local t=transaction(action)
  if isClient()and(t.transaction==0 or t.done or t.rejected)then return end
  assert(#r.begins==1 and #action.queueList==2,
@@ -355,6 +378,10 @@ function M.finish(authority)
   assert(r.wait.action==r.waitNative and r.waitNative:finished()and not r.waitNative:isForceComplete(),
    'input-ready native wait did not finish naturally')
   p.waitNativeFinished=true;p.waitNativeSame=true
+ end
+ if F.worldLater(r.ids.case)then
+  assert(p.walkingStarts==0 and p.deferredApproachStarts==0 and p.continuationScopeAbsent,
+   'later world adjacent continuation allocated a deferred approach or physical walk')
  end
  local localReceipt
  if F.multi(r.ids.case)then

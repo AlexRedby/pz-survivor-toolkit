@@ -32,7 +32,8 @@ ALL_LATER_PICKUP_CASE = 'neat-cancel-all-later-pickup'
 ALL_MERGED_PICKUP_CASE = 'neat-cancel-all-merged-pickup'
 ALL_MULTI_ITEM_PICKUP_CASE = 'neat-cancel-all-multi-item-pickup'
 ALL_INPUT_READY_CASE = 'neat-cancel-all-input-ready'
-MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE)
+ALL_LATER_WORLD_PICKUP_CASE = 'neat-cancel-all-later-world-pickup'
+MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE)
 MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, *MULTI_ITEM_CASES)
 ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
 ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, *MERGED_PICKUP_CASES)
@@ -80,7 +81,7 @@ EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds',
 
 def _receipt_keys(case, cancel_pending=False):
     if case in MERGED_PICKUP_CASES:
-        return RECEIPT_KEYS | {'materialStates', 'sourceBag', 'sourceWorn'} | ({'unspentIds'} if case == ALL_INPUT_READY_CASE else set())
+        return RECEIPT_KEYS | {'materialStates'} | ({'worldSources'} if case == ALL_LATER_WORLD_PICKUP_CASE else {'sourceBag', 'sourceWorn'}) | ({'unspentIds'} if case == ALL_INPUT_READY_CASE else set())
     if case == STRICT_EVOLVED_CASE:
         return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
     if case in EVOLVED_CASES:
@@ -469,8 +470,18 @@ def _placement_issues(case, row, prep):
     return []
 
 
+def _later_world_source(spec, identity):
+    fields = {'x', 'y', 'z', 'index', 'slot', 'kind', 'id'}
+    return (type(spec) is dict and set(spec) == fields
+            and all(type(spec.get(key)) is int for key in fields - {'kind'})
+            and spec['index'] >= 0 and spec['slot'] == 0 and spec['kind'] == 'shelf' and spec['id'] == identity)
+
+
 def _merged_prepared(prep):
     keys = {'case', 'materials', 'materialMeta', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'sparePlanks', 'playerId'}
+    world = prep.get('case') == ALL_LATER_WORLD_PICKUP_CASE
+    if world:
+        keys.add('worldSources')
     if (type(prep) is not dict or set(prep) != keys or prep.get('case') not in MERGED_PICKUP_CASES
             or not craft._ids(prep.get('materials'), 12 if prep.get('case') in MULTI_ITEM_CASES else 9) or not craft._ids(prep.get('bags'), 2)
             or not craft._ids(prep.get('baselineOutputIds')) or type(prep.get('book')) is not int
@@ -485,6 +496,9 @@ def _merged_prepared(prep):
             or not all(_metadata(meta, kind) for meta, kind in zip(prep['toolMeta'], ('Base.Hammer', 'Base.Saw')))
             or not all(_metadata(meta) for meta in prep['sparePlanks'])):
         return False
+    if world and (type(prep['worldSources']) is not list or len(prep['worldSources']) != 1
+                  or not _later_world_source(prep['worldSources'][0], prep['materials'][4])):
+        return False
     spares = [meta['id'] for meta in prep['sparePlanks']]
     return spares == sorted(spares) and craft._ids(prep['materials'] + prep['bags'] + [prep['book']]
         + [meta['id'] for meta in prep['toolMeta']] + prep['baselineOutputIds'] + spares)
@@ -494,6 +508,7 @@ def _merged_case(selection, row, prep, receipt):
     if not _merged_prepared(prep):
         return ['Neat merged ALL fixture identity/metadata differs']
     issues = []
+    world = prep['case'] == ALL_LATER_WORLD_PICKUP_CASE
     ready = prep['case'] == ALL_INPUT_READY_CASE
     multi = prep['case'] in MULTI_ITEM_CASES
     prior = 4 if multi else 3
@@ -504,6 +519,10 @@ def _merged_case(selection, row, prep, receipt):
                     tailProgress=True, futureUnsubmitted=True, panelCleared=True, waitRetired=True,
                     currentGroupRetained=True, futurePrunedAtClick=True, workflowRetained=True, waitRetained=True, readerRetained=True,
                     noSecondCraft=True, noAutoPutBack=True, priorInputIds=prep['materials'][:prior])
+    if world:
+        expected.pop('sourceWorn')
+        expected.update(sourceWorld=prep['worldSources'][0], stockDiscovery=True, continuationScopeAbsent=True,
+                        walkingStarts=0, deferredApproachStarts=0)
     if ready:
         for key in ('nativeContinued', 'futureUnsubmitted', 'currentGroupRetained', 'futurePrunedAtClick', 'workflowRetained', 'waitRetained'):
             expected.pop(key)
@@ -513,9 +532,11 @@ def _merged_case(selection, row, prep, receipt):
         expected.update(activePayloadRetained=True, allDeferredPruned=True)
     extra = {'nativeGroups', 'activePayloadIds', 'deferredIds', 'finalRootIds', 'finalSourceIds', 'authorityRootIds', 'authoritySourceIds'} if multi else set()
     phase_keys = {'pendingIds', 'waitNativeStarted'} if ready else {'progress', 'transactionAtCancel'}
+    progress = proof.get('progress') if type(proof) is dict else None
+    transferring = _number(progress) and (0 <= progress < 1 if world and selection['kind'] == 'mp' else 0 < progress < 1)
     if (type(proof) is not dict or set(proof) != set(expected) | {'chosenIds', 'priorOutputId', 'operationClick', 'nativeTrace'} | extra | phase_keys
             or not craft._matches(proof, expected)
-            or (type(proof.get('waitNativeStarted')) is not bool if ready else not _number(proof.get('progress')) or not 0 < proof['progress'] < 1)
+            or (type(proof.get('waitNativeStarted')) is not bool if ready else not transferring)
             or not craft._same(proof.get('operationClick'), dict(source='ActionQueuePanel.operation', header=not ready,
                                                                pressCaptured=True, releaseAccepted=True))
             or not craft._ids(proof.get('chosenIds'), 4 if multi else 3) or not set(proof['chosenIds']) <= set(prep['materials'][prior:])):
@@ -547,6 +568,12 @@ def _merged_case(selection, row, prep, receipt):
                         materialIds=prep['materials'], materialStates=states, consumed=prior, outputIds=[proof['priorOutputId']],
                         outputs=1, resources=resources, toolsReturned=0, bookId=prep['book'], tailRead=True,
                         sourceBag=prep['bags'][0], sourceWorn=True, tokenCancelled=True)
+    if world:
+        expected_row.pop('sourceBag')
+        expected_row.pop('sourceWorn')
+        expected_row['worldSources'] = [dict(prep['worldSources'][0], direct=True, adjacent=True, unlocked=True, reachable=True,
+                                           rootIds=sorted(chosen[:paid_count]),
+                                           sourceIds=sorted(set(prep['materials'][prior:]) - set(chosen[:paid_count])))]
     if ready:
         expected_row['unspentIds'] = sorted(prep['materials'][prior:])
     if (not craft._matches(row, expected_row) or row.get('reason') is not None
@@ -1640,7 +1667,9 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat ALL input-ready cancellation observes every original later-iteration pickup group settle at root before the current one-tick native wait. The real operation header cancels its continuation, retaining that exact native barrier to finish without allocating a second craft or PutBack; client and authority confirm exact unspent pickup IDs, prior output and original independent reader.'
+        ('Neat ALL cancels the later stock iteration at its original same-shelf multi-item Nails group, after its first craft output and later TreeBranch pickup settle. The native operation header retains the complete original Nails pair and executor/Host transaction while future Screws remain in the exact fixed reachable shelf slot. Stock loot UI discovers the source; the native continuation has no producer preparation scope, deferred approach or physical walking. Both authority and client confirm exact root/shelf identities, one prior output and the original reader; no next craft or PutBack is admitted.'
+         if ALL_LATER_WORLD_PICKUP_CASE in cases else
+         'Neat ALL input-ready cancellation observes every original later-iteration pickup group settle at root before the current one-tick native wait. The real operation header cancels its continuation, retaining that exact native barrier to finish without allocating a second craft or PutBack; client and authority confirm exact unspent pickup IDs, prior output and original independent reader.'
          if ALL_INPUT_READY_CASE in cases else
          'Neat ALL naturally merges heavy carried inputs during its second stock iteration. After the first internal group settles, the real operation header retains the current group and original executor/Host transaction while pruning the unsubmitted group. Exact authority endpoints preserve the first craft and independent reader; no next craft or PutBack is admitted.'
          if ALL_MERGED_PICKUP_CASE in cases else
