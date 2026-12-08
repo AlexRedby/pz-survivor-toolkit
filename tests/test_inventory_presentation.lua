@@ -109,8 +109,8 @@ local function run(initialEnhanced, lateVanilla, withFreshness)
     local detailSortEnabled,realDetailSort=true,nil
     modules['PZSurvivorToolkit/InventoryDetailOptions']={enableSort={getValue=function() return detailSortEnabled end}}
     modules['PZSurvivorToolkit/InventoryDetailSort']={refresh=function(pane,class,anchor)
-        sorts=sorts+1; assert(anchor==a, 'refresh captured another physical item as the Shift anchor')
-        if not detailSortEnabled then return realDetailSort.refresh(pane,class,anchor) end
+        sorts=sorts+1; assert(anchor==nil, 'the sort stage must leave anchor restoration to the refresh owner')
+        if not detailSortEnabled then return realDetailSort.refresh(pane,class) end
     end}
     require=function(name)
         if modules[name] then return modules[name] end
@@ -120,6 +120,14 @@ local function run(initialEnhanced, lateVanilla, withFreshness)
     end
     realDetailSort=dofile(root..'PZSurvivorToolkit/InventoryDetailSort.lua')
     local presenter=require 'PZSurvivorToolkit/InventoryPresentation'
+    local rows=require 'PZSurvivorToolkit/InventoryRows'
+    local restoreAnchor=rows.restoreAnchor
+    local restoredAnchors=0
+    rows.restoreAnchor=function(pane,anchor)
+        assert(anchor==a,'refresh captured another physical item as the Shift anchor')
+        restoredAnchors=restoredAnchors+1
+        return restoreAnchor(pane,anchor)
+    end
     assert(#callbacks==1)
     local freshnessClass=ISInventoryPane
     local freshnessDraws=0
@@ -203,6 +211,7 @@ local function run(initialEnhanced, lateVanilla, withFreshness)
         detailSortEnabled=false
         -- Host packets and pane refreshes can run more than once before the
         -- next render. The new anchor index must not read the previous map.
+        local beforeRestore=restoredAnchors
         pane:refreshContainer();pane:refreshContainer()
         assert(pane.firstSelect==4,
             'repeated refresh read the new Shift anchor from stale rendered rows')
@@ -211,6 +220,7 @@ local function run(initialEnhanced, lateVanilla, withFreshness)
             'dirty refresh lost the physical Shift anchor with detail sorting disabled')
         assert(pane.selected[4]==a and pane.items[4]==a,
             'anchor restoration changed the exact physical selection')
+        assert(restoredAnchors==beforeRestore+3,'each refresh must restore the anchor once')
     end
     pane.rebuiltGroups=nil;pane.itemslist=nil;detailSortEnabled=true
     pane.rows={a,'separator',b,magazine,weapon};pane.firstSelect=1

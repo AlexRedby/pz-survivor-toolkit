@@ -70,13 +70,6 @@ local function install(class)
             return move(self, ...)
         end
     end
-    local refresh = class.refreshContainer
-    class.refreshContainer = function(self, ...)
-        if self.draggingMarquis then
-            self.toolkitPendingMarquee = self:isMouseOver() and "onMouseMove" or "onMouseMoveOutside"
-        end
-        return refresh(self, ...)
-    end
     local render = class.renderdetails
     class.renderdetails = function(self, doDragged, ...)
         if doDragged and self.dragging and self.dragStarted and self.toolkitDragFirstRow

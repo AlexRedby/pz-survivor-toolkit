@@ -1,18 +1,68 @@
+local function stage(pane, name)
+    if pane.refreshStages then pane.refreshStages[#pane.refreshStages + 1] = name end
+end
+local noop = function() end
+local modules = {
+    ['PZSurvivorToolkit/TagVisuals']={get=function() return {r=0.4,g=0.8,b=0.3,texture={}} end},
+    ['PZSurvivorToolkit/InventoryCapacity']={drawIcon=noop},
+    ['PZSurvivorToolkit/InventoryDetails']={draw=noop},
+    ['PZSurvivorToolkit/InventoryIndicators']={drawIcon=noop},
+    ['PZSurvivorToolkit/InventoryFreshness']={draw=noop},
+    ['PZSurvivorToolkit/InventoryRetention']={draw=noop,invalidate=function(pane) stage(pane, 'retention') end},
+    ['PZSurvivorWishlist/Inventory']={draw=noop,invalidate=function(pane) stage(pane, 'wishlist') end},
+    ['PZSurvivorToolkit/InventoryPlantingTooltip']={install=noop},
+    ['PZSurvivorToolkit/InventoryMediaTooltip']={install=noop},
+    ['PZSurvivorToolkit/InventoryClothingTooltip']={install=noop},
+    ['PZSurvivorToolkit/InventoryDetailOptions']={enableSort={getValue=function() return false end}},
+    ['PZSurvivorToolkit/ItemCategoryRules']={forItem=function(value)
+        return value.classifiedCategory or value:getDisplayCategory()
+    end},
+    ['PZSurvivorToolkit/LegacyItemCategories']={reset=noop},
+    ['PZSurvivorToolkit/ItemRetention']={isRetained=function() return false end},
+}
+local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true,
+    InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true}
+local sharedModules = {ItemTags=true, ItemTagSchema=true, ItemCategories=true}
 require = function(name)
-    if name == "PZSurvivorToolkit/InventoryClasses" or name == "PZSurvivorToolkit/InventoryRows"
-        or name == "PZSurvivorToolkit/InventorySearch" then
-        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+    if modules[name] then return modules[name] end
+    local short = name:match('^PZSurvivorToolkit/(.+)$')
+    local directory = clientModules[short] and 'client' or sharedModules[short] and 'shared'
+    if not directory then return end
+    local module = dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/' .. directory .. '/' .. name .. '.lua')
+    modules[name] = module
+    if short == 'InventoryDetailSort' then
+        local refresh = module.refresh
+        module.refresh = function(pane, ...)
+            stage(pane, 'sort')
+            return refresh(pane, ...)
+        end
+    elseif short == 'ItemCategories' then
+        local prepare = module.prepareContainer
+        module.prepareContainer = function(container)
+            if container.pane then stage(container.pane, 'categories') end
+            return prepare(container)
+        end
+    elseif short == 'InventoryCategoryGroups' then
+        local split = module.split
+        module.split = function(pane, ...)
+            stage(pane, 'split')
+            return split(pane, ...)
+        end
     end
-    if name == "PZSurvivorToolkit/TagVisuals" then
-        return {get=function() return {r=0.4,g=0.8,b=0.3,texture={}} end}
-    end
-    if name == "PZSurvivorToolkit/ItemTags" or name == "PZSurvivorToolkit/ItemTagSchema" then
-        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/shared/" .. name .. ".lua")
-    end
+    return module
 end
 table.wipe = function(t) for k in pairs(t) do t[k] = nil end end
-local starts = {}
-Events = {OnGameStart = {Add = function(fn) starts[#starts + 1] = fn end}}
+local starts, boots, creates, toggles = {}, {}, {}, {}
+Events = {
+    OnGameStart={Add=function(fn) starts[#starts + 1] = fn end},
+    OnGameBoot={Add=function(fn) boots[#boots + 1] = fn end},
+    OnCreatePlayer={Add=function(fn) creates[#creates + 1] = fn end},
+}
+CleanUI_RegisterInventoryUiToggleCallback = function(callback)
+    toggles[#toggles + 1] = callback
+    callback()
+end
+ISInventoryItem = {renderItemIcon=noop}
 PZSurvivorToolkit = {Settings = {inventoryFilters = function() return true end}}
 getTextOrNull = function() end
 getText = function(key) return key end
@@ -180,6 +230,11 @@ local function buildClass(source, enhanced)
     for _, name in ipairs({'selectIndex', 'onMouseDown', 'onMouseUp', 'onMouseDoubleClick', 'onMouseMove', 'saveSelection', 'restoreSelection'}) do
         local chunk = assert(loadstring(method(source, name))); setfenv(chunk, env); chunk()
     end
+    local move = class.onMouseMove
+    class.onMouseMove = function(pane, ...)
+        stage(pane, 'move')
+        return move(pane, ...)
+    end
     if source ~= fallback then
         local chunk = assert(loadstring(method(source, 'onMouseMoveOutside')))
         setfenv(chunk, env); chunk()
@@ -194,6 +249,11 @@ local function buildClass(source, enhanced)
             end
         end
     end
+    local restore = class.restoreSelection
+    class.restoreSelection = function(pane, ...)
+        stage(pane, 'restore')
+        return restore(pane, ...)
+    end
     local capture, restoreAnchor
     if enhanced then
         local begin = source:find('local function CleanUI_captureSelectionAnchor', 1, true)
@@ -206,6 +266,10 @@ local function buildClass(source, enhanced)
     end
     -- Keep the real refresh ordering while omitting item metadata and drawing.
     function class:refreshContainer()
+        stage(self, 'native')
+        if self.refreshStages and self.draggingMarquis then
+            assert(self.toolkitPendingMarquee, 'native refresh ran before marquee preparation')
+        end
         local anchor = capture and capture(self)
         local saved = self:saveSelection({})
         table.wipe(self.selected)
@@ -215,6 +279,7 @@ local function buildClass(source, enhanced)
         if restoreAnchor then restoreAnchor(self, anchor) end
         self.inventory:setDrawDirty(false)
         if self:isMouseOver() then self:onMouseMove(0, 0) end
+        return 'refreshed'
     end
     local render = method(source, 'renderdetails')
     local branch = assert(render:match('(if doDragged == false then.-\n    end)'))
@@ -263,13 +328,31 @@ end
 local native = buildClass(NativeInventoryPaneSource or fallback, false)
 local enhanced, hasAnchor = buildClass(CleanUIInventoryPaneSource or fallback, true)
 ISInventoryPane, CleanUI_Vanilla_ISInventoryPane, CleanUI_Clean_ISInventoryPane = native, native, enhanced
+-- Production load order: the presentation entry point installs immediately;
+-- filter/input/category hooks install at game start after mod class replacement.
+dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryPresentation.lua')
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua')
+local refreshBeforeInteraction = {[native]=native.refreshContainer,[enhanced]=enhanced.refreshContainer}
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryInteraction.lua')
+local interactionStart = starts[#starts]
+for class, refresh in pairs(refreshBeforeInteraction) do
+    assert(class.refreshContainer == refresh, 'interaction toggle callback installed another refresh wrapper')
+end
+dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/ToolkitItemCategories.lua')
+for _, boot in ipairs(boots) do boot() end
+-- Interaction's start callback must not create another refresh owner.
+refreshBeforeInteraction = {[native]=native.refreshContainer,[enhanced]=enhanced.refreshContainer}
+interactionStart()
+for class, refresh in pairs(refreshBeforeInteraction) do
+    assert(class.refreshContainer == refresh, 'interaction installed another refresh wrapper')
+end
 for _, start in ipairs(starts) do start() end
 
 local function item(category)
-    return {isItem=true, getContainer=function() return playerInventory end,
-        getDisplayCategory=function() return category or 'Tool' end}
+    return {isItem=true, category=category or 'Tool', getContainer=function() return playerInventory end,
+        getDisplayCategory=function(self) return self.category end,
+        setDisplayCategory=function(self, value) self.category=value end,
+        getUnequippedWeight=function() return 1 end,getEquippedWeight=function() return 1 end}
 end
 
 local function pane(class)
@@ -279,7 +362,7 @@ local function pane(class)
     local inventory = {isDrawDirty = function() return dirty end,
         setDrawDirty = function(_, value) dirty = value end}
     local hide = {setVisible = function() end}
-    return setmetatable({player = 0, inventory = inventory, groups = groups, itemslist = groups,
+    local p = setmetatable({player = 0, inventory = inventory, groups = groups, itemslist = groups,
         items = {groups[1],groups[2]}, selected = {groups[1],groups[2]}, collapsed = {a = true,b = true},
         mode = 'details', column2 = 20, column3 = 100, mouseOverOption = 0,
         draggedItems = {reset=function() end}, headerHgt = 0, itemHgt = 10,
@@ -291,6 +374,17 @@ local function pane(class)
         setYScroll = function() end,
         isMouseOver = function() return true end, updateScrollbars = function() end,
         contextButton1 = hide, contextButton2 = hide, contextButton3 = hide}, {__index = class})
+    inventory.pane = p
+    inventory.getItems = function()
+        local items, seen = {}, {}
+        for _, group in ipairs(p.groups) do
+            for _, value in ipairs(group.items) do
+                if not seen[value] then items[#items + 1], seen[value] = value, true end
+            end
+        end
+        return {size=function() return #items end,get=function(_, index) return items[index + 1] end}
+    end
+    return p
 end
 
 local failures = {}
@@ -299,6 +393,64 @@ local function check(name, fn)
     if not ok then failures[#failures + 1] = name .. ': ' .. tostring(err) end
 end
 for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhanced}}) do
+    check(spec.name .. ' refresh composition survives repeated lifecycle callbacks', function()
+        local refresh, render, restore = spec.class.refreshContainer, spec.class.renderdetails, spec.class.restoreSelection
+        for pass=1,2 do
+            for _, callback in ipairs(toggles) do callback(pass == 1) end
+            for _, start in ipairs(starts) do start() end
+            for _, create in ipairs(creates) do create() end
+        end
+        assert(spec.class.refreshContainer == refresh, 'lifecycle callback rewrapped refresh')
+        assert(spec.class.renderdetails == render and spec.class.restoreSelection == restore,
+            'lifecycle callback rewrapped render or selection restoration')
+        local function refreshTrace(dirty)
+            local p = pane(spec.class)
+            p.draggingMarquis, p.toolkitCategory = true, 'Tool'
+            -- Recreated group tables and a populated stale row cache distinguish
+            -- pre-refresh preparation from the empty-row mouse-handler fallback.
+            for row, old in ipairs(p.groups) do
+                p.groups[row] = {name=old.name, cat=old.cat, items=old.items}
+            end
+            p.refreshStages = {}
+            if dirty then p.inventory:setDrawDirty(true)
+            else assert(p:refreshContainer() == 'refreshed', 'refresh return value was lost') end
+            p:renderdetails(false)
+            assert(p.selected[1] == p.groups[1] and not p.selected[2],
+                'composition lost the visible marquee selection')
+            assert(#p.itemslist == 1 and #p.toolkitUnfilteredRows == 2,
+                'filter did not see the complete category projection')
+            assert(not p.toolkitPendingMarquee, 'render retained pending marquee replay')
+            return table.concat(p.refreshStages, ',')
+        end
+        local expected = 'categories,wishlist,retention,native,split,restore,sort,move'
+        local direct, dirty = refreshTrace(false), refreshTrace(true)
+        assert(direct == expected, 'direct refresh stages duplicated or reordered: ' .. direct)
+        assert(dirty == expected, 'dirty render used a different refresh composition: ' .. dirty)
+    end)
+    check(spec.name .. ' marquee follows classified split and filtered rows', function()
+        for _, dirty in ipairs({false, true}) do
+            local p = pane(spec.class)
+            local first, classified = item(), item()
+            classified.classifiedCategory = 'Food'
+            local stack = {name='mixed',cat='Tool',items={first,first,classified}}
+            p.groups, p.itemslist, p.items, p.selected = {stack}, {stack}, {stack}, {stack}
+            p.collapsed = {mixed=true}
+            p.draggingMarquis = true
+            local function refresh()
+                if dirty then p.inventory:setDrawDirty(true) else p:refreshContainer() end
+                p:renderdetails(false)
+            end
+            refresh()
+            assert(classified:getDisplayCategory() == 'Food', 'classification did not precede grouping')
+            assert(#p.itemslist == 2 and p.selected[1] == p.items[1] and p.selected[2] == p.items[2],
+                'marquee did not follow classified category split rows')
+            p.toolkitCategory = 'Food'
+            refresh()
+            assert(#p.itemslist == 1, 'filter did not run before marquee replay')
+            assert(p.items[1].items[1] == classified and p.selected[1] == p.items[1] and not p.selected[2],
+                'marquee selected the raw or hidden category group')
+        end
+    end)
     check(spec.name .. ' repeated group restoration', function()
             local p = pane(spec.class)
             p.isMouseOver = function() return false end
@@ -567,8 +719,8 @@ for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhan
     check(spec.name .. ' expanded stack row limit', function()
         local p = pane(spec.class)
         local expanded = {name='expanded', cat='Tool', items={}}
-        for i=1,53 do expanded.items[i] = {isItem=true} end
-        local virtual = {name='virtual', cat='Food', items={{isItem=true},{isItem=true}},
+        for i=1,53 do expanded.items[i] = item() end
+        local virtual = {name='virtual', cat='Food', items={item('Food'),item('Food')},
             cleanUILargeStackOptimized=true}
         virtual.cleanUIDisplayItem = virtual.items[1]
         p.groups, p.itemslist, p.items, p.selected = {expanded,virtual}, {expanded,virtual}, {}, {}
@@ -620,4 +772,4 @@ if hasAnchor then
     end)
 end
 assert(#failures == 0, table.concat(failures, '\n'))
-print('Inventory interaction checks passed: stable drag preview, click identity, group semantics, filtered/dirty marquee and Shift anchor.')
+print('Inventory interaction checks passed: single refresh owner, lifecycle composition, stable drag preview, click identity, category/filter marquee and Shift anchor.')

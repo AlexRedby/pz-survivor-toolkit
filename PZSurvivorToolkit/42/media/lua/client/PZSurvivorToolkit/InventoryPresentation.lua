@@ -71,12 +71,16 @@ local function installPane(class)
     end
     local nativeRefresh = class.refreshContainer
     class.refreshContainer = function(pane, ...)
+        -- Native refresh may dispatch mouse movement before rebuilding the row map.
+        if pane.draggingMarquis then
+            pane.toolkitPendingMarquee = pane:isMouseOver() and "onMouseMove" or "onMouseMoveOutside"
+        end
         Wishlist.invalidate(pane)
         Retention.invalidate(pane)
         local anchor = Rows.captureAnchor(pane)
         anchor = anchor or (contexts[pane] and contexts[pane].anchor)
         local result = nativeRefresh(pane, ...)
-        Sort.refresh(pane, class, anchor)
+        Sort.refresh(pane, class)
         -- Native dirty rendering clears the row cache before refresh. Its
         -- physical anchor must survive even when detail sorting is disabled.
         if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
