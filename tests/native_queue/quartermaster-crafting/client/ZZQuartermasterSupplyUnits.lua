@@ -124,7 +124,13 @@ require('QueuePreflight').onTick(Events,function()
    observe(player)
    if idle<10 or #queue().queue>0 or player:hasTimedActions()then return end
    assert(crafted and native and not logic:isCraftActionInProgress(),'supply craft did not settle')
-   assert(walked==(index~=2)and picked==(index~=2)and returned==(index==1),'physical supply haul/return progress differs')
+   -- The B42.22 native craft starts after Quartermaster has hauled the roll into the root inventory.
+   -- The native put-back check only records items that are still outside the root at craft start.
+   if walked~=(index~=2)or picked~=(index~=2)or returned then
+    emit('HAUL_STATE',{index=index,case=F.cases[index],walked=walked,picked=picked,crafted=crafted,
+     returned=returned,items=F.inspectSupplies(player,object,packet)})
+    error('physical supply haul or native put-back behavior differs')
+   end
    request('Verify');phase='receipt';return
   end
   if phase=='receipt'and receipt then

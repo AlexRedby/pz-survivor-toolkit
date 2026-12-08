@@ -60,16 +60,24 @@ function F.resolve(player,packet)
  for _,id in ipairs(packet.ids)do if not(root[id]or source[id])then return end end
  return object
 end
-function F.receipt(player,object,packet,baseline)
- local root,source=pool(player:getInventory()),pool(object:getContainer())
- local expected=packet.index==1 and {{2,2},{2,4}}or packet.index==2 and {{1,2},{2,4}}or {{0,0},{0,0},{2,4}}
+local function supplyLocations(root,source,ids)
  local items={}
- for i,id in ipairs(packet.ids)do
+ for i,id in ipairs(ids)do
   assert(not(root[id]and source[id]),'duplicate supply identity')
   local item=root[id]or source[id];local location=root[id]and 1 or source[id]and 2 or 0
-  local uses=item and item:getCurrentUses()or 0
-  if location~=expected[i][1]or uses~=expected[i][2]then return end
-  items[i]={id=id,container=location,uses=uses}
+  items[i]={id=id,container=location,uses=item and item:getCurrentUses()or 0}
+ end
+ return items
+end
+function F.inspectSupplies(player,object,packet)
+ return supplyLocations(pool(player:getInventory()),pool(object:getContainer()),packet.ids)
+end
+function F.receipt(player,object,packet,baseline)
+ local root,source=pool(player:getInventory()),pool(object:getContainer())
+ local expected=packet.index==3 and {{0,0},{0,0},{2,4}}or {{1,2},{2,4}}
+ local items=supplyLocations(root,source,packet.ids)
+ for i,item in ipairs(items)do
+  if item.container~=expected[i][1]or item.uses~=expected[i][2]then return end
  end
  local outputs={}
  for id,item in pairs(root)do
