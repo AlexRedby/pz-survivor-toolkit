@@ -19,4 +19,24 @@ module Base
             item 1 Base.WoodenStick2,
         }
     }
+    craftRecipe QueueBorrowedToolsAllMixed
+    {
+        time = 30,
+        timedAction = SawLogs,
+        Tags = InHandCraft,
+        category = Carpentry,
+        inputs
+        {
+            item 1 [Base.Plank;Base.TreeBranch2],
+            item 2 [Base.Paperclip;Base.Nails],
+            item 1 [Base.Screwdriver;Base.Screws],
+            item 1 [Base.Yarn;Base.Rope],
+            item 1 [Base.Hammer] mode:keep,
+            item 1 [Base.Saw] mode:keep,
+        }
+        outputs
+        {
+            item 1 Base.WoodenStick2,
+        }
+    }
 }

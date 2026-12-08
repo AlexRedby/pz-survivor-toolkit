@@ -579,17 +579,22 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  local token=craft.toolkitQueueOperation
  f.root.items[3]=nil;f.consumed.container=nil
  local output=item(4,f.root)
- local separate=world=='separate'
+ local separate,mixed=world=='separate',world=='mixed'
  local storage=world and worldShelf(f.square,1)or f.bag
- local secondSource=separate and worldShelf(f.square,2)or storage
- local inputs={item(5,storage),item(6,secondSource),item(7,storage)}
+ local secondSource=(separate or mixed)and worldShelf(f.square,2)or storage
+ local inputs={item(5,storage),item(6,separate and secondSource or storage),item(7,storage)}
  if multi then
   inputs[4]=item(8,storage)
+  f.scripts:add({getResourceType=function()return ResourceType.Item end,hasConsumeFromItem=function()return false end})
+ end
+ if mixed then
+  inputs[5]=item(9,secondSource)
   f.scripts:add({getResourceType=function()return ResourceType.Item end,hasConsumeFromItem=function()return false end})
  end
  for i,input in ipairs(inputs)do
   local lite=multi and (i==2 or i==4)
   function input:getFullType()
+   if mixed and i==5 then return 'Base.Twine'end
    if separate then return ({'Base.TreeBranch2','Base.Nails','Base.Screws'})[i]end
    return lite and 'Base.Nails'or 'Base.TreeBranch2'
   end
@@ -604,6 +609,7 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  queue.queue[2]=tail
  local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
  local executor,wait=queue.queue[1],queue.queue[#inputs+1]
+ local following=mixed and queue.queue[#inputs]
  assert(queue.queue[#inputs+2]==tail,'stock resolve failed to preserve the original queued reader')
  queue.current=executor
  assert(wait.Type=='NC_InputTransferWait'and wait.toolkitQueueOperation==token)
@@ -698,16 +704,51 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  end
  assert(observer.begin(executor,'perform'),'first original group was not observed')
  if not client then executor:checkQueueList()end
- assert(#executor.queueList==3 and #queue.queue==3 and queue.queue[2]==wait and queue.queue[3]==tail)
+ local waitIndex=mixed and 3 or 2
+ assert(#executor.queueList==3 and #queue.queue==waitIndex+1 and queue.queue[waitIndex]==wait
+  and queue.queue[waitIndex+1]==tail and (not mixed or queue.queue[2]==following))
  payGroup()
  executor.item=executor.queueList[1].items[1];executor.transactionId=client and 2 or 0
  observer.finish(executor,'perform',true)
- local decision={allowed=true,first=1,last=2,mode='finish-neat-pickup-group',snapshot=queue.queue}
+ local decision={allowed=true,first=1,last=waitIndex,mode='finish-neat-pickup-group',snapshot=queue.queue}
  local function canCancel()
   local contract=behavior.inspect(executor)
   return contract and contract.finishPickupGroup
  end
  local groups=executor.queueList
+ if mixed and readyOutcome then
+  for index=2,3 do
+   if client then transactionStates[index]='completed'end
+   assert(observer.begin(executor,'perform'))
+   payGroup()
+   if groups[1]then
+    executor.item=groups[1].items[1];executor.transactionId=client and index+1 or 0
+   else
+    executor.started=false;executor.transactionId=0
+   end
+   observer.finish(executor,'perform',true)
+  end
+  assert(table.remove(queue.queue,1)==executor and queue.queue[1]==following and queue.queue[2]==wait)
+  queue.current=following
+  following.action=native;following.started=true;following.transactionId=client and 4 or 0
+  local function canCancelSingleton()
+   local contract=behavior.inspect(following)
+   return contract and contract.cancelOperation and contract.preparationFinish and not contract.finishPickupGroup
+  end
+  assert(canCancelSingleton()and behavior.inspect(wait).cancelWaiting,'settled merged run did not qualify the next singleton')
+  f.root.items[inputs[4].id]=nil
+  assert(not canCancelSingleton(),'unsettled member of a merged group qualified the next singleton')
+  f.root.items[inputs[4].id]=inputs[4]
+  if client then transactionStates[4]='completed'end
+  assert(observer.begin(following,'perform'))
+  table.remove(following.queueList,1);effect(following)
+  following.started=false;following.transactionId=0
+  observer.finish(following,'perform',true)
+  table.remove(queue.queue,1);queue.current=wait;wait:perform()
+  assert(wait.performed and f.panel.logic.handcraftCreated==2 and f.root.items[9]==inputs[5]and f.root.items[4]==output,
+   'mixed transfer observation changed normal continuation')
+  return
+ end
  if readyOutcome then
   if client then transactionStates[2]='completed'end
   assert(observer.begin(executor,'perform'))
@@ -780,6 +821,18 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  assert(#payload==(multi and 2 or 1) and (not multi or payload[2]==inputs[4]),
   'native same-type grouping did not span a distinct pending producer item')
  assert(canCancel() and behavior.inspect(wait).cancelWaiting)
+ if mixed then
+  assert(behavior.inspect(following).cancelWaiting,'original separate suffix did not qualify group cancellation')
+  decision.last=2
+  assert(not adapter.commitPickupGroupCancellation(queue,executor,decision),'the commit accepted a truncated operation')
+  decision.last=waitIndex
+  following.action={}
+  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision),'allocated separate suffix was accepted')
+  following.action=nil
+  secondSource.parent.slot=nil
+  assert(not canCancel(),'detached separate suffix was accepted')
+  secondSource.parent.slot=secondSource
+ end
  if world then
   storage.parent.index=2
   assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision),
@@ -822,7 +875,12 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
   and executor.action==native and executor.item==inputs[2] and executor.transactionId==(client and 2 or 0))
  local stops=f.panel.stops
  token.toolkitCancelled=true
- payGroup();table.remove(queue.queue,2):forceCancel();table.remove(queue.queue,1)
+ payGroup()
+ if mixed then
+  assert(table.remove(queue.queue,2)==following and not following.action and secondSource.items[9]==inputs[5])
+  following:forceCancel()
+ end
+ assert(table.remove(queue.queue,2)==wait);wait:forceCancel();table.remove(queue.queue,1)
  assert(queue.queue[1]==tail and #queue.queue==1 and f.root.items[4]==output
   and f.root.items[5]==inputs[1] and f.root.items[6]==inputs[2] and storage.items[7]==inputs[3]
   and (not multi or f.root.items[8]==inputs[4] and not storage.items[8])

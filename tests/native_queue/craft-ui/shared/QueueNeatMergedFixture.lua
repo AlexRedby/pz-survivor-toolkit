@@ -1,20 +1,26 @@
 local F={}
 local World=require 'QueueNeatWorldSource'
 function F.separate(case)return case=='neat-cancel-all-later-separate-pickups'end
-function F.worldLater(case)return case=='neat-cancel-all-later-world-pickup'or F.separate(case)end
+function F.mixed(case)return case=='neat-cancel-all-later-mixed-pickups'end
+function F.worldLater(case)return case=='neat-cancel-all-later-world-pickup'or F.separate(case)or F.mixed(case)end
 function F.inputReady(case)return case=='neat-cancel-all-input-ready'end
 function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'or F.inputReady(case)or F.worldLater(case)end
 function F.isCase(case)return case=='neat-cancel-all-merged-pickup'or F.multi(case)end
-function F.priorCount(case)return F.separate(case)and 3 or F.multi(case)and 4 or 3 end
+function F.priorCount(case)return F.mixed(case)and 5 or F.separate(case)and 3 or F.multi(case)and 4 or 3 end
 function F.pendingCount(case)return F.priorCount(case)end
 function F.slotCount(case,index)return index==1 and not F.separate(case)and 2 or 1 end
 function F.sourceIndex(case,index)
+ if F.mixed(case)then return index>5 and(index-6)%5==4 and 2 or 1 end
  return F.separate(case)and(index-F.priorCount(case)-1)%3==1 and 2 or 1
 end
-function F.recipe(case)return F.separate(case)and 'QueueBorrowedToolsAllSeparate'or F.multi(case)and 'QueueBorrowedToolsAllMultiItem'or 'QueueBorrowedToolsAllMerged'end
+function F.recipe(case)return F.mixed(case)and 'QueueBorrowedToolsAllMixed'or F.separate(case)and 'QueueBorrowedToolsAllSeparate'or F.multi(case)and 'QueueBorrowedToolsAllMultiItem'or 'QueueBorrowedToolsAllMerged'end
 -- Separate recipe slots make the next automatic stock allocation naturally
 -- heavy singleton, light same-type pair, then a different deferred FullType.
 function F.materialKind(case,index)
+ if F.mixed(case)then
+  if index<=5 then return({'Base.Plank','Base.Paperclip','Base.Paperclip','Base.Screwdriver','Base.Yarn'})[index]end
+  return({'Base.TreeBranch2','Base.Nails','Base.Nails','Base.Screws','Base.Rope'})[(index-6)%5+1]
+ end
  if F.separate(case)then
   if index<=3 then return({'Base.Plank','Base.Paperclip','Base.Screwdriver'})[index]end
   return({'Base.TreeBranch2','Base.Nails','Base.Screws'})[(index-4)%3+1]
@@ -26,10 +32,11 @@ function F.materialKind(case,index)
 end
 function F.selectInput(index,ids,root,items)
  if F.multi(ids.case)then
-  if index<3 then
-   local slots=F.separate(ids.case)and{{1},{2},{3}}or{{1},{2,3},{4}}
+  local consumedSlots=F.mixed(ids.case)and 4 or 3
+  if index<consumedSlots then
+   local slots=F.mixed(ids.case)and{{1},{2,3},{4},{5}}or F.separate(ids.case)and{{1},{2},{3}}or{{1},{2,3},{4}}
    for _,i in ipairs(slots[index+1])do local item=assert(root:getItemById(ids.materials[i]));items:add(item)end
-  else local item=assert(root:getItemById(ids.toolMeta[index-2].id));items:add(item)end
+  else local item=assert(root:getItemById(ids.toolMeta[index-consumedSlots+1].id));items:add(item)end
  else
   if index==0 then for i=1,3 do local item=assert(root:getItemById(ids.materials[i]));items:add(item)end
   else local item=assert(root:getItemById(ids.toolMeta[index].id));items:add(item)end
@@ -54,7 +61,7 @@ function F.prepare(player,case)
  local prior=F.priorCount(case)
  for i=1,prior+2*F.pendingCount(case)do
   local item
-  if F.separate(case)and i>prior then
+  if(F.separate(case)or F.mixed(case))and i>prior then
    s.worldSources=s.worldSources or {};s.worldContainers=s.worldContainers or {}
    local slot=F.sourceIndex(case,i);source=s.worldContainers[slot]
    if not source then
@@ -66,7 +73,7 @@ function F.prepare(player,case)
    item,s.worldSources[1],source=World.prepare(player,F.materialKind(case,i),1)
    s.worldContainers[1]=source
   else item=add(i<=prior and root or source,F.materialKind(case,i))end
-  if not F.multi(case)or item:getFullType()=='Base.TreeBranch2'then
+  if not F.multi(case)or item:getFullType()=='Base.TreeBranch2'or F.mixed(case)and item:getFullType()=='Base.Rope'then
    assert(item:getWeight()>0.1,'merged fixture requires separate heavy native groups')
   elseif i>prior then assert(item:getWeight()>0 and item:getWeight()<=0.1,'multi fixture requires native light items')end
   s.materials[i]=item:getID();s.materialMeta[i]=meta(item)

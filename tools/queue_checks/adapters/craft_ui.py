@@ -34,7 +34,9 @@ ALL_MULTI_ITEM_PICKUP_CASE = 'neat-cancel-all-multi-item-pickup'
 ALL_INPUT_READY_CASE = 'neat-cancel-all-input-ready'
 ALL_LATER_WORLD_PICKUP_CASE = 'neat-cancel-all-later-world-pickup'
 ALL_LATER_SEPARATE_PICKUP_CASE = 'neat-cancel-all-later-separate-pickups'
-MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE)
+ALL_LATER_MIXED_PICKUP_CASE = 'neat-cancel-all-later-mixed-pickups'
+MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
+WORLD_LATER_CASES = (ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_SEPARATE_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
 MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, *MULTI_ITEM_CASES, ALL_LATER_SEPARATE_PICKUP_CASE)
 ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
 ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, *MERGED_PICKUP_CASES)
@@ -82,7 +84,7 @@ EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds',
 
 def _receipt_keys(case, cancel_pending=False):
     if case in MERGED_PICKUP_CASES:
-        return RECEIPT_KEYS | {'materialStates'} | ({'worldSources'} if case in (ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_SEPARATE_PICKUP_CASE) else {'sourceBag', 'sourceWorn'}) | ({'unspentIds'} if case == ALL_INPUT_READY_CASE else set())
+        return RECEIPT_KEYS | {'materialStates'} | ({'worldSources'} if case in WORLD_LATER_CASES else {'sourceBag', 'sourceWorn'}) | ({'unspentIds'} if case == ALL_INPUT_READY_CASE else set())
     if case == STRICT_EVOLVED_CASE:
         return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
     if case in EVOLVED_CASES:
@@ -483,26 +485,32 @@ def _merged_prepared(prep):
     if prep.get('case') == ALL_LATER_SEPARATE_PICKUP_CASE:
         return import_module('.craft_ui_separate', __package__).prepared(prep)
     keys = {'case', 'materials', 'materialMeta', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'sparePlanks', 'playerId'}
-    world = prep.get('case') == ALL_LATER_WORLD_PICKUP_CASE
+    world = prep.get('case') in WORLD_LATER_CASES
+    mixed = prep.get('case') == ALL_LATER_MIXED_PICKUP_CASE
     if world:
         keys.add('worldSources')
     if (type(prep) is not dict or set(prep) != keys or prep.get('case') not in MERGED_PICKUP_CASES
-            or not craft._ids(prep.get('materials'), 12 if prep.get('case') in MULTI_ITEM_CASES else 9) or not craft._ids(prep.get('bags'), 2)
+            or not craft._ids(prep.get('materials'), 15 if mixed else 12 if prep.get('case') in MULTI_ITEM_CASES else 9) or not craft._ids(prep.get('bags'), 2)
             or not craft._ids(prep.get('baselineOutputIds')) or type(prep.get('book')) is not int
             or type(prep.get('playerId')) is not int or type(prep.get('materialMeta')) is not list
             or len(prep['materialMeta']) != len(prep['materials']) or type(prep.get('toolMeta')) is not list or len(prep['toolMeta']) != 2
             or type(prep.get('sparePlanks')) is not list):
         return False
-    kinds = (['Base.Plank', 'Base.Paperclip', 'Base.Paperclip', 'Base.Screwdriver'] + ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws'] * 2
+    kinds = (['Base.Plank', 'Base.Paperclip', 'Base.Paperclip', 'Base.Screwdriver', 'Base.Yarn']
+             + ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws', 'Base.Rope'] * 2 if mixed else
+             ['Base.Plank', 'Base.Paperclip', 'Base.Paperclip', 'Base.Screwdriver'] + ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws'] * 2
              if prep['case'] in MULTI_ITEM_CASES else ['Base.Plank'] * 3 + ['Base.TreeBranch2'] * 6)
     if (not all(_metadata(meta, kind) for meta, kind in zip(prep['materialMeta'], kinds))
             or [meta['id'] for meta in prep['materialMeta']] != prep['materials']
             or not all(_metadata(meta, kind) for meta, kind in zip(prep['toolMeta'], ('Base.Hammer', 'Base.Saw')))
             or not all(_metadata(meta) for meta in prep['sparePlanks'])):
         return False
-    if world and (type(prep['worldSources']) is not list or len(prep['worldSources']) != 1
-                  or not _later_world_source(prep['worldSources'][0], prep['materials'][4])):
-        return False
+    if world:
+        anchors = [prep['materials'][5], prep['materials'][9]] if mixed else [prep['materials'][4]]
+        if (type(prep['worldSources']) is not list or len(prep['worldSources']) != len(anchors)
+                or not all(_later_world_source(spec, identity) for spec, identity in zip(prep['worldSources'], anchors))
+                or len({tuple(spec[key] for key in ('x', 'y', 'z', 'index', 'slot')) for spec in prep['worldSources']}) != len(anchors)):
+            return False
     spares = [meta['id'] for meta in prep['sparePlanks']]
     return spares == sorted(spares) and craft._ids(prep['materials'] + prep['bags'] + [prep['book']]
         + [meta['id'] for meta in prep['toolMeta']] + prep['baselineOutputIds'] + spares)
@@ -512,10 +520,11 @@ def _merged_case(selection, row, prep, receipt):
     if not _merged_prepared(prep):
         return ['Neat merged ALL fixture identity/metadata differs']
     issues = []
-    world = prep['case'] == ALL_LATER_WORLD_PICKUP_CASE
+    world = prep['case'] in WORLD_LATER_CASES
+    mixed = prep['case'] == ALL_LATER_MIXED_PICKUP_CASE
     ready = prep['case'] == ALL_INPUT_READY_CASE
     multi = prep['case'] in MULTI_ITEM_CASES
-    prior = 4 if multi else 3
+    prior = 5 if mixed else 4 if multi else 3
     proof = row.get('mergedPickup')
     expected = dict(allButtonNative=True, selectedTypeCount=1, compatibleCount=3, stockSnapshot=True, sourceWorn=True,
                     executorStarts=1, mergeObserved=True, firstCraftProgress=True, nativeContinued=True,
@@ -527,6 +536,9 @@ def _merged_case(selection, row, prep, receipt):
         expected.pop('sourceWorn')
         expected.update(sourceWorld=prep['worldSources'][0], stockDiscovery=True, continuationScopeAbsent=True,
                         walkingStarts=0, deferredApproachStarts=0)
+    if mixed:
+        expected.update(sourceSequence=[1, 1, 1, 2], separateOriginal=True, separateStarts=0,
+                        separateUnallocated=True, separateRetainedUntilSettlement=True, separateRetired=True)
     if ready:
         for key in ('nativeContinued', 'futureUnsubmitted', 'currentGroupRetained', 'futurePrunedAtClick', 'workflowRetained', 'waitRetained'):
             expected.pop(key)
@@ -535,6 +547,8 @@ def _merged_case(selection, row, prep, receipt):
     elif multi:
         expected.update(activePayloadRetained=True, allDeferredPruned=True)
     extra = {'nativeGroups', 'activePayloadIds', 'deferredIds', 'finalRootIds', 'finalSourceIds', 'authorityRootIds', 'authoritySourceIds'} if multi else set()
+    if mixed:
+        extra.add('separateId')
     phase_keys = {'pendingIds', 'waitNativeStarted'} if ready else {'progress', 'transactionAtCancel'}
     progress = proof.get('progress') if type(proof) is dict else None
     transferring = _number(progress) and (0 <= progress < 1 if world and selection['kind'] == 'mp' else 0 < progress < 1)
@@ -543,7 +557,7 @@ def _merged_case(selection, row, prep, receipt):
             or (type(proof.get('waitNativeStarted')) is not bool if ready else not transferring)
             or not craft._same(proof.get('operationClick'), dict(source='ActionQueuePanel.operation', header=not ready,
                                                                pressCaptured=True, releaseAccepted=True))
-            or not craft._ids(proof.get('chosenIds'), 4 if multi else 3) or not set(proof['chosenIds']) <= set(prep['materials'][prior:])):
+            or not craft._ids(proof.get('chosenIds'), 5 if mixed else 4 if multi else 3) or not set(proof['chosenIds']) <= set(prep['materials'][prior:])):
         return ['Neat merged ALL stock allocation, real header or completion proof differs']
     chosen = proof['chosenIds']
     paid_count = 4 if ready else 3 if multi else 2
@@ -551,10 +565,11 @@ def _merged_case(selection, row, prep, receipt):
         issues.append('Neat input-ready stock pending identities differ from the settled pickups')
     if multi:
         kinds_by_id = {meta['id']: meta['kind'] for meta in prep['materialMeta']}
-        if ([kinds_by_id[identity] for identity in chosen] != ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws']
-                or not craft._same(proof.get('nativeGroups'), [[chosen[0]], chosen[1:3], chosen[3:]])
+        if ([kinds_by_id[identity] for identity in chosen] != ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws'] + (['Base.Rope'] if mixed else [])
+                or mixed and proof.get('separateId') != chosen[4]
+                or not craft._same(proof.get('nativeGroups'), [[chosen[0]], chosen[1:3], chosen[3:4]])
                 or not craft._same(proof.get('activePayloadIds'), chosen[1:3])
-                or not craft._same(proof.get('deferredIds'), chosen[3:])
+                or not craft._same(proof.get('deferredIds'), chosen[3:4])
                 or not craft._same(proof.get('authorityRootIds'), sorted(chosen[:paid_count]))
                 or not craft._same(proof.get('authoritySourceIds'), sorted(set(prep['materials'][prior:]) - set(chosen[:paid_count])))
                 or not craft._same(proof.get('finalRootIds'), sorted(chosen[:paid_count]))
@@ -575,9 +590,13 @@ def _merged_case(selection, row, prep, receipt):
     if world:
         expected_row.pop('sourceBag')
         expected_row.pop('sourceWorn')
-        expected_row['worldSources'] = [dict(prep['worldSources'][0], direct=True, adjacent=True, unlocked=True, reachable=True,
-                                           rootIds=sorted(chosen[:paid_count]),
-                                           sourceIds=sorted(set(prep['materials'][prior:]) - set(chosen[:paid_count])))]
+        expected_row['worldSources'] = []
+        for slot, spec in enumerate(prep['worldSources']):
+            assigned = {identity for i, identity in enumerate(prep['materials'][prior:])
+                        if (int(i % 5 == 4) if mixed else 0) == slot}
+            paid = set(chosen[:paid_count])
+            expected_row['worldSources'].append(dict(spec, direct=True, adjacent=True, unlocked=True, reachable=True,
+                                                     rootIds=sorted(assigned & paid), sourceIds=sorted(assigned - paid)))
     if ready:
         expected_row['unspentIds'] = sorted(prep['materials'][prior:])
     if (not craft._matches(row, expected_row) or row.get('reason') is not None
@@ -1673,7 +1692,9 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat ALL cancels its later stock iteration after the first separate TreeBranch pickup settles. The original active singleton Nails transfer and Host transaction finish unchanged; the deferred original Screws transfer from the other fixed reachable shelf never starts. The real operation header preserves the pending local wait and independent reader; client and authority confirm exact root/shelf identities and one prior output with no next craft or PutBack. This variant uses one Nails input per craft and separate A/B/A world sources; no merged payload is claimed.'
+        ('Neat ALL cancels its later stock iteration at the original merged Nails pair from shelf A after its TreeBranch prefix and prior craft output settle. The native operation header prunes only the deferred Screws group from that executor. The original separate Rope singleton from shelf B and local wait remain queued until native drain and retire without allocation. Exact client and authority shelf slots, prior output, original executor/Host transaction and independent reader are checked; no next craft or PutBack runs.'
+         if ALL_LATER_MIXED_PICKUP_CASE in cases else
+         'Neat ALL cancels its later stock iteration after the first separate TreeBranch pickup settles. The original active singleton Nails transfer and Host transaction finish unchanged; the deferred original Screws transfer from the other fixed reachable shelf never starts. The real operation header preserves the pending local wait and independent reader; client and authority confirm exact root/shelf identities and one prior output with no next craft or PutBack. This variant uses one Nails input per craft and separate A/B/A world sources; no merged payload is claimed.'
          if ALL_LATER_SEPARATE_PICKUP_CASE in cases else
          'Neat ALL cancels the later stock iteration at its original same-shelf multi-item Nails group, after its first craft output and later TreeBranch pickup settle. The native operation header retains the complete original Nails pair and executor/Host transaction while future Screws remain in the exact fixed reachable shelf slot. Stock loot UI discovers the source; the native continuation has no producer preparation scope, deferred approach or physical walking. Both authority and client confirm exact root/shelf identities, one prior output and the original reader; no next craft or PutBack is admitted.'
          if ALL_LATER_WORLD_PICKUP_CASE in cases else
