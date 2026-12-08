@@ -30,6 +30,47 @@ end
 local states = setmetatable({}, {__mode = "k"})
 local blocked = setmetatable({}, {__mode = "k"})
 local visuals = setmetatable({}, {__mode = "k"})
+local peers = setmetatable({}, {__mode = "k"})
+local serial = 0
+local protocol = "PZSTCartMotion"
+local command = "MovementV1"
+
+-- A peer may have the Lua mod but no compatible Java patches. Ask before changing
+-- local controls, since a connected owner uses the server's movement speed.
+local function requestSupport(player)
+    if not isClient() or player:getOnlineID() == -1
+        or not toolkitCartMotionSupported or not toolkitCartMotionSupported(true) then return end
+    local peer = peers[player]
+    if not peer then
+        serial = serial + 1
+        peer = {serial = serial}
+        peers[player] = peer
+    end
+    local now = getTimestampMs()
+    if peer.supported ~= nil or peer.sent and now - peer.sent < 3000 then return end
+    peer.sent = now
+    sendClientCommand(player, protocol, command, {serial = peer.serial})
+end
+
+Events.OnServerCommand.Add(function(module, name, args)
+    if module ~= protocol or name ~= command or not isClient() or type(args) ~= "table"
+        or type(args.supported) ~= "boolean" then return end
+    for player, peer in pairs(peers) do
+        if peer.serial == args.serial and player:isLocalPlayer() and player:getOnlineID() == args.actor then
+            peer.supported = args.supported
+            return
+        end
+    end
+end)
+
+local function motionReady(player)
+    if not player:isLocalPlayer() then
+        return isClient() and toolkitCartRemoteMotionReady and toolkitCartRemoteMotionReady(player)
+    end
+    local networked = isClient()
+    return toolkitCartMotionSupported and toolkitCartMotionSupported(networked)
+        and (not networked or peers[player] and peers[player].supported == true)
+end
 
 local function wheelbarrow(item)
     local kind = item and item:getFullType()
@@ -105,12 +146,14 @@ end
 
 function ToolkitCartRefreshVisual(player, finishingAction, stopped)
     local cart = heldCart(player, finishingAction, stopped)
-    setVisual(player, cart ~= nil, cart)
+    local enabled = cart ~= nil and motionReady(player) == true
+    setVisual(player, enabled, cart)
     refreshRemoteModel(player, cart)
-    return cart
+    return enabled and cart or nil
 end
 
 local function update(player)
+    if player:isLocalPlayer() then requestSupport(player) end
     local cart = ToolkitCartRefreshVisual(player)
     if not player:isLocalPlayer() then return end
     if blocked[player] and (player:getPrimaryHandItem() ~= blocked[player] or player:getSecondaryHandItem() ~= blocked[player]) then
@@ -153,16 +196,20 @@ end
 Events.OnPlayerUpdate.Add(update)
 Events.OnPlayerDeath.Add(function(player)
     restore(player)
+    peers[player] = nil
     blocked[player] = nil
     setVisual(player, false)
 end)
-Events.OnMainMenuEnter.Add(function()
+local function resetSession()
     for player in pairs(states) do
         restore(player)
     end
     for player in pairs(visuals) do setVisual(player, false) end
     blocked = setmetatable({}, {__mode = "k"})
-end)
+    peers = setmetatable({}, {__mode = "k"})
+end
+Events.OnMainMenuEnter.Add(resetSession)
+Events.OnDisconnect.Add(resetSession)
 
 -- Remote avatars can skip OnPlayerUpdate; only their visual gate needs updating.
 local ticks = 0

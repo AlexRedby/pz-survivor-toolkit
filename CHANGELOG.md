@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.114
+
+- Enable custom multiplayer cart controls after the server confirms movement support. Use standard controls when the required patches are unavailable.
+
 ### 0.2.113
 
 - Show Nutritionist food stats according to the trait of the player who owns each inventory pane in local co-op.
@@ -2217,6 +2221,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.26
+
+- Check cart movement, rendering, and multiplayer support independently so a render incompatibility can leave movement and networking active.
 
 ### 0.2.25
 

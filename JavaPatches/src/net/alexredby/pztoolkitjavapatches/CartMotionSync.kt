@@ -2,12 +2,13 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.util.WeakHashMap
 import java.util.regex.Pattern
+import se.krka.kahlua.integration.annotations.LuaMethod
 import zombie.GameTime
 import zombie.ai.states.CollideWithWallState
 import zombie.characters.IsoPlayer
 import zombie.network.GameClient
 
-/** One bounded cosmetic snapshot; native packets retain movement and equipment authority. */
+/** A bounded pose and controller heartbeat. Native packets retain movement and equipment authority. */
 internal object CartMotionSync {
     const val KEY = "ToolkitCartPose"
     const val CHANGE_NANOS = 100_000_000L
@@ -17,6 +18,18 @@ internal object CartMotionSync {
     private val remotes = WeakHashMap<IsoPlayer?, Remote>()
     private var pruned = 0L
     private val separator = Pattern.compile(",")
+
+    @JvmStatic
+    @LuaMethod(name = "toolkitCartMotionSupported", global = true)
+    fun supportsMovement(networked: Boolean): Boolean =
+        Main.CART_SUPPORTED && (!networked || Main.CART_SYNC_SUPPORTED)
+
+    @JvmStatic
+    @LuaMethod(name = "toolkitCartRemoteMotionReady", global = true)
+    fun remoteMotionReady(player: IsoPlayer?): Boolean =
+        supportsMovement(true) && connected() && player != null && !player.isLocalPlayer() &&
+            CartSteeringHooks.supportedCart(player) &&
+            remotes[player]?.matches(player.getPrimaryHandItem().getID(), System.nanoTime()) == true
 
     @JvmRecord
     data class Pose(
@@ -325,6 +338,7 @@ internal object CartMotionSync {
             clear(player, remote)
             return true
         }
+        if (!Main.CART_SUPPORTED) return true
         val now = System.nanoTime()
         remote.receive(player.getVariableString(KEY), now)
         if (!eligible(player) || !remote.matches(player.getPrimaryHandItem().getID(), now)) {
@@ -332,7 +346,7 @@ internal object CartMotionSync {
             return true
         }
         remote.bind(player.getPrimaryHandItem())
-        CartGrounding.refreshRemoteModel(player)
+        if (Main.CART_RENDER_SUPPORTED) CartGrounding.refreshRemoteModel(player)
         remote.blend(GameTime.getInstance().getRealworldSecondsSinceLastUpdate())
         remote.owned = true
         applyLocomotion(player, remote, now)

@@ -172,6 +172,8 @@ public final class Main {
 
     public static final boolean CART_SUPPORTED = MainPolicy.cartSupported();
 
+    public static final boolean CART_RENDER_SUPPORTED = MainPolicy.cartRenderSupported();
+
     public static final boolean CART_INJURY_SUPPORTED = MainPolicy.cartInjurySupported();
 
     public static final boolean CART_SYNC_SUPPORTED = MainPolicy.cartSyncSupported();
@@ -447,6 +449,8 @@ public final class Main {
         @Patch.OnExit
         public static void exit(@Patch.This zombie.characters.IsoGameCharacter character) {
             if(Main.CART_SUPPORTED) CartSteeringHooks.finish(character);
+            if(Main.CART_RENDER_SUPPORTED && character instanceof zombie.characters.IsoPlayer player)
+                CartShoppingTurn.update(player);
         }
     }
 
@@ -654,7 +658,7 @@ public final class Main {
         }
         @Patch.OnExit
         public static void exit(@Patch.This zombie.core.skinnedmodel.model.ModelSlotRenderData slot) {
-            if(Main.CART_SUPPORTED) CartGrounding.render(slot);
+            if(Main.CART_RENDER_SUPPORTED) CartGrounding.render(slot);
         }
     }
 

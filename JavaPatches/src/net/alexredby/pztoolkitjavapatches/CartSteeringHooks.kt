@@ -97,7 +97,8 @@ internal object CartSteeringHooks {
     @JvmStatic
     fun enabled(player: IsoPlayer?): Boolean {
         val owner = player ?: throw NullPointerException()
-        return owner.isLocalPlayer() &&
+        return CartMotionSync.supportsMovement(zombie.network.GameClient.client) &&
+            owner.isLocalPlayer() &&
             owner.getVariableBoolean("ToolkitCartMotion") &&
             canControlHeldCart(owner)
     }
@@ -1067,8 +1068,6 @@ internal object CartSteeringHooks {
     fun heading(character: IsoGameCharacter?) {
         if (character !is IsoPlayer) return
         val player = character
-        if (!player.isLocalPlayer() && states.containsKey(player)) reset(player)
-        if (CartMotionSync.update(player)) return
         val existing = states[player]
         if (!enabled(player)) {
             if (existing != null) reset(player)
@@ -1594,7 +1593,6 @@ internal object CartSteeringHooks {
     fun finish(character: IsoGameCharacter?) {
         if (character is IsoPlayer) {
             if (states.containsKey(character) && !enabled(character)) reset(character)
-            CartShoppingTurn.update(character)
         }
     }
 
@@ -1602,7 +1600,7 @@ internal object CartSteeringHooks {
     @JvmStatic
     fun reset(player: IsoPlayer?) {
         CartMotionSync.reset(player)
-        CartShoppingTurn.reset(player)
+        if (Main.CART_RENDER_SUPPORTED) CartShoppingTurn.reset(player)
         CartLegPace.cancelBrake(player, true)
         states.remove(player)
         val owner = player ?: throw NullPointerException()

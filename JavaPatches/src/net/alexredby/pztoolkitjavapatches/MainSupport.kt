@@ -164,36 +164,30 @@ internal object MainPolicy {
                 "e2d14e57520245a85578d6159d0b21815f94729e9a651afcaee92fdd4f69ec41",
             )
 
-    @JvmStatic
-    fun cartSupported(): Boolean =
+    // Animation sampling is shared: motion cadence and its footprint reserve read the same
+    // native clips and skeleton that held rendering uses. Render-data buffers are separate.
+    fun cartNativeCharacterSupported(): Boolean =
         BytecodeSupport.supports(
-            "zombie/characters/component/CharacterInputComponent.class",
-            "9aa76ce89f40089e57eac9d1429a8d0f3998008262836ca68524cb7ceb93058e",
+            "zombie/characters/IsoPlayer.class",
+            "643585044a88ad1b29e8d5173774f66085c685c363ed10a89c0b79018de2874e",
         ) &&
-            BytecodeSupport.supports(
-                "zombie/characters/IsoPlayer.class",
-                "643585044a88ad1b29e8d5173774f66085c685c363ed10a89c0b79018de2874e",
-            ) &&
             BytecodeSupport.supports(
                 "zombie/characters/IsoGameCharacter.class",
                 "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
-            ) &&
-            BytecodeSupport.supports(
-                "zombie/pathfind/PathFindBehavior2.class",
-                "e3315dfff6b37eeb7a76d39601e365485d100d0ef37ca27a470ee60329e632f5",
-            ) &&
+            )
+
+    private fun cartCharactersSupported(): Boolean =
+        cartNativeCharacterSupported() &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoMovingObject.class",
                 "70c0249c3bdb7b4c4fc335e644c74bc98c37aa0e4bfdc0665a75521460ea0900",
-            ) &&
-            BytecodeSupport.supports(
-                "zombie/core/skinnedmodel/animation/AnimationPlayer.class",
-                "06fc56e5aa626c808e8c6c0870dc87c10a957d86c7c22782be1d437d52b8bc28",
-            ) &&
-            BytecodeSupport.supports(
-                "zombie/core/skinnedmodel/model/ModelSlotRenderData.class",
-                "83fab9cb79f1c2ba270d8b49e8cf2c166ca36e08986c52517ba73d15cd34f76d",
-            ) &&
+            )
+
+    private fun cartAnimationSupported(): Boolean =
+        BytecodeSupport.supports(
+            "zombie/core/skinnedmodel/animation/AnimationPlayer.class",
+            "06fc56e5aa626c808e8c6c0870dc87c10a957d86c7c22782be1d437d52b8bc28",
+        ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/SkinningData.class",
                 "1ee3fea347d68d2197f1015201841d5981e8806792168364a837b8b2391dfe7b",
@@ -203,12 +197,62 @@ internal object MainPolicy {
                 "374d961e0aa023873b726e467101c4be74d65caaafbb9f3e7f8cea148b25c859",
             ) &&
             BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/ModelManager.class",
+                "9bd955ded08c284dd1e1a5f39c84dd8576e7a46186b3c6fdf69ef4b12d8709e5",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/advancedanimation/AdvancedAnimator.class",
+                "59d3e9a1d52dd22ad7f8a51a318b11ed2d3aeccfee743826e7bd34ed4f286266",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/advancedanimation/LiveAnimNode.class",
+                "c2efc02f4360ee25c11d261584fe5c42560ed349b4af7211d2d0c3bec03361dc",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/animation/AnimationTrack.class",
+                "990df4493b06d948e5e5581b26e21311e62c983cc0f98b80ff4ee10a06a846fd",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/animation/AnimationMultiTrack.class",
+                "d633f7a99d2976388fda266a17fdaa0b35d2701140199e2b530c1af6a26f700e",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/animation/LiveAnimationTrackEntries.class",
+                "f637e225d3b2dbbd42752facb8324304067246e189aa53f7e33aa16d5cfd8be9",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/model/SkinningBone.class",
+                "719a4302a3ffda99c8f8feaaae930d6709eb1f30d15f448820c3910935117503",
+            )
+
+    @JvmStatic
+    fun cartSupported(): Boolean =
+        cartCharactersSupported() &&
+            cartAnimationSupported() &&
+            BytecodeSupport.supports(
+                "zombie/characters/component/CharacterInputComponent.class",
+                "9aa76ce89f40089e57eac9d1429a8d0f3998008262836ca68524cb7ceb93058e",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/pathfind/PathFindBehavior2.class",
+                "e3315dfff6b37eeb7a76d39601e365485d100d0ef37ca27a470ee60329e632f5",
+            ) &&
+            BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/AnimNode.class",
                 "1b7cdc17098c2db683ab31b77a937b38b04ce275cb4c9582890afb97c5ce4dbe",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/Anim2DBlendPicker.class",
                 "445b3cab515d642eb67ed10b6ff84cc6c5a1ef4cd249d32ce1de6270ffb39446",
+            )
+
+    @JvmStatic
+    fun cartRenderSupported(): Boolean =
+        cartCharactersSupported() &&
+            cartAnimationSupported() &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/model/ModelSlotRenderData.class",
+                "83fab9cb79f1c2ba270d8b49e8cf2c166ca36e08986c52517ba73d15cd34f76d",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ModelInstanceRenderData.class",
@@ -217,6 +261,30 @@ internal object MainPolicy {
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/AnimatedModel\$AnimatedModelInstanceRenderData.class",
                 "3a40b3c8b3f39d2475cfe51fbe1ce32f13b990c8404a79649173e75d986ed155",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/ModelManager\$ModelSlot.class",
+                "42d44137be248a852cf3f793e2be15cdd16aa8f1adbeb9255b71f74e2390b771",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/model/ModelInstance.class",
+                "6dc8e65ec428701320bf0eebb36e58fe4362a451541aa438403ef35593791690",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/model/Model.class",
+                "3dd5e7b618cecf3c27e216a386e07937b1be694a7fc083b1bc2f7c993cbee3d9",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/model/ModelMesh.class",
+                "b12e7b5091f84ef60e72dd358e85d6611063ca5885d3237feda51dfb604f1f20",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/scripting/objects/ModelScript.class",
+                "495f4305d8074b63643a8c7234d4d707cf44a49efc88073a4b695b9f74bfc567",
+            ) &&
+            BytecodeSupport.supports(
+                "zombie/core/skinnedmodel/HelperFunctions.class",
+                "61009668619cf5aa676e7058fa572d129198d31f5be6a54200a77f508826ed19",
             )
 
     @JvmStatic
@@ -229,7 +297,7 @@ internal object MainPolicy {
 
     @JvmStatic
     fun cartSyncSupported(): Boolean =
-        Main.CART_SUPPORTED &&
+        cartNativeCharacterSupported() &&
             BytecodeSupport.supports(
                 "zombie/network/packets/character/PlayerPacket.class",
                 "060b6081359a9c794478858796ed1029976f3551bb1df77ec1de3b6d83793dfa",
@@ -249,7 +317,8 @@ internal object MainPolicy {
 
     @JvmStatic
     fun cartObserverSupported(): Boolean =
-        Main.CART_SYNC_SUPPORTED &&
+        Main.CART_RENDER_SUPPORTED &&
+            Main.CART_SYNC_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/ModelCameraRenderData.class",
                 "62fe74b8116809d43c5d798c8d638c632ef6dca22fb37bdbde6dabd8a625f897",
@@ -269,18 +338,10 @@ internal object MainPolicy {
 
     @JvmStatic
     fun cartWheelSupported(): Boolean =
-        Main.CART_SUPPORTED &&
-            BytecodeSupport.supports(
-                "zombie/core/skinnedmodel/model/Model.class",
-                "3dd5e7b618cecf3c27e216a386e07937b1be694a7fc083b1bc2f7c993cbee3d9",
-            ) &&
+        Main.CART_RENDER_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/VertexBufferObject.class",
                 "9548415619074b6ebba619c2b5ce546b3f0e0812a5e3b6155c5a0892511b53a1",
-            ) &&
-            BytecodeSupport.supports(
-                "zombie/core/skinnedmodel/model/ModelMesh.class",
-                "b12e7b5091f84ef60e72dd358e85d6611063ca5885d3237feda51dfb604f1f20",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/shader/Shader.class",
@@ -289,11 +350,7 @@ internal object MainPolicy {
 
     @JvmStatic
     fun cartTransitionSupported(): Boolean =
-        Main.CART_SUPPORTED &&
-            BytecodeSupport.supports(
-                "zombie/core/skinnedmodel/ModelManager.class",
-                "9bd955ded08c284dd1e1a5f39c84dd8576e7a46186b3c6fdf69ef4b12d8709e5",
-            ) &&
+        Main.CART_RENDER_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoGridSquare.class",
                 "b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5",
@@ -360,7 +417,7 @@ internal object MainSupport {
         val hostLoader = HostLoader.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
-        if (Main.CART_TRANSITION_SUPPORTED)
+        if (Main.CART_SUPPORTED || Main.CART_RENDER_SUPPORTED)
             Class.forName(
                 "zombie.core.skinnedmodel.ModelManager",
                 false,
@@ -390,6 +447,8 @@ internal object MainSupport {
                 Main.EQUIPMENT_SUPPORTED +
                 ", cart=" +
                 Main.CART_SUPPORTED +
+                ", cartRender=" +
+                Main.CART_RENDER_SUPPORTED +
                 ", cartInjury=" +
                 Main.CART_INJURY_SUPPORTED +
                 ", cartSync=" +
@@ -546,6 +605,10 @@ internal object MainSupport {
     @JvmStatic
     fun cartHeading(character: IsoGameCharacter?) {
         if (Main.CART_TRANSITION_SUPPORTED) CartTransition.prunePickupHandoffs()
+        if (
+            Main.CART_SYNC_SUPPORTED && character is IsoPlayer && CartMotionSync.update(character)
+        )
+            return
         if (Main.CART_SUPPORTED) CartSteeringHooks.heading(character)
     }
 
@@ -553,14 +616,14 @@ internal object MainSupport {
     fun bindCartSlot(slot: ModelSlotRenderData?, source: ModelManager.ModelSlot?) {
         if (Main.CART_OBSERVER_SUPPORTED) CartObserverRender.bind(slot, source)
         if (Main.CART_TRANSITION_SUPPORTED) CartImpactPose.bind(slot, source)
-        if (Main.CART_SUPPORTED) CartShoppingTurn.bind(slot, source)
+        if (Main.CART_RENDER_SUPPORTED) CartShoppingTurn.bind(slot, source)
     }
 
     @JvmStatic
     fun releaseCartSlot(slot: ModelSlotRenderData?) {
         if (Main.CART_OBSERVER_SUPPORTED) CartObserverRender.release(slot)
-        CartImpactPose.release(slot)
-        CartShoppingTurn.release(slot)
+        if (Main.CART_TRANSITION_SUPPORTED) CartImpactPose.release(slot)
+        if (Main.CART_RENDER_SUPPORTED) CartShoppingTurn.release(slot)
     }
 
     @JvmStatic

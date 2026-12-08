@@ -19,7 +19,7 @@ internal object CartSpeedParity {
 
         // MP owners consume the server's NetworkPlayerAI walk/run scalars. The
         // server owns equipment and actions, but never runs the local cart animator.
-        if (!Main.CART_SYNC_SUPPORTED || !CartSteeringHooks.canControlHeldCart(player) ||
+        if (!CartMotionSync.supportsMovement(true) || !CartSteeringHooks.canControlHeldCart(player) ||
             player.isAiming() || player.isSneaking() || player.vehicle != null ||
             // NetworkCharacterAI.stopAction() retains the completed action object.
             player.isPerformingAnAction() || player.characterActions.isNotEmpty() ||
