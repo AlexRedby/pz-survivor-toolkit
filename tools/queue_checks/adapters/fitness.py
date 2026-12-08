@@ -14,7 +14,7 @@ from ..mod_selection import metadata, mod_ids
 from . import fitness_pending
 
 CASES = ['empty', 'queued', 'sequential', 'pending-cancel', 'pending-reorder', 'active-cancel',
-         'missing-dumbbell', 'exhaustion', 'closed-ui-restore', 'burpees-30', 'squats-30', 'late-exhaustion', 'active-cancel-restore', 'pickup-cancel-restore', 'placement-cancel-restore', 'empty-restore', 'multi-storage', 'multi-storage-closed', 'storage-walk-away', 'storage-peer-pickup']
+         'get-up-cancel', 'missing-dumbbell', 'exhaustion', 'closed-ui-restore', 'burpees-30', 'squats-30', 'late-exhaustion', 'active-cancel-restore', 'pickup-cancel-restore', 'placement-cancel-restore', 'empty-restore', 'multi-storage', 'multi-storage-closed', 'storage-walk-away', 'storage-peer-pickup']
 PROJECT = Path(__file__).resolve().parents[3]
 MODS = mod_ids(metadata(PROJECT / 'SurvivorQoL-selected.ini')['Mods'])
 SCENARIO_ACTIONS = {'fitness-ui': {
@@ -39,7 +39,7 @@ def definitions():
     return {'fitness': {'status': 'ready', 'clients': 2, 'default_mods': list(MODS),
         'scenario_actions': SCENARIO_ACTIONS,
         'cases': [dict(id=case, producer='fitness-ui', capability='effect', kinds=['mp'] if case=='storage-peer-pickup' else ['sp', 'mp'],
-                       languages=['EN', 'RU'], modes=['native', 'toolkit']) for case in CASES]}}
+                       languages=['EN', 'RU'], modes=['toolkit'] if case == 'get-up-cancel' else ['native', 'toolkit']) for case in CASES]}}
 
 
 def validate(selection):
@@ -82,6 +82,7 @@ def validate(selection):
     languages = selection.get('languages')
     if (type(cases) is not list or not cases or cases != [case for case in CASES if case in cases]
             or kind not in ('sp', 'mp') or kind=='sp'and 'storage-peer-pickup'in cases or selection.get('mode') not in ('native', 'toolkit')
+            or selection['mode'] == 'native' and 'get-up-cancel' in cases
             or type(clients) is not int or clients != (2 if kind == 'mp' else 1)
             or (languages not in (['EN'], ['RU']) if kind == 'sp' else languages != ['EN', 'RU'])
             or selection.get('mods') != mods or selection.get('options', {}).get('world_template')
@@ -208,12 +209,12 @@ def _exhaustion_without_training(before, after):
 RESTORATION_CASES = ('active-cancel-restore', 'pickup-cancel-restore', 'placement-cancel-restore')
 ACTIVE_CANCEL_CASES = ('active-cancel', 'active-cancel-restore')
 EARLY_CANCEL_CASES = ('pickup-cancel-restore', 'placement-cancel-restore')
-IMMEDIATE_CASES = ('empty', 'empty-restore', 'active-cancel', 'burpees-30', 'squats-30', 'late-exhaustion', 'multi-storage', 'multi-storage-closed', *RESTORATION_CASES)
+IMMEDIATE_CASES = ('empty', 'empty-restore', 'active-cancel', 'get-up-cancel', 'burpees-30', 'squats-30', 'late-exhaustion', 'multi-storage', 'multi-storage-closed', *RESTORATION_CASES)
 BORROWED_CASES = ('closed-ui-restore', 'empty-restore', *RESTORATION_CASES)
 
 
 def _expected_exercises(case, mode):
-    if case == 'exhaustion' or mode == 'toolkit' and case in ('pending-cancel', 'missing-dumbbell', *EARLY_CANCEL_CASES):
+    if case == 'exhaustion' or mode == 'toolkit' and case in ('pending-cancel', 'get-up-cancel', 'missing-dumbbell', *EARLY_CANCEL_CASES):
         return []
     if case in ('multi-storage', 'multi-storage-closed'):
         return ['bicepscurl']
@@ -742,6 +743,20 @@ def _case(case, row, prep, receipt, selection, mutation=None):
             issues.append('Fitness exhaustion changed training effects or decreased XP: ' + case)
     if not _matches(command, expected_fields):
         issues.append('Fitness menu/timing/control observations differ: ' + case)
+    if case == 'get-up-cancel':
+        witness = command.get('getUpCancel')
+        before_tail = command.get('beforeTail')
+        if (not _matches(command.get('getUpProducer'), dict(kind='ISSitOnGround', request='ISQueueActionsAction', tailId=items['tail']))
+                or not _matches(witness, dict(kind='ISWaitWhileGettingUp', stage='preparation', started=True,
+                                              sitting=True, forceGetUp=True, tailId=items['tail'], cleanupPending=True))
+                or not _same(witness.get('inventory'), prep['inventory'])
+                or not _matches(before_tail, dict(callback='ISBaseTimedAction.begin', inventory=prep['inventory']))
+                or not _matches(command.get('getUpTail'), dict(id=items['tail'], independent=True, sitting=False))
+                or not _exhaustion_without_training(prep['before'], receipt.get('clinical'))):
+            issues.append('Fitness active native get-up, pending restoration and exact reader boundary differ: ' + case)
+        if mp and not _matches(receipt.get('tailStart'), dict(id=items['tail'], kind='Base.BookFirstAid1',
+                callback='ISReadABook.serverStart', workouts=0, observerActive=False, inventory=prep['inventory'])):
+            issues.append('Fitness get-up cancellation lacks the authoritative independent reader start')
     if case in ('missing-dumbbell', 'exhaustion'):
         if (not _matches(command, {'mutationObserved': True, 'mutation': mutation}) or not isinstance(mutation, dict)
                 or not _matches(mutation, dict(case=case, removed=items['dumbbell'] if case == 'missing-dumbbell' else False))
@@ -1254,6 +1269,7 @@ def verify(root, selection, catalog):
             sequentialVerified=not problems and case=='sequential', waitingCancelVerified=not problems and case=='pending-cancel' and selection['mode']=='toolkit',
             independentMoveVerified=not problems and case=='pending-reorder' and selection['mode']=='toolkit',
             activeCancelVerified=not problems and case in ('active-cancel', 'active-cancel-restore'), missingItemVerified=not problems and case=='missing-dumbbell',
+            getUpCancelVerified=not problems and case=='get-up-cancel',
             nativeTailCancelledVerified=not problems and selection['mode']=='native' and case in ACTIVE_CANCEL_CASES,
             independentTailPreservedVerified=not problems and not (selection['mode']=='native' and case in (*ACTIVE_CANCEL_CASES, 'late-exhaustion')),
             restoreVerified=not problems and case in (*BORROWED_CASES, 'multi-storage', 'multi-storage-closed')

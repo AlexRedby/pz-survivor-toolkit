@@ -27,7 +27,7 @@ local function minutes()
 end
 local function multiCase(id)return id=='multi-storage'or id=='multi-storage-closed'end
 local function exerciseForCase(id)return (id=='burpees-30'or id=='late-exhaustion')and 'burpees'or (id=='missing-dumbbell'or F.borrowedCase(id)or multiCase(id))and 'bicepscurl'or 'squats'end
-local function immediate(id)return id=='empty'or id=='empty-restore'or id=='active-cancel'or id=='burpees-30'or id=='squats-30'or id=='late-exhaustion'or F.restorationCase(id)or multiCase(id)or negativeCase(id)end
+local function immediate(id)return id=='empty'or id=='empty-restore'or id=='active-cancel'or id=='get-up-cancel'or id=='burpees-30'or id=='squats-30'or id=='late-exhaustion'or F.restorationCase(id)or multiCase(id)or negativeCase(id)end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()end
 -- Retain the exact workout after it stops being the head. Native removal and
@@ -98,6 +98,16 @@ assert(T.ActionQueueLifecycle.registerObserver('fitness-independent-tail',{start
      snapshot=command.negativeBeforeTail,timestampMS=getTimestampMs()}
    else command.oldTailStarted=true end
   end
+ end
+ if command and state and case()=='get-up-cancel'and action==tail then
+  assert(command.getUpCancel and not command.getUpTail and getmetatable(action)==ISReadABook
+   and action.character==state.player and action.item:getID()==state.ids.items.tail,
+   'reader started without a single get-up cancellation')
+  for _,member in ipairs(queue().queue)do
+   assert(member.toolkitQueueOperation~=state.getUpToken,'reader started before the cancelled Fitness group retired')
+  end
+  command.getUpTail={id=action.item:getID(),independent=true,sitting=action.character:isSitting()}
+  command.beforeTail={inventory=F.inventory(action.character),callback='ISBaseTimedAction.begin'}
  end
  if not command or not state or not F.borrowedCase(case())then return end
  if action.Type=='ISEquipWeaponAction'and getmetatable(action)==ISEquipWeaponAction and action.character==state.player
@@ -445,10 +455,24 @@ local function dispatch()
  if multiCase(id)then command.multiStarts={}end
  if negativeCase(id)then command.negativeBefore=negative().snapshot(state.player,state.ids.negativeStorage)end
  if not immediate(id)then front=read(state.items.front)end
+ local sit
+ if id=='get-up-cancel'then
+  require 'TimedActions/ISSitOnGround'
+  assert(empty()and not state.player:isSitting(),'get-up requires a standing actor and an empty native queue')
+  sit=ISSitOnGround:new(state.player)
+  ISTimedActionQueue.add(sit)
+ end
  local first=enqueue(exerciseForCase(id))
  if id=='sequential'then enqueue('pushups')end
  if F.borrowedCase(id)then command.propEquipObserved=false;command.returnCount=0;command.returnStarts={};command.recoveryStarts={} end
  tail=read(state.items.tail)
+ if sit then
+  local q=queue()
+  assert(q.queue[1]==sit and q:indexOf(sit)<q:indexOf(first)and q:indexOf(first)<q:indexOf(tail),
+   'get-up requires native sit, Fitness request and independent reader in order')
+  state.getUpToken=assert(first.toolkitQueueOperation)
+  command.getUpProducer={kind=sit.Type,request=first.Type,tailId=state.ids.items.tail}
+ end
  if id=='late-exhaustion'then
   command.tailInitiallyQueued=queue():indexOf(tail)~=-1
   command.tailPagesAtRequest=state.player:getAlreadyReadPages(state.items.tail:getFullType())
@@ -487,6 +511,22 @@ local function observe()
  if negativeCase(case())then negative().observeWalk(state)end
  if case()=='exhaustion'and command.mutationObserved then player:getStats():set(CharacterStat.ENDURANCE,.01)end
  O.sample(current)
+ if case()=='get-up-cancel'and not command.getUpCancel and current and current.Type=='ISWaitWhileGettingUp'
+  and current:isStarted()and player:isSitting()and player:getVariableBoolean('forceGetUp')then
+  local q=queue()
+  assert(q.current==current and current.character==player and current.toolkitQueueOperation==state.getUpToken
+   and T.ActionQueueFitness.isManaged(current),'native get-up does not belong to this Fitness request')
+  local cleanup
+  for _,member in ipairs(q.queue)do
+   if member.toolkitQueueOperation==state.getUpToken and member.toolkitFitnessStage=='cleanup'then cleanup=member end
+  end
+  assert(cleanup and q:indexOf(cleanup)<q:indexOf(tail),'pending Fitness restoration or independent reader missing')
+  command.getUpCancel={kind=current.Type,stage=current.toolkitFitnessStage,started=current:isStarted(),sitting=player:isSitting(),
+   forceGetUp=player:getVariableBoolean('forceGetUp'),inventory=F.inventory(player),tailId=state.ids.items.tail,
+   cleanupPending=not cleanup:isStarted()}
+  cancel(current,'started native get-up cancellation rejected')
+  assert(q:indexOf(tail)~=-1,'get-up cancellation removed the independent reader')
+ end
  if F.borrowedCase(case())and current and current.Type=='ISInventoryTransferAction'and current.item
   and current.item:getID()==state.ids.items.dumbbell and current.srcContainer==state.items.bag:getItemContainer()
   and current.destContainer==player:getInventory()and current:isStarted()and current:getJobDelta()>0 then
@@ -618,7 +658,9 @@ local function finishCase()
  if negativeCase(case())then command.negativeFinal=negative().snapshot(state.player,state.ids.negativeStorage)end
  command.clientCurrentExerciseCleared=not getPlayer():getFitness():getCurrentExe()
  local problem
- if native and (case()=='active-cancel'or case()=='active-cancel-restore')then
+ if case()=='get-up-cancel'and (not command.getUpCancel or state.player:isSitting())then
+  problem='native-get-up-stage-not-proved'
+ elseif native and (case()=='active-cancel'or case()=='active-cancel-restore')then
   command.nativeTailPagesAtFinish=state.player:getAlreadyReadPages(state.items.tail:getFullType())
   if receipt.tailRead or command.beforeTail or receipt.tailStart then problem='native-explicit-cancel-retained-tail'end
  elseif case()=='late-exhaustion'then

@@ -42,7 +42,8 @@ Events.OnClientCommand.Add(function(module,command,player,args)
   end
   assert(player:getUsername()==actor,'UI craft actor identity differs')
   if command=='Prepare'then
-   assert(not state,'UI craft already prepared');player:setGhostMode(true);state=Fixture.prepare(player,args.case,previous);previous=nil
+   assert(not state,'UI craft already prepared');player:setGhostMode(true)
+   state=Fixture.prepare(player,args.case,previous,config.options and config.options.cook_strict_cancel_pending==true);previous=nil
    local ids=Fixture.descriptor(state);descriptor=ids;print('[CRAFT_UI_TEST] PREPARED '..JSON.encode(ids))
    sendServerCommand(player,module,'Prepared',ids)
    observePrepared()

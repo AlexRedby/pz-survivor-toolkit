@@ -51,6 +51,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.107
+
+- Adapt the Project Cook ingredient and return integration to 1.4.15, including exact item selection in expanded ingredient slots.
+- Restore the reviewed CleanUI inventory selection hooks for tool and clothing restoration on 2.10.9.
+- Bind CleanUI Wear validation to the originating action and require the live root item for Wear effect checks.
+
 ### 0.2.106
 
 - Add Action Queue controls for reviewed Neat Crafting steps, including input pickup, pending jobs and stopping an ordinary batch after its current craft.
@@ -2185,6 +2191,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.25
+
+- Keep food ageing in large collapsed stacks working with CleanUI 2.10.9.
 
 ### 0.2.24
 

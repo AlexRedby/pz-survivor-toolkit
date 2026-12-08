@@ -21,7 +21,7 @@ SOURCES = {
     'client/Neat_Crafting/NC_CraftActionPanel.lua': 'd059c49a7f7f3d1dc09b4583ebed2b00ae8667d7155525a27954c667a898f430',
     'client/Neat_Crafting/NC_VanillaInputTransfer.lua': '1a52a453f68d4a7777860c2eee06e4f3dbb574188abcccf1004b980d829d330f',
     'client/Neat_Crafting/NC_ReturnToPlace.lua': '8989f28e0bdebe9f410be546772b681ac49ba25903e7aee0281ea7db96d6f08f',
-    'shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua': '3e5fe075b52175b1b106ec6ad0f4027fce8095b56cdc64a78c27a10dfc8b8215',
+    'shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua': '0a9eb12be8fc90ecbfee4a4f55edb99c0601f11a10f13fd60eb55162c9fc4088',
 }
 
 
@@ -69,6 +69,9 @@ class NeatNativeReturnTests(unittest.TestCase):
 
     def test_server_constructor_fields_and_exact_id_replacement(self):
         self.lua.globals().placementFields()
+
+    def test_explicit_native_rejection_preserves_placement_hint(self):
+        self.lua.globals().placementRejection()
 
     def test_start_handcraft_single_all_off_creates_action_only_after_native_barrier(self):
         self.lua.globals().singleCraftBarrier()

@@ -950,7 +950,7 @@ print('server role barrier passed')
         raw = []
         for index, case in enumerate(cases):
             count, base = craft_ui.COUNTS[case], 100 + index * 100
-            if case == craft_ui.EVOLVED_CASE:
+            if case in (craft_ui.EVOLVED_CASE, craft_ui.STRICT_EVOLVED_CASE):
                 prep = dict(case=case, bags=[base + 10, base + 11], book=base + 12,
                             base=dict(id=base, kind='Base.Bowl'),
                             ingredient=dict(id=base + 1, kind='Base.Tomato', hunger=-.12),
@@ -968,6 +968,28 @@ print('server role barrier passed')
                            sourceMethodsUnchanged=True, callbackClass='PJCK_EvoPanel', sourceDeferred=True,
                            sourceVerified=True, tokensGrouped=enabled, tailIndependent=True, tailProgress=True,
                            returnsBeforeRead=True, selectedDishId=dish['id'])
+                if case == craft_ui.STRICT_EVOLVED_CASE:
+                    rival = dict(id=base - 1, kind='Base.Tomato', hunger=-.12)
+                    prep['rival'] = rival
+                    receipt['rival'] = dict(rival, sourceCount=1, totalCount=1)
+                    receipt['spice'].update(totalCount=1, sourceCount=1, hunger=-.005)
+                    dish['spices'] = []
+                    selected = dict(displayItemId=base + 1, preferredItemId=base + 1, strictInstance=True, groupKey='tomatoes')
+                    row.update(requested=1, actions=1, actionInputIds=[base + 1], progressIds=[1], nativeDurations=[100],
+                               rivalSlotId=base - 1, plusButtonNative=True, cookButtonNative=True,
+                               plusCook=dict(selected, selectedCount=1, recipeUse=6, baseItemHandling='return_source',
+                                             cookButtonVisible=True, cookButtonEnabled=True),
+                               requestProvenance=[dict(selected, panelType='Ingredient')])
+                    if self.selection.get('options', {}).get('cook_strict_cancel_pending'):
+                        prep['blocker'] = base + 13
+                        receipt['blocker'] = dict(id=prep['blocker'], read=True)
+                        receipt['base'].update(totalCount=1, sourceCount=1)
+                        receipt['ingredient']['hunger'] = -.12
+                        receipt.update(dishes=[], outputIds=[], outputs=0)
+                        row.update(actions=0, actionInputIds=[], progressIds=[], nativeDurations=[], selectedDishId=base,
+                                   returnsBeforeRead=False,
+                                   cancelProof=dict(blockerId=prep['blocker'], tailId=prep['book'], members=3,
+                                                    pending=True, operationRetired=True, tailRetained=True))
                 row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
                 rows.append(row)
                 continue
@@ -1116,6 +1138,38 @@ print('server role barrier passed')
                 self.assertTrue(self.verify((rows, raw))['issues'])
         rows, raw = self.evidence()
         raw[1][1]['ingredient']['hunger'] = -.01
+        self.assertTrue(self.verify((rows, raw))['issues'])
+
+    def test_expanded_slot_requires_same_physical_id_through_request_and_authority(self):
+        self.selection.update(kind='mp', cases=[craft_ui.STRICT_EVOLVED_CASE], options={'mp_host': True})
+        craft_ui.validate(self.selection)
+        self.assertEqual(self.verify()['issues'], [])
+        for change in ('logical-request', 'wrong-physical-id', 'rival-spent', 'rival-not-returned'):
+            rows, raw = self.evidence()
+            row, receipt = rows[1], raw[1][1]
+            if change == 'logical-request':
+                row['requestProvenance'][0]['strictInstance'] = False
+            elif change == 'wrong-physical-id':
+                row['actionInputIds'] = [receipt['rival']['id']]
+            else:
+                receipt['rival'].update(**({'hunger': -.06} if change == 'rival-spent' else {'sourceCount': 0}))
+                row['rival'] = copy.deepcopy(receipt['rival'])
+            with self.subTest(change=change):
+                self.assertTrue(self.verify((rows, raw))['issues'])
+
+    def test_expanded_slot_cancellation_protects_both_readers_and_source_items(self):
+        self.selection.update(kind='mp', cases=[craft_ui.STRICT_EVOLVED_CASE],
+                              options={'mp_host': True, 'cook_strict_cancel_pending': True})
+        craft_ui.validate(self.selection)
+        self.assertEqual(self.verify()['issues'], [])
+        for field in ('pending', 'operationRetired', 'tailRetained'):
+            rows, raw = self.evidence()
+            rows[1]['cancelProof'][field] = False
+            with self.subTest(field=field):
+                self.assertTrue(self.verify((rows, raw))['issues'])
+        rows, raw = self.evidence()
+        raw[1][1]['ingredient']['hunger'] = -.06
+        rows[1]['ingredient'] = raw[1][1]['ingredient']
         self.assertTrue(self.verify((rows, raw))['issues'])
 
     def test_evolved_native_deviations_remain_failed_controls(self):

@@ -33,23 +33,25 @@ import zombie.inventory.InventoryItem;
 import zombie.inventory.ItemContainer;
 import zombie.network.GameClient;
 import zombie.network.GameServer;
-import zombie.network.fields.character.PlayerID;
+import zombie.network.fields.character.ConnectionPlayer;
 import zombie.network.fields.ContainerID;
 import zombie.network.packets.ItemTransactionPacket;
 
 /** Disposable exact-request reply loss and opt-in competing physical move fixtures. */
 public final class Main {
-    private static final Map<String,String> SOURCES = Map.of(
-        "zombie/network/GameClient", "99d1778ab2c2627ddcbc04fdbb435461289c3c3075c96cf70eae5c216193352b",
-        "zombie/inventory/ItemContainer", "a2ac7dd6235f91255dc57b91419a2c8609bdb105214cddf7fb445b70507b6f96",
-        "zombie/network/GameServer", "308ee5247dc8bba4df2283d40d753c6839497767b9342a4adeea60e7c08cfacc",
-        "zombie/GameTime", "ec030ac26790d8c06712c3e1d5935bb29cc816ac3b6f1ea55b06ebeccb7e7125",
-        "zombie/core/TransactionManager", "4a0f649f5e55edd13eff7d6788934fbec49e0073901609e1c12731fc47d7481d",
-        "zombie/core/Transaction", "107b0a554cc46d1015398ff283a2e48faf02efbc44adf12854f66394ee2487b6",
-        "zombie/network/packets/ItemTransactionPacket", "41608a6690d16cb0ac202a4a3196b2b0851dadb935bca2b1d9a0a3e501791e83",
-        "zombie/network/fields/ContainerID", "d7ef29f65c423135d70f829a1381b9e32ce06d68f87ae49de1980bfcf7c0244b",
-        "zombie/network/fields/character/PlayerID", "d40d1b745a70ad3bf562c15765b9f46a117ecb48aeeabf05597ce646a73e0b56",
-        "zombie/core/raknet/UdpConnection", "9c9bb471ff0c3dccdd0e52a3bb3c770327d02f0ad262187f950e660b2730e763");
+    private static final Map<String,String> SOURCES = Map.ofEntries(
+        Map.entry("zombie/network/GameClient", "25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb"),
+        Map.entry("zombie/inventory/ItemContainer", "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3"),
+        Map.entry("zombie/network/GameServer", "efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf"),
+        Map.entry("zombie/GameTime", "521cd059ae06c7f63de2ed2069f0b9bc5aaadabfbd712f01043678b49a01cf47"),
+        Map.entry("zombie/core/TransactionManager", "fafb0528b0fa7e664a8e440a8d10a2fca40cde46c1dfd711ca36caab93cb5508"),
+        Map.entry("zombie/core/Transaction", "7d114ae5008c978aea646b2508c9f644d1791b782e8c83747395efffc439a78a"),
+        Map.entry("zombie/core/Transaction$TransactionEntry", "e3ff05f0965b36dd7b72464ee0cdd3dbd79218df2bf580cb559ad3acd50c26b5"),
+        Map.entry("zombie/network/packets/ItemTransactionPacket", "696ef78beba003df4d30bea4dccd680314f978c236462050a5451360aac91493"),
+        Map.entry("zombie/network/fields/ContainerID", "3123bde915f47f58fa81fb0f49fc1768efcb4db45749fe0d97c4c52dbc731bc0"),
+        Map.entry("zombie/network/fields/character/ConnectionPlayer", "de2a38e738bc7fb888c04432e6a9290d52e7393b43485364c297cb5bf476252b"),
+        Map.entry("zombie/network/fields/character/Player", "8042efcd5036116a3b0e3550334f9a68c871870619ac03958696f8959c8e6c05"),
+        Map.entry("zombie/core/raknet/UdpConnection", "9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622"));
     private static final String MANAGER = "zombie/core/TransactionManager";
     private static final String TRANSACTION = "zombie/core/Transaction";
     private static final WeakHashMap<UdpConnection,History> SERVER_HISTORIES = new WeakHashMap<>();
@@ -88,8 +90,8 @@ public final class Main {
     }
     private static TransactionState state(Transaction tx) { return get(tx,"state",(TransactionState)null); }
     private static Byte transactionId(Transaction tx) { return get(tx,"id",(Byte)null); }
-    private static IsoPlayer owner(Transaction tx) {
-        PlayerID player=get(tx,"playerId",(PlayerID)null);
+    static IsoPlayer owner(Transaction tx) {
+        ConnectionPlayer player=get(tx,"player",(ConnectionPlayer)null);
         return player==null ? null : player.getPlayer();
     }
     private static List<?> entries(Transaction tx) { return get(tx,"entries",(List<?>)null); }
@@ -683,7 +685,9 @@ public final class Main {
         "inventory","ipairs","instanceof","InventoryItem","items",2.0,1.0,"getContainer","luautils","walkToContainer",
         "isHumanCorpse","ISTimedActionQueue","add","ISGrabCorpseItem","new","ISInventoryTransferUtil","newInventoryTransferAction"};
     private static final Object[] GRAB_WRAPPER_CONSTANTS={6.0,"kind","player",1.0,"chr","getSpecificPlayer",2.0,"records",
-        "pcall","ipairs","enqueued","equip","action","accepted",true,"pending","finished",null,"error",0.0,"unpack","n"};
+        "pcall","ipairs","enqueued","equip","action","accepted",true,"pending","getPlayerNum","actor","primary",0.0,
+        "secondary","any","serial","twoHands","PZSurvivorToolkit","ActionQueueGeneratorReturn","handRequested",
+        "finished",null,"error","unpack","n"};
     private static boolean closureFile(LuaClosure closure,String filename) {
         if (closure==null || closure.prototype==null || closure.prototype.filename==null) return false;
         String path=closure.prototype.filename.replace('\\','/');
@@ -763,7 +767,7 @@ public final class Main {
     private static int grabKind(Object value) {
         if (!(value instanceof LuaClosure closure)) return 0;
         if (directGrab(closure)) return 1;
-        if (grabShape(closure,"ActionQueueTidyIntent.lua","replacement",0,13,GRAB_WRAPPER_CONSTANTS)) return 2;
+        if (grabShape(closure,"ActionQueueTidyIntent.lua","replacement",0,14,GRAB_WRAPPER_CONSTANTS)) return 2;
         if (grabShape(closure,"ItemRetentionUI.lua","wrapper",1,4,GRAB_RETENTION_CONSTANTS)) return 3;
         return 0;
     }

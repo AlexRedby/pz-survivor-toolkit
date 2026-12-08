@@ -18,7 +18,7 @@ local records = {}
 local classes, installed = {}, {}
 local owners = {}
 local craftOwners = {}
-local projectCookConfig
+local projectCookConfig, projectCookLoaded
 local nativeXuiMethods = ISXuiSkinFunctions and {
     xuiRecalculateLayout = ISXuiSkinFunctions.xuiRecalculateLayout,
     xuiRootElement = ISXuiSkinFunctions.xuiRootElement,
@@ -45,14 +45,14 @@ local projectCookActionSources = {
 local projectCookBalanceSources = {
     {"client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua", 1237225249},
     {"client/Project_Cook/PJCK_UIScale.lua", 3677332251},
-    {"client/Project_Cook/PJCK_Config.lua", 1755033152},
+    {"client/Project_Cook/PJCK_Config.lua", 1297387998},
     {"client/Project_Cook/PJCK_Viewport.lua", 2709113929},
     projectCookActionSources[2],
 }
 -- UI transition proof is optional; an updated panel must not disable cooking/return producers.
 local projectCookFirstAdditionSources = {
-    {"client/Project_Cook/EvolvedRecipePanel/PJCK_InputPanel.lua", 3323057587},
-    {"client/Project_Cook/EvolvedRecipePanel/PJCK_CookingInfo.lua", 726762453},
+    {"client/Project_Cook/EvolvedRecipePanel/PJCK_InputPanel.lua", 1031226708},
+    {"client/Project_Cook/EvolvedRecipePanel/PJCK_CookingInfo.lua", 2354990907},
 }
 local sourceFiles = {
     SaucedCartsTransfers = {
@@ -80,9 +80,12 @@ local sourceFiles = {
     },
     Neat_Crafting = {{"client/Neat_Crafting/NC_CraftActionPanel.lua", 2203522815}},
     Project_Cook = {
-        {"client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua", 253384307},
-        {"client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua", 286152189},
-        {"client/Project_Cook/PJCK_Config.lua", 2629049005},
+        -- Evolved producers are independent of the HandCraftPanel edit contract.
+        {"client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua", 541547440},
+        {"client/Project_Cook/PJCK_Config.lua", 1297387998},
+        {"client/Project_Cook/PJCK_Viewport.lua", 2709113929},
+        {"client/Project_Cook/PJCK_CookingEligibility.lua", 1236437746},
+        {"client/Project_Cook/Compatibility/PJCK_Compat.lua", 1142525278},
         projectCookActionSources[1],
         projectCookActionSources[2],
         {"shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua", 2430144672},
@@ -416,6 +419,12 @@ local function ownerUnchanged(id)
         if not projectCookConfig or PJCK_Config ~= projectCookConfig.owner then return false end
         for name, callback in pairs(projectCookConfig.methods) do
             if PJCK_Config[name] ~= callback then return false end
+        end
+        for name, owner in pairs(projectCookLoaded or {}) do if _G[name] ~= owner then return false end end
+        -- Unreviewed external group providers keep native execution without edit authority.
+        if PJCK_Compat then
+            for _ in pairs(PJCK_Compat._groupProfileProviders or {}) do return false end
+            for _ in pairs(PJCK_Compat._groupProfileProviderOrder or {}) do return false end
         end
     end
     if id == "WashFix" and washWalkHelper then
@@ -829,6 +838,20 @@ local function loadSource(id, module, eventName)
     return true
 end
 
+local function captureCookEvolved()
+    for _, source in ipairs({{PJCK_EvoPanel, "PJCK_EvoPanel.lua"},
+        {PJCK_CookingEligibility, "PJCK_CookingEligibility.lua"}, {PJCK_Compat, "PJCK_Compat.lua"}}) do
+        if type(source[1]) ~= "table" then return false end
+        for name, callback in pairs(source[1]) do
+            if type(callback) == "function" and name ~= "derive" and not Proof.closure(callback, source[2]) then return false end
+        end
+    end
+    projectCookLoaded = {PJCK_EvoPanel = PJCK_EvoPanel, PJCK_FrozenCooking = PJCK_FrozenCooking,
+        PJCK_EvolvedSpiceGuard = PJCK_EvolvedSpiceGuard, PJCK_CookingEligibility = PJCK_CookingEligibility,
+        PJCK_Compat = PJCK_Compat}
+    return true
+end
+
 local function normalizeCookBase(panel, invalidate)
     if not ownerUnchanged("Project_Cook") or not instanceUnchanged(panel, PJCK_EvoPanel)
         or not panel.player or panel.player:isDead() then return end
@@ -878,7 +901,7 @@ local function installCookFirstAddition()
         end
         return true
     end
-    input.canAddItem = function(self, item, ...)
+    input.canAddItem = function(self, item, strictInstance, ...)
         local panel = self and self.EvoPanel
         local cookingInfo = panel and panel.cookingInfoPanel
         if PJCK_InputPanel ~= input or PJCK_CookingInfo ~= info or PJCK_EvoPanel ~= evo
@@ -887,13 +910,14 @@ local function installCookFirstAddition()
             or not instanceUnchanged(cookingInfo, info) or cookingInfo.EvoPanel ~= panel
             or not panel.player or panel.player:isDead()
             or not ((self.panelType == "Ingredient" and panel.ingredientsPanel == self)
-                or (self.panelType == "Seasoning" and panel.seasoningsPanel == self)) then return original(self, item, ...) end
+                or (self.panelType == "Seasoning" and panel.seasoningsPanel == self)) then return original(self, item, strictInstance, ...) end
         local recipe, baseItem = panel:getRecipe(), panel:getBaseItem()
         if not recipe or not baseItem or cookingInfo:isNeedWater(baseItem, recipe)
-            or not transition(cookingInfo, baseItem, recipe) then return original(self, item, ...) end
+            or not transition(cookingInfo, baseItem, recipe) then return original(self, item, strictInstance, ...) end
         -- Keep the reviewed source's native availability and portion/group checks.
         if not panel:isUsableForRecipe(item, recipe, self.panelType)
-            or panel:getGroupUseCapacity(item, self.panelType) <= panel:getSelectedGroupCount(item) then return false end
+            or panel:getGroupUseCapacity(item, self.panelType) <= panel:getSelectedGroupCount(item)
+            or strictInstance and panel:getProjectedInstanceRemaining(item, self.panelType) <= 0 then return false end
         -- A new recipe can inherit contained labels from its base (for example, sliced bread).
         -- Only NEW pending additions occupy the single request allowed before the native result exists.
         return #panel:getPreCookItems("Ingredient") + #panel:getPreCookItems("Seasoning") < 1
@@ -1062,59 +1086,56 @@ function Compat.install()
         pcall(require, "Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction")
     end
     if getActivatedMods and getActivatedMods():contains("Project_Cook") and not PJCK_CraftActionPanel
-        and not verified("Project_Cook") and verified("Project_Cook",projectCookBalanceSources)
+        and verified("Project_Cook",projectCookBalanceSources)
         and pcall(require,"Project_Cook/HandCraftPanel/PJCK_CraftActionPanel") then
         ready.Project_Cook_Balance=installCookBalance(PJCK_CraftActionPanel)
     end
     for _, owner in ipairs({
         {"Neat_Crafting", "NC_CraftActionPanel", "Neat_Crafting/NC_CraftActionPanel"},
-        {"Project_Cook", "PJCK_CraftActionPanel", "Project_Cook/HandCraftPanel/PJCK_CraftActionPanel"},
     }) do
         if not installed[owner[1]] and getActivatedMods and getActivatedMods():contains(owner[1]) then
             installed[owner[1]] = true
-            if not _G[owner[2]] and verified(owner[1])
-                and (owner[1] ~= "Project_Cook" or captureProjectCookConfig()) and pcall(require, owner[3]) then
+            if not _G[owner[2]] and verified(owner[1]) and pcall(require, owner[3]) then
                 local class = _G[owner[2]]
-                if class and owner[1] == "Project_Cook" then
-                    installCookBalance(class)
-                end
                 if class then craftOwners[owner[2]] = {class = class, methods = snapshot(class)}; ready[owner[1]] = true end
-                if owner[1] == "Project_Cook" and not PJCK_EvoPanel then
-                    ready.Project_Cook = false
-                    classes.Project_Cook = {}
-                    if pcall(require, "Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction")
-                        and loadSource("Project_Cook", "Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel") then
-                        ready.Project_Cook = true
-                        for _, name in ipairs({"addIngredients", "returnBaseItemToOriginalContainer", "queueBaseItemReturn", "setBaseItem"}) do
-                            local callback = PJCK_EvoPanel[name]
-                            PJCK_EvoPanel[name] = function(self, ...)
-                                if not instanceUnchanged(self, PJCK_EvoPanel) then return callback(self, ...) end
-                                return Operations.run(function(...) return scoped({id = "Project_Cook", owner = self}, callback, self, ...) end, ...)
-                            end
-                        end
-                        local refresh, resolve = PJCK_EvoPanel.setContainers, PJCK_EvoPanel.resolveCurrentBaseItem
-                        local getter, inputs, invalidate = PJCK_EvoPanel.getBaseItem, PJCK_EvoPanel.getInputList, PJCK_EvoPanel.invalidateInputCaches
-                        if Proof.closure(refresh, "PJCK_EvoPanel.lua") and Proof.closure(resolve, "PJCK_EvoPanel.lua")
-                            and Proof.closure(getter, "PJCK_EvoPanel.lua") and Proof.closure(inputs, "PJCK_EvoPanel.lua")
-                            and Proof.closure(invalidate, "PJCK_EvoPanel.lua") then
-                            PJCK_EvoPanel.setContainers = function(self, ...)
-                                normalizeCookBase(self, invalidate)
-                                return refresh(self, ...)
-                            end
-                            PJCK_EvoPanel.resolveCurrentBaseItem = function(self, preferPlayerInventory, ...)
-                                if preferPlayerInventory == true then normalizeCookBase(self, invalidate) end
-                                return resolve(self, preferPlayerInventory, ...)
-                            end
-                            PJCK_EvoPanel.getBaseItem = function(self, ...)
-                                normalizeCookBase(self, invalidate)
-                                return getter(self, ...)
-                            end
-                            PJCK_EvoPanel.getInputList = function(self, ...)
-                                normalizeCookBase(self, invalidate)
-                                return inputs(self, ...)
-                            end
-                        end
-                    end
+            end
+        end
+    end
+    if getActivatedMods and getActivatedMods():contains("Project_Cook") and not PJCK_EvoPanel
+        and verified("Project_Cook") and captureProjectCookConfig() then
+        ready.Project_Cook = false
+        classes.Project_Cook = {}
+        if pcall(require, "Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction")
+            and loadSource("Project_Cook", "Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel")
+            and captureCookEvolved() then
+            ready.Project_Cook = true
+            for _, name in ipairs({"addIngredients", "returnBaseItemToOriginalContainer", "queueBaseItemReturn", "setBaseItem"}) do
+                local callback = PJCK_EvoPanel[name]
+                PJCK_EvoPanel[name] = function(self, ...)
+                    if not instanceUnchanged(self, PJCK_EvoPanel) then return callback(self, ...) end
+                    return Operations.run(function(...) return scoped({id = "Project_Cook", owner = self}, callback, self, ...) end, ...)
+                end
+            end
+            local refresh, resolve = PJCK_EvoPanel.setContainers, PJCK_EvoPanel.resolveCurrentBaseItem
+            local getter, inputs, invalidate = PJCK_EvoPanel.getBaseItem, PJCK_EvoPanel.getInputList, PJCK_EvoPanel.invalidateInputCaches
+            if Proof.closure(refresh, "PJCK_EvoPanel.lua") and Proof.closure(resolve, "PJCK_EvoPanel.lua")
+                and Proof.closure(getter, "PJCK_EvoPanel.lua") and Proof.closure(inputs, "PJCK_EvoPanel.lua")
+                and Proof.closure(invalidate, "PJCK_EvoPanel.lua") then
+                PJCK_EvoPanel.setContainers = function(self, ...)
+                    normalizeCookBase(self, invalidate)
+                    return refresh(self, ...)
+                end
+                PJCK_EvoPanel.resolveCurrentBaseItem = function(self, preferPlayerInventory, ...)
+                    if preferPlayerInventory == true then normalizeCookBase(self, invalidate) end
+                    return resolve(self, preferPlayerInventory, ...)
+                end
+                PJCK_EvoPanel.getBaseItem = function(self, ...)
+                    normalizeCookBase(self, invalidate)
+                    return getter(self, ...)
+                end
+                PJCK_EvoPanel.getInputList = function(self, ...)
+                    normalizeCookBase(self, invalidate)
+                    return inputs(self, ...)
                 end
             end
         end
@@ -1233,7 +1254,7 @@ function Compat.install()
         end
         owners[id] = {}
         for _, target in ipairs(id == "WashFix" and {WS, WMI_Clean} or id == "NeatUI_Equipment" and {NEQ_Dresser, NEQ_AttachAction}
-            or id == "Project_Cook" and {PJCK_EvoPanel, PJCK_FrozenCooking, PJCK_EvolvedSpiceGuard} or {}) do
+            or id == "Project_Cook" and {PJCK_EvoPanel, PJCK_FrozenCooking, PJCK_EvolvedSpiceGuard, PJCK_CookingEligibility, PJCK_Compat} or {}) do
             if target then owners[id][#owners[id] + 1] = {target = target, methods = snapshot(target)} end
         end
     end

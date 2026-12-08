@@ -38,8 +38,9 @@ PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
 FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, *BATCH_CANCEL_CASES]
 EVOLVED_CASE = 'cook-evolved-return'
+STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
-EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE]
+EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE, STRICT_EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
 CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES
 COUNTS = {case: 3 if case == BATCH_LATER_CASE else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
@@ -57,11 +58,13 @@ FAILURE_OBSERVATIONS = {'interrupted', 'interruptionProgress', 'outcomeTrace', '
 EVOLVED_RECEIPT_KEYS = {'bags', 'base', 'ingredient', 'spice', 'dishes', 'outputIds', 'outputs', 'bookId', 'tailRead'}
 EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds', 'nativeDurations', 'cookingLevel',
                         'sourceMethodsUnchanged', 'callbackClass', 'sourceDeferred', 'sourceVerified', 'tokensGrouped', 'nativeEffectsOnly',
-                        'tailIndependent', 'tailProgress', 'returnsBeforeRead', 'selectedDishId',
+                        'tailIndependent', 'tailProgress', 'returnsBeforeRead', 'selectedDishId', 'requestProvenance', 'rival', 'rivalSlotId',
                         'fluidCapacity', 'waterAmount', 'recipeUse', 'dispatchMethod', 'inputObservations', 'slotGeometry', 'basePickupNative', 'originalBaseSource', 'ingredientTransfers', 'originalIngredientSource', 'baseTransferTrace', 'originalBaseWorld', 'plusButtonNative', 'cookButtonNative', 'preCookRequests', 'floorObservations', 'plusCook'}
 
 
-def _receipt_keys(case):
+def _receipt_keys(case, cancel_pending=False):
+    if case == STRICT_EVOLVED_CASE:
+        return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
     if case in EVOLVED_CASES:
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
@@ -94,8 +97,11 @@ def _evolved_prepared(prep):
         from .craft_ui_water import prepared
         return prepared(prep)
     base = prep.get('base')
+    strict = prep.get('case') == STRICT_EVOLVED_CASE
+    blocker = [prep['blocker']] if strict and 'blocker' in prep else []
     if (set(prep) != {'case', 'bags', 'book', 'base', 'ingredient', 'spice', 'baselineDishIds', 'cookingLevel'}
-            or prep.get('case') != EVOLVED_CASE or type(prep.get('cookingLevel')) is not int
+            | ({'rival'} if strict else set()) | ({'blocker'} if blocker else set())
+            or prep.get('case') not in (EVOLVED_CASE, STRICT_EVOLVED_CASE) or type(prep.get('cookingLevel')) is not int
             or not 0 <= prep['cookingLevel'] <= 10 or not craft._ids(prep.get('bags'), 2)
             or not craft._ids(prep.get('baselineDishIds')) or type(prep.get('book')) is not int
             or type(base) is not dict or set(base) != {'id', 'kind'}
@@ -103,8 +109,10 @@ def _evolved_prepared(prep):
             or not _food_meta(prep.get('ingredient'), 'Base.Tomato', -.12)
             or not _food_meta(prep.get('spice'), 'Base.Pepper', -.005)):
         return False
+    if strict and (not _food_meta(prep['rival'], 'Base.Tomato', -.12) or prep['rival']['id'] >= prep['ingredient']['id']):
+        return False
     return craft._ids(prep['bags'] + [prep['book'], base['id'], prep['ingredient']['id'], prep['spice']['id']]
-                      + prep['baselineDishIds'])
+                      + prep['baselineDishIds'] + ([prep['rival']['id']] if strict else []) + blocker)
 
 
 def _evolved_case(selection, row, prep, receipt):
@@ -114,23 +122,31 @@ def _evolved_case(selection, row, prep, receipt):
     issues, enabled = [], selection['mode'] == 'toolkit'
     if not _evolved_prepared(prep):
         return ['Craft UI evolved preparation identity/portion differs'], None
-    ids = [prep['ingredient']['id'], prep['spice']['id']]
+    strict = prep['case'] == STRICT_EVOLVED_CASE
+    cancel_pending = selection.get('options', {}).get('cook_strict_cancel_pending') is True
+    if cancel_pending != ('blocker' in prep):
+        return ['Craft UI cancellation preparation differs from the selected scenario'], None
+    ids = [prep['ingredient']['id']] if strict else [prep['ingredient']['id'], prep['spice']['id']]
+    count = len(ids)
+    if cancel_pending:
+        ids = []
     level, durations = row.get('cookingLevel'), row.get('nativeDurations')
-    if (not craft._matches(row, dict(requested=2, actions=2, actionInputIds=ids, progressIds=[1, 2],
+    if (not craft._matches(row, dict(requested=count, actions=len(ids), actionInputIds=ids, progressIds=list(range(1, len(ids) + 1)),
                                     sourceMethodsUnchanged=True, callbackClass='PJCK_EvoPanel', sourceDeferred=True,
                                     sourceVerified=True, tokensGrouped=enabled, tailIndependent=True))
-            or type(level) is not int or level != prep['cookingLevel'] or type(durations) is not list or len(durations) != 2
+            or type(level) is not int or level != prep['cookingLevel'] or type(durations) is not list or len(durations) != len(ids)
             or any(not _number(duration) or duration != 100 - level * 2.5 for duration in durations)):
         issues.append('Craft UI evolved native UI/action/progress/grouping proof differs')
-    keys = EVOLVED_RECEIPT_KEYS
-    if (set(receipt) != keys | {'case'} or receipt.get('case') != EVOLVED_CASE
+    keys = _receipt_keys(prep['case'], cancel_pending)
+    if (set(receipt) != keys | {'case'} or receipt.get('case') != prep['case']
             or not craft._matches(row, {key: receipt.get(key) for key in keys})):
         issues.append('Craft UI evolved authority differs from client')
     expected_shape = craft._matches(row, dict(bags=prep['bags'], bookId=prep['book']))
     base, ingredient, spice, dishes = (row.get(key) for key in ('base', 'ingredient', 'spice', 'dishes'))
     for value, expected, fields in [
-        (base, dict(id=prep['base']['id']), {'id', 'totalCount'}),
-        (spice, dict(id=prep['spice']['id'], kind='Base.Pepper'), {'id', 'kind', 'totalCount'}),
+        (base, dict(id=prep['base']['id']), {'id', 'totalCount'} | ({'sourceCount'} if cancel_pending else set())),
+        (spice, dict(id=prep['spice']['id'], kind='Base.Pepper'),
+         {'id', 'kind', 'totalCount'} | ({'sourceCount', 'hunger'} if strict else set())),
         (ingredient, dict(id=prep['ingredient']['id'], kind='Base.Tomato'),
          {'id', 'kind', 'hunger', 'sourceCount', 'rootCount', 'totalCount'})]:
         if (type(value) is not dict or set(value) != fields or not craft._matches(value, expected)
@@ -156,7 +172,11 @@ def _evolved_case(selection, row, prep, receipt):
                 expected_shape = False
     if not expected_shape:
         issues.append('Craft UI evolved exact effect/endpoint envelope differs')
-    owned = prep['bags'] + [prep['book'], prep['base']['id']] + ids + prep['baselineDishIds']
+    owned = prep['bags'] + [prep['book'], prep['base']['id'], prep['ingredient']['id'], prep['spice']['id']] + prep['baselineDishIds']
+    if strict:
+        owned.append(prep['rival']['id'])
+    if cancel_pending:
+        owned.append(prep['blocker'])
     if not craft._ids(owned + (output_ids if craft._ids(output_ids) else [])):
         issues.append('Craft UI evolved dish is not a new unique replacement identity')
     if (type(row.get('tailRead')) is not bool or type(row.get('tailProgress')) is not bool
@@ -164,15 +184,43 @@ def _evolved_case(selection, row, prep, receipt):
             or row.get('returnsBeforeRead') is True and row.get('tailRead') is not True
             or type(row.get('selectedDishId')) is not int):
         issues.append('Craft UI evolved reader/selection observations differ')
-    effect = (expected_shape and outputs == 1 and base['totalCount'] == 0 and spice['totalCount'] == 0
+    if strict:
+        ingredient_id, rival_id = prep['ingredient']['id'], prep['rival']['id']
+        plus, requests = row.get('plusCook'), row.get('requestProvenance')
+        selected = dict(displayItemId=ingredient_id, preferredItemId=ingredient_id, strictInstance=True)
+        if (not craft._matches(row, dict(rivalSlotId=rival_id, plusButtonNative=True, cookButtonNative=True))
+                or not craft._matches(plus, dict(**selected, selectedCount=1, recipeUse=6, baseItemHandling='return_source',
+                                                  cookButtonVisible=True, cookButtonEnabled=True))
+                or not isinstance(requests, list) or len(requests) != 1
+                or not isinstance(plus.get('groupKey'), str) or not plus['groupKey']
+                or not craft._matches(requests[0], dict(**selected, groupKey=plus['groupKey'], panelType='Ingredient'))):
+            issues.append('Craft UI expanded-slot physical request differs before native execution')
+        unchanged = (craft._matches(row.get('rival'), dict(id=rival_id, kind='Base.Tomato', sourceCount=1, totalCount=1))
+                     and _number(row['rival'].get('hunger')) and abs(row['rival']['hunger'] - prep['rival']['hunger']) < .00001
+                     and craft._matches(spice, dict(totalCount=1, sourceCount=1)) and _number(spice.get('hunger'))
+                     and abs(spice['hunger'] - prep['spice']['hunger']) < .00001)
+    else:
+        unchanged = expected_shape and spice['totalCount'] == 0
+    effect = (expected_shape and unchanged and outputs == 1 and base['totalCount'] == 0
               and ingredient['totalCount'] == 1 and ingredient['sourceCount'] == 1
               and abs(ingredient['hunger'] - (prep['ingredient']['hunger'] + .06 * (1 - .03 * prep['cookingLevel']))) < .00001
               and dishes[0]['sourceCount'] == 1 and dishes[0]['extras'] == ['Base.Tomato']
-              and dishes[0]['spices'] == ['Base.Pepper'])
+              and dishes[0]['spices'] == ([] if strict else ['Base.Pepper']))
+    if cancel_pending:
+        proof = row.get('cancelProof')
+        cancelled = (craft._matches(proof, dict(blockerId=prep['blocker'], tailId=prep['book'], pending=True,
+                                                 operationRetired=True, tailRetained=True))
+                     and type(proof.get('members')) is int and proof['members'] > 0
+                     and craft._matches(row.get('blocker'), dict(id=prep['blocker'], read=True)))
+        effect = (expected_shape and unchanged and cancelled and outputs == 0
+                  and craft._matches(base, dict(totalCount=1, sourceCount=1))
+                  and craft._matches(ingredient, dict(totalCount=1, sourceCount=1, rootCount=0))
+                  and abs(ingredient['hunger'] - prep['ingredient']['hunger']) < .00001
+                  and row.get('selectedDishId') == prep['base']['id'])
     reason = ('native-evolved-effect-differs' if not effect else 'native-independent-tail-not-preserved'
               if row.get('tailRead') is False else 'native-returns-not-before-tail'
-              if row.get('returnsBeforeRead') is False else None)
-    if effect and row.get('selectedDishId') != output_ids[0]:
+              if not cancel_pending and row.get('returnsBeforeRead') is False else None)
+    if effect and not cancel_pending and row.get('selectedDishId') != output_ids[0]:
         issues.append('Craft UI evolved selected dish differs from authority replacement')
     if not craft._matches(row, dict(status='failed' if reason else 'passed', reason=reason)):
         issues.append('Craft UI evolved observed status differs')
@@ -184,7 +232,7 @@ def _evolved_case(selection, row, prep, receipt):
 def definitions():
     return {'craft-ui': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
                          'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
-                                    'kinds': ['mp'] if case in JOINED_CASES else ['sp', 'mp'],
+                                    'kinds': ['mp'] if case in JOINED_CASES or case == STRICT_EVOLVED_CASE else ['sp', 'mp'],
                                     'languages': ['EN', 'RU'] if case in JOINED_CASES else ['EN'],
                                     'modes': ['toolkit'] if case in PREPARATION_CASES else ['native', 'toolkit'],
                                     **({'clients': 2, 'actor': 'client2'} if case in JOINED_CASES else {})}
@@ -211,6 +259,11 @@ def validate(selection):
         raise ValueError('Neat stock profile requires native controls or the Toolkit preparation edit without P4')
     if (set(cases).intersection(PLACED_CASES) or set(cases).intersection(PREPARATION_CASES)) and options.get('neat_stock_returns') is not True:
         raise ValueError('Neat placement and preparation edit cases require the stock Neat profile')
+    if STRICT_EVOLVED_CASE in cases and (selection['kind'] != 'mp' or options.get('mp_host') is not True):
+        raise ValueError('Expanded Project Cook ingredients require a real menu Host')
+    if 'cook_strict_cancel_pending' in options and (options['cook_strict_cancel_pending'] is not True
+            or cases != [STRICT_EVOLVED_CASE] or selection['mode'] != 'toolkit'):
+        raise ValueError('Pending Project Cook cancellation requires only the strict case and enabled Toolkit')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'
                 or selection.get('clients') != 2 or selection.get('languages') != ['EN', 'RU']
@@ -1188,6 +1241,7 @@ def verify(root, selection, catalog):
     text, authority = logs['client1'], logs['server' if selection['kind'] == 'mp' else 'client1']
     records, raw = events(text), _authority(authority)
     cases, enabled = selection['cases'], selection['mode'] == 'toolkit'
+    cancel_pending = selection.get('options', {}).get('cook_strict_cancel_pending') is True
     results = [row for row in records if row['event'] == 'case']
     if not complete(selection, 'client1', text):
         issues.append('Missing or duplicate craft UI completion marker')
@@ -1223,6 +1277,10 @@ def verify(root, selection, catalog):
             if case in EVOLVED_CASES:
                 retained = prep['baselineDishIds']
                 owned = prep['bags'] + [prep['book'], prep['base']['id'], prep['ingredient']['id'], prep['spice']['id']]
+                if case == STRICT_EVOLVED_CASE:
+                    owned.append(prep['rival']['id'])
+                    if cancel_pending:
+                        owned.append(prep['blocker'])
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
@@ -1245,10 +1303,11 @@ def verify(root, selection, catalog):
             output_ids += row['outputIds']
             if case not in EVOLVED_CASES:
                 cleanup_ids.update(row['outputIds'])
-        outcomes.append(dict(actor='client1', case=case, outcome={key: row.get(key) for key in _receipt_keys(case) | (EVOLVED_OBSERVATIONS if case in EVOLVED_CASES else set()) | (FAILURE_OBSERVATIONS if case in FAILURE_CASES else set()) | (POOL_OBSERVATIONS if case in POOL_CASES else set()) | {
+        outcomes.append(dict(actor='client1', case=case, outcome={key: row.get(key) for key in _receipt_keys(case, cancel_pending) | (EVOLVED_OBSERVATIONS if case in EVOLVED_CASES else set()) | (FAILURE_OBSERVATIONS if case in FAILURE_CASES else set()) | (POOL_OBSERVATIONS if case in POOL_CASES else set()) | {
             'requested', 'actions', 'progressIds', 'callbackClass', 'callbacksUnchanged', 'callbackSafe',
             'nativeDuration', 'localDeferrals', 'sharedPerformCount', 'sharedCompleteCount', 'ownerIdle',
             'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds',
+            *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
             *({'placementClient'} if case in PLACED_CASES else set()),

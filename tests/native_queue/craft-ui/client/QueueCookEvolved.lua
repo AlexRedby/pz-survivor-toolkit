@@ -235,10 +235,12 @@ function Evolved.dispatchPlusCook(input,info,panel,run)
  local ok,problem=pcall(add,slot)
  scroll:removeChild(slot)
  assert(ok,problem)
- local selected=panel:getPreCookItems();assert(#selected==1,'real plus did not select exactly one logical use')
+ local selected=panel:getPreCookItems();assert(#selected==1,'real plus did not select exactly one use')
  local request=selected[1]
  assert(request.groupKey==info.groupKey and request.panelType=='Ingredient'and request.recipeCompatible==true
-  and request.recipeUse==10 and request.displayItem and request.displayItem:getID()==run.ids.ingredient.id,
+  and request.strictInstance==run.strict
+  and request.preferredItemId==(run.strict and run.ids.ingredient.id or nil)
+  and request.recipeUse==run.recipeUse and request.displayItem and request.displayItem:getID()==run.ids.ingredient.id,
   'real plus changed its selected ingredient request contract')
  assert(#queue(run.player).queue==before,'real plus unexpectedly queued physical cooking work')
  assert(basePanel.updateButtonsVisibility==PJCK_BaseItem.updateButtonsVisibility,'real Cook visibility callback differs')
@@ -246,6 +248,7 @@ function Evolved.dispatchPlusCook(input,info,panel,run)
  assert(basePanel.cookButton:getIsVisible()and basePanel.cookButton.enable,'real Cook button is unavailable after plus')
  run.plusCook={addCallback=tostring(add),cookCallback=tostring(cook),selectedCount=#selected,
   groupKey=request.groupKey,displayItemId=request.displayItem:getID(),recipeUse=request.recipeUse,
+  strictInstance=request.strictInstance,preferredItemId=request.preferredItemId or -1,
   baseItemHandling=PJCK_Config.get().baseItemHandling,cookButtonVisible=basePanel.cookButton:getIsVisible(),
   cookButtonEnabled=basePanel.cookButton.enable,plusTimestampMs=getTimestampMs()}
  run.plusCallback=add;run.cookCallback=cook;run.baseCookPanel=basePanel
@@ -256,12 +259,55 @@ function Evolved.dispatchPlusCook(input,info,panel,run)
  assert(#panel:getPreCookItems()==0,'real Cook did not consume its logical selection')
  return geometry
 end
+local function strictSlot(run,ingredient)
+ local panel=run.panel
+ local input=assert(panel.ingredientsPanel)
+ local rival=assert(BaseFixture.resolveIngredient(run.state.root,run.ids.rival))
+ local group=panel:getItemGroupKey(ingredient)
+ assert(group==panel:getItemGroupKey(rival)and rival:getID()<ingredient:getID()
+  and panel:getItemStatusRatio(rival)==panel:getItemStatusRatio(ingredient),
+  'strict fixture must select against the native group tie-break')
+ input:updateList()
+ assert(input:toggleStackGroup(group,true),'real ingredient group did not expand')
+ local chosen,other
+ for _,entry in ipairs(input.scrollView.dataSource)do
+  if entry.pjckStackKind=='instance'and entry.groupKey==group then
+   if entry.pjckItemId==ingredient:getID()then chosen=entry end
+   if entry.pjckItemId==rival:getID()then other=entry end
+  end
+ end
+ assert(chosen and other and chosen.usableCount==1 and other.usableCount==1,
+  'both real expanded slots must offer usable physical ingredients')
+ run.rivalId=rival:getID()
+ return input,chosen
+end
+local function cancelPending(run)
+ local q=queue(run.player)
+ local token=assert(run.command.toolkitQueueOperation)
+ local members={}
+ for index=2,#q.queue-1 do
+  local action=q.queue[index]
+  assert(action.toolkitQueueOperation==token and not action.action and not action:isStarted(),
+   'cooking group started or lost ownership while waiting')
+  assert(PZSurvivorToolkit.ActionQueueDefinitions.inspect(action),'pending cooking member has no reviewed source')
+  members[#members+1]=action
+ end
+ assert(q.current==run.blocker and q.queue[1]==run.blocker and q.queue[#q.queue]==run.tail and #members>0,
+  'cooking group did not remain between the independent readers')
+ local accepted,reason=PZSurvivorToolkit.ActionQueue.cancelOperation(q,run.command,members)
+ assert(accepted,'exact unstarted Project Cook cancellation rejected: '..tostring(reason))
+ assert(#q.queue==2 and q.queue[1]==run.blocker and q.queue[2]==run.tail and token.toolkitCancelled==true,
+  'cancellation did not remove precisely the unstarted cooking group')
+ run.cancelProof={blockerId=run.state.blocker:getID(),tailId=run.ids.book,members=#members,
+  pending=true,operationRetired=true,tailRetained=true}
+end
 function Evolved.start(player,state,ids,enabled,nativeEffectsOnly)
  assert(not nativeEffectsOnly or ids.case=='cook-water-soup'or ids.case=='cook-water-stew',
   'native cooking effect qualification requires a root water-pot case')
  local run={player=player,state=state,ids=ids,enabled=enabled,nativeEffectsOnly=nativeEffectsOnly==true,
   tokensGrouped=enabled,actions={},seen={},progress={},durations={},snapshots={}}
  run.floor=ids.case=='cook-water-stew-floor-plus'
+ run.strict=ids.rival~=nil
  run.buttons=run.floor
  run.water=waterCase(ids.case);run.beans=ids.case=='cook-water-stew-beans'or run.buttons
  run.world=ids.case=='cook-water-soup-world'or run.beans
@@ -407,9 +453,35 @@ function Evolved.continueStart(run)
   end
   assert(panel:getRecipe()==recipe and info.item:getID()==ingredient:getID(),'native slot changed selected recipe or ingredient')
   run.dispatchMethod=run.buttons and 'PJCK_ItemSlot.onAddButton+PJCK_BaseItem.onCook'or 'PJCK_ItemSlot.onMouseDoubleClick'
+ elseif run.strict then
+  if ids.blocker then
+   assert(run.enabled and state.blocker and #queue(player).queue==0,'pending edit fixture must start with an empty Toolkit queue')
+   run.blocker=ISReadABook:new(player,state.blocker)
+   assert(run.blocker.minutesPerPage==2.0 and run.blocker.maxTime>1,'blocking reader duration differs')
+   ISTimedActionQueue.add(run.blocker)
+  end
+  local input,slot=strictSlot(run,ingredient)
+  run.slotGeometry=Evolved.dispatchPlusCook(input,slot,panel,run)
  else
   panel:addIngredients({ingredient,spice},recipe,base)
  end
+ -- Inspect the native normalized request before the queue executes it.
+ run.requestProvenance={}
+ for _,action in ipairs(queue(player).queue)do
+  local args=action.Type=='ISQueueActionsAction'and action.args
+  local sequence,entry=args and args[1],args and args[2]
+  if sequence and sequence.panel==panel and entry and entry.groupKey then
+   local isIngredient=entry.groupKey==panel:getItemGroupKey(ingredient)
+   local expected=isIngredient and ingredient or spice
+   assert(entry.groupKey==panel:getItemGroupKey(expected)and entry.strictInstance==run.strict
+    and (entry.preferredItemId==expected:getID()or not run.strict and entry.preferredItemId==nil),
+    'native queued request changed the selected physical or logical ownership')
+   run.requestProvenance[#run.requestProvenance+1]={groupKey=entry.groupKey,panelType=entry.panelType,
+    strictInstance=entry.strictInstance,preferredItemId=entry.preferredItemId or -1,displayItemId=expected:getID()}
+   if run.strict then run.command=action end
+  end
+ end
+ assert(#run.requestProvenance==((run.water or run.strict)and 1 or 2),'native normalized request provenance missing')
  observeInputs(run,'queued')
  run.command=run.command or assert(queue(player).queue[1],'real EvoPanel did not queue cooking')
  run.tail=ISReadABook:new(player,state.book)
@@ -417,6 +489,7 @@ function Evolved.continueStart(run)
  ISTimedActionQueue.add(run.tail)
  if enabled and not run.nativeEffectsOnly then assert(run.command.toolkitQueueOperation and run.tail.toolkitQueueOperation~=run.command.toolkitQueueOperation,
   'evolved reader operation not independent')end
+ if run.blocker then cancelPending(run)end
  run.dispatched=true
  return run
 end
@@ -493,7 +566,8 @@ function Evolved.observe(run)
   end
   if action.Type=='ISAddItemInRecipe'and action.recipe==run.recipe and not run.seen[action]then
    local id=action.usedItem:getID()
-   assert(id==run.ids.ingredient.id or not run.water and id==run.ids.spice.id,'evolved selected an unrelated ingredient')
+   assert(id==run.ids.ingredient.id or not run.water and not run.strict and id==run.ids.spice.id,
+    'evolved selected an unrelated ingredient')
    observeInputs(run,'add-ingredient')
    run.seen[action]=true;run.actions[#run.actions+1]=action
    local duration=action:getDuration()
@@ -516,6 +590,10 @@ function Evolved.observe(run)
  end
  if run.tail and current==run.tail and run.tail:isStarted()and run.tail:getJobDelta()>0 then
   run.tailProgress=true
+  if run.cancelProof then
+   assert(#q.queue==1,'cancelled cooking continued into the independent reader')
+   return
+  end
   if run.returnsBeforeRead==nil then
    local base=run.panel:resolveCurrentBaseItem(true)
    local source=run.state.root:getItemById(run.ids.bags[1]):getItemContainer()
@@ -527,7 +605,12 @@ function Evolved.observe(run)
    local resultSource=run.water and run.state.root or source
    run.returnsBeforeRead=base and base:getFullType()==run.outputType and base:getContainer()==resultSource
     and (consumed and not ingredient or not consumed and ingredient and ingredient:getContainer()==ingredientSource)
-    and (run.water and spice and spice:getContainer()==spiceSource or not run.water and not spice)or false
+    and ((run.water or run.strict)and spice and spice:getContainer()==spiceSource or not run.water and not run.strict and not spice)or false
+   if run.strict then
+    local rival=BaseFixture.resolveIngredient(run.state.root,run.ids.rival)
+    run.returnsBeforeRead=run.returnsBeforeRead and rival~=nil and rival:getContainer()==spiceSource
+     and math.abs(rival:getHungChange()-run.ids.rival.hunger)<0.00001
+   end
    observeInputs(run,'independent-tail')
   end
  end
@@ -544,14 +627,28 @@ function Evolved.finish(run,authority)
  local dish=authority.dishes[1]
  local expectedHunger=run.ids.ingredient.hunger+run.recipeUse/100*(1-0.03*run.ids.cookingLevel)
  local consumed=run.water and expectedHunger>=-0.0200001
- local expected=authority.outputs==1 and authority.base.totalCount==0 and authority.spice.totalCount==(run.water and 1 or 0)
+ local expected=authority.outputs==1 and authority.base.totalCount==0 and authority.spice.totalCount==((run.water or run.strict)and 1 or 0)
   and authority.ingredient.totalCount==(consumed and 0 or 1)and authority.ingredient.sourceCount==(consumed and 0 or 1)
   and math.abs(authority.ingredient.hunger-(consumed and 0 or expectedHunger))<0.00001
   and dish and dish.kind==run.outputType and dish.sourceCount==(run.water and 0 or 1)and dish.totalCount==1
   and #dish.extras==1 and dish.extras[1]==run.ids.ingredient.kind
   and (run.water and dish.rootCount==1 and #dish.spices==0 and authority.spice.sourceCount==1
    and math.abs(authority.spice.hunger-run.ids.spice.hunger)<0.00001
-   or not run.water and #dish.spices==1 and dish.spices[1]=='Base.Pepper')
+   or run.strict and dish.rootCount==0 and #dish.spices==0 and authority.spice.sourceCount==1
+   or not run.water and not run.strict and #dish.spices==1 and dish.spices[1]=='Base.Pepper')
+ if run.strict then expected=expected and authority.rival.totalCount==1 and authority.rival.sourceCount==1
+  and math.abs(authority.rival.hunger-run.ids.rival.hunger)<0.00001
+  and math.abs(authority.spice.hunger-run.ids.spice.hunger)<0.00001 end
+ if run.cancelProof then
+  expected=authority.outputs==0 and authority.base.totalCount==1 and authority.base.sourceCount==1
+   and authority.ingredient.sourceCount==1 and authority.ingredient.rootCount==0 and authority.ingredient.totalCount==1
+   and math.abs(authority.ingredient.hunger-run.ids.ingredient.hunger)<0.00001
+   and authority.rival.totalCount==1 and authority.rival.sourceCount==1
+   and math.abs(authority.rival.hunger-run.ids.rival.hunger)<0.00001
+   and authority.spice.totalCount==1 and authority.spice.sourceCount==1
+   and math.abs(authority.spice.hunger-run.ids.spice.hunger)<0.00001
+   and authority.blocker.read and authority.tailRead and run.tailProgress and #run.actions==0
+ end
  if run.floor then expected=expected and authority.base.rootCount==0 and authority.base.worldCount==0
  elseif run.world then expected=expected and authority.base.rootCount==0 and authority.base.sourceCount==0
   and authority.base.sourceItemCount==(run.beans and 1 or 0)end
@@ -559,11 +656,11 @@ function Evolved.finish(run,authority)
   and authority.ingredient.rootCount==0 and authority.ingredient.kind=='Base.DriedWhiteBeans'
   and #run.ingredientTransfers==2 and run.ingredientTransfers[1].pickup and run.ingredientTransfers[2].returned end
  local reason=not expected and 'native-evolved-effect-differs'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not run.returnsBeforeRead and 'native-returns-not-before-tail'or nil
+  or not run.cancelProof and not run.returnsBeforeRead and 'native-returns-not-before-tail'or nil
  local value={event='case',id=run.ids.case,status=reason and 'failed'or 'passed',reason=reason,
-  requested=run.water and 1 or 2,actions=#run.actions,actionInputIds=inputs,progressIds=progress,nativeDurations=values(run.durations),
+  requested=(run.water or run.strict)and 1 or 2,actions=#run.actions,actionInputIds=inputs,progressIds=progress,nativeDurations=values(run.durations),
   cookingLevel=run.player:getPerkLevel(Perks.Cooking),sourceMethodsUnchanged=unchanged,
-  callbackClass='PJCK_EvoPanel',sourceDeferred=run.sourceDeferred,sourceVerified=run.sourceVerified,tokensGrouped=run.tokensGrouped,
+  callbackClass='PJCK_EvoPanel',requestProvenance=run.requestProvenance,sourceDeferred=run.sourceDeferred,sourceVerified=run.sourceVerified,tokensGrouped=run.tokensGrouped,
   tailIndependent=not run.enabled or run.tail.toolkitQueueOperation~=run.command.toolkitQueueOperation,
   tailProgress=run.tailProgress==true,returnsBeforeRead=run.returnsBeforeRead==true,selectedDishId=selected and selected:getID()or -1}
  if run.nativeEffectsOnly then value.nativeEffectsOnly=true end
@@ -574,6 +671,12 @@ function Evolved.finish(run,authority)
  end
  if run.world then value.basePickupNative=true;value.originalBaseSource=run.ids.base.source end
  if run.beans then value.ingredientTransfers=run.ingredientTransfers;value.originalIngredientSource=run.ids.ingredient.source end
+ if run.strict then
+  value.plusCook=run.plusCook;value.rivalSlotId=run.rivalId
+  value.plusButtonNative=run.plusCallback==PJCK_ItemSlot.onAddButton
+  value.cookButtonNative=run.cookCallback==PJCK_BaseItem.onCook and run.baseCookPanel.cookButton.onclick==run.cookCallback
+  value.cancelProof=run.cancelProof
+ end
  if run.buttons then
   value.plusButtonNative=run.plusCallback==PJCK_ItemSlot.onAddButton
   value.cookButtonNative=run.cookCallback==PJCK_BaseItem.onCook and run.baseCookPanel.cookButton.onclick==run.cookCallback

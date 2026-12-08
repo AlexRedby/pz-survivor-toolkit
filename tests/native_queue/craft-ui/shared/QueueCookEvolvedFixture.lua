@@ -1,6 +1,7 @@
 -- Authority for the final real Project Cook evolved-recipe case.
 local Fixture={}
-function Fixture.isCase(case)return case=='cook-evolved-return'or case=='cook-water-soup'or case=='cook-water-stew'or case=='cook-water-soup-world'or case=='cook-water-stew-beans'or case=='cook-water-stew-floor-plus'end
+function Fixture.isCase(case)return case=='cook-evolved-return'or case=='cook-evolved-strict'or case=='cook-water-soup'or case=='cook-water-stew'or case=='cook-water-soup-world'or case=='cook-water-stew-beans'or case=='cook-water-stew-floor-plus'end
+local function waterCase(case)return case~='cook-evolved-return'and case~='cook-evolved-strict'end
 local function dishType(case)
  return (case=='cook-water-soup'or case=='cook-water-soup-world')and 'Base.PotOfSoupRecipe'or (case=='cook-water-stew'or case=='cook-water-stew-beans'or case=='cook-water-stew-floor-plus')and 'Base.PotOfStew'or 'Base.Salad'
 end
@@ -94,7 +95,7 @@ function Fixture.resolveIngredient(root,metadata)
   or count(root,metadata.id)+(source and count(source,metadata.id)or 0)~=1 then return nil,source end
  return item,source
 end
-function Fixture.prepare(player,case)
+function Fixture.prepare(player,case,cancelPending)
  local root=player:getInventory()
  local state={player=player,case=case,root=root,bags={},baselineDishIds={},cookingLevel=player:getPerkLevel(Perks.Cooking)}
  if case=='cook-water-stew-floor-plus'then
@@ -107,7 +108,7 @@ function Fixture.prepare(player,case)
  table.sort(state.baselineDishIds)
  local sources={}
  for i=1,2 do local bag=assert(root:AddItem('Base.Bag_Schoolbag'));sources[i]=bag;state.bags[i]=bag:getID()end
- local water=case~='cook-evolved-return'
+ local water=waterCase(case)
  local baseSource,baseObject,baseSpec
  if case=='cook-water-soup-world'or case=='cook-water-stew-beans'or state.inputDispatch and not state.floorBase then baseSource,baseObject,baseSpec=worldBaseSource(player,case)end
  local base
@@ -140,6 +141,12 @@ function Fixture.prepare(player,case)
  end
  local beans=case=='cook-water-stew-beans'or state.inputDispatch
  local ingredient=assert((beans and baseSource or sources[2]:getItemContainer()):AddItem(beans and 'Base.DriedWhiteBeans'or 'Base.Tomato'))
+ if case=='cook-evolved-strict'then
+  local rival=assert(sources[2]:getItemContainer():AddItem('Base.Tomato'))
+  -- The group resolver uses the lower physical ID for equally intact items.
+  if rival:getID()>ingredient:getID()then ingredient,rival=rival,ingredient end
+  state.rival=meta(rival,true)
+ end
  state.ingredient=meta(ingredient,true)
  if beans then
   state.ingredient.source=baseSpec;state.ingredient.recipeUse=10
@@ -154,17 +161,25 @@ function Fixture.prepare(player,case)
  state.spice=meta(spice,true)
  local book=assert(root:AddItem('Base.BookCarpentry1'));state.book=book:getID()
  book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
+ local blocker
+ if cancelPending then
+  assert(state.rival,'pending cancellation must use the expanded ingredient case')
+  blocker=assert(root:AddItem('Base.BookFishing1'));state.blocker=blocker:getID()
+  blocker:setAlreadyReadPages(blocker:getNumberOfPages()-1)
+  player:setAlreadyReadPages(blocker:getFullType(),blocker:getNumberOfPages()-1)
+ end
  if isServer()then
   for _,bag in ipairs(sources)do sendAddItemToContainer(root,bag)end
   if baseObject then baseObject:transmitCompleteItemToClients();baseObject:transmitModData()
   elseif water and not state.floorBase then sendAddItemToContainer(root,base)end
   sendAddItemToContainer(root,book)
+  if blocker then sendAddItemToContainer(root,blocker)end
  end
  return state
 end
 function Fixture.descriptor(state)
  return {case=state.case,bags=state.bags,book=state.book,base=state.base,ingredient=state.ingredient,
-  spice=state.spice,baselineDishIds=state.baselineDishIds,cookingLevel=state.cookingLevel,
+  spice=state.spice,rival=state.rival,blocker=state.blocker,baselineDishIds=state.baselineDishIds,cookingLevel=state.cookingLevel,
   inputDispatch=state.inputDispatch,baselineWorldDishIds=state.baselineWorldDishIds}
 end
 function Fixture.resolve(player,ids)
@@ -213,9 +228,17 @@ function Fixture.resolve(player,ids)
     or math.abs(fluid:getAmount()-meta.waterAmount)>0.00001 then return waiting('fluid-'..tostring(fluid and fluid:getAmount())..':'..tostring(fluid and fluid:getCapacity())..':'..tostring(fluid and fluid:isPureFluid(Fluid.Water)))end
   end
  end
+ if ids.rival then
+  local rival=Fixture.resolveIngredient(root,ids.rival)
+  local bag=root:getItemById(ids.bags[2])
+  if not rival or rival:getContainer()~=bag:getItemContainer()or math.abs(rival:getHungChange()-ids.rival.hunger)>0.00001
+   then return waiting('rival-'..ids.rival.id)end
+ end
  local book=root:getItemById(ids.book);if not book then return waiting('book-'..ids.book)end
+ local blocker=ids.blocker and root:getItemById(ids.blocker)
+ if ids.blocker and (not blocker or blocker:getFullType()~='Base.BookFishing1')then return waiting('blocker-'..ids.blocker)end
  return {root=root,containers=containers,book=book,base=root:getItemById(ids.base.id)or floorBase or baseSource and baseSource:getItemById(ids.base.id),
-  baseSource=baseSource,baseObject=baseObject}
+  baseSource=baseSource,baseObject=baseObject,blocker=blocker}
 end
 function Fixture.verify(state)
  local root=state.root;local baseline={};local dishIds,dishes={},{}
@@ -267,9 +290,23 @@ function Fixture.verify(state)
   ingredient=ingredient,spice={id=state.spice.id,kind=state.spice.kind,totalCount=count(root,state.spice.id)},
   dishes=dishes,outputIds=dishIds,outputs=#dishIds,bookId=state.book,
   tailRead=book:getAlreadyReadPages()==book:getNumberOfPages()}
+ if state.rival then
+  local rival=Fixture.resolveIngredient(root,state.rival)
+  value.rival={id=state.rival.id,kind=state.rival.kind,hunger=rival and rival:getHungChange()or 0,
+   sourceCount=count(bags[2],state.rival.id),totalCount=conserved(state.rival.id)}
+  value.spice.sourceCount=count(bags[2],state.spice.id)
+  local spice=root:getItemById(state.spice.id)
+  value.spice.hunger=spice and spice:getHungChange()or 0
+ end
+ if state.blocker then
+  local blocker=root:getItemById(state.blocker)
+  if not blocker or blocker:getContainer()~=root or count(root,state.blocker)~=1
+   or blocker:getFullType()~='Base.BookFishing1' then return nil,'pending edit blocker identity changed'end
+  value.blocker={id=state.blocker,read=blocker:getAlreadyReadPages()==blocker:getNumberOfPages()}
+ end
  -- Host replication can trail client quiescence. Keep observed native deviations in a
  -- terminal receipt after a short settling period instead of inventing successful effects.
- local water=state.case~='cook-evolved-return'
+ local water=waterCase(state.case)
  if water then
   local spice=root:getItemById(state.spice.id)
   value.spice.sourceCount=count(bags[2],state.spice.id)
@@ -291,7 +328,19 @@ function Fixture.verify(state)
  local settled=#dishes==1 and dishes[1].sourceCount==(water and 0 or 1)
   and (not water or dishes[1].rootCount==1)and ingredient.sourceCount==(consumed and 0 or 1)
   and ingredient.totalCount==(consumed and 0 or 1)
-  and value.spice.totalCount==(water and 1 or 0)and value.base.totalCount==0 and value.tailRead
+  and value.spice.totalCount==((water or state.rival)and 1 or 0)and value.base.totalCount==0 and value.tailRead
+ if state.rival then settled=settled and value.rival.totalCount==1 and value.rival.sourceCount==1
+  and math.abs(value.rival.hunger-state.rival.hunger)<0.00001 end
+ if state.blocker then
+  local base=root:getItemById(state.base.id)
+  value.base.sourceCount=count(bags[1],state.base.id)
+  settled=#dishes==0 and base and base:getFullType()==state.base.kind and value.base.sourceCount==1
+   and value.base.totalCount==1 and ingredient.totalCount==1 and ingredient.sourceCount==1 and ingredient.rootCount==0
+   and math.abs(ingredient.hunger-state.ingredient.hunger)<0.00001 and value.rival.totalCount==1
+   and value.rival.sourceCount==1 and math.abs(value.rival.hunger-state.rival.hunger)<0.00001
+   and value.spice.sourceCount==1 and value.spice.totalCount==1 and math.abs(value.spice.hunger-state.spice.hunger)<0.00001
+   and value.tailRead and value.blocker.read
+ end
  if (state.case=='cook-water-stew-beans'or state.inputDispatch)and not state.floorBase then settled=settled and value.base.sourceItemCount==1
   and ingredient.rootCount==0 and math.abs(ingredient.hunger-(state.ingredient.hunger+0.10*(1-0.03*state.cookingLevel)))<0.00001 end
  state.verifySince=state.verifySince or getTimestampMs()

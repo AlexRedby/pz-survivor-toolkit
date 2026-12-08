@@ -1203,3 +1203,22 @@ function placementFields()
  assert(fresh.world and fresh.world.synced and not f.root.items[2]and not fresh.data.NeatCraftingReturnToPlace)
  assert(f.player.clears==0,'automatic replacement return cleared unrelated queue')
 end
+function placementRejection()
+ local f=fixture()
+ local origin=assert(NC_ReturnToPlace.getSavedOrigin(f.placed))
+ local ok,action=NC_ReturnToPlace.queueReturn(f.player,f.placed,origin,true)
+ assert(ok and action:isValid(),'expected a prepared native placement')
+ local complete=ISDropWorldItemAction.complete
+ local staleWorld={syncExtendedPlacement=function(self)self.synced=true end}
+ f.placed.world=staleWorld
+ ISDropWorldItemAction.complete=function()return false end
+ assert(action:complete()==false,'explicit native rejection was swallowed')
+ assert(f.root.items[f.placed:getID()]==f.placed and f.placed.world==staleWorld and not staleWorld.synced
+  and NC_ReturnToPlace.getSavedOrigin(f.placed)==origin,'rejected placement lost its item or recovery hint')
+ f.placed.world=nil
+ ISDropWorldItemAction.complete=function(self)complete(self)end
+ assert(action:complete()==nil and f.placed.world and f.placed.world.synced
+  and not f.root.items[f.placed:getID()] and not f.placed.data.NeatCraftingReturnToPlace,
+  'legacy nil completion lost precise placement')
+ ISDropWorldItemAction.complete=complete
+end

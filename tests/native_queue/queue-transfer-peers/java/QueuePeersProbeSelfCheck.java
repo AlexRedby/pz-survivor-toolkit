@@ -57,7 +57,8 @@ public final class QueuePeersProbeSelfCheck {
             "add","ISGrabCorpseItem","new","ISInventoryTransferUtil","newInventoryTransferAction"};
         env.rawset("ISInventoryPaneContextMenu",owner);
         Object[] wrapperConstants={6.0,"kind","player",1.0,"chr","getSpecificPlayer",2.0,"records","pcall","ipairs","enqueued","equip",
-            "action","accepted",true,"pending","finished",null,"error",0.0,"unpack","n"};
+            "action","accepted",true,"pending","getPlayerNum","actor","primary",0.0,"secondary","any","serial","twoHands",
+            "PZSurvivorToolkit","ActionQueueGeneratorReturn","handRequested","finished",null,"error","unpack","n"};
         Object[] retentionConstants={"onMoveItemsTo","select",2.0,1.0,"type","table","selectionAllowsStuck","filterTransfer"};
         var toolkit=new se.krka.kahlua.j2se.J2SEPlatform().newTable();
         var retained=new se.krka.kahlua.j2se.J2SEPlatform().newTable();
@@ -70,7 +71,7 @@ public final class QueuePeersProbeSelfCheck {
         toolkit.rawset("ItemRetention",retained); toolkit.rawset("InventoryTransferProtection",protection); env.rawset("PZSurvivorToolkit",toolkit);
         var retentionWrapper=originClosure("ItemRetentionUI.lua","wrapper",retentionConstants,4,env); retentionWrapper.prototype.numParams=1;
         var nativeGrab=originClosure("ISInventoryPaneContextMenu.lua","onGrabItems",nativeConstants,0,env);
-        var wrapper=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,13,env);
+        var wrapper=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,14,env);
         // Optional actual source compilation checks every pinned constant and
         // native compiler descriptor without running either source chunk.
         for (int i=0;i<Math.min(sources.length,4);i++) {
@@ -138,7 +139,7 @@ public final class QueuePeersProbeSelfCheck {
         check(Main.grabOriginal(wrapper,foreign)==null,"foreign captured owner accepted");
         cell(wrapper,1,"onGrabOneItems"); check(Main.grabOriginal(wrapper,owner)==null,"foreign captured name accepted"); cell(wrapper,1,"onGrabItems");
         cell(wrapper,5,nativeGrab); check(Main.grabOriginal(wrapper,owner)==null,"multiple callback cells accepted"); cell(wrapper,5,null);
-        var mask=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,13,env); cell(mask,0,nativeGrab);
+        var mask=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,14,env); cell(mask,0,nativeGrab);
         cell(wrapper,2,mask); check(Main.grabOriginal(wrapper,owner)==null,"masked/deeper native callback accepted"); cell(wrapper,2,nativeGrab);
         var wrong=originClosure("Foreign.lua","onGrabItems",nativeConstants,0,env);
         cell(wrapper,2,wrong); check(Main.grabOriginal(wrapper,owner)==null,"foreign native callback source accepted"); cell(wrapper,2,nativeGrab);
@@ -190,7 +191,7 @@ public final class QueuePeersProbeSelfCheck {
         var filter=originNamed(compileOrigin(retentionSource,"ItemRetentionUI.lua",env).prototype,"filterTransfer");
         protection.rawset("selectionAllowsStuck",new se.krka.kahlua.vm.LuaClosure(selection,env));
         retained.rawset("filterTransfer",new se.krka.kahlua.vm.LuaClosure(filter,env));
-        String tidyFactory="local pack,guard,wrappedUI,state,confirm=nil,nil,nil,nil,nil\nlocal scope=nil;local watching={}\n"
+        String tidyFactory="local pack,guard,wrappedUI,state,confirm=nil,nil,nil,nil,nil\nlocal scope=nil;local watching,handRequests={},{}\n"
             +tidySource.substring(tidySource.indexOf("local function wrap(owner,name,kind,hotbar)"),tidySource.indexOf("function Intent.install("))+"return wrap";
         String retentionFactory="local Classes=fixtureClasses;local installPane;local actionHooks={};local actionNames={'onGrabItems'};local menuHook,itemsIn,rememberMenu\n"
             +"local Retention=PZSurvivorToolkit.ItemRetention;local Protection=PZSurvivorToolkit.InventoryTransferProtection\n"
@@ -265,6 +266,13 @@ public final class QueuePeersProbeSelfCheck {
         var unsafeField=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
         var unsafe=(sun.misc.Unsafe)unsafeField.get(null);
         var actor=(zombie.characters.IsoPlayer)unsafe.allocateInstance(zombie.characters.IsoPlayer.class);
+        var packet=new zombie.network.packets.ItemTransactionPacket();
+        var playerField=(zombie.network.fields.character.ConnectionPlayer)fixtureField(zombie.core.Transaction.class,"player").get(packet);
+        check(Main.owner(packet)==null,"unresolved native packet owner admitted");
+        playerField.setPlayer(actor);
+        check(Main.owner(packet)==actor,"connection-bound native packet owner lost");
+        playerField.setPlayer(null);
+        check(Main.owner(packet)==null,"cleared native packet owner retained");
         var wire=(zombie.core.raknet.UdpConnection)unsafe.allocateInstance(zombie.core.raknet.UdpConnection.class);
         var otherWire=(zombie.core.raknet.UdpConnection)unsafe.allocateInstance(zombie.core.raknet.UdpConnection.class);
         var first=(zombie.inventory.InventoryItem)unsafe.allocateInstance(zombie.inventory.InventoryItem.class); first.setID(1753422528);

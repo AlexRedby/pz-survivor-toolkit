@@ -1,11 +1,3 @@
-# Game 42.22.2 migration
-
-- [ ] Requalify current Project Cook evolved-recipe edits against `PJCK_EvoPanel` strict-instance/physical-ID versus logical-group selection and the current ingredient, first-addition and return protocol. Preserve the independently verified HandCraftPanel start/stop balance repair and native execution while the full edit gate remains closed.
-- [ ] Qualify CleanUI's new per-action MP wear `isValid` closure before admitting those clothing edits. Prove the exact body/origin, owner, root-presence and stale-item checks; retain native execution and conservative handling of unknown overrides.
-- [ ] Add an explicit native get-up producer and stage witness before claiming live Fitness cancellation during `ISWaitWhileGettingUp`. Preserve paid preparation, pending restoration and the independent tail; source-contract checks and active-exercise cancellation do not prove this separate animation stage.
-- [ ] Close the Host runtime review for the Fitness storage walk-away check with the integrated ExtraInfo join-order fix. The B42.22.2 cursor source, SP controls, and movement, old-tail cancellation and item endpoints in both Host modes are qualified. Both Host reports remain `needs-review` for `Player.isConsistent: player is not found` on the joining client. The same message appeared before the first measurement in a full-pack metal wheelbarrow Host run. Its repeat had a clean log. Identify the packet at join time to determine whether these occurrences share a cause.
-- [ ] Port the optional `queue-transfer-peers` transaction-owner observer from its old player layout. Preserve exact unsupported-source refusal and qualify owner identity, packet copies and receipt/cleanup.
-
 # Build checks
 
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.

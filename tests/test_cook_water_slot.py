@@ -64,6 +64,8 @@ end}
 require=function()end
 UIFont={Small=1,Medium=2};getTextManager=function()return {getFontHeight=function()return 12 end}end
 round=function(value)return math.floor(value+.5)end
+-- Icon scale is a fixture input; slot bounds still use the actual native geometry.
+PJCK_UIScale={scale=function(value)return value end}
 assert(loadstring(read(SLOT_SOURCE),'@'..SLOT_SOURCE))()
 assert(loadstring(read(INPUT_SOURCE),'@'..INPUT_SOURCE))()
 local nativeDoubleClick=PJCK_ItemSlot.onMouseDoubleClick

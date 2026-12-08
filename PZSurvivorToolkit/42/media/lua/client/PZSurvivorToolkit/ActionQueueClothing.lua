@@ -106,10 +106,14 @@ local function displacedClothing(item, character, location, group)
         and not item:canBeActivated() and ordinaryClothingItem(item, character, true) == location
         and group:getLocation(location) and group:isMultiItem(location) == false
 end
+local function canonicalWearRootItem(root, item)
+    return item:getContainer() == root and equal(root:getItemWithID(item:getID()), item)
+end
 local function ordinaryClothingWear(action, saved)
     local location, liveItem = ordinaryClothing(action, true)
-    if not location then return end
+    if not location or not equal(liveItem, action.item) then return end
     local character, inventory = action.character, action.character:getInventory()
+    if not canonicalWearRootItem(inventory, liveItem) then return end
     local group = character.getBodyLocationGroup and character:getBodyLocationGroup()
     if not group or not group.getLocation or not group.isMultiItem then return end
     local proof, current, old, hasDisplaced = saved or {}, {}, nil, false
@@ -209,7 +213,7 @@ adoptBase=function(name,previous,replacement)
   or ISBaseTimedAction~=base or base[name]~=replacement or baseMethods[name]~=nil and baseMethods[name]~=previous
   or inherited[name]~=nil and inherited[name]~=previous
   or not Proof.closure(previous,'ISBaseTimedAction.lua')or not Proof.closure(replacement,'ActionQueue.lua')then return false end
- if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',2339886079,'PZSurvivorToolkit',true)end
+ if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',1439991003,'PZSurvivorToolkit',true)end
  if not queueSourceSafe then return false end
  if baseMethods[name]~=nil then baseMethods[name]=replacement end
  if inherited[name]~=nil then inherited[name]=replacement end
@@ -493,7 +497,7 @@ local function wearAdmission(action,actor,root,history)
  end
  local item=action.item
  if not instanceof(item,'Clothing')or getClassSimpleName(item)~='Clothing'or item:canBeActivated()
-  or item:getContainer()~=root or root:getItemWithID(item:getID())~=item
+  or not canonicalWearRootItem(root,item)
   or actor:getPrimaryHandItem()==item or actor:getSecondaryHandItem()==item then
   history.protected=true;history.protectedReason='protected:admission-item';return
  end
@@ -617,10 +621,10 @@ installObserver=function()
  if kind(firstLine)~='function'or getFirstLineOfClosure~=firstLine then bootstrapFailure=bootstrapFailure or 'bootstrap:metadata';return false end
  local roles={{lifecycle.registerObserver,39,'ActionQueueLifecycle.lua','registerObserver'},
   {lifecycle.started,60,'ActionQueueLifecycle.lua','started'},
-  {lifecycle.begin,345,'ActionQueueLifecycle.lua','begin'},
-  {lifecycle.finish,370,'ActionQueueLifecycle.lua','finish'},
-  {lifecycle.flush,431,'ActionQueueLifecycle.lua','flush'},
-  {lifecycle.reset,408,'ActionQueueLifecycle.lua','reset'},
+  {lifecycle.begin,353,'ActionQueueLifecycle.lua','begin'},
+  {lifecycle.finish,378,'ActionQueueLifecycle.lua','finish'},
+  {lifecycle.flush,439,'ActionQueueLifecycle.lua','flush'},
+  {lifecycle.reset,416,'ActionQueueLifecycle.lua','reset'},
   {acks.capture,353,'ActionQueueAcknowledgements.lua','ack-capture'},
   {acks.observe,395,'ActionQueueAcknowledgements.lua','ack-observe'},
   {acks.reset,339,'ActionQueueAcknowledgements.lua','ack-reset'}}
@@ -632,7 +636,7 @@ installObserver=function()
  if witnessSourceTrusted==nil then
   witnessSourceTrusted=Proof.closure(registerObserver,'ActionQueueLifecycle.lua')
    and Proof.closure(captureAck,'ActionQueueAcknowledgements.lua')and Proof.closure(observeAck,'ActionQueueAcknowledgements.lua')
-   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',2724109354,'PZSurvivorToolkit',true)
+   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',3982964148,'PZSurvivorToolkit',true)
    and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',3284420208,'PZSurvivorToolkit',true)
  end
  if not witnessSourceTrusted then bootstrapFailure=bootstrapFailure or 'bootstrap:source';return false end

@@ -163,6 +163,15 @@ class FitnessAdapterTests(unittest.TestCase):
                         callback='ISBaseTimedAction.begin',tailId=ids['tail'],nativeAbsent=True,
                         terminalState='canceled' if mp else 'singleplayer',token='token0' if mp else False)
             if case=='pending-reorder' and mode=='toolkit':command['reorderedTailBeforeStart']=True
+            if case == 'get-up-cancel':
+                command['getUpProducer'] = dict(kind='ISSitOnGround', request='ISQueueActionsAction', tailId=ids['tail'])
+                command['getUpCancel'] = dict(kind='ISWaitWhileGettingUp', stage='preparation', started=True, sitting=True,
+                                            forceGetUp=True, tailId=ids['tail'], cleanupPending=True, inventory=copy.deepcopy(inventory))
+                command['getUpTail'] = dict(id=ids['tail'], independent=True, sitting=False)
+                command['beforeTail'] = dict(callback='ISBaseTimedAction.begin', inventory=copy.deepcopy(inventory))
+                if mp:
+                    receipt['tailStart'] = dict(id=ids['tail'], kind='Base.BookFirstAid1', callback='ISReadABook.serverStart',
+                                                workouts=0, observerActive=False, inventory=copy.deepcopy(inventory))
             if case in fitness.BORROWED_CASES and mode=='toolkit':
                 command.update(borrowedTransferProgress=True,borrowedTool=ids['dumbbell'],borrowedSourceBag=ids['bag'])
             if case in fitness.BORROWED_CASES:

@@ -371,7 +371,8 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
 
     def test_profile_requires_exact_mods_and_case(self):
         selection = self.selection(); a.validate(selection)
-        for changed in (dict(mods=a.MODS), dict(mods=list(reversed(selection['mods']))), dict(cases=['root']),
+        for changed in (dict(mods=selection['mods'] + ['UnexpectedFixtureMod']),
+                        dict(mods=list(reversed(selection['mods']))), dict(cases=['root']),
                         dict(options=dict(wring_restoration_provider='other')),
                         dict(options=dict(wring_restoration_provider=False))):
             with self.assertRaises(ValueError): a.validate(dict(selection, **changed))

@@ -25,6 +25,11 @@ dofile(NativeBCITooltipRoot .. '/EuryTooltipController.lua')
 local controller = EuryTooltipController
 local flagged, comparison = false, true
 local clothingItem = {isNoRecipes = function(_, who) assert(who == player); return flagged end}
+-- The upstream compositor also receives non-item tooltip targets. Model the
+-- native type boundary without classifying every fixture table as an item.
+instanceof = function(value, class) return value == clothingItem and class == 'InventoryItem' end
+assert(controller:getContext({item = {}, tooltip = {}}) == nil,
+    'non-item tooltip must retain the upstream native-render fallback')
 local function window()
     local target = {character = player, padBottom = 5, padLeft = 5, labels = {}, calls = {}, texts = {}}
     local panel = setmetatable({item = clothingItem, tooltip = target, x = 900, y = 750,

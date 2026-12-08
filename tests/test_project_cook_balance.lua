@@ -9,6 +9,12 @@ local inputs={
         ['client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua']={NativeCookCraftPanelSourcePath,NativeCookCraftPanelSource},
         ['client/Project_Cook/PJCK_UIScale.lua']={NativeCookUIScaleSourcePath,NativeCookUIScaleSource},
         ['client/Project_Cook/PJCK_Config.lua']={NativeCookConfigSourcePath,NativeCookConfigSource},
+        ['client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua']={NativeCookEvoPanelSourcePath,NativeCookEvoPanelSource},
+        ['client/Project_Cook/EvolvedRecipePanel/PJCK_InputPanel.lua']={NativeCookInputPanelSourcePath,NativeCookInputPanelSource},
+        ['client/Project_Cook/EvolvedRecipePanel/PJCK_CookingInfo.lua']={NativeCookInfoSourcePath,NativeCookInfoSource},
+        ['client/Project_Cook/PJCK_CookingEligibility.lua']={NativeCookEligibilitySourcePath,NativeCookEligibilitySource},
+        ['client/Project_Cook/Compatibility/PJCK_Compat.lua']={NativeCookCompatSourcePath,NativeCookCompatSource},
+        ['shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua']={NativeCookSpiceSourcePath,NativeCookSpiceSource},
         ['client/Project_Cook/PJCK_Viewport.lua']={NativeCookViewportSourcePath,NativeCookViewportSource},
         ['shared/Project_Cook/PJCK_FrozenCooking.lua']={NativeCookFrozenSourcePath,NativeCookFrozenSource},
         ['client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua']={NativeCookActionOverridesSourcePath,NativeCookActionOverridesSource},
@@ -30,11 +36,12 @@ local function read(path)
     if NativeReadText then return NativeReadText(path):gsub('\r','')end
     local file=assert(io.open(path));local value=file:read('*a');file:close();return value:gsub('\r','')
 end
-local function setup(change,withNeat)
+local function setup(change,withNeat,evolved)
     NativeKahluaTableLookup=true
     local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
-    for _,name in ipairs({'PJCK_CraftActionPanel','PJCK_Config','PJCK_UIScale','PJCK_Viewport','PJCK_FrozenCooking'})do _G[name]=nil end
+    for _,name in ipairs({'PJCK_CraftActionPanel','PJCK_Config','PJCK_UIScale','PJCK_Viewport','PJCK_FrozenCooking','PJCK_EvoPanel','PJCK_InputPanel','PJCK_CookingInfo','PJCK_CookingEligibility','PJCK_Compat','PJCK_EvolvedSpiceGuard','PJCK_postIngredientUse','PJCK_processIngredientEntry'})do _G[name]=nil end
     ISPanel=ISBaseObject:derive('ISPanel')
+    ISTableLayout=ISPanel
     UIFont={Small='small',Medium='medium',Large='large'}
     SandboxVars={ProjectCook={AllowFrozenCooking=false}}
     f.native('shared/TimedActions/ISDumpContentsAction.lua')
@@ -44,7 +51,7 @@ local function setup(change,withNeat)
     getModFileReader=function(id,path)
         assert(id=='Project_Cook'or withNeat and id=='Neat_Crafting')
         local text=read(assert(sourcePath(id,path:gsub('^media/lua/',''))))
-        if change and path:find(change,1,true)then text=text..'-- unreviewed source\n'end
+        if change and path:find(change,1,true)or not evolved and path:find('PJCK_EvoPanel.lua',1,true)then text=text..'-- unreviewed source\n'end
         local position=1
         return {close=function()end,readLine=function()
             if position>#text then return end
@@ -52,11 +59,24 @@ local function setup(change,withNeat)
             local line=text:sub(position,boundary-1);position=boundary+1;return line
         end}
     end
+    if evolved then
+        -- Java TimedAction construction only; native Lua insertion/expansion remains real.
+        ISBaseTimedAction.begin=function(self)
+            self.action={forceComplete=function()end,isStarted=function()return true end,finished=function()return false end,
+                isForceComplete=function()return false end,getJobDelta=function()return 0 end}
+        end
+    end
     f.project('ActionQueueOperations');f.project('ActionQueueDefinitions')
     local previous,loaded,nativeComplete=require,{},nil
+    f.cookOriginal={}
     require=function(module)
         if loaded[module]then return loaded[module]end
         if module:match('^Project_Cook/')then
+            -- Layout/slot construction is outside this offline contract. Execute
+            -- the actual recipe, selection, return and configuration modules.
+            if evolved and (module:match('^Project_Cook/Cell/') or module:find('PJCK_InputToolbar',1,true)
+                or module:find('PJCK_ItemSlot',1,true) or module:find('PJCK_InputStackExpansion',1,true)
+                or module:find('PJCK_Nutrition',1,true)) then return true end
             local path
             for _,side in ipairs({'client','shared','server'})do
                 local candidate=sourcePath('Project_Cook',side..'/'..module..'.lua')
@@ -68,6 +88,16 @@ local function setup(change,withNeat)
             loaded[module]=true
             local ok,value=pcall(assert(loadstring(read(path),'@'..path)))
             if not ok then loaded[module]=nil;error(value)end
+            if module=='Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel'then
+                f.cookOriginal.addIngredients=PJCK_EvoPanel.addIngredients
+                if change=='foreign-evo'then
+                    local callback=PJCK_EvoPanel.addIngredients
+                    PJCK_EvoPanel.addIngredients=function(self,...)return callback(self,...)end
+                    f.cookOriginal.addIngredients=PJCK_EvoPanel.addIngredients
+                end
+            elseif module=='Project_Cook/EvolvedRecipePanel/PJCK_InputPanel'then
+                f.cookOriginal.canAddItem=PJCK_InputPanel.canAddItem
+            end
             if module=='Project_Cook/HandCraftPanel/PJCK_CraftActionPanel'then
                 nativeComplete=PJCK_CraftActionPanel.onHandcraftActionComplete
                 if change=='foreign-complete'then PJCK_CraftActionPanel.onHandcraftActionComplete=function()error('foreign complete executed')end end
@@ -86,9 +116,10 @@ local function setup(change,withNeat)
         end
         return previous(module)
     end
+    if change=='preloaded-evo'then require('Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel')end
     if change=='preloaded'then require('Project_Cook/HandCraftPanel/PJCK_CraftActionPanel')end
     local compat=f.project('ActionQueueCompat');compat.install()
-    return compat,nativeComplete
+    return compat,nativeComplete,f
 end
 if TestProjectCookBalanceFixtureOnly then return setup end
 local function batch(class)
@@ -149,5 +180,5 @@ do
     _,stops=counts()
     assert(not ok and rawequal(reason,failure)and stops==0,'balance wrapper changed native error/callback ordering')
 end
-print('PASS current Project Cook balance: actual native imbalance, source-verified repair, original completion, disabled/changed/early guards; evolved-recipe edits remain unsupported')
+print('PASS current Project Cook balance: actual native imbalance, source-verified repair, original completion, disabled/changed/early guards; evolved qualification remains a separate contract')
 if TestCoverage then TestCoverage('source-contract','passed')end

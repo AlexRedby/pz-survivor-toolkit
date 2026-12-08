@@ -175,6 +175,16 @@ local function installOwnIntent(saved)
             -- CleanUI added a Has Been Read drawing callback after the selector.
             return foodAge==nil and (original or sourceMatches(path,338662150,'CleanUI',true))
         end
+        if line==4044 or line==4046 then
+            -- The reviewed corpse-transfer guard moved this unchanged selector.
+            -- Own hand intent reads selection; it never invokes transferItems.
+            local current=sourceMatches(path,1372747599,'CleanUI',true)
+            if line==4044 then return foodAge==nil and current end
+            local update=foodAge and foodAge.updateCollapsedStack
+            return current and line==4046 and foodAge and foodAge.protocol==1
+                and foodAge.enhancedSourceSha256=='ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa'
+                and type(update)=='function'and origin(update,'ISInventoryPane.lua')and firstLine(update)==983
+        end
         if not original then return false end
         -- Exact reviewed Java compiler output (d3824561...), not a line range.
         local update=foodAge and foodAge.updateCollapsedStack

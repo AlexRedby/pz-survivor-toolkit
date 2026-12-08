@@ -182,7 +182,15 @@ local function qualifyWear(action)
     -- The exact selected wearItem synchronously read the verified native
     -- constructor's prototype validator, then created this sole delegate.
     -- This receipt grants only observation, never generic Wear editing.
-    action[wearValidationMarker]=action.isValid
+    action[wearValidationMarker]={action=action,actor=action.character,validator=action.isValid,
+        itemId=action.item:getID(),fullType=action.item:getFullType()}
+end
+local function wearValidation(action)
+    local receipt=action[wearValidationMarker]
+    local item=action.item
+    if type(receipt)~='table' or receipt.action~=action or receipt.actor~=action.character or receipt.validator~=action.isValid
+        or not instanceof(item,'InventoryItem') or item:getID()~=receipt.itemId or item:getFullType()~=receipt.fullType then return end
+    return receipt.validator
 end
 local function installWear()
     local menu=ISInventoryPaneContextMenu
@@ -222,7 +230,7 @@ local function install()
         types={'ISWearClothing'},
         matches=function(action)
             local episode=action[memberMarker]
-            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,action[wearValidationMarker])
+            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,wearValidation(action))
         end,
         inspect=function(action)
             return {knownInputs=false,items={[action.item:getID()]=true},targets={[action.character]=true},
@@ -520,7 +528,7 @@ local function native(action,episode,continuingFuel,replacement)
         return action.character==episode.actor and Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding(action)
     end
     local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
-    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and action[wearValidationMarker] or nil)
+    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearValidation(action) or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
 end
 -- The generic pending-equip projection intentionally excludes drainables.

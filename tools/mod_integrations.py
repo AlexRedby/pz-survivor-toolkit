@@ -45,6 +45,14 @@ COOK_BALANCE_SOURCES = (
     Source('NativeCookFrozenSource', 'shared/Project_Cook/PJCK_FrozenCooking.lua'),
     Source('NativeCookActionOverridesSource', 'client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua'),
 )
+COOK_EVOLVED_SOURCES = COOK_BALANCE_SOURCES + (
+    Source('NativeCookEvoPanelSource', 'client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua'),
+    Source('NativeCookInputPanelSource', 'client/Project_Cook/EvolvedRecipePanel/PJCK_InputPanel.lua'),
+    Source('NativeCookInfoSource', 'client/Project_Cook/EvolvedRecipePanel/PJCK_CookingInfo.lua'),
+    Source('NativeCookEligibilitySource', 'client/Project_Cook/PJCK_CookingEligibility.lua'),
+    Source('NativeCookCompatSource', 'client/Project_Cook/Compatibility/PJCK_Compat.lua'),
+    Source('NativeCookSpiceSource', 'shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua'),
+)
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
 INTEGRATIONS = {
     'SmartRadialMenu': {
@@ -78,11 +86,11 @@ INTEGRATIONS = {
     'Project_Cook': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua'],
         'option': 'project_cook_source', 'root': 'media/lua',
-        'path_inputs': tuple(source.variable for source in COOK_BALANCE_SOURCES),
-        'tests': {test: COOK_BALANCE_SOURCES for test in (
-            'test_project_cook_balance.lua', 'test_action_queue_current_craft_providers.lua')},
+        'path_inputs': tuple(source.variable for source in COOK_EVOLVED_SOURCES),
+        'tests': {test: COOK_EVOLVED_SOURCES for test in (
+            'test_project_cook_balance.lua', 'test_project_cook_evolved.lua', 'test_action_queue_current_craft_providers.lua')},
         'game_inputs': {test: ('native_action_root',) for test in (
-            'test_project_cook_balance.lua', 'test_action_queue_current_craft_providers.lua')},
+            'test_project_cook_balance.lua', 'test_project_cook_evolved.lua', 'test_action_queue_current_craft_providers.lua')},
     },
     'Neat_Crafting': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua'],

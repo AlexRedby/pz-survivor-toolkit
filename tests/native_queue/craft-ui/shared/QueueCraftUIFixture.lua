@@ -47,7 +47,7 @@ local function sameReceipt(a,b)
  for k in pairs(b)do if a[k]==nil then return false end end
  return true
 end
-function Fixture.prepare(player,case,previous)
+function Fixture.prepare(player,case,previous,cancelPending)
  if previous and sandwich(previous.case)then require('QueueCookSandwichFixture').cleanup(previous);previous=nil end
  if previous and Evolved.isCase(previous.case)then
   assert(previous.player==player and previous.verified==true,'previous evolved case was not verified')
@@ -100,7 +100,7 @@ function Fixture.prepare(player,case,previous)
   end
  end
  if sandwich(case)then return require('QueueCookSandwichFixture').prepare(player,case)end
- if Evolved.isCase(case)then return Evolved.prepare(player,case)end
+ if Evolved.isCase(case)then return Evolved.prepare(player,case,cancelPending)end
  local state={player=player,case=case,materials={},bags={},toolMeta={},baselineOutputIds={}}
  local root=player:getInventory();state.root=root
  if failure(case)then

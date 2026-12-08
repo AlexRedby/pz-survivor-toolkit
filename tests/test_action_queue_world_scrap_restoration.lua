@@ -17,9 +17,33 @@ local torchEmptyWeight=assert(tonumber(torchBlock:match('WeightEmpty%s*=%s*([%d%
 local torchUseDelta=assert(tonumber(torchBlock:match('UseDelta%s*=%s*([%d%.]+)')))
 assert(torchBlock:find('ItemType = base:drainable',1,true)and torchBlock:find('KeepOnDeplete = true',1,true)
     and torchBlock:find('UseWhileEquipped = false',1,true),'native BlowTorch script contract changed')
+-- WorldScrap depends on the shared own-hand observer. Qualify its selected
+-- pane separately so unchanged Wear closures cannot conceal a stale selector.
+if CleanUIInventoryPaneSource and CleanUIInventoryContextMenuSource then
+    for _,mode in ipairs({'ordinary','changed-source','changed-selector','changed-helper','changed-parent','changed-marker'})do
+        local f=create(false,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource
+                ..(mode=='changed-source'and '\n-- unreviewed selector input\n'or ''),
+            cleanUISelectorCompiledSource=mode~='changed-source'and CleanUIInventoryPaneCompiledSource or nil,
+            cleanUIContextSource=CleanUIInventoryContextMenuSource})
+        local e,t=f.env,f.env.PZSurvivorToolkit
+        e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
+        local restoration=e.require('PZSurvivorToolkit/ActionQueueRestoration')
+        if mode=='changed-selector'then e.ISInventoryPane.getActualItems=function()error('unknown selector executed')end
+        elseif mode=='changed-helper'then e.ISInventoryPaneContextMenu.cleanUIResetStaleTimedActionRetrigger=function()error('unknown helper executed')end
+        elseif mode=='changed-parent'then e.ISPanel.__index=function()error('unknown pane ancestry executed')end
+        elseif mode=='changed-marker'and e.CleanUI_ToolkitFoodAge then e.CleanUI_ToolkitFoodAge.enhancedSourceSha256='unknown'end
+        local accepted=mode=='ordinary'or mode=='changed-marker'and not e.CleanUI_ToolkitFoodAge
+        assert(restoration.prepareOwnHandIntent()==accepted,'selected own-hand observer source gate changed: '..mode)
+        if accepted then
+            e.ISInventoryPaneContextMenu.transferIfNeeded=function()error('late unknown helper executed')end
+            assert(not t.ActionQueueTidyIntent.status(),'observer retained a replaced selected helper')
+        end
+    end
+end
 local function prep(editor,empty,client,metal,repairRoll,bush)
     local controls={enabled=true,force=false,moving=false}
-    local f=create(client==true,{p4=false,carried=true,queue=editor,cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,beforeQueueLoad=function(e,native,nativeFunction)
+    local f=create(client==true,{p4=false,carried=true,queue=editor,cleanUISelectorSource=CleanUIInventoryPaneSource,
+        cleanUISelectorCompiledSource=CleanUIInventoryPaneCompiledSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,beforeQueueLoad=function(e,native,nativeFunction)
         e.triggerEvent=function()end;e.sendEquip=function()end
         e.PZSurvivorToolkit.Settings.automaticRestoration=function()return controls.enabled end
         e.PZSurvivorToolkit.Settings.forceReequip=function()return controls.force end
@@ -229,9 +253,71 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         local observedWear
         for _,a in ipairs(q.queue)do if a.Type=='ISWearClothing'then observedWear=a end end
         assert(observedWear and observedWear.isValid~=e.ISWearClothing.isValid,'selected CleanUI per-instance validation was not exercised')
+        local validation=observedWear.isValid
+        assert(e.getFirstLineOfClosure(validation)==3315
+            and e.require('PZSurvivorToolkit/SourceProof').closure(validation,'ISInventoryPaneContextMenu.lua'),
+            'CleanUI Wear validator must have the reviewed source role')
+        assert(t.ActionQueueDefinitions.inspect(observedWear),
+            'the selected CleanUI Wear lost its existing WorldScrap preparation owner')
         assert(not t.ActionQueueClothing.matchesWearBinding(observedWear),'CleanUI receipt broadened generic Wear binding')
         local unrelated=e.ISWearClothing:new(p,saw,50);unrelated.isValid=observedWear.isValid
         assert(not t.ActionQueuePolicy.inspect(unrelated),'copied CleanUI validator gained generic queue edit permission')
+        local copied=setmetatable({},getmetatable(observedWear))
+        for key,value in pairs(observedWear)do copied[key]=value end
+        assert(not t.ActionQueueDefinitions.inspect(copied),'copied action retained the original Wear receipt')
+        -- Call the actual upstream closure: its MP guard establishes presence
+        -- by ID, not canonical queued-item identity or a new edit contract.
+        local item,actor,location=observedWear.item,observedWear.character,saw.container
+        observedWear.item=nil;assert(validation(observedWear)==false,'missing CleanUI Wear item accepted')
+        observedWear.item=item;observedWear.character=nil
+        assert(validation(observedWear)==false,'missing CleanUI Wear actor accepted');observedWear.character=actor
+        saw.container=f.inventory
+        assert(validation(observedWear)==true,'canonical CleanUI Wear rejected')
+        local broken=saw.isBroken;saw.isBroken=function()return true end
+        assert(validation(observedWear)==false,'CleanUI Wear suppressed native broken-item rejection');saw.isBroken=broken
+        saw.container=nil
+        assert(validation(observedWear)==false,'missing root CleanUI Wear item accepted')
+        local replica=clothing(f.garment(saw:getID(),f.inventory),saw:getFullType())
+        assert(validation(observedWear)==(client==true),'CleanUI stale-item branch changed its native mode semantics')
+        local scoped=t.ActionQueuePolicy.inspect(observedWear)
+        assert(not t.ActionQueueClothing.ordinaryClothing(observedWear,true)
+            and(not scoped or scoped.edit==nil and scoped.unknownOutputs==true),
+            'stale mismatched garment gained clothing edit authority')
+        -- Both objects can still report the root. Read its current references
+        -- explicitly, even when ID, type, and body slot are indistinguishable.
+        local recursive,rootItem=f.inventory.getItemById,f.inventory.getItemWithID
+        local bodyGroup,visual=p.getBodyLocationGroup,p.getHumanVisual
+        local slot=e.ItemBodyLocation.FULL_HAT
+        local worn=wornSlots[slot];wornSlots[slot]=nil
+        p.getBodyLocationGroup=function()
+            return {getLocation=function(_,key)if key==slot then return {}end end,
+                isMultiItem=function()return false end,isExclusive=function()return false end}
+        end
+        p.getHumanVisual=function()return {getHairModel=function()return {contains=function()return false end}end}end
+        saw.container=f.inventory
+        assert(recursive(f.inventory,saw:getID())==saw and rootItem(f.inventory,saw:getID())==saw,
+            'fixture did not install the initial canonical garment')
+        assert(t.ActionQueueClothing.ordinaryClothingItem(saw,p,true)==slot,'fixture garment is not an ordinary Wear target')
+        assert(t.ActionQueueClothing.clothingWornState(observedWear,slot),'fixture Wear slot is not empty')
+        assert(t.ActionQueueClothing.ordinaryClothingWear(observedWear)==slot,'canonical root Wear lost its effect proof')
+        f.inventory.getItemById=function(self,id)if id==saw:getID()then return replica end;return recursive(self,id)end
+        f.inventory.getItemWithID=f.inventory.getItemById
+        assert(validation(observedWear)==true and not t.ActionQueueClothing.ordinaryClothingWear(observedWear),
+            'a stale queued Wear with matching root, ID and type acquired an effect proof')
+        f.inventory.getItemById=recursive
+        assert(not t.ActionQueueClothing.ordinaryClothingWear(observedWear),'recursive lookup overrode the direct root identity')
+        f.inventory.getItemWithID=rootItem
+        assert(t.ActionQueueClothing.ordinaryClothingWear(observedWear)==slot,'live item could not regain its proof')
+        p.getBodyLocationGroup,p.getHumanVisual=bodyGroup,visual
+        wornSlots[slot]=worn;replica.container=nil;saw.container=location
+        observedWear.item=f.garment(995,location)
+        assert(not t.ActionQueueDefinitions.inspect(observedWear),'different garment retained the original Wear receipt')
+        observedWear.item=item
+        observedWear.isValid=function()error('unknown validator must not execute while qualifying')end
+        assert(not t.ActionQueueDefinitions.inspect(observedWear)
+            and not t.ActionQueuePolicy.inspect(observedWear),'unknown Wear validator retained the owned preparation')
+        observedWear.isValid=validation
+        assert(t.ActionQueueDefinitions.inspect(observedWear),'restored native Wear preparation was lost')
     end
     return f,primary,secondary,hammer,saw,body,cleanup,props
 end

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from tests.support.game_version import write_game_jar
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -620,11 +621,12 @@ class QueueTransferPeersTests(unittest.TestCase):
     def test_source_preflight_checks_effective_staged_layers_before_game(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory); cache = base / 'client1'; game = base / 'game'
+            write_game_jar(game, minor=22)
             native = game / 'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
             paths = [native, cache / 'mods/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua',
                 cache / 'mods/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ItemRetentionUI.lua',
                 cache / 'mods/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/InventoryTransferProtection.lua',
-                cache / 'mods/CleanUI/42.21/media/lua/client/ISUI/ISInventoryPaneContextMenu.lua']
+                cache / 'mods/CleanUI/42.22/media/lua/client/ISUI/ISInventoryPaneContextMenu.lua']
             for path in paths:
                 path.parent.mkdir(parents=True, exist_ok=True); path.write_text('-- staged input')
             older = cache / 'mods/CleanUI/42.19/media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
