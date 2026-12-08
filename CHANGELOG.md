@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.111
+
+- Use one inventory refresh path for preparing drag selection, sorting stacks and restoring the Shift-selection anchor in the native and CleanUI panes.
+
 ### 0.2.110
 
 - Select TV & Radio ReInvented panels, backgrounds and VHS/CD controls by device type, even when two devices share a display name. Other item names remain translated while the radio window draws.
