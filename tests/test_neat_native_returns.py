@@ -156,7 +156,25 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             for let_complete in (False, True):
                 with self.subTest(mode=mode, let_complete=let_complete):
                     self.setUp()
-                    self.lua.globals().adapterWaitingRoutedOutput(source.read_text(), mode, let_complete)
+                    self.lua.globals().adapterWaitingCancelOnly(source.read_text(), mode, let_complete)
+
+    def test_item_fluid_input_exposes_only_untouched_waiting_cancellation(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for let_continue in (False, True):
+            with self.subTest(let_continue=let_continue):
+                self.setUp()
+                self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', let_continue, 'Fluid')
+
+    def test_other_consume_from_item_resources_remain_protected(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', False, 'Energy')
+
+    def test_started_waiting_only_preparation_keeps_stock_pickup_cleanup(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for mode, consume_fluid in (('inventory', True), ('bag', False)):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.lua.globals().adapterWaitingOnlyStockStop(source.read_text(), mode, consume_fluid)
 
     def test_exact_active_pickup_finishes_before_native_suffix_cleanup(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

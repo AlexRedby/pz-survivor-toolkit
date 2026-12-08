@@ -1,0 +1,22 @@
+module Base
+{
+    craftRecipe QueueBorrowedToolsFluid
+    {
+        time = 30,
+        timedAction = SawLogs,
+        Tags = InHandCraft,
+        category = Carpentry,
+        inputs
+        {
+            item 1 [Base.Plank],
+            item 1 [Base.Hammer] mode:keep,
+            item 1 [Base.Saw] mode:keep,
+            item 1 [Base.Disinfectant] flags[ItemCount],
+            -fluid 0.1 [RubbingAlcohol],
+        }
+        outputs
+        {
+            item 1 Base.WoodenStick2,
+        }
+    }
+}

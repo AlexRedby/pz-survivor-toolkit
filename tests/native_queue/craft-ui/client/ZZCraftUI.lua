@@ -66,8 +66,8 @@ local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or BatchCancel.isCase(case())end
-local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or BatchCancel.waiting(case())end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or BatchCancel.isCase(case())end
+local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
@@ -477,6 +477,7 @@ local function openUI(player,recipe)
  for index=0,recipe:getInputs():size()-1 do
   local input=recipe:getInputs():get(index);local items=ArrayList.new()
   if config.mergedFixture.isCase(case())then require('QueueNeatMergedFixture').selectInput(index,ids,state.root,items)
+  elseif ids.fluidInput and index==3 then items:add(assert(state.root:getItemById(ids.fluidInput.id)))
   elseif index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
@@ -553,7 +554,7 @@ local function enqueue(player)
   if not evolvedRun.dispatched then Evolved.continueStart(evolvedRun)end
   return evolvedRun.dispatched==true
  end
- local recipe=assert(getScriptManager():getCraftRecipe(config.mergedFixture.isCase(case())and require('QueueNeatMergedFixture').recipe(case())or BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
+ local recipe=assert(getScriptManager():getCraftRecipe(config.mergedFixture.isCase(case())and require('QueueNeatMergedFixture').recipe(case())or BatchCancel.all(case())and 'QueueBorrowedToolsAll'or require('QueueNeatFluidFixture').isCase(case())and 'QueueBorrowedToolsFluid'or 'QueueBorrowedTools'))
  if context()then
   callbackClass='context'
   local menu=ISContextMenu.get(player:getPlayerNum(),20,20)
@@ -687,6 +688,7 @@ local function enqueue(player)
    owner.quantityInput:setText(tostring(requested));if not owner.craftButton.enable then return false end
     if config.keepReturnFixture.isCase(case())then config.keepReturnFixture.start(player,state,ids,owner)end
     if config.pendingReturnFixture.isCase(case())then config.pendingReturnFixture.start(player,state,ids,owner)end
+   if ids.fluidInput then state.fluidRecipe=require('QueueNeatFluidFixture').prove(recipe,logic,ids.fluidInput)end
    owner.craftButton:forceClick()
    if config.pendingReturnFixture.isCase(case())then enqueueReader(player);config.pendingReturnFixture.reader(tail)end
   end
@@ -1110,10 +1112,14 @@ local function intervene()
   local allowed,reason
   local readerNative=tail.action
   if BatchCancel.before(case())then preparation.all=BatchCancel.preparationProof()end
-  if BatchCancel.waiting(case())or outputBagCase()then
+  if ids.fluidInput then
+   preparation.fluidInput={recipe=assert(state.fluidRecipe),before=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))}
+  end
+  if BatchCancel.waiting(case())or outputBagCase()or ids.fluidInput then
    preparation.operationClick=BatchCancel.click(queue(),preparationToken);allowed=true
   else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
+  if ids.fluidInput then preparation.fluidInput.after=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))end
   if outputBagCase()then
    local selected=owner.outputDestination;local proof=preparation.outputBag
    proof.selectionRetained=selected.mode=='bag'and selected.bagId==proof.id and selected.bagType==proof.kind
@@ -1311,6 +1317,7 @@ local function advance(retain)
  ISInventoryPaneContextMenu.onUnEquip(bags,getPlayer():getPlayerNum())
  for _,id in ipairs(not retain and authority.materialIds or {})do previousCleanupIds[#previousCleanupIds+1]=id end
  if not retain and authority.activeBookId then previousCleanupIds[#previousCleanupIds+1]=authority.activeBookId end
+ if ids.fluidInput then previousCleanupIds[#previousCleanupIds+1]=ids.fluidInput.id end
  if authority.introducedSpare then previousCleanupIds[#previousCleanupIds+1]=authority.introducedSpare.id end
  for _,resource in ipairs(not retain and authority.resources or {})do
   previousCleanupIds[#previousCleanupIds+1]=resource.id
@@ -1462,6 +1469,7 @@ local function finish()
    value.automaticToolIds[#value.automaticToolIds+1]=sorted(tools)
   end
  end
+ if ids.fluidInput then value.fluidClient=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))end
  for key,entry in pairs(authority)do if key~='case'then value[key]=entry end end
  if reason then failed=failed+1 end;emit(value)
  if window then window:setVisible(false);window:removeFromUIManager()end

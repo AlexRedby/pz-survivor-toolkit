@@ -32,7 +32,7 @@ function ISDropWorldItemAction:complete()
 end
 Events={OnTick={Add=function()end,Remove=function()end},
  OnFillInventoryObjectContextMenu={Add=function()end,Remove=function()end}}
-CharacterTrait={DISORGANIZED='disorganized'};ResourceType={Item='item'}
+CharacterTrait={DISORGANIZED='disorganized'};ResourceType={Item='item',Fluid='fluid',Energy='energy'}
 SandboxVars={NeatCrafting={CraftDirectFromAccessibleContainers=false}}
 function instanceof(value,kind)return value and value.kind==kind end
 local modules={
@@ -225,8 +225,12 @@ local function fixture(single,ordinary,options)
  -- An old world hint on a now-bag item must never override the true bag source.
  NC_ReturnToPlace.saveOrigin(bagTool,{x=999,y=999,z=0})
  local inputs=list({bagTool,placed,consumed});local scripts=list()
- for _,input in ipairs(inputs)do scripts:add({getResourceType=function()return ResourceType.Item end,
-  hasConsumeFromItem=function()return false end,item=input})end
+ for _,input in ipairs(inputs)do
+  local consume= input==consumed and options.consumeFromItem
+  scripts:add({getResourceType=function()return ResourceType.Item end,
+   hasConsumeFromItem=function()return consume~=nil and consume~=false end,
+   getConsumeFromItemScript=function()return consume and {getResourceType=function()return consume end}end,item=input})
+ end
  local recipe={getInputs=function()return scripts end,isCanBeDoneFromFloor=function()return false end,
   containsIO=function(_,script)return scripts:contains(script)end}
  local data={getAllInputItems=function()return inputs end,getAllPutBackInputItems=function()return inputs end,
@@ -1210,15 +1214,19 @@ function adapterSingleBehavior(source)
  NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
  assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
 end
-function adapterWaitingRoutedOutput(source,mode,letComplete)
+function adapterWaitingCancelOnly(source,mode,letContinue,consume)
  local behavior=NeatNativeFixture.installAdapter(source)
- local f=fixture(true,true,{waiting=true,outputMode=mode})
+ local f=fixture(true,true,{waiting=true,outputMode=mode,consumeFromItem=consume and ResourceType[consume]})
  local q,wait=f.player.queue,f.barrier
- local token=assert(wait.toolkitQueueOperation,'Neat did not enroll an untouched routed craft')
- local contract=assert(behavior.inspect(wait,{movePlanning=true}))
+ if consume=='Energy'then
+  assert(not behavior.matches(wait),'an unknown item resource must not enroll')
+  return
+ end
+ local token=assert(wait.toolkitQueueOperation,'Neat did not queue the original barrier')
+ local contract=assert(behavior.inspect(wait,{movePlanning=true}),'Neat did not enroll the untouched preparation')
  assert(contract.cancelOperation and contract.cancelWaiting and not contract.waitingOrder
   and not contract.interrupt and not contract.preparationFinish,
-  'routed craft must support whole waiting cancellation only')
+  'only the wholly waiting preparation can be canceled')
  local function denied()
   local seen=behavior.inspect(wait)
   return not seen or not seen.cancelOperation
@@ -1232,10 +1240,10 @@ function adapterWaitingRoutedOutput(source,mode,letComplete)
  local firstPickup=f.transfers[1]
  assert(table.remove(q.queue,1)==f.independent)
  q.current=firstPickup
- assert(denied(),'routed preparation exposed cancellation after becoming current')
+ assert(denied(),'preparation exposed cancellation after becoming current')
  table.insert(q.queue,1,f.independent)
  q.current=f.independent
- if letComplete then
+ if letContinue then
   assert(table.remove(q.queue,1)==f.independent)
   NeatNativeFixture.pickup(f)
   q.current=wait
@@ -1243,7 +1251,7 @@ function adapterWaitingRoutedOutput(source,mode,letComplete)
   assert(body.Type=='ISHandcraftAction' and not behavior.matches(body)
    and body.onCompleteTarget==f.panel and body.onCompleteFunc==f.panel.onHandcraftActionComplete
    and f.panel.outputDestination.mode==mode,
-   'continuing routed craft must retain its stock output callback')
+   'continuing craft must retain its stock completion callback')
   return
  end
  token.toolkitCancelled=true
@@ -1257,9 +1265,26 @@ function adapterWaitingRoutedOutput(source,mode,letComplete)
   and not f.panel.progressiveCraftBatch and not f.panel.ncPendingTransferIds
   and f.panel.outputDestination.mode==mode and f.panel.outputCancelCalls==1
   and not NC_VanillaInputTransfer.isReturningInputs(f.player),
-  'routed waiting cancellation lost independent work or scheduled new effects')
+  'waiting cancellation lost independent work or scheduled new effects')
  assert(f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.bag.items[3]==f.consumed
-  and not next(f.root.items),'routed waiting cancellation moved an unpaid input')
+  and not next(f.root.items),'waiting cancellation moved an unpaid input')
+end
+
+function adapterWaitingOnlyStockStop(source,mode,consumeFluid)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,outputMode=mode,consumeFromItem=consumeFluid and ResourceType.Fluid})
+ local q,wait=f.player.queue,f.barrier
+ assert(behavior.inspect(wait).cancelOperation)
+ assert(table.remove(q.queue,1)==f.independent)
+ q.current=f.transfers[1]
+ wait.toolkitQueueOperation.toolkitStarted=true
+ -- The native pickup stop resets the queue before invoking its Neat callback.
+ wait:forceCancel()
+ assert(f.panel.craftTimes==1 and not f.panel.outputCancelCalls,
+  'removing the pending barrier ran cleanup before the active pickup callback')
+ q.current:stop()
+ assert(f.panel.outputCancelCalls==1 and not f.panel.craftTimes and not f.panel.progressiveCraftBatch,
+  'the stock pickup stop must own cleanup after preparation starts')
 end
 
 function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)

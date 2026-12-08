@@ -380,6 +380,44 @@ class CraftUIAdapterTests(unittest.TestCase):
                     row.update(consumed=1, outputs=1)
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_waiting_fluid_cancellation_proves_exact_untouched_nested_input(self):
+        self.selection.update(cases=[craft_ui.FLUID_WAITING_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            with self.subTest(kind=kind):
+                self.assertEqual([], self.verify(evidence)['issues'])
+                # Reject both dishonest agreement and client/authority divergence.
+                for field, value in (('id', 999), ('kind', 'Base.Whiskey'), ('bag', 999), ('amount', .4),
+                                     ('capacity', 1), ('pureRubbingAlcohol', False), ('sourceCount', 0),
+                                     ('rootCount', 1), ('totalCount', 2)):
+                    changed = copy.deepcopy(evidence)
+                    for target in (changed[0][1]['fluidInput'], changed[1][1][1]['fluidInput']):
+                        target[field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for snapshot in ('before', 'after'):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['fluidInput'][snapshot]['amount'] = .4
+                    self.assertTrue(self.verify(changed)['issues'], snapshot)
+                for field, value in (('nestedFluid', False), ('amount', .2), ('selectedId', 999)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['preparation']['fluidInput']['recipe'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['fluidClient']['bag'] = 999
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['preparation']['operationClick'] = {}
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                members = changed[0][1]['preparation']['pendingMembers']
+                members[:] = [member for member in members if member.get('id') != changed[1][0][1]['fluidInput']['id']]
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[1][0][1]['fluidInput']['id'] = changed[1][0][1]['toolMeta'][0]['id']
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_pending_move_keeps_original_members_current_and_native_effects(self):
         self.selection.update(cases=[craft_ui.MOVE_WAITING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -1052,10 +1090,16 @@ print('server role barrier passed')
                 row.update(progressIds=[1], sharedPerformCount=0, sharedCompleteCount=0,
                            interrupted=True, interruptionProgress=.1, outcomeTrace=trace, playerId=prep['playerId'],
                            tailProgress=True, tokenCancelled=enabled)
-            if case in (craft_ui.WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
+            if case in (craft_ui.WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
                 tools = sorted(meta['id'] for meta in prep['toolMeta'])
                 receipt.update(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
                                toolsReturned=2)
+                if case == craft_ui.FLUID_WAITING_CASE:
+                    prep['fluidInput'] = dict(id=base + 30, kind='Base.Disinfectant', bag=prep['bags'][0],
+                                             amount=.5, capacity=.5, pureRubbingAlcohol=True)
+                    receipt['fluidInput'] = dict(prep['fluidInput'], sourceCount=1, rootCount=0, totalCount=1)
+                    tools = sorted(tools + [prep['fluidInput']['id']])
+                    row['fluidClient'] = copy.deepcopy(receipt['fluidInput'])
                 members = []
                 for identity in tools:
                     members.extend([dict(kind='ISQueueActionsAction', token='group', allocated=False, started=False),
@@ -1071,7 +1115,11 @@ print('server role barrier passed')
             if case == craft_ui.OUTPUT_BAG_WAITING_CASE:
                 row['preparation'].update(outputMode='bag', outputBag=dict(id=prep['bags'][0], kind='Base.Bag_Schoolbag',
                     worn=True, captureAbsent=True, pendingAbsent=True, selectionRetained=True))
-            if case in (craft_ui.BATCH_WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE):
+            if case == craft_ui.FLUID_WAITING_CASE:
+                row['preparation']['fluidInput'] = dict(before=copy.deepcopy(receipt['fluidInput']),
+                    after=copy.deepcopy(receipt['fluidInput']),
+                    recipe=dict(nestedFluid=True, amount=.10000000149011612, selectedId=prep['fluidInput']['id']))
+            if case in (craft_ui.BATCH_WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE):
                 row['preparation']['operationClick'] = craft_ui._operation_click()
             if case in craft_ui.POOL_CASES:
                 introduced = dict(id=9500 + index, kind='Base.Plank', condition=10, uses=0)

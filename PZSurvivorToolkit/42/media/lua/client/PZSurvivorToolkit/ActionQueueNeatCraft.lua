@@ -73,10 +73,11 @@ local function wrapWait(action, record, cleanupOnly)
     local perform, stop, continuation = action.perform, action.stop, action.onCompleteFunc
     action.forceCancel = function(self)
         nativeForceCancel(self)
-        if self == action then abort(batch) end
+        if self == action and (not batch.waitingCancelOnly or not batch.token.toolkitStarted) then
+            abort(batch)
+        end
     end
-    -- An untouched routed craft only needs the stock cleanup on removal.
-    -- If it reaches the front, leave its native continuation and router alone.
+    -- After allocation, the stock pickup stop or continuation owns cleanup.
     if batch.waitingCancelOnly then return end
     if cleanupOnly then
         action.onCompleteFunc = function(panel, ...)
@@ -211,7 +212,7 @@ enroll = function(batch, first, last)
     end
 end
 
-local function ordinaryInputs(panel, trackOrigins, allowFixedWorld)
+local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowFluid)
     local logic, actor = panel.logic, panel.player
     if not logic or not actor or logic:getPlayer() ~= actor or logic:isCraftActionInProgress() then return end
     local recipe = logic:getRecipe()
@@ -219,9 +220,15 @@ local function ordinaryInputs(panel, trackOrigins, allowFixedWorld)
     local data = inputs and logic:getRecipeData()
     local applied = data and data:getAllInputItems()
     if not applied or applied:size() == 0 then return end
+    local consumesFluid
     for index = 0, inputs:size() - 1 do
         local input = inputs:get(index)
-        if input:getResourceType() ~= ResourceType.Item or input:hasConsumeFromItem() then return end
+        if input:getResourceType() ~= ResourceType.Item then return end
+        if input:hasConsumeFromItem() then
+            local consume = allowFluid and input:getConsumeFromItemScript()
+            if not consume or consume:getResourceType() ~= ResourceType.Fluid then return end
+            consumesFluid = true
+        end
     end
     local resources = {items = {}, itemTypes = {}, targets = {}}
     local inputTypes, carriedOrigins = {}, trackOrigins and {} or nil
@@ -248,7 +255,7 @@ local function ordinaryInputs(panel, trackOrigins, allowFixedWorld)
         Toolkit.ActionQueuePolicy.addContainerResources(resources, container)
         if resources.knownInputs == false then return end
     end
-    return recipe, resources, inputTypes, carriedOrigins, worldInputs
+    return recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid
 end
 
 local function recordMatches(record, batch, action, mergedExecutor)
@@ -727,7 +734,7 @@ local function enrollLaterPreparation(batch, first, last, episode)
         or wait.action or wait.started or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
         or not Proof.closure(wait.perform, transferSource) or not Proof.closure(wait.stop, transferSource)
         or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel) then return end
-    local recipe, resources, inputTypes, origins, worldInputs = ordinaryInputs(panel, true, true)
+    local recipe, resources, inputTypes, origins, worldInputs = exactItemInputs(panel, true, true)
     if recipe ~= batch.recipe or not includePendingReturns(batch, resources, origins) then return end
     local policy, seen = Toolkit.ActionQueuePolicy, {}
     local preparation = {episode = episode, wait = wait, ids = ids, actions = {}, runs = {}}
@@ -817,7 +824,7 @@ local function laterIterationReady(stock, panel, ...)
     local action = list[count + 1]
     if currentBatch(batch) and #list == count + 1 and action.Type == "ISHandcraftAction"
         and action.toolkitQueueOperation == batch.token then
-        local recipe, resources, inputTypes, carriedOrigins = ordinaryInputs(panel, batch.allCompatible)
+        local recipe, resources, inputTypes, carriedOrigins = exactItemInputs(panel, batch.allCompatible)
         if recipe == batch.recipe and includePendingReturns(batch, resources, carriedOrigins) and enrollAction(batch, action) then
             batch.resources, batch.inputTypes, batch.carriedOrigins = resources, inputTypes, carriedOrigins
         end
@@ -1504,19 +1511,23 @@ function Neat.install()
         return laterIterationResolve(resolve, panel, ...)
     end
     class.startHandcraft = function(panel, force, quantity)
-        local recipe, resources, inputTypes, carriedOrigins, worldInputs
+        local recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid
         local requested = quantity or 1
         local allCompatible = panel.allCompatibleConsumables == true
         local output = idleOutputMode(panel)
-        local waitingCancelOnly = routedOutputModes[output] and requested == 1 and not allCompatible
+        local singleSelected = requested == 1 and not allCompatible
+        local routedOutput = singleSelected and routedOutputModes[output]
         if Toolkit.Settings.actionQueue() and not force and type(requested) == "number"
             and requested >= 1 and requested % 1 == 0
             and (not panel.allCompatibleConsumables or allCompatible and requested > 1)
             and not panel:isBatchCraftQueued()
-            and (output == "inventory" or waitingCancelOnly)
+            and (output == "inventory" or routedOutput)
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
-            recipe, resources, inputTypes, carriedOrigins, worldInputs = ordinaryInputs(panel, allCompatible, allCompatible)
+            -- Fluid is qualified only before any pickup or recipe allocation.
+            local allowFluid = singleSelected and output == "inventory"
+            recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid =
+                exactItemInputs(panel, allCompatible, allCompatible, allowFluid)
             if recipe and requested > 1 then
                 local craft = Toolkit.ActionQueueCraft
                 local plain = craft and craft.plainHandcraftResources
@@ -1541,7 +1552,7 @@ function Neat.install()
                     state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
                     logic = panel.logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
-                    worldInputs = worldInputs, waitingCancelOnly = waitingCancelOnly, approaches = {}}
+                    worldInputs = worldInputs, waitingCancelOnly = routedOutput or consumesFluid, approaches = {}}
                 enroll(batch, first + 1, last)
                 if requested > 1 and not batch.unreviewed then state[progressiveBatchKey] = batch end
                 if (first > 0 or allCompatible) and not batch.unreviewed and batch.wait == list[last] then

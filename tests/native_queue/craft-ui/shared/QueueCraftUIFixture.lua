@@ -9,7 +9,7 @@ local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -98,11 +98,15 @@ function Fixture.prepare(player,case,previous,cancelPending)
    local bag=validate(entry.meta)
    assert(instanceof(bag,'InventoryContainer'),'UI cleanup bag type differs')
    local source=bag:getItemContainer();local contents=list(source)
-   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0),'UI cleanup bag has unexpected contents')
+   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0)+(entry.fluidInput and 1 or 0),'UI cleanup bag has unexpected contents')
    if entry.tool then
     local tool=source:getItemById(entry.tool.id);owned(entry.tool)
     assert(unchanged(tool,entry.tool)and tool:getContainer()==source and count(root,tool:getID())==1
      and not player:isEquipped(tool),'UI cleanup source tool changed')
+   end
+   if entry.fluidInput then
+    owned(entry.fluidInput)
+    assert(require('QueueNeatFluidFixture').verify(player,entry.fluidInput),'UI cleanup fluid input changed')
    end
    if entry.borrowedBook then
     owned(entry.borrowedBook)
@@ -144,10 +148,11 @@ function Fixture.prepare(player,case,previous,cancelPending)
   elseif i==1 and Placement.isCase(case)then tool,state.placement=Placement.prepare(player,case,kind)
   else tool=assert((case=='neat-cancel-all-pickup'and root or bag:getItemContainer()):AddItem(kind))end
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
+  if case=='neat-cancel-waiting-fluid'then require('QueueNeatFluidFixture').prepare(state,bag,i)end
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
@@ -187,7 +192,7 @@ function Fixture.descriptor(state)
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
-  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,channel=state.channel,materialSource=state.materialSource,worldSources=state.worldSources}
+  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,channel=state.channel,materialSource=state.materialSource,worldSources=state.worldSources,fluidInput=state.fluidInput}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -197,6 +202,7 @@ function Fixture.resolve(player,ids)
  if merged(ids.case)then return require('QueueNeatMergedFixture').resolve(player,ids)end
  if sandwich(ids.case)then return require('QueueCookSandwichFixture').resolve(player,ids)end
  if Evolved.isCase(ids.case)then return Evolved.resolve(player,ids)end
+ if ids.fluidInput and not require('QueueNeatFluidFixture').verify(player,ids.fluidInput)then return end
  local root=player:getInventory();local containers=ArrayList.new();containers:add(root)
  for _,id in ipairs(ids.bags)do
   local bag=root:getItemById(id);if not bag then return end
@@ -412,6 +418,11 @@ function Fixture.verify(state)
   for _,id in ipairs(outputIds)do
    value.outputPlankCounts[#value.outputPlankCounts+1]=root:getItemById(id):getModData()['Base.Plank']or 0
   end
+ end
+ if state.fluidInput then
+  value.fluidInput=require('QueueNeatFluidFixture').verify(state.player,state.fluidInput)
+  if not value.fluidInput then return nil,'Neat waiting exact fluid identity, contents or source changed'end
+  bags[1].fluidInput=state.fluidInput
  end
  local cleanup={}
  for _,meta in ipairs(materialStates)do
