@@ -232,7 +232,10 @@ else
    {action='set',listId='client1',revision=data.lastRevision,fullType='Base.Hammer',amount=900,requestId='forged'})end
  end)
  stage('revoked editor is rejected authoritatively',function()
-  if user=='client2'then assert(W().Client.state(0).error=='forbidden')else assert(list('client1').entries['Base.Hammer'].amount<900)end
+  if user=='client2'then
+   assert(data.forgedReply and data.forgedReply.error=='forbidden','server did not reject the forged edit')
+   assert(W().Client.state(0).error~='forbidden','untracked reply changed the client error')
+  else assert(list('client1').entries['Base.Hammer'].amount<900)end
   if user=='client1'then fixtureSend('Faction',{})end
  end)
  stage('owner enables current faction access',function()
@@ -338,6 +341,9 @@ require('QueuePreflight').onGameStart(Events,function()
  started=getTimestampMs();if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end
 end)
 Events.OnServerCommand.Add(function(module,command,args)
+ if module=='PZSurvivorWishlist' and command=='snapshot' and args and args.recipient==user and args.requestId=='forged' then
+  data.forgedReply=args
+ end
  if module~='WishlistTest'then return end
  if command=='Start'then ids=args;lastStage=getTimestampMs()
  elseif command=='Continue'then

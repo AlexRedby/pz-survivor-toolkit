@@ -232,7 +232,7 @@ local function network(names)
 end
 local function tick(net,user,now)net.clock.now=now;net.clients[user].Events.OnTick.fire()end
 do
- local net=network({completion,'explicit revocation removes cached shared list'})
+ local net=network({completion,'explicit revocation removes cached shared list','revoked editor is rejected authoritatively'})
  tick(net,'client1',2000)
  assert(#net.edits==0 and #net.shared.client2==1,'owner must not revoke before peer observes completion')
  tick(net,'client1',11000);assert(#net.edits==0,'wall-clock delay cannot release a joint observation')
@@ -242,6 +242,13 @@ do
  tick(net,'client1',14003);tick(net,'client2',14003)
  assert(#net.requests==1 and net.requests[1].revision==17,'revoked peer retains its valid observed revision for the forged request')
  assert(not table.concat(net.logs.client2,'\n'):find('FAIL',1,true),'peer observation must not race owner revocation')
+ local peer=net.clients.client2
+ local checkRejection=spec(peer,'revoked editor is rejected authoritatively')[2]
+ assert(not pcall(checkRejection),'the denial stage needs an actual server response')
+ peer.Events.OnServerCommand.fire('PZSurvivorWishlist','snapshot',{recipient='client1',requestId='forged',error='forbidden'})
+ assert(not pcall(checkRejection),'the denial must be addressed to the revoked peer')
+ peer.Events.OnServerCommand.fire('PZSurvivorWishlist','snapshot',{recipient='client2',requestId='forged',error='forbidden'})
+ checkRejection()
  net=network({departure});net.shared.client2={}
  tick(net,'client1',7000);assert(#net.edits==0 and #net.shared.client2==0,'regrant cannot race peer revocation observation')
  tick(net,'client2',8000);tick(net,'client1',8001);tick(net,'client2',8002)

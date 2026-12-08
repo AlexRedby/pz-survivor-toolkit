@@ -3,9 +3,12 @@ local Service = require "PZSurvivorWishlist/Service"
 if PZSurvivorWishlist.serverInstalled then return end
 PZSurvivorWishlist.serverInstalled = true
 local versions, requests = {}, {}
-local nextRefresh = 0
+local nextRefresh, publication = 0, 0
 
 local function send(player, payload, version)
+    -- One server-session counter also covers reconnects and changes in visible lists.
+    publication = publication + 1
+    payload.publication = publication
     sendServerCommand(player, "PZSurvivorWishlist", "snapshot", payload)
     version.error = payload.error
     versions[player] = version

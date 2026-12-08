@@ -827,4 +827,33 @@ check("private edits stay targeted and unchanged command replies retain request 
     assert(#sent == 1 and sent[1].player == stranger and not sent[1].args.error
         and not sent[1].args.requestId, "periodic refresh did not clear a transient command error")
 end)
+check("outbound sync, edit, peer and rate-limit snapshots share publication order", function()
+    local publisher, subscriber = player("publication-owner"), player("publication-viewer")
+    online[#online + 1], online[#online + 2] = publisher, subscriber
+    now, sent = now + 1000, {}
+    command(publisher, {action = "sync", requestId = "publication-sync"})
+    assert(#sent == 1 and sent[1].player == publisher and sent[1].args.requestId == "publication-sync")
+    command(subscriber, {action = "sync"})
+    command(publisher, {action = "share", listId = "publication-owner", revision = 0,
+        members = {"publication-viewer"}, faction = false})
+    local beforeEdit = #sent
+    command(publisher, {action = "add", listId = "publication-owner", revision = 1,
+        fullType = "Base.Hammer", amount = 1, requestId = "publication-edit"})
+    assert(#sent == beforeEdit + 2, "shared edit must publish its acknowledgement and peer update")
+    assert(sent[beforeEdit + 1].player == publisher and sent[beforeEdit + 1].args.requestId == "publication-edit")
+    assert(sent[beforeEdit + 2].player == subscriber and not sent[beforeEdit + 2].args.requestId)
+    for index = 4, 9 do
+        command(publisher, {action = "sync", requestId = "publication-burst-" .. index})
+    end
+    local denied = sent[#sent]
+    assert(denied.player == publisher and denied.args.error == "rate_limited"
+        and denied.args.requestId == "publication-burst-9")
+    local previous = 0
+    for _, response in ipairs(sent) do
+        local publication = response.args.publication
+        assert(type(publication) == "number" and publication == math.floor(publication)
+            and publication > previous, "every outbound snapshot must advance the global publication order")
+        previous = publication
+    end
+end)
 print("Wishlist model/server checks passed: " .. passed)

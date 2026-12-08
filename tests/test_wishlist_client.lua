@@ -98,15 +98,94 @@ do
 end
 C.receive(0, snapshot(2))
 local generation = C.state(0).generation
-Events.OnServerCommand.fire("PZSurvivorWishlist", "snapshot", { recipient = "someone-else", lists = {} })
+Events.OnServerCommand.fire("PZSurvivorWishlist", "snapshot", { recipient = "someone-else", publication = 20, lists = {} })
 assert(C.state(0).generation == generation, "another local player snapshot cannot overwrite this cache")
-C.addItem(0, "Base.Hammer", 1)
-local beforeTimeout = #sent
-now = 16000
-Events.OnTick.fire()
-assert(#sent == beforeTimeout + 1 and sent[#sent].action == "sync")
-assert(C.state(0).error == "timeout" and not C.state(0).pending, "uncertain increments never retry")
-print("PASS wishlist client: serialized revisions, revocation, recipient isolation and timeout")
+do
+    local function deliver(publication, payload)
+        payload.publication = publication
+        Events.OnServerCommand.fire("PZSurvivorWishlist", "snapshot", payload)
+    end
+    deliver(nil, snapshot(12))
+    deliver(1.5, snapshot(12))
+    assert(C.state(0).generation == generation, "the network path requires a whole publication number")
+
+    C.addItem(0, "Base.Hammer", 1)
+    C.addItem(0, "Base.Nails", 1)
+    local timedOutEdit = sent[#sent].requestId
+    local beforeTimeout = #sent
+    now = 16000
+    Events.OnTick.fire()
+    local firstSync = sent[#sent]
+    assert(#sent == beforeTimeout + 1 and firstSync.action == "sync" and firstSync.requestId ~= timedOutEdit)
+    assert(C.state(0).error == "timeout" and not C.state(0).pending and #C.state(0).queue == 0)
+    assert(not C.addItem(0, "Base.Hammer", 1) and #sent == beforeTimeout + 1,
+        "wait for authoritative recovery rather than editing the old revision")
+
+    deliver(12, snapshot(3))
+    local acceptedGeneration = C.state(0).generation
+    deliver(11, snapshot(3, other, "stale_revision", timedOutEdit))
+    assert(C.state(0).error == "timeout", "broadcasts and expired edit acknowledgements cannot finish recovery")
+    assert(not C.getList(0, "bob") and not C.hasWanted(0) and C.state(0).generation == acceptedGeneration,
+        "a stale publication cannot restore access or highlights even if the personal list revision is unchanged")
+
+    now = 32001
+    Events.OnTick.fire()
+    local secondSync = sent[#sent]
+    assert(#sent == beforeTimeout + 2 and secondSync.action == "sync" and secondSync.requestId ~= firstSync.requestId,
+        "a lost recovery reply retries only the read-only sync")
+    deliver(13, snapshot(4, nil, nil, firstSync.requestId))
+    assert(C.state(0).error == "timeout", "the expired sync cannot complete the current attempt")
+    deliver(14, snapshot(4, nil, "rate_limited", secondSync.requestId))
+    assert(C.state(0).recovering and C.state(0).error == "rate_limited", "a rejected sync remains recoverable")
+    now = 38000
+    Events.OnTick.fire()
+    local thirdSync = sent[#sent]
+    assert(#sent == beforeTimeout + 3 and thirdSync.action == "sync")
+    deliver(16, snapshot(6))
+    deliver(15, snapshot(5, other, nil, thirdSync.requestId))
+    assert(not C.state(0).error and not C.state(0).recovering and C.selected(0).revision == 6 and not C.hasWanted(0),
+        "the correlated sync clears the error without replacing a newer publication")
+
+    C.addItem(0, "Base.Hammer", 1)
+    C.addItem(0, "Base.Nails", 1)
+    local firstEdit = sent[#sent]
+    deliver(18, snapshot(8))
+    deliver(17, snapshot(7, other, nil, firstEdit.requestId))
+    local secondEdit = sent[#sent]
+    assert(secondEdit ~= firstEdit and secondEdit.revision == 8 and not C.getList(0, "bob"),
+        "an older matching edit reply releases the next edit against the latest data")
+    deliver(19, snapshot(9, nil, nil, secondEdit.requestId))
+    assert(not C.state(0).pending)
+    deliver(19, snapshot(9, other))
+    assert(not C.hasWanted(0), "duplicate publications cannot replace the cache")
+
+    local peer = {getUsername = function() return "charlie" end}
+    getSpecificPlayer = function(n) return n == 0 and player or n == 1 and peer or nil end
+    getNumActivePlayers = function() return 2 end
+    deliver(2, {recipient = "charlie", lists = {other}})
+    assert(C.isWanted(1, "Base.Hammer") and not C.isWanted(0, "Base.Hammer"),
+        "local recipients have independent publication and highlighting state")
+    getSpecificPlayer = function(n) if n == 0 then return player end end
+    getNumActivePlayers = function() return 1 end
+    Events.OnMainMenuEnter.fire()
+    Events.OnGameStart.fire()
+    deliver(1, snapshot(0))
+    assert(C.selected(0).revision == 0 and not C.hasWanted(1), "a new game session accepts a restarted server counter")
+
+    isClient = function() return false end
+    PZSurvivorWishlist.Service.request = function(who, request)
+        assert(who == player)
+        return snapshot(1, nil, nil, request.requestId)
+    end
+    C.sync(0)
+    assert(not C.state(0).sync and C.selected(0).revision == 1, "single-player sync resolves during the call")
+    C.addItem(0, "Base.Hammer", 1)
+    assert(not C.state(0).pending and not C.state(0).error, "single-player edits resolve during the call")
+    PZSurvivorWishlist.Service.request = nil
+    isClient = function() return true end
+    now = 0
+end
+print("PASS wishlist client: serialized edits, ordered snapshots, recipient isolation and timeout recovery")
 
 local rowsEnabled = true
 PZSurvivorWishlist.Settings = { rowsEnabled = function() return rowsEnabled end,

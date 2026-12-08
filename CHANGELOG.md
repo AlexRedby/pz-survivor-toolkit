@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.109
+
+- Keep Survivor Wishlist lists and highlights current when replies arrive late. Restore editing after a successful resync without resending the edit that timed out.
+
 ### 0.2.108
 
 - Keep the requested recipe, ingredient choices and crafting surface when a Quartermaster storage craft is waiting for ingredients, even if the player changes recipes in the crafting window.

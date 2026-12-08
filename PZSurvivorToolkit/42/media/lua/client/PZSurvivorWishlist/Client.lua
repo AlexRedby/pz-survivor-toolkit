@@ -5,6 +5,12 @@ local W = PZSurvivorWishlist
 local Client = {}
 W.Client = Client
 local states, serial = {}, 0
+local REQUEST_TIMEOUT_MS = 15000
+
+local function nextRequestId()
+    serial = serial + 1
+    return tostring(serial)
+end
 
 local function notifyError(playerNum, error)
     local player = getSpecificPlayer(playerNum)
@@ -118,16 +124,12 @@ local function flush(playerNum)
         notifyError(playerNum, state.error)
         return
     end
-    serial = serial + 1
-    request.revision, request.requestId = list.revision, tostring(serial)
+    request.revision, request.requestId = list.revision, nextRequestId()
     state.pending, state.sentAt = request, getTimestampMs()
     send(playerNum, request)
 end
 
-function Client.receive(playerNum, payload)
-    if type(payload) ~= "table" or type(payload.lists) ~= "table" then return end
-    local state = Client.state(playerNum)
-    local previousError = state.error
+local function applySnapshot(playerNum, state, payload)
     state.lists, state.wanted, state.hasWanted = payload.lists, {}, false
     for _, list in ipairs(state.lists) do
         for fullType, entry in pairs(list.entries) do
@@ -149,11 +151,32 @@ function Client.receive(playerNum, payload)
         end
         if not state.selectedId and state.lists[1] then state.selectedId = state.lists[1].id end
     end
+end
+
+function Client.receive(playerNum, payload)
+    if type(payload) ~= "table" or type(payload.lists) ~= "table" then return end
+    local state = Client.state(playerNum)
+    local previousError = state.error
+    local publication = payload.publication
+    local fresh = not publication or publication > (state.publication or 0)
+    if fresh then
+        state.publication = publication
+        applySnapshot(playerNum, state, payload)
+    end
+
+    -- A newer publication may arrive before the reply to an outstanding request.
     if state.pending and payload.requestId == state.pending.requestId then
-        state.pending = nil
+        state.pending, state.sentAt = nil, nil
         state.error = payload.error
         if payload.error then state.queue = {} end
-    elseif payload.error then
+    elseif state.sync and payload.requestId == state.sync.requestId then
+        state.sync = nil
+        if state.recovering and not payload.error then
+            state.recovering, state.error = nil, nil
+        elseif fresh and not state.pending then
+            state.error = payload.error
+        end
+    elseif fresh and not payload.requestId and payload.error then
         state.error = payload.error
     end
     if state.error ~= previousError then notifyError(playerNum, state.error) end
@@ -161,12 +184,17 @@ function Client.receive(playerNum, payload)
 end
 
 function Client.sync(playerNum)
-    send(playerNum, { action = "sync" })
+    local state = Client.state(playerNum)
+    local now = getTimestampMs()
+    if state.sync and now - state.sync.sentAt <= REQUEST_TIMEOUT_MS then return end
+    local requestId = nextRequestId()
+    state.sync = {requestId = requestId, sentAt = now}
+    send(playerNum, { action = "sync", requestId = requestId })
 end
 
 function Client.edit(playerNum, action, values)
     local state, list = Client.state(playerNum), Client.selected(playerNum)
-    if not list then Client.sync(playerNum); return false end
+    if state.recovering or not list then Client.sync(playerNum); return false end
     if #state.queue >= 32 then
         state.error = "limit"
         notifyError(playerNum, state.error)
@@ -219,7 +247,9 @@ function Client.carriedCount(counts, fullType, entry)
 end
 
 Events.OnServerCommand.Add(function(module, command, args)
-    if module ~= "PZSurvivorWishlist" or command ~= "snapshot" then return end
+    if module ~= "PZSurvivorWishlist" or command ~= "snapshot" or type(args) ~= "table" then return end
+    local publication = args.publication
+    if type(publication) ~= "number" or publication < 1 or publication % 1 ~= 0 then return end
     for playerNum = 0, getNumActivePlayers() - 1 do
         local player = getSpecificPlayer(playerNum)
         if player and args.recipient == W.Service.username(player) then Client.receive(playerNum, args) end
@@ -234,13 +264,14 @@ Events.OnTick.Add(function()
     for playerNum = 0, getNumActivePlayers() - 1 do
         if getSpecificPlayer(playerNum) then
             local state = Client.state(playerNum)
-            local timedOut = state.pending and now - state.sentAt > 15000
+            local timedOut = state.pending and now - state.sentAt > REQUEST_TIMEOUT_MS
             if timedOut then
                 -- Never retry an uncertain increment: the server may already have applied it.
-                state.pending, state.queue, state.error = nil, {}, "timeout"
+                state.pending, state.sentAt, state.queue, state.error = nil, nil, {}, "timeout"
+                state.sync, state.recovering = nil, true
                 notifyError(playerNum, state.error)
             end
-            if not state.pending and (not state.username or timedOut) then Client.sync(playerNum) end
+            if not state.pending and (not state.username or state.recovering) then Client.sync(playerNum) end
         end
     end
 end)
