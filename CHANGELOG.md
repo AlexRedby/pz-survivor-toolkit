@@ -51,6 +51,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.106
+
+- Add Action Queue controls for reviewed Neat Crafting steps, including input pickup, pending jobs and stopping an ordinary batch after its current craft.
+- Let supported Neat crafts move ahead of skill-book reading while preserving progress and the original book return.
+- Show waiting PutBack steps so players can reorder them or keep a tool. In single-player, let an active carried-tool return wait until independent reading and adjacent TV volume changes finish.
+
 ### 0.2.105
 
 - Create the usage-tag variation table only for script previews.
