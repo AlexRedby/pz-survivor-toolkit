@@ -71,6 +71,9 @@ local function installPane(class)
     end
     local nativeRefresh = class.refreshContainer
     class.refreshContainer = function(pane, ...)
+        -- The filter can install after this class is wrapped or after a CleanUI toggle.
+        local filter = PZSurvivorToolkit and PZSurvivorToolkit.InventoryFilter
+        if filter then filter.beforeRefresh(pane, class) end
         -- Native refresh may dispatch mouse movement before rebuilding the row map.
         if pane.draggingMarquis then
             pane.toolkitPendingMarquee = pane:isMouseOver() and "onMouseMove" or "onMouseMoveOutside"

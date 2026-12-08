@@ -269,6 +269,8 @@ local function buildClass(source, enhanced)
         stage(self, 'native')
         if self.refreshStages and self.draggingMarquis then
             assert(self.toolkitPendingMarquee, 'native refresh ran before marquee preparation')
+            assert(not self.toolkitFilterItems and not self.toolkitFilterSourceRows,
+                'native refresh saw a stale filter snapshot')
         end
         local anchor = capture and capture(self)
         local saved = self:saveSelection({})
@@ -332,6 +334,12 @@ ISInventoryPane, CleanUI_Vanilla_ISInventoryPane, CleanUI_Clean_ISInventoryPane 
 -- filter/input/category hooks install at game start after mod class replacement.
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryPresentation.lua')
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua')
+local filter = PZSurvivorToolkit.InventoryFilter
+local beforeRefresh = filter.beforeRefresh
+filter.beforeRefresh = function(pane, class)
+    stage(pane, 'filter')
+    return beforeRefresh(pane, class)
+end
 local refreshBeforeInteraction = {[native]=native.refreshContainer,[enhanced]=enhanced.refreshContainer}
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryInteraction.lua')
 local interactionStart = starts[#starts]
@@ -412,6 +420,7 @@ for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhan
                 p.groups[row] = {name=old.name, cat=old.cat, items=old.items}
             end
             p.refreshStages = {}
+            p.toolkitFilterItems, p.toolkitFilterSourceRows = {}, {}
             if dirty then p.inventory:setDrawDirty(true)
             else assert(p:refreshContainer() == 'refreshed', 'refresh return value was lost') end
             p:renderdetails(false)
@@ -422,7 +431,7 @@ for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhan
             assert(not p.toolkitPendingMarquee, 'render retained pending marquee replay')
             return table.concat(p.refreshStages, ',')
         end
-        local expected = 'categories,wishlist,retention,native,split,restore,sort,move'
+        local expected = 'categories,filter,wishlist,retention,native,split,restore,sort,move'
         local direct, dirty = refreshTrace(false), refreshTrace(true)
         assert(direct == expected, 'direct refresh stages duplicated or reordered: ' .. direct)
         assert(dirty == expected, 'dirty render used a different refresh composition: ' .. dirty)

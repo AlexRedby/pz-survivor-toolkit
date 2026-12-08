@@ -293,20 +293,20 @@ local function updateButton(pane)
         or {r = 0.94, g = 0.90, b = 0.83, a = 1}
 end
 
+function Filter.beforeRefresh(pane, class)
+    if not patched[class] then return end
+    local membership = transferMembership
+    while membership do
+        membership.index = {}
+        membership.categories = {}
+        membership = membership.parent
+    end
+    pane.toolkitFilterItems, pane.toolkitFilterSourceRows = nil, nil
+end
+
 local function install(class)
     if not class or patched[class] then return end
     patched[class] = true
-    local refresh = class.refreshContainer
-    class.refreshContainer = function(self, ...)
-        local membership = transferMembership
-        while membership do
-            membership.index = {}
-            membership.categories = {}
-            membership = membership.parent
-        end
-        self.toolkitFilterItems, self.toolkitFilterSourceRows = nil, nil
-        return refresh(self, ...)
-    end
     local restore, prerender, transfer = class.restoreSelection, class.prerender, class.transferItemsByWeight
     class.restoreSelection = function(self, selected)
         local saved = applyFilter(self, selected) or selected

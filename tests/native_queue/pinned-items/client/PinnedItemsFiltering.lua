@@ -1,8 +1,8 @@
 -- Physical filtering on real inventory rows; no product methods are replaced.
 local F = {}
 local quote = require('PinnedItemsFixture').quote
-local items
-local categories = {'toolElectrical','toolCarpentry','medicalTreatment'}
+local items, excluded, categories
+local overrideCategories = {'toolElectrical','toolCarpentry','medicalTreatment'}
 
 local function render(pane)
     pane:refreshContainer()
@@ -46,18 +46,16 @@ local function prepare(pane)
     assert(PZSurvivorToolkit.Settings.inventoryFilters() and PZSurvivorToolkit.Settings.itemTags(),
         'Isolated selection profile must enable Toolkit inventory filters and tags')
     items={assert(pane.inventory:AddItem('Base.Screwdriver_Improvised')),assert(pane.inventory:AddItem('Base.Nails'))}
-    local excluded=assert(pane.inventory:AddItem('Base.Bandage'))
+    excluded=assert(pane.inventory:AddItem('Base.Bandage'))
     local organized=getActivatedMods():contains('organizedCategories_core')
     for index, item in ipairs({items[1],items[2],excluded}) do
         item:setName(index<=2 and 'Toolkit filter fixture' or 'Toolkit excluded fixture')
         if organized then
             assert(OrganizedCategories and OrganizedCategories.setItemDisplayCategory,
                 'Organized Categories instance category API unavailable')
-            assert(OrganizedCategories.setItemDisplayCategory(item,categories[index],true))
-        else
-            item:setDisplayCategory(categories[index])
+            assert(OrganizedCategories.setItemDisplayCategory(item,overrideCategories[index],true))
+            assert(item:getDisplayCategory()==overrideCategories[index],'Physical item category was not applied')
         end
-        assert(item:getDisplayCategory()==categories[index],'Physical item category was not applied')
     end
     assert(items[1]:getName(getPlayer())==items[2]:getName(getPlayer()),'Fixture items do not share a display name')
     assert(items[1]:getType()~=items[2]:getType(),'Fixture needs distinct types behind the same display name')
@@ -66,6 +64,16 @@ end
 function F.probe(pane, mode)
     prepare(pane)
     clear(pane)
+    -- Read physical categories after Toolkit has classified the items on refresh.
+    categories={}
+    local distinct={}
+    local organized=getActivatedMods():contains('organizedCategories_core')
+    for index,item in ipairs({items[1],items[2],excluded}) do
+        local category=item:getDisplayCategory()
+        assert(category and not distinct[category],'Fixture items need distinct physical categories')
+        assert(not organized or category==overrideCategories[index],'Instance category did not survive refresh')
+        categories[index],distinct[category]=category,true
+    end
     local count=pane.inventory:getItems():size()
     local sourceCategories={}
     local choices=PZSurvivorToolkit.InventoryFilter.choices(pane, false)
