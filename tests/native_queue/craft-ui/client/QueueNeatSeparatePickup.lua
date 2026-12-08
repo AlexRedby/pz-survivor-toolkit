@@ -64,7 +64,7 @@ end
 function M.started(r,action)
  if action.Type=='ISInventoryTransferAction'and action.destContainer==r.state.root then
   local index=M.capture(r,action)
-  assert(index and index<=2,'separate cancellation started a foreign or deferred transfer')
+  assert(index and index<=(F.laterInputReady(r.ids.case)and 3 or 2),'separate cancellation started a foreign or deferred transfer')
   local entry=r.transfers[index];entry.starts=entry.starts+1
   assert(entry.starts==1,'separate original transfer restarted')
   entry.native=action.action
@@ -76,7 +76,7 @@ function M.begin(r,action,phase)
  if action==r.tail then return true end
  local index=M.capture(r,action)
  if not index then return end
- assert(index<=2 and index==#r.begins+1,'separate future pickup performed or native boundary replayed')
+ assert(index<=(F.laterInputReady(r.ids.case)and 3 or 2)and index==#r.begins+1,'separate future pickup performed or native boundary replayed')
  local entry=r.transfers[index]
  entry.native=entry.native or assert(action.action,'separate native transfer allocation missing')
  assert(action.action==entry.native and action.toolkitQueueOperation==r.token,'separate native executor replaced')
@@ -95,7 +95,7 @@ function M.finished(r,action,phase,succeeded)
  for i,entry in ipairs(r.transfers)do if action==entry.action then index=i;break end end
  if not index then return end
  local entry=r.transfers[index]
- assert(succeeded and index==#r.finishes+1 and index<=2 and action.action==entry.native
+ assert(succeeded and index==#r.finishes+1 and index<=(F.laterInputReady(r.ids.case)and 3 or 2)and action.action==entry.native
   and #action.queueList==0 and(action.transactionId or 0)==0,'separate native singleton did not finish exactly once')
  local item=assert(r.state.root:getItemById(entry.item:getID()))
  assert(action.item==item and item:getContainer()==r.state.root and item:getFullType()==entry.item:getFullType()

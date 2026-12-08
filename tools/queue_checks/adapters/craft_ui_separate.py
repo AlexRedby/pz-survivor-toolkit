@@ -4,6 +4,7 @@ import re
 from . import craft
 
 CASE = 'neat-cancel-all-later-separate-pickups'
+READY_CASE = 'neat-cancel-all-later-separate-input-ready'
 KINDS = ['Base.Plank', 'Base.Paperclip', 'Base.Screwdriver'] + ['Base.TreeBranch2', 'Base.Nails', 'Base.Screws'] * 2
 RECEIPT_KEYS = {'materialIds', 'materialStates', 'consumed', 'outputIds', 'outputs', 'resources', 'toolsReturned',
                 'bookId', 'tailRead', 'worldSources'}
@@ -12,7 +13,7 @@ RECEIPT_KEYS = {'materialIds', 'materialStates', 'consumed', 'outputIds', 'outpu
 def prepared(prep):
     from .craft_ui import _metadata, _later_world_source
     keys = {'case', 'materials', 'materialMeta', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'sparePlanks', 'playerId', 'worldSources'}
-    if (type(prep) is not dict or set(prep) != keys or prep.get('case') != CASE
+    if (type(prep) is not dict or set(prep) != keys or prep.get('case') not in (CASE, READY_CASE)
             or not craft._ids(prep.get('materials'), 9) or not craft._ids(prep.get('bags'), 2)
             or not craft._ids(prep.get('baselineOutputIds')) or type(prep.get('book')) is not int
             or type(prep.get('playerId')) is not int or type(prep.get('materialMeta')) is not list

@@ -1303,9 +1303,11 @@ local function advance(retain)
 end
 local function finish()
  if config.mergedFixture.isCase(case())then
-  assert(step==#config.cases,'merged fixture must be the final ordered case')
+  assert(step==#config.cases or require('QueueNeatMergedFixture').laterInputReady(case()),
+   'merged fixture must be the final ordered case')
   emit(config.mergedFixture.finish(authority))
   if window then window:setVisible(false);window:removeFromUIManager()end
+  if step<#config.cases then advance(false);return end
   emit({event='complete',cases=config.cases,expected=#config.cases,performed=#config.cases,failed=failed,skipped=0})
   print('[CRAFT_UI_TEST] COMPLETE');done=true;return
  end

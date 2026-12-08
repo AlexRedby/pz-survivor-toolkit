@@ -618,6 +618,51 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
   assert(action.item==input)
   action.maxTime=30
  end
+ local function finishLaterWait(finalTransfer)
+  queue.current=wait;wait.action={}
+  local function canCancelReady()
+   local contract=behavior.inspect(wait)
+   return contract and contract.cancelOperation and contract.preparationFinish and not contract.finishPickupGroup
+  end
+  if readyOutcome=='unproved-ready'then
+   assert(not canCancelReady(),'delivery without successful native receipt admitted wait cancellation')
+   return
+  end
+  assert(canCancelReady(),'paid late pickups did not qualify their original wait')
+  local callback=wait.onCompleteFunc
+  wait.onCompleteFunc=function()end
+  assert(not canCancelReady(),'a replaced wait continuation retained cancellation')
+  wait.onCompleteFunc=callback
+  local paid=inputs[#inputs]
+  f.root.items[paid.id]=nil
+  assert(not canCancelReady(),'missing paid pickup retained wait cancellation')
+  f.root.items[paid.id]=paid
+  local getFullType=paid.getFullType
+  paid.getFullType=function()return 'Base.Hammer'end
+  assert(not canCancelReady(),'changed exact pickup type retained wait cancellation')
+  paid.getFullType=getFullType
+  local native=finalTransfer.action
+  finalTransfer.action={}
+  assert(not canCancelReady(),'replaced native singleton allocation retained wait cancellation')
+  finalTransfer.action=native
+  storage.adjacent=false;secondSource.adjacent=false
+  assert(canCancelReady(),'location of former sources blocked the already paid wait')
+  if readyOutcome=='cancel-ready'then
+   queue.toolkitGroupCancel={action=wait,token=token}
+   token.toolkitCancelled=true
+  end
+  wait:perform()
+  assert(wait.performed and queue.queue[#queue.queue]==tail and f.root.items[4]==output,
+   'late ready wait changed prior output or independent reading')
+  for _,input in ipairs(inputs)do assert(f.root.items[input.id]==input,'late ready wait lost a paid input')end
+  if readyOutcome=='cancel-ready'then
+   assert(f.panel.logic.handcraftCreated==1 and #queue.queue==2 and f.panel.stopAll
+    and not f.panel.craftTimes and not f.panel.ncPendingTransferIds
+    and not NC_VanillaInputTransfer.isReturningInputs(f.player),'cancelled wait started new work or retained its panel batch')
+  else
+   assert(f.panel.logic.handcraftCreated==2,'observed later preparation altered native continuation')
+  end
+ end
  local function payGroup()
   local group=table.remove(executor.queueList,1)
   for _,member in ipairs(group.items)do
@@ -673,14 +718,12 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
    transactionStates[2]=nil
   end
   assert(allowed())
-  if readyOutcome=='continue'then
+  if readyOutcome and readyOutcome~='cancel'then
    transactionStates[2]='completed';assert(observer.begin(current,'perform'))
    pay(current);observer.finish(current,'perform',true);table.remove(queue.queue,1)
    start(pending,3);transactionStates[3]='completed';assert(observer.begin(pending,'perform'))
-   pay(pending);observer.finish(pending,'perform',true);table.remove(queue.queue,1)
-   queue.current=wait;wait:perform()
-   assert(wait.performed and f.panel.logic.handcraftCreated==2 and f.root.items[4]==output,
-    'observed separate preparation altered the native continuation')
+   pay(pending);observer.finish(pending,'perform',readyOutcome~='unproved-ready');table.remove(queue.queue,1)
+   finishLaterWait(pending)
    return
   end
   queue.toolkitGroupCancel={action=current,token=token};token.toolkitCancelled=true
@@ -743,10 +786,9 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
   assert(observer.begin(following,'perform'))
   table.remove(following.queueList,1);effect(following)
   following.started=false;following.transactionId=0
-  observer.finish(following,'perform',true)
-  table.remove(queue.queue,1);queue.current=wait;wait:perform()
-  assert(wait.performed and f.panel.logic.handcraftCreated==2 and f.root.items[9]==inputs[5]and f.root.items[4]==output,
-   'mixed transfer observation changed normal continuation')
+  observer.finish(following,'perform',readyOutcome~='unproved-ready')
+  table.remove(queue.queue,1)
+  finishLaterWait(following)
   return
  end
  if readyOutcome then

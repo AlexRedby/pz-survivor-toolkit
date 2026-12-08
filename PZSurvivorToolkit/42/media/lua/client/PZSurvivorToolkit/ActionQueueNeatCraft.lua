@@ -476,18 +476,20 @@ local function mergedRunPaid(batch, run)
         and recordMatches(run.pickups[1].record, batch, executor, true) and mergedInputsAtEndpoints(batch, run)
 end
 
-local function paidLaterPrefix(batch, current)
-    for index = 1, current.index - 1 do
-        local run = current.preparation.runs[index]
+local function laterRunsPaid(batch, preparation, last)
+    for index = 1, last do
+        local run = preparation.runs[index]
         if run.first ~= run.last then
             if not mergedRunPaid(batch, run) then return false end
         else
             local action = run.executor
             local record = actionRecord(action)
-            local id = run.preparation.ids[run.first]
-            if not recordMatches(record, batch, action) or not record.pickupPaid
-                or record.item:getID() ~= id or record.item:getIsCraftingConsumed()
-                or record.item:getContainer() ~= batch.root or batch.root:getItemById(id) ~= record.item then return false end
+            local id = preparation.ids[run.first]
+            if not recordMatches(record, batch, action) or not record.pickupPaid or action.action ~= record.pickupPaid
+                or action.started ~= false or (action.transactionId or 0) ~= 0 or not denseSequence(action.queueList, 0)
+                or record.item:getID() ~= id or record.item:getFullType() ~= batch.inputTypes[id]
+                or record.item:getIsCraftingConsumed() or record.item:getContainer() ~= batch.root
+                or batch.root:getItemById(id) ~= record.item then return false end
         end
     end
     return true
@@ -508,7 +510,7 @@ local function mergedPickupCanFinish(batch, run)
         or not laterPreparationCurrent(batch, preparation) or not mergedSourceMatches(batch, run) then return false end
     if isClient() and (type(transaction) ~= "number" or transaction % 1 ~= 0 or transaction == 0
         or isItemTransactionDone(transaction) or isItemTransactionRejected(transaction)) then return false end
-    if not paidLaterPrefix(batch, run) or not mergedInputsAtEndpoints(batch, run)
+    if not laterRunsPaid(batch, preparation, run.index - 1) or not mergedInputsAtEndpoints(batch, run)
         or not pendingAfterRun(batch, run, 2) then return false end
     return currentBatch(batch) and not batch.token.toolkitCancelled and queue.current == action and list[1] == action
         and list[2] == preparation.actions[run.last + 1] and not preparation.wait.action
@@ -547,7 +549,7 @@ local function pickupCanFinish(batch)
     if run then
         return run.first == run.last and laterPreparationCurrent(batch, run.preparation)
             and run.preparation.ids[run.first] == record.item:getID()
-            and paidLaterPrefix(batch, run) and pendingAfterRun(batch, run, 2)
+            and laterRunsPaid(batch, run.preparation, run.index - 1) and pendingAfterRun(batch, run, 2)
     end
     -- Initial world pickups can run side by side only with distinct sources.
     local nextAction = list[2]
@@ -893,14 +895,14 @@ end
 
 -- The local wait can finish without starting the next craft. Its only
 -- remaining effect is the continuation, which the admitted cancellation skips.
-local function mergedInputReady(batch, preparation)
-    local wait, run = preparation.wait, preparation.runs[1]
-    if #preparation.runs ~= 1 or not run.layout or batch.queue.current ~= wait
+local function laterInputReady(batch, preparation)
+    local wait = preparation.wait
+    if batch.queue.current ~= wait
         or batch.list[1] ~= wait or not wait.action or wait._isAddingActions
         or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
         or (batch.list[2] and batch.list[2].toolkitQueueOperation == batch.token)
         or not laterPreparationCurrent(batch, preparation) then return false end
-    return mergedRunPaid(batch, run)
+    return laterRunsPaid(batch, preparation, #preparation.runs)
 end
 
 local function inspect(action, context)
@@ -918,7 +920,7 @@ local function inspect(action, context)
             local activeRecord = current and actionRecord(current)
             local run = activeRecord and activeRecord.mergedPreparation
             if current == preparation.wait then
-                allowed = mergedInputReady(batch, preparation) and "ready" or false
+                allowed = laterInputReady(batch, preparation) and "ready" or false
             elseif run then
                 allowed = mergedPickupCanFinish(batch, run) and "merged" or false
             else
@@ -1220,7 +1222,7 @@ local function finishSingletonPickup(record, action, succeeded)
         and type(action.queueList) == "table"
         and record.item:getContainer() == batch.root and batch.root:getItemById(record.item:getID()) == record.item then
         for _ in pairs(action.queueList) do return end
-        record.pickupPaid = true
+        record.pickupPaid = native
     end
 end
 

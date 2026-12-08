@@ -3,6 +3,7 @@ local F=require 'QueueNeatMergedFixture'
 local Batch=require 'QueueNeatBatchCancel'
 local Separate=require 'QueueNeatSeparatePickup'
 local Mixed=require 'QueueNeatMixedPickup'
+local Ready=require 'QueueNeatLaterInputReady'
 local run,prepared
 function M.reset()run,prepared=nil,nil end
 function M.isCase(case)return F.isCase(case)end
@@ -73,6 +74,7 @@ local function capture(action)
  for _,id in ipairs(chosen)do assert(snapshots[id],'merged pending transfer absent from stock iteration snapshot')end
  local available={};for i=F.priorCount(r.ids.case)+1,#r.ids.materials do available[r.ids.materials[i]]=true end
  for _,id in ipairs(chosen)do assert(available[id],'merged stock selected a foreign alternative')end
+ r.originalGroups=action.queueList
  r.executor,r.native,r.source,r.token=action,action.action,source,assert(action.toolkitQueueOperation)
  r.proof.chosenIds=chosen;r.proof.stockSnapshot=true;r.proof.sourceWorn=true
  r.proof.executorStarts=action.action and 1 or 0
@@ -172,10 +174,17 @@ function M.begin(action,phase)
   return true
  end
  if F.separate(r.ids.case)then return Separate.begin(r,action,phase)end
+ if F.laterInputReady(r.ids.case)and Mixed.begin(r,action,phase)then return true end
  if phase=='perform'and capture(action)then
   r.native=r.native or action.action
   assert(action.action==r.native and action.toolkitQueueOperation==r.token,'merged executor native identity changed')
   local row=transaction(action);row.id=action.item:getID();row.groups=#action.queueList
+  if F.laterInputReady(r.ids.case)then
+   assert(action.queueList==r.originalGroups,'input-ready original merged groups allocation replaced')
+   local expected=r.originalPayloads and r.originalPayloads[#r.begins]
+   if expected then assert(action.queueList[1]==expected.group and expected.group.items==expected.items,
+    'input-ready original merged payload table replaced')end
+  end
   assert(#r.begins<(F.inputReady(r.ids.case)and 3 or 2),'merged future internal group performed')
   local index=#r.begins+1
   local expectedId=F.multi(r.ids.case)and index==3 and r.proof.chosenIds[4]or r.proof.chosenIds[index]
@@ -200,6 +209,7 @@ function M.finished(action,phase,succeeded)
   if phase=='perform'then r.craftPerform=r.craftPerform+1 else r.craftComplete=r.craftComplete+1 end
  end
  if F.separate(r.ids.case)then Separate.finished(r,action,phase,succeeded);return end
+ if F.laterInputReady(r.ids.case)then Mixed.finished(r,action,phase,succeeded)end
  if action==r.executor and phase=='perform'then
   assert(succeeded and action.action==r.native,'merged native perform failed or replaced executor')
   local begin=r.begins[#r.begins];assert(begin and #r.finishes+1==#r.begins,'merged native trace unpaired')
@@ -216,6 +226,10 @@ function M.finished(action,phase,succeeded)
    assertPayload(action.queueList[2].items,futureIds(r),'merged stock future native payload differs')
    if F.multi(r.ids.case)then
     r.proof.nativeGroups={{r.proof.chosenIds[1]},payloadIds(action.queueList[1].items),payloadIds(action.queueList[2].items)}
+   end
+   if F.laterInputReady(r.ids.case)then
+    r.originalPayloads={}
+    for i,group in ipairs(action.queueList)do r.originalPayloads[i]={group=group,items=group.items}end
    end
    r.proof.mergeObserved=true
   elseif F.inputReady(r.ids.case)and #r.finishes==2 then
@@ -335,6 +349,7 @@ local function cancelInputReady(r,queue,enqueueReader)
 end
 function M.intervene(queue,enqueueReader)
  local r=assert(run)
+ if F.laterInputReady(r.ids.case)then return Ready.intervene(r,queue,enqueueReader)end
  if F.separate(r.ids.case)then return Separate.intervene(r,queue,enqueueReader)end
  if F.inputReady(r.ids.case)then return cancelInputReady(r,queue,enqueueReader)end
  if r.cancelled or not r.executor or #r.finishes~=1 then return r.tail end
@@ -404,6 +419,7 @@ end
 function M.finish(authority)
  local r=assert(run);local p=r.proof
  assert(not r.failure,r.failure)
+ if F.laterInputReady(r.ids.case)then return Ready.finish(r,authority)end
  if F.separate(r.ids.case)then return Separate.finish(r,authority)end
  if F.mixed(r.ids.case)then Mixed.finish(r)end
  local ready=F.inputReady(r.ids.case);local groups=ready and 3 or 2

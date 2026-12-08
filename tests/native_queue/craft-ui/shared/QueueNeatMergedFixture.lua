@@ -1,9 +1,10 @@
 local F={}
 local World=require 'QueueNeatWorldSource'
-function F.separate(case)return case=='neat-cancel-all-later-separate-pickups'end
-function F.mixed(case)return case=='neat-cancel-all-later-mixed-pickups'end
+function F.separate(case)return case=='neat-cancel-all-later-separate-pickups'or case=='neat-cancel-all-later-separate-input-ready'end
+function F.mixed(case)return case=='neat-cancel-all-later-mixed-pickups'or case=='neat-cancel-all-later-mixed-input-ready'end
 function F.worldLater(case)return case=='neat-cancel-all-later-world-pickup'or F.separate(case)or F.mixed(case)end
-function F.inputReady(case)return case=='neat-cancel-all-input-ready'end
+function F.laterInputReady(case)return case=='neat-cancel-all-later-separate-input-ready'or case=='neat-cancel-all-later-mixed-input-ready'end
+function F.inputReady(case)return case=='neat-cancel-all-input-ready'or F.laterInputReady(case)end
 function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'or F.inputReady(case)or F.worldLater(case)end
 function F.isCase(case)return case=='neat-cancel-all-merged-pickup'or F.multi(case)end
 function F.priorCount(case)return F.mixed(case)and 5 or F.separate(case)and 3 or F.multi(case)and 4 or 3 end
@@ -143,7 +144,7 @@ function F.verify(s)
    materials[i]={id=m.id,kind=m.kind,state='surviving',sourceCount=inSource,rootCount=inRoot,totalCount=number}
   end
  end
- if rootAlternates~=(F.separate(s.case)and 2 or F.inputReady(s.case)and 4 or F.multi(s.case)and 3 or 2)then return nil,'merged current group did not settle without future groups'end
+ if rootAlternates~=(F.laterInputReady(s.case)and F.pendingCount(s.case)or F.separate(s.case)and 2 or F.inputReady(s.case)and 4 or F.multi(s.case)and 3 or 2)then return nil,'merged current group did not settle without future groups'end
  for _,m in ipairs(s.sparePlanks)do if not matches(root:getItemById(m.id),m)or count(root,m.id)~=1 then return nil,'merged spare plank changed'end end
  local resources={}
  for i,m in ipairs(s.toolMeta)do

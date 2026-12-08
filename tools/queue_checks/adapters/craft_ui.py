@@ -35,9 +35,12 @@ ALL_INPUT_READY_CASE = 'neat-cancel-all-input-ready'
 ALL_LATER_WORLD_PICKUP_CASE = 'neat-cancel-all-later-world-pickup'
 ALL_LATER_SEPARATE_PICKUP_CASE = 'neat-cancel-all-later-separate-pickups'
 ALL_LATER_MIXED_PICKUP_CASE = 'neat-cancel-all-later-mixed-pickups'
-MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
-WORLD_LATER_CASES = (ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_SEPARATE_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
-MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, *MULTI_ITEM_CASES, ALL_LATER_SEPARATE_PICKUP_CASE)
+ALL_LATER_SEPARATE_INPUT_READY_CASE = 'neat-cancel-all-later-separate-input-ready'
+ALL_LATER_MIXED_INPUT_READY_CASE = 'neat-cancel-all-later-mixed-input-ready'
+LATER_INPUT_READY_CASES = (ALL_LATER_SEPARATE_INPUT_READY_CASE, ALL_LATER_MIXED_INPUT_READY_CASE)
+MULTI_ITEM_CASES = (ALL_LATER_MIXED_INPUT_READY_CASE, ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
+WORLD_LATER_CASES = (*LATER_INPUT_READY_CASES, ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_SEPARATE_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE)
+MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE, ALL_LATER_WORLD_PICKUP_CASE, ALL_LATER_MIXED_PICKUP_CASE, ALL_LATER_SEPARATE_PICKUP_CASE, *LATER_INPUT_READY_CASES)
 ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
 ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, *MERGED_PICKUP_CASES)
 BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
@@ -84,7 +87,7 @@ EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds',
 
 def _receipt_keys(case, cancel_pending=False):
     if case in MERGED_PICKUP_CASES:
-        return RECEIPT_KEYS | {'materialStates'} | ({'worldSources'} if case in WORLD_LATER_CASES else {'sourceBag', 'sourceWorn'}) | ({'unspentIds'} if case == ALL_INPUT_READY_CASE else set())
+        return RECEIPT_KEYS | {'materialStates'} | ({'worldSources'} if case in WORLD_LATER_CASES else {'sourceBag', 'sourceWorn'}) | ({'unspentIds'} if case in (ALL_INPUT_READY_CASE, *LATER_INPUT_READY_CASES) else set())
     if case == STRICT_EVOLVED_CASE:
         return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
     if case in EVOLVED_CASES:
@@ -300,7 +303,8 @@ def validate(selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     return [Path(__file__).with_name('craft.py'),Path(__file__).with_name('craft_ui_water.py'),
-            *([Path(__file__).with_name('craft_ui_separate.py')] if ALL_LATER_SEPARATE_PICKUP_CASE in selection.get('cases', []) else []),
+            *([Path(__file__).with_name('craft_ui_separate.py')] if any(case in selection.get('cases', []) for case in (ALL_LATER_SEPARATE_PICKUP_CASE, ALL_LATER_SEPARATE_INPUT_READY_CASE)) else []),
+            *([Path(__file__).with_name('craft_ui_input_ready.py')] if any(case in selection.get('cases', []) for case in LATER_INPUT_READY_CASES) else []),
             *([Path(__file__).with_name('craft_ui_sandwich.py')] if any(case in JOINED_CASES for case in selection.get('cases', [])) else []),
             *sorted((root / 'craft-ui').rglob('*.lua')),
             *sorted((root / 'craft-ui/scripts').rglob('*.txt')),
@@ -482,11 +486,11 @@ def _later_world_source(spec, identity):
 
 
 def _merged_prepared(prep):
-    if prep.get('case') == ALL_LATER_SEPARATE_PICKUP_CASE:
+    if prep.get('case') in (ALL_LATER_SEPARATE_PICKUP_CASE, ALL_LATER_SEPARATE_INPUT_READY_CASE):
         return import_module('.craft_ui_separate', __package__).prepared(prep)
     keys = {'case', 'materials', 'materialMeta', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'sparePlanks', 'playerId'}
     world = prep.get('case') in WORLD_LATER_CASES
-    mixed = prep.get('case') == ALL_LATER_MIXED_PICKUP_CASE
+    mixed = prep.get('case') in (ALL_LATER_MIXED_PICKUP_CASE, ALL_LATER_MIXED_INPUT_READY_CASE)
     if world:
         keys.add('worldSources')
     if (type(prep) is not dict or set(prep) != keys or prep.get('case') not in MERGED_PICKUP_CASES
@@ -673,6 +677,8 @@ def _merged_case(selection, row, prep, receipt):
 
 
 def _case(selection, case, row, prep, receipt, removal=None):
+    if case in LATER_INPUT_READY_CASES:
+        return import_module('.craft_ui_input_ready', __package__).verify_case(selection, row, prep, receipt), None
     if case == ALL_LATER_SEPARATE_PICKUP_CASE:
         return import_module('.craft_ui_separate', __package__).verify_case(selection, row, prep, receipt), None
     if case in MERGED_PICKUP_CASES:
@@ -1672,7 +1678,7 @@ def verify(root, selection, catalog):
             *({'keepReturn'} if case == KEEP_RETURN_CASE else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case == PENDING_RETURN_CASE else set()),
-            *({'separatePickup'} if case == ALL_LATER_SEPARATE_PICKUP_CASE else {'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
+            *({'inputReadyPickup'} if case in LATER_INPUT_READY_CASES else {'separatePickup'} if case == ALL_LATER_SEPARATE_PICKUP_CASE else {'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
     if not craft._same(_outcomes(text), traces):
@@ -1692,7 +1698,9 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
         'Native context and batch callbacks are exercised through fixture-driven UI APIs; physical mouse input is not covered.',
         'Shared-pool loss records retained-cache output effects separately from physical removal; removed items are not reported as normally consumed.',
-        ('Neat ALL cancels its later stock iteration at the original merged Nails pair from shelf A after its TreeBranch prefix and prior craft output settle. The native operation header prunes only the deferred Screws group from that executor. The original separate Rope singleton from shelf B and local wait remain queued until native drain and retire without allocation. Exact client and authority shelf slots, prior output, original executor/Host transaction and independent reader are checked; no next craft or PutBack runs.'
+        ('Neat ALL cancels the exact current original input-ready local wait after every original late separate A/B/A or mixed A/A/A/B pickup settles. Native successful Host receipts, original action/payload allocations, exact root and fixed shelf IDs, prior output and independent reading are checked; the retained wait finishes naturally with no next craft or PutBack.'
+         if any(case in cases for case in LATER_INPUT_READY_CASES) else
+         'Neat ALL cancels its later stock iteration at the original merged Nails pair from shelf A after its TreeBranch prefix and prior craft output settle. The native operation header prunes only the deferred Screws group from that executor. The original separate Rope singleton from shelf B and local wait remain queued until native drain and retire without allocation. Exact client and authority shelf slots, prior output, original executor/Host transaction and independent reader are checked; no next craft or PutBack runs.'
          if ALL_LATER_MIXED_PICKUP_CASE in cases else
          'Neat ALL cancels its later stock iteration after the first separate TreeBranch pickup settles. The original active singleton Nails transfer and Host transaction finish unchanged; the deferred original Screws transfer from the other fixed reachable shelf never starts. The real operation header preserves the pending local wait and independent reader; client and authority confirm exact root/shelf identities and one prior output with no next craft or PutBack. This variant uses one Nails input per craft and separate A/B/A world sources; no merged payload is claimed.'
          if ALL_LATER_SEPARATE_PICKUP_CASE in cases else

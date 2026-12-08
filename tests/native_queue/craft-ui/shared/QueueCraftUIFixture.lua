@@ -50,6 +50,21 @@ local function sameReceipt(a,b)
  for k in pairs(b)do if a[k]==nil then return false end end
  return true
 end
+local function cleanupMergedWorld(state)
+ local metas={}
+ for _,meta in ipairs(state.materialMeta)do metas[meta.id]=meta end
+ local shelves={}
+ for slot,spec in ipairs(state.cleanupWorldSources)do
+  local source=assert(World.fixed(spec,state.player,state.worldContainers[slot]),'UI previous craft shelf changed before cleanup')
+  assert(source:getItems():size()==#spec.sourceIds,'UI previous craft shelf has unexpected contents')
+  for _,id in ipairs(spec.sourceIds)do
+   local item=source:getItemById(id)
+   assert(unchanged(item,assert(metas[id]))and item:getContainer()==source,'UI previous shelf material changed before cleanup')
+  end
+  shelves[slot]=assert(World.object(spec))
+ end
+ for _,shelf in ipairs(shelves)do shelf:getSquare():transmitRemoveItemFromSquare(shelf)end
+end
 function Fixture.prepare(player,case,previous,cancelPending)
  if previous and sandwich(previous.case)then require('QueueCookSandwichFixture').cleanup(previous);previous=nil end
  if previous and Evolved.isCase(previous.case)then
@@ -97,7 +112,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   end
   Volume.cleanup(previous)
   Shelf.cleanup(previous)
-  World.cleanup(previous)
+  if previous.cleanupWorldSources then cleanupMergedWorld(previous)else World.cleanup(previous)end
   if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
@@ -229,7 +244,25 @@ function Fixture.removePool(state)
  return state.poolRemoval
 end
 function Fixture.verify(state)
- if merged(state.case)then return require('QueueNeatMergedFixture').verify(state)end
+ if merged(state.case)then
+  local fixture=require 'QueueNeatMergedFixture'
+  local receipt,reason=fixture.verify(state)
+  if receipt and fixture.laterInputReady(state.case)then
+   local root=state.player:getInventory()
+   local cleanup,bags={},{}
+   local function capture(id)
+    cleanup[#cleanup+1]=metadata(assert(root:getItemById(id)))
+   end
+   for _,material in ipairs(receipt.materialStates)do if material.rootCount==1 then capture(material.id)end end
+   for _,tool in ipairs(receipt.resources)do if tool.rootCount==1 then capture(tool.id)end end
+   for _,id in ipairs(receipt.outputIds)do capture(id)end
+   capture(receipt.bookId)
+   for i,id in ipairs(state.bags)do bags[i]={meta=metadata(assert(root:getItemById(id)))}end
+   state.cleanupRootItems,state.cleanupBags,state.cleanupWorldSources=cleanup,bags,receipt.worldSources
+   state.verified=true
+  end
+  return receipt,reason
+ end
  if sandwich(state.case)then return require('QueueCookSandwichFixture').verify(state)end
  if Evolved.isCase(state.case)then return Evolved.verify(state)end
  local root=state.player:getInventory();local baseline={};local outputIds={}
