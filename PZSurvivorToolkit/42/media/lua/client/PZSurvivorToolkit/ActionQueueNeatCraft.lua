@@ -286,7 +286,7 @@ local function singletonTransfer(action, item)
     return true
 end
 
-local function pendingPreparationMatches(batch, first, last, original, skipped)
+local function pendingPreparationMatches(batch, first, last, original, skipped, ids)
     local list = batch.list
     skipped = skipped or 0
     local approach = Toolkit.ActionQueueApproach
@@ -308,7 +308,8 @@ local function pendingPreparationMatches(batch, first, last, original, skipped)
                 or not containerApproach(member, transfer.srcContainer, batch.actor) then return false end
         else
             local record = actionRecord(member)
-            if not recordMatches(record, batch, member) or not singletonTransfer(member, record.item) then return false end
+            if not recordMatches(record, batch, member) or not singletonTransfer(member, record.item)
+                or ids and ids[index - first + 1 + skipped] ~= record.item:getID() then return false end
             if original then
                 local pickup = batch.allCompatible and allCompatiblePickup or trackedPickup
                 if (member.transactionId and member.transactionId ~= 0)
@@ -333,7 +334,7 @@ local function captureInitialPreparation(batch, first, last)
         if ids and action.Type == "ISInventoryTransferAction" then
             pickup = pickup + 1
             if ids[pickup] ~= action.item:getID() then return end
-            actionRecord(action).initialPickup = true
+            actionRecord(action).observeSingletonPickup = true
         end
         original[#original + 1] = action
     end
@@ -359,18 +360,18 @@ local function waitingCanCancel(batch)
         and pendingPreparationMatches(batch, first, last, original)
 end
 
-local function settledPreparationPrefix(batch, original, current)
+local function settledPreparationPrefix(batch, original, ids, current)
     local pickup = 0
     for index, member in ipairs(original) do
         if not batch.approaches[member] then
             pickup = pickup + 1
             local record = actionRecord(member)
-            local id = batch.initialTransferIds[pickup]
+            local id = ids[pickup]
             if not recordMatches(record, batch, member) or record.kind ~= "ISInventoryTransferAction"
                 or record.item:getID() ~= id then return end
             if member == current then return index end
             -- A removed or merged row is not a completed native pickup.
-            if not record.pickupPaid or record.item:getContainer() ~= batch.root
+            if not record.pickupPaid or record.item:getIsCraftingConsumed() or record.item:getContainer() ~= batch.root
                 or batch.root:getItemById(id) ~= record.item then return end
         end
     end
@@ -474,6 +475,17 @@ function Neat.commitPickupGroupCancellation(queue, action, decision)
     return true
 end
 
+local function laterIterationOwner(panel)
+    local state = panel.progressiveCraftBatch
+    local batch = state and rawget(state, progressiveBatchKey)
+    local episode = batch and batch.nextIteration
+    if not episode or batch.token.toolkitCancelled or not currentBatch(batch)
+        or not Toolkit.Settings.actionQueue() or not panelIsCurrent(panel) or not inventoryOutput(panel)
+        or panel.craftTimes ~= episode.remaining or batch.queue.toolkitOperationGeneration ~= episode.generation
+        or panel.logic ~= batch.logic or batch.actor:getInventory() ~= batch.root then return end
+    return batch, episode
+end
+
 local function pickupCanFinish(batch)
     local action, list = batch.queue.current, batch.list
     local record = action and actionRecord(action)
@@ -488,19 +500,25 @@ local function pickupCanFinish(batch)
     end
     -- Native merges adjacent transfers only when their endpoints match.
     -- Keep the original separator proof, or prove distinct fixed-source pickups.
+    local separate = record.separatePreparation
     local nextAction = list[2]
     if nextAction ~= batch.wait and not batch.approaches[nextAction] then
         local nextRecord = nextAction and actionRecord(nextAction)
-        if not batch.worldInputs or not nextRecord or nextRecord.kind ~= "ISInventoryTransferAction"
+        if not (separate or batch.worldInputs) or not nextRecord or nextRecord.kind ~= "ISInventoryTransferAction"
             or nextRecord.source == record.source then return false end
     end
     if not batch.allCompatible then return pendingPreparationMatches(batch, 2, #list) end
 
-    local original = originalPreparation(batch)
+    if separate and (laterIterationOwner(batch.panel) ~= batch or batch.nextIteration ~= separate.episode
+        or batch.wait ~= separate.wait or batch.panel.logic:getRecipe() ~= batch.recipe
+        or batch.panel.logic:isCraftActionInProgress() or batch.panel.ncPendingTransferIds ~= separate.ids
+        or not denseSequence(separate.ids, #separate.actions - 1)) then return false end
+    local original = separate and separate.actions or originalPreparation(batch)
     if not original then return false end
-    local currentIndex = settledPreparationPrefix(batch, original, action)
+    local ids = separate and separate.ids or batch.initialTransferIds
+    local currentIndex = settledPreparationPrefix(batch, original, ids, action)
     return currentIndex
-        and pendingPreparationMatches(batch, 2, #original - currentIndex + 1, original, currentIndex)
+        and pendingPreparationMatches(batch, 2, #original - currentIndex + 1, original, currentIndex, separate and ids)
 end
 
 local function preparationMode(batch, context)
@@ -632,32 +650,22 @@ local function includePendingReturns(batch, resources, carriedOrigins)
     return true
 end
 
-local function laterIterationOwner(panel)
-    local state = panel.progressiveCraftBatch
-    local batch = state and rawget(state, progressiveBatchKey)
-    local episode = batch and batch.nextIteration
-    if not episode or batch.token.toolkitCancelled or not currentBatch(batch)
-        or not Toolkit.Settings.actionQueue() or not panelIsCurrent(panel) or not inventoryOutput(panel)
-        or panel.craftTimes ~= episode.remaining or batch.queue.toolkitOperationGeneration ~= episode.generation
-        or panel.logic ~= batch.logic or batch.actor:getInventory() ~= batch.root then return end
-    return batch, episode
-end
-
 local function laterIterationWait(batch, callback)
     local wait = batch.queue.current
     local record = wait and actionRecord(wait)
-    local enrolled = callback == panelMethods.onNCInputTransfersReady and record and record.mergedPreparation
-        and record.mergedPreparation.wait == wait and recordMatches(record, batch, wait)
+    local preparation = record and (record.mergedPreparation or record.separatePreparation)
+    local enrolled = callback == panelMethods.onNCInputTransfersReady and preparation
+        and preparation.wait == wait and recordMatches(record, batch, wait)
     if wait and batch.list[1] == wait and wait.Type == pendingType
         and (enrolled or wait.onCompleteFunc == callback) and waitArgsMatch(wait.onCompleteArgs, batch.panel)
         and Proof.closure(wait.perform, transferSource) and Proof.closure(wait.stop, transferSource)
         and Toolkit.ActionQueueLifecycle.current(batch.actor) == wait then return wait end
 end
 
-local function enrollMergedPreparation(batch, first, last, remaining)
+local function enrollLaterPreparation(batch, first, last, episode)
     local list, panel = batch.list, batch.panel
     local ids, wait = panel.ncPendingTransferIds, list[last]
-    if not mergeObserverInstalled or last - first < 2 or not denseSequence(ids, last - first)
+    if last - first < 2 or not denseSequence(ids, last - first)
         or not wait or wait.Type ~= pendingType or wait.character ~= batch.actor
         or wait.toolkitQueueOperation ~= batch.token or wait.forceCancel ~= nativeForceCancel
         or wait.action or wait.started or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
@@ -665,41 +673,58 @@ local function enrollMergedPreparation(batch, first, last, remaining)
         or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel) then return end
     local recipe, resources, inputTypes, origins, worldInputs = ordinaryInputs(panel, true, true)
     if recipe ~= batch.recipe or not includePendingReturns(batch, resources, origins) then return end
-    local source = list[first] and list[first].srcContainer
+    local firstSource = list[first] and list[first].srcContainer
     local policy, seen = Toolkit.ActionQueuePolicy, {}
-    if not source then return end
-    local carried = source:isInCharacterInventory(batch.actor)
-    if not carried and not worldInputs then return end
+    local previousSource, sharedSource, separate = nil, true, true
     for index = first, last - 1 do
         local action = list[index]
-        local item = action and action.item
+        local item, source = action and action.item, action and action.srcContainer
         local id = ids[index - first + 1]
         local world = worldInputs and worldInputs[id]
-        if not item or seen[id] or id ~= item:getID() or not inputTypes[id]
-            or (not carried or world) and (not world or world.item ~= item or world.origin.source ~= source)
+        if not item or not source or seen[id] or id ~= item:getID() or not inputTypes[id]
+            or (world or not source:isInCharacterInventory(batch.actor))
+                and (not world or world.item ~= item or world.origin.source ~= source)
             or action.Type ~= "ISInventoryTransferAction" or action.character ~= batch.actor
             or action.toolkitQueueOperation ~= batch.token or action.forceCancel ~= nativeForceCancel
             or action.action or action.started or action.onStartFunc or action.onCancelFunc or action.onFailFunc
-            or action.onCompleteFunc or action.srcContainer ~= source or action.destContainer ~= batch.root
+            or action.onCompleteFunc or action.destContainer ~= batch.root
             or item:getContainer() ~= source or source:getItemById(id) ~= item or action.allowMissingItems
             or not singletonTransfer(action, item) or not policy.matchesNeatTransferBinding(action, action.stop) then return end
         seen[id] = true
+        sharedSource = sharedSource and source == firstSource
+        separate = separate and source ~= previousSource
+        previousSource = source
     end
+    if not separate and (not sharedSource or not mergeObserverInstalled) then return end
+
+    batch.resources, batch.inputTypes, batch.carriedOrigins, batch.worldInputs = resources, inputTypes, origins, worldInputs
+    for index = first, last do
+        if not enrollAction(batch, list[index], index == last) then return end
+    end
+    if separate then
+        local preparation = {episode = episode, wait = wait, ids = ids, actions = {}}
+        for index = first, last do
+            local action = list[index]
+            preparation.actions[#preparation.actions + 1] = action
+            local record = actionRecord(action)
+            record.separatePreparation = preparation
+            record.observeSingletonPickup = index < last
+        end
+        return
+    end
+
     local executor = list[first]
-    local preparation = {executor = executor, wait = wait, ids = ids, remaining = remaining,
+    local preparation = {executor = executor, wait = wait, ids = ids, remaining = episode.remaining,
         groups = executor.queueList, head = executor.queueList[1], headItems = executor.queueList[1].items,
         cursor = 1, pickups = {}, byItem = {}}
-    batch.resources, batch.inputTypes, batch.carriedOrigins, batch.worldInputs = resources, inputTypes, origins, worldInputs
     for index = first, last - 1 do
         local action = list[index]
-        if not enrollAction(batch, action) then return end
         local record = actionRecord(action)
         local pickup = {record = record, id = action.item:getID(), fullType = action.item:getFullType(),
             time = action.queueList[1].time, ordinal = #preparation.pickups + 1}
         preparation.pickups[pickup.ordinal] = pickup
         preparation.byItem[record.item] = pickup
     end
-    if not enrollAction(batch, wait, true) then return end
     actionRecord(wait).mergedPreparation = preparation
     actionRecord(executor).mergedPreparation = preparation
     batch.mergedPreparation = preparation
@@ -717,7 +742,7 @@ local function laterIterationResolve(stock, panel, ...)
     local last = 1 + #list - count
     if currentBatch(batch) and list[1] == resolve and list[last + 1] == nextAction
         and panel.craftTimes == episode.remaining then
-        enrollMergedPreparation(batch, 2, last, episode.remaining)
+        enrollLaterPreparation(batch, 2, last, episode)
     end
     return result
 end
@@ -1127,10 +1152,10 @@ local function readerStillOwned(resume)
         and not batch.actor:isDead() and batch.actor:getInventory() == batch.root
 end
 
-local function beginInitialPickup(record, action)
+local function beginSingletonPickup(record, action)
     record.pickupPerform, record.pickupPaid = nil, nil
     local batch = record.batch
-    if not batch.initialPreparation or not currentBatch(batch) or batch.token.toolkitCancelled
+    if not (record.separatePreparation or batch.initialPreparation) or not currentBatch(batch) or batch.token.toolkitCancelled
         or batch.queue.current ~= action or batch.list[1] ~= action or not action.action
         or not recordMatches(record, batch, action) or not singletonTransfer(action, record.item) then return end
     local client = isClient()
@@ -1139,7 +1164,7 @@ local function beginInitialPickup(record, action)
     return true
 end
 
-local function finishInitialPickup(record, action, succeeded)
+local function finishSingletonPickup(record, action, succeeded)
     local native = record.pickupPerform
     record.pickupPerform = nil
     local batch = record.batch
@@ -1297,7 +1322,7 @@ local function installLifecycleObservers(transfer)
         begin = function(action, phase)
             local record = actionRecord(action)
             if not record then return end
-            if phase == "perform" and record.initialPickup then return beginInitialPickup(record, action) end
+            if phase == "perform" and record.observeSingletonPickup then return beginSingletonPickup(record, action) end
             if phase == "perform" and record.mergedPreparation then return beginMergedPickup(record, action) end
             if record.kind ~= "ISHandcraftAction" or phase ~= (isClient() and "perform" or "complete") then return end
             local batch = record.batch
@@ -1313,7 +1338,7 @@ local function installLifecycleObservers(transfer)
         finish = function(action, phase, succeeded)
             local record = actionRecord(action)
             if not record then return end
-            if phase == "perform" and record.pickupPerform then return finishInitialPickup(record, action, succeeded) end
+            if phase == "perform" and record.pickupPerform then return finishSingletonPickup(record, action, succeeded) end
             if phase == "perform" and record.mergedPreparation and record.mergedPreparation.perform
                 and record.mergedPreparation.executor == action then return finishMergedPickup(record, action, succeeded) end
             if record.readerReturnPhase ~= phase then return end

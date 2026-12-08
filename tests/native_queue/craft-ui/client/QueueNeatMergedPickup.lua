@@ -1,6 +1,7 @@
 local M={}
 local F=require 'QueueNeatMergedFixture'
 local Batch=require 'QueueNeatBatchCancel'
+local Separate=require 'QueueNeatSeparatePickup'
 local run,prepared
 function M.reset()run,prepared=nil,nil end
 function M.isCase(case)return F.isCase(case)end
@@ -17,7 +18,7 @@ function M.prepareAll(owner,logic,ids)
   for index=0,2 do
    local script=logic:getRecipe():getInputs():get(index)
    local manual=logic:getManualInputsFor(script,ArrayList.new())
-   assert(manual and manual:size()==(index==1 and 2 or 1),'multi preferred slot allocation differs')
+   assert(manual and manual:size()==F.slotCount(ids.case,index),'multi preferred slot allocation differs')
    for i=0,manual:size()-1 do local id=manual:get(i):getID();assert(not seen[id],'multi preferred input duplicated');seen[id]=true end
   end
  else
@@ -40,6 +41,7 @@ end
 local function capture(action)
  local r=run
  if not r or action.Type~='ISInventoryTransferAction'or action.destContainer~=r.state.root then return end
+ if F.separate(r.ids.case)then return Separate.capture(r,action)end
  if r.executor then return r.executor==action end
  local owner=r.owner;local pending=owner.ncPendingTransferIds
  if owner.craftTimes~=2 or not owner.progressiveCraftBatch or not pending or #pending~=F.pendingCount(r.ids.case)then return end
@@ -92,6 +94,7 @@ function M.started(action)
    and not action.character:isTimedActionInstant(),'merged first craft callbacks or native duration differ')
   r.crafts[1]=action;r.token=action.toolkitQueueOperation
  end
+ if F.separate(r.ids.case)then Separate.started(r,action);return end
  if capture(action)then r.proof.executorStarts=r.proof.executorStarts+1 end
  if action==r.tail then r.tailStarts=r.tailStarts+1;assert(action.toolkitQueueOperation==r.tailToken,'merged reader regrouped')end
 end
@@ -143,6 +146,7 @@ function M.begin(action,phase)
   end
   return true
  end
+ if F.separate(r.ids.case)then return Separate.begin(r,action,phase)end
  if phase=='perform'and capture(action)then
   r.native=r.native or action.action
   assert(action.action==r.native and action.toolkitQueueOperation==r.token,'merged executor native identity changed')
@@ -168,6 +172,7 @@ function M.finished(action,phase,succeeded)
   assert(succeeded,'merged first craft native completion failed')
   if phase=='perform'then r.craftPerform=r.craftPerform+1 else r.craftComplete=r.craftComplete+1 end
  end
+ if F.separate(r.ids.case)then Separate.finished(r,action,phase,succeeded);return end
  if action==r.executor and phase=='perform'then
   assert(succeeded and action.action==r.native,'merged native perform failed or replaced executor')
   local begin=r.begins[#r.begins];assert(begin and #r.finishes+1==#r.begins,'merged native trace unpaired')
@@ -235,6 +240,7 @@ function M.observe(queue)
   end
   r.proof.firstCraftProgress=true
  end
+ if F.separate(r.ids.case)then Separate.observe(r,queue);return end
  if current and current.Type=='ISInventoryTransferAction'and current.destContainer==r.state.root then capture(current)end
  if current and current==r.executor then
   r.native=r.native or current.action
@@ -304,6 +310,7 @@ local function cancelInputReady(r,queue,enqueueReader)
 end
 function M.intervene(queue,enqueueReader)
  local r=assert(run)
+ if F.separate(r.ids.case)then return Separate.intervene(r,queue,enqueueReader)end
  if F.inputReady(r.ids.case)then return cancelInputReady(r,queue,enqueueReader)end
  if r.cancelled or not r.executor or #r.finishes~=1 then return r.tail end
  local action=r.executor
@@ -366,6 +373,7 @@ end
 function M.finish(authority)
  local r=assert(run);local p=r.proof
  assert(not r.failure,r.failure)
+ if F.separate(r.ids.case)then return Separate.finish(r,authority)end
  local ready=F.inputReady(r.ids.case);local groups=ready and 3 or 2
  assert(r.cancelled and #r.crafts==1 and #r.begins==groups and #r.finishes==groups,'merged exact native execution trace differs')
  assert(r.tailStarts==1 and r.tailFinish==1 and p.tailProgress and authority.tailRead,'merged original independent reader did not finish')

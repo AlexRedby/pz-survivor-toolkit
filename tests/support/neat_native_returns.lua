@@ -579,15 +579,20 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  local token=craft.toolkitQueueOperation
  f.root.items[3]=nil;f.consumed.container=nil
  local output=item(4,f.root)
+ local separate=world=='separate'
  local storage=world and worldShelf(f.square,1)or f.bag
- local inputs={item(5,storage),item(6,storage),item(7,storage)}
+ local secondSource=separate and worldShelf(f.square,2)or storage
+ local inputs={item(5,storage),item(6,secondSource),item(7,storage)}
  if multi then
   inputs[4]=item(8,storage)
   f.scripts:add({getResourceType=function()return ResourceType.Item end,hasConsumeFromItem=function()return false end})
  end
  for i,input in ipairs(inputs)do
   local lite=multi and (i==2 or i==4)
-  function input:getFullType()return lite and 'Base.Nails'or 'Base.TreeBranch2'end
+  function input:getFullType()
+   if separate then return ({'Base.TreeBranch2','Base.Nails','Base.Screws'})[i]end
+   return lite and 'Base.Nails'or 'Base.TreeBranch2'
+  end
   function input:getWeight()return lite and 0.02 or 1 end
   f.scripts[i].item=input
  end
@@ -613,6 +618,74 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
    executor.item=member
    effect(executor)
   end
+ end
+ if separate then
+  local current,pending=queue.queue[2],queue.queue[3]
+  local function start(action,id)
+   queue.current=action
+   action.action={isStarted=function()return true end};action.started=true;action.transactionId=client and id or 0
+   action:checkQueueList()
+   assert(#action.queueList==1 and #action.queueList[1].items==1,'stock merged distinct world sources')
+  end
+  local function pay(action)
+   table.remove(action.queueList,1);effect(action)
+   action.started=false;action.transactionId=0
+  end
+  local function allowed()
+   local contract=behavior.inspect(current)
+   local waiting=behavior.inspect(wait)
+   return contract and contract.cancelOperation and contract.preparationFinish and not contract.finishPickupGroup
+    and waiting and waiting.cancelWaiting
+  end
+  start(executor,1)
+  transactionStates[1]='completed'
+  assert(observer.begin(executor,'perform'),'separate later pickup missing native receipt')
+  pay(executor);table.remove(queue.queue,1)
+  start(current,2)
+  assert(not allowed(),'paid endpoint without native perform receipt qualified cancellation')
+  observer.finish(executor,'perform',true)
+  assert(allowed(),'exact separate late pickup did not qualify')
+  local ids=f.panel.ncPendingTransferIds
+  ids[3]=ids[2]
+  assert(not allowed(),'changed pending selection kept cancellation')
+  ids[3]=inputs[3].id
+  f.root.items[inputs[1].id]=nil
+  assert(not allowed(),'missing paid prefix kept cancellation')
+  f.root.items[inputs[1].id]=inputs[1]
+  storage.parent.slot=nil
+  assert(not allowed(),'detached pending shelf kept cancellation')
+  storage.parent.slot=storage
+  secondSource.parent.index=99
+  assert(not allowed(),'changed active world source kept cancellation')
+  secondSource.parent.index=2
+  pending.action={}
+  assert(not allowed(),'already allocated pending pickup kept cancellation')
+  pending.action=nil
+  if client then
+   transactionStates[2]='rejected'
+   assert(not allowed(),'rejected active Host pickup kept cancellation')
+   transactionStates[2]=nil
+  end
+  assert(allowed())
+  if readyOutcome=='continue'then
+   transactionStates[2]='completed';assert(observer.begin(current,'perform'))
+   pay(current);observer.finish(current,'perform',true);table.remove(queue.queue,1)
+   start(pending,3);transactionStates[3]='completed';assert(observer.begin(pending,'perform'))
+   pay(pending);observer.finish(pending,'perform',true);table.remove(queue.queue,1)
+   queue.current=wait;wait:perform()
+   assert(wait.performed and f.panel.logic.handcraftCreated==2 and f.root.items[4]==output,
+    'observed separate preparation altered the native continuation')
+   return
+  end
+  queue.toolkitGroupCancel={action=current,token=token};token.toolkitCancelled=true
+  pay(current)
+  assert(table.remove(queue.queue,2)==pending);pending:forceCancel()
+  assert(table.remove(queue.queue,2)==wait);wait:forceCancel()
+  assert(table.remove(queue.queue,1)==current and queue.queue[1]==tail and #queue.queue==1
+   and f.root.items[4]==output and f.root.items[5]==inputs[1]and f.root.items[6]==inputs[2]
+   and storage.items[7]==inputs[3]and f.panel.logic.handcraftCreated==1 and not f.panel.craftTimes
+   and not NC_VanillaInputTransfer.isReturningInputs(f.player),'separate cancellation changed paid effects or independent reading')
+  return
  end
  local native={isStarted=function()return true end}
  executor.action=native;executor.started=true
