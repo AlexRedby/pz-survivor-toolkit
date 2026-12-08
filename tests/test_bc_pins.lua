@@ -1,5 +1,6 @@
 local gate = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/000ToolkitBCPinsCompatibility.lua'
 local classesPath = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryClasses.lua'
+local loadPresentation = assert(loadfile(ProjectRoot .. '/tests/support/inventory_presentation.lua'))()
 local function wipe(value) for key in pairs(value) do value[key] = nil end end
 local function item(name)
     return {getFullType = function() return 'Base.' .. name end, name = name}
@@ -117,6 +118,8 @@ local function setup(active)
     env.require = function(name)
         w.loads[#w.loads + 1] = name
         if name == 'PZSurvivorToolkit' then return env.PZSurvivorToolkit end
+        if name == 'ISUI/ISInventoryPane' or name == 'ISUI/ISInventoryPage' then return {} end
+        if name == 'PZSurvivorToolkit/InventoryPresentation' then return assert(w.presentation) end
         if name == 'PZSurvivorToolkit/InventoryClasses' then
             if not classes then local chunk = assert(loadfile(classesPath)); setfenv(chunk, env); classes = chunk() end
             return classes
@@ -125,6 +128,11 @@ local function setup(active)
             if not inventoryRows then
                 local chunk = assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua'))
                 setfenv(chunk, env); inventoryRows = chunk()
+                local restore = inventoryRows.restoreAnchor
+                inventoryRows.restoreAnchor = function(pane, anchor)
+                    pane.anchorRestores = (pane.anchorRestores or 0) + 1
+                    return restore(pane, anchor)
+                end
             end
             return inventoryRows
         end
@@ -142,6 +150,7 @@ local function setup(active)
         error('unexpected require ' .. name)
     end
     w.load = function() local chunk = assert(loadfile(gate)); setfenv(chunk, env); return chunk() end
+    w.toggle = function(enabled) for _, callback in ipairs(w.callbacks) do callback(enabled) end end
     w.env = env
     w.pane = function(target, source, options)
         local pane = {source = source, itemslist = {}, items = {}, selected = {}, collapsed = {},
@@ -155,6 +164,7 @@ local function setup(active)
         for key, value in pairs(options or {}) do pane[key] = value end
         return setmetatable(pane, {__index = target})
     end
+    if active then w.presentation = loadPresentation(env) end
     return w
 end
 
@@ -172,12 +182,15 @@ w.pins.installInventoryPaneVisualPatch()
 assert(not w.temporarySortInstalled, 'upstream temporary comparator installer was not suppressed')
 assert(not next(w.visualCalls), 'Class hooks installed before later mods could replace their methods')
 local cleanRender, vanillaRender = w.clean.renderdetails, w.vanilla.renderdetails
+local cleanRefresh, vanillaRefresh = w.clean.refreshContainer, w.vanilla.refreshContainer
 w.OnGameBoot()
 assert(w.clean.renderdetails == cleanRender and w.vanilla.renderdetails == vanillaRender, 'pin ordering installed a second renderer')
-local cleanRefresh, vanillaRefresh = w.clean.refreshContainer, w.vanilla.refreshContainer
-w.OnGameBoot(); w.OnGameStart(); w.callbacks[1](false); w.env.ISInventoryPane = w.vanilla; w.callbacks[1](true); w.load()
-assert(w.clean.refreshContainer == cleanRefresh and w.vanilla.refreshContainer == vanillaRefresh)
-assert(not next(w.visualCalls) and #w.callbacks == 1, 'upstream marker installer was not suppressed')
+assert(w.clean.refreshContainer == cleanRefresh and w.vanilla.refreshContainer == vanillaRefresh,
+    'BC boot replaced the presentation refresh owner')
+w.OnGameBoot(); w.OnGameStart(); w.toggle(false); w.env.ISInventoryPane = w.vanilla; w.toggle(true); w.load()
+assert(w.clean.refreshContainer == cleanRefresh and w.vanilla.refreshContainer == vanillaRefresh,
+    'BC late installation or CleanUI toggle replaced the presentation refresh owner')
+assert(not next(w.visualCalls) and #w.callbacks == 2, 'upstream marker installer was not suppressed or toggle registration duplicated')
 assert(w.env.ISInventoryPane == w.vanilla and w.pins._paneVisualPatched)
 for _, target in ipairs({w.clean, w.vanilla}) do
     local pane = w.pane(target, {group('a'), group('b'), group('c'), group('d'), group('e')}, {lateSort = true})
@@ -224,11 +237,13 @@ for _, lateSort in ipairs({false, true}) do
     pane:refreshContainer()
     pane.selected, pane.firstSelect = {[1] = a}, 1
     w.favourites['Base.c'] = true
+    pane.anchorRestores = 0
     pane:refreshContainer()
     assert(names(pane) == 'c,a,b' and pane.selected[2] == a, 'selected group identity was lost')
     assert(pane.firstSelect == 2, 'Shift anchor changed after late sort=' .. tostring(lateSort))
+    assert(pane.anchorRestores == 1, 'normal refresh restored the Shift anchor outside the shared owner')
 end
-print('PASS BC pins keeps selected group and Shift anchor through ordinary and late sorting')
+print('PASS BC pins keeps selection through ordinary and late sorting with one shared-owner Shift anchor restoration')
 
 local oldStack, replacement = group('a'), group('a')
 pane = w.pane(w.clean, {oldStack, group('c')})
@@ -337,8 +352,16 @@ for _, target in ipairs({w.clean, w.vanilla}) do
     assert(pane.selected[2] == a and pane.firstSelect == 2,
         'OC outer split sort changed selected group identity or Shift anchor')
     assert(pane.itemSortFunc == comparator and #pane.itemslist == 3)
+    -- OC also splits directly outside refresh; its hook still owns restoration.
+    w.favourites['Base.b'] = true
+    pane.anchorRestores = 0
+    assert(w.env.OrganizedCategories.splitStacksByDisplayCategory(pane) == nil)
+    assert(names(pane) == 'b,c,a' and pane.selected[3] == a and pane.firstSelect == 3,
+        'standalone OC split lost BC ordering, selected group identity or Shift anchor')
+    assert(pane.anchorRestores == 1 and pane.itemSortFunc == comparator,
+        'standalone OC split lost its anchor owner or comparator identity')
 end
-print('PASS BC pins survive OC outer stack-split sorting with selection and Shift anchor intact')
+print('PASS BC pins survive OC outer refresh and standalone stack-split sorting with selection and Shift anchor intact')
 
 w = setup(true); w.load()
 local laterRestore = w.clean.restoreSelection

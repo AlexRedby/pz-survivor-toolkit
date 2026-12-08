@@ -19,30 +19,26 @@ local function prioritize(pane)
     return Order.prioritize(pane, Pins)
 end
 
-local function finishRows(pane, selected, anchor)
+local function finishRows(pane, selected)
     if not pane.itemslist then return end
+    selected = selected or pane:saveSelection({})
     if prioritize(pane) then
         table.wipe(pane.selected)
         table.wipe(pane.items)
         pane:restoreSelection(selected)
     end
-    Rows.restoreAnchor(pane, anchor)
 end
 
 local function install(class)
     if not class or installed[class] then return end
     installed[class] = true
-    local restore, refresh = class.restoreSelection, class.refreshContainer
+    local restore = class.restoreSelection
     class.restoreSelection = function(pane, selected)
         prioritize(pane)
         return restore(pane, selected)
     end
-    class.refreshContainer = function(pane, ...)
-        local anchor = Rows.captureAnchor(pane)
-        local result = refresh(pane, ...)
-        finishRows(pane, pane:saveSelection({}), anchor)
-        return result
-    end
+    local Presentation = require 'PZSurvivorToolkit/InventoryPresentation'
+    Presentation.setPinnedRowsFinalizer(class, finishRows)
 end
 
 local splitInstalled
@@ -57,7 +53,8 @@ local function installClasses()
             local selected = pane:saveSelection({})
             local anchor = Rows.captureAnchor(pane)
             local result = split(pane, ...)
-            finishRows(pane, selected, anchor)
+            finishRows(pane, selected)
+            if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
             return result
         end
     end

@@ -54,12 +54,13 @@ local function render(pane, native, details, class, ...)
     return result
 end
 
-local function finishRefresh(pane, class, anchor, invalidateDepositPreview, ...)
+local function finishRefresh(pane, class, state, anchor, ...)
     Sort.refresh(pane, class)
+    if state.finishPinnedRows then state.finishPinnedRows(pane) end
     -- Native dirty rendering clears the row cache before refresh. Its
     -- physical anchor must survive even when detail sorting is disabled.
     if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
-    if invalidateDepositPreview then invalidateDepositPreview(pane.player) end
+    if state.invalidateDepositPreview then state.invalidateDepositPreview(pane.player) end
     return ...
 end
 
@@ -97,7 +98,7 @@ local function installPane(class)
         Retention.invalidate(pane)
         local anchor = Rows.captureAnchor(pane)
         anchor = anchor or (contexts[pane] and contexts[pane].anchor)
-        return finishRefresh(pane, class, anchor, invalidateDepositPreview, nativeRefresh(pane, ...))
+        return finishRefresh(pane, class, state, anchor, nativeRefresh(pane, ...))
     end
     return state
 end
@@ -110,6 +111,11 @@ end
 function Presentation.setDepositPreviewInvalidation(class, invalidate)
     local state = installPane(class)
     state.invalidateDepositPreview = invalidate
+end
+
+function Presentation.setPinnedRowsFinalizer(class, finishRows)
+    local state = installPane(class)
+    state.finishPinnedRows = finishRows
 end
 
 local function installPage(class)

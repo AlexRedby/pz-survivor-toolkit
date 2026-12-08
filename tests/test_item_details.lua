@@ -1,4 +1,8 @@
 local moduleRoot = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/'
+table.wipe = table.wipe or function(values)
+    for key in pairs(values) do values[key] = nil end
+end
+
 local function run(initialEnhanced, lateVanilla)
     local options = {}
     if NativeModOptionsSource then
