@@ -1,8 +1,10 @@
 local Placement={}
 
 function Placement.isCase(case)
- return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case) or Placement.keptCase(case)
+ return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case) or Placement.keptCase(case) or Placement.movingCase(case)
 end
+
+function Placement.movingCase(case)return case=='neat-move-pending-placed-tool'end
 
 function Placement.keptCase(case)return case=='neat-keep-pending-placed-tool'end
 

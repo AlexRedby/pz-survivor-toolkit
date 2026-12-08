@@ -152,7 +152,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
@@ -346,6 +346,11 @@ function Fixture.verify(state)
     state.verifiedPlacementPose=renderOffsets.after
     placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,renderOffsets=renderOffsets,
      storedHintCleared=worldTool:getModData().NeatCraftingReturnToPlace==nil}
+    if Placement.movingCase(state.case)then
+     local sq=state.player:getCurrentSquare();local origin=state.placement.pose
+     placementResult.sameTile=sq and sq:getX()==origin.x and sq:getY()==origin.y and sq:getZ()==origin.z or false
+     if not placementResult.sameTile then return nil,'pending placement authority left original square'end
+    end
    end
    returned=returned+1
    resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=0,rootCount=0,worldCount=1}

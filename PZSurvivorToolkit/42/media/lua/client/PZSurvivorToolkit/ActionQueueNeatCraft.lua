@@ -1092,19 +1092,29 @@ local function waitingPutBackItem(job, root, entry, allowPlaced)
     end
 end
 
+local function stationaryPutBackSquare(actor, item, origin)
+    if actor:getVehicle() or actor:isEquipped(item) or instanceof(item, "InventoryContainer") then return end
+    local here = actor:getCurrentSquare()
+    local square = here and getCell():getGridSquare(origin.x, origin.y, origin.z)
+    -- Same reach checks as the stock placement branch that never queues a walk.
+    if square and square:isAdjacentTo(here) and not square:isBlockedTo(here) then return square end
+end
+
 function Neat.pendingPutBack(actor)
     local job, first, root = waitingPutBack(actor)
     if not root or first > #job.entries then return end
-    local rows, segment = {}, 1
+    local rows, segment, placementsBefore = {}, 1, 0
     for index = first, #job.entries do
         local entry = job.entries[index]
         local item, origin = waitingPutBackItem(job, root, entry, true)
+        local movable = item and (not origin or stationaryPutBackSquare(actor, item, origin) ~= nil)
         if item then
-            rows[#rows + 1] = {job = job, entry = entry, item = item,
-                destination = entry.originalContainer, segment = segment, placed = origin ~= nil, origin = origin}
+            rows[#rows + 1] = {job = job, entry = entry, item = item, entryIndex = index,
+                destination = entry.originalContainer, segment = segment, placed = origin ~= nil, origin = origin,
+                movable = movable, placementsBefore = placementsBefore}
         end
-        -- A placement can be kept, but other returns cannot cross it.
-        if not item or origin then segment = segment + 1 end
+        if not movable then segment, placementsBefore = segment + 1, 0
+        elseif origin then placementsBefore = placementsBefore + 1 end
     end
     return rows
 end
@@ -1131,19 +1141,46 @@ function Neat.keepPendingPutBack(actor, row)
     return true
 end
 
+local function waitingPutBackSpan(actor, job, root, from, to)
+    local placedIndex, placedItem, placedOrigin
+    local carried = {}
+    local first, last = math.min(from, to), math.max(from, to)
+    for index = first, last do
+        local entry = job.entries[index]
+        local item, origin = waitingPutBackItem(job, root, entry, true)
+        if not item then return false end
+        if origin then
+            if placedIndex then return false end
+            placedIndex, placedItem, placedOrigin = index, item, origin
+        else
+            carried[#carried + 1] = {item = item, destination = entry.originalContainer}
+        end
+    end
+    if not placedIndex then return true end
+    -- A placement may cross carried returns without changing their order.
+    -- Dragging a carried return across it is equivalent only for a pair.
+    if placedIndex ~= from and last - first ~= 1 then return false end
+    local square = stationaryPutBackSquare(actor, placedItem, placedOrigin)
+    if not square or not (square:getTotalWeightOfItemsOnFloor() + placedItem:getUnequippedWeight() <= 50) then
+        return false
+    end
+    for _, transfer in ipairs(carried) do
+        local item, destination = transfer.item, transfer.destination
+        if instanceof(item, "InventoryContainer") or actor:isEquipped(item) or destination:getAcceptItemFunction()
+            or not root:isRemoveItemAllowed(item) or not destination:hasRoomFor(actor, item) then return false end
+    end
+    return true
+end
+
 function Neat.movePendingPutBack(actor, row, target, after)
     local job, first, root = waitingPutBack(actor)
     if not root or type(after) ~= "boolean" then return false end
-    local from = waitingPutBackIndex(job, first, root, row)
-    local to = waitingPutBackIndex(job, first, root, target)
+    local from = waitingPutBackIndex(job, first, root, row, true)
+    local to = waitingPutBackIndex(job, first, root, target, true)
     if not from or not to or from == to then return false end
-    -- Unqualified transfer kinds and their original relative order stay stock.
-    for index = math.min(from, to) + 1, math.max(from, to) - 1 do
-        if not waitingPutBackItem(job, root, job.entries[index]) then return false end
-    end
     if from < to then to = to - 1 end
     if after then to = to + 1 end
-    if from == to then return false end
+    if from == to or not waitingPutBackSpan(actor, job, root, from, to) then return false end
     table.insert(job.entries, to, table.remove(job.entries, from))
     return true
 end

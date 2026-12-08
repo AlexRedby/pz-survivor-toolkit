@@ -87,12 +87,18 @@ end
 local function samePending(first, second)
     return first and second and first.entry == second.entry and first.job == second.job
         and first.item == second.item and first.destination == second.destination and first.segment == second.segment
-        and first.origin == second.origin and first.placed == second.placed
+        and first.origin == second.origin and first.placed == second.placed and first.movable == second.movable
+        and first.entryIndex == second.entryIndex and first.placementsBefore == second.placementsBefore
 end
 
 local function pendingTarget(source, target)
-    return source and target and not source.placed and not target.placed
-        and source.job == target.job and source.segment == target.segment
+    if not source or not target or source.movable == false or target.movable == false
+        or source.job ~= target.job or source.segment ~= target.segment then return false end
+    local first, last = source, target
+    if source.entryIndex > target.entryIndex then first, last = target, source end
+    local count = last.placementsBefore - first.placementsBefore + (last.placed and 1 or 0)
+    return count == 0 or count == 1 and (source.placed
+        or target.placed and math.abs(source.entryIndex - target.entryIndex) == 1)
 end
 
 local function liveRow(queue, row)

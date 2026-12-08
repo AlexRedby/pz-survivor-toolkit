@@ -19,7 +19,8 @@ ACTIVE_RETURN_TAIL_CASE = 'neat-move-active-return-tail'
 ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE]
 PENDING_RETURN_CASE = 'neat-edit-pending-returns'
 PENDING_PLACED_KEEP_CASE = 'neat-keep-pending-placed-tool'
-PENDING_RETURN_CASES = (PENDING_RETURN_CASE, PENDING_PLACED_KEEP_CASE)
+PENDING_PLACED_MOVE_CASE = 'neat-move-pending-placed-tool'
+PENDING_RETURN_CASES = (PENDING_RETURN_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE)
 PICKUP_CASE = 'neat-cancel-pickup'
 BODY_CASE = 'neat-cancel-body'
 WAITING_CASE = 'neat-cancel-waiting'
@@ -102,7 +103,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'fluidInput'} if case == FLUID_WAITING_CASE else set())
-            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE) else set())
+            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE) else set())
             | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
@@ -369,7 +370,7 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags'] or fluid['bag'] != prep['bags'][0]
                 or not craft._matches(fluid, dict(kind='Base.Disinfectant', amount=.5, capacity=.5, pureRubbingAlcohol=True))):
             return False
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE):
         extra.add('placement')
     if case == ALL_WORLD_PICKUP_CASE:
         extra.add('worldSources')
@@ -437,7 +438,7 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE):
         placed = prep.get('placement')
         recovery = case == 'neat-placed-recovery'
         if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose'})
@@ -772,7 +773,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     if enabled:
         if not craft._matches(row, dict(status='passed', reason=None, ownerIdle=True, remaining=0,
                                         tailRead=True, returnsBeforeRead=not (preparation_complete or keep_case or active_move_case or pending_case),
-                                        toolsReturned=1 if pending_case or kept_item is not None else 2)):
+                                        toolsReturned=1 if kept_item is not None else 2)):
             issues.append('Craft UI toolkit continuation/return effect differs: ' + case)
     elif not craft._matches(row, dict(status='failed' if reason else 'passed', reason=reason)):
         issues.append('Craft UI observed native status differs: ' + case)
@@ -792,7 +793,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
             issues.extend(_kept_placement(row, prep))
     elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
-    placed = case in PLACED_CASES
+    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE)
     if placed:
         issues.extend(_placement_issues(case, row, prep))
     if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
@@ -872,6 +873,8 @@ def _kept_placement(row, prep):
 
 
 def _pending_returns(row, prep):
+    if prep['case'] == PENDING_PLACED_MOVE_CASE:
+        return _moved_pending_placement(row, prep)
     proof = row.get('pendingReturns')
     if type(proof) is not dict:
         return ['Neat pending PutBack edit evidence missing']
@@ -909,6 +912,35 @@ def _pending_returns(row, prep):
                  for tool, bag in zip(tools, prep['bags'])]
     if not craft._same(proof.get('transfers'), transfers):
         return ['Neat pending PutBack created a hidden native transfer or replayed payment']
+    return []
+
+
+def _moved_pending_placement(row, prep):
+    proof = row.get('pendingReturns')
+    if type(proof) is not dict:
+        return ['Neat pending placed PutBack move evidence missing']
+    tools = [meta['id'] for meta in prep['toolMeta']]
+    first, second = tools
+    pose = prep['placement']['pose']
+    gesture = dict(source='ActionQueuePanel.pending', pressCaptured=True, releaseAccepted=True)
+    completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+    expected = dict(before=tools, bodyPaid=True, noNativeBeforeEdit=True, readerIndependent=True,
+                    readerUnchanged=True, liveJobSame=True, outputId=proof.get('outputId'),
+                    nativePlacedReturns=1, sourceDirect=True,
+                    position=dict(x=pose['x'], y=pose['y'], z=pose['z'], sameTile=True, walkingStarts=0),
+                    placedRow=dict(id=first, placed=True, movable=True, originalFloor=True,
+                                   origin=dict(pose, version=1)),
+                    moves=[gesture] * 3, dragOrders=[[second, first], tools, [second, first]],
+                    order=['reader', second, first],
+                    transfers=[dict(id=tool, bag=bag, pickup=completed, putback=completed)
+                               for tool, bag in zip(tools, prep['bags'])])
+    if (type(proof) is not dict or set(proof) != set(expected) or not craft._same(proof, expected)
+            or not craft._same(row.get('tailProgress'), True)
+            or not craft._same(row.get('outputIds'), [proof.get('outputId')])):
+        return ['Neat pending placed PutBack did not move/restore exact stock entries without walking or duplicate returns']
+    authority = row.get('placement')
+    if type(authority) is not dict or not craft._same(authority.get('sameTile'), True):
+        return ['Neat pending placed PutBack authority left its original square']
     return []
 
 
@@ -1805,7 +1837,7 @@ def verify(root, selection, catalog):
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
-            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE) else set()),
+            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE) else set()),
             *({'keepReturn'} if case == KEEP_RETURN_CASE else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case in PENDING_RETURN_CASES else set()),
@@ -1843,6 +1875,8 @@ def verify(root, selection, catalog):
          if ALL_MERGED_PICKUP_CASE in cases else
          'Neat paid single craft leaves stock PutBack waiting behind an independent native reader; virtual-row drag changes the live worker order and row X keeps one exact tool at root before any native return transfer. Authority confirms the remaining return and one output.'
          if PENDING_RETURN_CASE in cases else
+         'Neat paid single ALL-off craft leaves an exactly placed Hammer and directly carried bag Saw pending behind an independent native reader. Real virtual-row drags reverse, restore, then choose Saw before Hammer in the same live stock worker before either return starts. Both native returns complete once in that order without walking; client and authority confirm exact IDs, Hammer pose/placement flags and render-offset stability, the paid output and completed independent reader.'
+         if PENDING_PLACED_MOVE_CASE in cases else
          'Neat paid single craft leaves a precisely placed Hammer and bag Saw PutBack pending behind an independent reader. The real placed row X keeps only Hammer at root before a native return is allocated; its exact original pose hint and enabled stock manual context entry survive. Native Saw return, once-only transfers, paid output and authority root identity are checked. Manual placement is not dispatched.'
          if PENDING_PLACED_KEEP_CASE in cases else
          'Neat single craft earns stock PutBack before the independent native reader is queued; SP row X retains the first exact tool at root, while Host refuses the submitted transaction and both returns complete. Neither path retries the transfer.'

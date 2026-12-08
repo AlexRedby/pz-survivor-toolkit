@@ -1152,6 +1152,13 @@ function adapterPendingPlacedPutBack(source)
  local tail={Type='ISReadABook',character=actor,toolkitQueueOperation={}}
  queue.queue[1]=tail;queue.current=tail
  for _=1,4 do NC_VanillaInputTransfer.onReturnTick()end
+ function actor:getVehicle()return nil end
+ function actor:isEquipped()return false end
+ function f.root:isRemoveItemAllowed()return true end
+ function f.bag:hasRoomFor()return not self.full end
+ function f.bag:getAcceptItemFunction()return self.filter end
+ function f.square:isBlockedTo()return self.blocked==true end
+ function f.square:getTotalWeightOfItemsOnFloor()return self.full and 50 or 0 end
  local rows=assert(adapter.pendingPutBack(actor))
  assert(#rows==2 and rows[1].item==f.bagTool and not rows[1].placed
   and rows[2].item==f.placed and rows[2].placed and not job.pending,
@@ -1159,8 +1166,30 @@ function adapterPendingPlacedPutBack(source)
  local row=rows[2]
  local saved=assert(NC_ReturnToPlace.getSavedOrigin(f.placed))
  assert(row.origin==row.entry.worldOrigin and saved==row.origin)
+ assert(row.placed and row.movable,'stationary placed return is not available for movement')
+ f.square.blocked=true
  assert(not adapter.movePendingPutBack(actor,row,rows[1],false)
-  and not adapter.movePendingPutBack(actor,rows[1],row,true),'placed return became reorderable')
+  and not adapter.pendingPutBack(actor)[2].movable,'blocked placement must not reorder')
+ f.square.blocked=nil
+ f.square.full=true
+ assert(not adapter.movePendingPutBack(actor,row,rows[1],false),'a full target square must not reorder')
+ f.square.full=nil;f.bag.full=true
+ assert(not adapter.movePendingPutBack(actor,row,rows[1],false),'a full carried bag must not be crossed')
+ f.bag.full=nil;f.bag.filter=function()return true end
+ assert(not adapter.movePendingPutBack(actor,row,rows[1],false),'a custom container callback must not be assumed independent')
+ f.bag.filter=nil
+ assert(adapter.movePendingPutBack(actor,row,rows[1],false)and job.entries[1]==row.entry)
+ assert(adapter.movePendingPutBack(actor,rows[1],row,false)and job.entries[2]==row.entry)
+ local third=job.entries[3]
+ local originalDestination=third.originalContainer
+ f.root.items[3]=f.consumed;f.consumed.container=f.root
+ third.originalContainer=f.floor;third.worldOrigin=saved
+ NC_ReturnToPlace.saveOrigin(f.consumed,saved)
+ local extra=assert(adapter.pendingPutBack(actor)[3])
+ assert(extra.placed and extra.movable and not adapter.movePendingPutBack(actor,extra,row,false),
+  'cannot reorder two distinct placements as one independent crossing')
+ third.originalContainer=originalDestination;third.worldOrigin=nil
+ f.root.items[3]=nil;f.consumed.container=nil
  local replica={}
  for key,value in pairs(saved)do replica[key]=value end
  NC_ReturnToPlace.saveOrigin(f.placed,replica)

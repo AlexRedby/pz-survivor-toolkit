@@ -199,6 +199,86 @@ class CraftUIAdapterTests(unittest.TestCase):
                 changed[0][1]['pendingReturns']['reordered'] = [second, first]
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_pending_placed_move_requires_exact_stock_order_pose_and_once_only_returns(self):
+        case = craft_ui.PENDING_PLACED_MOVE_CASE
+        self.selection.update(cases=[case], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                first, second = [meta['id'] for meta in prep['toolMeta']]
+                pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
+                            extendedPlacement=True, ignoreRemoveSandbox=True)
+                prep['placement'] = dict(id=first, pose=pose)
+                render = dict(before=copy.deepcopy(pose), after=copy.deepcopy(pose))
+                receipt['placement'] = dict(id=first, pose=copy.deepcopy(pose), storedHintCleared=True,
+                                            renderOffsets=copy.deepcopy(render), sameTile=True)
+                receipt['resources'][0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                row.update(tailProgress=True, returnsBeforeRead=False, pickupIds=[first, second], returnIds=[first, second],
+                           placementClient=dict(id=first, pose=copy.deepcopy(pose), rootAbsent=True,
+                                                actionProgress=True, manual=False, renderOffsets=copy.deepcopy(render)),
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True))
+                completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+                gesture = dict(source='ActionQueuePanel.pending', pressCaptured=True, releaseAccepted=True)
+                row['pendingReturns'] = dict(before=[first, second], bodyPaid=True, noNativeBeforeEdit=True,
+                    readerIndependent=True, readerUnchanged=True, liveJobSame=True,
+                    outputId=receipt['outputIds'][0], nativePlacedReturns=1, sourceDirect=True,
+                    position=dict(x=1, y=2, z=0, sameTile=True, walkingStarts=0),
+                    placedRow=dict(id=first, placed=True, movable=True, originalFloor=True, origin=dict(pose, version=1)),
+                    moves=[gesture.copy() for _ in range(3)],
+                    dragOrders=[[second, first], [first, second], [second, first]], order=['reader', second, first],
+                    transfers=[dict(id=tool, bag=bag, pickup=completed.copy(), putback=completed.copy())
+                               for tool, bag in zip((first, second), prep['bags'])])
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('before', [second, first]), ('nativePlacedReturns', 0), ('sourceDirect', False),
+                                     ('bodyPaid', False), ('readerIndependent', False), ('readerUnchanged', False),
+                                     ('noNativeBeforeEdit', False), ('liveJobSame', False), ('outputId', 9999),
+                                     ('order', ['reader', first, second]), ('kept', first),
+                                     ('dragOrders', [[second, first], [second, first], [second, first]])):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('id', second), ('placed', False), ('movable', False), ('originalFloor', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['placedRow'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('walkingStarts', 1), ('sameTile', False), ('x', 2)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['position'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for index in range(3):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['moves'][index]['releaseAccepted'] = False
+                    self.assertTrue(self.verify(changed)['issues'], index)
+                for index in range(2):
+                    for field, value in (('starts', 2), ('performFinish', 0), ('stopBegin', 1), ('succeeded', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['pendingReturns']['transfers'][index]['putback'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (index, field))
+                for role in ('placement', 'placementClient'):
+                    for field, value in (('offZ', 0), ('rotY', 0), ('extendedPlacement', False), ('ignoreRemoveSandbox', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1][role]['pose'][field] = value
+                        if role == 'placement': changed[1][1][1][role]['pose'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], (role, field))
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1][role]['renderOffsets']['after']['offZ'] = 0
+                    if role == 'placement': changed[1][1][1][role]['renderOffsets']['after']['offZ'] = 0
+                    self.assertTrue(self.verify(changed)['issues'], role)
+                for field in ('sameTile', 'storedHintCleared'):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['placement'][field] = changed[1][1][1]['placement'][field] = False
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[1][1][1]['resources'][0]['worldCount'] = 2
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[1][1][1]['tailRead'] = False
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_preparation_receipts_require_paid_pickups_and_preserved_reader(self):
         case = craft_ui.PREPARATION_CASE
         selection = dict(self.selection, cases=[case], options={'neat_stock_returns': True})

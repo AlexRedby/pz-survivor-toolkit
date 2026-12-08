@@ -56,12 +56,13 @@ local function pending(name,segment)
     return {entry={},job=job,item=item,destination=destination,segment=segment or 1}
 end
 local a,b,c=pending('Hammer'),pending('Screwdriver'),pending('Wrench',2)
-local placed=pending('Placed Hammer');placed.placed=true;placed.origin={}
+local placed=pending('Placed Hammer');placed.placed=true;placed.movable=false;placed.origin={}
 local pending={a,b,c}
 local kept,moved,nativeMoves=0,0,0
-local neat={pendingPutBack=function() local rows={};for i,row in ipairs(pending) do
+local neat={pendingPutBack=function() local rows,placementsBefore={},0;for i,row in ipairs(pending) do
     rows[i]={entry=row.entry,job=row.job,item=row.item,destination=row.destination,segment=row.segment,
-        placed=row.placed,origin=row.origin}
+        placed=row.placed,origin=row.origin,movable=row.movable,entryIndex=i,placementsBefore=placementsBefore}
+    if row.placed then placementsBefore=placementsBefore+1 end
 end;return #rows>0 and rows or nil end,
 keepPendingPutBack=function(_,row) for i,current in ipairs(pending) do if current.entry==row.entry then table.remove(pending,i);kept=kept+1;return true end end;return false end,
 movePendingPutBack=function(_,row,target,after)
@@ -116,7 +117,11 @@ assert(list.texts[1]:find('UI_NC_ReturnToOriginalPlace: Placed Hammer',1,true),'
 list:onMouseDown(30,16)
 assert(not list.dragPendingReturn,'a placed return cannot be dragged');list:onMouseUpOutside(-1,-1)
 list:onMouseDown(30,list:topOfItem(2)+16)
-assert(not list.dragPendingReturn,'an adjacent placed return is not a drop target');list:onMouseUpOutside(-1,-1)
+assert(not list.dragPendingReturn,'an adjacent unavailable placement is not a drop target');list:onMouseUpOutside(-1,-1)
+placed.movable=true;view:update()
+local movesBefore=moved
+drag(2,1,false);assert(pending[1]==a and moved==movesBefore+1,'a carried return can cross a stationary placement')
+drag(2,1,false);assert(pending[1]==placed and moved==movesBefore+2,'a stationary placement can cross a carried return')
 list:onMouseDown(x,16)
 assert(list.pressedPendingReturn.entry==placed.entry)
 placed.origin={};view:update()
