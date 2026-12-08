@@ -228,7 +228,7 @@ local function customBoundaries()
  custom = {
   LootSorter.WalkAction:new(player,boxes[1]:getSquare()),
   LootSorter.DepositAction:new(player,items[2],boxes[1]:getContainer(),boxes[2]:getContainer()),
-  LootSorter.CraftTriggerAction:new(player,nil,nil,1,function() error('opaque craft callback executed') end,nil),
+  LootSorter.CraftTriggerAction:new(player,{}),
  }
  for _, action in ipairs(custom) do ISTimedActionQueue.add(action) end
  target = book(); ISTimedActionQueue.add(target)

@@ -113,6 +113,7 @@ return function(control, rules, options)
         getCategories = options.categories or function() return {'OC_Food', 'OC_FoodPerishable', 'OC_Electrical'} end,
         getTagScriptItems = options.scriptItems or function() return {} end,
         getItemNames = function() return {'Beans', 'Hammer'} end,
+        getItemLabel = function(key) return key end,
         getPresetStore = function() return {Pantry = preset} end,
         presetNames = function() return {'Pantry'} end,
         putPreset = function(args, callback) presetPayload, pendingPreset = args, callback end,

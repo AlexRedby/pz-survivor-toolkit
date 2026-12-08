@@ -1,4 +1,5 @@
 local Fixture={presetName='PZST distribution preset'}
+local ExactItems=require 'PZSurvivorToolkit/QuartermasterItems'
 local Presets=require 'PZSurvivorToolkit/QuartermasterPresets'
 local Rules=require 'PZSurvivorToolkit/QuartermasterTagRules'
 local kinds={'Base.Nails','Base.Apple','Base.LargeStone','Base.Apple'}
@@ -112,7 +113,7 @@ function Fixture.receipt(player,boxes,ids,original)
    or not Fixture.empty(preset.cats) or not Fixture.empty(preset.items) or rule then return nil,'awaiting complete linked preset' end
   rule=Rules.getPreset(Fixture.presetName,preset)
  end
- if not items2 or not items2[item:getDisplayName()] or not md2.LSBoxPriority or md2.LSBoxPriority['0']~=5
+ if not items2 or not items2[ExactItems.key(item:getFullType())] or not md2.LSBoxPriority or md2.LSBoxPriority['0']~=5
   or (md3.LSBoxItems and md3.LSBoxItems['0']) or not md3.LSBoxPriority or md3.LSBoxPriority['0']~=7
   or not rule or rule.mode~='all' or #rule.include~=2 or rule.include[1]~='food' or rule.include[2]~='perishable'
   or #rule.exclude~=1 or rule.exclude[1]~='meat' then return nil,'awaiting complete saved designations' end

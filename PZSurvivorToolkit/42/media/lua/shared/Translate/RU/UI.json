@@ -859,6 +859,7 @@
   "UI_PZST_TagRuleDuplicate": "Этот тег уже есть в группе.",
   "UI_PZST_TagRuleConflict": "Тег нельзя одновременно требовать и исключать в одной группе.",
   "UI_PZST_TagRuleControllerHint": "A: изменить тег   X: Есть / Нет   Y: удалить условие",
+  "UI_PZST_QMLegacyItemName": "%1 (старое правило по имени)",
   "UI_PZST_QMTagRule": "Правило тегов",
   "UI_PZST_QMTagRuleHint": "Сохранить правило тегов в дополнение к точным категориям и предметам.",
   "UI_PZST_QMTagRuleFailed": "Не удалось сохранить правило тегов: %1",

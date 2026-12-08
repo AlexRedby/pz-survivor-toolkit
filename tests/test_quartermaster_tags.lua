@@ -28,6 +28,9 @@ local itemCategories = dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/sh
 local categoryTags = {OC_Food = {'food'}, OC_FoodPerishable = {'food', 'perishable'},
     OC_Electrical = {'electrical'}, OC_FoodElectrical = {'food', 'electrical'}}
 require = function(name)
+    if name == 'PZSurvivorToolkit/QuartermasterItems' then
+        return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/' .. name .. '.lua')
+    end
     if name == 'LootSorter_Categories' then
         return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/LootSorter_Categories.lua')
     end
@@ -595,6 +598,8 @@ do
         namedItem('Mod.SantaHat', 'Hat - Santa', 'FixtureAccessory'),
         namedItem('Base.BucketWaterDebug', 'Bucket', 'Tool'),
         namedItem('Mod.Untranslated', 'Mod.Untranslated', 'Tool'),
+        namedItem('Base.Hammer', 'Same label', 'Tool'),
+        namedItem('Mod.Hammer', 'Same label', 'Tool'),
         namedItem('Mod.Hidden', 'Hidden item', 'HiddenCategory', true),
         namedItem('Mod.Obsolete', 'Obsolete item', 'ObsoleteCategory', false, true),
     }
@@ -605,7 +610,9 @@ do
     dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/LootSorter_Categories.lua')
     local picker = test.open()
     picker:onModeItem(); picker:prerender()
-    assert(find(picker, 'Bucket') and find(picker, 'Hat - Santa') and find(picker, 'Mod.Untranslated'),
+    local ExactItems = require 'PZSurvivorToolkit/QuartermasterItems'
+    assert(find(picker, ExactItems.key('Base.BucketWaterDebug')) and find(picker, ExactItems.key('Mod.SantaHat'))
+        and find(picker, ExactItems.key('Mod.Untranslated')),
         'catalog lost a recipe input, shared display name or a technical fallback')
     assert(not find(picker, 'Debug Yardstick') and not find(picker, 'Hidden item') and not find(picker, 'Obsolete item'),
         'catalog offered a debug fixture, hidden or obsolete item')
@@ -613,9 +620,31 @@ do
         and LootSorter.getItemsInCategory('FixtureAccessory')[1].fullType == 'Mod.SantaHat'
         and picker.toolkitTagCatalog.groups.DebugOnly.count == 2,
         'category browsing leaked debug fixtures or changed rule coverage')
-    assert(LootSorter.getItemFullType('WaterSource') == 'Base.DebugFluid'
-        and LootSorter.getItemFullType('Hat - Santa') == 'Base.Hat_SantaHatDebug',
-        'saved presets lost the original name-to-type mapping')
+    assert(not LootSorter.getItemFullType('WaterSource') and not LootSorter.getItemFullType('Hat - Santa'),
+        'ambiguous legacy names guessed an arbitrary script ID')
+    local firstKey, secondKey = ExactItems.key('Base.Hammer'), ExactItems.key('Mod.Hammer')
+    assert(find(picker, firstKey) and find(picker, secondKey)
+        and LootSorter.getItemLabel(firstKey) == 'Same label (Base.Hammer)'
+        and LootSorter.getItemLabel(secondKey) == 'Same label (Mod.Hammer)',
+        'same-name types were merged or indistinguishable')
+    click(picker, firstKey)
+    assert(picker.selectedItems[firstKey] and not picker.selectedItems[secondKey]
+        and not picker.selectedItems['Same label'], 'picker wrote a translated name instead of the selected type')
+    assert(LootSorter.getItemFullType(firstKey) == 'Base.Hammer', 'exact choice lost its own icon identity')
+    test.object.getContainerByIndex = function() return {getItems = function() return {
+        size = function() return 1 end, get = function() return {
+            getFullType = function() return 'Mod.Hammer' end, getDisplayName = function() return 'Same label' end,
+        } end} end} end
+    picker.onlyContents, picker._contents = true, nil
+    picker:rebuild()
+    assert(find(picker, secondKey) and not find(picker, firstKey), 'Only Contents merged distinct same-name types')
+    picker.onlyContents = false; picker:rebuild()
+    -- Labels may change between sessions; the edited selection and distinct IDs remain stable.
+    items[8].getDisplayName = function() return 'Переведённый молоток' end
+    dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/LootSorter_Categories.lua')
+    picker:rebuild()
+    assert(picker.selectedItems[firstKey] and find(picker, firstKey)
+        and LootSorter.getItemLabel(firstKey) == 'Переведённый молоток', 'translation changed the exact selection')
     assert(find(picker, 'WaterSource') and find(picker, 'Removed mod item'), 'saved names became uneditable')
     click(picker, 'WaterSource')
     assert(not picker.selectedItems.WaterSource and not find(picker, 'WaterSource'),

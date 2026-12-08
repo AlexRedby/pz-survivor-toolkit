@@ -17,6 +17,7 @@ local TagPicker = require "PZSurvivorToolkit/QuartermasterTags"
 local TagRules = require "PZSurvivorToolkit/QuartermasterTagRules"
 local Tags = require "PZSurvivorToolkit/ItemTags"
 local Categories = require "PZSurvivorToolkit/ItemCategories"
+local ExactItems = require "PZSurvivorToolkit/QuartermasterItems"
 local AppearanceControls = require "PZSurvivorToolkit/ContainerAppearanceControls"
 local GroupControls = require "PZSurvivorToolkit/ContainerGroupControls"
 
@@ -76,7 +77,10 @@ function Picker:contentsSet()
                 local it = items:get(i)
                 if it then
                     if self.mode == "items" then
-                        local nm = it:getDisplayName(); if nm and nm ~= "" then set[nm] = true end
+                        local key = ExactItems.key(it:getFullType()); if key then set[key] = true end
+                        -- Keep old checked name rules visible in Only Contents too.
+                        local name = it:getDisplayName()
+                        if name and self.selectedItems[name] and not ExactItems.fullType(name) then set[name] = true end
                     else
                         local c = it:getDisplayCategory(); if c and c ~= "" then set[c] = true end
                     end
@@ -483,7 +487,7 @@ function Picker:rebuild()
     end
     self.listbox:clear()
     for _, entry in ipairs(entries) do
-        local label = tagView and entry.label or entry
+        local label = tagView and entry.label or (self.mode == "items" and LootSorter.getItemLabel(entry) or entry)
         local checked, hasContents
         if tagView then
             checked = TagPicker.state(self.selectedCats, entry, self.toolkitTagRule) > 0
@@ -624,7 +628,8 @@ function Picker.doDrawItem(self, y, item, alt)
         textX = textX + ICON + 6            -- indent even without an icon, so names stay in one column
     end
     local fh = getTextManager():getFontHeight(UIFont.Medium)
-    self:drawText(key, textX, y + (h - fh) / 2, 1, 1, 1, 1, UIFont.Medium)
+    self:drawText(picker.mode == "items" and LootSorter.getItemLabel(key) or key,
+        textX, y + (h - fh) / 2, 1, 1, 1, 1, UIFont.Medium)
     if picker.mode == "presets" then
         -- in Presets mode, show each preset's size ("3 cats, 1 item") right-aligned
         local preset = LootSorter.getPresetStore()[key]

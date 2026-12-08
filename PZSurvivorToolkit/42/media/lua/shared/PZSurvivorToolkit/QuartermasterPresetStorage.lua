@@ -40,8 +40,8 @@ local function parse(values, slot)
     local nativeText, rulesText = table.concat(native, "\n"), table.concat(rules, "\n")
     local presets, nativeVersion = Codec.decode(nativeText)
     local tags, rulesVersion = Codec.decode(rulesText)
-    if nativeVersion ~= 2 or rulesVersion ~= 2 then error("Invalid snapshot payload version") end
-    return {native = presets, rules = tags, nativeVersion = 2, generation = generation, slot = slot}
+    if (nativeVersion ~= 2 and nativeVersion ~= 3) or (rulesVersion ~= 2 and rulesVersion ~= 3) then error("Invalid snapshot payload version") end
+    return {native = presets, rules = tags, nativeVersion = nativeVersion, generation = generation, slot = slot}
 end
 
 function Storage.load()
@@ -64,6 +64,7 @@ end
 function Storage.save(previous, native, rules)
     local current = Storage.load()
     if current.generation ~= previous.generation or current.slot ~= previous.slot
+        or current.nativeVersion ~= previous.nativeVersion
         or Codec.encode(current.native) ~= Codec.encode(previous.native)
         or Codec.encode(current.rules) ~= Codec.encode(previous.rules) then error("Quartermaster presets changed; reload required") end
     if current.generation >= 2147483646 then error("Quartermaster snapshot sequence exhausted") end

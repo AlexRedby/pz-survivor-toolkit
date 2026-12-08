@@ -12,9 +12,9 @@ end
 local function rejects(text)
     assert(not pcall(Codec.decode, text), 'codec accepted malformed input: ' .. tostring(text))
 end
-for _, text in ipairs({'', ' \t\r\n', 'return {}', 'return {version=2,presets={}}'}) do
+for _, text in ipairs({'', ' \t\r\n', 'return {}', 'return {version=2,presets={}}', 'return {version=3,presets={}}'}) do
     local presets, version = Codec.decode(text)
-    assert(empty(presets) and version == (text:find('version', 1, true) and 2 or 1))
+    assert(empty(presets) and version == (tonumber(text:match('version=(%d)')) or 1))
 end
 local name = TestPresetName or 'Кладовая "еда" \\ 食料 😀\nnext\t\0007'
 local samples = {
@@ -26,7 +26,7 @@ local samples = {
 }
 local encoded = Codec.encode(samples)
 local decoded, version = Codec.decode(encoded)
-assert(version == 2)
+assert(version == 3)
 equal(samples, decoded)
 assert(Codec.encode(decoded) == encoded, 'encoding is not canonical')
 local maxInteger = 9007199254740991
@@ -51,7 +51,7 @@ end
 for _, text in ipairs({
     'garbage', 'return', 'return false', 'return nil', 'return {', 'return {} trailing',
     'return {}; os.remove("anything")', 'return {} return {}',
-    'return {version=3,presets={}}', 'return {version=1,presets={}}',
+    'return {version=4,presets={}}', 'return {version=1,presets={}}',
     'return {version="2",presets={}}', 'return {version=2,presets=false}',
     'return {version=2,presets={},extra={}}', 'return {version=2,version=2,presets={}}',
     'return {A={},["A"]={}}', 'return {A={cats={},cats={}}}',
@@ -81,4 +81,4 @@ local flat, flatVersion = Codec.decode('return { ' .. legacyBody .. ' }')
 local wrapped, wrappedVersion = Codec.decode('return { version = 2, presets = { ' .. legacyBody .. ' } }')
 equal(flat, legacyShape); equal(wrapped, legacyShape)
 assert(flatVersion == 1 and wrappedVersion == 2)
-print('Quartermaster preset codec passed: strict v1/v2, EOF, shape, bounds, escapes and metadata.')
+print('Quartermaster preset codec passed: strict v1/v2/v3, EOF, shape, bounds, escapes and metadata.')

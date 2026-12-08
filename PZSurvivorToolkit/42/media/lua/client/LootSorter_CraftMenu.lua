@@ -9,8 +9,7 @@
 -- no per-widget wrapping. The logic only re-scans on init / recipe-change / after a craft, so the one
 -- missing trigger was: re-scan when the tickbox flips. Each panel observes the shared revision.
 --
--- Physical haul preserved: pressing craft runs the gather engine; the craft trigger sets the logic's
--- containers to INVENTORY-ONLY right before crafting, so the hauled items are consumed, never teleported.
+-- Pressing Craft captures a separate execution request. Preview containers stay in the window.
 LootSorter = LootSorter or {}
 local Containers = require "PZSurvivorToolkit/QuartermasterCraftContainers"
 local CraftState = require "PZSurvivorToolkit/QuartermasterCraftState"
@@ -21,10 +20,50 @@ local STORAGE_LABEL = "Quartermaster: Storage"
 local STORAGE_TOOLTIP = "Craft from your designated storage boxes: the character hauls the ingredients over, then crafts. It fetches everything the batch needs in one trip, so a large batch can leave you overburdened."
 
 local function idle(panel)
-    if LootSorter._activelyCrafting then return false end
+    if LootSorter.craft and LootSorter.craft.active(panel.player) then return false end
     if ISTimedActionQueue and ISTimedActionQueue.isPlayerDoingAction
             and ISTimedActionQueue.isPlayerDoingAction(panel.player) then return false end
     return not (panel.logic and panel.logic.isCraftActionInProgress and panel.logic:isCraftActionInProgress())
+end
+
+local function submit(panel, neat)
+    local craft = LootSorter.craft
+    local ok, err = pcall(function()
+        if not idle(panel) then return end
+        local logic = panel.logic
+        local recipe = logic:getRecipe()
+        if not recipe then return end
+        local surface, square, available = craft.surfaceFor(panel.player, logic, recipe)
+        if not available then LootSorter.notify(panel.player, NO_SURFACE); return end
+        local request = craft.capture(panel, recipe, surface, square, neat)
+        local maxCount
+        if neat then maxCount = panel:getMaxCraftCount(true)
+        else maxCount = logic:getPossibleCraftCount(true) end
+        if maxCount < 1 then return end
+        local qty = 1
+        if panel.allowBatchCraft then
+            if neat and panel.quantityInput then qty = tonumber(panel.quantityInput:getText()) or 1
+            elseif not neat and panel.entryBox then qty = tonumber(panel.entryBox:getInternalText()) or 1 end
+        end
+        request.qty = math.floor(math.max(1, math.min(maxCount, qty)))
+        craft.gatherAndCraft(panel.player, request)
+    end)
+    if not ok then
+        LootSorter.DBG("craft request failed: " .. tostring(err))
+        LootSorter.notify(panel.player, "Quartermaster: craft could not start")
+    end
+end
+
+local function ordinaryCraft(panel, callback, ...)
+    if panel.logic then
+        local ok, err = pcall(LootSorter.craft.ensureOrdinaryInputs, panel)
+        if not ok then
+            LootSorter.DBG("reachable craft inputs could not be refreshed: " .. tostring(err))
+            LootSorter.notify(panel.player, "Quartermaster: craft could not start")
+            return
+        end
+    end
+    if callback then return callback(panel, ...) end
 end
 
 -- append the designated boxes to the availability container set (see header)
@@ -41,7 +80,7 @@ local function installContainerInjection()
         -- while browsing recipes (idle), never during the haul/craft itself.
         local busy = ISTimedActionQueue and ISTimedActionQueue.isPlayerDoingAction
             and ISTimedActionQueue.isPlayerDoingAction(character)
-        if list and list.add and LootSorter.craftFromBoxes and not LootSorter._activelyCrafting and not busy
+        if list and list.add and LootSorter.craftFromBoxes and not busy
                 and character ~= nil and active(character) then
             pcall(function()
                 -- Silent when unsynced: this runs on every container-list rebuild, so a message here
@@ -162,38 +201,9 @@ local function installActionPanel()
 
     local origClick = NC_CraftActionPanel.onCraftButtonClick
     function NC_CraftActionPanel:onCraftButtonClick()
-        if not (LootSorter.craftFromBoxes and self.logic) then return origClick and origClick(self) end
-        -- our gather-and-craft path; on any error disarm injection and fall back to a normal craft
-        -- (matches the vanilla handler; the disarm prevents the fallback consuming from a distant box)
-        local pok = pcall(function()
-            if self.logic:isCraftActionInProgress() then return end
-            if ISTimedActionQueue and ISTimedActionQueue.isPlayerDoingAction
-                    and ISTimedActionQueue.isPlayerDoingAction(self.player) then return end  -- one haul at a time
-            local recipe = self.logic:getRecipe()
-            if not recipe then return end
-            local maxCount = 0
-            pcall(function() maxCount = self.logic:getPossibleCraftCount(true) or 0 end)  -- boxes counted (logic set)
-            if maxCount < 1 then return end
-            local qty = 1
-            if self.allowBatchCraft and self.quantityInput then
-                qty = tonumber(self.quantityInput:getText()) or 1
-                qty = math.max(1, math.min(maxCount, qty))
-            end
-            -- surface recipes: need a table nearby; capture it + the tile we're on (bail if none)
-            local surface, craftSquare, ok = LootSorter.craft.surfaceFor(self.player, self.logic, recipe)
-            if not ok then
-                LootSorter.notify(self.player, NO_SURFACE)
-                return
-            end
-            -- delegate the actual crafting to Neat's own batch-aware startHandcraft (it wires the per-craft
-            -- onComplete callbacks that re-populate inputs between crafts -- calling HandcraftStartMultiple
-            -- raw only ever produced the first item of a batch)
-            local panel = self
-            LootSorter.craft.gatherAndCraft(self.player, recipe, self.logic, qty, function(q)
-                panel:startHandcraft(false, q)
-            end, surface, craftSquare)
-        end)
-        if not pok then LootSorter.craft.repinInventoryOnly(self.logic, self.player); return origClick and origClick(self) end
+        if LootSorter.craft and LootSorter.craft.active(self.player) then return end
+        if not (LootSorter.craftFromBoxes and self.logic) then return ordinaryCraft(self, origClick) end
+        submit(self, true)
     end
 
     LootSorter.DBG("craft panel hook installed: NC_CraftActionPanel")
@@ -306,37 +316,12 @@ local function installVanillaHooks()
 
         local origClick = ISWidgetHandCraftControl.onButtonClick
         function ISWidgetHandCraftControl:onButtonClick(_button)
-            if not (LootSorter.craftFromBoxes and self.logic and _button == self.buttonCraft) then
+            if _button ~= self.buttonCraft then
                 return origClick and origClick(self, _button)
             end
-            -- our gather-and-craft path; on any error fall back to a normal (vanilla) craft
-            local pok = pcall(function()
-                if self.logic:isCraftActionInProgress() then return end
-                if ISTimedActionQueue and ISTimedActionQueue.isPlayerDoingAction
-                        and ISTimedActionQueue.isPlayerDoingAction(self.player) then return end  -- one haul at a time
-                local recipe = self.logic:getRecipe()
-                if not recipe then return end
-                local maxCount = 0
-                pcall(function() maxCount = self.logic:getPossibleCraftCount(true) or 0 end)
-                if maxCount < 1 then return end
-                local qty = 1
-                if self.allowBatchCraft and self.entryBox then
-                    qty = tonumber(self.entryBox:getInternalText()) or 1
-                    qty = math.max(1, math.min(maxCount, qty))
-                end
-                local surface, craftSquare, ok = LootSorter.craft.surfaceFor(self.player, self.logic, recipe)
-                if not ok then
-                    LootSorter.notify(self.player, NO_SURFACE)
-                    return
-                end
-                local control = self
-                LootSorter.craft.gatherAndCraft(self.player, recipe, self.logic, qty, function(n)
-                    control.craftTimes = nil
-                    if control.entryBox then control.entryBox:setText(tostring(n)) end
-                    control:startHandcraft(false)
-                end, surface, craftSquare)
-            end)
-            if not pok then LootSorter.craft.repinInventoryOnly(self.logic, self.player); return origClick and origClick(self, _button) end
+            if LootSorter.craft and LootSorter.craft.active(self.player) then return end
+            if not (LootSorter.craftFromBoxes and self.logic) then return ordinaryCraft(self, origClick, _button) end
+            submit(self, false)
         end
         LootSorter.DBG("vanilla craft intercept installed: ISWidgetHandCraftControl")
     else

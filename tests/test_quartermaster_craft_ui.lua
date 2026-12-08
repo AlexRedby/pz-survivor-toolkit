@@ -75,7 +75,11 @@ ISPanel.update = function(self) self.nativeUpdates = (self.nativeUpdates or 0) +
 NC_HandCraftPanel = {updateContainers=refresh, update=refresh}
 NC_CraftLogicPanel = {updateContainers=refresh}
 NC_CraftActionPanel = {prerender=function(self) self.rendered=true end}
+NC_CraftActionPanel.__index = NC_CraftActionPanel
+local nativeClicks = 0
+NC_CraftActionPanel.onCraftButtonClick = function() nativeClicks = nativeClicks + 1 end
 ISWidgetHandCraftControl = ISPanel:derive('ISWidgetHandCraftControl')
+ISWidgetHandCraftControl.onButtonClick = function() nativeClicks = nativeClicks + 1 end
 ISWidgetHandCraftControl.createChildren = function() end
 local function windowClass()
     local class = ISPanel:derive('CraftWindow')
@@ -162,9 +166,7 @@ assert(first.refreshes == 1, 'unchanged mode invalidated crafting')
 setMode(false)
 busy = true; NC_CraftActionPanel.prerender(first)
 assert(first.refreshes == 1, 'availability refreshed during a queued haul')
-busy = false; LootSorter._activelyCrafting = true; NC_CraftActionPanel.prerender(first)
-assert(first.refreshes == 1, 'availability refreshed during a craft handoff')
-LootSorter._activelyCrafting = false
+busy = false
 first.logic.isCraftActionInProgress = function() return true end
 NC_CraftActionPanel.prerender(first)
 assert(first.refreshes == 1, 'availability refreshed during native crafting')
@@ -291,13 +293,12 @@ end)
 local ok,problem=pcall(function() NC_HandCraftPanel.update({player=player},function() error('refresh failure') end) end)
 assert(not ok and tostring(problem):find('refresh failure',1,true), 'upstream error was swallowed')
 assert(not craftContainers.active(), 'failed refresh retained player scope');ordinary()
-for _,guard in ipairs({'busy','hauling','disabled'}) do
-    busy=guard=='busy';LootSorter._activelyCrafting=guard=='hauling';LootSorter.craftFromBoxes=guard~='disabled'
+for _,guard in ipairs({'busy','disabled'}) do
+    busy=guard=='busy';LootSorter.craftFromBoxes=guard~='disabled'
     local instance={player=player};ISHandCraftPanel.updateContainers(instance)
     assert(instance.containers:size()==1,'storage exposed while '..guard)
 end
-busy=false;LootSorter._activelyCrafting=false;LootSorter.craftFromBoxes=true
--- The error fallback must discard cached storage even if invoked inside a refresh.
+busy=false;LootSorter.craftFromBoxes=true
 ISBaseTimedAction=ISBaseObject
 ISBaseTimedAction.stop = function(self) self.stopped = true end
 ISBaseTimedAction.perform = function(self) self.performed = true end
@@ -309,25 +310,102 @@ LootSorter.CraftTriggerAction.stop(cancelled)
 NC_CraftActionPanel.prerender(first); NC_CraftActionPanel.prerender(second)
 assert(cancelled.stopped and first.refreshes == beforeFirst+1 and second.refreshes == beforeSecond+1,
     'cancelled haul did not invalidate every crafting view or skipped native stop')
-local logic={setContainers=function(self,values) self.containers=values end,
+local recipe = {isAnySurfaceCraft=function() return false end, getInputs=function()
+    return {size=function() return 1 end, get=function() return {isVariableAmount=function() return true end} end}
+end}
+local otherRecipe = {isAnySurfaceCraft=recipe.isAnySurfaceCraft, getInputs=recipe.getInputs}
+local methods = {
+    getRecipe=function(self) return self.recipe end,
+    setRecipe=function(self,value) self.recipe=value end,
+    getCraftBench=function() end,
+    getIsoObject=function(self) return self.surface end,
+    getVariableInputRatio=function(self) return self.ratio end,
+    setTargetVariableInputRatio=function(self,value) self.ratio=value end,
+    isManualSelectInputs=function(self) return self.manual end,
+    setManualSelectInputs=function(self,value) self.manual=value end,
+    copyManualInputsFrom=function(self,source) self.selected=source.selected end,
+    getPossibleCraftCount=function() return 2 end,
+    getAllItems=function(self) return self.containers end,
+    getContainers=function(self) return self.containers end,
+    getRecipeData=function(self)
+        return {getAllInputItems=function() return self.inputs or self.containers end}
+    end,
+    isCraftActionInProgress=function() return false end,
+    setContainers=function(self,values) self.containers=values end,
     autoPopulateInputs=function(self)
         self.populated=true
         local nested={player=player};ISHandCraftPanel.updateContainers(nested)
-        assert(nested.containers:size()==1,'fallback callback re-enabled distant storage')
-    end}
-craftContainers.withContext(player,function() LootSorter.craft.repinInventoryOnly(logic,player) end)
-assert(logic.containers:size()==1 and logic.populated, 'fallback craft retained distant ingredients')
-ordinary()
-local revision = craftState.revision()
-logic.getPossibleCraftCount = function() return 1 end
-LootSorter.notify = function() end
+        assert(nested.containers:size()==1,'craft preparation re-enabled distant storage')
+    end,
+}
+HandcraftLogic = {new=function(_,_,surface) return setmetatable({surface=surface},{__index=methods}) end}
+local messages = {}
+LootSorter.notify = function(_,message) messages[#messages+1]=message end
+local source = HandcraftLogic.new(player)
+source.recipe, source.manual, source.selected, source.ratio = recipe, true, 'explicit input', 0.6
+source.containers = craftContainers.withContext(player, ISInventoryPaneContextMenu.getContainers, player)
+assert(source.containers:size()==2, 'preview source must include the distant box')
+local request
+LootSorter.craft.gatherAndCraft = function(_,value) request=value end
+local button = {}
+local widget = {player=player,logic=source,buttonCraft=button,allowBatchCraft=true,
+    entryBox={getInternalText=function() return '2' end}}
+ISWidgetHandCraftControl.onButtonClick(widget,button)
+assert(request and request.recipe==recipe and request.qty==2 and request.owner.logic~=source)
+source.recipe, source.selected, source.ratio = otherRecipe, 'new input', 0.4
 local crafted
-local trigger = {character=player, logic=logic, qty=1,
-    craftFn=function(qty)
-        assert(qty==1 and logic.containers:size()==1, 'craft trigger lost ordinary ingredient sources')
-        crafted = true
-    end}
-LootSorter.CraftTriggerAction.perform(trigger)
-assert(crafted and trigger.performed and craftState.revision()==revision and not LootSorter._activelyCrafting,
-    'successful craft handoff invalidated availability before the native batch')
-print('Quartermaster crafting UI: per-window refresh, settings, busy/error retry, cancellation, layout and inventory-only handoff passed.')
+ISWidgetHandCraftControl.startHandcraft = function(self,force)
+    assert(not force and self~=widget and self.craftTimes==2 and self.logic:getRecipe()==recipe)
+    assert(self.logic.containers:size()==1 and self.logic.populated and self.logic.selected=='explicit input' and self.logic.ratio==0.6)
+    crafted=true
+end
+local trigger = {character=player,request=request}
+craftContainers.withContext(player,function() LootSorter.CraftTriggerAction.perform(trigger) end)
+assert(crafted and trigger.performed and source.recipe==otherRecipe and source.containers:size()==2)
+ordinary()
+
+for _,method in ipairs({'setContainers','autoPopulateInputs','getPossibleCraftCount'}) do
+    local failed=LootSorter.craft.capture(widget,source:getRecipe(),nil,nil,false)
+    failed.qty=1
+    failed.owner.logic[method]=function() error('mandatory prep failed') end
+    local action={character=player,request=failed}
+    crafted=false
+    LootSorter.CraftTriggerAction.perform(action)
+    assert(action.performed and not crafted and messages[#messages]=='Quartermaster: craft could not start',method)
+end
+
+local stale=LootSorter.craft.capture(widget,source:getRecipe(),nil,nil,false)
+stale.qty=1
+stale.owner.logic.inputs=source.containers
+crafted=false
+LootSorter.CraftTriggerAction.perform({character=player,request=stale})
+assert(not crafted and messages[#messages]=='Quartermaster: selected ingredients are unavailable')
+
+local square={}
+player.getCurrentSquare=function() return square end
+local removed={getObjectIndex=function() return -1 end}
+local surfaceRequest=LootSorter.craft.capture(widget,source:getRecipe(),removed,square,false)
+surfaceRequest.qty=1
+LootSorter.CraftTriggerAction.perform({character=player,request=surfaceRequest})
+assert(not crafted and messages[#messages]=='Quartermaster: the selected crafting surface is unavailable')
+
+local neat = {player=player,logic=source,getMaxCraftCount=function() return 2 end}
+for _,click in ipairs({function() ISWidgetHandCraftControl.onButtonClick(widget,button) end,
+    function() NC_CraftActionPanel.onCraftButtonClick(neat) end}) do
+    local factory=HandcraftLogic.new
+    HandcraftLogic.new=function() error('capture failed') end
+    request=nil
+    click()
+    assert(nativeClicks==0 and request==nil and messages[#messages]=='Quartermaster: craft could not start')
+    HandcraftLogic.new=factory
+end
+
+LootSorter.craftFromBoxes=false
+local cached=source.containers
+source.setContainers=function() error('cannot repin stale preview containers') end
+ISWidgetHandCraftControl.onButtonClick(widget,button)
+assert(nativeClicks==0 and source.containers==cached, 'ordinary craft used a stale storage preview after a failed repin')
+source.setContainers=nil
+NC_CraftActionPanel.onCraftButtonClick(neat)
+assert(nativeClicks==1 and source.containers:size()==1, 'ordinary craft did not repin the previous storage preview')
+print('Quartermaster crafting UI: independent command, failed prep, refresh, settings, cancellation and layout passed.')

@@ -48,7 +48,12 @@ local native, rules = records(2)
 disk[nativeFile], disk[rulesFile] = Codec.encode(native), Codec.encode(rules)
 local legacyNative, legacyRules = disk[nativeFile], disk[rulesFile]
 local imported = Storage.load()
-assert(imported.generation == 0 and imported.nativeVersion == 2 and imported.native[presetName].rev == 2)
+assert(imported.generation == 0 and imported.nativeVersion == 3 and imported.native[presetName].rev == 2)
+-- Identical keys in v2/v3 have different meanings. A concurrent format change
+-- must invalidate the captured snapshot even when its decoded table is equal.
+disk[nativeFile] = legacyNative:gsub('version = 3', 'version = 2', 1)
+assert(not pcall(Storage.save, imported, native, rules), 'storage ignored a concurrent item-identity format change')
+disk[nativeFile] = legacyNative
 native, rules = records(3)
 local first = Storage.save(imported, native, rules)
 assert(first.generation == 1 and first.native[presetName].rev == 3)

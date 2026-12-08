@@ -87,6 +87,28 @@ local function checkPlan(items, boxes, carriers, budget, accepts, acceptsDestina
     for _, record in ipairs(plan.leftover) do assert(knownItems[record], 'planner cloned a leftover record') end
     return destinations, plan
 end
+-- Exact item selections use fullType across translations and custom instance names.
+do
+    local ExactItems = require 'PZSurvivorToolkit/QuartermasterItems'
+    local first = item('Base.A', 'Food', 'Shared label')
+    local sameType = item('Base.A', 'Food', 'Translated or renamed label')
+    local other = item('Mod.B', 'Food', 'Shared label')
+    local exact, fallback = box(nil, {}, {[ExactItems.key('Base.A')] = true}), box(nil, {Food = true})
+    exact.priority, fallback.priority = -10, 10
+    local routed = checkPlan({first, sameType, other}, {fallback, exact})
+    assert(routed[first] == exact and routed[sameType] == exact and routed[other] == fallback,
+        'exact rule depended on the translated name or captured another same-named fullType')
+    local rejected, plan = checkPlan({sameType}, {exact}, nil, nil, nil, function() return false end)
+    assert(not rejected[sameType] and plan.leftoverReasons.full == 1,
+        'stable ID exact designation bypassed destination admission')
+    local legacy = box(nil, {}, {['Shared label'] = true})
+    routed = checkPlan({first, other, sameType}, {legacy, fallback})
+    assert(routed[first] == legacy and routed[other] == legacy and routed[sameType] == fallback,
+        'legacy display-name rules changed meaning or guessed a fullType')
+    local idLookingName = item('Mod.Other', 'Other', 'Base.A')
+    routed = checkPlan({first, idLookingName}, {box(nil, {}, {['Base.A'] = true})})
+    assert(not routed[first] and routed[idLookingName], 'ID-looking legacy label was treated as a fullType')
+end
 -- No-duplicates restrictions apply after matching, with reservations across all trips.
 do
     local first = item('Base.BookCarpentry1', 'Literature', 'Carpentry Vol. 1')

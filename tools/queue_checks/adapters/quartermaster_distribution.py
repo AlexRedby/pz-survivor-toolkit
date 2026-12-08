@@ -287,11 +287,12 @@ def _barricaded_door(root, selection):
                          'limits': ['Native toolbar callback in SP or one-client menu Host; no physical input or second client.']}}
 
 
-def _group_configuration(stage, names):
+def _group_configuration(stage):
     if stage == 'blank':
         return dict(cats=[], items=[], presets=[], priority=0, noDuplicates=False, appearance=[])
     first, local = stage in ('created', 'joined'), stage == 'detached'
-    return dict(cats=[], items={name: True for name in (names[:1] if local else names)},
+    full_types = ['Base.BookCooking1'] if local else ['Base.BookCooking1', 'Base.BookCooking2']
+    return dict(cats=[], items={'__PZST_ITEM_TYPE__:' + kind: True for kind in full_types},
                 presets=[], priority=4 if local else 6 if first else 9 if stage == 'unique' else 11,
                 noDuplicates=stage == 'unique',
                 appearance=dict(name='PZST local cooking' if local else 'PZST cooking group' if first else 'PZST shared cooking',
@@ -313,7 +314,7 @@ def _groups(root, selection, text, authority, earlier_ids):
             or type(ids) is not list or len(ids) != 5 or any(type(value) is not int for value in ids)
             or len(set(ids)) != 5 or set(ids) & set(earlier_ids)
             or type(names) is not list or len(names) != 2 or any(type(name) is not str or not name for name in names)
-            or len(set(names)) != 2 or type(packet['creator']) is not str or not packet['creator']
+            or type(packet['creator']) is not str or not packet['creator']
             or selection['kind'] == 'mp' and packet['creator'] != 'client1'):
         raise ValueError('Grouped books preparation identities/actor differ')
     member = packet['member']
@@ -338,7 +339,7 @@ def _groups(root, selection, text, authority, earlier_ids):
         target = 'blank' if stage == 'created' else stage
         expected = dict(stage=stage, groupId=group, revision=1 if first else 3 if stage == 'unique' else 2,
                         creator=packet['creator'], links=[group, False if detached else group],
-                        configurations=[_group_configuration(source, names), _group_configuration(target, names)],
+                        configurations=[_group_configuration(source), _group_configuration(target)],
                         rules=[_group_rule(source), dict(mode='all', include=[], exclude=[]) if stage == 'created'
                                else _group_rule(target)])
         if not _exact(own, expected) or not _exact(server, expected):

@@ -1,5 +1,6 @@
 -- LootSorter: item DisplayCategory list (built dynamically from loaded item scripts) + config.
 local Categories = require "PZSurvivorToolkit/ItemCategories"
+local ExactItems = require "PZSurvivorToolkit/QuartermasterItems"
 LootSorter = LootSorter or {}
 
 -- These caches live on the global LootSorter, which a hot reload does not clear: it redefines the
@@ -69,9 +70,9 @@ end
 -- PZ's Kahlua sandbox uses pairs for an emptiness check.
 local function hasAny(t) for _ in pairs(t) do return true end; return false end
 
--- The preset codec uses the original name-to-type mapping, including fixtures already saved by name.
+-- Labels are presentation only. Every listable script gets its own stable selection key.
 local function readItemCatalog()
-    local catalog = {names = {}, selectable = {}, fullTypes = {}}
+    local catalog = {names = {}, selectable = {}, fullTypes = {}, labels = {}, counts = {}}
     pcall(function()
         local items = getScriptManager():getAllItems()
         for i = 1, items:size() do
@@ -83,18 +84,25 @@ local function readItemCatalog()
                     fullType = it:getFullName()
                 end)
             end
-            if nm and nm ~= "" then
-                if catalog.fullTypes[nm] == nil then
-                    catalog.fullTypes[nm] = fullType or false
-                end
-                if not debugFixtures[fullType] and not catalog.selectable[nm] then
-                    catalog.selectable[nm] = true
-                    catalog.names[#catalog.names + 1] = nm
+            if nm and nm ~= "" and fullType then
+                -- Ambiguous old names have no unique icon/ID. Do not select an arbitrary variant.
+                if catalog.fullTypes[nm] == nil then catalog.fullTypes[nm] = fullType
+                elseif catalog.fullTypes[nm] ~= fullType then catalog.fullTypes[nm] = false end
+                if not debugFixtures[fullType] then
+                    local key = ExactItems.key(fullType)
+                    if not catalog.selectable[key] then
+                        catalog.selectable[key], catalog.labels[key] = true, nm
+                        catalog.names[#catalog.names + 1] = key
+                        catalog.counts[nm] = (catalog.counts[nm] or 0) + 1
+                    end
                 end
             end
         end
     end)
-    table.sort(catalog.names)
+    table.sort(catalog.names, function(a, b)
+        if catalog.labels[a] == catalog.labels[b] then return a < b end
+        return catalog.labels[a] < catalog.labels[b]
+    end)
     -- Cache a populated scan. Before the scripts load, retry on the next read.
     if hasAny(catalog.fullTypes) then itemCatalog = catalog end
     return catalog
@@ -114,14 +122,24 @@ function LootSorter.getItemNames(selected)
             entries[#entries + 1] = name
         end
     end
-    if entries then table.sort(entries) end
+    if entries then table.sort(entries, function(a, b)
+        return LootSorter.getItemLabel(a) < LootSorter.getItemLabel(b)
+    end) end
     return entries or catalog.names
 end
 
--- The full type behind a display name, for its icon. Built by getItemNames, so ask for the list first
--- (the picker always has) -- otherwise this is a miss and the row simply draws without an icon.
-function LootSorter.getItemFullType(name)
-    return itemCatalog and itemCatalog.fullTypes[name] or nil
+-- Legacy labels are kept removable, without guessing which same-named script was intended.
+function LootSorter.getItemFullType(key)
+    return ExactItems.fullType(key) or (itemCatalog and itemCatalog.fullTypes[key]) or nil
+end
+
+function LootSorter.getItemLabel(key)
+    local catalog = itemCatalog or readItemCatalog()
+    local fullType = ExactItems.fullType(key)
+    if not fullType then return getText("UI_PZST_QMLegacyItemName", key) end
+    local name = catalog.labels[key] or LootSorter.getDisplayNameForFullType(fullType) or fullType
+    if (catalog.counts[name] or 0) > 1 then return name .. " (" .. fullType .. ")" end
+    return name
 end
 
 function LootSorter.getDisplayNameForFullType(fullType)
@@ -135,8 +153,7 @@ function LootSorter.getDisplayNameForFullType(fullType)
 end
 
 -- The items belonging to one DisplayCategory: { {name=<display name>, fullType=<full type>}, ... },
--- alpha-sorted. Deduped by DISPLAY NAME to match getItemNames above -- the picker ticks names and the
--- planner routes on them, so listing every variant separately would advertise entries you cannot pin.
+-- alpha-sorted. Distinct full types remain separate even when translations share a label.
 -- The whole map is built on first use and cached like the two lists above.
 function LootSorter.getItemsInCategory(category)
     local byCategory = LootSorter._catItems
@@ -155,8 +172,8 @@ function LootSorter.getItemsInCategory(category)
                         fullType = it:getFullName()
                     end)
                 end
-                if cat and cat ~= "" and name and name ~= "" and not debugFixtures[fullType] then
-                    local key = cat .. "\0" .. name
+                if cat and cat ~= "" and name and name ~= "" and fullType and not debugFixtures[fullType] then
+                    local key = cat .. "\0" .. fullType
                     if not seen[key] then
                         seen[key] = true
                         byCategory[cat] = byCategory[cat] or {}
@@ -166,7 +183,10 @@ function LootSorter.getItemsInCategory(category)
             end
         end)
         for _, list in pairs(byCategory) do
-            table.sort(list, function(a, b) return a.name < b.name end)
+            table.sort(list, function(a, b)
+                if a.name == b.name then return a.fullType < b.fullType end
+                return a.name < b.name
+            end)
         end
         if hasAny(byCategory) then LootSorter._catItems = byCategory end   -- cache only a good result
     end

@@ -126,11 +126,11 @@ function Codec.decode(text)
     if type(result) ~= 'table' then invalid('expected root table') end
     local version = 1
     if result.version ~= nil and type(result.version) ~= 'table' then
-        if result.version ~= 2 or type(result.presets) ~= 'table' then invalid('unsupported envelope') end
+        if (result.version ~= 2 and result.version ~= 3) or type(result.presets) ~= 'table' then invalid('unsupported envelope') end
         for field in pairs(result) do
             if field ~= 'version' and field ~= 'presets' then invalid('unknown envelope field') end
         end
-        result, version = result.presets, 2
+        result, version = result.presets, result.version
     end
     presetsShape(result)
     for _, preset in pairs(result) do
@@ -163,7 +163,7 @@ function Codec.encode(presets)
         if size > LIMIT then invalid('text size') end
         parts[#parts + 1] = text
     end
-    emit('return { version = 2, presets = {\n')
+    emit('return { version = 3, presets = {\n')
     for _, name in ipairs(keys(presets)) do
         local preset = presets[name]
         emit('  [' .. quote(name) .. '] = {')

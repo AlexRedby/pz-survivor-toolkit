@@ -1,4 +1,5 @@
 local Groups=require 'PZSurvivorToolkit/ContainerGroups'
+local ExactItems=require 'PZSurvivorToolkit/QuartermasterItems'
 local Config=require 'PZSurvivorToolkit/QuartermasterContainerConfig'
 local Rules=require 'PZSurvivorToolkit/QuartermasterTagRules'
 local F={types={'Base.BookCooking1','Base.BookCooking1','Base.BookCooking2','Base.BookCooking2','Base.BookCooking1'},
@@ -10,11 +11,12 @@ function F.equal(a,b)
  for key in pairs(b)do if a[key]==nil then return false end end
  return true
 end
-function F.configuration(stage,names)
+function F.configuration(stage)
  if stage=='blank'then return {cats={},items={},presets={},priority=0,noDuplicates=false,appearance={}}end
  local first=stage=='created'or stage=='joined'
  local localOnly=stage=='detached'
- local items={[names[1]]=true};if not localOnly then items[names[2]]=true end
+ local items={[ExactItems.key('Base.BookCooking1')]=true}
+ if not localOnly then items[ExactItems.key('Base.BookCooking2')]=true end
  return {cats={},items=items,presets={},priority=localOnly and 4 or first and 6 or stage=='unique'and 9 or 11,
   noDuplicates=stage=='unique',appearance={name=localOnly and 'PZST local cooking'or first and 'PZST cooking group'or 'PZST shared cooking',
    icon={kind='item',value=first and 'Base.BookCooking1'or 'Base.BookCooking2'},
@@ -75,9 +77,9 @@ function F.configurationReceipt(state,stage)
  local config4,rule4=effective(boxes[4],state.player)
  local sourceStage=(stage=='detached'or stage=='rejoined')and 'updated'or stage
  local targetStage=stage=='created'and 'blank'or stage
- assert(F.equal(config3,F.configuration(sourceStage,packet.names))and F.equal(rule3,F.rule(sourceStage)),
+ assert(F.equal(config3,F.configuration(sourceStage))and F.equal(rule3,F.rule(sourceStage)),
   'source group effective configuration/rule differs: '..stage)
- assert(F.equal(config4,F.configuration(targetStage,packet.names)),'target inherited/local configuration differs: '..stage)
+ assert(F.equal(config4,F.configuration(targetStage)),'target inherited/local configuration differs: '..stage)
  local targetRule=stage=='created'and {mode='all',include={},exclude={}}or F.rule(targetStage)
  assert(F.equal(rule4,targetRule),'target inherited/local rule differs: '..stage)
  local joined=stage~='created'and stage~='detached'

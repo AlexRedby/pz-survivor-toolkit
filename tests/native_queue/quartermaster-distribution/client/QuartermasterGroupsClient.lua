@@ -1,4 +1,5 @@
 local F=require 'QuartermasterGroupsFixture'
+local ExactItems=require 'PZSurvivorToolkit/QuartermasterItems'
 local Groups=require 'PZSurvivorToolkit/ContainerGroups'
 local Controls=require 'PZSurvivorToolkit/ContainerGroupControls'
 local Appearance=require 'PZSurvivorToolkit/ContainerAppearanceControls'
@@ -28,7 +29,7 @@ local function settled()
  return getTimestampMs()-run.arrived>=500
 end
 local function draft(stage)
- local p=run.picker;local config=F.configuration(stage,run.packet.names)
+ local p=run.picker;local config=F.configuration(stage)
  p.selectedCats,p.selectedItems,p.selectedPresets=config.cats,config.items,config.presets
  p:setPriority(config.priority)
  p.toolkitTagRule=F.rule(stage);p.toolkitTagRuleTouched=true
@@ -104,7 +105,7 @@ function G.tick()
  elseif phase=='fallback'then
   if not settled()then return false end
   open(2);local p=run.picker
-  p.selectedCats={};p.selectedItems={[run.packet.names[1]]=true,[run.packet.names[2]]=true};p.selectedPresets={}
+  p.selectedCats={};p.selectedItems={[ExactItems.key('Base.BookCooking1')]=true,[ExactItems.key('Base.BookCooking2')]=true};p.selectedPresets={}
   p:setPriority(5);p.noDuplicates=false;p.toolkitTagRule={mode='all',include={},exclude={}};p.toolkitTagRuleTouched=true
   p.btnSave.onclick(p);run.phase='fallback-saved'
  elseif phase=='fallback-saved'then

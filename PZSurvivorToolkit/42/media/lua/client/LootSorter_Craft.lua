@@ -1,8 +1,7 @@
 -- Quartermaster: craft-fetch engine.
 -- Given a recipe + desired quantity, the character walks to the designated boxes that hold the
--- missing ingredients, hauls them into the main inventory, then crafts. Because it works on
--- world/inventory STATE (not on any crafting UI), it drives vanilla B42 and Neat Crafting alike --
--- both resolve craftability from the same accessible-container set, which our haul feeds.
+-- missing ingredients, hauls them into the main inventory, then runs the captured recipe
+-- with a private HandcraftLogic and the controls' existing batch callbacks.
 --
 -- The right-click hooks + quantity slider that call in here live in LootSorter_CraftMenu.lua.
 -- Depends on LootSorter.gatherBoxes / WalkAction (Core + WalkAction) and these B42 craft APIs:
@@ -20,19 +19,41 @@ local inventoryContainers, withoutCraftContainers = Containers.inventory, Contai
 
 LootSorter = LootSorter or {}
 LootSorter.craft = LootSorter.craft or {}
+local Craft = LootSorter.craft
+local activeRequests = {}
 
+function Craft.active(player)
+    return activeRequests[player] ~= nil
+end
 
--- If our gather path errors and the UI hook falls back to a NORMAL craft, we must first make that
--- craft use ordinary reachable sources: the logic already cached the box-including set (that's why the
--- recipe lit up), so a plain fallback would consume the box-resident input in place = teleport.
--- Suppress availability injection for the whole re-pin, including input-resolution callbacks.
--- Re-pin the logic to ordinary containers and re-resolve inputs, as CraftTriggerAction:perform does.
-function LootSorter.craft.repinInventoryOnly(logic, player)
-    pcall(withoutCraftContainers, function()
-        if logic and logic.setContainers then
-            logic:setContainers(inventoryContainers(player))
-            if logic.autoPopulateInputs then logic:autoPopulateInputs() end
+local function hasCraftAction(player, request)
+    local queue = ISTimedActionQueue.queues[player]
+    for _, action in ipairs(queue and queue.queue or {}) do
+        if action == request.trigger or action.onStartTarget == request.owner then return true end
+    end
+    return false
+end
+
+local function updateRequests()
+    for player, request in pairs(activeRequests) do
+        local owner = request.owner
+        if request.neat and owner.progressiveCraftBatch then owner:recoverAbandonedBatchIfNeeded() end
+        if not (request.neat and owner.progressiveCraftBatch) and not hasCraftAction(player, request) then
+            activeRequests[player] = nil
         end
+    end
+end
+
+if Events and Events.OnTick then Events.OnTick.Add(updateRequests) end
+if Events and Events.OnMainMenuEnter then
+    Events.OnMainMenuEnter.Add(function()
+        for _, request in pairs(activeRequests) do
+            if request.neat then
+                NC_BatchGameSpeed.untrack(request.owner)
+                NC_OutputDestination.cancel(request.owner)
+            end
+        end
+        activeRequests = {}
     end)
 end
 
@@ -140,10 +161,112 @@ local function collectSources(recipe, myInputs, player, boxes)
     return access, boxItems, boxMatch, needsOrigin
 end
 
--- The craft trigger: queued AFTER the fetch transfers and any return walk, so hauled ingredients
--- and the original nearby sources are reachable. Ask the game how many crafts are possible now.
--- (HandcraftStartMultiple checks availability at CREATION time and is all-or-nothing on qty, so we
--- must call it here -- post-fetch -- and cap qty to getPossibleCraftCount.)
+local function refreshInputs(owner)
+    local available = assert(inventoryContainers(owner.player), "missing reachable craft containers")
+    -- setContainers returns whether the item set changed. An unchanged set is valid.
+    owner.logic:setContainers(available)
+end
+
+function Craft.ensureOrdinaryInputs(panel)
+    withoutCraftContainers(function()
+        local reachable = assert(inventoryContainers(panel.player), "missing reachable craft containers")
+        local current = panel.logic:getContainers()
+        for i = 0, current:size() - 1 do
+            if not reachable:contains(current:get(i)) then
+                panel.logic:setContainers(reachable)
+                panel.logic:autoPopulateInputs()
+                return
+            end
+        end
+    end)
+end
+
+-- These controllers run the stock batch callbacks without owning a live window.
+-- Neat also refreshes this controller between crafts and during deferred PutBack.
+local function executionOwner(panel, logic, neat)
+    local owner = {player = panel.player, logic = logic, allowBatchCraft = panel.allowBatchCraft}
+    if neat then
+        local destination = panel.outputDestination
+        owner.allCompatibleConsumables = panel.allCompatibleConsumables
+        owner.outputDestination = destination and {mode = destination.mode, bagId = destination.bagId, bagType = destination.bagType}
+        owner.HandCraftPanel = {updateContainers = function() refreshInputs(owner) end}
+        return setmetatable(owner, NC_CraftActionPanel)
+    end
+    -- The vanilla completion handler updates and sanitizes the remaining quantity.
+    owner.entryBox = {getInternalText = function(self) return self.text end,
+        setText = function(self, value) self.text = value end}
+    return setmetatable(owner, ISWidgetHandCraftControl)
+end
+
+function Craft.capture(panel, recipe, surface, craftSquare, neat)
+    return withoutCraftContainers(function()
+        local source = panel.logic
+        local bench = source:getCraftBench()
+        local target = surface or (bench and source:getIsoObject())
+        local logic = HandcraftLogic.new(panel.player, bench, target)
+        logic:setRecipe(recipe)
+        assert(logic:getRecipe() == recipe, "craft recipe was not selected")
+        local inputs = recipe:getInputs()
+        for i = 0, inputs:size() - 1 do
+            if inputs:get(i):isVariableAmount() then
+                logic:setTargetVariableInputRatio(source:getVariableInputRatio())
+                break
+            end
+        end
+        logic:setManualSelectInputs(source:isManualSelectInputs())
+        logic:copyManualInputsFrom(source)
+        local selection = neat and NC_BatchInputSelection.capture(source) or nil
+        return {recipe = recipe, target = target, surface = surface, craftSquare = craftSquare, owner = executionOwner(panel, logic, neat),
+            selection = selection, neat = neat}
+    end)
+end
+
+local function startCraft(request)
+    local owner = request.owner
+    local logic, player = owner.logic, owner.player
+    if request.surface and (request.surface:getObjectIndex() < 0 or player:getCurrentSquare() ~= request.craftSquare) then
+        return "Quartermaster: the selected crafting surface is unavailable"
+    end
+    assert(logic:getRecipe() == request.recipe and logic:getIsoObject() == request.target, "craft target changed")
+    refreshInputs(owner)
+    logic:autoPopulateInputs()
+    if request.selection then
+        if not NC_BatchInputSelection.apply(logic, request.selection) and not owner.allCompatibleConsumables then
+            return "Quartermaster: selected ingredients are unavailable"
+        end
+        -- Neat records preferred physical instances separately from manual input types.
+        for _, lock in ipairs(request.selection) do
+            if lock.preferredId then
+                local inputs = logic:getRecipeData():getAllInputItems()
+                for i = 0, inputs:size() - 1 do
+                    local item = inputs:get(i)
+                    if item:getID() == lock.preferredId then
+                        NC_InputUseFilter.setPreferredItem(logic, lock.script, item)
+                        break
+                    end
+                end
+            end
+        end
+    end
+    local count
+    if request.neat then count = owner:getMaxCraftCount(true)
+    else count = logic:getPossibleCraftCount(true) end
+    local qty = math.min(request.qty, count)
+    if qty < 1 then return "Quartermaster: not enough ingredients to craft" end
+    local reachable = logic:getAllItems()
+    local selected = logic:getRecipeData():getAllInputItems()
+    for i = 0, selected:size() - 1 do
+        if not reachable:contains(selected:get(i)) then return "Quartermaster: selected ingredients are unavailable" end
+    end
+    if request.neat then
+        owner:startHandcraft(false, qty)
+    else
+        owner.craftTimes = qty
+        owner.entryBox:setText(tostring(qty))
+        owner:startHandcraft(false)
+    end
+end
+
 LootSorter.CraftTriggerAction = ISBaseTimedAction:derive("LootSorterCraftTriggerAction")
 
 function LootSorter.CraftTriggerAction:isValid() return true end
@@ -151,66 +274,27 @@ function LootSorter.CraftTriggerAction:update() end
 function LootSorter.CraftTriggerAction:start() end
 
 function LootSorter.CraftTriggerAction:perform()
-    LootSorter._activelyCrafting = true    -- injection OFF: use ordinary reachable sources for the craft
-    pcall(function()
-        local logic, qty = self.logic, self.qty or 1
-        -- the row's logic may currently point at a different selected recipe -> pin it to ours
-        pcall(function() if self.recipe then logic:setRecipe(self.recipe) end end)
-        -- surface recipe: pin the captured table (we've walked back to it) so the craft targets it,
-        -- not whatever surface the panel's per-frame FindCraftSurface last found near the boxes
-        pcall(function() if self.surface then logic:setIsoObject(self.surface) end end)
-        -- Pin the logic to ordinary reachable sources, including the items we just hauled in;
-        -- never teleport the remainder out of a distant box.
-        pcall(function() logic:setContainers(inventoryContainers(self.character)) end)
-        -- re-resolve the recipe's input items against the ordinary reachable container set, so the
-        -- multi-craft plan points at the hauled items. Without this the batch plan is stale (built from
-        -- the injected box set) and only the first craft has resolvable ingredients.
-        pcall(function() if logic.autoPopulateInputs then logic:autoPopulateInputs() end end)
-        local k = 0
-        pcall(function() k = logic:getPossibleCraftCount(true) or 0 end)
-        local doN = math.min(qty, k)
-        if doN > 0 then
-            if self.craftFn then
-                self.craftFn(doN)                       -- UI's batch-aware craft (wires per-craft callbacks)
-                LootSorter.notify(self.character, "Quartermaster: crafting " .. doN)
-            else
-                local actions = ISEntityUI.HandcraftStartMultiple(self.character, logic, false, doN, false)
-                if actions then
-                    for _, a in ipairs(actions) do
-                        if a then ISTimedActionQueue.add(a) end
-                    end
-                    LootSorter.notify(self.character, "Quartermaster: crafting " .. doN)
-                else
-                    LootSorter.notify(self.character, "Quartermaster: craft could not start")
-                end
-            end
-        else
-            LootSorter.notify(self.character, "Quartermaster: not enough ingredients to craft")
-        end
-    end)
-    LootSorter._activelyCrafting = false   -- re-enable injection; Neat's end-of-batch refresh re-adds boxes.
-    -- NOTE: deliberately do NOT invalidate availability here. This runs BEFORE the queued craft actions, and a
-    -- refresh now would updateContainers -> re-inject boxes -> undo the inventory-only pin, so the batch
-    -- would see far-away boxes and consume nothing. Neat re-adds the boxes to the display after the batch.
+    local ok, message = pcall(withoutCraftContainers, startCraft, self.request)
+    if not ok then
+        LootSorter.DBG("craft preparation failed: " .. tostring(message))
+        message = "Quartermaster: craft could not start"
+    end
+    if message then LootSorter.notify(self.character, message) end
+    CraftState.invalidate()
     ISBaseTimedAction.perform(self)
 end
 
 function LootSorter.CraftTriggerAction:stop()
-    LootSorter._activelyCrafting = false   -- cancelled/interrupted: don't leave injection disabled
-    CraftState.invalidate()               -- re-sync each craft UI after a cancel too
+    CraftState.invalidate()
     ISBaseTimedAction.stop(self)
 end
 
-function LootSorter.CraftTriggerAction:new(character, logic, recipe, qty, craftFn, surface)
+function LootSorter.CraftTriggerAction:new(character, request)
     local o = ISBaseTimedAction.new(self, character)
     o.stopOnWalk = false
     o.stopOnRun = false
     o.maxTime = 1
-    o.logic = logic
-    o.recipe = recipe
-    o.qty = qty
-    o.craftFn = craftFn
-    o.surface = surface
+    o.request = request
     return o
 end
 
@@ -218,36 +302,25 @@ end
 -- craft from. Returns (surface, craftSquare, ok). ok=false => surface required but none is nearby, so
 -- the caller should bail. Non-surface (hand-craft) recipes return (nil, nil, true).
 -- Robust across UIs: uses the logic's already-found surface if present, else finds one near the player.
-function LootSorter.craft.surfaceFor(player, logic, recipe)
-    local isSurface = false
-    pcall(function() isSurface = recipe:isAnySurfaceCraft() end)
-    if not isSurface then return nil, nil, true end
-    local surface
-    pcall(function() surface = logic:getIsoObject() end)
-    if not surface then pcall(function() surface = ISEntityUI.FindCraftSurface(player, 2) end) end
-    if not surface then return nil, nil, false end
-    local sq; pcall(function() sq = player:getCurrentSquare() end)
-    return surface, sq, true
+function Craft.surfaceFor(player, logic, recipe)
+    if not recipe:isAnySurfaceCraft() then return nil, nil, true end
+    local surface = logic:getIsoObject() or ISEntityUI.FindCraftSurface(player, 2)
+    local square = player:getCurrentSquare()
+    return surface, square, surface ~= nil and square ~= nil
 end
 
 -- Entry point: walk the boxes, haul the missing ingredients for `qty` crafts into inventory (one pass,
 -- no carry-weight cap for v1), then craft. For a surface recipe pass surface+craftSquare (from
 -- surfaceFor) and the character walks back to that tile to craft at the table.
-function LootSorter.craft.gatherAndCraft(player, recipe, logic, qty, craftFn, surface, craftSquare)
-    if not (player and recipe and logic) then return end
-    qty = tonumber(qty) or 1; if qty < 1 then qty = 1 end
-
+function Craft.gatherAndCraft(player, request)
+    local recipe, qty = request.recipe, request.qty
+    local surface, craftSquare = request.surface, request.craftSquare
     local myInputs = itemInputs(recipe)
     if #myInputs == 0 then LootSorter.notify(player, "Quartermaster: nothing to fetch for this recipe"); return end
 
     if LootSorter.applyOptions then pcall(LootSorter.applyOptions) end   -- live range/floor settings (parity with sort)
 
-    -- Turn OFF craft-UI box injection for the shortfall calculation, so ordinary reachable sources
-    -- are separate from items that must be hauled from storage. The whole body is
-    -- pcall-wrapped so a throw in gatherBoxes/plan/queueing can NEVER leave _activelyCrafting stuck true
-    -- (which would silently disable injection -- the whole feature -- for the rest of the session).
-    LootSorter._activelyCrafting = true
-    local ok, err = pcall(function()
+    withoutCraftContainers(function()
         local boxes = LootSorter.gatherBoxesOrWarn(player)
         if not boxes then return end
 
@@ -283,12 +356,11 @@ function LootSorter.craft.gatherAndCraft(player, recipe, logic, qty, craftFn, su
         end
 
         -- finally the craft trigger (runs once the fetch + walk-back above have completed)
-        ISTimedActionQueue.add(LootSorter.CraftTriggerAction:new(player, logic, recipe, qty, craftFn, surface))
+        request.trigger = LootSorter.CraftTriggerAction:new(player, request)
+        activeRequests[player] = request
+        ISTimedActionQueue.add(request.trigger)
         LootSorter.notify(player, ("Quartermaster: fetching %d item(s), then crafting up to %d"):format(queued, qty))
     end)
-    -- shortfall is measured; let injection resume during the walk. Always cleared, even on a throw above.
-    LootSorter._activelyCrafting = false
-    if not ok then LootSorter.DBG("gatherAndCraft error: " .. tostring(err)) end
 end
 
 LootSorter.DBG("craft engine loaded")

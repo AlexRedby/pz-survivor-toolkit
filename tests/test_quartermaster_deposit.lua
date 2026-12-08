@@ -37,6 +37,8 @@ dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/LootSorter_Deposit
 
 -- Leave all native validation, construction, batching and transfer methods intact.
 local noOp = function() end
+-- The test uses flat crates and inventories, neither of which has a containing item.
+ItemContainer = {chainContainsContainingItem = function() return false end}
 for _, name in ipairs({'playSourceContainerOpenSound', 'playDestContainerOpenSound',
     'playSourceContainerCloseSound', 'playDestContainerCloseSound', 'stopLoopingSound',
     'playTransferCompleteSound', 'startActionAnim'}) do
@@ -113,6 +115,7 @@ local function item(id, source)
     local value = {id = id, weight = .1}
     function value:getContainer() return self.container end
     function value:getWeight() return self.weight end
+    function value:getID() return self.id end
     value.getActualWeight, value.getUnequippedWeight = value.getWeight, value.getWeight
     function value:getFullType() return 'Base.Nails' end
     function value:getType() return 'Nails' end

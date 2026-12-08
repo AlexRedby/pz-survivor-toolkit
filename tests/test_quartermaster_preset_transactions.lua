@@ -53,6 +53,8 @@ for _, path in ipairs({'shared/LootSorter_Util.lua', 'shared/LootSorter_Presets.
     'server/LootSorter_Presets.lua'}) do
     dofile(NativeQuartermasterLuaRoot .. '/' .. path)
 end
+local ExactItems = require 'PZSurvivorToolkit/QuartermasterItems'
+local exactKey = ExactItems.key('Base.TinOpener')
 local label = 'Original label'
 LootSorter.getItemNames = function() end
 LootSorter.getItemFullType = function(name) return name == label and 'Base.TinOpener' end
@@ -63,6 +65,17 @@ local Storage = require 'PZSurvivorToolkit/QuartermasterPresetStorage'
 local Presets = require 'PZSurvivorToolkit/QuartermasterPresets'
 disk['QuartermasterPresets.txt'] = 'return {Pantry={cats={Food=true},items={["Original label"]=true},gen=41,rev=7,createdBy="original-owner"}}'
 disk['PZSTQuartermasterTagRules.txt'] = Codec.encode({Pantry={cats={food=true},items={},gen=41}})
+-- v1 imports retain explicit legacy names, including ambiguous and ID-looking labels.
+disk['QuartermasterPresets.txt'] = 'return {Legacy={items={["Shared label"]=true,["Base.TinOpener"]=true}}}'
+assert(Presets.load().Legacy.items['Shared label'] and Presets.native().Legacy.items['Base.TinOpener'])
+assert(not Presets.native().Legacy.items[exactKey], 'legacy label was guessed to be a script ID')
+-- v2 used full types: never translate them or discard types from temporarily missing mods.
+disk['QuartermasterPresets.txt'] = 'return {version=2,presets={Imported={items={["Base.TinOpener"]=true,["Absent.ModItem"]=true,["Unresolved label"]=true}}}}'
+assert(Presets.load().Imported.items[exactKey]
+    and Presets.native().Imported.items[ExactItems.key('Absent.ModItem')]
+    and Presets.native().Imported.items['Unresolved label'])
+disk['QuartermasterPresets.txt'] = 'return {Pantry={cats={Food=true},items={["Original label"]=true},gen=41,rev=7,createdBy="original-owner"}}'
+Presets.load()
 local oldNative, oldRules = disk['QuartermasterPresets.txt'], disk['PZSTQuartermasterTagRules.txt']
 local Rules = require 'PZSurvivorToolkit/QuartermasterTagRules'
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/server/PZSurvivorToolkit/QuartermasterTagRuleAuthority.lua')
@@ -73,7 +86,7 @@ for _, path in ipairs({'client/LootSorter_PresetSync.lua', 'client/LootSorter_Co
 end
 local function reload() return Presets.load() end
 local function put(baseRev, rule)
-    return LootSorter.putPreset({name='Pantry', cats={Food=true}, items={[label]=true},
+    return LootSorter.putPreset({name='Pantry', cats={Food=true}, items={[exactKey]=true},
         expectExisting=true, baseRev=baseRev, baseGen=41, pzstTagRule=rule})
 end
 local any = {mode='any', include={'food','electrical'}, exclude={'perishable'}}
@@ -82,11 +95,11 @@ assert(put(7, any) == 'ok' and writes == 1, 'native and rule Save were separate 
 local saved = LootSorter.getPresetStore().Pantry
 assert(saved.gen == 41 and saved.rev == 8 and saved.createdBy == 'original-owner')
 local snapshot = Storage.load()
-assert(snapshot.native.Pantry.items['Base.TinOpener'] and snapshot.native.Pantry.rev == 8)
+assert(snapshot.native.Pantry.items[exactKey] and snapshot.native.Pantry.rev == 8)
 assert(snapshot.rules.Pantry.items.__PZST_ANY__ and snapshot.rules.Pantry.gen == 41)
 assert(disk['QuartermasterPresets.txt'] == oldNative and disk['PZSTQuartermasterTagRules.txt'] == oldRules)
 label = 'Translated label'
-assert(reload().Pantry.items[label] and not LootSorter.getPresetStore().Pantry.items['Original label'], 'fullType translation was lost')
+assert(reload().Pantry.items[exactKey] and not LootSorter.getPresetStore().Pantry.items[label], 'fullType identity changed with the language')
 assert(Rules.getPreset('Pantry', LootSorter.getPresetStore().Pantry).mode == 'any')
 local before, oldCache = writes, LootSorter.getPresetStore()
 assert(put(7, all) == 'stale' and writes == before and LootSorter.getPresetStore() == oldCache, 'native conflict wrote a snapshot')
@@ -128,8 +141,9 @@ assert(Presets.native().Legacy.gen == 41 and Presets.native().Legacy.rev == 7
 assert(Rules.getPreset('Legacy', Presets.native().Legacy).mode == 'any'
     and not Rules.presetStore().Recreated and not Rules.presetStore().Gone and writes == before)
 assert(data.LootSorter_Presets.schema == 1 and data.LootSorter_Presets.revision == 0 and #publications == 0)
-assert(LootSorter.serverFns.putPreset(player, {name='Server',cats={},items={},pzstTagRule=all}) == 'ok')
-assert(data.LootSorter_Presets.presets.Server and Rules.presetStore().Server and writes == before, 'MP authority accessed SP files')
+assert(LootSorter.serverFns.putPreset(player, {name='Server',cats={},items={[exactKey]=true},pzstTagRule=all}) == 'ok')
+assert(data.LootSorter_Presets.presets.Server.items[exactKey] and Rules.presetStore().Server and writes == before,
+    'MP authority lost stable IDs or accessed SP files')
 assert(#publications == 1 and publications[1].presets.Server and publications[1].rules.Server,
     'Host save did not publish a complete pair exactly once')
 local serverPreset = data.LootSorter_Presets.presets.Server
@@ -167,8 +181,8 @@ for index, publication in ipairs(publications) do
     assert(publication.revision == index, 'successful Host publications skipped or repeated a revision')
 end
 client, server = true, false
-assert(Presets.receive({schema=1,revision=0,presets={Client={gen=1,cats={},items={}}},rules={Client={gen=1,rule=all}}}))
-assert(Rules.presetStore().Client and LootSorter.getPresetStore().Client and writes == before)
+assert(Presets.receive({schema=1,revision=0,presets={Client={gen=1,cats={},items={[exactKey]=true}}},rules={Client={gen=1,rule=all}}}))
+assert(Rules.presetStore().Client and LootSorter.getPresetStore().Client.items[exactKey] and writes == before)
 assert(not pcall(Presets.transaction, function() return 'ok' end), 'client could mutate authoritative store')
 print('Quartermaster preset transactions passed: direct owned put/remove, private drafts, one pair commit, fullType translation, generations/revisions/owner, conflicts, partial/ambiguous failure recovery and MP isolation.')
 if TestCoverage then TestCoverage('source-contract','passed')end

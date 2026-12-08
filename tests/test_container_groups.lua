@@ -65,11 +65,12 @@ SafeHouse = {isSafehouseAllowLoot = function() return allowed end, isSafehouseAl
 local Rules = require 'PZSurvivorToolkit/QuartermasterTagRules'
 local Config = require 'PZSurvivorToolkit/QuartermasterContainerConfig'
 local Groups = require 'PZSurvivorToolkit/ContainerGroups'
+local exactKey = require('PZSurvivorToolkit/QuartermasterItems').key('Base.Beans')
 dofile(root .. 'server/PZSurvivorToolkit/QuartermasterTagRuleAuthority.lua')
 local a, b = objects[1], objects[2]
 local rule = {mode = 'all', include = {'food'}, exclude = {}}
 local function config(mode, id, revision, name)
-    return {cats = {Food = true}, items = {['Base.Beans'] = true}, presets = {Legacy = 41}, priority = 7,
+    return {cats = {Food = true}, items = {[exactKey] = true, ['Legacy beans name'] = true}, presets = {Legacy = 41}, priority = 7,
         noDuplicates = true, appearance = {name = name or 'Pantry', icon = {kind = 'item', value = 'Base.Beans'},
             color = {r = 0.2, g = 0.3, b = 0.4, a = 1}},
         groupOperation = mode and {mode = mode, id = id, baseRevision = revision} or nil}
@@ -92,6 +93,9 @@ local verdict, revision, detail = save(a, submitted)
 assert(verdict == 'ok' and revision == 1 and notifications == 1)
 local id = Groups.link(a, 0)
 assert(type(id) == 'string' and Groups.resolve(a, 0).createdBy == 'owner' and Groups.resolve(a, 0).rev == 1)
+assert(a.md.LSBoxItems['0'][exactKey] and Groups.resolve(a, 0).configuration.items[exactKey]
+    and Groups.snapshot().groups[id].configuration.items['Legacy beans name'],
+    'group authority lost exact IDs or explicit legacy rules')
 assert(a.md[Groups.REVISIONS]['0'] == Groups.snapshot().revision and Groups.ready(a, 0), 'create lost group snapshot marker')
 assert(detail.groupLink == id and detail.groups.groups[id] and detail.configuration.groupOperation == nil)
 submitted.appearance.name, submitted.cats.Food = 'changed', nil
@@ -180,7 +184,8 @@ assert(not Groups.ready(a, 0) and Groups.ready(untouched, 0), 'unreceived groups
 assert(Groups.receive(savedSnapshot) and Groups.synced())
 assert(Groups.ready(a, 0), 'covered group marker was not ready')
 savedSnapshot.groups[id].configuration.appearance.name = 'mutated network table'
-assert(Groups.resolve(a, 0).configuration.appearance.name == 'Pantry')
+assert(Groups.resolve(a, 0).configuration.appearance.name == 'Pantry'
+    and Groups.resolve(a, 0).configuration.items[exactKey], 'client group snapshot lost exact item IDs')
 assert(not Groups.receive(savedSnapshot), 'duplicate snapshot replaced the current state')
 local malformed = Groups.snapshot(); malformed.revision = malformed.revision + 1; malformed.groups[id].configuration.noDuplicates = 'false'
 local accepted, reason = Groups.receive(malformed)

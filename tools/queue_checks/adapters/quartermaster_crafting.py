@@ -10,7 +10,8 @@ SUITE = 'quartermaster-crafting'
 CASES = ['vanilla', 'neat', 'uses']
 MODS = craft.MODS + ['NeatUI_Framework', 'Neat_Crafting']
 MARKER = '[QM_CRAFT] '
-SHARED_FIXTURES = ('QueueCraftUIFixture.lua', 'QueueCookEvolvedFixture.lua')
+SHARED_FIXTURES = ('QueueCraftUIFixture.lua', 'QueueCookEvolvedFixture.lua', 'QueueNeatPlacement.lua',
+                   'QueueCraftUIBorrowedSource.lua', 'QueueCraftUIShelf.lua', 'QueueCraftUIVolume.lua')
 RECEIPT_KEYS = {'materialIds', 'consumed', 'outputIds', 'outputs', 'resources', 'toolsReturned',
                 'bookId', 'tailRead', 'sourceConsumed', 'source'}
 
@@ -78,7 +79,8 @@ def _case(case, row, prep, receipt):
     expected = dict(id=case, status='passed', recipe='QueueBorrowedTools',
                     callbackClass='ISWidgetHandCraftControl' if case == 'vanilla' else 'NC_CraftActionPanel',
                     ordinarySourceExcluded=True, storageSourceInjected=True, walkProgress=True,
-                    materialPickupProgress=True, craftProgress=True, nativeDuration=150, ownerIdle=True)
+                    materialPickupProgress=True, craftProgress=True, nativeDuration=150,
+                    ownerIdle=True, ownerDetached=True)
     if not craft._matches(row, expected):
         raise ValueError('Missing native Quartermaster UI/physical haul/craft progress: ' + case)
     if (set(prep) != {'case', 'materials', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'source'}
@@ -105,7 +107,7 @@ def _case(case, row, prep, receipt):
             or not craft._ids(receipt.get('outputIds'), 1)
             or not craft._ids(identities + receipt['outputIds'])):
         raise ValueError('Quartermaster exact source consumption/output/authority receipt differs: ' + case)
-    transfers = sorted(tools) if case == 'vanilla' else []
+    transfers = sorted(tools)
     if not craft._matches(row, dict(toolPickupIds=transfers, toolReturnIds=transfers)):
         raise ValueError('Quartermaster observed borrowed-tool transfer identities differ: ' + case)
     resources = receipt.get('resources')
@@ -154,7 +156,7 @@ def verify(root, selection, catalog):
     if issues:
         outcomes = [dict(actor='client1', case=case, status='failed', reason='; '.join(issues)) for case in selection['cases']]
     return {'issues': issues, 'outcomes': outcomes, 'evidence': {'limits': [
-        'Fixture-driven Storage and craft button callbacks; no physical mouse input or layout assertion.',
+        'Fixture-driven Storage and craft button callbacks; the preview recipe is changed while fetching.',
         'Native QueueBorrowedTools fixture recipe: one distant Plank becomes one WoodenStick2 with kept Hammer/Saw; no recipe catalog or batching coverage.',
-        'Vanilla physically retrieves and returns source-bag tools; Neat uses these same tools in their bags.',
+        'Vanilla and stock progressive Neat both physically retrieve and return source-bag tools.',
         'Fresh one-client SP/Host on the tested platform; no concurrent actors or WAN coverage.']}}

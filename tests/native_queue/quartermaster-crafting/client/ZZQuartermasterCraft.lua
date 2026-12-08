@@ -7,7 +7,7 @@ if config.cases[1]=='uses'then return end
 local JSON=require 'QueueHealthEvents'
 local step,phase,since,idle=1,'prepare',0,0
 local started,done=false,false
-local ids,state,authorityState,previous,receipt,position,window,panel,owner,logic,craft,designatedAt,cleanupRetry
+local ids,state,authorityState,previous,receipt,position,window,panel,owner,logic,craft,executionOwner,designatedAt,cleanupRetry
 local walked,picked,crafted,notNearby,injected=false,false,false,false,false
 local toolPickup,toolReturn={},{}
 local function case()return config.cases[step]end
@@ -46,6 +46,7 @@ local function open(player)
   window=assert(ISEntityUI.GetWindowInstance(player:getPlayerNum(),'HandcraftWindow'))
   panel=assert(window.HandCraftPanel or window.handCraftPanel);logic=panel.logic;owner=assert(panel.craftActionPanel)
   assert(getmetatable(owner)==NC_CraftActionPanel,'Neat craft owner replaced')
+  assert(not NC_VanillaInputTransfer.isDirectCraftEnabled(),'Neat smoke requires its stock progressive transfers')
  end
  assert(LootSorter._craftHooksAdded and LootSorter._getContainersWrapped,'owned Quartermaster craft hooks missing')
  -- Start with the actual ordinary craft container set, proving the remote ingredient is unavailable.
@@ -83,6 +84,10 @@ local function click(player)
   if action.Type=='LootSorterCraftTriggerAction'then trigger=trigger+1 end
  end
  assert(walk==1 and transfer==1 and trigger==1,'UI did not queue owned walking, exact ingredient retrieval and craft trigger')
+ -- Change the actual UI logic while the queued request is still in flight.
+ local replacement=assert(getScriptManager():getCraftRecipe('QueueKeepCraftTools'))
+ logic:setRecipe(replacement)
+ assert(logic:getRecipe()==replacement,'could not replace the queued request\'s preview recipe')
  return true
 end
 local function observe(player)
@@ -90,7 +95,10 @@ local function observe(player)
   if action.Type=='ISHandcraftAction'and action.craftRecipe==getScriptManager():getCraftRecipe('QueueBorrowedTools')then
    assert(not craft or craft==action,'more than one native craft action created');craft=action
    assert(action:getDuration()==150 and not player:isTimedActionInstant(),'native craft duration changed')
-   assert(action.onCompleteTarget==owner and action.onStartTarget==owner,'native UI craft callbacks changed owner')
+   executionOwner=action.onStartTarget
+   assert(executionOwner and executionOwner~=owner and action.onCompleteTarget==executionOwner
+    and getmetatable(executionOwner)==getmetatable(owner) and executionOwner.logic~=logic
+    and executionOwner.logic:getRecipe()==action.craftRecipe,'native callbacks did not use independent captured craft state')
   end
  end
  local current=queue().current
@@ -116,15 +124,15 @@ local function observe(player)
 end
 local function finish()
  assert(walked and picked and crafted and craft,'native haul/craft progress missing')
- assert(not logic:isCraftActionInProgress()and(not owner.craftTimes or owner.craftTimes==0),'native craft owner did not settle')
+ assert(executionOwner and not executionOwner.logic:isCraftActionInProgress()
+  and(not executionOwner.craftTimes or executionOwner.craftTimes==0),'native craft owner did not settle')
  local tools={};for _,meta in ipairs(ids.toolMeta)do tools[#tools+1]=meta.id end;table.sort(tools)
- if case()=='vanilla'then
-  local a,b=sorted(toolPickup),sorted(toolReturn)
-  assert(#a==2 and #b==2 and a[1]==tools[1]and a[2]==tools[2]and b[1]==tools[1]and b[2]==tools[2],'vanilla exact borrowed tool pickup/return did not execute')
- else assert(#sorted(toolPickup)==0 and #sorted(toolReturn)==0,'Neat unexpectedly transferred its bag tools')end
+ local a,b=sorted(toolPickup),sorted(toolReturn)
+ assert(#a==2 and #b==2 and a[1]==tools[1]and a[2]==tools[2]and b[1]==tools[1]and b[2]==tools[2],
+  'exact borrowed tool pickup/return did not execute')
  local value={event='case',id=case(),status='passed',recipe='QueueBorrowedTools',callbackClass=case()=='vanilla'and 'ISWidgetHandCraftControl'or 'NC_CraftActionPanel',
   ordinarySourceExcluded=notNearby,storageSourceInjected=injected,walkProgress=walked,materialPickupProgress=picked,craftProgress=crafted,
-  nativeDuration=150,toolPickupIds=sorted(toolPickup),toolReturnIds=sorted(toolReturn),ownerIdle=true}
+  nativeDuration=150,toolPickupIds=sorted(toolPickup),toolReturnIds=sorted(toolReturn),ownerIdle=true,ownerDetached=true}
  for key,entry in pairs(receipt)do if key~='case'then value[key]=entry end end;emit(value)
  LootSorter.craftFromBoxes=false;window:setVisible(false);window:removeFromUIManager()
  if step==#config.cases then
@@ -134,7 +142,7 @@ local function finish()
  local bags={};for _,id in ipairs(ids.bags)do bags[#bags+1]=assert(state.root:getItemById(id))end
  ISInventoryPaneContextMenu.onUnEquip(bags,getPlayer():getPlayerNum())
  previous=authorityState;step=step+1;phase='unequip';since=getTimestampMs()
- ids,state,authorityState,receipt,window,panel,owner,logic,craft=nil,nil,nil,nil,nil,nil,nil,nil,nil
+ ids,state,authorityState,receipt,window,panel,owner,logic,craft,executionOwner=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
  walked,picked,crafted,notNearby,injected=false,false,false,false,false;toolPickup,toolReturn={},{}
 end
 Events.OnPlayerUpdate.Add(function(player)

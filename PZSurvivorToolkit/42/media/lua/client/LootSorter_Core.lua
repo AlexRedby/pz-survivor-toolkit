@@ -104,7 +104,7 @@ end
 
 -- designations live per container on the parent object, in three additive layers:
 --   md.LSBox[ci]        = { [category]=true }      manual categories
---   md.LSBoxItems[ci]   = { [displayName]=true }   manual specific items
+--   md.LSBoxItems[ci]   = { [taggedFullTypeOrLegacyName]=true }   manual specific items
 --   md.LSBoxPresets[ci] = { [presetName]=generation }    presets this box uses (see LootSorter_Presets.lua)
 -- A container's EFFECTIVE designation is the union of the two manual sets with the contents of every
 -- preset it uses, resolved in findDesignatedOnSquare via LootSorter.resolveEffective (the sort/manifest
@@ -151,7 +151,7 @@ local function syncCoord(obj)
     end
 end
 
--- write a set under a ModData field (LSBox = categories, LSBoxItems = item display names)
+-- write a set under a ModData field (LSBox = categories, LSBoxItems = tagged full types or legacy names)
 local function writeBoxSet(md, ci, set, field)
     md[field] = md[field] or {}
     if set and tableHasAny(set) then md[field][tostring(ci)] = set else md[field][tostring(ci)] = nil end

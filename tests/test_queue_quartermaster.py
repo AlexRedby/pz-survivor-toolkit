@@ -168,14 +168,14 @@ def group_evidence(root):
     packet = dict(ids=[31, 32, 33, 34, 35], types=['Base.BookCooking1', 'Base.BookCooking1',
                   'Base.BookCooking2', 'Base.BookCooking2', 'Base.BookCooking1'], names=['Cooking I', 'Cooking II'],
                   creator='client1', member=dict(x=18, y=10, z=0, index=1))
-    created = dict(cats=[], items={'Cooking I': True, 'Cooking II': True}, presets=[], priority=6, noDuplicates=False,
+    created = dict(cats=[], items={'__PZST_ITEM_TYPE__:Base.BookCooking1': True, '__PZST_ITEM_TYPE__:Base.BookCooking2': True}, presets=[], priority=6, noDuplicates=False,
                    appearance=dict(name='PZST cooking group', icon=dict(kind='item', value='Base.BookCooking1'),
                                    color=dict(r=.25, g=.5, b=.75, a=1)))
     updated = copy.deepcopy(created)
     updated.update(priority=11, appearance=dict(name='PZST shared cooking', icon=dict(kind='item', value='Base.BookCooking2'),
                                               color=dict(r=.75, g=.25, b=.5, a=1)))
     detached = copy.deepcopy(updated)
-    detached.update(items={'Cooking I': True}, priority=4,
+    detached.update(items={'__PZST_ITEM_TYPE__:Base.BookCooking1': True}, priority=4,
                     appearance=dict(name='PZST local cooking', icon=dict(kind='item', value='Base.BookCooking2'),
                                     color=dict(r=.5, g=.75, b=.25, a=1)))
     unique = copy.deepcopy(updated)
@@ -222,6 +222,7 @@ class QuartermasterGroupReceipts(unittest.TestCase):
             invalid.extend(authority.replace(row, '') for row in rows)
             invalid.extend(authority + row for row in rows)
             invalid += [authority.replace('"revision": 2', '"revision": 1'),
+                        authority.replace('__PZST_ITEM_TYPE__:Base.BookCooking1', 'Cooking I'),
                         authority.replace('"creator": "client1"', '"creator": "client2"'),
                         authority.replace('"links": ["group-7", false]', '"links": ["group-7", "group-7"]'),
                         authority.replace('"name": "PZST shared cooking"', '"name": "old name"'),

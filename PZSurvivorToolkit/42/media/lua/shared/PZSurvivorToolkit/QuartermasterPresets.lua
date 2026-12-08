@@ -1,5 +1,6 @@
 local Storage = require "PZSurvivorToolkit/QuartermasterPresetStorage"
 local Tags = require "PZSurvivorToolkit/ItemTags"
+local ExactItems = require "PZSurvivorToolkit/QuartermasterItems"
 local Presets = {}
 local ANY = "__PZST_ANY__"
 Presets.STORE = "LootSorter_Presets"
@@ -149,8 +150,19 @@ end
 function Presets.load()
     singlePlayer()
     local candidate = Storage.load()
-    local loaded = candidate.nativeVersion == 1 and copy(candidate.native)
-        or translate(candidate.native, LootSorter.getDisplayNameForFullType)
+    -- v2 wrote script IDs where available, and retained unresolved labels verbatim.
+    local loaded
+    if candidate.nativeVersion == 2 then
+        loaded = translate(candidate.native, function(key)
+            if key:match("^[%w_%-]+%.[%w_%.%-]+$")
+                or (LootSorter.getDisplayNameForFullType and LootSorter.getDisplayNameForFullType(key)) then
+                return ExactItems.key(key)
+            end
+            return key
+        end)
+    else
+        loaded = copy(candidate.native)
+    end
     local loadedRules = decodeRules(candidate.rules)
     native, rules, snapshot = loaded, loadedRules, candidate
     return native
@@ -191,9 +203,7 @@ function Presets.transaction(fn)
     local verdict, detail = fn(draftNative, draftRules)
     if verdict ~= "ok" then return verdict, detail end
     local ok, candidate = pcall(function()
-        LootSorter.getItemNames()
-        local records = translate(draftNative, function(item) return LootSorter.getItemFullType(item) or item end)
-        return Storage.save(snapshot, records, encodeRules(draftRules))
+        return Storage.save(snapshot, draftNative, encodeRules(draftRules))
     end)
     if not ok then
         -- A complete new slot may exist despite an I/O error; rescan before any later use.

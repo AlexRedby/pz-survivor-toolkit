@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.108
+
+- Keep the requested recipe, ingredient choices and crafting surface when a Quartermaster storage craft is waiting for ingredients, even if the player changes recipes in the crafting window.
+- Store new exact Quartermaster designations by item type so items with the same name can be routed separately and assignments survive language changes. Existing name-based rules and older presets remain usable.
+
 ### 0.2.107
 
 - Adapt the Project Cook ingredient and return integration to 1.4.15, including exact item selection in expanded ingredient slots.

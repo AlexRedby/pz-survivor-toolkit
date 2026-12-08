@@ -3,7 +3,7 @@
 --
 -- Inputs (all plain Lua tables):
 --   items    = { {ref, cat=<string>, name=<display name string>, weight=<num>}, ... }
---   boxes    = { {ref, cats={[catName]=true}, items={[displayName]=true}, capacity=<num>, used=<num>, dist=<num>, priority=<num|nil>}, ... }
+--   boxes    = { {ref, cats={[catName]=true}, items={[taggedFullTypeOrLegacyName]=true}, capacity=<num>, used=<num>, dist=<num>, priority=<num|nil>}, ... }
 --              (nearest-first; reordered internally by priority -- higher first, 0 default -- with
 --               distance breaking ties)
 --   carriers = { {ref, factor=<num 0..1>, space=<num>}, ... }  (bags-first = lowest factor first)
@@ -11,7 +11,7 @@
 --   Designations are read-only snapshots for this plan; callbacks must not rewrite them.
 --   noDuplicates boxes supply existingTypes[fullType] = first existing item ref.
 --   Item records supply fullType. Reservations apply across the whole haul, not per trip.
---   matches  = optional function(box, item) -> bool : category/tag match; explicit item names still win.
+--   matches  = optional function(box, item) -> bool : category/tag match; explicit item selections still win.
 --   accepts  = optional function(carrierRef, itemRef) -> bool : may this carrier hold this item?
 --              Injected so the pure planner never calls the engine directly -- in-game it wraps
 --              ItemContainer:isItemAllowed (so a Key Ring / wallet / ammo strap won't be used as a
@@ -28,6 +28,7 @@
 --     leftover = { itemRec, ... } }
 
 LootSorter = LootSorter or {}
+local ExactItems = require "PZSurvivorToolkit/QuartermasterItems"
 
 -- Priority is a plain number: HIGHER wins, 0 is the default, and negatives push a box below the ones
 -- that never mention it. Absent means 0, so every box designated before this existed and every caller
@@ -54,17 +55,19 @@ local function inPreferenceOrder(boxes)
     return ordered
 end
 
--- Resolve each requested display name once per plan. Do not enumerate every
--- designation in large presets when only one item/name is being distributed.
-local function boxesForItemName(index, boxes, name)
-    local candidates = index[name]
+-- Cache candidates by stable type and legacy label: old rules retain their saved meaning.
+local function boxesForItem(index, boxes, item)
+    local key = ExactItems.key(item.fullType) or ""
+    local names = index[key]
+    if not names then names = {}; index[key] = names end
+    local name = item.name or ""
+    local candidates = names[name]
     if not candidates then
         candidates = {}
         for _, box in ipairs(boxes) do
-            local names = box.items
-            if names and names[name] then candidates[#candidates + 1] = box end
+            if ExactItems.matches(box.items, item.fullType, item.name) then candidates[#candidates + 1] = box end
         end
-        index[name] = candidates
+        names[name] = candidates
     end
     return candidates
 end
@@ -110,9 +113,9 @@ function LootSorter.planTrips(items, boxes, carriers, budget, accepts, matches, 
         carrierChoices[it] = choices
         local dest, matched = nil, false
         if #choices > 0 then
-            -- pass 1: a box that names THIS item (by display name) wins over any category box
-            if it.name then
-                for _, b in ipairs(boxesForItemName(namedBoxes, boxes, it.name)) do
+            -- pass 1: a box that selects THIS item (stable fullType or legacy display name) wins over any category box
+            if it.fullType or it.name then
+                for _, b in ipairs(boxesForItem(namedBoxes, boxes, it)) do
                     matched = true
                     if admits(b, it) then
                         dest = b; break

@@ -1,6 +1,7 @@
 local config=require 'QueueTestSelection'
 if config.cases[1]~='sort' then return end
 local Fixture=require 'QuartermasterDistributionFixture'
+local ExactItems=require 'PZSurvivorToolkit/QuartermasterItems'
 local Rules=require 'PZSurvivorToolkit/QuartermasterTagRuleClient'
 local JSON=require 'QueueHealthEvents'
 local Books=require 'QuartermasterBooksFixture'
@@ -65,7 +66,7 @@ local function tick()
   arrived=nil
   LootSorter.openPicker(boxes[2],0,0)
   designationPicker=assert(LootSorter._picker)
-  designationPicker.selectedItems={[boxes[1]:getContainer():getItemById(packet.ids[1]):getDisplayName()]=true}
+  designationPicker.selectedItems={[ExactItems.key(boxes[1]:getContainer():getItemById(packet.ids[1]):getFullType())]=true}
   designationPicker.priority=5;designationPicker.btnSave.onclick(designationPicker)
   phase='item-saved'
  elseif phase=='item-saved'then
@@ -188,7 +189,7 @@ local function tick()
   LootSorter.openPicker(boxes[index],0,0);bookPicker=assert(LootSorter._picker)
   bookPicker.selectedCats={};bookPicker.selectedPresets={};bookPicker.selectedItems={}
   for _,id in ipairs({bookPacket.ids[1],bookPacket.ids[3]})do
-   local item=assert(boxes[1]:getContainer():getItemById(id));bookPicker.selectedItems[item:getDisplayName()]=true
+   local item=assert(boxes[1]:getContainer():getItemById(id));bookPicker.selectedItems[ExactItems.key(item:getFullType())]=true
   end
   bookPicker.toolkitTagRule={mode='all',include={},exclude={}};bookPicker.toolkitTagRuleTouched=true
   bookPicker.priority=index==3 and 7 or 5

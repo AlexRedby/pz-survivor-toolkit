@@ -2,7 +2,7 @@
 -- EFFECTIVE designation and checking optimistic edits. Persistence belongs to
 -- PZSurvivorToolkit/QuartermasterPresets; this module makes no engine calls.
 --
--- A preset is flat: { cats = { [categoryName]=true }, items = { [displayName]=true } }.
+-- A preset is flat: { cats = { [categoryName]=true }, items = { [taggedFullTypeOrLegacyName]=true } }.
 -- The preset store is a map: presets = { [presetName] = <preset> }.
 -- A box records which presets it uses as a set { [presetName]=true }; its effective cats/items are its
 -- own manual sets UNION the cats/items of every preset it uses. Presets are "linked": editing a preset

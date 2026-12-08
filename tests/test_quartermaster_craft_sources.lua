@@ -129,8 +129,8 @@ local function setup(accessible, designated)
     ordinary, boxes, queued, errors = accessible, designated, {}, {}
 end
 local function transfers(targetRecipe, qty, surface, craftSquare)
-    LootSorter.craft.gatherAndCraft(player, targetRecipe, {}, qty, nil, surface, craftSquare)
-    assert(not LootSorter._activelyCrafting, 'source collection left injection suppressed')
+    local request = {recipe = targetRecipe, qty = qty, surface = surface, craftSquare = craftSquare}
+    LootSorter.craft.gatherAndCraft(player, request)
     assert(#errors == 0, table.concat(errors, '\n'))
     local result, seen = {}, {}
     for _, action in ipairs(queued) do
@@ -142,7 +142,7 @@ local function transfers(targetRecipe, qty, surface, craftSquare)
             result[#result + 1] = action.item
         end
     end
-    assert(queued[#queued] and queued[#queued].recipe == targetRecipe, 'fetch did not queue the craft trigger')
+    assert(queued[#queued] and queued[#queued].request == request, 'fetch did not queue the captured craft request')
     return result
 end
 local materialRecipe = recipe()
@@ -173,7 +173,7 @@ selected = transfers(materialRecipe, 2, surface, craftSquare)
 path = walks()
 assert(#selected == 1 and selected[1] == remote and #path == 2 and path[2] == craftSquare,
     'surface crafting must preserve its own return square without an extra origin walk')
-assert(queued[#queued].surface == surface, 'surface target was not preserved on the craft trigger')
+assert(queued[#queued].request.surface == surface, 'surface target was not preserved on the craft trigger')
 
 -- BC-style virtual lists may repeat an original item through multiple ordinary containers.
 setup({reachableBox, alias({reachable}), alias({reachable})}, {})
