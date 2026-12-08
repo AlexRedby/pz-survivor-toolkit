@@ -2,7 +2,9 @@ local Toolkit = PZSurvivorToolkit
 local Operations = Toolkit.ActionQueueOperations
 local Definitions = Toolkit.ActionQueueDefinitions
 local Proof = require "PZSurvivorToolkit/SourceProof"
+local TransferOutcome = require "PZSurvivorToolkit/ActionQueueTransferOutcome"
 
+local pickupAuthority = TransferOutcome.authorityReader(isItemTransactionDone, isItemTransactionRejected)
 local Neat = {}
 local panelName = "NC_CraftActionPanel"
 local panelSource = panelName .. ".lua"
@@ -275,6 +277,7 @@ local function captureInitialPreparation(batch, first, last)
         if ids and action.Type == "ISInventoryTransferAction" then
             pickup = pickup + 1
             if ids[pickup] ~= action.item:getID() then return end
+            actionRecord(action).initialPickup = true
         end
         original[#original + 1] = action
     end
@@ -300,6 +303,23 @@ local function waitingCanCancel(batch)
         and pendingPreparationMatches(batch, first, last, original)
 end
 
+local function settledPreparationPrefix(batch, original, current)
+    local pickup = 0
+    for index, member in ipairs(original) do
+        if not batch.approaches[member] then
+            pickup = pickup + 1
+            local record = actionRecord(member)
+            local id = batch.initialTransferIds[pickup]
+            if not recordMatches(record, batch, member) or record.kind ~= "ISInventoryTransferAction"
+                or record.item:getID() ~= id then return end
+            if member == current then return index end
+            -- A removed or merged row is not a completed native pickup.
+            if not record.pickupPaid or record.item:getContainer() ~= batch.root
+                or batch.root:getItemById(id) ~= record.item then return end
+        end
+    end
+end
+
 local function pickupCanFinish(batch)
     local action, list = batch.queue.current, batch.list
     local record = action and actionRecord(action)
@@ -318,11 +338,9 @@ local function pickupCanFinish(batch)
 
     local original = originalPreparation(batch)
     if not original then return false end
-    local firstPickup = batch.approaches[original[1]] == action and 2 or 1
-    if original[firstPickup] ~= action or batch.initialTransferIds[1] ~= record.item:getID() then return false end
-    -- The only earlier member may be this pickup's original approach. Match
-    -- every remaining original row before allowing the native transfer to pay.
-    return pendingPreparationMatches(batch, 2, #original - firstPickup + 1, original, firstPickup)
+    local currentIndex = settledPreparationPrefix(batch, original, action)
+    return currentIndex
+        and pendingPreparationMatches(batch, 2, #original - currentIndex + 1, original, currentIndex)
 end
 
 local function preparationMode(batch, context)
@@ -831,13 +849,39 @@ local function readerStillOwned(resume)
         and not batch.actor:isDead() and batch.actor:getInventory() == batch.root
 end
 
-local function installReaderReturns(transfer)
+local function beginInitialPickup(record, action)
+    record.pickupPerform, record.pickupPaid = nil, nil
+    local batch = record.batch
+    if not batch.initialPreparation or not currentBatch(batch) or batch.token.toolkitCancelled
+        or batch.queue.current ~= action or batch.list[1] ~= action or not action.action
+        or not recordMatches(record, batch, action) or not singletonTransfer(action, record.item) then return end
+    local client = isClient()
+    if client and pickupAuthority(client, action.transactionId) ~= "completed" then return end
+    record.pickupPerform = action.action
+    return true
+end
+
+local function finishInitialPickup(record, action, succeeded)
+    local native = record.pickupPerform
+    record.pickupPerform = nil
+    local batch = record.batch
+    if succeeded and native == action.action and currentBatch(batch) and not batch.token.toolkitCancelled
+        and recordMatches(record, batch, action) and action.started == false and (action.transactionId or 0) == 0
+        and type(action.queueList) == "table"
+        and record.item:getContainer() == batch.root and batch.root:getItemById(record.item:getID()) == record.item then
+        for _ in pairs(action.queueList) do return end
+        record.pickupPaid = true
+    end
+end
+
+local function installLifecycleObservers(transfer)
     local jobs, returnTick = transfer.activeReturnJobs, transfer.onReturnTick
     Toolkit.ActionQueueLifecycle.registerObserver("toolkit.neat-reader-returns", {
         begin = function(action, phase)
             local record = actionRecord(action)
-            if not record or record.kind ~= "ISHandcraftAction"
-                or phase ~= (isClient() and "perform" or "complete") then return end
+            if not record then return end
+            if phase == "perform" and record.initialPickup then return beginInitialPickup(record, action) end
+            if record.kind ~= "ISHandcraftAction" or phase ~= (isClient() and "perform" or "complete") then return end
             local batch = record.batch
             local resume = batch.resumedReader
             if resume and not resume.returnJob and readerStillOwned(resume)
@@ -850,7 +894,9 @@ local function installReaderReturns(transfer)
         end,
         finish = function(action, phase, succeeded)
             local record = actionRecord(action)
-            if not record or record.readerReturnPhase ~= phase then return end
+            if not record then return end
+            if phase == "perform" and record.pickupPerform then return finishInitialPickup(record, action, succeeded) end
+            if record.readerReturnPhase ~= phase then return end
             record.readerReturnPhase = nil
             local batch = record.batch
             local resume, job = batch.resumedReader, jobs[batch.actor]
@@ -1003,7 +1049,7 @@ function Neat.install()
         inspect = inspectPutBack,
     })
     stockReturnJobs = transfer.activeReturnJobs
-    installReaderReturns(transfer)
+    installLifecycleObservers(transfer)
     Toolkit.ActionQueueNeatCraft = Neat
     return true
 end

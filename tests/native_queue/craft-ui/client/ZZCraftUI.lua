@@ -66,7 +66,7 @@ local function preparationCase()return moveCase()or case()=='neat-cancel-prepara
 local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
-local function pickupCase()return case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'end
+local function pickupCase()return case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
 local function preparationComplete()return case()=='neat-complete-preparation'end
 local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
@@ -378,8 +378,8 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
    end
   end
   if nativePhase=='perform'then
-   local shelf=shelfTransferSample(action,'begin')
-   local moved=moveTransferSample(action,'begin');return pickupSample(action,'begin')or moved or shelf
+   local shelf=shelfTransferSample(action,'begin');local firstPickup=BatchCancel.samplePickup(action,'begin')
+   local moved=moveTransferSample(action,'begin');return pickupSample(action,'begin')or moved or shelf or firstPickup
   end
  end,
  finish=function(action,nativePhase,succeeded)
@@ -396,7 +396,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
     record.succeeded=record.succeeded and succeeded==true
    end
   end
-  if nativePhase=='perform'then shelfTransferSample(action,'finish',succeeded);pickupSample(action,'finish',succeeded);moveTransferSample(action,'finish',succeeded)end
+  if nativePhase=='perform'then BatchCancel.samplePickup(action,'finish',succeeded);shelfTransferSample(action,'finish',succeeded);pickupSample(action,'finish',succeeded);moveTransferSample(action,'finish',succeeded)end
  end}), 'Neat pickup native observer unavailable')
 local begin=Toolkit.ActionQueueLifecycle.begin
 Toolkit.ActionQueueLifecycle.begin=function(action,nativePhase)
@@ -665,7 +665,7 @@ local function enqueue(player)
      preparationMembers[#preparationMembers+1]=action
     end
     if action.Type=='ISInventoryTransferAction'and action~=moveRun.bookReturn and action~=moveRun.volume and action~=moveRun.volumeApproach then
-     if pickupCase()and not pickupAction then pickupAction=action end
+     if pickupCase()and not pickupAction and (not BatchCancel.laterPickup(case())or action.item:getID()==ids.toolMeta[2].id)then pickupAction=action end
      preparationToken=preparationToken or action.toolkitQueueOperation
      assert(preparationToken and action.toolkitQueueOperation==preparationToken,'Neat preparation pickups split operation')
     elseif action.Type=='NC_InputTransferWait'then
@@ -673,6 +673,7 @@ local function enqueue(player)
     end
    end
    assert(preparationToken,'Neat preparation operation absent before first craft')
+   if BatchCancel.laterPickup(case())then BatchCancel.capturePickups(queue(),ids,state)end
    if shelfCase()then
     ISInventoryPaneContextMenu.onLiteratureItems({assert(state.root:getItemById(ids.shelf.tail))},player:getPlayerNum())
     for _,action in ipairs(queue().queue)do if action.Type=='ISReadABook'and action.item:getID()==ids.shelf.tail then moveRun.independent=action end end
@@ -1069,7 +1070,9 @@ local function intervene()
   local transaction=current.transactionId or 0
   if isClient()and (transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
   local id=current.item:getID();local sourceBag
-  if BatchCancel.before(case())then
+  if BatchCancel.laterPickup(case())then
+   sourceBag=ids.bags[2]
+  elseif BatchCancel.before(case())then
    local origin=assert(ids.materialSource);local bag=assert(state.root:getItemById(origin.bag))
    assert(id==origin.id and id==ids.materials[1]and current.srcContainer==bag:getItemContainer()
     and current.destContainer==state.root and current.item:getContainer()==current.srcContainer
@@ -1106,13 +1109,21 @@ local function intervene()
     and not wait.action and not wait:isStarted()and not tail.action and not tail:isStarted(),
     'ALL singleton ingredient transfer was merged or lost its ready barrier/original tail')
    local native=current.action;local originalItem=current.item
+   if BatchCancel.laterPickup(case())then
+    preparation.firstPickup=BatchCancel.laterPickupProof(q,current,ids,state,tokenRef)
+    preparation.pickupTokens[#preparation.pickupTokens+1]={id=preparation.firstPickup.id,token=preparation.firstPickup.token}
+    table.sort(preparation.pickupTokens,function(a,b)return a.id<b.id end)
+   end
    preparation.all=BatchCancel.preparationProof()
    preparation.operationClick=BatchCancel.click(q,preparationToken);allowed=true
-   preparation.singleton=true;preparation.readyBarrier=true;preparation.sourceWorn=true
+   preparation.singleton=true;preparation.readyBarrier=true;preparation.sourceWorn=not BatchCancel.laterPickup(case())
+   if BatchCancel.laterPickup(case())then preparation.sourceHeld=true end
    preparation.nativeContinued=q.current==current and current.action==native and current:isStarted()
     and current.item==originalItem and current.transactionId==transaction and current.srcContainer==originalItem:getContainer()
    config.allPreparationWait=wait;preparation.waitRetired=false
-   assert(preparation.nativeContinued and q.queue[#q.queue]==tail,
+   assert(preparation.nativeContinued and q.queue[2]==wait and not wait.action and not wait:isStarted()
+    and (not BatchCancel.laterPickup(case())or BatchCancel.waitUnchanged(wait))
+    and q.queue[#q.queue]==tail,
     'ALL pickup cancellation replaced transfer or removed original tail')
   else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),current)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
@@ -1321,6 +1332,15 @@ local function finish()
    if pickupCase()then
     local item=state.root:getItemById(preparation.pickupId)
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
+    if config.batchCancel.laterPickup(case())then
+     preparation.completedPickupIds={}
+     for _,meta in ipairs(ids.toolMeta)do
+      local exact=assert(state.root:getItemById(meta.id))
+      assert(exact:getContainer()==state.root,'ALL later pickup exact tool did not settle at root')
+      preparation.completedPickupIds[#preparation.completedPickupIds+1]=meta.id
+     end
+     table.sort(preparation.completedPickupIds)
+    end
     if config.batchCancel.before(case())then
      preparation.waitRetired=true
      for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(getPlayer()).queue)do

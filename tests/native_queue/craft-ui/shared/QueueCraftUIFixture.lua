@@ -5,7 +5,7 @@ local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'end
+local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'end
 local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
 local function list(container)
  local result={}

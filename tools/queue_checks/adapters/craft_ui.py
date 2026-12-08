@@ -27,7 +27,8 @@ BATCH_LATER_CASE = 'neat-cancel-batch-later'
 BATCH_ALL_CASE = 'neat-cancel-all-later'
 ALL_WAITING_CASE = 'neat-cancel-all-waiting'
 ALL_PICKUP_CASE = 'neat-cancel-all-pickup'
-ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE)
+ALL_LATER_PICKUP_CASE = 'neat-cancel-all-later-pickup'
+ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE)
 ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES)
 BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
 BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
@@ -941,12 +942,12 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
         issues.append('Neat preparation authority actor differs')
     proof = row.get('preparation')
-    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE)
+    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE)
     all_preparation = case in ALL_PREPARATION_CASES
     body = case == BODY_CASE
     waiting = case in (WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
     pickup_id = proof.get('pickupId') if type(proof) is dict else None
-    picked = [] if waiting else [pickup_id] if pickup else tools
+    picked = [] if waiting else tools if case == ALL_LATER_PICKUP_CASE else [pickup_id] if pickup else tools
     expected = dict(requested=COUNTS[case], actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
                     callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
                     sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
@@ -970,7 +971,7 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         issues.append('Neat preparation authority differs from client')
     resources = [dict(meta, sourceCount=int(case != ALL_PICKUP_CASE and meta['id'] not in picked),
                       rootCount=int(case == ALL_PICKUP_CASE or meta['id'] in picked)) for meta in prep['toolMeta']]
-    if not craft._matches(row, dict(resources=resources, toolsReturned=0 if case == ALL_PICKUP_CASE else 2 if waiting else 1 if pickup else 0)):
+    if not craft._matches(row, dict(resources=resources, toolsReturned=0 if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE) else 2 if waiting else 1 if pickup else 0)):
         issues.append('Neat preparation exact unchanged tool endpoint differs')
     if all_preparation:
         issues.extend(_all_preparation(proof, prep))
@@ -984,12 +985,17 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         return issues, None
     if pickup:
         base_proof = {key: value for key, value in proof.items() if key not in
-                      {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}} if all_preparation and type(proof) is dict else proof
+                      {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn', 'sourceHeld', 'firstPickup'}} if all_preparation and type(proof) is dict else proof
         issues.extend(_pickup_proof(selection, row, prep, base_proof, tools))
-        if case == ALL_PICKUP_CASE:
-            if (not craft._matches(proof, dict(operationClick=_operation_click(), singleton=True,
-                                               readyBarrier=True, nativeContinued=True, waitRetired=True, sourceWorn=True))
-                    or set(proof) != set(base_proof) | {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}):
+        if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE):
+            extra = {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}
+            expected = dict(operationClick=_operation_click(), singleton=True, readyBarrier=True,
+                            nativeContinued=True, waitRetired=True, sourceWorn=case == ALL_PICKUP_CASE)
+            if case == ALL_LATER_PICKUP_CASE:
+                extra |= {'sourceHeld', 'firstPickup'}
+                expected['sourceHeld'] = True
+                issues.extend(_first_pickup_proof(selection, prep, proof))
+            if (not craft._matches(proof, expected) or set(proof) != set(base_proof) | extra):
                 issues.append('Neat ALL pickup did not retain the singleton original transfer and retire its ready barrier through the UI')
         return issues, None
     fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds',
@@ -1176,22 +1182,39 @@ def _pickup_proof(selection, row, prep, proof, tools):
               'sourceBag', 'physicallyUnpaid', 'bodyAbsent', 'cancelAllowed', 'panelCleared',
               'transactionAtCancel', 'nativeTrace'}
     ingredient = prep['case'] == ALL_PICKUP_CASE
-    if type(proof) is not dict or set(proof) != fields or proof.get('pickupId') not in ([prep['materials'][0]] if ingredient else tools):
+    later = prep['case'] == ALL_LATER_PICKUP_CASE
+    completed = tools if later else [proof.get('pickupId')] if type(proof) is dict else []
+    identities = [prep['toolMeta'][1]['id']] if later else [prep['materials'][0]] if ingredient else tools
+    if type(proof) is not dict or set(proof) != fields or proof.get('pickupId') not in identities:
         return ['Neat first active pickup proof identity differs']
     identity = proof['pickupId']
     source_bag = prep['materialSource']['bag'] if ingredient else prep['bags'][next(i for i, meta in enumerate(prep['toolMeta']) if meta['id'] == identity)]
     progress = row.get('interruptionProgress')
-    if (not craft._matches(proof, dict(completedPickupIds=[identity], sourceBag=source_bag, physicallyUnpaid=True,
+    if (not craft._matches(proof, dict(completedPickupIds=completed, sourceBag=source_bag, physicallyUnpaid=True,
                                        bodyAbsent=True, cancelAllowed=True, panelCleared=True))
             or not _number(progress) or not 0 < progress < 1
             or type(proof.get('groupToken')) is not str or not proof['groupToken']
             or proof.get('waitToken') != proof['groupToken']
             or type(proof.get('tailToken')) is not str or not proof['tailToken']
             or proof['tailToken'] == proof['groupToken']
-            or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken'])]):
+            or proof.get('pickupTokens') != [dict(id=i, token=proof['groupToken']) for i in completed]):
         return ['Neat active unpaid pickup/group cancellation proof differs']
-    trace = proof['nativeTrace']
-    transaction = proof['transactionAtCancel']
+    return _pickup_trace(selection, proof['nativeTrace'], proof['transactionAtCancel'])
+
+
+def _first_pickup_proof(selection, prep, proof):
+    first = proof.get('firstPickup') if type(proof) is dict else None
+    fields = {'id', 'sourceBag', 'starts', 'nativeTrace', 'token', 'settledBeforeCancel', 'sourceWorn'}
+    if (type(first) is not dict or set(first) != fields
+            or not craft._matches(first, dict(id=prep['toolMeta'][0]['id'], sourceBag=prep['bags'][0], starts=1,
+                                              token=proof['groupToken'], settledBeforeCancel=True, sourceWorn=True))):
+        return ['Neat ALL first exact native pickup did not settle before the second edit']
+    trace = first['nativeTrace']
+    transaction = trace[0].get('transaction') if type(trace) is list and trace and type(trace[0]) is dict else None
+    return _pickup_trace(selection, trace, transaction)
+
+
+def _pickup_trace(selection, trace, transaction):
     if (type(transaction) is not int or (transaction == 0 if selection['kind'] == 'mp' else transaction != 0)
             or type(trace) is not list or len(trace) != 2):
         return ['Neat natural pickup completion lifecycle missing']
@@ -1411,6 +1434,8 @@ def verify(root, selection, catalog):
          if BODY_CASE in cases else
          'Neat active pickup cancellation observes the unchanged vanilla perform and its Host transaction outcome; exact authority endpoints prove the paid tool remains at root and the untouched tool remains in its source.'
          if PICKUP_CASE in cases else
+         'Neat ALL later pickup cancellation waits for the exact worn tool to settle naturally, then retains the original unpaid held-tool singleton allocation and Host transaction through the operation header. Both exact tools remain at root, the original owner wait retires, and no craft or PutBack runs before the unchanged independent reader completes.'
+         if ALL_LATER_PICKUP_CASE in cases else
          'Neat preparation success queues the independent reader before dispatch continuation; the body precedes the reader and stock PutBack finishes after it.'
          if PREPARATION_COMPLETE in cases else
          'Neat preparation cancellation retains paid pickups at root, with the independent reader queued before cancellation; no craft or automatic return is allowed.'

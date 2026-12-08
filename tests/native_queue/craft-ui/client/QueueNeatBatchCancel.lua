@@ -1,11 +1,12 @@
 local Batch={}
-local observed,previous,allRun,allTail
-function Batch.before(case)return case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'end
+local observed,previous,allRun,allTail,initialPickups
+function Batch.laterPickup(case)return case=='neat-cancel-all-later-pickup'end
+function Batch.before(case)return case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or Batch.laterPickup(case)end
 function Batch.waiting(case)return case=='neat-cancel-batch-waiting'or case=='neat-cancel-all-waiting'end
 function Batch.all(case)return case=='neat-cancel-all-later'or Batch.before(case)end
 function Batch.later(case)return case=='neat-cancel-batch-later'or case=='neat-cancel-all-later'end
 function Batch.after(case)return case=='neat-cancel-batch-after-first'or Batch.later(case)end
-function Batch.reset()observed,previous,allRun,allTail=nil,nil,nil,nil end
+function Batch.reset()observed,previous,allRun,allTail,initialPickups=nil,nil,nil,nil,nil end
 function Batch.isCase(case)return Batch.waiting(case)or Batch.after(case)or Batch.before(case)end
 -- Observe the genuine ALL control and native allocations without replacing Neat helpers.
 function Batch.prepareAll(owner,logic,ids)
@@ -52,7 +53,78 @@ function Batch.preparationProof()
  assert(allRun and allTail,'ALL original preparation/reader proof missing')
  return allRun.proof
 end
+function Batch.capturePickups(queue,ids,state)
+ local transfers,wait={},nil
+ for _,action in ipairs(queue.queue)do
+  if action.Type=='ISInventoryTransferAction'then transfers[#transfers+1]=action end
+  if action.Type=='NC_InputTransferWait'then assert(not wait,'ALL initial owner wait duplicated');wait=action end
+ end
+ assert(#transfers==2,'ALL later pickup requires separate original tool transfers')
+ for i,action in ipairs(transfers)do
+  local bag=assert(state.root:getItemById(ids.bags[i]))
+  assert(action.item:getID()==ids.toolMeta[i].id and action.srcContainer==bag:getItemContainer()
+   and action.destContainer==state.root,'ALL later pickup native initial order/source differs')
+ end
+ assert(wait and not wait.action and not wait:isStarted(),'ALL original owner wait missing or allocated')
+ initialPickups={first=transfers[1],second=transfers[2],root=state.root,wait=wait,
+  callback=wait.onCompleteFunc,args=wait.onCompleteArgs,
+  proof={id=ids.toolMeta[1].id,sourceBag=ids.bags[1],starts=0,nativeTrace={}}}
+end
+function Batch.samplePickup(action,stage,succeeded)
+ if initialPickups and action==initialPickups.second then
+  assert(action.action==initialPickups.secondNative,'ALL second pickup native allocation changed after cancel')
+  if stage=='begin'then
+   assert(action.transactionId==initialPickups.secondTransaction,'ALL second pickup native transaction changed after cancel')
+  end
+  return false
+ end
+ if not initialPickups or action~=initialPickups.first then return false end
+ if stage=='begin'then
+  local group=action.queueList and action.queueList[1]
+  assert(group and #action.queueList==1 and #group.items==1 and group.items[1]==action.item,
+   'ALL first pickup was merged instead of settling its original singleton')
+  assert(not initialPickups.native,'ALL first pickup native perform replayed')
+  initialPickups.native=assert(action.action,'ALL first pickup native allocation absent')
+ end
+ assert(action.action==initialPickups.native,'ALL first pickup native allocation changed')
+ local transaction=action.transactionId or 0
+ local item=initialPickups.root:getItemById(initialPickups.proof.id)
+ local row={stage=stage,transaction=transaction,
+  done=isClient()and transaction~=0 and isItemTransactionDone(transaction)==true or false,
+  rejected=isClient()and transaction~=0 and isItemTransactionRejected(transaction)==true or false,
+  inRoot=item and item:getContainer()==initialPickups.root or false}
+ if stage=='finish'then row.succeeded=succeeded==true end
+ local trace=initialPickups.proof.nativeTrace;trace[#trace+1]=row
+ return true
+end
+function Batch.waitUnchanged(wait)
+ return initialPickups and wait==initialPickups.wait and wait.onCompleteFunc==initialPickups.callback
+  and wait.onCompleteArgs==initialPickups.args and not wait.action and not wait:isStarted()
+end
+function Batch.laterPickupProof(queue,current,ids,state,tokenRef)
+ local initial=assert(initialPickups,'ALL initial pickup witnesses missing')
+ local proof=initial.proof;local trace=proof.nativeTrace
+ assert(queue.queue[2]==initial.wait and Batch.waitUnchanged(initial.wait),'ALL original owner wait was replaced before edit')
+ initial.secondNative=current.action;initial.secondTransaction=current.transactionId
+ assert(current==initial.second and initial.first~=current and initial.first.toolkitQueueOperation==current.toolkitQueueOperation
+  and proof.starts==1 and #trace==2 and trace[1].stage=='begin'and trace[2].stage=='finish'
+  and trace[2].succeeded and trace[2].inRoot,'ALL first original pickup did not naturally settle before second')
+ for _,action in ipairs(queue.queue)do assert(action~=initial.first,'ALL first pickup remained live after completion')end
+ local first=assert(state.root:getItemById(proof.id));local bag=assert(state.root:getItemById(ids.bags[1]))
+ local held=assert(state.root:getItemById(ids.bags[2]))
+ assert(first:getContainer()==state.root and not bag:getItemContainer():getItemById(proof.id)
+  and getPlayer():getWornItem(bag:canBeEquipped())==bag
+  and getPlayer():getSecondaryHandItem()==held and current.srcContainer==held:getItemContainer()
+  and current.item:getID()==ids.toolMeta[2].id and current.item:getContainer()==current.srcContainer
+  and current.srcContainer:getItemById(current.item:getID())==current.item and current.destContainer==state.root,
+  'ALL later pickup missed paid worn first tool or unpaid held second tool')
+ proof.token=tokenRef(initial.first.toolkitQueueOperation);proof.settledBeforeCancel=true;proof.sourceWorn=true
+ return proof
+end
 function Batch.started(action)
+ if initialPickups and action==initialPickups.first then
+  initialPickups.proof.starts=initialPickups.proof.starts+1
+ end
  if allTail and action==allTail.action then
   assert(not allTail.token or action.toolkitQueueOperation==allTail.token,'ALL original reader regrouped')
   allTail.starts=allTail.starts+1

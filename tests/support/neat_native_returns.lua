@@ -49,6 +49,9 @@ function isItemTransactionDone(id)return transactionStates[id]=='completed'end
 function isItemTransactionRejected(id)return transactionStates[id]=='rejected'end
 function require(name)
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/SourceProof'then return adapterProof end
+ if neatAdapterBootstrap and name=='PZSurvivorToolkit/ActionQueueTransferOutcome'then
+  return assert(loadstring(neatTransferOutcomeSource,'@ActionQueueTransferOutcome.lua'))()
+ end
  assert(not name:find('P4',1,true)and not name:find('PZSurvivorToolkit',1,true),'foreign restoration owner')
  if modules[name]and not loaded[name]then
   loaded[name]=true;local source=selectedSource(modules[name])
@@ -1020,7 +1023,7 @@ function adapterActivePickupBehavior(source,client,allCompatible)
   late.player.queue.current=latePickup;latePickup.action=native;latePickup.started=true
   latePickup.transactionId=current.transactionId
   assert(not behavior.inspect(latePickup).cancelOperation and not behavior.inspect(late.barrier).cancelOperation,
-   'later ALL pickup acquired first-pickup cancellation')
+   'late ALL pickup acquired cancellation without native prefix receipts')
  end
  table.insert(f.player.queue.queue,3,f.barrier)
  denied('duplicate same-token wait retained finish-step');table.remove(f.player.queue.queue,3)
@@ -1049,6 +1052,51 @@ function adapterActivePickupBehavior(source,client,allCompatible)
  assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player)
   and #f.player.queue.queue==1,'finished pickup created craft/returns or disturbed independent work')
 end
+function adapterAllPaidPreparation(source,client)
+ neatFixtureClient=client
+ local behavior,_,observer=NeatNativeFixture.installAdapter(source)
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ local f=fixture(true,true,{quantity=3,allCompatible=true})
+ local queue=f.player.queue
+ local native={isStarted=function()return true end}
+ local current=f.transfers[3]
+ current.action={isStarted=native.isStarted};current.started=true
+ nextTransaction=nextTransaction+1;current.transactionId=nextTransaction
+ local function canCancel()
+  local contract=behavior.inspect(current)
+  return contract and contract.cancelOperation
+ end
+ for i=1,2 do
+  local pickup=f.transfers[i]
+  queue.current=pickup;pickup.action=native;pickup.started=true
+  nextTransaction=nextTransaction+1;pickup.transactionId=nextTransaction
+  if client then
+   transactionStates[nextTransaction]='rejected'
+   assert(not observer.begin(pickup,'perform'),'Host refusal produced a pickup observation')
+   transactionStates[nextTransaction]='completed'
+  end
+  assert(observer.begin(pickup,'perform'),'native singleton completion was not observed')
+  effect(pickup)
+  pickup.started=false;pickup.transactionId=0;pickup.queueList={}
+  assert(table.remove(queue.queue,1)==pickup)
+  if i==2 then
+   queue.current=current
+   assert(not canCancel(),'physical item arrival alone admitted a late cancellation')
+  end
+  observer.finish(pickup,'perform',true)
+ end
+ assert(canCancel() and behavior.inspect(f.barrier).cancelWaiting,
+  'completed original prefix did not admit the later separate pickup')
+ f.placed.container=f.bag
+ assert(not canCancel(),'an earlier pickup no longer at its paid endpoint retained permission')
+ f.placed.container=f.root
+ local earlier=f.transfers[1]
+ local stop=earlier.stop;earlier.stop=function()end
+ assert(not canCancel(),'substituted earlier callback retained permission')
+ earlier.stop=stop
+ assert(canCancel(),'unchanged paid prefix lost its cancellation permission')
+end
+
 function adapterActiveCraftBehavior(source,nativeSource,client)
  neatFixtureClient=client
  -- Execute the hash-pinned game's unchanged stop(), including its native

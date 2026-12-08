@@ -56,6 +56,10 @@ class NeatNativeReturnTests(unittest.TestCase):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().selectedSource = sources.__getitem__
         self.lua.globals().neatAdapterBootstrap = self.adapter_bootstrap
+        if self.adapter_bootstrap:
+            self.lua.globals().neatTransferOutcomeSource = (
+                ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/ActionQueueTransferOutcome.lua'
+            ).read_text()
         self.lua.execute((ROOT / 'tests/support/neat_native_returns.lua').read_text())
 
     def test_actual_transfer_capture_and_completion_worker_own_exact_returns(self):
@@ -157,6 +161,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             with self.subTest(client=client):
                 self.setUp()
                 self.lua.globals().adapterActivePickupBehavior(source.read_text(), client, True)
+
+    def test_all_later_pickup_requires_native_payment_for_the_original_prefix(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for client in (False, True):
+            with self.subTest(client=client):
+                self.setUp()
+                self.lua.globals().adapterAllPaidPreparation(source.read_text(), client)
 
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
