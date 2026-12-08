@@ -29,45 +29,60 @@ function D.switchMode(dash)
     return data and data.NepHB and data.NepHB.highBeamsOn == true and "high" or "low"
 end
 
-local function rotaryAvailable(dash)
-    return dash.__YourDashFamily == "standard" and NepHBO7
+local function beamCommandsAvailable()
+    return NepHBO7
         and type(NepHBO7.activateHighBeams) == "function"
         and type(NepHBO7.deactivateHighBeams) == "function"
+end
+
+local function rotaryAvailable(dash)
+    return dash.__YourDashFamily == "standard" and beamCommandsAvailable()
 end
 
 local function pushAvailable(dash)
-    return dash.__YourDashFamily == "sport" and NepHBO7
-        and type(NepHBO7.activateHighBeams) == "function"
-        and type(NepHBO7.deactivateHighBeams) == "function"
+    return dash.__YourDashFamily == "sport" and beamCommandsAvailable()
 end
 
-function D.onClickCycle(dash, original, ...)
-    if not rotaryAvailable(dash) and not pushAvailable(dash) then return original(dash, ...) end
-    if not dash.vehicle or getGameSpeed() == 0 then return end
+local transitions = {
+    cycle = {off = "low", low = "high", high = "off"},
+    up = {off = "low", low = "high"},
+    down = {high = "low", low = "off"},
+}
+
+local function selectBeam(dash, intent, original, ...)
+    local vehicle = dash.vehicle
+    if not vehicle then return end
+    local speed = getGameSpeed()
+    if speed == 0 then return end
     local mode = D.switchMode(dash)
     -- Native power toggles read actual headlights, not YourDash's optimistic
     -- selection. Wait for that command's ACK (or upstream pending expiry),
     -- otherwise rapid clicks could send ON again while the knob says OFF.
     if (dash.__YourDashHeadlightSwitchPending or 0) > 0
-            and (dash.vehicle:getHeadlightsOn() == true) ~= (mode ~= "off") then
+            and (vehicle:getHeadlightsOn() == true) ~= (mode ~= "off") then
         return
     end
-    if mode == "low" then
-        -- This step only changes the beam. Match the native speed guard even
-        -- though the native power callback must not run for LOW -> HIGH.
-        if getGameSpeed() > 1 then setGameSpeed(1) end
-        NepHBO7.activateHighBeams(dash.vehicle)
+    local target = transitions[intent][mode]
+    if not target then return end
+    local powerChanges = mode == "off" or target == "off"
+    -- The native callback owns speed changes when switching power.
+    if not powerChanges and speed > 1 then setGameSpeed(1) end
+    if target == "high" then
+        NepHBO7.activateHighBeams(vehicle)
     else
-        -- Native power commands, pause handling and YourDash's alarm-safe
-        -- optimistic switch state stay on their established callback path.
-        NepHBO7.deactivateHighBeams(dash.vehicle)
-        return original(dash, ...)
+        NepHBO7.deactivateHighBeams(vehicle)
     end
+    if powerChanges then return original(dash, ...) end
+end
+
+function D.onClickCycle(dash, original, ...)
+    if not rotaryAvailable(dash) and not pushAvailable(dash) then return original(dash, ...) end
+    return selectBeam(dash, "cycle", original, ...)
 end
 
 function D.onClickRotary(dash, original, ...)
     if not rotaryAvailable(dash) then return original(dash, ...) end
-    return D.onClickCycle(dash, original, ...)
+    return selectBeam(dash, "cycle", original, ...)
 end
 
 local function releasePush(switch)
@@ -138,9 +153,7 @@ end
 local rockerScales = { ["0.75x"] = .75, ["1x"] = 1, ["1.4x"] = 1.4, ["2x"] = 2 }
 local rockerTextures = {}
 local function rockerArt(dash)
-    if dash.__YourDashFamily ~= "heavy" or not dash.backgroundTex or not NepHBO7
-            or type(NepHBO7.activateHighBeams) ~= "function"
-            or type(NepHBO7.deactivateHighBeams) ~= "function" then return end
+    if dash.__YourDashFamily ~= "heavy" or not dash.backgroundTex or not beamCommandsAvailable() then return end
     local key = YourDash and YourDash.GetScaleKey and YourDash.GetScaleKey()
     local scale = rockerScales[key]
     if not scale then return end
@@ -157,21 +170,9 @@ end
 
 function D.onClickRocker(dash, original, switch)
     if not rockerArt(dash) then return original(dash, switch) end
-    if not dash.vehicle or getGameSpeed() == 0 then return end
-    local mode = D.switchMode(dash)
-    if (dash.__YourDashHeadlightSwitchPending or 0) > 0
-            and (dash.vehicle:getHeadlightsOn() == true) ~= (mode ~= "off") then return end
     local y = switch.__toolkitBeamClickY
     if type(y) ~= "number" then return end
-    local up = y < switch.height * .5
-    if (up and mode == "high") or (not up and mode == "off") then return end
-    if mode == "off" or (mode == "low" and not up) then
-        NepHBO7.deactivateHighBeams(dash.vehicle)
-        return original(dash, switch)
-    end
-    if getGameSpeed() > 1 then setGameSpeed(1) end
-    if up then NepHBO7.activateHighBeams(dash.vehicle)
-    else NepHBO7.deactivateHighBeams(dash.vehicle) end
+    return selectBeam(dash, y < switch.height * .5 and "up" or "down", original, switch)
 end
 
 local function releaseRocker(dash, switch)

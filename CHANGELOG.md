@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.115
+
+- Separate vehicle beam integrations from local spill lighting and share lamp placement geometry.
+- Use one transition handler for rotary, push, and rocker headlight controls while preserving native power acknowledgements.
+
 ### 0.2.114
 
 - Enable custom multiplayer cart controls after the server confirms movement support. Use standard controls when the required patches are unavailable.
