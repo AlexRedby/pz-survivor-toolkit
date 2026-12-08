@@ -238,13 +238,21 @@ function Lifecycle.prepareStop(queue, action, reason, scope, options)
     if not owned(queue, action) or not action.action then return false end
     options = options or {}
     if options.guarded and not nativeStopBridge() then return false end
-    if queue.toolkitCancel == action then return true end
+    if queue.toolkitCancel == action then return not options.admit end
     if options.guarded and (guardedStops[queue] or queue.toolkitCancel or queue.toolkitStopIntent
         or queue.toolkitOutcomeWait or queue.toolkitGroupCancel or queue.toolkitResume) then return false end
-    finishStepCancellations[queue] = nil
+    if not options.admit then finishStepCancellations[queue] = nil end
     local acknowledgements = Toolkit.ActionQueueAcknowledgements
     local receipt = acknowledgements and acknowledgements.capture(action)
     if options.guarded and isClient() and not receipt and not options.pendingStart then return false end
+    local settings
+    if options.admit then
+        -- Check geometry and the exact operation after callback-bearing setup,
+        -- before publishing any stop intent or interrupting the native action.
+        settings = Toolkit.Settings and Toolkit.Settings.actionQueue()
+        if not settings or not options.admit() then return false end
+        finishStepCancellations[queue] = nil
+    end
     queue.toolkitCancel = action
     queue.toolkitStopIntent = {reason = reason, scope = scope}
     if receipt or options.buildReceipt or (options.pendingStart and isClient()) then
@@ -262,7 +270,7 @@ function Lifecycle.prepareStop(queue, action, reason, scope, options)
         guardedStops[queue] = {queue = queue, action = action, actor = action.character, list = queue.queue,
             native = action.action, token = token, cancelled = cancelled,
             generation = queue.toolkitOperationGeneration or 0, invalid = rawget(queue, "toolkitOperationsInvalid"),
-            settings = Toolkit.Settings and Toolkit.Settings.actionQueue(), intent = queue.toolkitStopIntent,
+            settings = settings or Toolkit.Settings and Toolkit.Settings.actionQueue(), intent = queue.toolkitStopIntent,
             wait = queue.toolkitOutcomeWait, validate = options.validate, cleanup = options.cleanup, release = options.release}
     end
     return true

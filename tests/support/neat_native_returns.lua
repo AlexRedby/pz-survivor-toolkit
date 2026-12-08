@@ -510,6 +510,7 @@ function adapterStopMaterializedPutBack(source,defer)
  end
  toolkit.ActionQueueLifecycle.prepareStop=function(q,action,reason,scope,options)
   assert(q==queue and action==ret and reason=='cancel'and scope=='action'and options.guarded)
+  if options.admit and not options.admit()then return false end
   stop=options;return true
  end
  toolkit.ActionQueueLifecycle.hasNativeStopBridge=function()return true end
@@ -528,23 +529,31 @@ function adapterStopMaterializedPutBack(source,defer)
   'a sent return became a keep request')
  neatFixtureClient=false;ret.transactionId=0
  local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ local volume={Type='ISRadioAction',character=f.player,toolkitQueueOperation={}}
  local foreign={character=f.player,action={}}
  queue.queue[2]=tail
  assert(behavior.inspect(ret).interrupt=='audited-stop')
  if defer then
   function f.player:isDead()return false end
   function f.player:isAsleep()return false end
-  toolkit.ActionQueuePolicy.neatPutBackReader=function(q,action,reader)
-   return q==queue and q.current==action and q.queue[1]==action
-    and #q.queue==2 and q.queue[2]==reader and not reader.action
+  queue.queue[3]=volume
+  toolkit.ActionQueuePolicy.evaluateMove=function(q,action,target,after)
+   assert(q==queue and q.current==action and q.queue[1]==action and q.queue[2]==tail
+    and #q.queue==3 and q.queue[3]==target and target==volume and after)
+   return decision
   end
-  decision.deferPutBackReader=tail
+  decision.mode='defer-neat-putback'
+  decision.allowed=false
+  assert(not adapter.requestDeferPutBack(queue,ret,volume,true)
+   and not ret.forceStopped and not stop and job.pending.action==ret,
+   'failed final admission interrupted the native transfer')
+  decision.allowed=true
   assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack)
   neatFixtureClient=true;ret.transactionId=7
-  assert(not adapter.requestDeferPutBack(queue,ret,decision))
+  assert(not adapter.requestDeferPutBack(queue,ret,volume,true))
   neatFixtureClient=false;ret.transactionId=0
-  assert(adapter.requestDeferPutBack(queue,ret,decision))
-  queue.queue[3]=foreign
+  assert(adapter.requestDeferPutBack(queue,ret,volume,true))
+  queue.queue[4]=foreign
   local token=tail.toolkitQueueOperation
   tail.toolkitQueueOperation={}
   assert(stop.validate(ret),'changing the tail invalidated the already requested native stop')
@@ -567,14 +576,20 @@ function adapterStopMaterializedPutBack(source,defer)
  -- Stock normally abandons the job after 900 busy ticks. In this fixture
  -- ticks run in registration order, with the original worker before Toolkit.
  for _=1,defer and 905 or 4 do for _,callback in ipairs(ticks)do callback()end end
- assert(#queue.queue==(defer and 2 or 1) and queue.queue[1]==tail and job.index==returnIndex
+ assert(#queue.queue==(defer and 3 or 1) and queue.queue[1]==tail and job.index==returnIndex
   and NC_VanillaInputTransfer.activeReturnJobs[f.player]==job and not job.pending)
  table.remove(queue.queue,1)
  if defer then
+  assert(queue.queue[1]==volume,'stop lost a captured pending action')
+  queue.current=volume;volume.action={}
+  for _=1,905 do for _,callback in ipairs(ticks)do callback()end end
+  assert(NC_VanillaInputTransfer.activeReturnJobs[f.player]==job and job.busyTicks==0
+   and job.index==returnIndex and not job.pending,'grace ended at the first crossed action')
+  table.remove(queue.queue,1)
   assert(queue.queue[1]==foreign,'stop lost work queued after the gesture')
   queue.current=foreign
   for _,callback in ipairs(ticks)do callback()end
-  assert(job.busyTicks==1,'unrelated work borrowed reader grace')
+  assert(job.busyTicks==1,'unrelated work borrowed the captured tail grace')
   table.remove(queue.queue,1)
  end
  queue.current=nil

@@ -115,7 +115,7 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), False)
 
-    def test_exact_deferred_putback_survives_reader_but_unrelated_activity_spends_grace(self):
+    def test_exact_deferred_putback_survives_captured_tail_but_unrelated_activity_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), True)
 

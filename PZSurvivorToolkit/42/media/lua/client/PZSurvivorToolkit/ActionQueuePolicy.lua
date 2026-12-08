@@ -2589,22 +2589,6 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
--- Stock PutBack can only re-admit at idle. A sole pending native skill
--- reader has no inventory or position effect that can depend on PutBack.
-function Policy.neatPutBackReader(queue, action, reader, context)
-    local list = queue.queue
-    if not reader or reader.Type ~= "ISReadABook" or reader.character ~= queue.character
-        or queue.current ~= action or list[1] ~= action or list[2] ~= reader or #list ~= 2
-        or reader.action or reader.started or reader._isAddingActions or reader.onStartFunc
-        or reader.onCompleteFunc or reader.onCancelFunc or reader.retriggerLastAction
-        or reader.toolkitQueueOperation == action.toolkitQueueOperation
-        or reader.item == action.item then return false end
-    local token = reader.toolkitQueueOperation
-    if type(token) == "table" and (token.toolkitStarted or token.toolkitCancelled
-        or Operations.isContinuationPending and Operations.isContinuationPending(token)) then return false end
-    return stableWaitingCrossing(reader, context or {contracts = {}, items = {}})
-end
-
 -- A native volume setter affects only its fixed device. Neither an ordinary
 -- waiting craft nor a native skill reader changes that device's prerequisites.
 function spatialEdits.waitingDeviceGap(queue, first, last, context)
@@ -2637,6 +2621,35 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context)
             proof.contract.edit, proof.contract.positions = proof.edit, nil
         end
         i = b + 1
+    end
+    return true
+end
+
+-- Stock PutBack re-admits only at idle. Bound the exact crossed suffix to
+-- skill reading and device-only operations with the existing stationary proof.
+local function canDeferPutBackPastTail(queue, action, context)
+    local list, seen = queue.queue, {}
+    local activeToken = action.toolkitQueueOperation
+    if activeToken then seen[activeToken] = true end
+    local first = 2
+    while first <= #list do
+        local token = list[first].toolkitQueueOperation
+        if token and (seen[token] or Operations.isContinuationPending and Operations.isContinuationPending(token))
+            or type(token) == "table" and (token.toolkitStarted or token.toolkitCancelled) then return false end
+        local last = first
+        if token then
+            seen[token] = true
+            while list[last + 1] and list[last + 1].toolkitQueueOperation == token do last = last + 1 end
+        end
+        for index = first, last do
+            local member = list[index]
+            if member.character ~= queue.character or member.action or member.started or member._isAddingActions
+                or member.onStartFunc or member.onCompleteFunc or member.onCancelFunc
+                or member.retriggerLastAction then return false end
+        end
+        if not (first == last and stableWaitingCrossing(list[first], context))
+            and not spatialEdits.waitingDeviceGap(queue, first, last, context) then return false end
+        first = last + 1
     end
     return true
 end
@@ -2764,7 +2777,7 @@ function Policy.moveReason(queue, action, target, after, context)
     context.movePlanning = true
     context.captureReading = nil
     context.retainedReadingReturn = nil
-    context.deferPutBackReader = nil
+    context.deferPutBack = nil
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2772,24 +2785,20 @@ function Policy.moveReason(queue, action, target, after, context)
     local first, last = Operations.bounds(queue, action)
     local targetFirst, targetLast = Operations.bounds(queue, target or action)
     if not first or not targetFirst then return "move_dependent" end
-    local current = queue.current
-    local reader
-    if first == 1 and last == 1 then
-        -- The editor checks a self move at mouse-down before a drop exists.
-        if not target then reader = queue.queue[2]
-        elseif targetFirst == 2 and targetLast == 2 and after then reader = target end
-    elseif first == 2 and last == 2 and targetFirst == 1 and targetLast == 1 and not after then
-        reader = action
-    end
-    if reader and current and current.Type == "ISInventoryTransferAction"
-        and Policy.neatPutBackReader(queue, current, reader, context) then
+    local current, size = queue.current, #queue.queue
+    -- At mouse-down the editor checks whether the active row can be dragged.
+    -- At release the stock idle gate can honor only the end of the suffix.
+    local deferDrop = first == 1 and last == 1 and (not target or targetFirst > 1 and targetLast == size and after)
+        or first == 2 and last == size and targetFirst == 1 and targetLast == 1 and not after
+    if deferDrop and size > 1 and current == queue.queue[1] and current.Type == "ISInventoryTransferAction" then
         local contract, source = inspect(current, context)
         if source == "compat.neat-putback" and contract and contract.deferPutBack then
             local reason, _, _, blocker, resource = Policy.cancelOperationReason(queue, current, context)
             if reason then return reason, nil, nil, nil, nil, blocker, resource end
+            if not canDeferPutBackPastTail(queue, current, context) then return "move_dependent" end
             if not target then return nil, 1, 1, 1, false end
-            context.deferPutBackReader = reader
-            return nil, 2, 1, 1, false
+            context.deferPutBack = true
+            return nil, size, 1, 1, false
         end
     end
     if first == 1 then
@@ -3369,9 +3378,8 @@ function Policy.evaluateMove(queue, action, target, after, context)
     reason, blocker, resource = editDenial(reason, blocker, resource, context)
     if not reason and not Policy.editUnchanged(queue, snapshot) then reason = "unavailable" end
     return {allowed = reason == nil, reason = reason, to = to, first = first, last = last,
-        mode = context.deferPutBackReader and "defer-neat-putback" or preempt and "audited-resume" or "move",
+        mode = context.deferPutBack and "defer-neat-putback" or preempt and "audited-resume" or "move",
         preempt = preempt, demote = demote, captureReading = context.captureReading,
-        deferPutBackReader = context.deferPutBackReader,
         blocker = blocker, resource = resource, snapshot = snapshot}
 end
 

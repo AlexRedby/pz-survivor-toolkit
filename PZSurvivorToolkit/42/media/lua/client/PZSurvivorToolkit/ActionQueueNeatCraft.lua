@@ -683,19 +683,32 @@ local function inspectPutBack(action, context)
     return resources
 end
 
-local function requestPutBackStop(queue, action, decision, reader)
+local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local policy = Toolkit.ActionQueuePolicy
-    if not decision.allowed or decision.first ~= 1 or decision.last ~= 1
-        or not policy.editUnchanged(queue, decision.snapshot)
-        or queue.current ~= action or not canStopPutBack(action) then return false end
+    if not evaluateAdmission and (not decision or not decision.allowed or decision.first ~= 1 or decision.last ~= 1
+        or not policy.editUnchanged(queue, decision.snapshot)) then return false end
+    if not action or queue.current ~= action or not canStopPutBack(action) then return false end
     local job, pending = carriedPutBack(action)
-    if not job then return false end
-    local deferred
-    if reader then
-        if not policy.neatPutBackReader(queue, action, reader)
-            or waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item then return false end
-        deferred = {entry = pending.entry, reader = reader, token = reader.toolkitQueueOperation,
-            list = queue.queue, queue = queue, generation = queue.toolkitOperationGeneration or 0}
+    if not job or evaluateAdmission and waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item then
+        return false
+    end
+    local deferred, denial
+    local function admit()
+        local fresh = evaluateAdmission()
+        local currentJob, currentPending = ownedPutBack(action)
+        if not fresh.allowed or fresh.mode ~= "defer-neat-putback" or queue.current ~= action
+            or currentJob ~= job or currentPending ~= pending then
+            denial = fresh.reason
+            return false
+        end
+        local members = {}
+        for index = 2, #queue.queue do
+            local member = queue.queue[index]
+            members[member] = {token = member.toolkitQueueOperation}
+        end
+        deferred = {entry = pending.entry, members = members, list = queue.queue,
+            queue = queue, generation = queue.toolkitOperationGeneration or 0}
+        return true
     end
     local lifecycle = Toolkit.ActionQueueLifecycle
     local originalStop, ownStop = action.stop, rawget(action, "stop")
@@ -721,7 +734,8 @@ local function requestPutBackStop(queue, action, decision, reader)
         job.busyTicks, job.prepareTicks = 0, 0
     end
     if not lifecycle.prepareStop(queue, action, "cancel", "action",
-        {guarded = true, validate = stillOwned, cleanup = settleStop, release = release}) then return false end
+        {guarded = true, admit = evaluateAdmission and admit or nil,
+            validate = stillOwned, cleanup = settleStop, release = release}) then return false, denial end
     action.stop = wrappedStop
     action:forceStop()
     return true
@@ -731,9 +745,12 @@ function Neat.requestKeepPutBack(queue, action, decision)
     return requestPutBackStop(queue, action, decision)
 end
 
-function Neat.requestDeferPutBack(queue, action, decision)
-    if not decision.deferPutBackReader then return false end
-    return requestPutBackStop(queue, action, decision, decision.deferPutBackReader)
+function Neat.requestDeferPutBack(queue, action, target, after)
+    local accepted, reason = requestPutBackStop(queue, queue.current, nil, function()
+        return Toolkit.ActionQueuePolicy.evaluateMove(queue, action, target, after)
+    end)
+    if accepted then return true end
+    return false, reason or "unavailable"
 end
 
 function Neat.linkReader(reader, anchor, returned)
@@ -806,18 +823,18 @@ local function installReaderReturns(transfer)
             local action = queue and queue.current
             local deferred = job[deferredPutBackKey]
             if deferred then
-                local token = deferred.token
+                local member = action and deferred.members[action]
+                local token = member and member.token
                 if queue ~= deferred.queue or queue.queue ~= deferred.list
                     or (queue.toolkitOperationGeneration or 0) ~= deferred.generation
                     or job.pending or job.entries[job.index] ~= deferred.entry
                     or not Toolkit.Settings.actionQueue() or not panelIsCurrent(job.panel)
                     or actor:isDead() or actor:isAsleep() or queue.toolkitCancel or queue.toolkitGroupCancel
-                    or (type(token) == "table" and token.toolkitCancelled)
-                    or deferred.reader.toolkitQueueOperation ~= token
-                    or not action or action ~= deferred.reader or queue.queue[1] ~= action or not action.action then
+                    or not member or action.character ~= actor or queue.queue[1] ~= action
+                    or action.toolkitQueueOperation ~= token or (type(token) == "table" and token.toolkitCancelled) then
                     job[deferredPutBackKey] = nil
-                elseif job.busyTicks > 0 then
-                    -- Only the chosen reader is exempt from the stock busy timeout.
+                elseif action.action and job.busyTicks > 0 then
+                    -- Only the exact actions crossed by the edit get grace.
                     job.busyTicks = job.busyTicks - 1
                 end
             end

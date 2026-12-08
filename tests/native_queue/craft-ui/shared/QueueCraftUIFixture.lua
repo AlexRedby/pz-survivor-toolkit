@@ -121,7 +121,7 @@ function Fixture.prepare(player,case,previous)
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
  end
- for i=1,case=='neat-cancel-batch-later'and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,case=='neat-cancel-batch-later'and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local item=assert(root:AddItem('Base.Plank'));state.materials[i]=item:getID()
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(root,item)end

@@ -310,13 +310,14 @@ function Queue.move(queue, action, target, after)
     Policy.record("move", action, decision)
     if not decision.allowed then return false, decision.reason end
     if not Policy.editUnchanged(queue, decision.snapshot) then return false, "unavailable" end
-    decision = Policy.evaluateMove(queue, action, target, after)
-    if not decision.allowed then return false, decision.reason end
     if decision.mode == "defer-neat-putback" then
         local neat = Toolkit.ActionQueueNeatCraft
-        if neat and neat.requestDeferPutBack and neat.requestDeferPutBack(queue, queue.current, decision) then return true end
+        if neat and neat.requestDeferPutBack then return neat.requestDeferPutBack(queue, action, target, after) end
         return false, "unavailable"
     end
+    decision = Policy.evaluateMove(queue, action, target, after)
+    if not decision.allowed then return false, decision.reason end
+    if decision.mode == "defer-neat-putback" then return false, "unavailable" end
     local to, first, last, preempt = decision.to, decision.first, decision.last, decision.preempt
     if to == first then return true end
     if decision.demote or decision.captureReading then

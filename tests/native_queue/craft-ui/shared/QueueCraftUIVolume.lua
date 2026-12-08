@@ -1,6 +1,7 @@
 -- Disposable powered TV for crossing a pending native SetVolume operation.
 local F={}
-function F.isCase(case)return case=='neat-before-reading-shelf-volume'end
+function F.isTailCase(case)return case=='neat-move-active-return-tail'end
+function F.isCase(case)return case=='neat-before-reading-shelf-volume'or F.isTailCase(case)end
 function F.object(spec)
  local square=getCell():getGridSquare(spec.x,spec.y,spec.z)
  if square then for i=0,square:getObjects():size()-1 do local value=square:getObjects():get(i)

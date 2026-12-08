@@ -59,7 +59,7 @@ local function context()return case():match('^context')~=nil end
 local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
-local function volumeCase()return Volume.isCase(case())end
+local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
 local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or BatchCancel.isCase(case())end
 local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end

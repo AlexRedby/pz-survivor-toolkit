@@ -1,6 +1,6 @@
 local M={}
 local run
-function M.isMoveCase(case)return case=='neat-move-active-return'end
+function M.isMoveCase(case)return case=='neat-move-active-return'or case=='neat-move-active-return-tail'end
 function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
@@ -31,6 +31,7 @@ local function record(action)
    trace=boundary();entry.redispatch=trace
    run.proof.redispatch={freshAction=action~=run.firstAction,
     readerCompleted=run.proof.reading.trace.performFinish==1}
+   if run.volume then run.proof.redispatch.volumeCompleted=run.proof.volume.trace.performFinish==1 end
   end
   assert(not trace.seen,'Neat keep transfer was recreated or retried')
   trace.seen=true
@@ -42,6 +43,38 @@ local function record(action)
 end
 function M.event(action,stage,succeeded)
  if not run then return end
+ if run.volume then
+  local proof=run.proof.volume
+  proof.sameTile=proof.sameTile and run.player:getSquare()==run.volumeSquare
+  if stage=='starts'and(action.Type=='ISWalkToTimedAction'or action.Type=='ISPathFindAction'or action.Type=='ISWalkToTimedActionF')then
+   proof.walkingStarts=proof.walkingStarts+1
+  end
+  if action==run.volume or action==run.volumeApproach then
+   local isVolume=action==run.volume
+   if isVolume then
+    local trace=proof.trace;trace[stage]=trace[stage]+1
+    if stage=='performFinish'or stage=='stopFinish'then trace.succeeded=trace.succeeded and succeeded==true end
+   elseif stage=='starts'then proof.approach.starts=proof.approach.starts+1 end
+   if stage=='starts'then
+    run.proof.order[#run.proof.order+1]=isVolume and'volume'or'approach'
+    if isVolume then
+     proof.observedVolume=action.deviceData:getDeviceVolume()
+     proof.sameToken=action.toolkitQueueOperation==run.volumeToken
+     proof.sameAction=action.device==run.state.tv and action.deviceData==run.state.tv:getDeviceData()
+      and action.secondaryItem==run.ids.volume.target and action.mode=='SetVolume'
+    else
+     proof.approach.sameAction=action.toolkitQueueCommand==run.volumeApproachRecord
+      and action.addActionsFunction==run.volumeApproachResolver and action.args==run.volumeApproachArgs
+     proof.approach.sameToken=action.toolkitQueueOperation==run.volumeToken
+    end
+   end
+   if isVolume and stage=='performBegin'then
+    assert(action.action,'Neat tail SetVolume has no allocated native action at perform')
+    proof.producerUnchanged=RWMVolume.onVolumeChange==run.volumeProducer
+   end
+   return
+  end
+ end
  if action==run.reader then
   if stage=='starts'then run.proof.order[#run.proof.order+1]='reader' end
   if run.moving then
@@ -106,7 +139,7 @@ local function drag(q,action,reader)
   if not row.header and row.item==action then source,sourceIndex=row,i end
   if not row.header and row.item==reader then target,targetIndex=row,i end
  end
- assert(source and target and q.queue[#q.queue]==reader,'Neat move exact source or last reader row absent')
+ assert(source and target and q.queue[#q.queue]==reader,'Neat move exact source or final operation row absent')
  list:setYScroll(0)
  local x,y=30,list:topOfItem(sourceIndex)+source.height/2
  assert(list:rowUnderMouse(x,y)==source,'Neat move source row geometry differs')
@@ -123,12 +156,17 @@ local function drag(q,action,reader)
  list:onMouseUp(x,y)
  local accepted=drop and(q.toolkitCancel==action or run.records[action].trace.stopBegin==1)
  list.getMouseX,list.getMouseY=getX,getY
- return {source='ActionQueuePanel.row',header=false,target='last-reader',after=true,
+ return {source='ActionQueuePanel.row',header=false,target=run.volume and'last-operation'or'last-reader',after=true,
   pressCaptured=captured,releaseAccepted=accepted==true,rejected=not captured}
 end
 function M.tick(q,actions,boundaries)
  if not run then return end
  local current=q.current;local proof=run.proof
+ if run.volume then
+  proof.volume.sameTile=proof.volume.sameTile and run.player:getSquare()==run.volumeSquare
+  -- Admission counts even if a waiting transfer never reaches native start.
+  for _,action in ipairs(q.queue)do record(action)end
+ end
  if current and current.Type=='ISInventoryTransferAction'then record(current)end
  if proof.click or proof.move then
   if not isClient()then
@@ -183,8 +221,54 @@ function M.tick(q,actions,boundaries)
   proof.reading={id=book:getID(),kind=book:getFullType(),title=book:getName(),skill=book:getSkillTrained(),
    recipes=recipes and recipes:size()or 0,root=true,initialPages=book:getAlreadyReadPages(),total=book:getNumberOfPages(),
    minutesPerPage=run.reader.minutesPerPage,maxTime=run.reader.maxTime,trace=boundary()}
-  proof.move=drag(q,current,run.reader)
+  if run.ids.case=='neat-move-active-return-tail'then
+   local Toolkit=PZSurvivorToolkit
+   require 'RadioCom/RadioWindowModules/RWMMergedTV'
+   assert(Toolkit.ActionQueueOperations.installVolumeProducer(),'Neat tail native RWM volume producer unavailable')
+   local source=require 'PZSurvivorToolkit/SourceProof'
+   assert(source.closure(RWMVolume.onVolumeChange,'ActionQueueOperations.lua')
+    and source.closure(ISRadioAction.new,'ISRadioAction.lua'),'Neat tail native volume source changed')
+   run.volumeProducer=RWMVolume.onVolumeChange
+   local widget=RWMMergedTV:new(-1000,-1000,300,100);widget:initialise();widget:instantiate()
+   assert(widget:readFromObject(run.player,run.state.tv,run.state.tv:getDeviceData(),'IsoObject'))
+   local beforeVolume=#q.queue
+   widget.volumeBar.onVolumeChange(widget,run.ids.volume.target*widget.volumeBar:getVolumeSteps())
+   local approach,volume=q.queue[beforeVolume+1],q.queue[beforeVolume+2]
+   assert(#q.queue==beforeVolume+2 and approach and volume and volume.Type=='ISRadioAction'
+    and volume.device==run.state.tv and volume.mode=='SetVolume'
+    and approach.Type=='ISQueueActionsAction'and approach.toolkitQueueApproach==true
+    and Toolkit.ActionQueueApproach.isAction(approach)
+    and source.closure(ISQueueActionsAction.new,'ISQueueActionsAction.lua')
+    and source.closure(approach.addActionsFunction,'ActionQueueApproach.lua')
+    and source.closure(approach.start,'ActionQueueOperations.lua')
+    and approach.toolkitQueueOperation==volume.toolkitQueueOperation
+    and not approach.action and not approach:isStarted(),'Neat tail native owned approach/volume pair differs')
+   assert(volume.deviceData==run.state.tv:getDeviceData()and volume.secondaryItem==run.ids.volume.target
+    and volume.maxTime==30 and not volume.action and not volume:isStarted()
+    and volume.deviceData:getIsTurnedOn()and volume.deviceData:getDeviceVolume()==run.ids.volume.initial,
+    'Neat tail pending fixed powered TV setter differs')
+   run.volumeSquare=run.player:getSquare()
+   local here,target=run.volumeSquare,run.state.tv:getSquare()
+   assert(here:getZ()==target:getZ()and math.abs(here:getX()-target:getX())+math.abs(here:getY()-target:getY())==1,
+    'Neat tail TV is not adjacent')
+   run.volume,run.volumeApproach=volume,approach
+   run.volumeToken=assert(volume.toolkitQueueOperation)
+   assert(run.volumeToken~=token and run.volumeToken~=run.reader.toolkitQueueOperation,
+    'Neat tail independent operations joined')
+   run.volumeApproachRecord=approach.toolkitQueueCommand
+   run.volumeApproachResolver,run.volumeApproachArgs=approach.addActionsFunction,approach.args
+   proof.volume={producer='RWMVolume.onVolumeChange',sourceBound=true,nativeDuration=volume.maxTime,
+    pendingAtMove=true,trace=boundary(),sameTile=true,walkingStarts=0,
+    approach={sourceBound=true,pendingAtMove=true,originalIndex=beforeVolume+1,volumeIndex=beforeVolume+2,starts=0}}
+  end
+  proof.move=drag(q,current,run.volume or run.reader)
  else proof.click=click(q,current)end
+ if run.volume then
+  proof.volume.pendingRetained=q:indexOf(run.volume)~=-1 and q:indexOf(run.volumeApproach)~=-1
+   and run.volume.toolkitQueueOperation==run.volumeToken and run.volumeApproach.toolkitQueueOperation==run.volumeToken
+   and not run.volume.action and not run.volume:isStarted()and not run.volumeApproach.action and not run.volumeApproach:isStarted()
+  assert(proof.volume.pendingRetained,'Neat tail move disturbed the pending TV operation')
+ end
  local gesture=proof.move or proof.click
  if isClient()then
   assert(not gesture.pressCaptured and gesture.rejected and not gesture.releaseAccepted,
@@ -204,9 +288,38 @@ function M.finish()
  assert(run and(run.proof.click or run.proof.move),'Neat keep active return checkpoint absent')
  if run.moving then
   local proof=run.proof
+  if run.volume then
+   local volume=proof.volume
+   assert(volume.sameAction and volume.sameToken and volume.approach.sameAction and volume.approach.sameToken
+    and volume.sameTile and volume.walkingStarts==0 and volume.trace.performFinish==1
+    and volume.approach.starts==1 and run.state.tv:getDeviceData():getDeviceVolume()==run.ids.volume.target,
+    'Neat tail native TV operation identity, lifecycle, position or effect differs')
+   volume.finalVolume=run.state.tv:getDeviceData():getDeviceVolume()
+  end
+  if run.volume and isClient()and run.firstJob.index==2 then
+   local job=run.firstJob
+   local worker=require 'Neat_Crafting/NC_VanillaInputTransfer'
+   assert(worker.activeReturnJobs[run.player]==nil and #job.entries==2 and not job.pending
+    and job.completed==1 and job.unresolved==0 and job.skipped==0 and job.busyTicks==900 and job.prepareTicks==0,
+    'Neat tail Host worker did not retire at the exact stock busy timeout')
+   local entry=job.entries[2];local root=run.state.root
+   local item=assert(root:getItemById(entry.itemId));local origin=NC_ReturnToPlace.getSavedContainerOrigin(item)
+   local bag=assert(entry.originalContainer:getContainingItem())
+   local trace
+   for _,transfer in ipairs(proof.transfers)do if transfer.id==entry.itemId then trace=transfer.putback end end
+   assert(item:getContainer()==root and origin and origin.version==1 and origin.kind=='bag'and origin.bagId==bag:getID()
+    and NC_ReturnToPlace.resolveOriginalContainer(run.player,item,origin)==entry.originalContainer
+    and trace and not trace.seen and trace.starts==0,
+    'Neat tail Host sibling lost its exact root item, original manual endpoint or unadmitted state')
+   proof.timeout={worker={entries=#job.entries,index=job.index,completed=job.completed,unresolved=job.unresolved,
+    skipped=job.skipped,busyTicks=job.busyTicks,prepareTicks=job.prepareTicks,pending=false,retired=true},
+    sibling={id=item:getID(),bag=bag:getID(),root=true,origin={version=origin.version,kind=origin.kind,bagId=origin.bagId},
+     resolvedOriginal=true,noNative=true}}
+  end
   if not isClient()then
    assert(proof.redispatch and proof.redispatch.sameJob and proof.redispatch.sameEntry
-    and proof.redispatch.freshAction and proof.redispatch.freshNative and proof.redispatch.readerCompleted,
+    and proof.redispatch.freshAction and proof.redispatch.freshNative and proof.redispatch.readerCompleted
+    and(not run.volume or proof.redispatch.volumeCompleted),
     'Neat move did not naturally redispatch the same stock entry after reading')
   end
  end
