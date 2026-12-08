@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.112
+
+- Share inventory refresh and selection handling across categories, filters, retained items, Better Containers pins and Smart Deposit feedback.
+- Apply retained and pinned row priority together while preserving the selected item and Shift-selection anchor in both CleanUI modes.
+
 ### 0.2.111
 
 - Use one inventory refresh path for preparing drag selection, sorting stacks and restoring the Shift-selection anchor in the native and CleanUI panes.
