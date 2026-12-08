@@ -1,5 +1,6 @@
 require "PZSurvivorToolkit/Settings"
 require "PZSurvivorToolkit/TVDeviceResolver"
+local Identity = require "PZSurvivorToolkit/TVRadioIdentity"
 
 local Toolkit = PZSurvivorToolkit
 local TVRadio = {}
@@ -141,13 +142,17 @@ local function install()
     local activate, prerender, outside, read, clear = class.activate, class.prerender,
         class.onMouseDownOutside, class.readFromObject, class.clear
     local resolver = Toolkit.TVDeviceResolver
+    local identity = Identity and Identity.build(class, resolver)
     class.clear = function(self, ...)
         self._toolkitRadioBinding = nil
         return clear(self, ...)
     end
     class.readFromObject = function(self, player, device)
         self._toolkitRadioBinding = nil
-        local result, binding, data = resolver.call(device, nil, read, self, player, device)
+        local fullType, binding, data = resolver.resolve(device)
+        local result
+        if identity and fullType then result = identity.read(self, fullType, player, device)
+        else result = read(self, player, device) end
         -- Upstream read clears the old binding itself. Publish only after it succeeds
         -- and still owns the intended device; rejected/failed/reentrant reads stay uncached.
         if data and self.player == player and self.device == device and self.deviceData == data
@@ -163,7 +168,10 @@ local function install()
     end
     class.prerender = function(self, ...)
         local device, player, previous = self.device, self.player, self._toolkitRadioBinding
-        local result, binding, data = resolver.call(device, previous, prerender, self, ...)
+        local fullType, binding, data = resolver.resolve(device, previous)
+        local result
+        if identity and fullType then result = identity.render(self, fullType, ...)
+        else result = prerender(self, ...) end
         if self._toolkitRadioBinding == previous then
             self._toolkitRadioBinding = data and self.device == device and self.player == player
                 and self.deviceData == data and binding or nil

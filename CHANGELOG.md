@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.110
+
+- Select TV & Radio ReInvented panels, backgrounds and VHS/CD controls by device type, even when two devices share a display name. Other item names remain translated while the radio window draws.
+
 ### 0.2.109
 
 - Keep Survivor Wishlist lists and highlights current when replies arrive late. Restore editing after a successful resync without resending the edit that timed out.

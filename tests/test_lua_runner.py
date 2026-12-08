@@ -231,12 +231,16 @@ class LuaRunner(unittest.TestCase):
         source.parent.mkdir(parents=True)
         source.write_text("upstream TV")
         (source.parent.parent / "ISRadioWindow.lua").write_text("native window")
+        modules = ("Radio", "CarRadio", "HAM", "WalkieTalkie")
+        for module in modules:
+            (source.parent / ("RWMMerged" + module + ".lua")).write_text(module)
         self.invoke("--test", "test_tv_controls", "--tv-source", str(source),
                     "--native-mod-options", "/nonexistent/unrelated-options.lua")
         self.assertEqual(self.executions, [("test_tv_controls.lua",
                          {"ProjectRoot": str(self.root), "NativeQuartermasterLuaRoot": self.owned_root,
                           "TVSource": "upstream TV",
-                          "NativeTVWindowSource": "native window"})])
+                          "NativeTVWindowSource": "native window",
+                          **{module + "Source": module for module in modules}})])
 
     def test_unrelated_source_paths_do_not_block_any_test_group(self):
         options = ("--medicine-framework-source", "--mpff-source", "--bc-filter-source",

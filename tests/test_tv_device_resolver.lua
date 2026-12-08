@@ -152,38 +152,31 @@ test("held, furniture and vehicle paths retain identity without floor bindings",
     equal(resolver.fullType(nil), nil)
 end)
 
-test("EN/RU callbacks restore translation scope, preserve results and expose current data", function()
+test("resolution exposes identity and current data without changing any translation", function()
     for _, language in ipairs({"EN", "RU"}) do
         getItemNameFromFullType = function(fullType) return language .. ":" .. fullType end
         local translated = getItemNameFromFullType
         local f = fixture()
-        local result, binding, data = resolver.call(f.device, nil, function(argument)
-            equal(argument, "argument"); equal(getItemNameFromFullType("Base.RadioRed"), "personal radio")
-            return "result", "discarded result"
-        end, "argument")
-        equal(result, "result"); assert(binding); equal(data, f.data)
+        local fullType, binding, data = resolver.resolve(f.device)
+        equal(fullType, "Base.RadioRed"); assert(binding); equal(data, f.data)
         equal(getItemNameFromFullType, translated)
-        assert(not pcall(resolver.call, f.device, binding, function() error("callback failed") end))
-        equal(getItemNameFromFullType, translated, "throwing callbacks must restore translations")
+        equal(getItemNameFromFullType("Base.RadioRed"), language .. ":Base.RadioRed")
+        equal(getItemNameFromFullType("Base.TvBlack"), language .. ":Base.TvBlack")
         local replacement = {getDeviceName = function() return "replacement data" end}
         f.data = replacement
-        local _, _, currentData = resolver.call(f.device, binding, function()
-            equal(getItemNameFromFullType("Base.RadioRed"), "replacement data")
-        end)
-        equal(currentData, replacement)
+        local currentType, currentBinding, currentData = resolver.resolve(f.device, binding)
+        equal(currentType, fullType); equal(currentBinding, binding); equal(currentData, replacement)
     end
 end)
 
-test("unresolved devices and missing data delegate callbacks without changing translations", function()
+test("unresolved devices and missing data produce no resolved context", function()
     local translated = getItemNameFromFullType
     local f = fixture()
     f.data = nil
-    local result, _, data = resolver.call(f.device, nil, function()
-        equal(getItemNameFromFullType, translated)
-        return "no data"
-    end)
-    equal(result, "no data"); equal(data, nil)
-    equal(resolver.call(nil, nil, function(value) return value end, "no device"), "no device")
+    local fullType, binding, data = resolver.resolve(f.device)
+    equal(fullType, nil); equal(binding, nil); equal(data, nil)
+    equal(resolver.resolve(nil), nil)
+    equal(resolver.resolve({classes = {}}), nil)
     equal(getItemNameFromFullType, translated)
 end)
 

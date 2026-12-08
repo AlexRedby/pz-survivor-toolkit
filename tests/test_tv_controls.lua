@@ -5,14 +5,37 @@ end
 local function equal(actual, expected, message)
     assert(actual == expected, (message or "VHS values differ") .. ": " .. tostring(actual) .. " ~= " .. tostring(expected))
 end
+local function toolkitRequire(name)
+    local file = name:match("^PZSurvivorToolkit/(TVDeviceResolver)$")
+        or name:match("^PZSurvivorToolkit/(TVRadioIdentity)$")
+    if file then return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/" .. file .. ".lua") end
+    if name == "PZSurvivorToolkit/SourceProof" then
+        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua")
+    end
+end
+getFilenameOfClosure = function(callback) return debug.getinfo(callback, "S").source:gsub("^@", "") end
+local function sourceReader(source)
+    if not source then return end
+    local lines = {}
+    for line in (source .. (source:sub(-1) == "\n" and "" or "\n")):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = line:gsub("\r$", "")
+    end
+    local index = 0
+    return {readLine = function() index = index + 1; return lines[index] end, close = function() end}
+end
+local stockSources = function()
+    return {ISRadioWindow = NativeTVWindowSource, RWMMergedTV = TVSource,
+        RWMMergedRadio = RadioSource, RWMMergedCarRadio = CarRadioSource,
+        RWMMergedHAM = HAMSource, RWMMergedWalkieTalkie = WalkieTalkieSource}
+end
+getModFileReader = function(mod, path, create)
+    equal(mod, "TVRadio_ReInvented"); equal(create, false)
+    return sourceReader(stockSources()[path:match("([^/]+)%.lua$")])
+end
 local function setup(active)
     local w = {enabled = true, active = active ~= false, refreshes = 0, reachable = {}, queue = {},
         transfers = {}, walks = {}, steps = {}, nativeCalls = {}, menus = {}, children = {}}
-    require = function(name)
-        if name == "PZSurvivorToolkit/TVDeviceResolver" then
-            return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/TVDeviceResolver.lua")
-        end
-    end
+    require = toolkitRequire
     PZSurvivorToolkit = {Settings = {improveVHSControls = function() return w.enabled end,
         keepMediaWindowOpen = function() return false end}}
     Events = {OnGameStart = {Add = function(fn) w.install = fn end}}
@@ -145,7 +168,7 @@ local function setup(active)
         panel.slotVHS.tooltip = "native tooltip"
         return "native children"
     end
-    if TVSource then assert(loadstring(TVSource))() end
+    if TVSource then assert(loadstring(TVSource, "@RWMMergedTV.lua"))() end
     -- Video initialisation is registered by upstream before the adapter, but not needed here.
     ISRadioWindow = {instances = {}, instancesIso = {}, activate = function() end,
         prerender = function() end, onMouseDownOutside = function() end}
@@ -358,11 +381,7 @@ end)
 if NativeTVWindowSource then
     test("base TV window resolves EN/RU identities and retains controller, range and close lifecycle", function()
         local active, keepOpen, language = false, true, "EN"
-        require = function(name)
-            if name == "PZSurvivorToolkit/TVDeviceResolver" then
-                return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/TVDeviceResolver.lua")
-            end
-        end
+        require = toolkitRequire
         PZSurvivorToolkit = {Settings = {improveVHSControls = function() return false end,
             keepMediaWindowOpen = function() return keepOpen end}}
         local start, equipPrimary, equipSecondary
@@ -374,14 +393,22 @@ if NativeTVWindowSource then
         getTextManager = function() return {getFontHeight = function() return 14 end, MeasureStringX = function() return 50 end} end
         getText = function(key) return key end
         UIFont = {Small = 1, Large = 2}
-        getItemNameFromFullType = function(itemType) return language .. ":" .. itemType end
+        getItemNameFromFullType = function(itemType)
+            if itemType == "Base.TvBlack" or itemType == "Base.TvAntique"
+                or itemType == "Base.RadioRed" or itemType == "Base.RadioBlack" then return language .. ":collision" end
+            return language .. ":" .. itemType
+        end
         local translatedName = getItemNameFromFullType
+        local function checkTranslations()
+            equal(getItemNameFromFullType, translatedName, "callbacks must observe the original global")
+            equal(getItemNameFromFullType("Base.Hammer"), language .. ":Base.Hammer", "other item translations must remain usable inside callbacks")
+        end
         local closed, parentRenders, focus, draw
         ISCollapsableWindow = {derive = function(self) return setmetatable({}, {__index = self}) end,
             close = function() closed = true end, update = function() end,
             prerender = function() parentRenders = (parentRenders or 0) + 1 end}
         ISUIElement = {stayOnSplitScreen = function() end}
-        assert(loadstring(NativeTVWindowSource))()
+        assert(loadstring(NativeTVWindowSource, "@ISRadioWindow.lua"))()
         local nativeRead, nativeRender = ISRadioWindow.readFromObject, ISRadioWindow.prerender
         local nativeClose, nativeUpdate, nativeInput = ISRadioWindow.close, ISRadioWindow.update, ISRadioWindow.onJoypadDown
         RWMMergedTV = nil
@@ -403,7 +430,9 @@ if NativeTVWindowSource then
             window.modules[i] = {enabled = false, element = {subpanel = controls,
                 setVisible = function(self, visible) self.visible = visible end,
                 clear = function(self) self.cleared = true end,
-                readFromObject = function(self, player, device, data, kind) self.read = {player, device, data, kind} end}}
+                readFromObject = function(self, player, device, data, kind)
+                    checkTranslations(); self.read = {player, device, data, kind}
+                end}}
         end
         window.closeButton = {setVisible = function(self, visible) self.visible = visible end,
             setX = function() end, setY = function() end, bringToTop = function() end, getWidth = function() return 18 end}
@@ -415,7 +444,7 @@ if NativeTVWindowSource then
         function window:setHeight(value) self.height = value end
         function window:getWidth() return self.width end
         function window:titleBarHeight() return 18 end
-        function window:drawTexture(texture) draw = texture end
+        function window:drawTexture(texture) checkTranslations(); draw = texture end
         Joypad = {AButton = 1, BButton = 2, RBumper = 3}
         JoypadState = {players = {}}
         local origin = {setVisible = function(self, value) self.visible = value end}
@@ -446,7 +475,7 @@ if NativeTVWindowSource then
             for i = 1, 6 do equal(window.modules[i].enabled, i == module) end
             window:prerender(); equal(draw, texture)
             equal(window.title, object:getDeviceData():getDeviceName(), "display title must remain native")
-            equal(getItemNameFromFullType, translatedName, "translation getter must be restored")
+            equal(getItemNameFromFullType, translatedName, "translation getter must stay unchanged")
         end
         for _, lang in ipairs({"EN", "RU"}) do
             language = lang
@@ -523,13 +552,13 @@ if NativeTVWindowSource then
             module.readFromObject = function() error("read fixture error") end
             assert(not pcall(window.readFromObject, window, player, floor))
             equal(window._toolkitRadioBinding, nil, "failed upstream reads must not retain a binding")
-            equal(getItemNameFromFullType, translatedName, "failed upstream reads must restore translations")
+            equal(getItemNameFromFullType, translatedName, "failed upstream reads must retain translations")
             module.readFromObject = readModule
             window:readFromObject(player, floor)
             local drawTexture = window.drawTexture
             window.drawTexture = function() error("render fixture error") end
             assert(not pcall(window.prerender, window))
-            equal(getItemNameFromFullType, translatedName, "failed upstream renders must restore translations")
+            equal(getItemNameFromFullType, translatedName, "failed upstream renders must retain translations")
             window.drawTexture = function(self)
                 self:clear()
             end
@@ -597,30 +626,113 @@ if NativeTVWindowSource then
         equal(closed, true); equal(window.device, nil); equal(focus, nil); equal(data.on, false)
         assert(parentRenders > 0)
         local resolver = PZSurvivorToolkit.TVDeviceResolver
-        assert(not pcall(resolver.call, held, nil, function() error("fixture error") end))
-        equal(getItemNameFromFullType, translatedName, "translation getter must restore on failure")
-        if TVSource then
-            RWMPanel.readFromObject = function(panel, p, object, d, kind)
-                panel.player, panel.device, panel.deviceData, panel.deviceType = p, object, d, kind
-                return true
-            end
-            assert(loadstring(TVSource))()
-            for _, itemType in ipairs({"Base.TvAntique", "Base.TvBlack"}) do
-                local object, d = device(itemType, "InventoryItem")
-                d.getDeviceVolume = function() return 0.5 end
-                d.getChannel = function() return 200 end
-                d.getDevicePresets = function() return {getPresets = function() return list({{getFrequency = function() return 200 end}}) end} end
-                local slot = {setVisible = function(self, value) self.visible = value end}
-                local panel = {slotVHS = slot, playMediaButton = slot,
-                    volumeBar = {setVolume = function() end, getVolumeSteps = function() return 10 end}}
-                resolver.call(object, nil, RWMMergedTV.readFromObject, panel, player, object, d, "InventoryItem")
-                equal(panel.canMedia, itemType ~= "Base.TvAntique")
-                equal(slot.visible, panel.canMedia)
-                equal(getItemNameFromFullType, translatedName)
-            end
-        end
+        equal(resolver.resolve(held), "Base.RadioRed")
+        equal(getItemNameFromFullType, translatedName, "resolution must retain the translation getter")
         print("PASS TV identity: EN/RU, held/floor/furniture/fallback/vehicle, unknown type and controller/range lifecycle")
     end)
+    if TVSource and RadioSource and CarRadioSource and HAMSource and WalkieTalkieSource then
+        test("reviewed stock modules retain TV/CD capability and callbacks retain translations", function()
+            require = toolkitRequire
+            PZSurvivorToolkit = {Settings = {}}
+            local language = "EN"
+            getItemNameFromFullType = function(itemType) return language .. ":collision" end
+            local translated = getItemNameFromFullType
+            local function translations()
+                equal(getItemNameFromFullType, translated)
+                equal(getItemNameFromFullType("Base.Hammer"), language .. ":collision")
+            end
+            RWMPanel = {derive = function(self) return setmetatable({}, {__index = self}) end,
+                readFromObject = function(self, player, device, data, kind)
+                    translations()
+                    self.player, self.device, self.deviceData, self.deviceType = player, device, data, kind
+                    return true
+                end}
+            for name, source in pairs(stockSources()) do
+                assert(loadstring(source, "@" .. name .. ".lua"))()
+            end
+            local resolver = toolkitRequire("PZSurvivorToolkit/TVDeviceResolver")
+            local adapter = toolkitRequire("PZSurvivorToolkit/TVRadioIdentity")
+            local identity = assert(adapter.build(ISRadioWindow, resolver))
+            local function slot() return {setVisible = function(self, visible) translations(); self.visible = visible end} end
+            local function panel(class)
+                return setmetatable({tuneWheel = {}, slotVHS = slot(), slotCD = slot(), playMediaButton = slot(),
+                    volumeBar = {setVolume = function() end, getVolumeSteps = function() return 10 end},
+                    setVisible = function() translations() end, clear = function() end}, {__index = class})
+            end
+            local window = {modules = {}, clear = ISRadioWindow.clear}
+            for i, class in ipairs({RWMMergedTV, RWMMergedCarRadio, RWMMergedRadio, {}, RWMMergedWalkieTalkie, RWMMergedHAM}) do
+                window.modules[i] = {enabled = false, element = panel(class)}
+            end
+            local presets = list({{getFrequency = function() return 200 end, getName = function() return "preset" end}})
+            local data = {getDeviceName = function() return "custom device name" end,
+                getDeviceVolume = function() return 0.5 end, getIsTurnedOn = function() return true end,
+                getChannel = function() return 200 end, getMinChannelRange = function() return 100 end,
+                getMaxChannelRange = function() return 1000 end,
+                getDevicePresets = function() return {getPresets = function() return presets end} end}
+            local itemType
+            local item = {classes = {InventoryItem = true}, getFullType = function() return itemType end}
+            local object = {classes = {Radio = true, InventoryItem = true}, getDeviceData = function() return data end,
+                getFullType = item.getFullType, getInventoryItem = function() return item end}
+            for _, lang in ipairs({"EN", "RU"}) do
+                language = lang
+                for _, case in ipairs({{"Base.TvAntique", 1, false}, {"Base.TvBlack", 1, true},
+                    {"Base.RadioRed", 3, true}, {"Base.RadioBlack", 3, false},
+                    {"Base.ManPackRadio", 5, false}, {"Base.HamRadio1", 6, false}}) do
+                    itemType = case[1]
+                    identity.read(window, itemType, {}, object)
+                    local element = window.modules[case[2]].element
+                    equal(element.playMediaButton.visible, case[3], case[1] .. " media controls")
+                    if element.canMedia ~= nil then equal(element.canMedia, case[3]) end
+                    translations()
+                end
+                object.classes = {VehiclePart = true}
+                for _, carType in ipairs({"Base.RadioRed", "Base.RadioBlack"}) do
+                    itemType = carType
+                    identity.read(window, itemType, {}, object)
+                    equal(window.modules[2].element.canMedia, itemType == "Base.RadioRed")
+                end
+                object.classes = {Radio = true, InventoryItem = true}
+            end
+            -- Replaced methods keep their own behavior even when their owner has a reviewed file.
+            local original = RWMMergedTV.readFromObject
+            local customCalls = 0
+            RWMMergedTV.readFromObject = function() translations(); customCalls = customCalls + 1 end
+            local custom = assert(toolkitRequire("PZSurvivorToolkit/TVRadioIdentity").build(ISRadioWindow, resolver))
+            custom.read(window, "Base.TvAntique", {}, object)
+            equal(customCalls, 1, "unreviewed module callback must remain in control")
+            RWMMergedTV.readFromObject = original
+            local reader = getModFileReader
+            getModFileReader = function(mod, path, create)
+                if path:match("ISRadioWindow%.lua$") then return sourceReader(NativeTVWindowSource .. "\n-- changed provider") end
+                return reader(mod, path, create)
+            end
+            equal(toolkitRequire("PZSurvivorToolkit/TVRadioIdentity").build(ISRadioWindow, resolver), nil,
+                "changed provider must reject identity adaptation")
+            getModFileReader = function() return nil end
+            equal(toolkitRequire("PZSurvivorToolkit/TVRadioIdentity").build(ISRadioWindow, resolver), nil,
+                "missing provider must reject identity adaptation")
+            getModFileReader = reader
+            assert(loadstring(TVSource, "@RWMMergedTV.lua"))()
+            local stockTVRead = RWMMergedTV.readFromObject
+            getModFileReader = function(mod, path, create)
+                if path:match("RWMMergedTV%.lua$") then return sourceReader(TVSource .. "\n-- changed module") end
+                return reader(mod, path, create)
+            end
+            assert(adapter.build(ISRadioWindow, resolver))
+            equal(RWMMergedTV.readFromObject, stockTVRead, "changed module provider must retain its stock callback")
+            itemType = "Base.TvAntique"
+            local unreviewed = panel(RWMMergedTV)
+            unreviewed:readFromObject({}, object, data, "InventoryItem")
+            equal(unreviewed.canMedia, true, "unreviewed module must retain its original name comparison")
+            translations()
+            getModFileReader = reader
+            local nativeRead = ISRadioWindow.readFromObject
+            ISRadioWindow.readFromObject = function() end
+            equal(toolkitRequire("PZSurvivorToolkit/TVRadioIdentity").build(ISRadioWindow, resolver), nil,
+                "foreign window method must reject identity adaptation")
+            ISRadioWindow.readFromObject = nativeRead
+        end)
+    end
 end
 
 print("Passed " .. count .. " VHS controls tests" .. (NativeDropBoxSource and " (native drag parser)" or " (drag dispatch double)") .. ".")

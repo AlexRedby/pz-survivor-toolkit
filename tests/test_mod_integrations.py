@@ -31,6 +31,8 @@ class ModIntegrations(unittest.TestCase):
         self.tv = self.root / 'TVRadio_ReInvented/common/media/lua/client/RadioCom/RadioWindowModules/RWMMergedTV.lua'
         self.write(self.tv, 'upstream TV')
         self.write(self.tv.parent.parent / 'ISRadioWindow.lua', 'upstream window')
+        for name in ('Radio', 'CarRadio', 'HAM', 'WalkieTalkie'):
+            self.write(self.tv.parent / ('RWMMerged' + name + '.lua'), 'upstream ' + name)
         self.lock = self.root / 'pack.json'
 
     def write(self, path, text):
@@ -97,6 +99,14 @@ class ModIntegrations(unittest.TestCase):
 
     def lock_sources(self):
         pack.create(self.root, self.lock, self.game)
+
+    def test_tv_controls_bind_stock_window_and_all_identity_sensitive_modules(self):
+        self.lock_sources()
+        args, _ = self.configure(requested=['test_tv_controls.lua'])
+        self.assertEqual({'TVSource': 'upstream TV', 'NativeTVWindowSource': 'upstream window',
+                          **{name + 'Source': 'upstream ' + name
+                             for name in ('Radio', 'CarRadio', 'HAM', 'WalkieTalkie')}},
+                         self.bound(args, 'test_tv_controls.lua'))
 
     def test_borrowing_composition_locks_native_and_toolkit_without_external_restoration(self):
         self.select('PZSurvivorToolkit', 'Toolkit/42')

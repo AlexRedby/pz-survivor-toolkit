@@ -51,19 +51,10 @@ function Resolver.fullType(device, binding)
     if instanceof(device, "IsoRadio") then return "Base.RadioMakeShift" end
 end
 
-function Resolver.call(device, binding, fn, ...)
+function Resolver.resolve(device, binding)
     local fullType, resolved = Resolver.fullType(device, binding)
     local data = fullType and device:getDeviceData()
-    if not fullType or not data then return fn(...), nil, nil end
-    local original, name = getItemNameFromFullType, data:getDeviceName()
-    -- Upstream only compares item names in these calls; use identity, then restore translations.
-    getItemNameFromFullType = function(itemType)
-        if itemType == fullType then return name end
-    end
-    local ok, result = pcall(fn, ...)
-    getItemNameFromFullType = original
-    if not ok then error(result) end
-    return result, resolved, data
+    if data then return fullType, resolved, data end
 end
 
 return Resolver
