@@ -15,12 +15,16 @@ import zombie.gameStates.ChooseGameInfo;
 
 /** Amend the reviewed compiler input, preserving Workshop files and the original renderer. */
 public final class CleanUIFoodAge {
-    public static final String INPUT_SHA256 = "34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a";
-    public static final String OUTPUT_SHA256 = "d38245619889bc1787746a02e00c85f8618b216fc82652a94b49337a24761aba";
+    public static final String INPUT_SHA256 = "e45fec52f1a26f4be6e5cb9438913f4aba5ffa832ff29718d961942558216258";
+    public static final String OUTPUT_SHA256 = "764e7f3039def8dc36136ced0f40b5606c812a27950921e881b9f0b15fe2f545";
     public static final String TARGET = "media/lua/client/ISUI/ISInventoryPane.lua";
     public static final String VANILLA_TARGET = "media/lua/client/CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua";
-    public static final String VANILLA_INPUT_SHA256 = "7cec73702f1635d9a02b1f0c41ddc8e0502ef7f52e5a950ebbff57451f368b21";
-    public static final String VANILLA_OUTPUT_SHA256 = "f47c291d0d54715cd611b85305f944da78ff8d5071abae542e87d838824562f3";
+    public static final String VANILLA_INPUT_SHA256 = "10d7793967755817b34251faa95eb36a96758d89bccec6ecd95debf679c818bc";
+    public static final String VANILLA_OUTPUT_SHA256 = "f5e2ab31dbcf30930a366ebfcb44e959e5d8d12d635e863dd50e79d0dc4ae87b";
+    private static final String PREVIOUS_INPUT_SHA256 = "34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a";
+    private static final String PREVIOUS_OUTPUT_SHA256 = "d38245619889bc1787746a02e00c85f8618b216fc82652a94b49337a24761aba";
+    private static final String PREVIOUS_VANILLA_INPUT_SHA256 = "7cec73702f1635d9a02b1f0c41ddc8e0502ef7f52e5a950ebbff57451f368b21";
+    private static final String PREVIOUS_VANILLA_OUTPUT_SHA256 = "f47c291d0d54715cd611b85305f944da78ff8d5071abae542e87d838824562f3";
     private static final int MAX_SOURCE_CHARS = 1024 * 1024;
     public static final boolean SUPPORTED =
         BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
@@ -87,7 +91,10 @@ public final class CleanUIFoodAge {
     public static String transformSource(String target, String source) {
         if (source == null) return null;
         if (VANILLA_TARGET.equals(target)) return transformVanillaSource(source);
-        if (!TARGET.equals(target) || !INPUT_SHA256.equals(sha256(source))) return source;
+        if (!TARGET.equals(target)) return source;
+        String input = sha256(source);
+        boolean previous = PREVIOUS_INPUT_SHA256.equals(input);
+        if (!previous && !INPUT_SHA256.equals(input)) return source;
         String result = replaceOnce(source, "local CLEANUI_COLLAPSED_FOOD_AGE_UPDATE_LIMIT = 50\n", "");
         result = replaceOnce(result,
             "    -- Large collapsed food stacks used to update dozens of items every render, even off-screen.\n"
@@ -107,14 +114,18 @@ public final class CleanUIFoodAge {
             "\nlocal function CleanUI_truncateForWeightColumn(text, width, font)\n",
             "\nCleanUI_ToolkitFoodAge = {\n"
             + "    protocol = 1,\n"
-            + "    enhancedSourceSha256 = \"" + INPUT_SHA256 + "\",\n"
+            + "    enhancedSourceSha256 = \"" + input + "\",\n"
             + "    updateCollapsedStack = CleanUI_updateCollapsedFoodStackAge,\n"
             + "}\n\nlocal function CleanUI_truncateForWeightColumn(text, width, font)\n");
-        return result != null && OUTPUT_SHA256.equals(sha256(result)) ? result : source;
+        String expectedOutput = previous ? PREVIOUS_OUTPUT_SHA256 : OUTPUT_SHA256;
+        return result != null && expectedOutput.equals(sha256(result)) ? result : source;
     }
 
     private static String transformVanillaSource(String source) {
-        if (!VANILLA_INPUT_SHA256.equals(sha256(source))) return source;
+        String input = sha256(source);
+        boolean previous = PREVIOUS_VANILLA_INPUT_SHA256.equals(input);
+        if (!previous && !VANILLA_INPUT_SHA256.equals(input)) return source;
+        String enhancedInput = previous ? PREVIOUS_INPUT_SHA256 : INPUT_SHA256;
         String result = replaceOnce(source,
             "                    -- Update all food items in a collapsed stack so they separate when freshness changes.\n"
             + "                    for k3,v3 in ipairs(v.items) do\n"
@@ -123,7 +134,7 @@ public final class CleanUIFoodAge {
             "                    -- Preserve off-screen ageing while sharing CleanUI's one-second full-stack updater.\n"
             + "                    local foodAge = CleanUI_ToolkitFoodAge\n"
             + "                    if type(foodAge) == \"table\" and foodAge.protocol == 1\n"
-            + "                            and foodAge.enhancedSourceSha256 == \"" + INPUT_SHA256 + "\"\n"
+            + "                            and foodAge.enhancedSourceSha256 == \"" + enhancedInput + "\"\n"
             + "                            and type(foodAge.updateCollapsedStack) == \"function\" then\n"
             + "                        foodAge.updateCollapsedStack(v, true)\n"
             + "                    else\n"
@@ -132,7 +143,8 @@ public final class CleanUIFoodAge {
             + "                            v3:updateAge()\n"
             + "                        end\n"
             + "                    end\n");
-        return result != null && VANILLA_OUTPUT_SHA256.equals(sha256(result)) ? result : source;
+        String expectedOutput = previous ? PREVIOUS_VANILLA_OUTPUT_SHA256 : VANILLA_OUTPUT_SHA256;
+        return result != null && expectedOutput.equals(sha256(result)) ? result : source;
     }
 
     private static String replaceOnce(String source, String before, String after) {

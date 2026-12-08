@@ -9,7 +9,11 @@ SUITE = 'food-cooling'
 MARKER = '[FOOD_COOLING_TEST] '
 PHASES = ('powered-cooling', 'cold-to-ambient', 'ambient-to-cold', 'power-off-thaw')
 FOODS = ('chilled', 'frozen', 'control')
-ENHANCED_SOURCE_SHA256 = 'f5992aaebc4f629fd6ebb7b049be86a3e0995ea82276b23f22cf921a18bb7cc0'
+ENHANCED_SOURCE_SHA256 = 'e45fec52f1a26f4be6e5cb9438913f4aba5ffa832ff29718d961942558216258'
+REVIEWED_ENHANCED_SOURCES = (
+    ENHANCED_SOURCE_SHA256,
+    '34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a',
+)
 STACK_COUNTS = {'chilled': 199, 'frozen': 200, 'control': 1}
 
 
@@ -356,7 +360,7 @@ def verify(root, selection, catalog):
                                      and proof['actualCount'] == proof['actualIndex'] == count
                                      and proof['endpoint'] == ('fridge' if name == 'chilled' else 'freezer')
                                      and proof['admitted'] is proof['delegated'] is True and proof['protocol'] == 1
-                                     and proof['enhancedSourceSha256'] == ENHANCED_SOURCE_SHA256,
+                                     and proof['enhancedSourceSha256'] in REVIEWED_ENHANCED_SOURCES,
                                      'Public helper group/protocol/source delegation differs')
                             _require(all(_number(proof[key]) for key in ('intervalBefore', 'intervalAfter',
                                      'beforeLastAged', 'afterLastAged', 'world'))

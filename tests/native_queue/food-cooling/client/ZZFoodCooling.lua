@@ -297,8 +297,11 @@ local function observeHelper()
  if not F.collapsedStacks then return end
  local namespace=assert(CleanUI_ToolkitFoodAge,'reviewed public food-age updater missing')
  assert(type(namespace)=='table'and namespace.protocol==1
-  and namespace.enhancedSourceSha256=='f5992aaebc4f629fd6ebb7b049be86a3e0995ea82276b23f22cf921a18bb7cc0'
-  and type(namespace.updateCollapsedStack)=='function','public food-age updater protocol/source differs')
+  and type(namespace.updateCollapsedStack)=='function','public food-age updater protocol differs')
+ local source=namespace.enhancedSourceSha256
+ assert(source=='e45fec52f1a26f4be6e5cb9438913f4aba5ffa832ff29718d961942558216258'
+  or source=='34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a',
+  'public food-age updater source differs')
  local native=namespace.updateCollapsedStack;local wrapper
  wrapper=function(group,admitted,...)
   local samples={}

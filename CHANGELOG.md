@@ -2180,6 +2180,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.24
+
+- Restore freshness updates for every item in large collapsed stacks with the current CleanUI release.
+
 ### 0.2.23
 
 - Preserve the exact height of tools returned by Neat Crafting in multiplayer when objects on the same tile change.

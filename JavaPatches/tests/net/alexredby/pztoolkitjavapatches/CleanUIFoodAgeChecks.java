@@ -12,7 +12,9 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -80,7 +82,7 @@ public final class CleanUIFoodAgeChecks {
         return LuaManager.thread.call(LuaCompiler.loadstring(source, "food-age-dispatch-check", LuaManager.env), new Object[0]);
     }
 
-    private static void dispatchChecks(String original, String fixed) throws IOException {
+    private static void dispatchChecks(String original, String fixed, String enhancedDigest) throws IOException {
         String before = collapsedBlock(original), after = collapsedBlock(fixed);
         require(original.replace(before, after).equals(fixed), "vanilla transform changed unrelated renderer side effects");
         String setup = "local Calls=0; local item={updateAge=function() Calls=Calls+1 end}; "
@@ -88,14 +90,14 @@ public final class CleanUIFoodAgeChecks {
             + "local count=1; local function instanceof() return true end; ";
         String dispatch = " for pass=1,1 do " + after + " end; return Calls";
         for (String namespace : new String[] {"nil", "function() error('foreign global') end", "{}",
-                "{protocol=2,enhancedSourceSha256='" + CleanUIFoodAge.INPUT_SHA256 + "',updateCollapsedStack=function() error('protocol') end}",
+                "{protocol=2,enhancedSourceSha256='" + enhancedDigest + "',updateCollapsedStack=function() error('protocol') end}",
                 "{protocol=1,enhancedSourceSha256='unknown',updateCollapsedStack=function() error('source') end}",
-                "{protocol=1,enhancedSourceSha256='" + CleanUIFoodAge.INPUT_SHA256 + "',updateCollapsedStack=false}"}) {
+                "{protocol=1,enhancedSourceSha256='" + enhancedDigest + "',updateCollapsedStack=false}"}) {
             require(Double.valueOf(3).equals(lua(setup + "CleanUI_ToolkitFoodAge=" + namespace + ";" + dispatch)),
                 "unknown/absent updater did not retain original vanilla duplicate-header loop: " + namespace);
         }
         require(Double.valueOf(10).equals(lua(setup + "CleanUI_ToolkitFoodAge={protocol=1,enhancedSourceSha256='"
-            + CleanUIFoodAge.INPUT_SHA256 + "',updateCollapsedStack=function(group,admitted) "
+            + enhancedDigest + "',updateCollapsedStack=function(group,admitted) "
             + "if group~=v or admitted~=true then error('vanilla admission changed') end; Calls=Calls+10 end};" + dispatch)),
             "reviewed public updater did not receive exact group and conservative admission");
         LuaManager.env.rawset("CleanUI_ToolkitFoodAge", null);
@@ -351,7 +353,9 @@ public final class CleanUIFoodAgeChecks {
         String external = System.getenv("PZ_CLEANUI_SOURCE");
         if (external != null && !external.isBlank()) {
             Path externalRoot = Path.of(external);
-            String enhancedOriginal = Files.readString(externalRoot.resolve(CleanUIFoodAge.TARGET));
+            Path enhancedPane = externalRoot.resolve(CleanUIFoodAge.TARGET);
+            String enhancedOriginal = Files.readString(enhancedPane);
+            String enhancedDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(enhancedPane)));
             String enhancedFixed = CleanUIFoodAge.transformSource(enhancedOriginal);
             require(enhancedFixed.contains("updateCollapsedStack = CleanUI_updateCollapsedFoodStackAge,"), "export is not the exact enhanced helper");
             for (String target : new String[] {CleanUIFoodAge.TARGET, CleanUIFoodAge.VANILLA_TARGET}) {
@@ -383,7 +387,7 @@ public final class CleanUIFoodAgeChecks {
                 } finally { CleanUIFoodAge.end(previous); }
                 require(Arrays.equals(compiled(original, name), originalCode), "compiler transformed input outside native load scope");
                 require(Files.readString(externalPane).equals(original), "Workshop source changed");
-                if (target.equals(CleanUIFoodAge.VANILLA_TARGET)) dispatchChecks(original, fixed);
+                if (target.equals(CleanUIFoodAge.VANILLA_TARGET)) dispatchChecks(original, fixed, enhancedDigest);
             }
             System.out.println("CLEANUI_FOOD_AGE_REVIEWED_SOURCE_PASS (woven Reader prototype, unscoped unchanged, Workshop unchanged)");
         } else System.out.println("CLEANUI_FOOD_AGE_REVIEWED_SOURCE_SKIP (set PZ_CLEANUI_SOURCE to the selected version directory for installed reviewed-source prototype check)");
