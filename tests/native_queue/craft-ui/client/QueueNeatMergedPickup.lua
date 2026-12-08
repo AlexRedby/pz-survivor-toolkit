@@ -13,9 +13,18 @@ function M.prepareAll(owner,logic,ids)
  assert(owner.allCompatibleConsumables==false and owner:getMaxCraftCount(true)==1,'merged preferred craft count differs')
  local input=logic:getRecipe():getInputs():get(0)
  local selected=logic:getManualInputsFor(input,ArrayList.new());local seen={}
- assert(selected and selected:size()==3,'merged preferred inputs are not the three original Planks')
- for i=0,selected:size()-1 do seen[selected:get(i):getID()]=true end
- for i=1,3 do assert(seen[ids.materials[i]],'merged preferred input identity differs')end
+ if F.multi(ids.case)then
+  for index=0,2 do
+   local script=logic:getRecipe():getInputs():get(index)
+   local manual=logic:getManualInputsFor(script,ArrayList.new())
+   assert(manual and manual:size()==(index==1 and 2 or 1),'multi preferred slot allocation differs')
+   for i=0,manual:size()-1 do local id=manual:get(i):getID();assert(not seen[id],'multi preferred input duplicated');seen[id]=true end
+  end
+ else
+  assert(selected and selected:size()==3,'merged preferred inputs are not the three original Planks')
+  for i=0,selected:size()-1 do seen[selected:get(i):getID()]=true end
+ end
+ for i=1,F.priorCount(ids.case)do assert(seen[ids.materials[i]],'merged preferred input identity differs')end
  local button=assert(owner.allCompatibleButton)
  assert(button.enable and button:getIsVisible(),'merged native ALL control unavailable');button:forceClick()
  assert(owner.allCompatibleConsumables==true and button.isActive==true and owner:getMaxCraftCount(true)==3,'merged native ALL toggle/count differs')
@@ -32,24 +41,31 @@ local function capture(action)
  if not r or action.Type~='ISInventoryTransferAction'or action.destContainer~=r.state.root then return end
  if r.executor then return r.executor==action end
  local owner=r.owner;local pending=owner.ncPendingTransferIds
- if owner.craftTimes~=2 or not owner.progressiveCraftBatch or not pending or #pending~=3 then return end
+ if owner.craftTimes~=2 or not owner.progressiveCraftBatch or not pending or #pending~=F.pendingCount(r.ids.case)then return end
  local source=assert(r.state.root:getItemById(r.ids.bags[1])):getItemContainer()
  assert(action.srcContainer==source and getPlayer():getWornItem(source:getContainingItem():canBeEquipped())==source:getContainingItem(),
   'merged pickup source is not the exact worn bag')
  local chosen,seen={},{}
  for _,id in ipairs(pending)do
   local item=assert(source:getItemById(id),'merged pending item absent from original source')
-  assert(item:getFullType()=='Base.TreeBranch2'and item:getWeight()>0.1 and not seen[id],'merged pending allocation differs')
+  local index=#chosen+1
+  local kind=F.multi(r.ids.case)and({'Base.TreeBranch2','Base.Nails','Base.Nails','Base.Screws'})[index]or 'Base.TreeBranch2'
+  assert(item:getFullType()==kind and not seen[id],'merged pending allocation differs')
+  assert(index~=1 and F.multi(r.ids.case)and item:getWeight()<=0.1 or item:getWeight()>0.1,
+   'merged pending native group weight differs')
   seen[id]=true;chosen[#chosen+1]=id
  end
  local snapshots={}
  for _,entry in ipairs(owner.ncIterationInputs or {})do for _,selected in ipairs(entry.items)do snapshots[selected.id]=true end end
  for _,id in ipairs(chosen)do assert(snapshots[id],'merged pending transfer absent from stock iteration snapshot')end
- local available={};for i=4,9 do available[r.ids.materials[i]]=true end
+ local available={};for i=F.priorCount(r.ids.case)+1,#r.ids.materials do available[r.ids.materials[i]]=true end
  for _,id in ipairs(chosen)do assert(available[id],'merged stock selected a foreign alternative')end
  r.executor,r.native,r.source,r.token=action,action.action,source,assert(action.toolkitQueueOperation)
  r.proof.chosenIds=chosen;r.proof.stockSnapshot=true;r.proof.sourceWorn=true
  r.proof.executorStarts=0
+ if F.multi(r.ids.case)then
+  r.proof.activePayloadIds={chosen[2],chosen[3]};r.proof.deferredIds={chosen[4]}
+ end
  return true
 end
 function M.started(action)
@@ -64,6 +80,19 @@ function M.started(action)
  end
  if capture(action)then r.proof.executorStarts=r.proof.executorStarts+1 end
  if action==r.tail then r.tailStarts=r.tailStarts+1;assert(action.toolkitQueueOperation==r.tailToken,'merged reader regrouped')end
+end
+local function payloadIds(items)
+ local ids={};for _,item in ipairs(items)do ids[#ids+1]=item:getID()end;return ids
+end
+local function activeIds(r)
+ return F.multi(r.ids.case)and r.proof.activePayloadIds or {r.proof.chosenIds[2]}
+end
+local function futureIds(r)
+ return F.multi(r.ids.case)and r.proof.deferredIds or {r.proof.chosenIds[3]}
+end
+local function assertPayload(items,ids,message)
+ assert(#items==#ids,message)
+ for i,id in ipairs(ids)do assert(items[i]:getID()==id,message)end
 end
 local function transaction(action)
  local id=action.transactionId or 0
@@ -104,6 +133,11 @@ function M.begin(action,phase)
   assert(row.id==r.proof.chosenIds[#r.begins+1],'merged internal group order differs from stock pending IDs')
   if isClient()then assert(row.transaction~=0 and row.done and not row.rejected,'merged pickup lacks successful native Host receipt')end
   if r.cancelled then assert(row.transaction==r.cancelTransaction,'merged current Host transaction was replaced after cancel')end
+  if F.multi(r.ids.case)then
+   row.payloadIds=#r.begins==0 and {r.proof.chosenIds[1]}or activeIds(r)
+   -- SP merges inside original perform, so its first boundary is still singleton.
+   assertPayload(action.queueList[1].items,row.payloadIds,'multi native perform payload identity differs')
+  end
   r.begins[#r.begins+1]=row;return true
  end
  if phase=='perform'and action==r.tail then return true end
@@ -117,13 +151,20 @@ function M.finished(action,phase,succeeded)
  if action==r.executor and phase=='perform'then
   assert(succeeded and action.action==r.native,'merged native perform failed or replaced executor')
   local begin=r.begins[#r.begins];assert(begin and #r.finishes+1==#r.begins,'merged native trace unpaired')
-  local item=assert(r.state.root:getItemById(begin.id),'merged performed item did not reach root')
-  assert(item:getContainer()==r.state.root and not r.source:getItemById(begin.id),'merged performed item remains at source')
+  for _,id in ipairs(begin.payloadIds or {begin.id})do
+   local item=assert(r.state.root:getItemById(id),'merged performed item did not reach root')
+   assert(item:getContainer()==r.state.root and not r.source:getItemById(id),'merged performed item remains at source')
+  end
   r.finishes[#r.finishes+1]={id=begin.id,inRoot=true,succeeded=true,remainingGroups=#action.queueList,
    transactionAfter=action.transactionId or 0}
+  if F.multi(r.ids.case)then r.finishes[#r.finishes].payloadIds=begin.payloadIds end
   if #r.finishes==1 then
-   assert(#action.queueList==2 and action.queueList[1].items[1]:getID()==r.proof.chosenIds[2]
-    and action.queueList[2].items[1]:getID()==r.proof.chosenIds[3],'merged first native perform did not preserve the later groups')
+   assert(#action.queueList==2,'merged first native perform did not preserve the later groups')
+   assertPayload(action.queueList[1].items,activeIds(r),'merged stock active native payload differs')
+   assertPayload(action.queueList[2].items,futureIds(r),'merged stock future native payload differs')
+   if F.multi(r.ids.case)then
+    r.proof.nativeGroups={{r.proof.chosenIds[1]},payloadIds(action.queueList[1].items),payloadIds(action.queueList[2].items)}
+   end
    r.proof.mergeObserved=true
   else
    assert(#action.queueList==0 and(action.transactionId or 0)==0,
@@ -156,9 +197,9 @@ function M.observe(queue)
   r.craftNative=r.craftNative or current.action
   if not r.firstInputs then
    local expected,selected,entries={},{},{}
-   for i=1,3 do expected[r.ids.materials[i]]=false end
+   for i=1,F.priorCount(r.ids.case)do expected[r.ids.materials[i]]=false end
    for _,meta in ipairs(r.ids.toolMeta)do expected[meta.id]=true end
-   assert(current.items and current.items:size()==5,'merged first craft concrete allocation differs')
+   assert(current.items and current.items:size()==F.priorCount(r.ids.case)+2,'merged first craft concrete allocation differs')
    for i=0,current.items:size()-1 do
     local item=current.items:get(i);local id=item:getID()
     assert(expected[id]~=nil and not selected[id]and item:getContainer()==r.state.root
@@ -167,7 +208,7 @@ function M.observe(queue)
    end
    for id in pairs(expected)do assert(selected[id],'merged first craft omitted an original input')end
    r.firstInputs={list=current.items,entries=entries}
-   r.proof.priorInputIds={r.ids.materials[1],r.ids.materials[2],r.ids.materials[3]}
+   r.proof.priorInputIds={};for i=1,F.priorCount(r.ids.case)do r.proof.priorInputIds[i]=r.ids.materials[i]end
   end
   r.proof.firstCraftProgress=true
  end
@@ -175,6 +216,12 @@ function M.observe(queue)
  if current and current==r.executor then r.native=r.native or current.action end
  if r.cancelled and current==r.executor then
   assert(current.action==r.native and current.transactionId==r.cancelTransaction,'merged active allocation/transaction changed after request')
+  if F.multi(r.ids.case)then
+   assert(current.queueList==r.cancelGroups and #current.queueList==1 and current.queueList[1]==r.cancelGroup
+    and r.cancelGroup.items==r.cancelItems,'multi active group allocation changed after request')
+   assertPayload(r.cancelItems,activeIds(r),'multi active payload changed after request')
+   for i,item in ipairs(r.cancelPayload)do assert(r.cancelItems[i]==item,'multi active member replaced after request')end
+  end
  end
  if current and current==r.tail and current:isStarted()and current:getJobDelta()>0 then r.proof.tailProgress=true end
 end
@@ -184,13 +231,15 @@ function M.intervene(queue,enqueueReader)
  if queue.current~=action or not action:isStarted()or action:getJobDelta()<=0 or action:getJobDelta()>=1 then return end
  local t=transaction(action)
  if isClient()and(t.transaction==0 or t.done or t.rejected)then return end
- assert(#r.begins==1 and #action.queueList==2 and #action.queueList[1].items==1 and #action.queueList[2].items==1,
+ assert(#r.begins==1 and #action.queueList==2,
   'merged cancellation missed current plus unsubmitted internal group')
  local chosen=r.proof.chosenIds
- assert(action.item:getID()==chosen[2]and action.queueList[2].items[1]:getID()==chosen[3],'merged cancellation selected wrong internal group')
- for i=2,3 do assert(r.source:getItemById(chosen[i]),'merged current/future item already paid')end
+ assert(action.item:getID()==chosen[2],'merged cancellation selected wrong internal group')
+ assertPayload(action.queueList[1].items,activeIds(r),'merged cancellation active payload differs')
+ assertPayload(action.queueList[2].items,futureIds(r),'merged cancellation future payload differs')
+ for i=2,#chosen do assert(r.source:getItemById(chosen[i]),'merged current/future item already paid')end
  assert(r.craftPerform==1 and r.craftComplete==(isClient()and 0 or 1),'merged prior craft boundaries differ')
- for i=1,3 do assert(not r.state.root:getItemById(r.ids.materials[i]),'merged prior preferred material was not paid')end
+ for i=1,F.priorCount(r.ids.case)do assert(not r.state.root:getItemById(r.ids.materials[i]),'merged prior preferred material was not paid')end
  local baseline={};for _,id in ipairs(r.ids.baselineOutputIds)do baseline[id]=true end
  local outputs={};for i=0,r.state.root:getItems():size()-1 do local item=r.state.root:getItems():get(i)
   if item:getFullType()=='Base.WoodenStick2'and not baseline[item:getID()]then outputs[#outputs+1]=item:getID()end
@@ -204,16 +253,23 @@ function M.intervene(queue,enqueueReader)
  assert(r.tailToken~=r.token and queue.queue[3]==r.tail and #queue.queue==3 and not r.tail.action,'merged independent tail admission differs')
  r.cancelTransaction=t.transaction;r.proof.progress=action:getJobDelta()
  local groups,group,items=action.queueList,action.queueList[1],action.queueList[1].items
+ local originals={};for i,item in ipairs(items)do originals[i]=item end
  local workflow,pending=r.owner.progressiveCraftBatch,r.owner.ncPendingTransferIds
  r.proof.operationClick=Batch.click(queue,r.token)
  assert(queue.current==action and action.action==r.native and action.transactionId==t.transaction and action:isStarted()
   and r.token.toolkitCancelled==true and queue.toolkitCancel~=action,'merged header replaced or stopped current native transfer')
- assert(action.queueList==groups and #groups==1 and groups[1]==group and group.items==items and #items==1
+ assert(action.queueList==groups and #groups==1 and groups[1]==group and group.items==items and #items==#originals
   and items[1]==action.item and action.item:getID()==chosen[2]
   and r.owner.progressiveCraftBatch==workflow and r.owner.ncPendingTransferIds==pending
   and queue.queue[2]==wait and wait.onCompleteFunc==r.waitCallback and wait.onCompleteArgs==r.waitArgs
   and not wait.action and queue.queue[3]==r.tail and not r.tail.action,
   'merged header replaced current group/workflow or original pending wait/tail')
+ for i,item in ipairs(originals)do assert(items[i]==item,'merged header replaced a current payload member')end
+ assertPayload(items,activeIds(r),'merged header changed active payload identities')
+ if F.multi(r.ids.case)then
+  r.cancelGroup,r.cancelItems,r.cancelPayload,r.cancelGroups=group,items,originals,groups
+  r.proof.activePayloadRetained=true;r.proof.allDeferredPruned=true
+ end
  r.proof.currentGroupRetained=true;r.proof.futurePrunedAtClick=true;r.proof.workflowRetained=true
  r.proof.waitRetained=true;r.proof.readerRetained=true
  r.proof.nativeContinued=true;r.cancelled=true
@@ -233,10 +289,35 @@ function M.finish(authority)
   and not r.logic:isCraftActionInProgress()and(r.owner.craftTimes or 0)==0,'merged owner retained stale preparation')
  assert(not r.returnWorker and r.wait.onCompleteFunc==r.waitCallback and r.wait.onCompleteArgs==r.waitArgs
   and not r.wait.action,'merged ready barrier ran or was replaced')
- local chosen=p.chosenIds
+ local localReceipt
+ if F.multi(r.ids.case)then
+  local localState={player=getPlayer()}
+  for key,value in pairs(r.ids)do localState[key]=value end
+  localReceipt=assert(F.verify(localState),'multi exact local endpoint verification failed')
+ end
+ local chosen=p.chosenIds;local paid={[chosen[1]]=true};local deferred={}
+ for _,id in ipairs(activeIds(r))do paid[id]=true end
+ for _,id in ipairs(futureIds(r))do deferred[id]=true end
+ local rootIds,sourceIds={},{}
  for _,m in ipairs(authority.materialStates)do
-  if m.id==chosen[1]or m.id==chosen[2]then assert(m.rootCount==1 and m.sourceCount==0,'merged authority did not confirm paid selected group')end
-  if m.id==chosen[3]then assert(m.rootCount==0 and m.sourceCount==1,'merged authority paid unsubmitted group')end
+  if paid[m.id]then assert(m.rootCount==1 and m.sourceCount==0,'merged authority did not confirm full paid payload')end
+  if deferred[m.id]then assert(m.rootCount==0 and m.sourceCount==1,'merged authority paid unsubmitted group')end
+  if m.rootCount==1 then rootIds[#rootIds+1]=m.id end
+  if m.sourceCount==1 then sourceIds[#sourceIds+1]=m.id end
+ end
+ if F.multi(r.ids.case)then
+  table.sort(rootIds);table.sort(sourceIds)
+  p.authorityRootIds=rootIds;p.authoritySourceIds=sourceIds
+  p.finalRootIds={};p.finalSourceIds={}
+  for _,m in ipairs(localReceipt.materialStates)do
+   if m.rootCount==1 then p.finalRootIds[#p.finalRootIds+1]=m.id end
+   if m.sourceCount==1 then p.finalSourceIds[#p.finalSourceIds+1]=m.id end
+  end
+  table.sort(p.finalRootIds);table.sort(p.finalSourceIds)
+  assert(#p.finalRootIds==#rootIds and #p.finalSourceIds==#sourceIds,'multi local/authority endpoint counts differ')
+  for i,id in ipairs(rootIds)do assert(p.finalRootIds[i]==id,'multi exact local/authority root IDs differ')end
+  for i,id in ipairs(sourceIds)do assert(p.finalSourceIds[i]==id,'multi exact local/authority source IDs differ')end
+  assert(localReceipt.outputIds[1]==p.priorOutputId and localReceipt.tailRead,'multi local output or original reader differs')
  end
  assert(authority.outputIds[1]==p.priorOutputId,'merged paid craft output identity changed')
  if isClient()then assert(r.states[1].state=='started'and r.states[2].state=='completed','merged first craft Host outcome differs')end

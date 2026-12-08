@@ -347,6 +347,8 @@ function NeatNativeFixture.installAdapter(source)
   ActionQueueLifecycle={registerObserver=function(name,value)
    assert(name=='toolkit.neat-reader-returns');observer=value;return true
   end},
+  ActionQueueSettlement={observePlannedReturns=function()return true end},
+  ActionQueueItemEditAdapters={registerSourceFactory=function(owner,key,value)return owner[key]==value end},
   ActionQueueAcknowledgements={},ActionQueueDefinitions={registerBehavior=function(name,value)
    if name=='compat.neat-putback'then putBackBehavior=value
    else assert(name=='compat.neat-progressive-single');behavior=value end
@@ -379,6 +381,7 @@ function NeatNativeFixture.installAdapter(source)
  function acknowledgements.state(action,receipt)
   if acknowledgements.capture(action)==receipt then return receipt.state end
  end
+ assert(loadstring(neatTransferObserversSource,'@ActionQueueTransfers.lua'))()
  local adapter=assert(loadstring(source,'@ActionQueueNeatCraft.lua'))()
  assert(adapter.install(),'adapter rejected the explicitly scoped behavior fixture')
  assert(behavior and observer and #ticks==2)
@@ -532,7 +535,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
-function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
+function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi)
  neatFixtureClient=client
  assert(loadstring(nativeMerge,'@ISInventoryTransferAction.lua'))()
  table.wipe=function(value)for key in pairs(value)do value[key]=nil end end
@@ -552,9 +555,14 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
  f.root.items[3]=nil;f.consumed.container=nil
  local output=item(4,f.root)
  local inputs={item(5,f.bag),item(6,f.bag),item(7,f.bag)}
+ if multi then
+  inputs[4]=item(8,f.bag)
+  f.scripts:add({getResourceType=function()return ResourceType.Item end,hasConsumeFromItem=function()return false end})
+ end
  for i,input in ipairs(inputs)do
-  function input:getFullType()return 'Base.TreeBranch2'end
-  function input:getWeight()return 1 end
+  local lite=multi and (i==2 or i==4)
+  function input:getFullType()return lite and 'Base.Nails'or 'Base.TreeBranch2'end
+  function input:getWeight()return lite and 0.02 or 1 end
   f.scripts[i].item=input
  end
  local applied=list(inputs)
@@ -564,12 +572,22 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
  local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
  queue.queue[2]=tail
  local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
- local executor,child,last,wait,unrelated=unpack(queue.queue)
- assert(unrelated==tail,'stock resolve failed to preserve the original queued reader')
+ local executor,wait=queue.queue[1],queue.queue[#inputs+1]
+ assert(queue.queue[#inputs+2]==tail,'stock resolve failed to preserve the original queued reader')
  queue.current=executor
- assert(executor.item==inputs[1] and child.item==inputs[2] and last.item==inputs[3]
-  and wait.Type=='NC_InputTransferWait'and wait.toolkitQueueOperation==token)
- for _,action in ipairs({executor,child,last})do action.maxTime=30 end
+ assert(wait.Type=='NC_InputTransferWait'and wait.toolkitQueueOperation==token)
+ for index,input in ipairs(inputs)do
+  local action=queue.queue[index]
+  assert(action.item==input)
+  action.maxTime=30
+ end
+ local function payGroup()
+  local group=table.remove(executor.queueList,1)
+  for _,member in ipairs(group.items)do
+   executor.item=member
+   effect(executor)
+  end
+ end
  local native={isStarted=function()return true end}
  executor.action=native;executor.started=true
  executor.transactionId=client and 1 or 0
@@ -582,7 +600,7 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
  assert(observer.begin(executor,'perform'),'first original group was not observed')
  if not client then executor:checkQueueList()end
  assert(#executor.queueList==3 and #queue.queue==3 and queue.queue[2]==wait and queue.queue[3]==tail)
- effect(executor);table.remove(executor.queueList,1)
+ payGroup()
  executor.item=executor.queueList[1].items[1];executor.transactionId=client and 2 or 0
  observer.finish(executor,'perform',true)
  local decision={allowed=true,first=1,last=2,mode='finish-neat-pickup-group',snapshot=queue.queue}
@@ -594,7 +612,7 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
  if finalGroup then
   if client then transactionStates[2]='completed'end
   assert(observer.begin(executor,'perform'))
-  effect(executor);table.remove(groups,1)
+  payGroup()
   executor.item=groups[1].items[1];executor.transactionId=client and 3 or 0
   observer.finish(executor,'perform',true)
   assert(canCancel() and adapter.commitPickupGroupCancellation(queue,executor,decision)
@@ -604,7 +622,14 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
  end
  local head,later=groups[1],groups[2]
  local payload=head.items
+ assert(#payload==(multi and 2 or 1) and (not multi or payload[2]==inputs[4]),
+  'native same-type grouping did not span a distinct pending producer item')
  assert(canCancel() and behavior.inspect(wait).cancelWaiting)
+ if multi then
+  payload[2]=inputs[3]
+  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
+  payload[2]=inputs[4]
+ end
  groups[1]={items=payload,type=head.type,time=head.time}
  assert(not canCancel() and not adapter.commitPickupGroupCancellation(queue,executor,decision))
  groups[1]=head
@@ -628,9 +653,10 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup)
   and executor.action==native and executor.item==inputs[2] and executor.transactionId==(client and 2 or 0))
  local stops=f.panel.stops
  token.toolkitCancelled=true
- effect(executor);table.remove(queue.queue,2):forceCancel();table.remove(queue.queue,1)
+ payGroup();table.remove(queue.queue,2):forceCancel();table.remove(queue.queue,1)
  assert(queue.queue[1]==tail and #queue.queue==1 and f.root.items[4]==output
   and f.root.items[5]==inputs[1] and f.root.items[6]==inputs[2] and f.bag.items[7]==inputs[3]
+  and (not multi or f.root.items[8]==inputs[4] and not f.bag.items[8])
   and f.panel.stops==stops+1 and f.panel.stopAll and not f.panel.craftTimes
   and not NC_VanillaInputTransfer.isReturningInputs(f.player))
 end

@@ -29,8 +29,10 @@ ALL_WAITING_CASE = 'neat-cancel-all-waiting'
 ALL_PICKUP_CASE = 'neat-cancel-all-pickup'
 ALL_LATER_PICKUP_CASE = 'neat-cancel-all-later-pickup'
 ALL_MERGED_PICKUP_CASE = 'neat-cancel-all-merged-pickup'
+ALL_MULTI_ITEM_PICKUP_CASE = 'neat-cancel-all-multi-item-pickup'
+MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, ALL_MULTI_ITEM_PICKUP_CASE)
 ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE)
-ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, ALL_MERGED_PICKUP_CASE)
+ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, *MERGED_PICKUP_CASES)
 BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
 BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
 BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, *BATCH_AFTER_CASES, *ALL_PREPARATION_CASES]
@@ -41,7 +43,7 @@ VOLUME_READING_CASE = 'neat-before-reading-shelf-volume'
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
 BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
-PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, *BATCH_CANCEL_CASES, ALL_MERGED_PICKUP_CASE]
+PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
@@ -52,8 +54,8 @@ STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE, STRICT_EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + [ALL_MERGED_PICKUP_CASE]
-FAILURE_CASES = FAILURE_CASES + [ALL_MERGED_PICKUP_CASE]
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + list(MERGED_PICKUP_CASES)
+FAILURE_CASES = FAILURE_CASES + list(MERGED_PICKUP_CASES)
 COUNTS = {case: 3 if case in (*BATCH_LATER_CASES, *ALL_PREPARATION_CASES) else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
                  else 'NC_CraftActionPanel' if case.startswith('neat-') else 'PJCK_CraftActionPanel') for case in CASES}
@@ -74,7 +76,7 @@ EVOLVED_OBSERVATIONS = {'requested', 'actions', 'actionInputIds', 'progressIds',
 
 
 def _receipt_keys(case, cancel_pending=False):
-    if case == ALL_MERGED_PICKUP_CASE:
+    if case in MERGED_PICKUP_CASES:
         return RECEIPT_KEYS | {'materialStates', 'sourceBag', 'sourceWorn'}
     if case == STRICT_EVOLVED_CASE:
         return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
@@ -330,7 +332,7 @@ def _authority(text):
 
 
 def _prepared_valid(prep, case):
-    if case == ALL_MERGED_PICKUP_CASE:
+    if case in MERGED_PICKUP_CASES:
         return _merged_prepared(prep)
     if case in EVOLVED_CASES:
         return _evolved_prepared(prep)
@@ -461,14 +463,16 @@ def _placement_issues(case, row, prep):
 
 def _merged_prepared(prep):
     keys = {'case', 'materials', 'materialMeta', 'bags', 'toolMeta', 'book', 'baselineOutputIds', 'sparePlanks', 'playerId'}
-    if (type(prep) is not dict or set(prep) != keys or prep.get('case') != ALL_MERGED_PICKUP_CASE
-            or not craft._ids(prep.get('materials'), 9) or not craft._ids(prep.get('bags'), 2)
+    if (type(prep) is not dict or set(prep) != keys or prep.get('case') not in MERGED_PICKUP_CASES
+            or not craft._ids(prep.get('materials'), 12 if prep.get('case') == ALL_MULTI_ITEM_PICKUP_CASE else 9) or not craft._ids(prep.get('bags'), 2)
             or not craft._ids(prep.get('baselineOutputIds')) or type(prep.get('book')) is not int
             or type(prep.get('playerId')) is not int or type(prep.get('materialMeta')) is not list
-            or len(prep['materialMeta']) != 9 or type(prep.get('toolMeta')) is not list or len(prep['toolMeta']) != 2
+            or len(prep['materialMeta']) != len(prep['materials']) or type(prep.get('toolMeta')) is not list or len(prep['toolMeta']) != 2
             or type(prep.get('sparePlanks')) is not list):
         return False
-    if (not all(_metadata(meta, 'Base.Plank' if i < 3 else 'Base.TreeBranch2') for i, meta in enumerate(prep['materialMeta']))
+    kinds = (['Base.Plank', 'Base.Paperclip', 'Base.Paperclip', 'Base.Screwdriver'] + ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws'] * 2
+             if prep['case'] == ALL_MULTI_ITEM_PICKUP_CASE else ['Base.Plank'] * 3 + ['Base.TreeBranch2'] * 6)
+    if (not all(_metadata(meta, kind) for meta, kind in zip(prep['materialMeta'], kinds))
             or [meta['id'] for meta in prep['materialMeta']] != prep['materials']
             or not all(_metadata(meta, kind) for meta, kind in zip(prep['toolMeta'], ('Base.Hammer', 'Base.Saw')))
             or not all(_metadata(meta) for meta in prep['sparePlanks'])):
@@ -482,31 +486,48 @@ def _merged_case(selection, row, prep, receipt):
     if not _merged_prepared(prep):
         return ['Neat merged ALL fixture identity/metadata differs']
     issues = []
+    multi = prep['case'] == ALL_MULTI_ITEM_PICKUP_CASE
+    prior = 4 if multi else 3
     proof = row.get('mergedPickup')
     expected = dict(allButtonNative=True, selectedTypeCount=1, compatibleCount=3, stockSnapshot=True, sourceWorn=True,
                     executorStarts=1, mergeObserved=True, firstCraftProgress=True, nativeContinued=True,
                     craftPerform=1, craftComplete=0 if selection['kind'] == 'mp' else 1, tailStarts=1, tailFinish=1,
                     tailProgress=True, futureUnsubmitted=True, panelCleared=True, waitRetired=True,
                     currentGroupRetained=True, futurePrunedAtClick=True, workflowRetained=True, waitRetained=True, readerRetained=True,
-                    noSecondCraft=True, noAutoPutBack=True, priorInputIds=prep['materials'][:3])
+                    noSecondCraft=True, noAutoPutBack=True, priorInputIds=prep['materials'][:prior])
+    if multi:
+        expected.update(activePayloadRetained=True, allDeferredPruned=True)
+    extra = {'nativeGroups', 'activePayloadIds', 'deferredIds', 'finalRootIds', 'finalSourceIds', 'authorityRootIds', 'authoritySourceIds'} if multi else set()
     if (type(proof) is not dict or set(proof) != set(expected) | {'chosenIds', 'priorOutputId', 'progress', 'operationClick',
-                                                               'nativeTrace', 'transactionAtCancel'}
+                                                               'nativeTrace', 'transactionAtCancel'} | extra
             or not craft._matches(proof, expected) or not _number(proof.get('progress')) or not 0 < proof['progress'] < 1
             or not craft._same(proof.get('operationClick'), dict(source='ActionQueuePanel.operation', header=True,
                                                                pressCaptured=True, releaseAccepted=True))
-            or not craft._ids(proof.get('chosenIds'), 3) or not set(proof['chosenIds']) <= set(prep['materials'][3:])):
+            or not craft._ids(proof.get('chosenIds'), 4 if multi else 3) or not set(proof['chosenIds']) <= set(prep['materials'][prior:])):
         return ['Neat merged ALL stock allocation, real header or completion proof differs']
     chosen = proof['chosenIds']
+    paid_count = 3 if multi else 2
+    if multi:
+        kinds_by_id = {meta['id']: meta['kind'] for meta in prep['materialMeta']}
+        if ([kinds_by_id[identity] for identity in chosen] != ['Base.TreeBranch2', 'Base.Nails', 'Base.Nails', 'Base.Screws']
+                or not craft._same(proof.get('nativeGroups'), [[chosen[0]], chosen[1:3], chosen[3:]])
+                or not craft._same(proof.get('activePayloadIds'), chosen[1:3])
+                or not craft._same(proof.get('deferredIds'), chosen[3:])
+                or not craft._same(proof.get('authorityRootIds'), sorted(chosen[:paid_count]))
+                or not craft._same(proof.get('authoritySourceIds'), sorted(set(prep['materials'][prior:]) - set(chosen[:paid_count])))
+                or not craft._same(proof.get('finalRootIds'), sorted(chosen[:paid_count]))
+                or not craft._same(proof.get('finalSourceIds'), sorted(set(prep['materials'][prior:]) - set(chosen[:paid_count])))):
+            issues.append('Neat multi-item ALL original group payloads or exact final identity sets differ')
     states = []
     for i, meta in enumerate(prep['materialMeta']):
-        spent = i < 3
-        paid = meta['id'] in chosen[:2]
+        spent = i < prior
+        paid = meta['id'] in chosen[:paid_count]
         states.append(dict(id=meta['id'], kind=meta['kind'], state='spent' if spent else 'surviving',
                            sourceCount=int(not spent and not paid), rootCount=int(paid), totalCount=int(not spent)))
     resources = [dict(meta, sourceCount=0, rootCount=1) for meta in prep['toolMeta']]
     expected_row = dict(status='passed', requested=3, actions=1, interrupted=True, playerId=prep['playerId'],
                         stock=dict(p4Absent=True, progressive=True, direct=False, all=True, returnWorker=False),
-                        materialIds=prep['materials'], materialStates=states, consumed=3, outputIds=[proof['priorOutputId']],
+                        materialIds=prep['materials'], materialStates=states, consumed=prior, outputIds=[proof['priorOutputId']],
                         outputs=1, resources=resources, toolsReturned=0, bookId=prep['book'], tailRead=True,
                         sourceBag=prep['bags'][0], sourceWorn=True, tokenCancelled=True)
     if (not craft._matches(row, expected_row) or row.get('reason') is not None
@@ -514,8 +535,8 @@ def _merged_case(selection, row, prep, receipt):
             or not craft._ids(prep['materials'] + prep['bags'] + [prep['book']] + [meta['id'] for meta in prep['toolMeta']]
                               + prep['baselineOutputIds'] + row.get('outputIds', []))):
         issues.append('Neat merged ALL exact paid/current/future endpoints or prior output differ')
-    keys = _receipt_keys(ALL_MERGED_PICKUP_CASE)
-    if (set(receipt) != keys | {'case'} or receipt.get('case') != ALL_MERGED_PICKUP_CASE
+    keys = _receipt_keys(prep['case'])
+    if (set(receipt) != keys | {'case'} or receipt.get('case') != prep['case']
             or not craft._matches(row, {key: receipt.get(key) for key in keys})):
         issues.append('Neat merged ALL authority differs from the client receipt')
     trace = proof.get('nativeTrace')
@@ -523,14 +544,16 @@ def _merged_case(selection, row, prep, receipt):
     finishes = trace.get('finishes') if type(trace) is dict else None
     if (type(trace) is not dict or set(trace) != {'begins', 'finishes'} or type(begins) is not list or len(begins) != 2
             or not craft._same(finishes, [dict(id=identity, inRoot=True, succeeded=True, remainingGroups=2 if i == 0 else 0,
-                                               transactionAfter=proof.get('transactionAtCancel') if i == 0 else 0)
+                                               transactionAfter=proof.get('transactionAtCancel') if i == 0 else 0,
+                                               **({'payloadIds': [chosen[0]] if i == 0 else chosen[1:3]} if multi else {}))
                                          for i, identity in enumerate(chosen[:2])])):
         issues.append('Neat merged ALL native perform boundaries are missing or replayed')
     else:
         for i, entry in enumerate(begins):
-            if (type(entry) is not dict or set(entry) != {'transaction', 'done', 'rejected', 'id', 'groups'}
+            if (type(entry) is not dict or set(entry) != {'transaction', 'done', 'rejected', 'id', 'groups'} | ({'payloadIds'} if multi else set())
                     or not craft._matches(entry, dict(id=chosen[i], done=selection['kind'] == 'mp', rejected=False,
-                                                     groups=(3 if selection['kind'] == 'mp' else 1) if i == 0 else 1))
+                                                     groups=(3 if selection['kind'] == 'mp' else 1) if i == 0 else 1,
+                                                     **({'payloadIds': [chosen[0]] if i == 0 else chosen[1:3]} if multi else {})))
                     or type(entry.get('transaction')) is not int
                     or (entry['transaction'] == 0) != (selection['kind'] == 'sp')):
                 issues.append('Neat merged ALL native group/transaction identity differs')
@@ -559,7 +582,7 @@ def _merged_case(selection, row, prep, receipt):
 
 
 def _case(selection, case, row, prep, receipt, removal=None):
-    if case == ALL_MERGED_PICKUP_CASE:
+    if case in MERGED_PICKUP_CASES:
         return _merged_case(selection, row, prep, receipt), None
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
@@ -1504,7 +1527,7 @@ def verify(root, selection, catalog):
             *({'keepReturn'} if case == KEEP_RETURN_CASE else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case == PENDING_RETURN_CASE else set()),
-            *({'mergedPickup'} if case == ALL_MERGED_PICKUP_CASE else set())}}))
+            *({'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
     if not craft._same(_outcomes(text), traces):

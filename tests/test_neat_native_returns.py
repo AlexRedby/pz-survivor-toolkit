@@ -60,6 +60,9 @@ class NeatNativeReturnTests(unittest.TestCase):
             self.lua.globals().neatTransferOutcomeSource = (
                 ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/ActionQueueTransferOutcome.lua'
             ).read_text()
+            self.lua.globals().neatTransferObserversSource = (
+                ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTransfers.lua'
+            ).read_text()
         self.lua.execute((ROOT / 'tests/support/neat_native_returns.lua').read_text())
 
     def test_actual_transfer_capture_and_completion_worker_own_exact_returns(self):
@@ -177,10 +180,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             '-- This is to support returning crafting ingredients', 1
         )[0]
         for client in (False, True):
-            for final_group in (False, True):
-                with self.subTest(client=client, final_group=final_group):
+            for final_group, multi in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(client=client, final_group=final_group, multi=multi):
                     self.setUp()
-                    self.lua.globals().adapterMergedPreparation(source.read_text(), merge, client, final_group)
+                    self.lua.globals().adapterMergedPreparation(source.read_text(), merge, client, final_group, multi)
 
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

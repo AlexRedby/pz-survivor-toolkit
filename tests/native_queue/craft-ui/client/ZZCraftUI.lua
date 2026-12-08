@@ -457,7 +457,8 @@ local function openUI(player,recipe)
  if automatic()then return end
  for index=0,recipe:getInputs():size()-1 do
   local input=recipe:getInputs():get(index);local items=ArrayList.new()
-  if index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 or config.mergedFixture.isCase(case())and i<=3 then items:add(assert(state.root:getItemById(id)))end end
+  if config.mergedFixture.isCase(case())then require('QueueNeatMergedFixture').selectInput(index,ids,state.root,items)
+  elseif index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
    items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
@@ -526,7 +527,7 @@ local function enqueue(player)
   if not evolvedRun.dispatched then Evolved.continueStart(evolvedRun)end
   return evolvedRun.dispatched==true
  end
- local recipe=assert(getScriptManager():getCraftRecipe(config.mergedFixture.isCase(case())and 'QueueBorrowedToolsAllMerged'or BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
+ local recipe=assert(getScriptManager():getCraftRecipe(config.mergedFixture.isCase(case())and require('QueueNeatMergedFixture').recipe(case())or BatchCancel.all(case())and 'QueueBorrowedToolsAll'or 'QueueBorrowedTools'))
  if context()then
   callbackClass='context'
   local menu=ISContextMenu.get(player:getPlayerNum(),20,20)

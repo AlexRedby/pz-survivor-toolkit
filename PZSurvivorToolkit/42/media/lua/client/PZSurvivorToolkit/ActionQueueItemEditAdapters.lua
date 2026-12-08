@@ -247,6 +247,7 @@ local sourceRoles = {
     ActionQueueCompat={transferBinding="ActionQueueCompat.lua",transferListenerBinding="ActionQueueCompat.lua"},
     ActionQueuePolicy={transferBinding="ActionQueuePolicy.lua"},
     ActionQueueTransfers={queueObserverBinding="ActionQueueTransfers.lua"},
+    ActionQueueNeatCraft={transferListenerBinding="ActionQueueNeatCraft.lua"},
     ActionQueueCarts={transferBinding="ActionQueueCarts.lua"},
     ActionQueueSettlement={transferListenerBinding="ActionQueueSettlement.lua"},
     FitnessEquipment={transferListenerBinding="FitnessEquipment.lua"},

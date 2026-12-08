@@ -1,5 +1,28 @@
 local F={}
-function F.isCase(case)return case=='neat-cancel-all-merged-pickup'end
+function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'end
+function F.isCase(case)return case=='neat-cancel-all-merged-pickup'or F.multi(case)end
+function F.priorCount(case)return F.multi(case)and 4 or 3 end
+function F.pendingCount(case)return F.multi(case)and 4 or 3 end
+function F.recipe(case)return F.multi(case)and 'QueueBorrowedToolsAllMultiItem'or 'QueueBorrowedToolsAllMerged'end
+-- Separate recipe slots make the next automatic stock allocation naturally
+-- heavy singleton, light same-type pair, then a different deferred FullType.
+function F.materialKind(case,index)
+ if not F.multi(case)then return index<=3 and 'Base.Plank'or 'Base.TreeBranch2'end
+ if index<=4 then return({'Base.Plank','Base.Paperclip','Base.Paperclip','Base.Screwdriver'})[index]end
+ local kinds={'Base.TreeBranch2','Base.Nails','Base.Nails','Base.Screws'}
+ return kinds[(index-5)%4+1]
+end
+function F.selectInput(index,ids,root,items)
+ if F.multi(ids.case)then
+  if index<3 then
+   local slots={{1},{2,3},{4}}
+   for _,i in ipairs(slots[index+1])do items:add(assert(root:getItemById(ids.materials[i])))end
+  else items:add(assert(root:getItemById(ids.toolMeta[index-2].id)))end
+ else
+  if index==0 then for i=1,3 do items:add(assert(root:getItemById(ids.materials[i])))end
+  else items:add(assert(root:getItemById(ids.toolMeta[index].id)))end
+ end
+end
 local function meta(item)return {id=item:getID(),kind=item:getFullType(),condition=item:getCondition(),uses=0}end
 local function add(container,kind)
  local item=assert(container:AddItem(kind));if isServer()then sendAddItemToContainer(container,item)end;return item
@@ -16,9 +39,12 @@ function F.prepare(player,case)
  for i=1,2 do s.bags[i]=add(root,'Base.Bag_Schoolbag'):getID()end
  for _,kind in ipairs({'Base.Hammer','Base.Saw'})do s.toolMeta[#s.toolMeta+1]=meta(add(root,kind))end
  local source=root:getItemById(s.bags[1]):getItemContainer()
- for i=1,9 do
-  local item=add(i<=3 and root or source,i<=3 and 'Base.Plank'or 'Base.TreeBranch2')
-  assert(item:getWeight()>0.1,'merged fixture requires separate heavy native groups')
+ local prior=F.priorCount(case)
+ for i=1,prior+2*F.pendingCount(case)do
+  local item=add(i<=prior and root or source,F.materialKind(case,i))
+  if not F.multi(case)or item:getFullType()=='Base.TreeBranch2'then
+   assert(item:getWeight()>0.1,'merged fixture requires separate heavy native groups')
+  elseif i>prior then assert(item:getWeight()>0 and item:getWeight()<=0.1,'multi fixture requires native light items')end
   s.materials[i]=item:getID();s.materialMeta[i]=meta(item)
  end
  local book=assert(root:AddItem('Base.BookCarpentry1'));s.book=book:getID()
@@ -52,10 +78,10 @@ function F.verify(s)
  local root=s.player:getInventory();local bag=root:getItemById(s.bags[1]);local held=root:getItemById(s.bags[2])
  if not bag or not held or bag:getContainer()~=root or held:getContainer()~=root
   or s.player:getWornItem(bag:canBeEquipped())~=bag then return nil,'merged exact carried source differs'end
- local source=bag:getItemContainer();local materials={};local consumed=0;local rootAlternates=0
+ local source=bag:getItemContainer();local materials={};local consumed=0;local rootAlternates=0;local prior=F.priorCount(s.case)
  for i,m in ipairs(s.materialMeta)do
   local item=root:getItemById(m.id);local number=count(root,m.id)
-  if i<=3 then
+  if i<=prior then
    if number~=0 then return nil,'merged first craft material remains'end
    consumed=consumed+1;materials[i]={id=m.id,kind=m.kind,state='spent',sourceCount=0,rootCount=0,totalCount=0}
   else
@@ -66,7 +92,7 @@ function F.verify(s)
    materials[i]={id=m.id,kind=m.kind,state='surviving',sourceCount=inSource,rootCount=inRoot,totalCount=number}
   end
  end
- if rootAlternates~=2 then return nil,'merged current group did not settle without future groups'end
+ if rootAlternates~=(F.multi(s.case)and 3 or 2)then return nil,'merged current group did not settle without future groups'end
  for _,m in ipairs(s.sparePlanks)do if not matches(root:getItemById(m.id),m)or count(root,m.id)~=1 then return nil,'merged spare plank changed'end end
  local resources={}
  for i,m in ipairs(s.toolMeta)do
