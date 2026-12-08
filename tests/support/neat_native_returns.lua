@@ -546,6 +546,66 @@ function adapterKeepMaterializedPutBack(source)
  table.remove(queue.queue,1);queue.current=nil
  assert(#settle(f)==1 and f.root.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.root.items[4]==output)
 end
+function adapterPendingPutBackEdits(source)
+ neatFixtureClient=true
+ local _,adapter=NeatNativeFixture.installAdapter(source)
+ local function earnedReturn()
+  local f=fixture(true,true)
+  local queue=f.player.queue
+  function f.player:isDead()return false end
+  function f.player:isAsleep()return false end
+  local bagItem=item(41,f.root)
+  function bagItem:getItemContainer()return f.bag end
+  function f.bag:getContainingItem()return bagItem end
+  NeatNativeFixture.pickup(f)
+  queue.current=f.barrier
+  local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+  craft.onStartFunc(craft.onStartTarget,craft)
+  f.root.items[3]=nil;f.consumed.container=nil
+  f.output=item(10,f.root)
+  craft.onCompleteFunc(f.panel)
+  table.remove(queue.queue,1);queue.current=nil
+  return f,assert(NC_VanillaInputTransfer.activeReturnJobs[f.player])
+ end
+
+ local f,job=earnedReturn()
+ local actor,queue=f.player,f.player.queue
+ local tail={Type='ISReadABook',character=actor,toolkitQueueOperation={}}
+ queue.queue[1]=tail;queue.current=tail
+ for _=1,4 do NC_VanillaInputTransfer.onReturnTick()end
+ assert(not job.pending,'stock PutBack ran before the unrelated reader')
+ local rows=adapter.pendingPutBack(actor)
+ assert(#rows==2 and rows[1].item==f.bagTool and rows[2].item==f.placed and rows[1].entry~=rows[2].entry)
+ local first,second=rows[1],rows[2]
+ local hidden=table.remove(job.entries,3)
+ table.insert(job.entries,2,hidden)
+ rows=adapter.pendingPutBack(actor)
+ assert(rows[1].segment~=rows[2].segment and not adapter.movePendingPutBack(actor,second,first,false),
+  'cannot move across an unknown or unavailable return')
+ table.remove(job.entries,2);job.entries[3]=hidden
+ assert(adapter.movePendingPutBack(actor,second,first,false))
+ assert(job.entries[1]==second.entry and job.entries[2]==first.entry and not job.pending and job.index==1)
+ local original=assert(NC_ReturnToPlace.getSavedContainerOrigin(first.item))
+ assert(adapter.keepPendingPutBack(actor,first) and not adapter.keepPendingPutBack(actor,first))
+ assert(job.entries[1]==second.entry and job.entries[2]==hidden and queue.current==tail and f.root.items[1]==first.item)
+ assert(NC_ReturnToPlace.getSavedContainerOrigin(first.item)==original)
+ table.remove(queue.queue,1);queue.current=nil
+ local transfers=settle(f)
+ assert(#transfers==1 and transfers[1].item==second.item
+  and f.bag.items[2]==f.placed and f.root.items[1]==f.bagTool and f.root.items[10]==f.output)
+
+ local other,activeJob=earnedReturn()
+ local initial=adapter.pendingPutBack(other.player)
+ for _=1,3 do NC_VanillaInputTransfer.onReturnTick()end
+ local pending=assert(activeJob.pending)
+ local available=adapter.pendingPutBack(other.player)
+ assert(pending.entry==initial[1].entry and #available==1 and available[1].entry==initial[2].entry)
+ assert(not adapter.keepPendingPutBack(other.player,initial[1])
+  and not adapter.movePendingPutBack(other.player,initial[2],initial[1],false))
+ assert(adapter.keepPendingPutBack(other.player,available[1]) and activeJob.pending==pending and activeJob.index==1)
+ table.remove(other.player.queue.queue,1);effect(pending.action)
+ assert(#settle(other)==0 and other.bag.items[1]==other.bagTool and other.root.items[2]==other.placed)
+end
 function adapterShelfReturnDeferral(source)
  local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)
  local f=NeatNativeFixture.startOrdinarySingle()

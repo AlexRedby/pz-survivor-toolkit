@@ -115,6 +115,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterKeepMaterializedPutBack(source.read_text())
 
+    def test_pending_putback_edits_preserve_live_native_submission_and_exact_origins(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterPendingPutBackEdits(source.read_text())
+
     def waiting_preparation(self, approach=False, root_inputs=False):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingPreparationBehavior(source.read_text(), approach, root_inputs)

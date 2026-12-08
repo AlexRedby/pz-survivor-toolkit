@@ -550,6 +550,12 @@ local function ownedPutBack(action)
     if pending and pending.action == action then return job, pending end
 end
 
+local function directlyCarriedDestination(root, destination)
+    local bag = destination and destination:getContainingItem()
+    return bag and bag:getItemContainer() == destination and bag:getContainer() == root
+        and root:getItemById(bag:getID()) == bag
+end
+
 local function carriedPutBack(action, wrappedStop, originalStop)
     local job, pending = ownedPutBack(action)
     if not job or not NC_VanillaInputTransfer or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
@@ -565,11 +571,91 @@ local function carriedPutBack(action, wrappedStop, originalStop)
         or not Toolkit.ActionQueuePolicy.matchesTransferCompletionBinding(action, callback, wrappedStop, originalStop) then return end
     for index in pairs(args) do if index ~= 1 and index ~= 2 then return end end
     local root = actor:getInventory()
-    local bag = destination and destination:getContainingItem()
     if action.srcContainer ~= root or item:getContainer() ~= root or root:getItemById(entry.itemId) ~= item
-        or not bag or bag:getItemContainer() ~= destination or bag:getContainer() ~= root
-        or root:getItemById(bag:getID()) ~= bag then return end
+        or not directlyCarriedDestination(root, destination) then return end
     return job, pending
+end
+
+local function waitingPutBack(actor)
+    local job = actor and stockReturnJobs and stockReturnJobs[actor]
+    local panel = job and job.panel
+    if not panel or panel.player ~= actor or panel.ncReturnEntries ~= job.entries
+        or type(panel.ncReturnEntryItems) ~= "table" or not panelIsCurrent(panel)
+        or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs
+        or not Toolkit.Settings.actionQueue() or actor:isDead() or actor:isAsleep() then return end
+    local index = job.index
+    if type(index) ~= "number" or index < 1 or index > #job.entries then return end
+    local pending = job.pending
+    if pending and (pending.entry ~= job.entries[index] or not pending.action
+        or pending.action.character ~= actor) then return end
+    -- Even if the native row is gone, stock still owns settlement of this slot.
+    return job, pending and index + 1 or index, actor:getInventory()
+end
+
+local function waitingPutBackItem(job, root, entry)
+    if not entry or type(entry.itemId) ~= "number" or entry.worldOrigin
+        or job.panel.ncReturnEntryItems[entry.itemId] ~= true then return end
+    local item = root:getItemById(entry.itemId)
+    if not item or item:getContainer() ~= root or item:getIsCraftingConsumed()
+        or NC_ReturnToPlace.getSavedOrigin(item)
+        or not directlyCarriedDestination(root, entry.originalContainer) then return end
+    return item
+end
+
+function Neat.pendingPutBack(actor)
+    local job, first, root = waitingPutBack(actor)
+    if not root or first > #job.entries then return end
+    local rows, segment = {}, 1
+    for index = first, #job.entries do
+        local entry = job.entries[index]
+        local item = waitingPutBackItem(job, root, entry)
+        if item then
+            rows[#rows + 1] = {job = job, entry = entry, item = item,
+                destination = entry.originalContainer, segment = segment}
+        else
+            segment = segment + 1
+        end
+    end
+    return rows
+end
+
+local function waitingPutBackIndex(job, first, root, row)
+    if type(row) ~= "table" or row.job ~= job or not row.entry or not row.item then return end
+    for index = first, #job.entries do
+        local entry = job.entries[index]
+        if entry == row.entry and entry.originalContainer == row.destination then
+            local item = waitingPutBackItem(job, root, entry)
+            if item == row.item then return index end
+            return
+        end
+    end
+end
+
+function Neat.keepPendingPutBack(actor, row)
+    local job, first, root = waitingPutBack(actor)
+    local index = root and waitingPutBackIndex(job, first, root, row)
+    if not index then return false end
+    -- Preserve the saved manual origin. The stock worker never sees this slot.
+    job.panel.ncReturnEntryItems[row.entry.itemId] = nil
+    table.remove(job.entries, index)
+    return true
+end
+
+function Neat.movePendingPutBack(actor, row, target, after)
+    local job, first, root = waitingPutBack(actor)
+    if not root or type(after) ~= "boolean" then return false end
+    local from = waitingPutBackIndex(job, first, root, row)
+    local to = waitingPutBackIndex(job, first, root, target)
+    if not from or not to or from == to then return false end
+    -- Unqualified transfer kinds and their original relative order stay stock.
+    for index = math.min(from, to) + 1, math.max(from, to) - 1 do
+        if not waitingPutBackItem(job, root, job.entries[index]) then return false end
+    end
+    if from < to then to = to - 1 end
+    if after then to = to + 1 end
+    if from == to then return false end
+    table.insert(job.entries, to, table.remove(job.entries, from))
+    return true
 end
 
 local function canKeepPutBack(action)

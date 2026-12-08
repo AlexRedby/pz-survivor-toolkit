@@ -72,9 +72,39 @@ end
 
 -- Native completion can run after update and before rendering or mouse input.
 -- A projected row is usable only while its anchor still occupies that queue slot.
+local function pendingBackend()
+    local neat = Toolkit.ActionQueueNeatCraft
+    if neat and type(neat.pendingPutBack) == "function" and type(neat.keepPendingPutBack) == "function"
+        and type(neat.movePendingPutBack) == "function" then return neat end
+end
+
+local noPendingRows = {}
+local function pendingRows(player)
+    local backend = pendingBackend()
+    return backend and backend.pendingPutBack(player) or noPendingRows
+end
+
+local function samePending(first, second)
+    return first and second and first.entry == second.entry and first.job == second.job
+        and first.item == second.item and first.destination == second.destination and first.segment == second.segment
+end
+
+local function pendingTarget(source, target)
+    return source and target and source.job == target.job and source.segment == target.segment
+end
+
 local function liveRow(queue, row)
+    -- Pending rows are display snapshots. The Neat backend revalidates exact
+    -- live authority on release, so rendering and hit tests need no inventory scan.
+    if row and row.neatPending then return true end
     return row and row.item and queue.queue[row.first] == row.item
         and row.operation == row.item.toolkitQueueOperation
+end
+
+local function pendingMoveAvailable(list, row)
+    local previous, following = list.items[row.index - 1], list.items[row.index + 1]
+    return previous and pendingTarget(row.neatPending, previous.neatPending)
+        or following and pendingTarget(row.neatPending, following.neatPending)
 end
 
 function List:rowUnderMouse(x, y)
@@ -87,6 +117,7 @@ end
 function List:clearGesture()
     self.pressedCancel, self.dragAction, self.dragging, self.dropTarget = nil, nil, nil, nil
     self.pressedToggle = nil
+    self.pressedPendingReturn, self.dragPendingReturn = nil, nil
     self.pressedOperation = nil
     self.dropRow = nil
     self.previewText = nil
@@ -97,7 +128,16 @@ function List:onMouseDown(x, y)
     self.cancelFeedback = nil
     local row = self:rowUnderMouse(x, y)
     if not row then return end
-    if row.header and x < 22 then
+    if row.neatPending then
+        if x >= self:cancelX() then
+            self.pressedPendingReturn = row.neatPending
+        else
+            ISScrollingListBox.onMouseDown(self, x, y)
+            if pendingMoveAvailable(self, row) then
+                self.dragPendingReturn, self.dragX, self.dragY = row.neatPending, x, y
+            end
+        end
+    elseif row.header and x < 22 then
         self.pressedToggle = row.operation
     elseif x >= self:cancelX() then
         if cancelsOperation(row) then
@@ -128,10 +168,13 @@ end
 
 function List:onMouseMove(dx, dy)
     ISScrollingListBox.onMouseMove(self, dx, dy)
-    if not self.dragAction then return end
+    if not self.dragAction and not self.dragPendingReturn then return end
     local x, y = self:getMouseX(), self:getMouseY()
     self.dragging = self.dragging or math.abs(x - self.dragX) + math.abs(y - self.dragY) > 5
     local row = self:rowUnderMouse(x, y)
+    -- Waiting Neat entries and dispatched timed actions have separate authorities.
+    if row and ((not not row.neatPending ~= not not self.dragPendingReturn)
+        or self.dragPendingReturn and not pendingTarget(self.dragPendingReturn, row.neatPending)) then row = nil end
     self.dropTarget = row and row.item
     self.dropRow = row
     self.dropAfter = row and y > self:topOfItem(row.index) + row.height / 2
@@ -140,7 +183,20 @@ end
 function List:onMouseUp(x, y)
     ISScrollingListBox.onMouseUp(self, x, y)
     local row = self:rowUnderMouse(x, y)
-    if row and row.header and self.pressedToggle == row.operation and x < 22 then
+    if row and row.neatPending then
+        local backend = pendingBackend()
+        local accepted
+        if backend and samePending(self.pressedPendingReturn, row.neatPending) and x >= self:cancelX() then
+            accepted = backend.keepPendingPutBack(self.parent.queue.character, self.pressedPendingReturn)
+        elseif backend and self.dragging and pendingTarget(self.dragPendingReturn, row.neatPending) then
+            accepted = backend.movePendingPutBack(self.parent.queue.character, self.dragPendingReturn,
+                row.neatPending, y > self:topOfItem(row.index) + row.height / 2)
+        end
+        if accepted == false then
+            self.cancelFeedback = {pending = row.neatPending.entry,
+                text = getText("UI_PZSurvivorToolkit_queue_return_unavailable"), at = getTimestampMs and getTimestampMs()}
+        end
+    elseif row and row.header and self.pressedToggle == row.operation and x < 22 then
         self.parent.expanded[row.operation] = not self.parent.expanded[row.operation] or nil
         self.parent:update()
     elseif row and cancelsOperation(row)
@@ -151,7 +207,7 @@ function List:onMouseUp(x, y)
     elseif row and not row.header and self.pressedCancel == row.item and x >= self:cancelX() then
         local accepted, reason, decision = Toolkit.ActionQueue.cancel(self.parent.queue, row.item)
         if not accepted then cancelRejected(self, row, reason, decision) end
-    elseif row and self.dragging then
+    elseif row and self.dragging and self.dragAction then
         Toolkit.ActionQueue.move(self.parent.queue, self.dragAction, row.item,
             y > self:topOfItem(row.index) + row.height / 2)
     end
@@ -325,6 +381,51 @@ function Panel:updateRecovery()
     self.restoreButton:setTooltip(tooltip)
 end
 
+-- These rows represent Neat's waiting job entries, never native timed actions.
+local function drawPendingRow(list, y, row, alt)
+    local pending = row.neatPending
+    local current = list.dragPendingReturn and samePending(list.dragPendingReturn, pending)
+    if list.selected == row.index or list.dragging and current then
+        list:drawRect(0, y, list.width, row.height, 0.3, 0.6, 0.6, 0.6)
+    elseif alt then
+        list:drawRect(0, y, list.width, row.height, 0.15, 0.5, 0.5, 0.5)
+    end
+    local hovered = list:isMouseOver() and list:rowUnderMouse(list:getMouseX(), list:getMouseY()) == row
+    local cancelX = list:cancelX()
+    local hover = hovered and list:getMouseX() >= cancelX
+    local title = pending.item:getDisplayName()
+    local label = getText("IGUI_PuttingInContainer") .. ": " .. title
+    if pendingMoveAvailable(list, row) then
+        list:drawTextureScaledAspect(list.dragTexture, 3, y + (row.height - 16) / 2, 14, 16, 0.8, 1, 1, 1)
+    end
+    list:drawTextureScaledAspect(pending.item:getTexture(), 22, y + (row.height - 24) / 2, 24, 24, 1, 1, 1, 1)
+    local top = math.max(0, y + list:getYScroll())
+    local width, height = cancelX - 56, math.min(row.height, list.height - top)
+    list:setStencilRect(52, top, width, height)
+    list:drawText(label, 52, y + (row.height - getTextManager():getFontHeight(UIFont.Small)) / 2,
+        0.85, 0.85, 0.85, 1, UIFont.Small)
+    list:clearStencilRect()
+    list:repaintStencilRect(52, top, width, height)
+    list:drawRect(cancelX, y + 3, 24, row.height - 6, hover and 0.4 or 0.15, 0.7, 0.3, 0.3)
+    list:drawTextureScaledAspect(list.cancelTexture, cancelX + 4, y + (row.height - 16) / 2, 16, 16,
+        hover and 1 or 0.55, 1, 1, 1)
+    row.tooltip = label
+    if hover then
+        row.tooltip = row.tooltip .. " <LINE> " .. getText("UI_PZSurvivorToolkit_queue_return_keep", title,
+            row.neatPendingIndex, list.parent.pendingReturnCount)
+    end
+    local feedback = list.cancelFeedback
+    local now = getTimestampMs and getTimestampMs()
+    if feedback and feedback.at and now and (now < feedback.at or now - feedback.at >= 2500) then
+        list.cancelFeedback, feedback = nil, nil
+    end
+    if feedback and feedback.pending == pending.entry then row.tooltip = row.tooltip .. " <LINE> " .. feedback.text end
+    if list.dragging and list.dragPendingReturn and list.dropRow == row and hovered then
+        list:drawRect(0, y + (list.dropAfter and row.height - 2 or 0), cancelX + 24, 2, 1, 0.3, 1, 0.3)
+    end
+    return y + row.height
+end
+
 function Panel.drawRow(list, y, row, alt)
     if not liveRow(list.parent.queue, row) then
         row.tooltip = nil
@@ -333,6 +434,7 @@ function Panel.drawRow(list, y, row, alt)
     if y + list:getYScroll() + row.height < 0 or y + list:getYScroll() >= list.height then
         return y + row.height
     end
+    if row.neatPending then return drawPendingRow(list, y, row, alt) end
     local action, queue = row.item, list.parent.queue
     -- currentIndex belongs to the last projection, while current can already
     -- have completed. The live operation identity selects the active header step.
@@ -447,7 +549,7 @@ function Panel.drawRow(list, y, row, alt)
     end
     local neighbor = list.items[row.index + (list.dropAfter and 1 or -1)]
     local boundary = list.dropAfter and row.last == dropLast or not list.dropAfter and row.first == dropFirst
-    if dropFirst and boundary and (not neighbor or neighbor.first < dropFirst or neighbor.first > dropLast) then
+    if dropFirst and boundary and (not neighbor or neighbor.neatPending or neighbor.first < dropFirst or neighbor.first > dropLast) then
         local dropResult = preview(list, "move", list.dragAction, list.dropTarget, list.dropAfter)
         local blocked = dropResult.reason
         if blocked then
@@ -461,13 +563,14 @@ function Panel.drawRow(list, y, row, alt)
     return y + row.height
 end
 
-function Panel:update()
+function Panel:update(projectedPending)
     -- Native UIManager still ticks hidden roots after refresh clears their view.
     if not self:getIsVisible() then return end
     ISCollapsableWindow.update(self)
     local row = self.list.items[self.list.selected]
     local selected = row and row.item
     local selectedHeader = row and row.header
+    local selectedPending = row and row.neatPending and row.neatPending.entry
     self.expanded = self.expanded or {}
     local previousRows = self.list.items
     local projection = Projection.capture(self.queue, self.projection)
@@ -480,19 +583,20 @@ function Panel:update()
     local groups = projection.native and (cachedGroups or {}) or nil
     -- Compare a fresh projection without allocating a second row table per action.
     -- Once anything changes, retain the matching prefix and build the new suffix.
-    local function append(action, token, header, first, last, groupFirst, groupLast, task)
+    local function append(action, token, header, first, last, groupFirst, groupLast, task, pending, pendingIndex)
         rowCount = rowCount + 1
         local previous = previousRows[rowCount]
         if not rows and previous and previous.item == action and previous.operation == token
             and previous.header == header and previous.first == first and previous.last == last
             and previous.groupFirst == groupFirst and previous.groupLast == groupLast
-            and previous.task == task then return end
+            and previous.task == task and (not pending and not previous.neatPending
+                or samePending(pending, previous.neatPending)) and previous.neatPendingIndex == pendingIndex then return end
         if not rows then
             rows = {}
             for index = 1, rowCount - 1 do rows[index] = previousRows[index] end
         end
         rows[rowCount] = {item=action, operation=token, header=header, first=first, last=last,
-            groupFirst=groupFirst, groupLast=groupLast, task=task}
+            groupFirst=groupFirst, groupLast=groupLast, task=task, neatPending=pending, neatPendingIndex=pendingIndex}
     end
     local i, groupCount = 1, 0
     if not projection.native then
@@ -557,6 +661,12 @@ function Panel:update()
             i = last + 1
         end
     end
+    local pending = projectedPending or pendingRows(self.queue.character)
+    self.pendingReturnCount = #pending
+    for index, entry in ipairs(pending) do
+        append(entry.item, nil, nil, nil, nil, nil, nil, nil, entry, index)
+        groupCount = groupCount + 1
+    end
     projection.groups = groups
     for token in pairs(self.expanded) do if not live[token] then self.expanded[token] = nil end end
     if rows or #previousRows ~= rowCount then
@@ -575,9 +685,11 @@ function Panel:update()
             added.operation, added.header, added.first, added.last = nextRow.operation, nextRow.header, nextRow.first, nextRow.last
             added.groupFirst, added.groupLast = nextRow.groupFirst, nextRow.groupLast
             added.index, added.task = index, nextRow.task
+            added.neatPending, added.neatPendingIndex = nextRow.neatPending, nextRow.neatPendingIndex
             if nextRow.header then added.height = self.list.itemheight + getTextManager():getFontHeight(UIFont.Small) + 2 end
             height = height + added.height
-            if nextRow.item == selected and nextRow.header == selectedHeader then self.list.selected = index end
+            if nextRow.item == selected and nextRow.header == selectedHeader
+                and (nextRow.neatPending and nextRow.neatPending.entry or nil) == selectedPending then self.list.selected = index end
         end
         self.list:setScrollHeight(height)
         self.list:setYScroll(scroll)
@@ -590,7 +702,7 @@ end
 
 function Panel:clearSnapshots()
     self.projection, self.projectedRows, self.projectedRowCount = nil, nil, nil
-    self.currentIndex = nil
+    self.currentIndex, self.pendingReturnCount = nil, nil
     self.list:clearGesture()
     self.list.cancelFeedback = nil
     self.list:clear()
@@ -631,7 +743,9 @@ function Panel.refresh()
         local execution = returnBackend()
         local failures = execution and player and execution.blockedReturnInfo(player)
         local failedReturn = failures and failures.count > 0
-        if (saved or failedReturn) and not queue then queue = ISTimedActionQueue.getTimedActionQueue(player) end
+        local pending = player and pendingRows(player) or noPendingRows
+        local pendingReturn = #pending > 0
+        if (saved or failedReturn or pendingReturn) and not queue then queue = ISTimedActionQueue.getTimedActionQueue(player) end
         local panel = panels[playerNum]
         if panel and panel.queue ~= queue then
             positions[playerNum] = {x = panel:getX(), y = panel:getY()}
@@ -640,7 +754,7 @@ function Panel.refresh()
             panels[playerNum], panel = nil, nil
         end
         local visible = Toolkit.Settings.actionQueue() and player and not player:isDead()
-            and queue and (#queue.queue > 0 or saved ~= nil or failedReturn)
+            and queue and (#queue.queue > 0 or saved ~= nil or failedReturn or pendingReturn)
         if visible and not panel then
             local position = positions[playerNum]
             local x = position and position.x or getPlayerScreenLeft(playerNum) + math.max(80, getPlayerScreenWidth(playerNum) - 440)
@@ -654,6 +768,7 @@ function Panel.refresh()
         end
         if panel then
             panel:setVisible(visible == true)
+            if visible then panel:update(pending) end
             if not visible then
                 panel:clearSnapshots()
             end
