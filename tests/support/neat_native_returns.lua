@@ -194,6 +194,24 @@ local function fixture(single,ordinary,options)
   isExtendedPlacement=function()return true end,getOffX=function()return .21 end,
   getOffY=function()return .32 end,getOffZ=function()return .43 end}
  if ordinary then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
+ local worldSources
+ if options.worldInputs then
+  worldSources={}
+  for index, input in ipairs({bagTool,placed}) do
+   local source=container('shelf')
+   local shelf={slot=source,index=index,square=square}
+   function source:getParent()return self.parent end
+   function source:getSourceGrid()return self.parent.square end
+   function shelf:getObjectIndex()return self.index end
+   function shelf:getContainerIndex(container)return container==self.slot and 0 or -1 end
+   function shelf:getContainerByIndex(slot)if slot==0 then return self.slot end end
+   function shelf:getSquare()return self.square end
+   source.parent=shelf;source.adjacent=true
+   input.container.items[input.id]=nil;source.items[input.id]=input;input.container=source
+   worldSources[index]=source
+  end
+  bag.items[consumed.id]=nil;root.items[consumed.id]=consumed;consumed.container=root
+ end
  if options.rootInputs or options.onlyBorrowIngredient then
   local carried=options.rootInputs and {bagTool,placed,consumed} or {bagTool,placed}
   for _,input in ipairs(carried)do
@@ -237,7 +255,7 @@ local function fixture(single,ordinary,options)
    'ordinary single craft did not enter default progressive path')
  else assert(NC_VanillaInputTransfer.queueCurrentInputsThenReady(panel))end
  local first=independent and 2 or 1
- local transferCount=options.rootInputs and 0 or (options.onlyBorrowIngredient and 1 or 3)
+ local transferCount=options.rootInputs and 0 or options.worldInputs and 2 or (options.onlyBorrowIngredient and 1 or 3)
  local memberCount=1+transferCount*(options.approach and 2 or 1)
  assert(#player.queue.queue==first+memberCount-1
   and #panel.ncReturnEntries==transferCount,'real transfer capture did not own preparation')
@@ -248,7 +266,7 @@ local function fixture(single,ordinary,options)
   'return entries were not captured before actual pickup')
  end
  local f={root=root,bag=bag,floor=floor,square=square,player=player,panel=panel,
-  bagTool=bagTool,placed=placed,consumed=consumed,scripts=scripts,transfers=player.queue.queue}
+  bagTool=bagTool,placed=placed,consumed=consumed,scripts=scripts,transfers=player.queue.queue,worldSources=worldSources}
  if single then
   f.transfers={};f.members={};f.independent=independent
   for index=first,#player.queue.queue do
@@ -1239,6 +1257,81 @@ function adapterActivePickupBehavior(source,client,allCompatible)
  for _=1,10 do NC_VanillaInputTransfer.onReturnTick()end
  assert(not f.panel.logic.handcraftCreated and not NC_VanillaInputTransfer.isReturningInputs(f.player)
   and #f.player.queue.queue==1,'finished pickup created craft/returns or disturbed independent work')
+end
+function adapterAllWorldPickup(source,client,approach)
+ neatFixtureClient=client
+ local behavior=NeatNativeFixture.installAdapter(source)
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
+ local adapters=PZSurvivorToolkit.ActionQueueItemEditAdapters
+ adapters.worldContainer=function(storage)
+  if storage.adjacent then
+   return storage.fixtureNested and {storage,storage.fixtureNested} or {storage}
+  end
+ end
+ local f=fixture(true,true,{quantity=3,allCompatible=true,worldInputs=true,approach=approach})
+ local first,second=f.transfers[1],f.transfers[2]
+ local sourceA,sourceB=f.worldSources[1],f.worldSources[2]
+ local queue=f.player.queue
+ if approach then assert(table.remove(queue.queue,1)==f.members[1])end
+ queue.current=first
+ first.action={isStarted=function()return true end};first.started=true;first.transactionId=client and 1 or 0
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[#queue.queue+1]=tail
+ local function allowed()
+  local current=behavior.inspect(first)
+  local waiting=behavior.inspect(f.barrier)
+  return current and current.preparationFinish and current.cancelOperation and waiting and waiting.cancelWaiting
+ end
+ assert(allowed(),'separate exact world pickup lost native finish permission')
+ sourceA.adjacent=false
+ assert(not allowed(),'active source no longer adjacent')
+ sourceA.adjacent=true
+ local playerSquare=f.player.getCurrentSquare
+ f.player.getCurrentSquare=function()return {canReachTo=function()return false end}end
+ assert(not allowed(),'source behind an unreachable square retained permission')
+ f.player.getCurrentSquare=playerSquare
+ sourceB.adjacent=false
+ assert(not allowed(),'pending source no longer adjacent')
+ sourceB.adjacent=true
+ sourceA.parent.index=99
+ assert(not allowed(),'object index was moved from native world endpoint')
+ sourceA.parent.index=1
+ sourceA.parent.slot=sourceB
+ assert(not allowed(),'world parent slot was changed')
+ sourceA.parent.slot=sourceA
+ sourceB.fixtureNested=sourceA
+ assert(not allowed(),'a nested pending world bag was treated as direct storage')
+ sourceB.fixtureNested=nil
+ local exact=sourceB.items[second.item.id]
+ sourceB.items[second.item.id]=item(second.item.id,sourceB)
+ assert(not allowed(),'replacement object with the original ID retained permission')
+ sourceB.items[second.item.id]=exact
+ first.queueList[1].items[2]=second.item
+ assert(not allowed(),'changed native payload retained permission')
+ first.queueList[1].items[2]=nil
+ if client then
+  transactionStates[1]='rejected'
+  assert(not allowed(),'rejected world transaction retained permission')
+  transactionStates[1]=nil
+ end
+ if approach then
+  local pendingApproach=queue.queue[2]
+  pendingApproach.fixtureChangedApproach=true
+  assert(not allowed(),'replaced pending approach retained permission')
+  pendingApproach.fixtureChangedApproach=nil
+ end
+ assert(allowed())
+ local token=first.toolkitQueueOperation
+ queue.toolkitGroupCancel={action=first,token=token};token.toolkitCancelled=true
+ effect(first)
+ local remaining=table.remove(queue.queue,2)
+ if approach then remaining:forceCancel();remaining=table.remove(queue.queue,2)end
+ assert(remaining==second);remaining:forceCancel()
+ assert(table.remove(queue.queue,2)==f.barrier);f.barrier:forceCancel()
+ assert(table.remove(queue.queue,1)==first and queue.queue[1]==tail and #queue.queue==1
+  and f.root.items[first.item.id]==first.item and sourceB.items[second.item.id]==second.item
+  and not f.panel.craftTimes and not f.panel.logic.handcraftCreated
+  and not NC_VanillaInputTransfer.isReturningInputs(f.player),'world pickup cancellation changed a native endpoint or tail')
 end
 function adapterAllPaidPreparation(source,client)
  neatFixtureClient=client

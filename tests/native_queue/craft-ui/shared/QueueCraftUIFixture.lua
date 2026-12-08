@@ -4,9 +4,10 @@ local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'
 local Volume=require 'QueueCraftUIVolume'
+local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'end
+local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
 local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
 local function list(container)
  local result={}
@@ -96,6 +97,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   end
   Volume.cleanup(previous)
   Shelf.cleanup(previous)
+  World.cleanup(previous)
   if previous.placement then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
@@ -119,7 +121,10 @@ function Fixture.prepare(player,case,previous,cancelPending)
  for i,kind in ipairs({'Base.Hammer','Base.Saw'})do
   local bag=assert(root:AddItem('Base.Bag_Schoolbag'));state.bags[i]=bag:getID()
   local tool
-  if i==1 and Placement.isCase(case)then tool,state.placement=Placement.prepare(player,case,kind)
+  if World.isCase(case)then
+   state.worldSources=state.worldSources or {};state.worldContainers=state.worldContainers or {}
+   tool,state.worldSources[i],state.worldContainers[i]=World.prepare(player,kind,i,state.worldSources[1])
+  elseif i==1 and Placement.isCase(case)then tool,state.placement=Placement.prepare(player,case,kind)
   else tool=assert((case=='neat-cancel-all-pickup'and root or bag:getItemContainer()):AddItem(kind))end
   state.toolMeta[i]={id=tool:getID(),kind=kind,condition=tool:getCondition(),uses=uses(tool)}
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
@@ -164,7 +169,7 @@ function Fixture.descriptor(state)
  if Evolved.isCase(state.case)then return Evolved.descriptor(state)end
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
-  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,materialSource=state.materialSource}
+  reading=state.reading,shelf=state.shelfSpec,volume=state.volume,materialSource=state.materialSource,worldSources=state.worldSources}
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
@@ -181,8 +186,13 @@ function Fixture.resolve(player,ids)
  end
  for _,id in ipairs(ids.materials)do if not root:getItemById(id)then return end end
  local placed
- for _,meta in ipairs(ids.toolMeta)do
-  if ids.placement and meta.id==ids.placement.id then
+ for i,meta in ipairs(ids.toolMeta)do
+  if ids.worldSources then
+   local source=World.fixed(ids.worldSources[i],player)
+   local item=source and source:getItemById(meta.id)
+   if not item or item:getContainer()~=source then return end
+   containers:add(source)
+  elseif ids.placement and meta.id==ids.placement.id then
    placed=Placement.find(ids.placement.pose,meta.id)
    if not Placement.matches(Placement.pose(placed),ids.placement.pose)then return end
    if ids.placement.ballast and not Placement.find(ids.placement.pose,ids.placement.ballast)then return end
@@ -193,7 +203,7 @@ function Fixture.resolve(player,ids)
  local book=ids.shelf and Shelf.container(shelf):getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
  local tv=ids.volume and Volume.object(ids.volume)
  if ids.volume and not tv then return end
- return {root=root,containers=containers,book=book,placed=placed,shelf=shelf,tv=tv}
+ return {root=root,containers=containers,book=book,placed=placed,shelf=shelf,tv=tv,worldSources=ids.worldSources}
 end
 function Fixture.clearPlacementBlocker(state)
  assert(state.case=='neat-placed-recovery'and not state.blockedPlacement,'unexpected Neat placement recovery')
@@ -286,6 +296,15 @@ function Fixture.verify(state)
    returned=returned+1
    resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=0,rootCount=0,worldCount=1}
    bags[#bags+1]={meta=metadata(bag)}
+  elseif state.worldSources then
+   local source=World.fixed(state.worldSources[i],state.player)
+   tool=tool or source and source:getItemById(meta.id)
+   if not unchanged(tool,meta)then return nil,'world pickup exact tool changed'end
+   local sourceCount=source and count(source,meta.id)or 0;local rootCount=tool:getContainer()==root and 1 or 0
+   if count(root,meta.id)~=rootCount or sourceCount+rootCount~=1 then return nil,'world pickup exact tool endpoint differs'end
+   if rootCount==1 then rootTools[#rootTools+1]=metadata(tool)end
+   bags[#bags+1]={meta=metadata(bag)};returned=returned+sourceCount
+   resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=sourceCount,rootCount=rootCount}
   else
    if not unchanged(tool,meta)or count(root,meta.id)~=1 then return nil,'UI exact tool changed'end
    local sourceCount=count(bag:getItemContainer(),tool:getID());local rootCount=tool:getContainer()==root and 1 or 0
@@ -307,6 +326,10 @@ function Fixture.verify(state)
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
+ if state.worldSources then
+  local result,reason=World.verify(state);if not result then return nil,reason end
+  value.worldSources=result
+ end
  if state.reading then
   value.bookPages=book:getAlreadyReadPages()
   value.characterPages=state.player:getAlreadyReadPages(book:getFullType())

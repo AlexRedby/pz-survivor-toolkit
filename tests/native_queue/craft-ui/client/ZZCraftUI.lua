@@ -10,6 +10,7 @@ local Placement=require 'QueueNeatPlacement'
 local Evolved=require 'QueueCookEvolved'
 local config=require 'QueueTestSelection'
 config.batchCancel=BatchCancel
+config.worldPickupFixture=require 'QueueNeatWorldPickup'
 config.mergedFixture=require 'QueueNeatMergedPickup'
 -- Keep fixture helpers on the existing context to respect Kahlua's upvalue bound.
 config.keepReturnFixture=require 'QueueNeatKeepReturn'
@@ -67,7 +68,7 @@ local function preparationCase()return moveCase()or case()=='neat-cancel-prepara
 local function waitingCase()return case()=='neat-cancel-waiting'or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
-local function pickupCase()return case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
+local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
 local function preparationComplete()return case()=='neat-complete-preparation'end
 local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
@@ -94,6 +95,14 @@ local function refreshSources(player,waitForSources)
   assert(floor and floor:getType()=='floor'and floor:getItemById(ids.placement.id)==state.placed,
    'UI did not expose the placed tool in the real floor cache')
   if not containers:contains(floor)then containers:add(floor)end
+ end
+ if ids.worldSources then
+  local World=require 'QueueNeatWorldSource'
+  for _,spec in ipairs(ids.worldSources)do
+   local source=assert(World.fixed(spec,player))
+   if not containers:contains(source)and waitForSources then return false end
+   assert(containers:contains(source),'ordinary loot UI did not expose fixed world pickup source')
+  end
  end
  state.containers=containers
  return true
@@ -304,6 +313,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
  started=function(action)
   config.mergedFixture.started(action)
   BatchCancel.started(action)
+  if BatchCancel.worldPickup(case())then config.worldPickupFixture.started(action)end
   config.keepReturnFixture.event(action,'starts')
   config.pendingReturnFixture.event(action,'starts')
   if volumeCase()and moveRun.reading and moveRun.reading.volume then
@@ -390,6 +400,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
  finish=function(action,nativePhase,succeeded)
   config.mergedFixture.finished(action,nativePhase,succeeded)
   BatchCancel.finished(action,nativePhase,succeeded)
+  if BatchCancel.worldPickup(case())then config.worldPickupFixture.finished(action,nativePhase,succeeded)end
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performFinish',succeeded);config.keepReturnFixture.event(action,'performFinish',succeeded)
   elseif nativePhase=='stop'then config.pendingReturnFixture.event(action,'stopFinish',succeeded);config.keepReturnFixture.event(action,'stopFinish',succeeded)end
   if volumeCase()and action==moveRun.volume and nativePhase=='perform'then
@@ -461,7 +472,14 @@ local function openUI(player,recipe)
   elseif index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
-   items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
+   if ids.worldSources then
+    local source=assert(require('QueueNeatWorldSource').fixed(ids.worldSources[index],player))
+    local item=source:getItemById(id)
+    assert(item,'selected world tool absent from its original source')
+    items:add(item)
+   else
+    items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
+   end
   end
   assert(logic:setManualInputsFor(input,items),'UI explicit input selection rejected')
  end
@@ -683,6 +701,7 @@ local function enqueue(player)
    end
    assert(preparationToken,'Neat preparation operation absent before first craft')
    if BatchCancel.laterPickup(case())then BatchCancel.capturePickups(queue(),ids,state)end
+   if BatchCancel.worldPickup(case())then config.worldPickupFixture.capture(queue(),ids,state)end
    if shelfCase()then
     ISInventoryPaneContextMenu.onLiteratureItems({assert(state.root:getItemById(ids.shelf.tail))},player:getPlayerNum())
     for _,action in ipairs(queue().queue)do if action.Type=='ISReadABook'and action.item:getID()==ids.shelf.tail then moveRun.independent=action end end
@@ -1082,6 +1101,13 @@ local function intervene()
   if current~=pickupAction or not current:isStarted()or current:getJobDelta()<=0 then return end
   local transaction=current.transactionId or 0
   if isClient()and (transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
+  if BatchCancel.worldPickup(case())then
+   assert(#actions==0,'world pickup cancellation allocated the first craft')
+   preparation,config.allPreparationWait=config.worldPickupFixture.cancel(queue(),current,ids,state,tail,tokenRef,
+    BatchCancel.click,BatchCancel.preparationProof(),pickupTrace)
+   interruptionProgress=current:getJobDelta();interrupted=true
+   return
+  end
   local id=current.item:getID();local sourceBag
   if BatchCancel.laterPickup(case())then
    sourceBag=ids.bags[2]
@@ -1269,7 +1295,7 @@ local function advance(retain)
  outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.mergedFixture.reset();config.keepReturnFixture.reset();config.pendingReturnFixture.reset()
  stockRecipe,stockReturnSeen=nil,nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
- pickupAction,pickupTrace=nil,nil;config.allPreparationWait=nil
+ pickupAction,pickupTrace=nil,nil;config.allPreparationWait=nil;config.worldPickupFixture.reset()
  moveRun={}
  preparationTokenRefs={}
  placementAction,placementProgress,placementBlocked,placementCleared,placementManual,placementIdleAt=nil,nil,nil,nil,nil,nil
@@ -1350,6 +1376,7 @@ local function finish()
     and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil
     and #(owner.ncReturnEntries or {})==0 and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
    if pickupCase()then
+    if config.batchCancel.worldPickup(case())then config.worldPickupFixture.finish(ISTimedActionQueue.getTimedActionQueue(getPlayer()))end
     local item=state.root:getItemById(preparation.pickupId)
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
     if config.batchCancel.laterPickup(case())then

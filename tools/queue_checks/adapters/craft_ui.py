@@ -27,13 +27,14 @@ BATCH_LATER_CASE = 'neat-cancel-batch-later'
 BATCH_ALL_CASE = 'neat-cancel-all-later'
 ALL_WAITING_CASE = 'neat-cancel-all-waiting'
 ALL_PICKUP_CASE = 'neat-cancel-all-pickup'
+ALL_WORLD_PICKUP_CASE = 'neat-cancel-all-world-pickup'
 ALL_LATER_PICKUP_CASE = 'neat-cancel-all-later-pickup'
 ALL_MERGED_PICKUP_CASE = 'neat-cancel-all-merged-pickup'
 ALL_MULTI_ITEM_PICKUP_CASE = 'neat-cancel-all-multi-item-pickup'
 ALL_INPUT_READY_CASE = 'neat-cancel-all-input-ready'
 MULTI_ITEM_CASES = (ALL_MULTI_ITEM_PICKUP_CASE, ALL_INPUT_READY_CASE)
 MERGED_PICKUP_CASES = (ALL_MERGED_PICKUP_CASE, *MULTI_ITEM_CASES)
-ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE)
+ALL_PREPARATION_CASES = (ALL_WAITING_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
 ALL_CASES = (BATCH_ALL_CASE, *ALL_PREPARATION_CASES, *MERGED_PICKUP_CASES)
 BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
 BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
@@ -86,6 +87,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'placement'} if case in PLACED_CASES else set())
+            | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
             | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
@@ -342,6 +344,10 @@ def _prepared_valid(prep, case):
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
     if case in PLACED_CASES:
         extra.add('placement')
+    if case == ALL_WORLD_PICKUP_CASE:
+        extra.add('worldSources')
+        if not _world_sources(prep.get('worldSources'), prep.get('toolMeta')):
+            return False
     if case == ALL_PICKUP_CASE:
         extra.add('materialSource')
         source = prep.get('materialSource')
@@ -1107,7 +1113,7 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
         issues.append('Neat preparation authority actor differs')
     proof = row.get('preparation')
-    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE)
+    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
     all_preparation = case in ALL_PREPARATION_CASES
     body = case == BODY_CASE
     waiting = case in (WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
@@ -1147,6 +1153,14 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if body:
         issues.extend(_body_proof(prep, proof, tools))
         issues.extend(_failure(selection, case, row, prep))
+        return issues, None
+    if pickup and case == ALL_WORLD_PICKUP_CASE:
+        issues.extend(_world_pickup_proof(selection, row, prep, proof))
+        expected_sources = [dict(spec, sourceCount=int(i == 1), rootCount=int(i == 0), totalCount=1,
+                                 direct=True, adjacent=True, unlocked=True, reachable=True)
+                            for i, spec in enumerate(prep['worldSources'])]
+        if not craft._same(row.get('worldSources'), expected_sources):
+            issues.append('Neat ALL exact world source or settled/pending endpoint differs')
         return issues, None
     if pickup:
         base_proof = {key: value for key, value in proof.items() if key not in
@@ -1340,6 +1354,50 @@ def _body_proof(prep, proof, tools, input_ids=None):
             or proof.get('pickupTokens') != [dict(id=identity, token=proof['groupToken']) for identity in tools]):
         return ['Neat active cancellation did not clear the exact started group and retain its canonical inputs']
     return []
+
+
+def _world_sources(sources, tools):
+    fields = {'x', 'y', 'z', 'index', 'slot', 'kind', 'id'}
+    return (type(sources) is list and len(sources) == 2
+            and type(tools) is list and len(tools) == 2
+            and all(type(spec) is dict and set(spec) == fields
+                    and all(type(spec.get(key)) is int for key in fields - {'kind'})
+                    and spec['index'] >= 0 and spec['slot'] == 0 and spec['kind'] == 'shelf'
+                    and type(meta) is dict and spec['id'] == meta.get('id')
+                    for spec, meta in zip(sources, tools))
+            and sources[0]['z'] == sources[1]['z']
+            and abs(sources[0]['x'] - sources[1]['x']) <= 2
+            and abs(sources[0]['y'] - sources[1]['y']) <= 2
+            and any(sources[0][key] != sources[1][key] for key in ('x', 'y', 'index')))
+
+
+def _world_pickup_proof(selection, row, prep, proof):
+    fields = {'groupToken', 'pickupTokens', 'waitToken', 'tailToken', 'completedPickupIds', 'pickupId',
+              'sourceWorld', 'pendingWorld', 'pendingPickupId', 'physicallyUnpaid', 'bodyAbsent', 'cancelAllowed',
+              'panelCleared', 'transactionAtCancel', 'nativeTrace', 'singleton', 'readyBarrier', 'distinctTransfers',
+              'approachCounts', 'walkingStarts', 'pendingStarts', 'pendingUnallocated', 'sourceWorldFixed', 'all',
+              'operationClick', 'nativeContinued', 'pendingRetainedAtClick', 'pendingRemoved', 'waitRetired',
+              'distinctApproaches', 'approachStarts', 'approachFinishes', 'pendingApproachUnallocated', 'pendingApproachRemoved'}
+    if type(proof) is not dict or set(proof) != fields:
+        return ['Neat ALL world pickup proof fields differ']
+    first, second = [meta['id'] for meta in prep['toolMeta']]
+    expected = dict(pickupId=first, pendingPickupId=second, completedPickupIds=[first],
+                    sourceWorld=prep['worldSources'][0], pendingWorld=prep['worldSources'][1],
+                    physicallyUnpaid=True, bodyAbsent=True, cancelAllowed=True, panelCleared=True,
+                    singleton=True, readyBarrier=True, distinctTransfers=True, approachCounts=[1, 1],
+                    distinctApproaches=True, approachStarts=[1, 0], approachFinishes=[1, 0],
+                    pendingApproachUnallocated=True, pendingApproachRemoved=True,
+                    walkingStarts=0, pendingStarts=0, pendingUnallocated=True, sourceWorldFixed=True,
+                    operationClick=_operation_click(), nativeContinued=True, pendingRetainedAtClick=True,
+                    pendingRemoved=True, waitRetired=True)
+    progress = row.get('interruptionProgress')
+    token = proof.get('groupToken')
+    if (not craft._matches(proof, expected) or not _number(progress) or not 0 < progress < 1
+            or type(token) is not str or not token or proof.get('waitToken') != token
+            or type(proof.get('tailToken')) is not str or not proof['tailToken'] or proof['tailToken'] == token
+            or proof.get('pickupTokens') != [dict(id=first, token=token)]):
+        return ['Neat ALL first world transfer, untouched pending pickup or original queue ownership differs']
+    return _pickup_trace(selection, proof['nativeTrace'], proof['transactionAtCancel'])
 
 
 def _pickup_proof(selection, row, prep, proof, tools):
@@ -1604,6 +1662,8 @@ def verify(root, selection, catalog):
          if BODY_CASE in cases else
          'Neat active pickup cancellation observes the unchanged vanilla perform and its Host transaction outcome; exact authority endpoints prove the paid tool remains at root and the untouched tool remains in its source.'
          if PICKUP_CASE in cases else
+         'Neat ALL cancels the progressed first pickup from fixed adjacent direct world shelves through the operation header. Its exact original transfer and Host transaction finish once; the second exact tool stays in its world source, the original wait retires without allocating a craft or PutBack, materials stay unspent and the independent reader completes. Both source object slots, coordinates and exact authority endpoints are checked; the first exact deferred container approach resolves once, the second is never allocated, and neither creates physical walking.'
+         if ALL_WORLD_PICKUP_CASE in cases else
          'Neat ALL later pickup cancellation waits for the exact worn tool to settle naturally, then retains the original unpaid held-tool singleton allocation and Host transaction through the operation header. Both exact tools remain at root, the original owner wait retires, and no craft or PutBack runs before the unchanged independent reader completes.'
          if ALL_LATER_PICKUP_CASE in cases else
          'Neat preparation success queues the independent reader before dispatch continuation; the body precedes the reader and stock PutBack finishes after it.'

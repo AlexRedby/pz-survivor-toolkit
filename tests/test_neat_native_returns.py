@@ -165,6 +165,14 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterActivePickupBehavior(source.read_text(), client, True)
 
+    def test_all_world_pickup_preserves_original_source_slot_and_pending_transfer(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for client in (False, True):
+            for approach in (False, True):
+                with self.subTest(client=client, approach=approach):
+                    self.setUp()
+                    self.lua.globals().adapterAllWorldPickup(source.read_text(), client, approach)
+
     def test_all_later_pickup_requires_native_payment_for_the_original_prefix(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         for client in (False, True):

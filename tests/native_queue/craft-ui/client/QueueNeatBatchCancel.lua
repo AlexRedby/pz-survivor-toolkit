@@ -1,7 +1,8 @@
 local Batch={}
 local observed,previous,allRun,allTail,initialPickups
 function Batch.laterPickup(case)return case=='neat-cancel-all-later-pickup'end
-function Batch.before(case)return case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or Batch.laterPickup(case)end
+function Batch.worldPickup(case)return case=='neat-cancel-all-world-pickup'end
+function Batch.before(case)return Batch.worldPickup(case)or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or Batch.laterPickup(case)end
 function Batch.waiting(case)return case=='neat-cancel-batch-waiting'or case=='neat-cancel-all-waiting'end
 function Batch.all(case)return case=='neat-cancel-all-input-ready'or case=='neat-cancel-all-multi-item-pickup'or case=='neat-cancel-all-merged-pickup'or case=='neat-cancel-all-later'or Batch.before(case)end
 function Batch.later(case)return case=='neat-cancel-batch-later'or case=='neat-cancel-all-later'end
