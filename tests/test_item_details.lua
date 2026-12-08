@@ -156,10 +156,10 @@ local function run(initialEnhanced, lateVanilla)
             return result
         end
     end
-    local function pane(items)
+    local function pane(items, player)
         local stack={name='parts',items={items[1]},cleanUIDisplayItem=items[1],count=#items+1}
         for _,value in ipairs(items) do stack.items[#stack.items+1]=value end
-        return setmetatable({itemslist={stack},collapsed={},selected={},headerHgt=20,itemHgt=32,fontHgt=20,font='Small',
+        return setmetatable({itemslist={stack},collapsed={},selected={},player=player or 0,headerHgt=20,itemHgt=32,fontHgt=20,font='Small',
             text={},bars={},centers={},textures={},icons={},bounds={},drawText=function(self,text,x)
                 self.text[#self.text+1]=text; self.bounds[#self.bounds+1]={kind='text',x=x,width=#text}
             end,
@@ -180,9 +180,13 @@ local function run(initialEnhanced, lateVanilla)
         view.restoreSelection=function(self,selected) calls.restore=calls.restore+1; return restore(self,selected) end
         return calls
     end
-    local nutritionist = false
+    local nutritionist = {[0]=false, [1]=false}
     CharacterTrait = {NUTRITIONIST2='Nutritionist2'}
-    getPlayer=function() return {hasTrait=function(_,trait) return nutritionist and trait==CharacterTrait.NUTRITIONIST2 end} end
+    getSpecificPlayer=function(player)
+        if nutritionist[player]==nil then return end
+        return {hasTrait=function(_,trait) return nutritionist[player] and trait==CharacterTrait.NUTRITIONIST2 end}
+    end
+    getPlayer=function() return getSpecificPlayer(0) end
     getTexture=function(path) return path end
     ScriptManager={instance={getItem=function(_,id) return id end}}
     getScriptManager=function() return {FindItem=function(_,id)
@@ -194,8 +198,8 @@ local function run(initialEnhanced, lateVanilla)
     local milk={id='milk',getDisplayName=function() return 'Milk' end}
     local blood={id='blood',getDisplayName=function() return 'Blood' end}
     Fluid={getAllFluids=function() return {size=function() return 3 end,get=function(_,i) return ({water,milk,blood})[i+1] end} end}
-    local function draw(value,layout)
-        local view=pane({value})
+    local function draw(value,layout,player)
+        local view=pane({value},player)
         local handled=Details.draw(view,value,0,0,0,false,layout)
         return view,handled
     end
@@ -244,7 +248,16 @@ local function run(initialEnhanced, lateVanilla)
     equal(rendered.text,{'IGUI_invpanel_Nutrition:'},'food label')
     equal(rendered.centers,{'-25'},'hunger'); equal(rendered.bars,{0.25},'hunger bar')
     assert(#rendered.textures==0,'Nutritionist shown without trait')
-    nutritionist=true
+    nutritionist[1]=true
+    assert(#draw(food,nil,0).textures==0 and #draw(food,nil,1).textures==4,
+        'only the second player has Nutritionist')
+    nutritionist[0],nutritionist[1]=true,false
+    assert(#draw(food,nil,0).textures==4 and #draw(food,nil,1).textures==0,
+        'only the first player has Nutritionist')
+    nutritionist[1]=nil
+    local missing,missingHandled=draw(food,nil,1)
+    assert(missingHandled and #missing.textures==0,'missing pane owner still renders basic food details')
+    equal(missing.centers,{'-25'},'hunger without pane owner')
     rendered=draw(food)
     equal(rendered.centers,{'-25','312','13','5','3'},'nutrition stats')
     equal(rendered.textures,{'media/ui/PZSurvivorToolkit/item-details/calories.png','media/ui/PZSurvivorToolkit/item-details/carbs.png',
@@ -295,7 +308,7 @@ local function run(initialEnhanced, lateVanilla)
     Settings.showNutritionist:setValue(false)
     rendered=draw(food,freshness); clearOf(rendered,freshness)
     assert(#rendered.textures==0,'Nutritionist toggle ignored')
-    Settings.showNutritionist:setValue(true); nutritionist=false
+    Settings.showNutritionist:setValue(true); nutritionist[0]=false
     food.cookable,food.heat,food.cooking=true,2,5
     Settings.showBars:setValue(false)
     rendered=draw(food)

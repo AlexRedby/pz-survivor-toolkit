@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.113
+
+- Show Nutritionist food stats according to the trait of the player who owns each inventory pane in local co-op.
+
 ### 0.2.112
 
 - Share inventory refresh and selection handling across categories, filters, retained items, Better Containers pins and Smart Deposit feedback.
