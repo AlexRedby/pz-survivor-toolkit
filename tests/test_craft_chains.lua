@@ -68,7 +68,10 @@ local function layout()
         return row
     end, setElement=function(self,col,row,button) self.elements[row]=button end}
 end
-ISHandCraftPanel = {OnCloseWindow=function() return "owner-close" end}
+ISHandCraftPanel = {OnCloseWindow=function(_, callback)
+    if callback then callback() end
+    return "owner-close", nil, 9
+end}
 ISCraftRecipePanel = {createDynamicChildren=function(panel) panel.rootTable=layout();return 'native',nil,7 end,
     prerender=function() return true end}
 NC_CellBaseCraft = {createChildren=function() return 'created' end, prerender=function() end,
@@ -111,11 +114,15 @@ local Planner = {plan=function(model,target,count)
         [1]={fullType='Knife',amount=1,resourceIds={42},generated=0},
     }}},consumed={Handle=count}}
 end}
-local Controls
+local Controls, WindowClose
 require = function(name)
     if name=='PZSurvivorToolkit/CraftingControls' then
         Controls=Controls or dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua')
         return Controls
+    end
+    if name=='PZSurvivorToolkit/CraftWindowClose' then
+        WindowClose=WindowClose or dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua')
+        return WindowClose
     end
     if name=='PZSurvivorToolkit/UIStyle' then
         return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua')
@@ -192,8 +199,33 @@ check(queued==1 and not view.plan,'dead character cannot confirm an old plan')
 view:close();dead=false
 
 view=Chains.open(p)
-check(ISHandCraftPanel.OnCloseWindow({logic=p.logic})=='owner-close' and view.closed and not view.window.managed,
-    'closing native crafting owner releases its floating plan')
+local ownerPanel = {logic=p.logic}
+local beforeCalls = 0
+local function release(panel)
+    if panel == ownerPanel then
+        check(not view.closed, 'input intent cleanup runs before the preview closes')
+        beforeCalls = beforeCalls + 1
+    end
+end
+local firstHook = ISHandCraftPanel.OnCloseWindow
+WindowClose.before(release)
+Chains.install()
+check(ISHandCraftPanel.OnCloseWindow == firstHook, 'both consumers can install without adding another close hook')
+local closed, empty, tail = ISHandCraftPanel.OnCloseWindow(ownerPanel, function()
+    check(beforeCalls == 1 and not view.closed, 'native close runs between input intent and preview cleanup')
+end)
+check(closed == 'owner-close' and empty == nil and tail == 9 and view.closed and not view.window.managed,
+    'closing native crafting owner releases its floating plan and preserves native returns')
+
+view=Chains.open(p)
+ISHandCraftPanel.OnCloseWindow = function(panel, callback)
+    return firstHook(panel, callback)
+end
+WindowClose.before(release)
+ISHandCraftPanel.OnCloseWindow(ownerPanel, function()
+    check(beforeCalls == 2 and not view.closed, 'reinstalling after a mod wraps close runs cleanup once')
+end)
+check(view.closed and beforeCalls == 2, 'reinstalled close still releases the preview after native close')
 
 local tooltipCount=0
 local slot={removeTooltip=function() tooltipCount=tooltipCount+1 end}

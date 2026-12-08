@@ -2,7 +2,11 @@ local function testNext(values)
     for key, value in pairs(values) do return key, value end
 end
 next = nil -- Native Kahlua does not expose this Lua standard-library global.
-require = function() end
+require = function(name)
+    if name == "PZSurvivorToolkit/CraftWindowClose" then
+        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+    end
+end
 local function list(values)
     local result = {values = values or {}}
     function result:size() return #self.values end
@@ -231,9 +235,17 @@ Events = {}
 for _, name in ipairs({"OnGameStart", "OnMainMenuEnter", "OnGameExit", "OnPlayerDeath"}) do
     Events[name] = {Add = function(fn) resetEvents[name] = fn end}
 end
-ISHandCraftPanel = {OnCloseWindow = function(self) self.closed = true; return "closed", nil, 9 end}
-NC_HandcraftWindow = {close = function(self) self.closed = true; return "neat-close" end}
-NC_EntityWindow = {close = NC_HandcraftWindow.close}
+ISHandCraftPanel = {OnCloseWindow = function(self)
+    local state = self.pzstCraftChainIntention
+    assert(not state or not state.active, "ingredient intent must be released before native close")
+    self.closed = true
+    return "closed", nil, 9
+end}
+local function closeNeat(self)
+    self.closed = true
+    return "neat-close"
+end
+NC_HandcraftWindow = {close = closeNeat}
 local sourcePath = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/CraftChainRecipes.lua"
 local source
 if NativeReadText then source = NativeReadText(sourcePath)
@@ -530,6 +542,8 @@ for i = 1, 40 do
     NC_HandcraftWindow.close({HandCraftPanel = owner})
     assert(not state.active and not testNext(state.inputs) and activeCount() == 0)
 end
+NC_EntityWindow = {close = closeNeat}
+api.install()
 for i = 1, 40 do
     local logic = HandcraftLogic.new(player, nil, surface)
     logic:setRecipe(spoon)

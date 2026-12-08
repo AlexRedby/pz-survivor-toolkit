@@ -2,6 +2,7 @@ require "PZSurvivorToolkit/Settings"
 local Planner = require "PZSurvivorToolkit/CraftPlanner"
 local Recipes = require "PZSurvivorToolkit/CraftChainRecipes"
 local Controls = require "PZSurvivorToolkit/CraftingControls"
+local WindowClose = require "PZSurvivorToolkit/CraftWindowClose"
 local fit = require("PZSurvivorToolkit/UIStyle").fit
 require "ISUI/ISCollapsableWindow"
 require "ISUI/ISPanel"
@@ -477,30 +478,27 @@ Controls.register("plan", {
     end,
 })
 
-local hooked = {}
-local function pack(...) return {n=select("#", ...), ...} end
-local function after(class, method, callback)
-    if not class or not class[method] then return end
-    hooked[class] = hooked[class] or {}
-    if hooked[class][method] then return end
-    hooked[class][method] = true
-    local original = class[method]
-    class[method] = function(self, ...)
-        local result = pack(original(self, ...))
-        callback(self, ...)
-        return unpack(result, 1, result.n)
+local function onRecipeChanged(panel, ...)
+    local view = panel.cellBaseCraft and panel.cellBaseCraft.pzstPlanView
+    if view and view.target ~= panel.logic:getRecipe() then view:close() end
+    return ...
+end
+
+local recipeChangeHooked = {}
+local function hookRecipeChange(class)
+    if not class or not class.onLogicRecipeChanged or recipeChangeHooked[class] then return end
+    recipeChangeHooked[class] = true
+    local original = class.onLogicRecipeChanged
+    class.onLogicRecipeChanged = function(panel, ...)
+        return onRecipeChanged(panel, original(panel, ...))
     end
 end
 
 function Chains.install()
     Controls.install()
-    after(ISHandCraftPanel, "OnCloseWindow", closeOwner)
-    after(NC_HandCraftPanel, "onLogicRecipeChanged", function(panel)
-        local view = panel.cellBaseCraft and panel.cellBaseCraft.pzstPlanView
-        if view and view.target ~= panel.logic:getRecipe() then view:close() end
-    end)
+    WindowClose.after(closeOwner)
+    hookRecipeChange(NC_HandCraftPanel)
     for _, class in pairs({NC_HandcraftWindow, NC_EntityWindow}) do
-      after(class, "close", function(window) closeOwner(window.HandCraftPanel) end)
       if not class.pzstPlanInputGuard then
         class.pzstPlanInputGuard = true
         -- Neat's input/output navigation otherwise still exposes hidden native slots.

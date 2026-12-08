@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.117
+
+- Context menus now build their layout separately from applying it to the game's menu.
+- Vanilla and Neat Crafting windows now share the close handling for manual ingredient selection and crafting-chain previews.
+
 ### 0.2.116
 
 - Preview item and item-type tag assignments using the same rules as saved tags, including aliases and legacy tags.
