@@ -1,5 +1,5 @@
 local InventoryClasses = require "PZSurvivorToolkit/InventoryClasses"
-local Rows = require "PZSurvivorToolkit/InventoryRows"
+local Selection = require "PZSurvivorToolkit/InventorySelection"
 local Membership = require "PZSurvivorToolkit/InventoryMembership"
 local Categories = require "PZSurvivorToolkit/ItemCategories"
 local Search = require "PZSurvivorToolkit/InventorySearch"
@@ -307,24 +307,8 @@ end
 local function install(class)
     if not class or patched[class] then return end
     patched[class] = true
-    local restore, prerender, transfer = class.restoreSelection, class.prerender, class.transferItemsByWeight
-    class.restoreSelection = function(self, selected)
-        local saved = applyFilter(self, selected) or selected
-        local result = restore(self, saved)
-        -- Keep mod ordering/filter hooks, then publish indices for the final view.
-        if self.mode == "details" then
-            local hasSelection = false
-            for key, value in pairs(saved) do
-                if key == "_cleanUISelectedGroups" then
-                    for _ in pairs(value) do hasSelection = true; break end
-                else hasSelection = true end
-                if hasSelection then break end
-            end
-            if hasSelection then Rows.restoreSelection(self, saved)
-            else table.wipe(self.selected) end
-        end
-        return result
-    end
+    Selection.setFilter(class, applyFilter)
+    local prerender, transfer = class.prerender, class.transferItemsByWeight
     class.prerender = function(self, ...)
         local enabled, filtersEnabled = Tags.enabled(), Toolkit.Settings.inventoryFilters()
         if self.toolkitTagsEnabled ~= enabled or self.toolkitFiltersEnabled ~= filtersEnabled then

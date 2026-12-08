@@ -429,12 +429,12 @@ do
    ['ISUI/ISInventoryPane']=paneClass,['ISUI/ISInventoryPage']=env.ISInventoryPage,['PZSurvivorToolkit/Settings']={},
    ['PZSurvivorToolkit/UIStyle']={},['PZSurvivorToolkit/TagVisuals']={},
    ['PZSurvivorToolkit/TagRulePicker']={},['PZSurvivorToolkit/TagFilterPresetsMenu']={},
-   ['PZSurvivorToolkit/InventoryRows']={captureAnchor=function()end,restoreAnchor=function()end,restoreSelection=function()end},
    ['PZSurvivorToolkit/InventoryCategoryGroups']={split=function()return false end},
    ['PZSurvivorToolkit/InventoryOrder']={prioritize=function()return false end},
    ['PZSurvivorToolkit/InventorySearch']={forPane=function()end,matches=function()return true end},
    ['PZSurvivorToolkit/ItemTags']={enabled=function()return false end}}
   local real={['PZSurvivorToolkit/InventoryClasses']='client',
+   ['PZSurvivorToolkit/InventoryRows']='client',['PZSurvivorToolkit/InventorySelection']='client',
    ['PZSurvivorToolkit/InventoryMembership']='shared',
    ['PZSurvivorToolkit/ItemCategories']='shared',['PZSurvivorToolkit/ItemCategoryRules']='shared',
    ['PZSurvivorToolkit/ItemCategoryData']='shared',['PZSurvivorToolkit/LegacyItemCategories']='shared'}

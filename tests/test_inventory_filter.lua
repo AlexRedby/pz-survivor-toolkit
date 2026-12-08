@@ -3,10 +3,15 @@ ModData={getOrCreate=function()return {} end}
 local loadPresentation = assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
 local pickerOptions, presetMenuOptions
 local tagReads, tagContexts, projectionContext = 0, 0
+local clientModules = {}
 require = function(name)
     if name == "PZSurvivorToolkit/InventoryClasses" or name == "PZSurvivorToolkit/InventoryRows"
+        or name == "PZSurvivorToolkit/InventorySelection"
         or name == "PZSurvivorToolkit/InventorySearch" then
-        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+        if not clientModules[name] then
+            clientModules[name] = dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+        end
+        return clientModules[name]
     end
     if name == "PZSurvivorToolkit/TagFilterPresetsMenu" then return {add=function(_,options) presetMenuOptions=options end} end
     if name == "PZSurvivorToolkit/TagRulePicker" then return {open=function(options) pickerOptions=options end} end
@@ -440,11 +445,16 @@ for _,sourceCode in ipairs({NativeInventoryPaneSource or false, CleanUIInventory
         env.CleanUI_getStackActualStartIndex=function(group) return group.cleanUIFirstActualIndex or 2 end
         local starts={}
         env.Events={OnGameStart={Add=function(fn) starts[#starts+1]=fn end}}
+        local clientModules={}
         env.require=function(name)
             if name=='PZSurvivorToolkit/InventoryClasses' or name=='PZSurvivorToolkit/InventoryRows'
+                or name=='PZSurvivorToolkit/InventorySelection'
                 or name=='PZSurvivorToolkit/InventoryDetailSort' or name=='PZSurvivorToolkit/InventorySearch' then
-                local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
-                setfenv(chunk,env);return chunk()
+                if not clientModules[name] then
+                    local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
+                    setfenv(chunk,env);clientModules[name]=chunk()
+                end
+                return clientModules[name]
             end
             if name=='PZSurvivorToolkit/InventoryDetailOptions' then return detailOptions end
             if name=='PZSurvivorToolkit/InventoryCapacity' then return {} end
@@ -791,19 +801,24 @@ do
             return key, item
         end, state, index
     end
+    local clientModules = {}
     env.require = function(name)
         if name=='PZSurvivorToolkit/InventoryClasses' then
             return {panes=function(install) install(paneClass) end,onToggle=function() end}
         end
-        if name=='PZSurvivorToolkit/InventoryRows' then
+        if name=='PZSurvivorToolkit/InventoryRows' or name=='PZSurvivorToolkit/InventorySelection' then
+            if clientModules[name] then return clientModules[name] end
             local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
             setfenv(chunk,env)
             local result=chunk()
-            local restore=result.restoreSelection
-            result.restoreSelection=function(...)
-                counts.projected=counts.projected+1
-                return restore(...)
+            if name=='PZSurvivorToolkit/InventoryRows' then
+                local restore=result.restoreSelection
+                result.restoreSelection=function(...)
+                    counts.projected=counts.projected+1
+                    return restore(...)
+                end
             end
+            clientModules[name]=result
             return result
         end
         if name=='PZSurvivorToolkit/InventorySearch' then return {forPane=function() end} end
@@ -909,6 +924,7 @@ do
             getPlayerInventory=function() return pages[1] end,getPlayerLoot=function() return pages[2] end,
             getSpecificPlayer=function() return player end,getPlayerHotbar=function() end,
             isGamePaused=function() return false end,CleanUI_getTransferMethod=function() return '1' end}, {__index=_G})
+        local clientModules={}
         env.require=function(name)
             if name=='PZSurvivorToolkit/InventoryMembership' then
                 return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')
@@ -916,7 +932,13 @@ do
             if name=='PZSurvivorToolkit/InventoryClasses' then
                 return {panes=function(install) install(paneClass) end,onToggle=function() end}
             end
-            if name=='PZSurvivorToolkit/InventoryRows' then return {restoreSelection=function() end} end
+            if name=='PZSurvivorToolkit/InventoryRows' or name=='PZSurvivorToolkit/InventorySelection' then
+                if not clientModules[name] then
+                    local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
+                    setfenv(chunk,env);clientModules[name]=chunk()
+                end
+                return clientModules[name]
+            end
             if name=='PZSurvivorToolkit/InventorySearch' then return {forPane=function() end,matches=function() return true end} end
             if name=='PZSurvivorToolkit/ItemTags' then return {enabled=function() return false end,ruleActive=function() return false end} end
             if name=='PZSurvivorToolkit/ItemCategories' then return {prepareContainer=function() end} end

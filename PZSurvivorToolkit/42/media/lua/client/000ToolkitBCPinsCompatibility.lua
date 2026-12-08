@@ -32,11 +32,8 @@ end
 local function install(class)
     if not class or installed[class] then return end
     installed[class] = true
-    local restore = class.restoreSelection
-    class.restoreSelection = function(pane, selected)
-        prioritize(pane)
-        return restore(pane, selected)
-    end
+    local Selection = require 'PZSurvivorToolkit/InventorySelection'
+    Selection.setPinOrdering(class, prioritize)
     local Presentation = require 'PZSurvivorToolkit/InventoryPresentation'
     Presentation.setPinnedRowsFinalizer(class, finishRows)
 end

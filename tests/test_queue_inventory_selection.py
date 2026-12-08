@@ -98,6 +98,17 @@ class SelectionProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError): S.transform('ISUI/ISInventoryPane.lua','function ISInventoryPane:restoreSelection(saved)\nend\n')
         with self.assertRaises(ValueError): S.replace_once('same same','same','replacement')
 
+    def test_observer_finds_current_shared_pane_callbacks(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client'
+        for module, method, label in (('InventorySelection', 'restoreSelection', 'filter.restore'),
+                                      ('InventoryPresentation', 'refreshContainer', 'presentation.refresh')):
+            relative = f'PZSurvivorToolkit/{module}.lua'
+            with self.subTest(module=module):
+                transformed = S.transform(relative, (source / relative).read_text())
+                self.assertIn(f'class.{method} = require("InventorySelectionProfile").wrap("{label}", function(',
+                              transformed)
+                self.assertIn('    end)\n    return state\nend', transformed)
+
     def test_observations_need_attribution_samples_and_exact_population(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)

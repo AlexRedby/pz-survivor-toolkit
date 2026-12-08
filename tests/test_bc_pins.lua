@@ -114,7 +114,7 @@ local function setup(active)
             error('upstream marker installer was not suppressed')
         end,
     }
-    local classes, inventoryRows, inventoryOrder
+    local classes, inventoryRows, inventoryOrder, inventorySelection
     env.require = function(name)
         w.loads[#w.loads + 1] = name
         if name == 'PZSurvivorToolkit' then return env.PZSurvivorToolkit end
@@ -145,6 +145,13 @@ local function setup(active)
                 setfenv(chunk, env); inventoryOrder = chunk()
             end
             return inventoryOrder
+        end
+        if name == 'PZSurvivorToolkit/InventorySelection' then
+            if not inventorySelection then
+                local chunk = assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua'))
+                setfenv(chunk, env); inventorySelection = chunk()
+            end
+            return inventorySelection
         end
         if name == 'BetterContainers/Upgrades/PinnedItems' then return w.pins end
         error('unexpected require ' .. name)

@@ -21,7 +21,7 @@ local modules = {
     ['PZSurvivorToolkit/ItemRetention']={isRetained=function() return false end},
 }
 local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true, InventoryPresentation=true,
-    InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true}
+    InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true, InventorySelection=true}
 local sharedModules = {ItemTags=true, ItemTagSchema=true, ItemCategories=true}
 require = function(name)
     if modules[name] then return modules[name] end
@@ -47,6 +47,12 @@ require = function(name)
         module.split = function(pane, ...)
             stage(pane, 'split')
             return split(pane, ...)
+        end
+    elseif short == 'InventoryRows' then
+        local restore = module.restoreSelection
+        module.restoreSelection = function(pane, saved)
+            if pane.recordPublication then stage(pane, 'publish') end
+            return restore(pane, saved)
         end
     end
     return module
@@ -347,11 +353,13 @@ for class, refresh in pairs(refreshBeforeInteraction) do
 end
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/ToolkitItemCategories.lua')
 for _, boot in ipairs(boots) do boot() end
+local restoresAtBoot = {[native]=native.restoreSelection,[enhanced]=enhanced.restoreSelection}
 for _, start in ipairs(starts) do start() end
 for _, create in ipairs(creates) do create() end
 for _, toggle in ipairs(toggles) do toggle() end
 for class, refresh in pairs(refreshBeforeInteraction) do
     assert(class.refreshContainer == refresh, 'pane lifecycle installed an extra refresh wrapper')
+    assert(class.restoreSelection == restoresAtBoot[class], 'filter install replaced the shared selection callback')
 end
 
 local function item(category)
@@ -398,6 +406,45 @@ local function check(name, fn)
     local ok, err = pcall(fn)
     if not ok then failures[#failures + 1] = name .. ': ' .. tostring(err) end
 end
+check('shared restore publishes selection once in final row order', function()
+    local selection = require 'PZSurvivorToolkit/InventorySelection'
+    local p = pane(native)
+    local first, pinned = p.groups[1], p.groups[2]
+    local child = pinned.items[2]
+    p.collapsed[pinned.name] = false
+    p.recordPublication, p.refreshStages = true, {}
+    local saved = {[child]='item'}
+    local class = {restoreSelection=function(view, actual)
+        stage(view, 'restore')
+        assert(actual == saved and view.itemslist[1] == pinned)
+        view.selected = {[1] = first}
+        return 'native result'
+    end}
+    -- Install in a different order than execution, as on a late class toggle.
+    selection.setPinOrdering(class, function(view)
+        stage(view, 'pins')
+        view.itemslist = {pinned, first}
+    end)
+    local restore = class.restoreSelection
+    selection.setCategories(class, function(view, actual)
+        stage(view, 'split')
+        assert(actual == saved, 'category splitting did not receive the remapped selection')
+        return true
+    end)
+    selection.setFilter(class, function(view)
+        stage(view, 'apply-filter')
+        return saved
+    end)
+    assert(class.restoreSelection == restore, 'selection participants wrapped the callback again')
+    assert(restore(p, {}) == 'native result')
+    assert(p.selected[2] == child and not p.selected[1])
+    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,pins,restore,publish')
+    saved = {_cleanUISelectedGroups={}}
+    p.refreshStages = {}
+    restore(p, {})
+    assert(next(p.selected) == nil, 'empty CleanUI selection left a stale row')
+    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,pins,restore')
+end)
 for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhanced}}) do
     check(spec.name .. ' refresh composition survives repeated lifecycle callbacks', function()
         local refresh, render, restore = spec.class.refreshContainer, spec.class.renderdetails, spec.class.restoreSelection
