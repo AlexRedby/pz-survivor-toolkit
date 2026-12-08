@@ -118,6 +118,12 @@ require=function(name)
     if not modules[name] then modules[name]=dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua') end
     return modules[name]
 end
+local sharedRoot=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/'
+modules['PZSurvivorToolkit/ItemTagSchema']=dofile(sharedRoot..'ItemTagSchema.lua')
+-- Keep the existing UI fixtures while running their preview through production rules.
+local projection=dofile(sharedRoot..'TagCustomization.lua')
+projection.typeDelta,projection.itemDelta,projection.isActive=Custom.typeDelta,Custom.itemDelta,Custom.isActive
+Custom.previewIds=projection.previewIds
 local Catalog=require('PZSurvivorToolkit/TagEditor')
 local Assignment=require('PZSurvivorToolkit/ItemTagEditor')
 local Icons=require('PZSurvivorToolkit/TagIconPicker')
@@ -168,7 +174,8 @@ assert(#selected==3 and selected[1]==a and selected[2]==b and selected[3]==c,'na
 assert(#Assignment.itemsIn({{items={a,b,c},cleanUIFirstActualIndex=3}})==1,'CleanUI explicit first index ignored')
 local window=Assignment.open({items={a,b}})
 assert(allIdReads==0,'Assignment opening forced synchronous automatic discovery')
-assert(window:scope()=='item' and window:state('food')=='mixed' and window:presence('food')=='Mixed')
+assert(window:scope()=='item' and window:state('food')=='mixed' and window:presence('food')=='Absent',
+    'retired Food overrides must retain mixed edit state without becoming visible tags')
 window:cycle({id='tool'})
 assert(window:draft().changes.tool=='add' and a.delta.food=='remove' and a.delta['custom:one']=='add' and a.delta.tool==nil,
     'assignment draft changed live item')
@@ -360,3 +367,81 @@ Tags.newAutomaticIdScan=function()return nil end
 catalog=Catalog.open();assert(catalog.toolkitTagCatalogPending==false,'Warm catalog falsely remained pending')
 catalog:close()
 print('Tag editors: bounded discovery, cancellation, warm readiness and query/draft retention OK')
+
+-- Compare the actual editor preview with the normal saved-state projection.
+-- Only storage and native UI are mocked; both projection and delta editing are real.
+local RealCustom=dofile(sharedRoot..'TagCustomization.lua')
+modules['PZSurvivorToolkit/TagCustomization']=RealCustom
+local RealAssignment=dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ItemTagEditor.lua')
+local live,deleted='custom:00000000-0000-4000-8000-000000000001','custom:00000000-0000-4000-8000-000000000002'
+local saved=RealCustom.empty()
+saved.revision=30
+saved.definitions[live]={name='Live tag'}
+saved.definitions[deleted]={name='Deleted tag',deleted=true}
+saved.types['base.hammer']={perishable='remove',condiment='add',tool='add',food='remove',[live]='add',[deleted]='add'}
+isClient=function()return false end
+ModData={getOrCreate=function(key)assert(key==RealCustom.MODULE);return saved end}
+local realItem=item(100)
+realItem.base={'food','perishable','condiment',deleted}
+realItem.base.legacyTags={food=true}
+realItem.base.provenance={source='automatic'}
+realItem.data={unrelated={keep=true},[RealCustom.FIELD]={perishable='add',seasoning='remove',food='add',[live]='remove',[deleted]='add'}}
+function realItem:hasModData()return true end
+function realItem:getModData()return self.data end
+local function equal(left,right,message)
+    assert(type(left)==type(right),message)
+    if type(left)~='table' then assert(left==right,message);return end
+    for key,value in pairs(left)do equal(value,right[key],message)end
+    for key in pairs(right)do assert(left[key]~=nil,message)end
+end
+local originalSaved,originalData,originalBase=RealCustom.copy(saved),RealCustom.copy(realItem.data),RealCustom.copy(realItem.base)
+local previewWindow=RealAssignment.open({items={realItem}})
+local cases={
+    {scope='item',changes={},ids={'tool','perishable'},food=true},
+    {scope='item',changes={perishable='default',condiment='add',food='add',[live]='add',[deleted]='add'},
+        ids={'seasoning',live,'tool'},food=true},
+    {scope='item',reset=true,changes={tool='remove',condiment='add',[live]='add'},ids={'seasoning',live}},
+    {scope='type',changes={perishable='add',seasoning='remove',tool='default',food='add',[live]='add'},
+        ids={'perishable'},food=true},
+    {scope='type',reset=true,changes={perishable='remove',condiment='add',[live]='add'},ids={'perishable'},food=true},
+}
+for _,case in ipairs(cases)do
+    previewWindow.scopeCombo.selected=case.scope=='item' and 1 or 2
+    previewWindow.drafts[case.scope]={changes=RealCustom.copy(case.changes),reset=case.reset}
+    local originalDrafts=RealCustom.copy(previewWindow.drafts)
+    local requestCount=requests
+    local ids=previewWindow:effective(realItem)
+    previewWindow:refreshPreview()
+    equal(ids,case.ids,'editor preview differs from expected canonical visible membership: '..table.concat(ids,','))
+    assert(previewWindow:presence('food')=='Absent' and previewWindow:presence('condiment')=='Absent'
+        and previewWindow:presence(deleted)=='Absent','preview exposed retired, aliased or deleted IDs')
+    local labels={}
+    for _,id in ipairs(ids)do labels[#labels+1]=Tags.label(id)end
+    table.sort(labels)
+    assert(previewWindow.preview.items[1].text==realItem:getName()..': '..table.concat(labels,', '),
+        'rendered preview differs from effective production IDs')
+    equal(saved,originalSaved,'preview mutated saved catalog')
+    equal(realItem.data,originalData,'preview mutated item ModData')
+    equal(realItem.base,originalBase,'preview mutated automatic tags or legacy provenance')
+    equal(previewWindow.drafts,originalDrafts,'preview mutated a scope draft')
+    assert(requests==requestCount,'preview submitted a write')
+
+    local appliedSaved,appliedItem=RealCustom.copy(saved),RealCustom.copy(realItem)
+    if case.scope=='type' then
+        appliedSaved.types['base.hammer']=RealCustom.changeDelta(RealCustom.typeDelta('Base.Hammer'),case.changes,case.reset)
+    else
+        appliedItem.data[RealCustom.FIELD]=RealCustom.changeDelta(RealCustom.itemDelta(realItem),case.changes,case.reset)
+    end
+    local persisted=saved;saved=appliedSaved
+    local applied=RealCustom.project(realItem.base,'Base.Hammer',appliedItem)
+    saved=persisted
+    assert(#ids==#applied,'preview differs from applied normal projection')
+    for index,id in ipairs(ids)do assert(id==applied[index],'preview order differs from applied normal projection')end
+    assert((applied.legacyTags.food==true)==(case.food==true),
+        'applied projection lost retired Food legacy membership or scope precedence')
+    assert(applied.provenance.source=='automatic','normal projection lost classification provenance')
+    applied.provenance.source='changed';applied.legacyTags.food=false
+    equal(realItem.base,originalBase,'normal projection leaked mutable legacy provenance')
+end
+previewWindow:close()
+print('Tag editors: real projection parity, retired Food, aliases, tombstones, scope precedence and pure drafts OK')

@@ -7,22 +7,6 @@ local UIStyle = require "PZSurvivorToolkit/UIStyle"
 local Catalog = require "PZSurvivorToolkit/TagEditor"
 local Editor = ISCollapsableWindowJoypad:derive("PZSTItemTagEditor")
 local function text(key) return getText("UI_PZST_TagEdit_" .. key) end
-local function contains(values,id)
-    for _, value in ipairs(values) do if value == id then return true end end
-    return false
-end
-local function merge(original,changes,reset)
-    local out = {}
-    if not reset then for id,value in pairs(original or {}) do out[id]=value end end
-    for id,value in pairs(changes or {}) do out[id]=value ~= "default" and value or nil end
-    return out
-end
-local function apply(base,delta)
-    local out = {}
-    for _,id in ipairs(base) do if delta[id] ~= "remove" then out[#out+1]=id end end
-    for id,value in pairs(delta) do if value == "add" and not contains(out,id) then out[#out+1]=id end end
-    return out
-end
 
 -- Native stacks carry a leading representative; CleanUI can explicitly omit it.
 function Editor.itemsIn(rows)
@@ -70,10 +54,8 @@ end
 
 function Editor:effective(item)
     local draft = self:draft()
-    local typeDelta,itemDelta=Custom.typeDelta(item:getFullType()) or {},Custom.itemDelta(item) or {}
-    if self:scope() == "type" then typeDelta=merge(typeDelta,draft.changes,draft.reset)
-    else itemDelta=merge(itemDelta,draft.changes,draft.reset) end
-    return apply(apply(Tags.automaticForItem(item),typeDelta),itemDelta)
+    return Custom.previewIds(Tags.automaticForItem(item), item:getFullType(), item,
+        self:scope(), draft.changes, draft.reset)
 end
 
 function Editor:presence(id)
@@ -133,10 +115,8 @@ function Editor:refreshPreview()
     for _,item in ipairs(self.items) do
         local names={}
         for _,id in ipairs(self:effective(item)) do
-            if Custom.isActive(id) then
-                names[#names+1]=Tags.label(id)
-                self.presentCounts[id]=(self.presentCounts[id] or 0)+1
-            end
+            names[#names+1]=Tags.label(id)
+            self.presentCounts[id]=(self.presentCounts[id] or 0)+1
         end
         table.sort(names)
         local label=item:getName() .. ": " .. table.concat(names,", ")

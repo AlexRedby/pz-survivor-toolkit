@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.116
+
+- Preview item and item-type tag assignments using the same rules as saved tags, including aliases and legacy tags.
+
 ### 0.2.115
 
 - Separate vehicle beam integrations from local spill lighting and share lamp placement geometry.

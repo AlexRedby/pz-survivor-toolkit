@@ -235,7 +235,7 @@ function C.itemDelta(item)
     if not item or not item.hasModData or not item.getModData or not item:hasModData() then return {} end
     return C.normalizeChanges(item:getModData()[C.FIELD] or {}, true) or {}
 end
-local function project(baseTags, fullType, delta, metadata, context)
+local function project(baseTags, typeDelta, itemDelta, metadata)
     local result, present = {}, {}
     -- Preserve classification provenance used by lossless legacy projections.
     if metadata == true then
@@ -256,8 +256,8 @@ local function project(baseTags, fullType, delta, metadata, context)
             else result[#result + 1], present[id] = id, true end
         end
     end
-    local changes = {C.typeDelta(fullType, context)}
-    if delta ~= nil then changes[#changes + 1] = C.normalizeChanges(delta, true) or {} end
+    local changes = {typeDelta}
+    if itemDelta ~= nil then changes[#changes + 1] = C.normalizeChanges(itemDelta, true) or {} end
     for _, delta in ipairs(changes) do
         for index = #result, 1, -1 do
             local id = result[index]
@@ -274,24 +274,37 @@ local function project(baseTags, fullType, delta, metadata, context)
     return result
 end
 function C.projectSnapshot(baseTags, fullType, delta)
-    return project(baseTags, fullType, delta, true)
+    return project(baseTags, C.typeDelta(fullType), delta, true)
 end
 -- Choice catalogs consume numeric IDs immediately, so copying state/provenance
 -- tables would allocate an owned snapshot that no caller can use.
-function C.projectIds(baseTags, fullType) return project(baseTags, fullType, nil, false) end
+function C.projectIds(baseTags, fullType) return project(baseTags, C.typeDelta(fullType), nil, false) end
 function C.project(baseTags, fullType, item)
     return C.projectSnapshot(baseTags, fullType, C.itemDelta(item))
 end
 -- Immediate comparisons need the same current membership and retired-rule
 -- semantics, without an owned copy of unused preview/provenance tables.
 function C.projectMembership(baseTags, fullType, item, context)
-    return project(baseTags, fullType, C.itemDelta(item), "membership", context)
+    return project(baseTags, C.typeDelta(fullType, context), C.itemDelta(item), "membership")
 end
 function C.changeDelta(current, changes, reset)
     local delta = reset and {} or C.normalizeChanges(current, true) or {}
     for id, operation in pairs(C.normalizeChanges(changes) or {}) do delta[id] = operation ~= "default" and operation or nil end
     return delta
 end
+
+-- Use the same assignment rules as the save path, with item overrides applied
+-- last even when the draft edits the whole type. The editor only needs visible IDs.
+function C.previewIds(baseTags, fullType, item, scope, changes, reset)
+    local typeDelta, itemDelta = C.typeDelta(fullType), C.itemDelta(item)
+    if scope == "type" then
+        typeDelta = C.changeDelta(typeDelta, changes, reset)
+    else
+        itemDelta = C.changeDelta(itemDelta, changes, reset)
+    end
+    return project(baseTags, typeDelta, itemDelta, false)
+end
+
 function C.onChange(fn) if type(fn) == "function" then listeners[#listeners + 1] = fn end end
 function C.changed(payload)
     generation = generation + 1
