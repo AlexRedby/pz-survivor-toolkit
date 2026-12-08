@@ -1,5 +1,5 @@
 local Fixture={}
-local function merged(case)return case=='neat-cancel-all-merged-pickup'or case=='neat-cancel-all-multi-item-pickup'end
+local function merged(case)return require('QueueNeatMergedFixture').isCase(case)end
 local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'

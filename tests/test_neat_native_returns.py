@@ -172,18 +172,31 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterAllPaidPreparation(source.read_text(), client)
 
-    def test_all_merged_pickups_keep_the_active_payload_and_cut_the_pending_group(self):
+    def merged_pickup_sources(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         native = Path(os.environ['PZ_GAME']) / 'media/lua/client/TimedActions/ISInventoryTransferAction.lua'
         merge = native.read_text(encoding='utf-8-sig').split('function ISInventoryTransferAction:canMergeAction', 1)[1]
         merge = 'function ISInventoryTransferAction:canMergeAction' + merge.split(
             '-- This is to support returning crafting ingredients', 1
         )[0]
+        return source.read_text(), merge
+
+    def test_all_merged_pickups_keep_the_active_payload_and_cut_the_pending_group(self):
+        source, merge = self.merged_pickup_sources()
         for client in (False, True):
             for final_group, multi in ((False, False), (True, False), (False, True), (True, True)):
                 with self.subTest(client=client, final_group=final_group, multi=multi):
                     self.setUp()
-                    self.lua.globals().adapterMergedPreparation(source.read_text(), merge, client, final_group, multi)
+                    self.lua.globals().adapterMergedPreparation(source, merge, client, final_group, multi)
+
+    def test_all_input_ready_wait_preserves_paid_pickups_and_owns_only_its_continuation(self):
+        source, merge = self.merged_pickup_sources()
+        for client, outcomes in ((False, ('cancel', 'continue', 'failed')),
+                                 (True, ('cancel', 'continue', 'failed', 'rejected'))):
+            for outcome in outcomes:
+                with self.subTest(client=client, outcome=outcome):
+                    self.setUp()
+                    self.lua.globals().adapterMergedPreparation(source, merge, client, False, True, outcome)
 
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

@@ -129,12 +129,14 @@ function M.begin(action,phase)
   r.native=r.native or action.action
   assert(action.action==r.native and action.toolkitQueueOperation==r.token,'merged executor native identity changed')
   local row=transaction(action);row.id=action.item:getID();row.groups=#action.queueList
-  assert(#r.begins<2,'merged future internal group performed')
-  assert(row.id==r.proof.chosenIds[#r.begins+1],'merged internal group order differs from stock pending IDs')
+  assert(#r.begins<(F.inputReady(r.ids.case)and 3 or 2),'merged future internal group performed')
+  local index=#r.begins+1
+  local expectedId=F.multi(r.ids.case)and index==3 and r.proof.chosenIds[4]or r.proof.chosenIds[index]
+  assert(row.id==expectedId,'merged internal group order differs from stock pending IDs')
   if isClient()then assert(row.transaction~=0 and row.done and not row.rejected,'merged pickup lacks successful native Host receipt')end
-  if r.cancelled then assert(row.transaction==r.cancelTransaction,'merged current Host transaction was replaced after cancel')end
+  if r.cancelled then assert(not F.inputReady(r.ids.case)and row.transaction==r.cancelTransaction,'merged pickup ran or changed after cancel')end
   if F.multi(r.ids.case)then
-   row.payloadIds=#r.begins==0 and {r.proof.chosenIds[1]}or activeIds(r)
+   row.payloadIds=#r.begins==0 and {r.proof.chosenIds[1]}or #r.begins==1 and activeIds(r)or futureIds(r)
    -- SP merges inside original perform, so its first boundary is still singleton.
    assertPayload(action.queueList[1].items,row.payloadIds,'multi native perform payload identity differs')
   end
@@ -166,6 +168,9 @@ function M.finished(action,phase,succeeded)
     r.proof.nativeGroups={{r.proof.chosenIds[1]},payloadIds(action.queueList[1].items),payloadIds(action.queueList[2].items)}
    end
    r.proof.mergeObserved=true
+  elseif F.inputReady(r.ids.case)and #r.finishes==2 then
+   assert(#action.queueList==1,'input-ready second native group did not preserve the final group')
+   assertPayload(action.queueList[1].items,futureIds(r),'input-ready final native payload changed')
   else
    assert(#action.queueList==0 and(action.transactionId or 0)==0,
     'merged native perform reset or submitted the unearned future internal group')
@@ -213,7 +218,21 @@ function M.observe(queue)
   r.proof.firstCraftProgress=true
  end
  if current and current.Type=='ISInventoryTransferAction'and current.destContainer==r.state.root then capture(current)end
- if current and current==r.executor then r.native=r.native or current.action end
+ if current and current==r.executor then
+  r.native=r.native or current.action
+  if F.inputReady(r.ids.case)and not r.wait then
+   -- SP merges on perform, so other pickups may still precede the wait.
+   for i=2,#queue.queue do
+    local member=queue.queue[i]
+    if member.toolkitQueueOperation~=r.token then break end
+    if member.Type=='NC_InputTransferWait'then
+     assert(not r.wait and not member.action,'input-ready original owner wait duplicated or already allocated')
+     r.wait,r.waitCallback,r.waitArgs=member,member.onCompleteFunc,member.onCompleteArgs
+    end
+   end
+   assert(r.wait,'input-ready original owner wait missing')
+  end
+ end
  if r.cancelled and current==r.executor then
   assert(current.action==r.native and current.transactionId==r.cancelTransaction,'merged active allocation/transaction changed after request')
   if F.multi(r.ids.case)then
@@ -225,8 +244,50 @@ function M.observe(queue)
  end
  if current and current==r.tail and current:isStarted()and current:getJobDelta()>0 then r.proof.tailProgress=true end
 end
+local function cancelInputReady(r,queue,enqueueReader)
+ if r.cancelled or not r.executor or #r.finishes~=3 then return r.tail end
+ local wait=r.wait
+ if queue.current~=wait or not wait.action then return end
+ assert(queue.queue[1]==wait and #queue.queue==1 and wait.Type=='NC_InputTransferWait'
+  and wait.toolkitQueueOperation==r.token and wait.onCompleteFunc==r.waitCallback and wait.onCompleteArgs==r.waitArgs,
+  'input-ready original current wait or continuation changed')
+ local native=wait.action
+ assert(not native:finished()and not native:isForceComplete(),'input-ready wait already completed before header')
+ assert(#r.crafts==1 and r.craftPerform==1 and r.craftComplete==(isClient()and 0 or 1)
+  and #r.begins==3 and #r.executor.queueList==0 and(r.executor.transactionId or 0)==0,
+  'input-ready boundary lacks a single paid craft and completed original pickup executor')
+ local localState={player=getPlayer()};for key,value in pairs(r.ids)do localState[key]=value end
+ local receipt=assert(F.verify(localState),'input-ready exact pickups/output did not settle')
+ for _,id in ipairs(r.proof.chosenIds)do
+  local item=assert(r.state.root:getItemById(id),'input-ready selected pickup absent')
+  assert(item:getContainer()==r.state.root and not r.source:getItemById(id)and not item:getIsCraftingConsumed(),
+   'input-ready pickup not canonical unspent root')
+ end
+ r.proof.priorOutputId=receipt.outputIds[1]
+ r.tail=enqueueReader();r.tailToken=assert(r.tail.toolkitQueueOperation)
+ assert(r.tailToken~=r.token and queue.queue[2]==r.tail and #queue.queue==2 and not r.tail.action,
+  'input-ready original independent reader admission differs')
+ r.proof.waitType=wait.Type;r.proof.waitWasCurrent=true;r.proof.waitAllocated=true
+ r.proof.waitNativeStarted=native:isStarted();r.proof.allPickupsSettledBeforeClick=true
+ r.proof.pendingIds={};for _,id in ipairs(r.owner.ncPendingTransferIds or {})do r.proof.pendingIds[#r.proof.pendingIds+1]=id end
+ assert(#r.proof.pendingIds==#r.proof.chosenIds,'input-ready stock pending ID count changed')
+ for i,id in ipairs(r.proof.chosenIds)do
+  assert(r.proof.pendingIds[i]==id,'input-ready stock pending exact IDs changed')
+ end
+ r.proof.operationClick=Batch.click(queue,r.token,wait)
+ assert(r.token.toolkitCancelled==true and wait.action==native and queue.current==wait and queue.queue[1]==wait
+  and wait.onCompleteFunc==r.waitCallback and wait.onCompleteArgs==r.waitArgs
+  and not native:finished()and not native:isForceComplete()and queue.toolkitCancel~=wait,
+  'input-ready header changed or stopped the native local wait')
+ assert(queue.queue[2]==r.tail and not r.tail.action and r.tail.toolkitQueueOperation==r.tailToken,
+  'input-ready header replaced original independent reader')
+ r.waitNative=native;r.proof.waitNativeRetained=true;r.proof.readerRetained=true;r.cancelled=true
+ return r.tail
+end
 function M.intervene(queue,enqueueReader)
- local r=assert(run);if r.cancelled or not r.executor or #r.finishes~=1 then return r.tail end
+ local r=assert(run)
+ if F.inputReady(r.ids.case)then return cancelInputReady(r,queue,enqueueReader)end
+ if r.cancelled or not r.executor or #r.finishes~=1 then return r.tail end
  local action=r.executor
  if queue.current~=action or not action:isStarted()or action:getJobDelta()<=0 or action:getJobDelta()>=1 then return end
  local t=transaction(action)
@@ -282,13 +343,19 @@ end
 function M.finish(authority)
  local r=assert(run);local p=r.proof
  assert(not r.failure,r.failure)
- assert(r.cancelled and #r.crafts==1 and #r.begins==2 and #r.finishes==2,'merged exact native execution trace differs')
+ local ready=F.inputReady(r.ids.case);local groups=ready and 3 or 2
+ assert(r.cancelled and #r.crafts==1 and #r.begins==groups and #r.finishes==groups,'merged exact native execution trace differs')
  assert(r.tailStarts==1 and r.tailFinish==1 and p.tailProgress and authority.tailRead,'merged original independent reader did not finish')
  assert(r.owner.progressiveCraftBatch==nil and r.owner.ncPendingTransferIds==nil and r.owner.ncIterationInputs==nil
   and r.owner.ncCurrentCraftConsumableIds==nil and #(r.owner.ncReturnEntries or {})==0
   and not r.logic:isCraftActionInProgress()and(r.owner.craftTimes or 0)==0,'merged owner retained stale preparation')
  assert(not r.returnWorker and r.wait.onCompleteFunc==r.waitCallback and r.wait.onCompleteArgs==r.waitArgs
-  and not r.wait.action,'merged ready barrier ran or was replaced')
+  and(ready or not r.wait.action),'merged ready barrier ran or was replaced')
+ if ready then
+  assert(r.wait.action==r.waitNative and r.waitNative:finished()and not r.waitNative:isForceComplete(),
+   'input-ready native wait did not finish naturally')
+  p.waitNativeFinished=true;p.waitNativeSame=true
+ end
  local localReceipt
  if F.multi(r.ids.case)then
   local localState={player=getPlayer()}
@@ -297,7 +364,7 @@ function M.finish(authority)
  end
  local chosen=p.chosenIds;local paid={[chosen[1]]=true};local deferred={}
  for _,id in ipairs(activeIds(r))do paid[id]=true end
- for _,id in ipairs(futureIds(r))do deferred[id]=true end
+ for _,id in ipairs(futureIds(r))do if ready then paid[id]=true else deferred[id]=true end end
  local rootIds,sourceIds={},{}
  for _,m in ipairs(authority.materialStates)do
   if paid[m.id]then assert(m.rootCount==1 and m.sourceCount==0,'merged authority did not confirm full paid payload')end
@@ -321,9 +388,10 @@ function M.finish(authority)
  end
  assert(authority.outputIds[1]==p.priorOutputId,'merged paid craft output identity changed')
  if isClient()then assert(r.states[1].state=='started'and r.states[2].state=='completed','merged first craft Host outcome differs')end
- p.nativeTrace={begins=r.begins,finishes=r.finishes};p.transactionAtCancel=r.cancelTransaction
+ p.nativeTrace={begins=r.begins,finishes=r.finishes};if not ready then p.transactionAtCancel=r.cancelTransaction end
  p.craftPerform=r.craftPerform;p.craftComplete=r.craftComplete;p.tailStarts=r.tailStarts;p.tailFinish=r.tailFinish
- p.futureUnsubmitted=true;p.panelCleared=true;p.waitRetired=true;p.noSecondCraft=true;p.noAutoPutBack=true
+ if not ready then p.futureUnsubmitted=true end
+ p.panelCleared=true;p.waitRetired=true;p.noSecondCraft=true;p.noAutoPutBack=true
  local value={event='case',id=r.ids.case,status='passed',requested=3,actions=1,mergedPickup=p,
   outcomeTrace=r.states,playerId=r.ids.playerId,interrupted=true,tokenCancelled=r.token.toolkitCancelled==true,
   stock={p4Absent=true,progressive=true,direct=false,all=true,returnWorker=false}}

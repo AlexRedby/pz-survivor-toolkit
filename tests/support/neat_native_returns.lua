@@ -535,7 +535,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
-function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi)
+function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,readyOutcome)
  neatFixtureClient=client
  assert(loadstring(nativeMerge,'@ISInventoryTransferAction.lua'))()
  table.wipe=function(value)for key in pairs(value)do value[key]=nil end end
@@ -609,6 +609,57 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi)
   return contract and contract.finishPickupGroup
  end
  local groups=executor.queueList
+ if readyOutcome then
+  if client then transactionStates[2]='completed'end
+  assert(observer.begin(executor,'perform'))
+  payGroup()
+  executor.item=groups[1].items[1];executor.transactionId=client and 3 or 0
+  observer.finish(executor,'perform',true)
+  assert(not behavior.inspect(wait).preparationFinish,'pending barrier was treated as active')
+  if client then transactionStates[3]=readyOutcome=='rejected'and 'rejected'or 'completed'end
+  local observed=observer.begin(executor,'perform')
+  assert((observed==true)==(readyOutcome~='rejected'))
+  payGroup()
+  executor.started=false;executor.transactionId=0
+  if observed then observer.finish(executor,'perform',readyOutcome~='failed')end
+  table.remove(queue.queue,1);queue.current=wait;wait.action={}
+  local function canCancelReady()
+   local contract=behavior.inspect(wait)
+   return contract and contract.cancelOperation and contract.preparationFinish and not contract.finishPickupGroup
+  end
+  if readyOutcome=='failed'or readyOutcome=='rejected'then
+   assert(not canCancelReady(),'physical delivery without a paid receipt retained cancellation')
+   return
+  end
+  assert(canCancelReady()and f.panel.queuedCraftActions[craft],'previous completed craft denied the local wait')
+  local callback=wait.onCompleteFunc
+  wait.onCompleteFunc=function()end
+  assert(not canCancelReady(),'replaced continuation retained cancellation')
+  wait.onCompleteFunc=callback
+  local last=inputs[multi and 3 or #inputs]
+  f.root.items[last:getID()]=nil
+  assert(not canCancelReady(),'missing paid pickup retained cancellation')
+  f.root.items[last:getID()]=last
+  assert(canCancelReady())
+  if readyOutcome=='continue'then
+   wait:perform()
+   assert(wait.performed and f.panel.logic.handcraftCreated==2 and f.root.items[4]==output,
+    'unchanged native continuation failed after observed final settlement')
+   return
+  end
+  queue.toolkitGroupCancel={action=wait,token=token}
+  token.toolkitCancelled=true
+  wait:perform()
+  assert(wait.performed and f.panel.logic.handcraftCreated==1 and f.root.items[4]==output
+   and queue.queue[2]==tail and #queue.queue==2 and f.panel.stops==2 and f.panel.stopAll
+   and not f.panel.craftTimes and not f.panel.ncPendingTransferIds
+   and not NC_VanillaInputTransfer.isReturningInputs(f.player),
+   'cancelling the continuation lost a paid effect, created a craft, or touched the reader')
+  for _,input in ipairs(inputs)do
+   assert(f.root.items[input:getID()]==input and not f.bag.items[input:getID()])
+  end
+  return
+ end
  if finalGroup then
   if client then transactionStates[2]='completed'end
   assert(observer.begin(executor,'perform'))

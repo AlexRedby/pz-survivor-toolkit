@@ -1,5 +1,6 @@
 local F={}
-function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'end
+function F.inputReady(case)return case=='neat-cancel-all-input-ready'end
+function F.multi(case)return case=='neat-cancel-all-multi-item-pickup'or F.inputReady(case)end
 function F.isCase(case)return case=='neat-cancel-all-merged-pickup'or F.multi(case)end
 function F.priorCount(case)return F.multi(case)and 4 or 3 end
 function F.pendingCount(case)return F.multi(case)and 4 or 3 end
@@ -85,14 +86,14 @@ function F.verify(s)
    if number~=0 then return nil,'merged first craft material remains'end
    consumed=consumed+1;materials[i]={id=m.id,kind=m.kind,state='spent',sourceCount=0,rootCount=0,totalCount=0}
   else
-   if not matches(item,m)or number~=1 then return nil,'merged exact alternative changed'end
+   if not matches(item,m)or number~=1 or item:getIsCraftingConsumed()then return nil,'merged exact alternative changed or was spent'end
    local inRoot=item:getContainer()==root and 1 or 0;local inSource=item:getContainer()==source and 1 or 0
    if inRoot+inSource~=1 then return nil,'merged alternative escaped source/root'end
    rootAlternates=rootAlternates+inRoot
    materials[i]={id=m.id,kind=m.kind,state='surviving',sourceCount=inSource,rootCount=inRoot,totalCount=number}
   end
  end
- if rootAlternates~=(F.multi(s.case)and 3 or 2)then return nil,'merged current group did not settle without future groups'end
+ if rootAlternates~=(F.inputReady(s.case)and 4 or F.multi(s.case)and 3 or 2)then return nil,'merged current group did not settle without future groups'end
  for _,m in ipairs(s.sparePlanks)do if not matches(root:getItemById(m.id),m)or count(root,m.id)~=1 then return nil,'merged spare plank changed'end end
  local resources={}
  for i,m in ipairs(s.toolMeta)do
@@ -111,7 +112,11 @@ function F.verify(s)
  table.sort(outputs);if #outputs~=1 then return nil,'merged first output lost or second craft ran'end
  local book=root:getItemById(s.book)
  if not book or book:getContainer()~=root or count(root,s.book)~=1 then return nil,'merged independent book changed'end
- return {case=s.case,materialIds=s.materials,materialStates=materials,consumed=consumed,outputIds=outputs,outputs=1,
+ local unspent
+ if F.inputReady(s.case)then
+  unspent={};for i=prior+1,#s.materials do unspent[#unspent+1]=s.materials[i]end;table.sort(unspent)
+ end
+ return {unspentIds=unspent,case=s.case,materialIds=s.materials,materialStates=materials,consumed=consumed,outputIds=outputs,outputs=1,
   resources=resources,toolsReturned=0,bookId=s.book,tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),sourceBag=s.bags[1],sourceWorn=true}
 end
 return F

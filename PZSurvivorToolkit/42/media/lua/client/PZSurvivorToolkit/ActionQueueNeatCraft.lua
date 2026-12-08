@@ -74,7 +74,18 @@ local function wrapWait(action, record, cleanupOnly)
         nativeForceCancel(self)
         if self == action then abort(batch) end
     end
-    if cleanupOnly then return end
+    if cleanupOnly then
+        action.onCompleteFunc = function(panel, ...)
+            local request = batch.queue.toolkitGroupCancel
+            if panel == batch.panel and request and request.action == action and request.token == batch.token
+                and batch.token.toolkitCancelled and batch.queue.current == action and batch.list[1] == action then
+                abort(batch)
+                return
+            end
+            return continuation(panel, ...)
+        end
+        return
+    end
     action.stop = function(self, ...)
         local result = stop(self, ...)
         if self == action then abort(batch) end
@@ -356,6 +367,22 @@ local function mergedGroupsMatch(preparation)
     return true
 end
 
+local function mergedInputsAtEndpoints(batch, preparation)
+    if not denseSequence(preparation.ids, #preparation.pickups) then return false end
+    for index, member in ipairs(preparation.pickups) do
+        if index > 1 then
+            -- A genuine native merge removes and wipes the original child.
+            for _ in pairs(member.record.action) do return false end
+        end
+        local item, source = member.record.item, member.record.source
+        local endpoint = member.group < preparation.cursor and batch.root or source
+        if preparation.ids[index] ~= member.id or item:getID() ~= member.id or item:getFullType() ~= member.fullType
+            or item:getIsCraftingConsumed() or item:getContainer() ~= endpoint
+            or endpoint:getItemById(member.id) ~= item then return false end
+    end
+    return true
+end
+
 local function mergedPickupCanFinish(batch, preparation)
     local action, wait = preparation.executor, preparation.wait
     local list, queue, panel = batch.list, batch.queue, batch.panel
@@ -376,17 +403,7 @@ local function mergedPickupCanFinish(batch, preparation)
         or not action.srcContainer:isInCharacterInventory(batch.actor) or batch.actor:getInventory() ~= batch.root then return false end
     if isClient() and (type(transaction) ~= "number" or transaction % 1 ~= 0 or transaction == 0
         or isItemTransactionDone(transaction) or isItemTransactionRejected(transaction)) then return false end
-    for index, member in ipairs(preparation.pickups) do
-        if index > 1 then
-            -- A genuine native merge removes and wipes the original child.
-            for _ in pairs(member.record.action) do return false end
-        end
-        local item, source = member.record.item, member.record.source
-        local endpoint = member.group < preparation.cursor and batch.root or source
-        if preparation.ids[index] ~= member.id or item:getID() ~= member.id or item:getFullType() ~= member.fullType
-            or item:getIsCraftingConsumed() or item:getContainer() ~= endpoint
-            or endpoint:getItemById(member.id) ~= item then return false end
-    end
+    if not mergedInputsAtEndpoints(batch, preparation) then return false end
     return currentBatch(batch) and not batch.token.toolkitCancelled and queue.current == action and list[1] == action
         and list[2] == wait and not wait.action and action.item == item and action.action == native
         and action.transactionId == transaction and action.queueList == preparation.groups and mergedGroupsMatch(preparation)
@@ -572,8 +589,11 @@ end
 
 local function laterIterationWait(batch, callback)
     local wait = batch.queue.current
+    local record = wait and actionRecord(wait)
+    local enrolled = callback == panelMethods.onNCInputTransfersReady and record and record.mergedPreparation
+        and record.mergedPreparation.wait == wait and recordMatches(record, batch, wait)
     if wait and batch.list[1] == wait and wait.Type == pendingType
-        and wait.onCompleteFunc == callback and waitArgsMatch(wait.onCompleteArgs, batch.panel)
+        and (enrolled or wait.onCompleteFunc == callback) and waitArgsMatch(wait.onCompleteArgs, batch.panel)
         and Proof.closure(wait.perform, transferSource) and Proof.closure(wait.stop, transferSource)
         and Toolkit.ActionQueueLifecycle.current(batch.actor) == wait then return wait end
 end
@@ -742,6 +762,23 @@ function Neat.waitingCraftFits(queue, anchor, context, weights)
         and carried + extra + 0.01 <= capacity
 end
 
+-- The local wait can finish without starting the next craft. Its only
+-- remaining effect is the continuation, which the admitted cancellation skips.
+local function mergedInputReady(batch, preparation)
+    local panel, wait, executor = batch.panel, preparation.wait, preparation.executor
+    local layout = preparation.layout
+    if not layout or preparation.cursor ~= #layout + 1 or batch.mergedPreparation ~= preparation
+        or batch.queue.current ~= wait or batch.list[1] ~= wait or not wait.action or wait._isAddingActions
+        or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
+        or (batch.list[2] and batch.list[2].toolkitQueueOperation == batch.token)
+        or executor.started ~= false or (executor.transactionId or 0) ~= 0 or executor.action ~= preparation.native
+        or executor.queueList ~= preparation.groups or not denseSequence(preparation.groups, 0)
+        or not recordMatches(preparation.pickups[1].record, batch, executor, true)
+        or panel.ncPendingTransferIds ~= preparation.ids or panel.logic:getRecipe() ~= batch.recipe
+        or panel.logic:isCraftActionInProgress() or laterIterationOwner(panel) ~= batch then return false end
+    return mergedInputsAtEndpoints(batch, preparation)
+end
+
 local function inspect(action, context)
     local record = actionRecord(action)
     local batch = record and record.batch
@@ -754,15 +791,18 @@ local function inspect(action, context)
         if context and not cache then cache = {}; context.neatPreparation = cache end
         local allowed = cache and cache[preparation]
         if allowed == nil then
-            allowed = mergedPickupCanFinish(batch, preparation) == true
+            allowed = (mergedPickupCanFinish(batch, preparation) and "pickup")
+                or (mergedInputReady(batch, preparation) and "ready") or false
             if cache then cache[preparation] = allowed end
         end
-        local activePickup = allowed and preparation.executor == action
+        local activePickup = allowed == "pickup" and preparation.executor == action
+        local ready = allowed == "ready" and preparation.wait == action
+        local canCancel = allowed == "pickup" or ready
         return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
             containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
             knownInputs = false, unknownOutputs = true, callbacksSafe = true, forceCancel = record.forceCancel,
-            cancelAsOperation = true, cancelOperation = allowed, cancelWaiting = allowed,
-            preparationFinish = activePickup, finishPickupGroup = activePickup}
+            cancelAsOperation = true, cancelOperation = canCancel, cancelWaiting = canCancel,
+            preparationFinish = activePickup or ready, finishPickupGroup = activePickup}
     end
     local active = batch.queue.current == action and batch.list[1] == action
     local single = batch.quantity == 1
@@ -1174,9 +1214,14 @@ local function finishMergedPickup(record, action, succeeded)
     local native = preparation.perform
     preparation.perform = nil
     local layout, cursor = preparation.layout, preparation.cursor
-    if not succeeded or not layout or native ~= action.action or action.queueList ~= preparation.groups
-        or not currentBatch(batch) or batch.token.toolkitCancelled or not recordMatches(record, batch, action, true)
-        or not groupMatches(action.queueList[1], layout[cursor + 1]) then return end
+    if not succeeded or not native or not layout or not layout[cursor] or native ~= action.action
+        or action.queueList ~= preparation.groups or not currentBatch(batch) or batch.token.toolkitCancelled
+        or not recordMatches(record, batch, action, true) then return end
+    local nextGroup = layout[cursor + 1]
+    if nextGroup then
+        if not groupMatches(action.queueList[1], nextGroup) then return end
+    elseif action.started ~= false or (action.transactionId or 0) ~= 0
+        or not denseSequence(action.queueList, 0) then return end
     for _, pickup in ipairs(layout[cursor].members) do
         local item = pickup.record.item
         if item:getContainer() ~= batch.root or batch.root:getItemById(pickup.id) ~= item then return end
