@@ -1,6 +1,7 @@
 -- One allocator drives partial-drop feedback and fresh native transfer admission.
 local root = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/'
 local gate = root .. 'client/000ToolkitBCSmartDepositCompatibility.lua'
+local loadPresentation = assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
 local function list(values)
     return {size = function() return #values end, get = function(_, i) return values[i + 1] end}
 end
@@ -21,7 +22,9 @@ local function setup(active, native)
     getSpecificPlayer = function(number) return assert(w.players[number]) end
     getPlayerLoot = function(number) assert(w.players[number]); return {backpacks = w.backpacks} end
     getActivatedMods = function() return {contains = function(_, id) return active and id == 'EURY_CONTAINERS' end} end
-    CleanUI_RegisterInventoryUiToggleCallback = function(callback) w.toggle = callback end
+    local toggles = {}
+    CleanUI_RegisterInventoryUiToggleCallback = function(callback) toggles[#toggles + 1] = callback end
+    w.toggle = function() for _, callback in ipairs(toggles) do callback() end end
     function w.container(kind, free, parent)
         local c = {kind = kind or 'crate', free = free or 100, parent = parent, values = {}}
         function c:getType() return self.kind end
@@ -63,7 +66,11 @@ local function setup(active, native)
                 return 'native transfer', 41
             end,
             canPutIn = function(self, ...) w.paneArgs = {self, ...}; return 'native pane', 42 end,
-            refreshContainer = function(self, marker) self.refreshMarker = marker; return 'native refresh', 45 end,
+            refreshContainer = function(self, marker)
+                self.refreshMarker = marker
+                if w.duringRefresh then w.duringRefresh(self) end
+                return 'native refresh', 45
+            end,
             sortItemsByTypeAndWeight = function(_, items)
                 table.sort(items, function(a, b) return a.weight > b.weight end)
             end,
@@ -124,12 +131,17 @@ local function setup(active, native)
             value = {get = function(x) return x.category end}
         elseif name == 'PZSurvivorToolkit/InventoryClasses' or name == 'PZSurvivorToolkit/SmartDeposit' then
             value = dofile(root .. 'client/' .. name .. '.lua')
+        elseif name == 'PZSurvivorToolkit/InventoryPresentation' then
+            value = loadPresentation(_G)
+        elseif name == 'PZSurvivorToolkit/InventoryRows' then
+            value = dofile(root .. 'client/' .. name .. '.lua')
         elseif name == 'PZSurvivorToolkit/ItemAccess' or name == 'PZSurvivorToolkit/InventoryTransferProtection' or name == 'PZSurvivorToolkit/ItemRetention' then
             value = dofile(root .. 'shared/' .. name .. '.lua')
         elseif name == 'BetterContainers/Proximity/Proximity_SmartDeposit' then
             value = native and assert(loadstring(NativeBCSmartDepositSource))() or {_installed = false, install = function() error('upstream installer must be replaced') end}
             w.upstream = value
-        elseif name == 'BetterContainers/Helpers' or name == 'TimedActions/ISInventoryTransferUtil'
+        elseif name == 'ISUI/ISInventoryPane' or name == 'ISUI/ISInventoryPage'
+            or name == 'BetterContainers/Helpers' or name == 'TimedActions/ISInventoryTransferUtil'
             or name == 'TimedActions/WalkToTimedAction' then value = {}
         else error('unexpected require: ' .. name) end
         loaded[name] = value
@@ -144,6 +156,7 @@ local function setup(active, native)
             {__index = class or ISInventoryPaneDraggedItems})
         return d
     end
+    if active then require 'PZSurvivorToolkit/InventoryPresentation' end
     return w
 end
 
@@ -247,9 +260,11 @@ assert(next(w.loads) == nil and ISInventoryPane.transferItemsByWeight == untouch
     'inactive BC must not load dependencies or patch inventory classes')
 
 w = setup(true)
+local sharedRefresh = ISInventoryPane.refreshContainer
 dofile(gate)
 assert(not w.upstream._installed, 'bootstrap must wait for BC to install its own proximity hooks')
 w.upstream.install()
+assert(ISInventoryPane.refreshContainer == sharedRefresh, 'Smart Deposit replaced the shared refresh')
 local D = PZSurvivorToolkit.SmartDeposit
 local a, b, overflow = w.item('A', 3), w.item('B', 2), w.item('C', 1)
 local crate = w.container('crate', 5)
@@ -348,15 +363,17 @@ local methods = {ISInventoryPane.transferItemsByWeight, ISInventoryPane.canPutIn
 w.upstream.install(); w.toggle(); dofile(gate)
 assert(methods[1] == ISInventoryPane.transferItemsByWeight and methods[2] == ISInventoryPane.canPutIn
     and methods[3] == ISInventoryPage.canPutIn and methods[4] == ISInventoryPaneDraggedItems.update)
+assert(ISInventoryPane.refreshContainer == sharedRefresh, 'reinstall added another refresh wrapper')
 local late = w.newPaneClass('late discovered')
 CleanUI_Clean_ISInventoryPane = late
 w.toggle()
 w.nearby(w.container())
 ISMouseDrag.dragging = {a}
 assert(w.pane(late):canPutIn(), 'CleanUI toggle installs hooks on a class discovered after initial setup')
-local lateMethod = late.canPutIn
+local lateMethod, lateRefresh = late.canPutIn, late.refreshContainer
 w.toggle()
-assert(late.canPutIn == lateMethod, 'newly discovered classes are also installed only once')
+assert(late.canPutIn == lateMethod and late.refreshContainer == lateRefresh,
+    'newly discovered classes are also installed only once')
 local normal = w.container()
 local view = w.pane(nil, normal)
 local r1, r2 = view:transferItemsByWeight({a}, normal, 'extra')
@@ -486,9 +503,20 @@ local function checkCachedPreview()
 
     local page = setmetatable({player = 0, inventoryPane = other.inventoryPane, mouseOverButton = {inventory = world.target}},
         {__index = ISInventoryPage})
+    world.duringRefresh = function(pane)
+        assert(pane == other.inventoryPane)
+        planning(1, function() other:update() end, 'native callback cannot reuse pre-refresh preview')
+    end
     local r1, r2 = other.inventoryPane:refreshContainer('container marker')
+    world.duringRefresh = nil
     assert(r1 == 'native refresh' and r2 == 45 and other.inventoryPane.refreshMarker == 'container marker')
-    planning(1, function() other:update() end, 'pane container refresh invalidates cached preview')
+    planning(1, function() other:update() end, 'completed pane refresh retires the in-refresh preview')
+    local refreshFailure = {}
+    world.duringRefresh = function() error(refreshFailure) end
+    local ok, failure = pcall(other.inventoryPane.refreshContainer, other.inventoryPane)
+    world.duringRefresh = nil
+    assert(not ok and failure == refreshFailure, 'pane refresh must preserve native errors')
+    planning(1, function() other:update() end, 'failed pane refresh retires the pre-refresh preview')
     Events.OnContainerUpdate.fire(crate)
     planning(1, function() other:update() end, 'container event invalidates cached preview')
     Events.OnRefreshInventoryWindowContainers.fire(page, 'begin')

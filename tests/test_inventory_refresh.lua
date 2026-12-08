@@ -596,11 +596,16 @@ do
     physical.wanted='foodBeverage';page:refreshBackpacks()
     assert(stats.classifications==2 and physical.category=='foodBeverage' and stats.rows==0,
         'pending hidden PLAYER ignored a changed per-instance category')
-    local a,b,c,d=pane:refreshContainer()
-    assert(a=='rows' and b==nil and c==nil and d==nil and stats.rows==1 and stats.late==1
+    local function verifyRefreshResult(...)
+        local a,b,c,d=...
+        assert(select('#',...)==4 and a=='rows' and b==nil and c==19 and d==nil,
+            'explicit PLAYER refresh lost return values')
+    end
+    verifyRefreshResult(pane:refreshContainer())
+    assert(stats.rows==1 and stats.late==1
         and stats.classifications==3 and pane.rowCategory=='foodBeverage'
         and not page.toolkitRefreshState.rowsPending,
-        'explicit PLAYER pane refresh skipped category/foreign chain or lost return values')
+        'explicit PLAYER pane refresh skipped category/foreign chain')
     page:refreshBackpacks()
     physical.wanted='mechanicsFuel';page:setVisible(true)
     assert(stats.rows==2 and stats.late==2 and stats.classifications==5

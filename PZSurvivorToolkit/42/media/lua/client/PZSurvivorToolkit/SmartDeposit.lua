@@ -19,7 +19,6 @@ local function invalidate(player)
     else inventoryRevisions[player] = (inventoryRevisions[player] or 0) + 1 end
 end
 
-local function pack(...) return {n = select("#", ...), ...} end
 local function sameItems(left, right)
     if not left or #left ~= #right then return false end
     for index, item in ipairs(right) do if left[index] ~= item then return false end end
@@ -205,14 +204,9 @@ end
 local function installPane(class)
     if not class or installed[class] then return end
     installed[class] = true
-    local refresh = class.refreshContainer
-    if refresh then
-        class.refreshContainer = function(pane, ...)
-            invalidate(pane.player)
-            local result = pack(refresh(pane, ...))
-            invalidate(pane.player)
-            return unpack(result, 1, result.n)
-        end
+    if class.refreshContainer then
+        local Presentation = require "PZSurvivorToolkit/InventoryPresentation"
+        Presentation.setDepositPreviewInvalidation(class, invalidate)
     end
     local transfer, canPut = class.transferItemsByWeight, class.canPutIn
     class.transferItemsByWeight = function(pane, items, container, ...)
