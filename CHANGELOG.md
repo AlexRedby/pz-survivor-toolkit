@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.118
+
+- Separate the seated door-close command from vehicle entry and exit animation handling.
+
 ### 0.2.117
 
 - Context menus now build their layout separately from applying it to the game's menu.
