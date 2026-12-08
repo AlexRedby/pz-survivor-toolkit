@@ -20,8 +20,13 @@ local function forClass(class)
         -- identities in the saved selection before pin priority moves rows.
         local filter = state.filter
         if filter then saved = filter(pane, saved) or saved end
-        local groupsChanged = state.categories and state.categories(pane, saved)
-        if state.prioritizePins then state.prioritizePins(pane) end
+        local split = state.splitCategories
+        local groupsChanged = split and split(pane, saved)
+        if state.order then
+            local _, retentionChanged = state.order.prioritize(pane, state.pins)
+            -- A pin-only move already uses the ordered rows in native restore.
+            groupsChanged = groupsChanged or (split and retentionChanged)
+        end
         local result = nativeRestore(pane, saved)
         if pane.mode == "details" then
             -- Publish from the final row order once, including empty selections.
@@ -37,12 +42,18 @@ function Selection.setFilter(class, filter)
     forClass(class).filter = filter
 end
 
-function Selection.setCategories(class, prepare)
-    forClass(class).categories = prepare
+local function withOrdering(class)
+    local state = forClass(class)
+    state.order = state.order or require "PZSurvivorToolkit/InventoryOrder"
+    return state
 end
 
-function Selection.setPinOrdering(class, prioritize)
-    forClass(class).prioritizePins = prioritize
+function Selection.setCategorySplitter(class, split)
+    withOrdering(class).splitCategories = split
+end
+
+function Selection.setPins(class, pins)
+    withOrdering(class).pins = pins
 end
 
 return Selection

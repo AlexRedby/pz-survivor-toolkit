@@ -18,7 +18,7 @@ local modules = {
         return value.classifiedCategory or value:getDisplayCategory()
     end},
     ['PZSurvivorToolkit/LegacyItemCategories']={reset=noop},
-    ['PZSurvivorToolkit/ItemRetention']={isRetained=function() return false end},
+    ['PZSurvivorToolkit/ItemRetention']={isRetained=function(item) return item.retained == true end},
 }
 local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true, InventoryPresentation=true,
     InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true, InventorySelection=true}
@@ -47,6 +47,15 @@ require = function(name)
         module.split = function(pane, ...)
             stage(pane, 'split')
             return split(pane, ...)
+        end
+    elseif short == 'InventoryOrder' then
+        local prioritize = module.prioritize
+        module.prioritize = function(pane, ...)
+            if pane.recordOrdering then
+                stage(pane, 'order')
+                pane.orderPasses = (pane.orderPasses or 0) + 1
+            end
+            return prioritize(pane, ...)
         end
     elseif short == 'InventoryRows' then
         local restore = module.restoreSelection
@@ -364,6 +373,7 @@ end
 
 local function item(category)
     return {isItem=true, category=category or 'Tool', getContainer=function() return playerInventory end,
+        getFullType=function(self) return 'Base.' .. self.category end,
         getDisplayCategory=function(self) return self.category end,
         setDisplayCategory=function(self, value) self.category=value end,
         getUnequippedWeight=function() return 1 end,getEquippedWeight=function() return 1 end}
@@ -412,7 +422,7 @@ check('shared restore publishes selection once in final row order', function()
     local first, pinned = p.groups[1], p.groups[2]
     local child = pinned.items[2]
     p.collapsed[pinned.name] = false
-    p.recordPublication, p.refreshStages = true, {}
+    p.recordPublication, p.recordOrdering, p.refreshStages = true, true, {}
     local saved = {[child]='item'}
     local class = {restoreSelection=function(view, actual)
         stage(view, 'restore')
@@ -421,12 +431,12 @@ check('shared restore publishes selection once in final row order', function()
         return 'native result'
     end}
     -- Install in a different order than execution, as on a late class toggle.
-    selection.setPinOrdering(class, function(view)
-        stage(view, 'pins')
-        view.itemslist = {pinned, first}
-    end)
+    selection.setPins(class, {
+        displayPinnedItem=function() return true end,
+        isFavourite=function(fullType) return fullType == child:getFullType() end,
+    })
     local restore = class.restoreSelection
-    selection.setCategories(class, function(view, actual)
+    selection.setCategorySplitter(class, function(view, actual)
         stage(view, 'split')
         assert(actual == saved, 'category splitting did not receive the remapped selection')
         return true
@@ -438,12 +448,48 @@ check('shared restore publishes selection once in final row order', function()
     assert(class.restoreSelection == restore, 'selection participants wrapped the callback again')
     assert(restore(p, {}) == 'native result')
     assert(p.selected[2] == child and not p.selected[1])
-    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,pins,restore,publish')
+    assert(p.orderPasses == 1, 'shared restore repeated row priority')
+    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,order,restore,publish')
     saved = {_cleanUISelectedGroups={}}
-    p.refreshStages = {}
+    p.refreshStages, p.orderPasses = {}, 0
     restore(p, {})
     assert(next(p.selected) == nil, 'empty CleanUI selection left a stale row')
-    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,pins,restore')
+    assert(p.orderPasses == 1, 'empty selection repeated row priority')
+    assert(table.concat(p.refreshStages, ',') == 'apply-filter,split,order,restore')
+end)
+check('shared restore preserves native pin-only selection without a filter', function()
+    local selection = require 'PZSurvivorToolkit/InventorySelection'
+    local p = pane(native)
+    local first, pinned = p.groups[1], p.groups[2]
+    local selected = first.items[2]
+    p.recordPublication, p.recordOrdering, p.refreshStages = true, true, {}
+    local saved = {[selected]='group'}
+    local nativeSelection = {[1]=first}
+    local class = {restoreSelection=function(view, actual)
+        stage(view, 'restore')
+        assert(actual == saved and view.itemslist[1] == pinned)
+        view.selected = nativeSelection
+    end}
+    selection.setCategorySplitter(class, function(view)
+        stage(view, 'split')
+        return false
+    end)
+    selection.setPins(class, {
+        displayPinnedItem=function() return true end,
+        isFavourite=function(fullType) return fullType == pinned.items[1]:getFullType() end,
+    })
+    class.restoreSelection(p, saved)
+    assert(p.selected == nativeSelection, 'pin-only movement republished native selection')
+    assert(p.orderPasses == 1 and table.concat(p.refreshStages, ',') == 'split,order,restore')
+
+    -- Retained physical copies must publish against the final row order even
+    -- when a filter has not been installed on this pane class.
+    p.itemslist = {first, pinned}
+    pinned.items[1].retained = true
+    p.refreshStages, p.orderPasses = {}, 0
+    class.restoreSelection(p, saved)
+    assert(p.selected[2] == first, 'retention movement left selection on the previous row')
+    assert(p.orderPasses == 1 and table.concat(p.refreshStages, ',') == 'split,order,restore,publish')
 end)
 for _, spec in ipairs({{name='native',class=native}, {name='CleanUI',class=enhanced}}) do
     check(spec.name .. ' refresh composition survives repeated lifecycle callbacks', function()

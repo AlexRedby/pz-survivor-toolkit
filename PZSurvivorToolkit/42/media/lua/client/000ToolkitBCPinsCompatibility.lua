@@ -33,7 +33,7 @@ local function install(class)
     if not class or installed[class] then return end
     installed[class] = true
     local Selection = require 'PZSurvivorToolkit/InventorySelection'
-    Selection.setPinOrdering(class, prioritize)
+    Selection.setPins(class, Pins)
     local Presentation = require 'PZSurvivorToolkit/InventoryPresentation'
     Presentation.setPinnedRowsFinalizer(class, finishRows)
 end
