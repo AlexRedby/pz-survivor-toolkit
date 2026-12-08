@@ -624,12 +624,16 @@ function Policy.matchesTransferCompletionBinding(action, callback, wrappedStop, 
 end
 
 -- Neat owns only the transfer stop callback. Its pickup contract separately
--- proves the live singleton, endpoint and whole operation boundary.
-function Policy.matchesNeatTransferBinding(action, stop)
+-- proves the live singleton and operation boundary, including the placed world
+-- object for the opt-in floor endpoint.
+function Policy.matchesNeatTransferBinding(action, stop, placedPickup)
     local snapshot = snapshots[getmetatable(action)]
+    local floorPickup = placedPickup == true
+    if floorPickup and (not action.srcContainer or action.srcContainer:getType() ~= "floor"
+        or action.destContainer ~= action.character:getInventory()) then return false end
     return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
         and action.stop == stop and Proof.closure(stop, "NC_VanillaInputTransfer.lua")
-        and nativeMatches(action, snapshot, false, nil, stop)
+        and nativeMatches(action, snapshot, floorPickup, nil, stop)
 end
 
 -- Binding verification only: this does not grant queue edit permission. Shared

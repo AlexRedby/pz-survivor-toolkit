@@ -354,6 +354,60 @@ class CraftUIAdapterTests(unittest.TestCase):
                     row['toolsReturned'] = 1
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_waiting_placed_cancellation_keeps_exact_world_item_without_native_work(self):
+        self.selection.update(cases=[craft_ui.PLACED_WAITING_CASE], options={'neat_stock_returns': True})
+        self.assertEqual(1, craft_ui.COUNTS[craft_ui.PLACED_WAITING_CASE])
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            craft_ui.validate(self.selection)
+            evidence = self.evidence()
+            self.assertEqual([], self.verify(evidence)['issues'])
+            for field, value in (('id', 999), ('rootAbsent', False), ('worldCount', 0), ('worldCount', True)):
+                for location in ('placement', 'placementClient', 'before', 'after'):
+                    changed = copy.deepcopy(evidence)
+                    row = changed[0][1]
+                    snapshot = row[location] if location in ('placement', 'placementClient') else row['preparation']['placedTool'][location]
+                    snapshot[field] = value
+                    if location == 'placement': changed[1][1][1]['placement'][field] = value
+                    with self.subTest(kind=kind, location=location, field=field):
+                        self.assertTrue(self.verify(changed)['issues'])
+            for location in ('placement', 'placementClient', 'before', 'after'):
+                for field, value in (('x', 2), ('offZ', 0), ('rotY', 0), ('extendedPlacement', False),
+                                     ('ignoreRemoveSandbox', False), ('offX', True)):
+                    changed = copy.deepcopy(evidence)
+                    row = changed[0][1]
+                    snapshot = row[location] if location in ('placement', 'placementClient') else row['preparation']['placedTool'][location]
+                    snapshot['pose'][field] = value
+                    if location == 'placement': changed[1][1][1]['placement']['pose'][field] = value
+                    with self.subTest(kind=kind, location=location, field=field):
+                        self.assertTrue(self.verify(changed)['issues'])
+            for field, value in (('actions', 1), ('progressIds', [1]), ('pickupIds', [120]), ('returnIds', [120]),
+                                 ('sharedPerformCount', 1), ('sharedCompleteCount', 1), ('tailRead', False),
+                                 ('tailProgress', False), ('outcomeTrace', [dict(state='started')])):
+                changed = copy.deepcopy(evidence)
+                changed[0][1][field] = value
+                self.assertTrue(self.verify(changed)['issues'], field)
+            for change in ('missing-placement', 'extra-snapshot', 'wrong-header', 'allocated', 'wrong-source',
+                           'duplicate-world', 'material-changed', 'output', 'different-tool', 'all-on'):
+                changed = copy.deepcopy(evidence)
+                row, receipt = changed[0][1], changed[1][1][1]
+                if change == 'missing-placement': del changed[1][0][1]['placement']
+                elif change == 'extra-snapshot': row['placementClient']['renderOffsets'] = {}
+                elif change == 'wrong-header': row['preparation']['operationClick']['header'] = False
+                elif change == 'allocated': row['preparation']['pendingMembers'][0]['allocated'] = True
+                elif change == 'different-tool': row['preparation']['pendingMembers'][0]['id'] = 999
+                elif change == 'all-on': row['stock']['all'] = True
+                elif change == 'wrong-source':
+                    for target in (row, receipt): target['resources'][0].update(sourceCount=1, worldCount=0)
+                elif change == 'duplicate-world':
+                    for target in (row, receipt): target['resources'][0]['worldCount'] = 2
+                elif change == 'material-changed':
+                    for target in (row, receipt): target['materialStates'][0]['condition'] = 9
+                else:
+                    for target in (row, receipt): target.update(consumed=1, outputs=1, outputIds=[5000])
+                with self.subTest(kind=kind, change=change):
+                    self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_waiting_output_bag_cancellation_keeps_preference_without_router_work(self):
         self.selection.update(cases=[craft_ui.OUTPUT_BAG_WAITING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -1090,7 +1144,7 @@ print('server role barrier passed')
                 row.update(progressIds=[1], sharedPerformCount=0, sharedCompleteCount=0,
                            interrupted=True, interruptionProgress=.1, outcomeTrace=trace, playerId=prep['playerId'],
                            tailProgress=True, tokenCancelled=enabled)
-            if case in (craft_ui.WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
+            if case in (craft_ui.WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE, craft_ui.PLACED_WAITING_CASE, craft_ui.BATCH_WAITING_CASE):
                 tools = sorted(meta['id'] for meta in prep['toolMeta'])
                 receipt.update(resources=[dict(meta, sourceCount=1, rootCount=0) for meta in prep['toolMeta']],
                                toolsReturned=2)
@@ -1112,6 +1166,17 @@ print('server role barrier passed')
                                             completedPickupIds=[], pendingMembers=members, readerCurrent=True,
                                             readerStarted=True, readerProgress=.1, bodyAbsent=True,
                                             cancelAllowed=True, panelCleared=True, outputMode='inventory'))
+            if case == craft_ui.PLACED_WAITING_CASE:
+                pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
+                            extendedPlacement=True, ignoreRemoveSandbox=True)
+                prep['placement'] = dict(id=tools[0], pose=pose)
+                snapshot = dict(id=tools[0], pose=pose, rootAbsent=True, worldCount=1)
+                receipt['placement'] = copy.deepcopy(snapshot)
+                receipt['resources'][0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
+                row['placementClient'] = copy.deepcopy(snapshot)
+                row['preparation']['placedTool'] = dict(before=copy.deepcopy(snapshot), after=copy.deepcopy(snapshot))
+                # Native floor transfer has no walkToContainer approach action.
+                del row['preparation']['pendingMembers'][0]
             if case == craft_ui.OUTPUT_BAG_WAITING_CASE:
                 row['preparation'].update(outputMode='bag', outputBag=dict(id=prep['bags'][0], kind='Base.Bag_Schoolbag',
                     worn=True, captureAbsent=True, pendingAbsent=True, selectionRetained=True))
@@ -1119,7 +1184,7 @@ print('server role barrier passed')
                 row['preparation']['fluidInput'] = dict(before=copy.deepcopy(receipt['fluidInput']),
                     after=copy.deepcopy(receipt['fluidInput']),
                     recipe=dict(nestedFluid=True, amount=.10000000149011612, selectedId=prep['fluidInput']['id']))
-            if case in (craft_ui.BATCH_WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE):
+            if case in (craft_ui.BATCH_WAITING_CASE, craft_ui.OUTPUT_BAG_WAITING_CASE, craft_ui.FLUID_WAITING_CASE, craft_ui.PLACED_WAITING_CASE):
                 row['preparation']['operationClick'] = craft_ui._operation_click()
             if case in craft_ui.POOL_CASES:
                 introduced = dict(id=9500 + index, kind='Base.Plank', condition=10, uses=0)

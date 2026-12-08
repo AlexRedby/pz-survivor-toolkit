@@ -23,6 +23,7 @@ BODY_CASE = 'neat-cancel-body'
 WAITING_CASE = 'neat-cancel-waiting'
 OUTPUT_BAG_WAITING_CASE = 'neat-cancel-waiting-output-bag'
 FLUID_WAITING_CASE = 'neat-cancel-waiting-fluid'
+PLACED_WAITING_CASE = 'neat-cancel-waiting-placed-tool'
 BATCH_WAITING_CASE = 'neat-cancel-batch-waiting'
 BATCH_AFTER_CASE = 'neat-cancel-batch-after-first'
 BATCH_LATER_CASE = 'neat-cancel-batch-later'
@@ -58,12 +59,12 @@ CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
 BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
-PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
+PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, PENDING_RETURN_CASE, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
-FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, *BATCH_CANCEL_CASES]
+FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES]
 EVOLVED_CASE = 'cook-evolved-return'
 STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
@@ -99,7 +100,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'fluidInput'} if case == FLUID_WAITING_CASE else set())
-            | ({'placement'} if case in PLACED_CASES else set())
+            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE) else set())
             | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
@@ -366,7 +367,7 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags'] or fluid['bag'] != prep['bags'][0]
                 or not craft._matches(fluid, dict(kind='Base.Disinfectant', amount=.5, capacity=.5, pureRubbingAlcohol=True))):
             return False
-    if case in PLACED_CASES:
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE):
         extra.add('placement')
     if case == ALL_WORLD_PICKUP_CASE:
         extra.add('worldSources')
@@ -434,7 +435,7 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
-    if case in PLACED_CASES:
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE):
         placed = prep.get('placement')
         recovery = case == 'neat-placed-recovery'
         if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose'})
@@ -709,7 +710,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
         return _merged_case(selection, row, prep, receipt), None
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
-    if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, BATCH_WAITING_CASE, *ALL_PREPARATION_CASES):
+    if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, BATCH_WAITING_CASE, *ALL_PREPARATION_CASES):
         return _preparation_case(selection, row, prep, receipt, case)
     if case in BATCH_AFTER_CASES:
         return _batch_after_case(selection, row, prep, receipt, case)
@@ -1230,7 +1231,7 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
     all_preparation = case in ALL_PREPARATION_CASES
     body = case == BODY_CASE
-    waiting = case in (WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
+    waiting = case in (WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
     pickup_id = proof.get('pickupId') if type(proof) is dict else None
     picked = [] if waiting else tools if case == ALL_LATER_PICKUP_CASE else [pickup_id] if pickup else tools
     expected = dict(requested=COUNTS[case], actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
@@ -1256,6 +1257,8 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         issues.append('Neat preparation authority differs from client')
     resources = [dict(meta, sourceCount=int(case != ALL_PICKUP_CASE and meta['id'] not in picked),
                       rootCount=int(case == ALL_PICKUP_CASE or meta['id'] in picked)) for meta in prep['toolMeta']]
+    if case == PLACED_WAITING_CASE:
+        resources[0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
     if not craft._matches(row, dict(resources=resources, toolsReturned=0 if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE) else 2 if waiting else 1 if pickup else 0)):
         issues.append('Neat preparation exact unchanged tool endpoint differs')
     if all_preparation:
@@ -1267,9 +1270,13 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         if fluid is not None and (not craft._same(row.get('fluidInput'), expected_fluid)
                                   or not craft._same(row.get('fluidClient'), expected_fluid)):
             issues.append('Neat waiting fluid exact contents or client/authority source differs')
+        if case == PLACED_WAITING_CASE:
+            issues.extend(_waiting_placement(row, prep))
+            base_proof = {key: value for key, value in proof.items() if key != 'placedTool'} if type(proof) is dict else proof
         issues.extend(_waiting_proof(base_proof, sorted(tools + ([fluid['id']] if fluid is not None else [])),
                                      case in (BATCH_WAITING_CASE, ALL_WAITING_CASE),
-                                     prep['bags'][0] if case == OUTPUT_BAG_WAITING_CASE else None, expected_fluid))
+                                     prep['bags'][0] if case == OUTPUT_BAG_WAITING_CASE else None, expected_fluid,
+                                     placed_tool=case == PLACED_WAITING_CASE))
         return issues, None
     if body:
         issues.extend(_body_proof(prep, proof, tools))
@@ -1409,7 +1416,21 @@ def _batch_after_case(selection, row, prep, receipt, case=BATCH_AFTER_CASE):
     return issues, None
 
 
-def _waiting_proof(proof, tools, batch=False, output_bag=None, fluid_input=None):
+def _waiting_placement(row, prep):
+    spec = prep['placement']
+    proof = row.get('preparation')
+    observed = proof.get('placedTool') if type(proof) is dict else None
+    if type(observed) is not dict or set(observed) != {'before', 'after'}:
+        return ['Neat waiting placed tool observations at the operation click differ']
+    for snapshot in (observed['before'], observed['after'], row.get('placement'), row.get('placementClient')):
+        if (type(snapshot) is not dict or set(snapshot) != {'id', 'pose', 'rootAbsent', 'worldCount'}
+                or not craft._matches(snapshot, dict(id=spec['id'], rootAbsent=True, worldCount=1))
+                or not _pose_matches(snapshot.get('pose'), spec['pose'])):
+            return ['Neat waiting placed tool exact identity, pose or client/authority endpoint differs']
+    return []
+
+
+def _waiting_proof(proof, tools, batch=False, output_bag=None, fluid_input=None, placed_tool=False):
     fields = {'groupToken', 'waitToken', 'tailToken', 'completedPickupIds', 'pendingMembers',
               'readerCurrent', 'readerStarted', 'readerProgress', 'bodyAbsent', 'cancelAllowed', 'panelCleared', 'outputMode'}
     if output_bag is not None:
@@ -1429,7 +1450,7 @@ def _waiting_proof(proof, tools, batch=False, output_bag=None, fluid_input=None)
                 or not craft._matches(recipe, dict(nestedFluid=True, selectedId=fluid_input['id']))
                 or not _number(recipe.get('amount')) or abs(recipe['amount'] - .1) > .00001):
             return ['Neat waiting fluid changed before or after the operation click']
-    if batch or output_bag is not None or fluid_input is not None:
+    if batch or output_bag is not None or fluid_input is not None or placed_tool:
         fields.add('operationClick')
         if not craft._same(proof.get('operationClick') if type(proof) is dict else None, _operation_click()):
             return ['Neat batch waiting cancellation bypassed the whole-operation UI']
@@ -1756,7 +1777,7 @@ def verify(root, selection, catalog):
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
-            *({'placementClient'} if case in PLACED_CASES else set()),
+            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE) else set()),
             *({'keepReturn'} if case == KEEP_RETURN_CASE else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case == PENDING_RETURN_CASE else set()),
@@ -1809,7 +1830,7 @@ def verify(root, selection, catalog):
          'Neat pending move crosses an independent waiting reader in both directions while preserving the original unstarted preparation and unrelated current; native pickups, craft, PutBack and both authoritative readings complete without replay.'
          if MOVE_WAITING_CASE in cases else
          'Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'
-         if WAITING_CASE in cases or OUTPUT_BAG_WAITING_CASE in cases or FLUID_WAITING_CASE in cases else
+         if WAITING_CASE in cases or OUTPUT_BAG_WAITING_CASE in cases or FLUID_WAITING_CASE in cases or PLACED_WAITING_CASE in cases else
          'Neat active cancellation verifies exact inputs, cleared panel, zero recipe effects and a surviving reader; Host correlates started/canceled State receipts. Native stop callback order is covered offline.'
          if BODY_CASE in cases else
          'Neat active pickup cancellation observes the unchanged vanilla perform and its Host transaction outcome; exact authority endpoints prove the paid tool remains at root and the untouched tool remains in its source.'

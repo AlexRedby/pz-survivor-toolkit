@@ -212,7 +212,17 @@ enroll = function(batch, first, last)
     end
 end
 
-local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowFluid)
+local function placedSquare(item, world, source, actor)
+    if not world or source:getType() ~= "floor"
+        or source ~= ISInventoryPage.GetFloorContainer(actor:getPlayerNum())
+        or not (world:isExtendedPlacement() or world:isIgnoreRemoveSandbox()) then return end
+    local square = world:getSquare()
+    if not square or square ~= actor:getCurrentSquare() or world:getItem() ~= item
+        or not square:getWorldObjects():contains(world) then return end
+    return square
+end
+
+local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitingOnly)
     local logic, actor = panel.logic, panel.player
     if not logic or not actor or logic:getPlayer() ~= actor or logic:isCraftActionInProgress() then return end
     local recipe = logic:getRecipe()
@@ -220,14 +230,14 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowFluid)
     local data = inputs and logic:getRecipeData()
     local applied = data and data:getAllInputItems()
     if not applied or applied:size() == 0 then return end
-    local consumesFluid
+    local waitingOnlyInputs
     for index = 0, inputs:size() - 1 do
         local input = inputs:get(index)
         if input:getResourceType() ~= ResourceType.Item then return end
         if input:hasConsumeFromItem() then
-            local consume = allowFluid and input:getConsumeFromItemScript()
+            local consume = allowWaitingOnly and input:getConsumeFromItemScript()
             if not consume or consume:getResourceType() ~= ResourceType.Fluid then return end
-            consumesFluid = true
+            waitingOnlyInputs = waitingOnlyInputs or {}
         end
     end
     local resources = {items = {}, itemTypes = {}, targets = {}}
@@ -236,10 +246,18 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowFluid)
     for index = 0, applied:size() - 1 do
         local item = applied:get(index)
         if not instanceof(item, "InventoryItem") then return end
-        local container = item:getContainer()
-        if not container or container:getType() == "floor" or item:getWorldItem() then return end
+        local container, world = item:getContainer(), item:getWorldItem()
+        if not container then return end
         local id, fullType = item:getID(), item:getFullType()
-        if carriedOrigins then
+        if world or container:getType() == "floor" then
+            local square = allowWaitingOnly and placedSquare(item, world, container, actor)
+            if not square then return end
+            waitingOnlyInputs = waitingOnlyInputs or {}
+            local placed = waitingOnlyInputs.placed or {}
+            placed[id] = {source = container, world = world, square = square}
+            waitingOnlyInputs.placed = placed
+            resources.targets[world] = true
+        elseif carriedOrigins then
             if container:isInCharacterInventory(actor) then
                 carriedOrigins[container] = true
             else
@@ -255,7 +273,7 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowFluid)
         Toolkit.ActionQueuePolicy.addContainerResources(resources, container)
         if resources.knownInputs == false then return end
     end
-    return recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid
+    return recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs
 end
 
 local function recordMatches(record, batch, action, mergedExecutor)
@@ -273,11 +291,17 @@ end
 local function trackedPickup(action, record, batch)
     local source, item = record.source, record.item
     local policy = Toolkit.ActionQueuePolicy
-    return record.kind == "ISInventoryTransferAction" and record.destination == batch.root
-        and batch.actor:getInventory() == batch.root and source and source ~= batch.root
-        and item:getContainer() == source
-        and source:getItemById(item:getID()) == item and not action.allowMissingItems
-        and policy.isOrdinaryTransfer(action) and policy.matchesNeatTransferBinding(action, record.stop)
+    if record.kind ~= "ISInventoryTransferAction" or record.destination ~= batch.root
+        or batch.actor:getInventory() ~= batch.root or not source or source == batch.root
+        or item:getContainer() ~= source or source:getItemById(item:getID()) ~= item
+        or action.allowMissingItems then return false end
+    local placed = batch.placedInputs and batch.placedInputs[item:getID()]
+    if placed then
+        local world = item:getWorldItem()
+        if placed.source ~= source or placed.world ~= world or action.dontAdd or item:getIsCraftingConsumed()
+            or placedSquare(item, world, source, batch.actor) ~= placed.square then return false end
+    elseif not policy.isOrdinaryTransfer(action) then return false end
+    return policy.matchesNeatTransferBinding(action, record.stop, placed ~= nil)
 end
 
 local function carriedPickup(action, record, batch)
@@ -345,16 +369,24 @@ local function captureInitialPreparation(batch, first, last)
     local ids = batch.allCompatible and batch.panel.ncPendingTransferIds
     if batch.allCompatible and not ids then return end
     local original, pickup = {}, 0
+    local placedPickups = batch.placedInputs and {}
     for index = first, last do
         local action = batch.list[index]
-        if ids and action.Type == "ISInventoryTransferAction" then
-            pickup = pickup + 1
-            if ids[pickup] ~= action.item:getID() then return end
-            actionRecord(action).observeSingletonPickup = true
+        if action.Type == "ISInventoryTransferAction" then
+            local id = action.item:getID()
+            if ids then
+                pickup = pickup + 1
+                if ids[pickup] ~= id then return end
+                actionRecord(action).observeSingletonPickup = true
+            end
+            if placedPickups and batch.placedInputs[id] then placedPickups[id] = true end
         end
         original[#original + 1] = action
     end
     if ids and pickup ~= #ids then return end
+    if placedPickups then
+        for id in pairs(batch.placedInputs) do if not placedPickups[id] then return end end
+    end
     batch.initialPreparation, batch.initialTransferIds = original, ids
 end
 
@@ -1511,7 +1543,7 @@ function Neat.install()
         return laterIterationResolve(resolve, panel, ...)
     end
     class.startHandcraft = function(panel, force, quantity)
-        local recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid
+        local recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs
         local requested = quantity or 1
         local allCompatible = panel.allCompatibleConsumables == true
         local output = idleOutputMode(panel)
@@ -1524,10 +1556,10 @@ function Neat.install()
             and (output == "inventory" or routedOutput)
             and panelIsCurrent(panel) and not NC_VanillaInputTransfer.isDirectCraftEnabled()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
-            -- Fluid is qualified only before any pickup or recipe allocation.
-            local allowFluid = singleSelected and output == "inventory"
-            recipe, resources, inputTypes, carriedOrigins, worldInputs, consumesFluid =
-                exactItemInputs(panel, allCompatible, allCompatible, allowFluid)
+            -- Fluid and placed inputs qualify only before any pickup or recipe allocation.
+            local allowWaitingOnly = singleSelected and output == "inventory"
+            recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs =
+                exactItemInputs(panel, allCompatible, allCompatible, allowWaitingOnly)
             if recipe and requested > 1 then
                 local craft = Toolkit.ActionQueueCraft
                 local plain = craft and craft.plainHandcraftResources
@@ -1552,7 +1584,8 @@ function Neat.install()
                     state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
                     logic = panel.logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
-                    worldInputs = worldInputs, waitingCancelOnly = routedOutput or consumesFluid, approaches = {}}
+                    worldInputs = worldInputs, placedInputs = waitingOnlyInputs and waitingOnlyInputs.placed,
+                    waitingCancelOnly = routedOutput or waitingOnlyInputs ~= nil, approaches = {}}
                 enroll(batch, first + 1, last)
                 if requested > 1 and not batch.unreviewed then state[progressiveBatchKey] = batch end
                 if (first > 0 or allCompatible) and not batch.unreviewed and batch.wait == list[last] then

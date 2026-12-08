@@ -1,7 +1,20 @@
 local Placement={}
 
 function Placement.isCase(case)
- return case=='neat-placed-auto' or case=='neat-placed-recovery'
+ return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case)
+end
+
+function Placement.waitingCase(case)
+ return case=='neat-cancel-waiting-placed-tool'
+end
+
+-- Waiting cancellation must preserve the world item without invoking a return
+-- or a render-offset repair that could conceal a changed native placement.
+function Placement.waitingSnapshot(player,spec)
+ local item=Placement.find(spec.pose,spec.id)
+ local pose=Placement.pose(item)
+ if not Placement.matches(pose,spec.pose) or player:getInventory():getItemById(spec.id) then return end
+ return {id=spec.id,pose=pose,rootAbsent=true,worldCount=1}
 end
 
 function Placement.square(pose)

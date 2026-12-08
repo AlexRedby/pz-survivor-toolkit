@@ -9,7 +9,7 @@ local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -152,7 +152,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
@@ -331,10 +331,16 @@ function Fixture.verify(state)
    local worldTool=Placement.find(state.placement.pose,meta.id)
    local pose=Placement.pose(worldTool)
    if not unchanged(worldTool,meta)or count(root,meta.id)~=0 or not pose then return nil,'Neat authoritative tool identity differs'end
-   local renderOffsets=Placement.recalculate(worldTool)
-   state.verifiedPlacementPose=renderOffsets.after
-   placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,renderOffsets=renderOffsets,
-    storedHintCleared=worldTool:getModData().NeatCraftingReturnToPlace==nil}
+   if Placement.waitingCase(state.case)then
+    placementResult=Placement.waitingSnapshot(state.player,state.placement)
+    if not placementResult then return nil,'Neat waiting placed tool pose or endpoint changed'end
+    state.verifiedPlacementPose=placementResult.pose
+   else
+    local renderOffsets=Placement.recalculate(worldTool)
+    state.verifiedPlacementPose=renderOffsets.after
+    placementResult={id=meta.id,pose=pose,blocked=state.blockedPlacement,renderOffsets=renderOffsets,
+     storedHintCleared=worldTool:getModData().NeatCraftingReturnToPlace==nil}
+   end
    returned=returned+1
    resources[i]={id=meta.id,kind=meta.kind,condition=meta.condition,uses=meta.uses,sourceCount=0,rootCount=0,worldCount=1}
    bags[#bags+1]={meta=metadata(bag)}

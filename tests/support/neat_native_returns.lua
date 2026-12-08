@@ -191,6 +191,10 @@ local function fixture(single,ordinary,options)
   for i,v in ipairs(self.queue)do if v==action then return i end end;return -1
  end
  function player:getInventory()return root end;function player:hasTrait()return false end
+ if options.placedWaiting then
+  function player:getPlayerNum()return 0 end
+  ISInventoryPage={GetFloorContainer=function()return floor end}
+ end
  local independent
  if options.waiting then
   independent={Type='ISReadABook',character=player,toolkitQueueOperation={},started=true,action={}}
@@ -205,7 +209,12 @@ local function fixture(single,ordinary,options)
  placed.world={getSquare=function()return square end,isIgnoreRemoveSandbox=function()return true end,
   isExtendedPlacement=function()return true end,getOffX=function()return .21 end,
   getOffY=function()return .32 end,getOffZ=function()return .43 end}
- if ordinary then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
+ if ordinary and not options.placedWaiting then floor.items[2]=nil;bag.items[2]=placed;placed.container=bag;placed.world=nil end
+ if options.placedWaiting then
+  function placed.world:getItem()return placed end
+  square.worldObjects=list({placed.world})
+  function square:getWorldObjects()return self.worldObjects end
+ end
  local worldSources
  if options.worldInputs then
   worldSources={}
@@ -269,8 +278,8 @@ local function fixture(single,ordinary,options)
   and #panel.ncReturnEntries==transferCount,'real transfer capture did not own preparation')
  if transferCount==3 then
  assert(not NC_ReturnToPlace.getSavedOrigin(bagTool),'stale placement displaced actual bag source')
- assert(panel.ncReturnEntries[1].originalContainer==bag and (ordinary and panel.ncReturnEntries[2].originalContainer==bag
-  or not ordinary and panel.ncReturnEntries[2].worldOrigin.x==100),
+ assert(panel.ncReturnEntries[1].originalContainer==bag and (placed.world and panel.ncReturnEntries[2].worldOrigin.x==100
+  or not placed.world and panel.ncReturnEntries[2].originalContainer==bag),
   'return entries were not captured before actual pickup')
  end
  local f={root=root,bag=bag,floor=floor,square=square,player=player,panel=panel,
@@ -362,8 +371,9 @@ function NeatNativeFixture.installAdapter(source)
    return action.srcContainer and action.destContainer and action.srcContainer:getType()~='floor'
     and action.destContainer:getType()~='floor' and not action.fixtureUnsupportedTransfer
   end,
-  matchesNeatTransferBinding=function(action,stop)
+  matchesNeatTransferBinding=function(action,stop,placedPickup)
    return action.stop==stop and not action.fixtureChangedNativeBinding
+    and (action.srcContainer:getType()~='floor' or placedPickup==true)
   end},
   ActionQueueCraft={matchesHandcraftBinding=function(action)return not action.fixtureChangedNativeBinding end},
   ActionQueueApproach={isContainer=function(action,source,actor)
@@ -1285,6 +1295,66 @@ function adapterWaitingOnlyStockStop(source,mode,consumeFluid)
  q.current:stop()
  assert(f.panel.outputCancelCalls==1 and not f.panel.craftTimes and not f.panel.progressiveCraftBatch,
   'the stock pickup stop must own cleanup after preparation starts')
+end
+
+function adapterWaitingPlacedInput(source,letContinue)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,approach=true,placedWaiting=true})
+ local q,wait=f.player.queue,f.barrier
+ local function canCancel()
+  local seen=behavior.inspect(wait,{movePlanning=true})
+  return seen and seen.cancelOperation and not seen.waitingOrder and not seen.interrupt
+ end
+ assert(canCancel(),'Neat did not enroll exact, untouched placed input cancellation')
+ local world=f.placed.world
+ local pickup=f.transfers[2]
+ local fakeWorld={}
+ for key,value in pairs(world)do fakeWorld[key]=value end
+ f.placed.world=fakeWorld;f.square.worldObjects=list({fakeWorld})
+ assert(not canCancel(),'replacement world object inherited the original cancellation proof')
+ f.placed.world=world;f.square.worldObjects=list({world})
+ f.square.worldObjects=list({})
+ assert(not canCancel(),'missing world object retained cancellation authority')
+ f.square.worldObjects=list({world})
+ local originalProjection=ISInventoryPage.GetFloorContainer
+ ISInventoryPage.GetFloorContainer=function()return f.bag end
+ assert(not canCancel(),'unrelated floor projection retained cancellation authority')
+ ISInventoryPage.GetFloorContainer=originalProjection
+ local originalFlags={world.isExtendedPlacement,world.isIgnoreRemoveSandbox}
+ world.isExtendedPlacement=function()return false end;world.isIgnoreRemoveSandbox=world.isExtendedPlacement
+ assert(not canCancel(),'an unplaced world object retained placement authority')
+ world.isExtendedPlacement,world.isIgnoreRemoveSandbox=originalFlags[1],originalFlags[2]
+ pickup.transactionId=69
+ assert(not canCancel(),'submitted floor pickup retained waiting cancellation')
+ pickup.transactionId=0
+ pickup.fixtureChangedNativeBinding=true
+ assert(not canCancel(),'foreign floor transfer binding retained cancellation authority')
+ pickup.fixtureChangedNativeBinding=nil
+ assert(canCancel())
+ if letContinue then
+  assert(table.remove(q.queue,1)==f.independent)
+  for _,member in ipairs(f.members)do
+   if member.Type=='ISQueueActionsAction'then assert(table.remove(q.queue,1)==member)
+   elseif member.Type=='ISInventoryTransferAction'then NeatNativeFixture.pickup(f,1)end
+  end
+  q.current=wait
+  local body=NeatNativeFixture.crossBarrier(f)
+  assert(body.Type=='ISHandcraftAction' and not behavior.matches(body)
+   and body.onCompleteTarget==f.panel and body.onCompleteFunc==f.panel.onHandcraftActionComplete,
+   'placed-input craft must continue through its stock body and returns')
+  return
+ end
+ wait.toolkitQueueOperation.toolkitCancelled=true
+ for index=#f.members,1,-1 do
+  local action=table.remove(q.queue,index+1)
+  assert(action==f.members[index]);action:forceCancel()
+ end
+ assert(q.current==f.independent and #q.queue==1 and q.queue[1]==f.independent
+  and f.panel.outputCancelCalls==1 and not f.panel.craftTimes and not f.panel.logic.handcraftCreated
+  and f.floor.items[2]==f.placed and f.placed.world==world and f.square.worldObjects:contains(world)
+  and f.placed.container==f.floor and f.bag.items[1]==f.bagTool and f.bag.items[3]==f.consumed
+  and not next(f.root.items)and not NC_VanillaInputTransfer.isReturningInputs(f.player),
+  'placed waiting cancellation changed the world item, borrowed inputs or current reader')
 end
 
 function adapterWaitingPreparationBehavior(source,withApproach,rootInputs)

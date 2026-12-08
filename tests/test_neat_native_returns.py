@@ -176,6 +176,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterWaitingOnlyStockStop(source.read_text(), mode, consume_fluid)
 
+    def test_exact_placed_input_supports_only_untouched_waiting_cancellation(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for let_continue in (False, True):
+            with self.subTest(let_continue=let_continue):
+                self.setUp()
+                self.lua.globals().adapterWaitingPlacedInput(source.read_text(), let_continue)
+
     def test_exact_active_pickup_finishes_before_native_suffix_cleanup(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterActivePickupBehavior(source.read_text(), False)

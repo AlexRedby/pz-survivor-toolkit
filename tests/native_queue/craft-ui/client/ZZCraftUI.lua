@@ -66,8 +66,8 @@ local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
 local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or BatchCancel.isCase(case())end
-local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or BatchCancel.waiting(case())end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
+local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
@@ -460,10 +460,13 @@ local function openUI(player,recipe)
     'Neat stock control requires vanilla-style transfers without P4')
    if ids.placement then
     assert(proof.matches(prefix..'NC_ReturnToPlace.lua',1726696580,'Neat_Crafting',true)
-      and proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',42788018,'Neat_Crafting',true),
-     'Neat placement sources differ')
-    assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
-      and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
+      and proof.closure(NC_ReturnToPlace.capturePlacedWorldOrigin,'NC_ReturnToPlace.lua'),'Neat placement capture source differs')
+    if not Placement.waitingCase(case())then
+     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',42788018,'Neat_Crafting',true),
+      'Neat return placement source differs')
+     assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
+       and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
+    end
    end
   end
  else
@@ -767,6 +770,9 @@ local function observe()
  if sandwich()then Sandwich.observe(sandwichRun);return end
  if evolved()then Evolved.observe(evolvedRun);return end
  local current=queue().current
+ if Placement.waitingCase(case())then
+  assert(not current or current==tail,'Neat waiting placed tool started a native preparation or return')
+ end
  BatchCancel.observe(queue(),stockRecipe)
  if beforeReading()and moveRun.reading then
   if moveRun.originalAck then moveRun.reading.original.outcome=Toolkit.ActionQueueAcknowledgements.observe(moveRun.current,moveRun.originalAck)end
@@ -1096,8 +1102,12 @@ local function intervene()
   end
   assert(wait and #actions==0 and #sorted(picked)==0 and #sorted(returned)==0,'Neat waiting preparation produced effects')
   for i,meta in ipairs(ids.toolMeta)do
-   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
-   assert(item and item:getContainer()==bag:getItemContainer(),'Neat waiting tool moved before cancellation')
+   if ids.placement and ids.placement.id==meta.id then
+    assert(Placement.waitingSnapshot(getPlayer(),ids.placement),'Neat waiting placed tool moved before cancellation')
+   else
+    local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+    assert(item and item:getContainer()==bag:getItemContainer(),'Neat waiting tool moved before cancellation')
+   end
   end
   preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
    tailToken=tokenRef(tail.toolkitQueueOperation),completedPickupIds={},pendingMembers=members,
@@ -1115,10 +1125,17 @@ local function intervene()
   if ids.fluidInput then
    preparation.fluidInput={recipe=assert(state.fluidRecipe),before=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))}
   end
-  if BatchCancel.waiting(case())or outputBagCase()or ids.fluidInput then
+  if Placement.waitingCase(case())then
+   assert(not placementAction,'Neat waiting placed tool allocated a native return')
+   preparation.placedTool={before=assert(Placement.waitingSnapshot(getPlayer(),ids.placement))}
+  end
+  if BatchCancel.waiting(case())or outputBagCase()or ids.fluidInput or Placement.waitingCase(case())then
    preparation.operationClick=BatchCancel.click(queue(),preparationToken);allowed=true
   else allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),wait)end
   assert(allowed,reason);preparation.cancelAllowed=allowed;interrupted=true
+  if Placement.waitingCase(case())then
+   preparation.placedTool.after=assert(Placement.waitingSnapshot(getPlayer(),ids.placement))
+  end
   if ids.fluidInput then preparation.fluidInput.after=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))end
   if outputBagCase()then
    local selected=owner.outputDestination;local proof=preparation.outputBag
@@ -1398,11 +1415,16 @@ local function finish()
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=config.batchCancel.all(case()),returnWorker=stockReturnSeen}
   if ids.placement then
-   local owned=Placement.find(ids.placement.pose,ids.placement.id)
-   local pose=Placement.pose(owned)
-   value.placementClient={id=ids.placement.id,pose=pose,renderOffsets=Placement.recalculate(owned),
-    rootAbsent=state.root:getItemById(ids.placement.id)==nil,actionProgress=placementProgress==true,
-    blocked=placementBlocked,manual=placementManual==true}
+   if Placement.waitingCase(case())then
+    assert(not placementProgress and not stockReturnSeen,'Neat waiting placed tool ran a native return')
+    value.placementClient=assert(Placement.waitingSnapshot(getPlayer(),ids.placement))
+   else
+    local owned=Placement.find(ids.placement.pose,ids.placement.id)
+    local pose=Placement.pose(owned)
+    value.placementClient={id=ids.placement.id,pose=pose,renderOffsets=Placement.recalculate(owned),
+     rootAbsent=state.root:getItemById(ids.placement.id)==nil,actionProgress=placementProgress==true,
+     blocked=placementBlocked,manual=placementManual==true}
+   end
   end
  end
  if failure()then
