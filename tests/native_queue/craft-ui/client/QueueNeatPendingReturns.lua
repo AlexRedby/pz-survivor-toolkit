@@ -1,12 +1,14 @@
 local M={}
+local Placement=require 'QueueNeatPlacement'
 local run
-function M.isCase(case)return case=='neat-edit-pending-returns'end
+function M.isCase(case)return case=='neat-edit-pending-returns'or Placement.keptCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
 function M.start(player,state,ids,owner)
  assert(not run,'duplicate pending return fixture')
  assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','pending return output mode differs')
- run={player=player,state=state,ids=ids,records={},proof={transfers={},order={}}}
+ run={player=player,state=state,ids=ids,records={},placed=Placement.keptCase(ids.case),proof={transfers={},order={}}}
+ if run.placed then run.proof.nativePlacedReturns=0 end
  for i,meta in ipairs(ids.toolMeta)do
   run.proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
  end
@@ -20,7 +22,8 @@ local function record(action)
  local prior=run.records[action];if prior then return prior end
  for i,meta in ipairs(run.ids.toolMeta)do if meta.id==action.item:getID()then
   local root=run.state.root;local bag=assert(root:getItemById(run.ids.bags[i])):getItemContainer()
-  local role=action.srcContainer==bag and action.destContainer==root and 'pickup'
+  local source=run.placed and i==1 and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or bag
+  local role=action.srcContainer==source and action.destContainer==root and 'pickup'
    or action.srcContainer==root and action.destContainer==bag and 'putback'
   assert(role,'pending return escaped former endpoint')
   local trace=run.proof.transfers[i][role]
@@ -30,6 +33,9 @@ local function record(action)
 end
 function M.event(action,stage,succeeded)
  if not run then return end
+ if run.placed and action.Type=='NC_ReturnPlacedItemAction'then
+  run.proof.nativePlacedReturns=run.proof.nativePlacedReturns+1;error('kept pending placement allocated a native return')
+ end
  if action==run.reader then
   if stage=='starts'then run.proof.order[#run.proof.order+1]='reader'end
   return
@@ -60,6 +66,7 @@ end
 local function unsubmitted(q,job)
  assert(not job.pending,'pending return already has a native transfer')
  for _,action in ipairs(q.queue)do
+  assert(not run.placed or action.Type~='NC_ReturnPlacedItemAction','pending placed return already allocated a native action')
   if action.Type=='ISInventoryTransferAction'and action.item then
    for _,meta in ipairs(run.ids.toolMeta)do assert(action.item:getID()~=meta.id,'pending return already allocated a transfer')end
   end
@@ -70,7 +77,7 @@ local function unsubmitted(q,job)
  end
 end
 function M.tick(q,actions,boundaries)
- if not run or run.proof.move then return end
+ if not run or run.proof.keep then return end
  local worker=require 'Neat_Crafting/NC_VanillaInputTransfer'
  local job=worker.activeReturnJobs[run.player];if not job then return end
  local reader=assert(run.reader);local native=reader.action
@@ -89,8 +96,15 @@ function M.tick(q,actions,boundaries)
  local rows=api.pendingPutBack(run.player);assert(rows and #rows==2,'earned pending return rows differ')
  assert(rows[1].job==job and rows[2].job==job,'pending rows do not reference live worker')
  local first,second=rows[1],rows[2];local proof=run.proof
+ if run.placed then
+  assert(first.item:getID()==run.ids.placement.id and first.placed==true and first.origin==first.entry.worldOrigin
+   and first.destination==ISInventoryPage.GetFloorContainer(run.player:getPlayerNum()),'pending placed row lost exact stock origin')
+  assert(Placement.matches(first.origin,run.ids.placement.pose),'pending placed row pose differs')
+  proof.placedRow={id=first.item:getID(),placed=true,originalFloor=true,origin=assert(Placement.keptSnapshot(run.player,run.ids.placement,true)).hint}
+ end
  proof.before=order(rows);proof.kept=first.item:getID();proof.remaining=second.item:getID()
  local panel=panelFor(q);local list=panel.list;list:setYScroll(0)
+ if not run.placed then
  local source,sourceIndex=find(list,second.entry);local target,targetIndex=find(list,first.entry)
  local mouseX,mouseY=30,list:topOfItem(sourceIndex)+source.height/2
  local getX,getY=list.getMouseX,list.getMouseY
@@ -105,6 +119,7 @@ function M.tick(q,actions,boundaries)
  rows=api.pendingPutBack(run.player);proof.reordered=order(rows)
  assert(#rows==2 and rows[1].entry==second.entry and rows[2].entry==first.entry,'live stock return order unchanged')
  proof.move={source='ActionQueuePanel.pending',pressCaptured=true,releaseAccepted=true}
+ end
  panel:update();local kept,index=find(list,first.entry)
  local x,y=list:cancelX()+12,list:topOfItem(index)+kept.height/2
  list:onMouseDown(x,y)
@@ -120,7 +135,23 @@ function M.tick(q,actions,boundaries)
  proof.bodyPaid=true;proof.noNativeBeforeEdit=true;proof.readerIndependent=true;proof.outputId=outputs[1]
 end
 function M.finish()
- assert(run and run.proof.move and run.proof.keep,'pending return edit checkpoint absent')
+ assert(run and (run.placed or run.proof.move)and run.proof.keep,'pending return edit checkpoint absent')
+ if run.placed then
+  local q=ISTimedActionQueue.getTimedActionQueue(run.player)
+  assert(#q.queue==0 and not require('Neat_Crafting/NC_VanillaInputTransfer').isReturningInputs(run.player),'kept placement inspected before Saw completion')
+  local item=assert(run.state.root:getItemById(run.ids.placement.id))
+  assert(Placement.keptSnapshot(run.player,run.ids.placement,true),'kept placement hint lost before manual option')
+  local menu=ISContextMenu.get(run.player:getPlayerNum(),20,20)
+  NC_ReturnToPlace.onFillInventoryObjectContextMenu(run.player:getPlayerNum(),menu,{item})
+  local option=assert(menu:getOptionFromName(getText('UI_NC_ReturnToOriginalPlace')),'kept placement native manual entry absent')
+  local proof=require 'PZSurvivorToolkit/SourceProof'
+  assert(option.onSelect==NC_ReturnToPlace.onContextReturn and option.target==item and option.param1==run.player:getPlayerNum()
+   and not option.notAvailable and proof.closure(NC_ReturnToPlace.onFillInventoryObjectContextMenu,'NC_ReturnToPlace.lua')
+   and proof.closure(option.onSelect,'NC_ReturnToPlace.lua'),'kept placement native manual entry changed or disabled')
+  menu:setVisible(false)
+  run.proof.manual={source='NC_ReturnToPlace.onFillInventoryObjectContextMenu',label='UI_NC_ReturnToOriginalPlace',
+   id=item:getID(),enabled=true,callbackBound=true,afterSaw=true,dispatched=false}
+ end
  for _,entry in ipairs(run.proof.transfers)do entry.pickup.seen=nil;entry.putback.seen=nil end
  return run.proof
 end

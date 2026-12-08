@@ -1063,14 +1063,33 @@ local function waitingPutBack(actor)
     return job, pending and index + 1 or index, actor:getInventory()
 end
 
-local function waitingPutBackItem(job, root, entry)
-    if not entry or type(entry.itemId) ~= "number" or entry.worldOrigin
+local placementCoordinates = {"x", "y", "z", "offX", "offY", "offZ", "rotX", "rotY", "rotZ"}
+local function samePlacedOrigin(origin, saved)
+    if type(origin) ~= "table" or type(saved) ~= "table" or origin.version ~= 1 or saved.version ~= 1
+        or type(origin.extendedPlacement) ~= "boolean" or type(origin.ignoreRemoveSandbox) ~= "boolean"
+        or not (origin.extendedPlacement or origin.ignoreRemoveSandbox)
+        or origin.extendedPlacement ~= saved.extendedPlacement
+        or origin.ignoreRemoveSandbox ~= saved.ignoreRemoveSandbox then return false end
+    for _, key in ipairs(placementCoordinates) do
+        local value = origin[key]
+        if type(value) ~= "number" or value ~= saved[key] or math.abs(value) == math.huge then return false end
+    end
+    return true
+end
+
+local function waitingPutBackItem(job, root, entry, allowPlaced)
+    if not entry or type(entry.itemId) ~= "number"
         or job.panel.ncReturnEntryItems[entry.itemId] ~= true then return end
     local item = root:getItemById(entry.itemId)
-    if not item or item:getContainer() ~= root or item:getIsCraftingConsumed()
-        or NC_ReturnToPlace.getSavedOrigin(item)
-        or not directlyCarriedDestination(root, entry.originalContainer) then return end
-    return item
+    if not item or item:getContainer() ~= root or item:getIsCraftingConsumed() then return end
+    local saved = NC_ReturnToPlace.getSavedOrigin(item)
+    local destination, origin = entry.originalContainer, entry.worldOrigin
+    if origin then
+        if allowPlaced and destination and destination:getType() == "floor" and not item:getWorldItem()
+            and samePlacedOrigin(origin, saved) then return item, origin end
+    elseif not saved and directlyCarriedDestination(root, destination) then
+        return item
+    end
 end
 
 function Neat.pendingPutBack(actor)
@@ -1079,24 +1098,24 @@ function Neat.pendingPutBack(actor)
     local rows, segment = {}, 1
     for index = first, #job.entries do
         local entry = job.entries[index]
-        local item = waitingPutBackItem(job, root, entry)
+        local item, origin = waitingPutBackItem(job, root, entry, true)
         if item then
             rows[#rows + 1] = {job = job, entry = entry, item = item,
-                destination = entry.originalContainer, segment = segment}
-        else
-            segment = segment + 1
+                destination = entry.originalContainer, segment = segment, placed = origin ~= nil, origin = origin}
         end
+        -- A placement can be kept, but other returns cannot cross it.
+        if not item or origin then segment = segment + 1 end
     end
     return rows
 end
 
-local function waitingPutBackIndex(job, first, root, row)
+local function waitingPutBackIndex(job, first, root, row, allowPlaced)
     if type(row) ~= "table" or row.job ~= job or not row.entry or not row.item then return end
     for index = first, #job.entries do
         local entry = job.entries[index]
         if entry == row.entry and entry.originalContainer == row.destination then
-            local item = waitingPutBackItem(job, root, entry)
-            if item == row.item then return index end
+            local item, origin = waitingPutBackItem(job, root, entry, allowPlaced)
+            if item == row.item and origin == row.origin then return index end
             return
         end
     end
@@ -1104,7 +1123,7 @@ end
 
 function Neat.keepPendingPutBack(actor, row)
     local job, first, root = waitingPutBack(actor)
-    local index = root and waitingPutBackIndex(job, first, root, row)
+    local index = root and waitingPutBackIndex(job, first, root, row, true)
     if not index then return false end
     -- Preserve the saved manual origin. The stock worker never sees this slot.
     job.panel.ncReturnEntryItems[row.entry.itemId] = nil

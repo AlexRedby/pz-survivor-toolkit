@@ -87,10 +87,12 @@ end
 local function samePending(first, second)
     return first and second and first.entry == second.entry and first.job == second.job
         and first.item == second.item and first.destination == second.destination and first.segment == second.segment
+        and first.origin == second.origin and first.placed == second.placed
 end
 
 local function pendingTarget(source, target)
-    return source and target and source.job == target.job and source.segment == target.segment
+    return source and target and not source.placed and not target.placed
+        and source.job == target.job and source.segment == target.segment
 end
 
 local function liveRow(queue, row)
@@ -394,7 +396,7 @@ local function drawPendingRow(list, y, row, alt)
     local cancelX = list:cancelX()
     local hover = hovered and list:getMouseX() >= cancelX
     local title = pending.item:getDisplayName()
-    local label = getText("IGUI_PuttingInContainer") .. ": " .. title
+    local label = getText(pending.placed and "UI_NC_ReturnToOriginalPlace" or "IGUI_PuttingInContainer") .. ": " .. title
     if pendingMoveAvailable(list, row) then
         list:drawTextureScaledAspect(list.dragTexture, 3, y + (row.height - 16) / 2, 14, 16, 0.8, 1, 1, 1)
     end

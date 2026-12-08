@@ -131,6 +131,74 @@ class CraftUIAdapterTests(unittest.TestCase):
                 changed[1][1][1]['tailRead'] = False
                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_pending_placed_keep_preserves_exact_manual_recovery_hint(self):
+        case = craft_ui.PENDING_PLACED_KEEP_CASE
+        self.selection.update(cases=[case], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                first, second = [meta['id'] for meta in prep['toolMeta']]
+                pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
+                            extendedPlacement=True, ignoreRemoveSandbox=True)
+                prep['placement'] = dict(id=first, pose=pose)
+                snapshot = dict(id=first, rootCount=1, worldCount=0, hint=dict(pose, version=1))
+                receipt['placement'] = {key: value for key, value in snapshot.items() if key != 'hint'}
+                receipt['resources'][0].update(sourceCount=0, rootCount=1)
+                receipt['toolsReturned'] = 1
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                row.update(tailProgress=True, returnsBeforeRead=False, pickupIds=[first, second], returnIds=[second],
+                           placementClient=copy.deepcopy(snapshot),
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True))
+                completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+                untouched = dict(completed, starts=0, performBegin=0, performFinish=0)
+                row['pendingReturns'] = dict(before=[first, second], kept=first, remaining=second,
+                    bodyPaid=True, noNativeBeforeEdit=True, readerIndependent=True, readerUnchanged=True,
+                    liveJobSame=True, outputId=receipt['outputIds'][0], nativePlacedReturns=0,
+                    placedRow=dict(id=first, placed=True, originalFloor=True, origin=dict(pose, version=1)),
+                    manual=dict(source='NC_ReturnToPlace.onFillInventoryObjectContextMenu',
+                                label='UI_NC_ReturnToOriginalPlace', id=first, enabled=True,
+                                callbackBound=True, afterSaw=True, dispatched=False),
+                    keep=dict(source='ActionQueuePanel.pending', pressCaptured=True, releaseAccepted=True),
+                    order=['reader', second],
+                    transfers=[dict(id=tool, bag=bag, pickup=completed.copy(), putback=put_back.copy())
+                               for tool, bag, put_back in zip((first, second), prep['bags'], (untouched, completed))])
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('kept', second), ('before', [second, first]), ('nativePlacedReturns', 1),
+                                     ('noNativeBeforeEdit', False), ('readerUnchanged', False), ('liveJobSame', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('id', second), ('enabled', False), ('callbackBound', False),
+                                     ('afterSaw', False), ('dispatched', True)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['manual'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('offZ', 0), ('rotY', 0), ('extendedPlacement', False), ('version', 2)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['placementClient']['hint'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                for target in (changed[0][1]['placement'], changed[1][1][1]['placement']):
+                    target['rootCount'] = 0
+                    target['worldCount'] = 1
+                self.assertTrue(self.verify(changed)['issues'])
+                for field, value in (('placed', False), ('id', second), ('originalFloor', False)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['placedRow'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['pendingReturns']['transfers'][0]['putback']['starts'] = 1
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['pendingReturns']['transfers'][1]['putback']['performFinish'] = 0
+                self.assertTrue(self.verify(changed)['issues'])
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['pendingReturns']['reordered'] = [second, first]
+                self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_preparation_receipts_require_paid_pickups_and_preserved_reader(self):
         case = craft_ui.PREPARATION_CASE
         selection = dict(self.selection, cases=[case], options={'neat_stock_returns': True})
@@ -1171,7 +1239,7 @@ print('server role barrier passed')
                             extendedPlacement=True, ignoreRemoveSandbox=True)
                 prep['placement'] = dict(id=tools[0], pose=pose)
                 snapshot = dict(id=tools[0], pose=pose, rootAbsent=True, worldCount=1)
-                receipt['placement'] = copy.deepcopy(snapshot)
+                receipt['placement'] = {key: value for key, value in snapshot.items() if key != 'hint'}
                 receipt['resources'][0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
                 row['placementClient'] = copy.deepcopy(snapshot)
                 row['preparation']['placedTool'] = dict(before=copy.deepcopy(snapshot), after=copy.deepcopy(snapshot))

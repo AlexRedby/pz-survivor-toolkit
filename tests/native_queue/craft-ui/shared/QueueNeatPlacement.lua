@@ -1,7 +1,21 @@
 local Placement={}
 
 function Placement.isCase(case)
- return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case)
+ return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case) or Placement.keptCase(case)
+end
+
+function Placement.keptCase(case)return case=='neat-keep-pending-placed-tool'end
+
+function Placement.keptSnapshot(player,spec,withHint)
+ local item=player:getInventory():getItemById(spec.id)
+ if not item or item:getContainer()~=player:getInventory() or item:getWorldItem() or Placement.find(spec.pose,spec.id)then return end
+ local result={id=spec.id,rootCount=1,worldCount=0}
+ if withHint then
+  local hint=NC_ReturnToPlace.getSavedOrigin(item)
+  if type(hint)~='table' or hint.version~=1 or not Placement.matches(hint,spec.pose)then return end
+  result.hint={};for k,v in pairs(hint)do result.hint[k]=v end
+ end
+ return result
 end
 
 function Placement.waitingCase(case)

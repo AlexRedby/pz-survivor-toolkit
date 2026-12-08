@@ -56,10 +56,12 @@ local function pending(name,segment)
     return {entry={},job=job,item=item,destination=destination,segment=segment or 1}
 end
 local a,b,c=pending('Hammer'),pending('Screwdriver'),pending('Wrench',2)
+local placed=pending('Placed Hammer');placed.placed=true;placed.origin={}
 local pending={a,b,c}
 local kept,moved,nativeMoves=0,0,0
 local neat={pendingPutBack=function() local rows={};for i,row in ipairs(pending) do
-    rows[i]={entry=row.entry,job=row.job,item=row.item,destination=row.destination,segment=row.segment}
+    rows[i]={entry=row.entry,job=row.job,item=row.item,destination=row.destination,segment=row.segment,
+        placed=row.placed,origin=row.origin}
 end;return #rows>0 and rows or nil end,
 keepPendingPutBack=function(_,row) for i,current in ipairs(pending) do if current.entry==row.entry then table.remove(pending,i);kept=kept+1;return true end end;return false end,
 movePendingPutBack=function(_,row,target,after)
@@ -107,5 +109,20 @@ list:onMouseUp(x,y);assert(kept==0,'stale row must not cancel replacement')
 view:update();list:onMouseDown(x,y);list:onMouseUp(x,y);assert(kept==1 and pending[1]==c)
 view:update();list.overScrollbar=true;list:onMouseDown(x,16);list:onMouseUp(x,16);assert(kept==1)
 list.overScrollbar=false;list:onMouseDown(30,16);assert(not list.dragPendingReturn,'a lone waiting return has no drag affordance');list:onMouseUpOutside(-1,-1);assert(not list.dragPendingReturn)
+pending={placed,a};view:update()
+list.rects,list.texts,list.textures={},{},{}
+list.doDrawItem(list,0,list.items[1],false)
+assert(list.texts[1]:find('UI_NC_ReturnToOriginalPlace: Placed Hammer',1,true),'placed return needs its own native label')
+list:onMouseDown(30,16)
+assert(not list.dragPendingReturn,'a placed return cannot be dragged');list:onMouseUpOutside(-1,-1)
+list:onMouseDown(30,list:topOfItem(2)+16)
+assert(not list.dragPendingReturn,'an adjacent placed return is not a drop target');list:onMouseUpOutside(-1,-1)
+list:onMouseDown(x,16)
+assert(list.pressedPendingReturn.entry==placed.entry)
+placed.origin={};view:update()
+list:onMouseUp(x,16)
+assert(kept==1,'replaced placement origin invalidates the pressed row')
+list:onMouseDown(x,16);list:onMouseUp(x,16)
+assert(kept==2 and pending[1]==a and #queue.queue==0,'placed return X keeps just its own row')
 pending={};Panel.refresh();assert(not view.visible and #list.items==0,'empty pending-only list must close and release snapshots')
 print('Pending Neat return UI: exact item display, keep, reorder, stale gestures and native isolation passed.')

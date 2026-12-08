@@ -1130,6 +1130,65 @@ function adapterPendingPutBackEdits(source)
  table.remove(other.player.queue.queue,1);effect(pending.action)
  assert(#settle(other)==0 and other.bag.items[1]==other.bagTool and other.root.items[2]==other.placed)
 end
+function adapterPendingPlacedPutBack(source)
+ neatFixtureClient=true
+ local _,adapter=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{placedWaiting=true})
+ local actor,queue=f.player,f.player.queue
+ function actor:isDead()return false end
+ function actor:isAsleep()return false end
+ local bagItem=item(41,f.root)
+ function bagItem:getItemContainer()return f.bag end
+ function f.bag:getContainingItem()return bagItem end
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ local output=item(10,f.root)
+ craft.onCompleteFunc(f.panel)
+ table.remove(queue.queue,1);queue.current=nil
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[actor])
+ local tail={Type='ISReadABook',character=actor,toolkitQueueOperation={}}
+ queue.queue[1]=tail;queue.current=tail
+ for _=1,4 do NC_VanillaInputTransfer.onReturnTick()end
+ local rows=assert(adapter.pendingPutBack(actor))
+ assert(#rows==2 and rows[1].item==f.bagTool and not rows[1].placed
+  and rows[2].item==f.placed and rows[2].placed and not job.pending,
+  'placed and carried return rows must both be visible before stock admission')
+ local row=rows[2]
+ local saved=assert(NC_ReturnToPlace.getSavedOrigin(f.placed))
+ assert(row.origin==row.entry.worldOrigin and saved==row.origin)
+ assert(not adapter.movePendingPutBack(actor,row,rows[1],false)
+  and not adapter.movePendingPutBack(actor,rows[1],row,true),'placed return became reorderable')
+ local replica={}
+ for key,value in pairs(saved)do replica[key]=value end
+ NC_ReturnToPlace.saveOrigin(f.placed,replica)
+ assert(#adapter.pendingPutBack(actor)==2,'an equivalent copied Host placement hint lost its row')
+ replica.offZ=replica.offZ+0.1
+ assert(not adapter.keepPendingPutBack(actor,row),'a changed manual placement hint kept stale authority')
+ replica.offZ=saved.offZ
+ local replacement=item(f.placed:getID(),f.root)
+ assert(not adapter.keepPendingPutBack(actor,row),'a replacement item inherited a pending Keep')
+ f.root.items[replacement:getID()]=f.placed
+ local originalEntry=table.remove(job.entries,2)
+ table.insert(job.entries,1,originalEntry)
+ job.pending={entry=originalEntry,action={character=actor}}
+ assert(not adapter.keepPendingPutBack(actor,row),'stock had already materialized the placement')
+ job.pending=nil
+ assert(adapter.keepPendingPutBack(actor,row)and not adapter.keepPendingPutBack(actor,row),
+  'the whole pending placement should be waived exactly once')
+ assert(queue.current==tail and #queue.queue==1 and job.entries[1]==rows[1].entry
+  and not f.panel.ncReturnEntryItems[f.placed:getID()] and f.root.items[2]==f.placed
+  and NC_ReturnToPlace.getSavedOrigin(f.placed)==replica)
+ table.remove(queue.queue,1);queue.current=nil
+ local transfers=settle(f)
+ assert(#transfers==1 and transfers[1].item==f.bagTool and f.bag.items[1]==f.bagTool
+  and f.root.items[2]==f.placed and f.root.items[10]==output
+  and NC_ReturnToPlace.getSavedOrigin(f.placed)==replica,
+  'stock must finish only the remaining bag return and preserve manual placement')
+end
+
 function adapterShelfReturnDeferral(source)
  local _,adapter,observer,ticks=NeatNativeFixture.installAdapter(source)
  local f=NeatNativeFixture.startOrdinarySingle()
