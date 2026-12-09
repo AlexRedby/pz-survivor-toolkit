@@ -1,14 +1,15 @@
 local M={}
+local Placement=require 'QueueNeatPlacement'
 local run
 function M.isMoveCase(case)return case=='neat-move-active-return'or case=='neat-move-active-return-tail'end
-function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)end
+function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)or Placement.activeKeptCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
 function M.start(player,state,ids,owner)
  assert(not run,'duplicate Neat keep return dispatch')
  assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat keep return output destination differs')
  local proof={outputMode='inventory',transfers={},order={}}
- run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case)}
+ run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case),placed=Placement.activeKeptCase(ids.case)}
  for i,meta in ipairs(ids.toolMeta)do
   proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
  end
@@ -16,10 +17,12 @@ end
 local function record(action)
  if not run then return end
  local existing=run.records[action];if existing then return existing end
- if action.Type~='ISInventoryTransferAction'or not action.item then return end
+ if(action.Type~='ISInventoryTransferAction'and not(run.placed and action.Type=='NC_ReturnPlacedItemAction'))or not action.item then return end
  for i,meta in ipairs(run.ids.toolMeta)do if meta.id==action.item:getID()then
   local root=run.state.root;local bag=assert(root:getItemById(run.ids.bags[i])):getItemContainer()
-  local role=action.srcContainer==bag and action.destContainer==root and 'pickup'
+  local source=run.placed and i==1 and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or bag
+  local role=run.placed and i==1 and action.Type=='NC_ReturnPlacedItemAction'and 'putback'
+   or action.srcContainer==source and action.destContainer==root and 'pickup'
    or action.srcContainer==root and action.destContainer==bag and 'putback'
   assert(role,'Neat keep transfer escaped exact former endpoints')
   local trace=run.proof.transfers[i][role]
@@ -167,7 +170,7 @@ function M.tick(q,actions,boundaries)
   -- Admission counts even if a waiting transfer never reaches native start.
   for _,action in ipairs(q.queue)do record(action)end
  end
- if current and current.Type=='ISInventoryTransferAction'then record(current)end
+ if current then record(current)end
  if proof.click or proof.move then
   if not isClient()then
    proof.nativeRemoved=not run.player:getCharacterActions():contains(run.firstNative) and q:indexOf(run.firstAction)==-1
@@ -177,14 +180,15 @@ function M.tick(q,actions,boundaries)
  local r=current and run.records[current]
  if not r or r.role~='putback'or not current.action or not current:isStarted()or current:getJobDelta()<=0 then return end
  local transaction=current.transactionId or 0
- if isClient()and(transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
+ if isClient()and not run.placed and(transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
  assert(current:getJobDelta()<1 and r.trace.performBegin==0 and r.trace.performFinish==0,
   'Neat keep intervention missed active native pre-perform transfer')
  local worker=require 'Neat_Crafting/NC_VanillaInputTransfer'
  local job=assert(worker.activeReturnJobs[run.player],'Neat keep real PutBack worker absent')
  assert(job.pending and job.pending.action==current and job.index==1 and #job.entries==2,
   'Neat keep action is not the first earned stock PutBack')
- assert(job.pending.entry.itemId==r.id and job.pending.entry.originalContainer==current.destContainer,
+ assert(job.pending.entry.itemId==r.id and job.pending.entry.originalContainer==
+  (run.placed and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or current.destContainer),
   'Neat keep worker former endpoint changed')
  assert(#actions==1 and boundaries.perform==1 and boundaries.complete==(isClient()and 0 or 1),
   'Neat keep body was not paid exactly once')
@@ -199,6 +203,19 @@ function M.tick(q,actions,boundaries)
   if item:getFullType()=='Base.WoodenStick2'and not baseline[item:getID()]then outputs[#outputs+1]=item:getID()end
  end
  assert(#outputs==1,'Neat keep body effect differs before return edit')
+ if run.placed then
+  local spec=run.ids.placement;local entry=job.pending.entry
+  assert(r.id==spec.id and getmetatable(current)==NC_ReturnPlacedItemAction
+   and current.item==root:getItemById(spec.id)and current.sq==Placement.square(spec.pose)
+   and current.isPlaceItem==true and current.xoffset==entry.worldOrigin.offX
+   and current.yoffset==entry.worldOrigin.offY and current.zoffset==entry.worldOrigin.offZ
+   and current.rotation==entry.worldOrigin.rotZ and current.ncRotX==entry.worldOrigin.rotX
+   and current.ncRotY==entry.worldOrigin.rotY and current.ncExtendedPlacement==entry.worldOrigin.extendedPlacement
+   and current.ncIgnoreRemoveSandbox==entry.worldOrigin.ignoreRemoveSandbox
+   and Placement.matches(entry.worldOrigin,spec.pose),'Neat active placement escaped exact native origin')
+  proof.placedRow={id=spec.id,kind='NC_ReturnPlacedItemAction',originalFloor=true,
+   origin=assert(Placement.keptSnapshot(run.player,spec,true)).hint}
+ end
  proof.first={id=r.id,bag=r.bag};proof.transaction=transaction;proof.progress=current:getJobDelta()
  run.firstAction,run.firstNative=current,current.action
  run.firstJob,run.firstEntry=job,job.pending.entry
@@ -276,8 +293,13 @@ function M.tick(q,actions,boundaries)
   proof.nativeContinued=q.current==current and current.action==native and current:isStarted()
   assert(proof.nativeContinued,'Neat keep refused Host click disturbed native transaction')
  else
-  assert(gesture.pressCaptured and gesture.releaseAccepted and not gesture.rejected,
-   'Neat keep safe SP row X was refused')
+  if not (gesture.pressCaptured and gesture.releaseAccepted and not gesture.rejected) then
+   local Toolkit=PZSurvivorToolkit
+   local contract,source=Toolkit.ActionQueueDefinitions.inspect(current)
+   local decision=Toolkit.ActionQueuePolicy.evaluateCancel(q,current)
+   error('Neat keep safe SP row X was refused ('..tostring(decision.reason)..', '..tostring(source)
+    ..', cancelOperation='..tostring(contract and contract.cancelOperation)..')')
+  end
   proof.nativeRemoved=false
  end
  proof.readerRetained=q:indexOf(run.reader)~=-1 and run.reader.toolkitQueueOperation~=token
@@ -322,6 +344,23 @@ function M.finish()
     and(not run.volume or proof.redispatch.volumeCompleted),
     'Neat move did not naturally redispatch the same stock entry after reading')
   end
+ end
+ if run.placed and not isClient()then
+  local q=ISTimedActionQueue.getTimedActionQueue(run.player)
+  assert(#q.queue==0 and not require('Neat_Crafting/NC_VanillaInputTransfer').isReturningInputs(run.player),
+   'active kept placement inspected before Saw completion')
+  local item=assert(run.state.root:getItemById(run.ids.placement.id))
+  assert(Placement.keptSnapshot(run.player,run.ids.placement,true),'active kept placement hint lost before manual option')
+  local menu=ISContextMenu.get(run.player:getPlayerNum(),20,20)
+  NC_ReturnToPlace.onFillInventoryObjectContextMenu(run.player:getPlayerNum(),menu,{item})
+  local option=assert(menu:getOptionFromName(getText('UI_NC_ReturnToOriginalPlace')),'active kept placement native manual entry absent')
+  local proof=require 'PZSurvivorToolkit/SourceProof'
+  assert(option.onSelect==NC_ReturnToPlace.onContextReturn and option.target==item and option.param1==run.player:getPlayerNum()
+   and not option.notAvailable and proof.closure(NC_ReturnToPlace.onFillInventoryObjectContextMenu,'NC_ReturnToPlace.lua')
+   and proof.closure(option.onSelect,'NC_ReturnToPlace.lua'),'active kept placement native manual entry changed or disabled')
+  menu:setVisible(false)
+  run.proof.manual={source='NC_ReturnToPlace.onFillInventoryObjectContextMenu',label='UI_NC_ReturnToOriginalPlace',
+   id=item:getID(),enabled=true,callbackBound=true,afterSaw=true,dispatched=false}
  end
  for _,entry in ipairs(run.proof.transfers)do entry.pickup.seen=nil;entry.putback.seen=nil;if entry.redispatch then entry.redispatch.seen=nil end end
  return run.proof

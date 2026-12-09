@@ -462,7 +462,7 @@ local function openUI(player,recipe)
     assert(proof.matches(prefix..'NC_ReturnToPlace.lua',1726696580,'Neat_Crafting',true)
       and proof.closure(NC_ReturnToPlace.capturePlacedWorldOrigin,'NC_ReturnToPlace.lua'),'Neat placement capture source differs')
     if not Placement.waitingCase(case())and not Placement.keptCase(case())then
-     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',Placement.movingCase(case())and 1912816228 or 42788018,'Neat_Crafting',true),
+     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',(Placement.movingCase(case())or Placement.activeKeptCase(case()))and 1912816228 or 42788018,'Neat_Crafting',true),
       'Neat return placement source differs')
      assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
        and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
@@ -1415,8 +1415,8 @@ local function finish()
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=config.batchCancel.all(case()),returnWorker=stockReturnSeen}
   if ids.placement then
-   if Placement.keptCase(case())then
-    assert(not placementProgress,'Neat kept placed tool ran a native return')
+   if Placement.retainedCase(case())then
+    assert(Placement.activeKeptCase(case())or not placementProgress,'Neat kept placed tool ran a native return')
     value.placementClient=assert(Placement.keptSnapshot(getPlayer(),ids.placement,true))
    elseif Placement.waitingCase(case())then
     assert(not placementProgress and not stockReturnSeen,'Neat waiting placed tool ran a native return')

@@ -119,7 +119,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   Channel.cleanup(previous)
   Shelf.cleanup(previous)
   if previous.cleanupWorldSources then cleanupMergedWorld(previous)else World.cleanup(previous)end
-  if previous.placement and not Placement.keptCase(previous.case)then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
+  if previous.placement and not Placement.retainedCase(previous.case)then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
   end
@@ -152,7 +152,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or Placement.activeKeptCase(case)or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
@@ -327,7 +327,7 @@ function Fixture.verify(state)
   if not bag or not instanceof(bag,'InventoryContainer')or bag:getContainer()~=root or count(root,bag:getID())~=1 then
    return nil,'UI exact source changed'
   end
-  if state.placement and meta.id==state.placement.id and Placement.keptCase(state.case)then
+  if state.placement and meta.id==state.placement.id and Placement.retainedCase(state.case)then
    placementResult=Placement.keptSnapshot(state.player,state.placement)
    if not placementResult or not unchanged(tool,meta)or count(root,meta.id)~=1 then return nil,'Neat kept placed tool identity or hint differs'end
    rootTools[#rootTools+1]=metadata(tool)

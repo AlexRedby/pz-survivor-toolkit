@@ -10,6 +10,7 @@ local panelName = "NC_CraftActionPanel"
 local panelSource = panelName .. ".lua"
 local transferSource = "NC_VanillaInputTransfer.lua"
 local pendingType = "NC_InputTransferWait"
+local placedReturnType = "NC_ReturnPlacedItemAction"
 local mod = "Neat_Crafting"
 local checksums = {
     NC_CraftActionPanel = 1329549922, NC_VanillaInputTransfer = 1623575564,
@@ -19,6 +20,7 @@ local checksums = {
 }
 local actionKey, resumedReaderKey, progressiveBatchKey, deferredPutBackKey = {}, {}, {}, {}
 local panelClass, panelMethods, scopeIsCurrent, stockReturnJobs, mergeObserverInstalled
+local placedReturnClass, placedReturnMethods, placementBindingsCurrent
 local nativeForceCancel = ISBaseTimedAction.forceCancel
 local routedOutputModes = {bag = true, external = true, ground = true}
 
@@ -1185,10 +1187,64 @@ function Neat.movePendingPutBack(actor, row, target, after)
     return true
 end
 
+local function capturePlacedReturn()
+    local class, drop = NC_ReturnPlacedItemAction, ISDropWorldItemAction
+    if not class or not drop or getmetatable(class) ~= drop
+        or not Proof.matches("media/lua/shared/Neat_Crafting/" .. placedReturnType .. ".lua", 1912816228, mod, true)
+        or not Proof.matches("media/lua/shared/TimedActions/ISDropWorldItemAction.lua", 293284531, nil, true) then return end
+    local owners = {
+        {class, placedReturnType, {"new", "isValid", "complete"}},
+        -- SaucedCarts wraps base new, isValid and complete, including after
+        -- install. None owns the stop of an already allocated placement.
+        {drop, "ISDropWorldItemAction", {"start", "update", "stop", "perform"}},
+        {ISBaseTimedAction, "ISBaseTimedAction", {"forceStop"}},
+    }
+    local watch = {{owner = _G, keys = {placedReturnType, "ISDropWorldItemAction", "ISBaseTimedAction"}}}
+    for _, spec in ipairs(owners) do
+        for _, name in ipairs(spec[3]) do
+            if not Proof.closure(spec[1][name], spec[2] .. ".lua") then return end
+        end
+        watch[#watch + 1] = {owner = spec[1], keys = spec[3]}
+    end
+    local current = Proof.captureBindings(watch)
+    if current then
+        placedReturnClass, placementBindingsCurrent = class, current
+        placedReturnMethods = {start = drop.start, update = drop.update, stop = drop.stop,
+            perform = drop.perform, isValid = class.isValid, complete = class.complete, forceStop = ISBaseTimedAction.forceStop}
+    end
+end
+
+local function placedPutBack(action, wrappedStop, originalStop)
+    local job, pending = ownedPutBack(action)
+    if not job or not placementBindingsCurrent or getmetatable(action) ~= placedReturnClass
+        or not placementBindingsCurrent() or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
+    local panel, entry, actor = job.panel, pending.entry, action.character
+    if not entry or job.entries[job.index] ~= entry or panel.player ~= actor
+        or panel.ncReturnEntries ~= job.entries or type(panel.ncReturnEntryItems) ~= "table"
+        or not panelIsCurrent(panel) or action.onCompleteFunc or action.isPlaceItem ~= true
+        or action.isMultiple ~= false then return end
+    for name, method in pairs(placedReturnMethods) do
+        if name == "stop" and wrappedStop then
+            if action.stop ~= wrappedStop or originalStop ~= method then return end
+        elseif action[name] ~= method then return end
+    end
+    local item, origin = waitingPutBackItem(job, actor:getInventory(), entry, true)
+    if not origin or action.item ~= item or not action.sq
+        or action.sq ~= getCell():getGridSquare(origin.x, origin.y, origin.z)
+        or action.xoffset ~= origin.offX or action.yoffset ~= origin.offY or action.zoffset ~= origin.offZ
+        or action.ncRotX ~= origin.rotX or action.ncRotY ~= origin.rotY or action.rotation ~= origin.rotZ
+        or action.ncIgnoreRemoveSandbox ~= origin.ignoreRemoveSandbox
+        or action.ncExtendedPlacement ~= origin.extendedPlacement
+        or action.ncClearContainerOrigin ~= (origin.clearContainerOrigin == true) then return end
+    return job, pending
+end
+
 local function canStopPutBack(action)
     local lifecycle = Toolkit.ActionQueueLifecycle
-    if isClient() or action.transactionId ~= 0 or not action.started or not action.action
-        or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge() then return false end
+    if isClient() or not action.action or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge()
+        or action.Type == "ISInventoryTransferAction" and (action.transactionId ~= 0 or not action.started) then
+        return false
+    end
     local native = action.action
     local queue = ISTimedActionQueue.queues[action.character]
     return queue and queue.current == action and queue.queue[1] == action
@@ -1196,17 +1252,23 @@ local function canStopPutBack(action)
 end
 
 local function inspectPutBack(action, context)
-    local job, pending = carriedPutBack(action)
-    if not job or not canStopPutBack(action) then
+    if not canStopPutBack(action) then
+        return {cancelOperation = false, waitingOrder = false}
+    end
+    local placed = action.Type == placedReturnType
+    local validate = placed and placedPutBack or carriedPutBack
+    local job, pending = validate(action)
+    if not job then
         return {cancelOperation = false, waitingOrder = false}
     end
     local resources = {items = {[action.item:getID()] = true}, itemTypes = {[action.item:getFullType()] = true},
         targets = {}, cancelAsOperation = true, cancelOperation = true, callbacksSafe = true,
         waitingOrder = false, interrupt = "audited-stop"}
-    if context and context.movePlanning then
+    if not placed and context and context.movePlanning then
         resources.deferPutBack = waitingPutBackItem(job, action.srcContainer, pending.entry) == action.item
     end
-    Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer)
+    if placed then resources.targets[action.sq] = true
+    else Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer) end
     return resources
 end
 
@@ -1215,8 +1277,10 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     if not evaluateAdmission and (not decision or not decision.allowed or decision.first ~= 1 or decision.last ~= 1
         or not policy.editUnchanged(queue, decision.snapshot)) then return false end
     if not action or queue.current ~= action or not canStopPutBack(action) then return false end
-    local job, pending = carriedPutBack(action)
-    if not job or evaluateAdmission and waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item then
+    local placed = action.Type == placedReturnType
+    local validate = placed and placedPutBack or carriedPutBack
+    local job, pending = validate(action)
+    if not job or evaluateAdmission and (placed or waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item) then
         return false
     end
     local deferred, denial
@@ -1247,8 +1311,8 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
         if rawget(action, "stop") == wrappedStop then action.stop = ownStop end
     end
     local function stillOwned(candidate)
-        local currentJob, currentPending = carriedPutBack(candidate, wrappedStop, originalStop)
-        return not isClient() and candidate.transactionId == 0
+        local currentJob, currentPending = validate(candidate, wrappedStop, originalStop)
+        return not isClient() and (placed or candidate.transactionId == 0)
             and currentJob == job and currentPending == pending
     end
     local function settleStop(candidate)
@@ -1658,8 +1722,9 @@ function Neat.install()
         types = {"ISInventoryTransferAction", pendingType, "ISHandcraftAction"},
         matches = function(action) return actionRecord(action) ~= nil end, inspect = inspect,
     })
+    capturePlacedReturn()
     Definitions.registerBehavior("compat.neat-putback", {
-        types = {"ISInventoryTransferAction"},
+        types = {"ISInventoryTransferAction", placedReturnType},
         matches = function(action) return ownedPutBack(action) ~= nil end,
         inspect = inspectPutBack,
     })

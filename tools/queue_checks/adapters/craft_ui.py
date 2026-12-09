@@ -14,6 +14,8 @@ AUTO_CASES = {'vanilla-auto', 'neat-auto', 'cook-auto'}
 PREPARATION_CASE = 'neat-cancel-preparation'
 PREPARATION_COMPLETE = 'neat-complete-preparation'
 KEEP_RETURN_CASE = 'neat-keep-tool-return'
+ACTIVE_PLACED_KEEP_CASE = 'neat-keep-active-placed-tool'
+KEEP_RETURN_CASES = (KEEP_RETURN_CASE, ACTIVE_PLACED_KEEP_CASE)
 ACTIVE_RETURN_MOVE_CASE = 'neat-move-active-return'
 ACTIVE_RETURN_TAIL_CASE = 'neat-move-active-return-tail'
 ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE]
@@ -62,7 +64,7 @@ CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
 BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
-PREPARATION_CASES = [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
+PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
@@ -73,7 +75,7 @@ STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE, STRICT_EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, KEEP_RETURN_CASE, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + list(MERGED_PICKUP_CASES)
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + list(MERGED_PICKUP_CASES)
 FAILURE_CASES = FAILURE_CASES + list(MERGED_PICKUP_CASES)
 COUNTS = {case: 3 if case in (*BATCH_LATER_CASES, *ALL_PREPARATION_CASES) else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
@@ -103,7 +105,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'fluidInput'} if case == FLUID_WAITING_CASE else set())
-            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE) else set())
+            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_KEEP_CASE) else set())
             | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
@@ -370,7 +372,7 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags'] or fluid['bag'] != prep['bags'][0]
                 or not craft._matches(fluid, dict(kind='Base.Disinfectant', amount=.5, capacity=.5, pureRubbingAlcohol=True))):
             return False
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_KEEP_CASE):
         extra.add('placement')
     if case == ALL_WORLD_PICKUP_CASE:
         extra.add('worldSources')
@@ -438,7 +440,7 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_KEEP_CASE):
         placed = prep.get('placement')
         recovery = case == 'neat-placed-recovery'
         if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose'})
@@ -721,7 +723,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
     preparation_complete = case in [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES]
-    keep_case = case == KEEP_RETURN_CASE
+    keep_case = case in KEEP_RETURN_CASES
     active_move_case = case in ACTIVE_RETURN_MOVE_CASES
     pending_case = case in PENDING_RETURN_CASES
     kept_item = None
@@ -787,13 +789,15 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.extend(_before_reading(selection, row, prep))
     elif keep_case or active_move_case:
         issues.extend(_kept_return(selection, row, prep))
+        if case == ACTIVE_PLACED_KEEP_CASE and selection['kind'] == 'sp':
+            issues.extend(_kept_placement(row, prep))
     elif pending_case:
         issues.extend(_pending_returns(row, prep))
         if case == PENDING_PLACED_KEEP_CASE:
             issues.extend(_kept_placement(row, prep))
     elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
-    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE)
+    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE) or case == ACTIVE_PLACED_KEEP_CASE and selection['kind'] == 'mp'
     if placed:
         issues.extend(_placement_issues(case, row, prep))
     if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
@@ -946,6 +950,7 @@ def _moved_pending_placement(row, prep):
 
 def _kept_return(selection, row, prep):
     moving = prep['case'] in ACTIVE_RETURN_MOVE_CASES
+    placed = prep['case'] == ACTIVE_PLACED_KEEP_CASE
     tail_case = prep['case'] == ACTIVE_RETURN_TAIL_CASE
     # Kahlua may print integral native Java numeric values with a decimal suffix.
     # Normalize only this observation envelope; booleans and fractional effects stay exact.
@@ -971,6 +976,8 @@ def _kept_return(selection, row, prep):
     fields = {'first', 'transaction', 'progress', 'currentNative', 'beforePerform', 'bodyPaid', 'outputId',
               'readerPending', 'readerIndependent', 'readerRetained', 'move' if moving else 'click',
               'transfers', 'order', 'outputMode', terminal}
+    if placed:
+        fields |= {'placedRow'} | (set() if host else {'manual'})
     if moving:
         fields |= {'reading'} | ({'redispatch'} if not host else set())
     if tail_case:
@@ -990,10 +997,18 @@ def _kept_return(selection, row, prep):
                 order=[first['id'], 'reader', *(['approach', 'volume'] if tail_case else []),
                        *([first['id']] if moving and not host else []), *([] if timed_out else [remaining])],
                 **{'move' if moving else 'click': click}, **{terminal: True}))
-            or type(transaction) is not int or (transaction == 0 if host else transaction != 0)
+            or type(transaction) is not int or (transaction != 0 if placed or not host else transaction == 0)
             or not -128 <= transaction <= 127 or not _number(progress) or not 0 < progress < 1
             or not craft._same(row.get('outputIds'), [proof.get('outputId')])):
         return ['Neat materialized PutBack did not preserve the exact paid craft and independent tail through the row edit']
+    if placed:
+        if (first['id'] != prep['placement']['id']
+                or not craft._same(proof.get('placedRow'), dict(id=first['id'], kind='NC_ReturnPlacedItemAction',
+                    originalFloor=True, origin=dict(prep['placement']['pose'], version=1)))
+                or not host and not craft._same(proof.get('manual'), dict(
+                    source='NC_ReturnToPlace.onFillInventoryObjectContextMenu', label='UI_NC_ReturnToOriginalPlace',
+                    id=first['id'], enabled=True, callbackBound=True, afterSaw=True, dispatched=False))):
+            return ['Neat active placed PutBack lost its exact native action, saved origin or enabled manual recovery']
     completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
     stopped = dict(starts=1, performBegin=0, performFinish=0, stopBegin=1, stopFinish=1, succeeded=True)
     untouched = dict(starts=0, performBegin=0, performFinish=0, stopBegin=0, stopFinish=0, succeeded=True)
@@ -1837,8 +1852,8 @@ def verify(root, selection, catalog):
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
-            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE) else set()),
-            *({'keepReturn'} if case == KEEP_RETURN_CASE else set()),
+            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_KEEP_CASE) else set()),
+            *({'keepReturn'} if case in KEEP_RETURN_CASES else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case in PENDING_RETURN_CASES else set()),
             *({'inputReadyPickup'} if case in LATER_INPUT_READY_CASES else {'separatePickup'} if case == ALL_LATER_SEPARATE_PICKUP_CASE else {'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
@@ -1875,6 +1890,8 @@ def verify(root, selection, catalog):
          if ALL_MERGED_PICKUP_CASE in cases else
          'Neat paid single craft leaves stock PutBack waiting behind an independent native reader; virtual-row drag changes the live worker order and row X keeps one exact tool at root before any native return transfer. Authority confirms the remaining return and one output.'
          if PENDING_RETURN_CASE in cases else
+         'Neat paid single craft starts the exact native placed Hammer return. Its real queue row X stops only the unpaid SP placement and keeps Hammer at root with its original pose hint and enabled stock manual menu. Host refuses the active action edit and completes exact placement. The sibling Saw returns once, the independent reader completes and authority confirms exact tool identities, payment and output.'
+         if ACTIVE_PLACED_KEEP_CASE in cases else
          'Neat paid single ALL-off craft leaves an exactly placed Hammer and directly carried bag Saw pending behind an independent native reader. Real virtual-row drags reverse, restore, then choose Saw before Hammer in the same live stock worker before either return starts. Both native returns complete once in that order without walking; client and authority confirm exact IDs, Hammer pose/placement flags and render-offset stability, the paid output and completed independent reader.'
          if PENDING_PLACED_MOVE_CASE in cases else
          'Neat paid single craft leaves a precisely placed Hammer and bag Saw PutBack pending behind an independent reader. The real placed row X keeps only Hammer at root before a native return is allocated; its exact original pose hint and enabled stock manual context entry survive. Native Saw return, once-only transfers, paid output and authority root identity are checked. Manual placement is not dispatched.'

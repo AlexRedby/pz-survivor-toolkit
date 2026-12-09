@@ -2,6 +2,7 @@
 -- output routing, event delivery and inventory effects below are explicit doubles.
 -- No Toolkit or P4 restoration module is loaded; this grants no queue-edit contract.
 assert(P4TidyUpMeister==nil and P4RestoreAction==nil and PZSurvivorToolkit==nil)
+local foreignReturnClosures={}
 local function class(name)
  local c={Type=name};c.__index=c
  function c:derive(child)local t=class(child);return setmetatable(t,{__index=self})end
@@ -17,6 +18,13 @@ function ISBaseTimedAction:endAddingActions()self._isAddingActions=nil;self._num
 ISInventoryTransferAction=ISBaseTimedAction:derive('ISInventoryTransferAction')
 ISHandcraftAction=ISBaseTimedAction:derive('ISHandcraftAction')
 ISDropWorldItemAction=class('ISDropWorldItemAction')
+function ISDropWorldItemAction:derive(name)return setmetatable(class(name),self)end
+function ISDropWorldItemAction:start()end
+function ISDropWorldItemAction:update()end
+ISDropWorldItemAction.stop=ISBaseTimedAction.stop
+ISDropWorldItemAction.perform=ISBaseTimedAction.perform
+function ISBaseTimedAction:forceStop()self.forceStopped=true end
+ISDropWorldItemAction.forceStop=ISBaseTimedAction.forceStop
 function ISDropWorldItemAction:new(character,item,sq,xoffset,yoffset,zoffset,rotation,isMultiple)
  return setmetatable({character=character,item=item,sq=sq,xoffset=xoffset,yoffset=yoffset,
   zoffset=zoffset,rotation=rotation,isMultiple=isMultiple},self)
@@ -348,7 +356,7 @@ function NeatNativeFixture.installAdapter(source)
  -- provenance. The native tests above still authenticate unchanged Neat files.
  -- Queue scope/insertion models the public runWith/beginAddingActions contract;
  -- it does not qualify the production controller or native reset lifecycle.
- adapterProof={matches=function()return true end,closure=function(fn)return type(fn)=='function'end}
+ adapterProof={matches=function()return true end,closure=function(fn)return type(fn)=='function'and not foreignReturnClosures[fn]end}
  function adapterProof.captureBindings(watch)
   local records={}
   for _,entry in ipairs(watch)do
@@ -1070,6 +1078,77 @@ function adapterStopMaterializedPutBack(source,defer)
   assert(f.root.items[1]==f.bagTool)
  end
 end
+function adapterStopMaterializedPlacement(source)
+ neatFixtureClient=false
+ -- The full mod pack wraps both base callbacks while leaving stock stop intact.
+ for _,name in ipairs({'isValid','complete'})do
+  local original=ISDropWorldItemAction[name]
+  local wrapper=function(self)return original(self)end
+  ISDropWorldItemAction[name]=wrapper;foreignReturnClosures[wrapper]=true
+ end
+ local _,adapter,_,_,behavior=NeatNativeFixture.installAdapter(source)
+ -- SaucedCarts installs its base constructor wrapper on game start.
+ local originalNew=ISDropWorldItemAction.new
+ ISDropWorldItemAction.new=function(...)return originalNew(...)end
+ foreignReturnClosures[ISDropWorldItemAction.new]=true
+ local toolkit=PZSurvivorToolkit
+ local f=fixture(true,true,{placedWaiting=true})
+ local queue=f.player.queue
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ local output=item(10,f.root)
+ craft.onCompleteFunc(f.panel)
+ table.remove(queue.queue,1);queue.current=nil
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[f.player])
+ table.insert(job.entries,1,table.remove(job.entries,2))
+ for _=1,3 do NC_VanillaInputTransfer.onReturnTick()end
+ local ret=assert(queue.queue[1]);queue.current=ret
+ local saved=assert(NC_ReturnToPlace.getSavedOrigin(f.placed))
+ assert(ret.Type=='NC_ReturnPlacedItemAction' and ret.item==f.placed and job.pending.action==ret)
+ local finished=false
+ ret.action={isStarted=function()return true end,finished=function()return finished end,
+  isForceComplete=function()return false end}
+ local stop
+ toolkit.ActionQueueLifecycle.hasNativeStopBridge=function()return true end
+ toolkit.ActionQueueLifecycle.prepareStop=function(q,action,reason,scope,options)
+  assert(q==queue and action==ret and reason=='cancel' and scope=='action' and options.guarded)
+  stop=options;return true
+ end
+ toolkit.ActionQueueLifecycle.runStop=function(action,callback)
+  assert(action==ret and callback==ISDropWorldItemAction.stop and stop.validate(ret))
+  callback(action)
+ end
+ toolkit.ActionQueuePolicy.editUnchanged=function(q,snapshot)return q.queue==snapshot end
+ local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
+ local function denied()return not behavior.inspect(ret).cancelOperation and not adapter.requestKeepPutBack(queue,ret,decision)end
+ assert(behavior.matches(ret))
+ assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack==nil)
+ neatFixtureClient=true;assert(denied(),'Host placement must remain protected');neatFixtureClient=false
+ finished=true;assert(denied(),'finished placement must remain protected');finished=false
+ ret.complete=function()end;assert(denied(),'foreign completion must not gain stop authority');ret.complete=nil
+ local offset=ret.xoffset
+ ret.xoffset=offset+0.1;assert(denied(),'changed native destination must not gain stop authority');ret.xoffset=offset
+ f.placed.world={};assert(denied(),'materialized placement must not be stopped');f.placed.world=nil
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ queue.queue[2]=tail
+ assert(adapter.requestKeepPutBack(queue,ret,decision) and ret.forceStopped and stop.validate(ret))
+ assert(job.pending.action==ret,'stock slot was skipped before the native stop')
+ ret:stop();stop.cleanup(ret);stop.release(ret)
+ assert(ret.stopped and ret.stop==ISDropWorldItemAction.stop and not job.pending and job.index==2)
+ assert(queue.queue[2]==tail and f.root.items[2]==f.placed and NC_ReturnToPlace.getSavedOrigin(f.placed)==saved)
+ table.remove(queue.queue,1);queue.current=tail
+ NC_VanillaInputTransfer.onReturnTick()
+ assert(queue.queue[1]==tail and not job.pending)
+ table.remove(queue.queue,1);queue.current=nil
+ local returns=settle(f)
+ assert(#returns==1 and returns[1].item==f.bagTool and f.bag.items[1]==f.bagTool
+  and f.root.items[2]==f.placed and f.root.items[10]==output and not f.placed:getWorldItem()
+  and NC_ReturnToPlace.getSavedOrigin(f.placed)==saved)
+end
+
 function adapterPendingPutBackEdits(source)
  neatFixtureClient=true
  local _,adapter=NeatNativeFixture.installAdapter(source)
