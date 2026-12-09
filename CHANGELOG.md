@@ -51,6 +51,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.119
+
+- Check the selected VHS when inserting it without rebuilding the tape list.
+- Count available alternatives in one pass when opening the crafting-chain ingredient menu.
+- Resolve the occupied door once per dashboard update and again when the button is clicked.
+
 ### 0.2.118
 
 - Separate the seated door-close command from vehicle entry and exit animation handling.

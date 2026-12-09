@@ -35,18 +35,8 @@ function DoorButton:render()
         iconWidth, iconHeight, opacity, 0.04, 0.055, 0.04)
 end
 
-local function currentDoor(panel)
-    local character, vehicle = panel.character, panel.vehicle
-    if not character or not vehicle or character:isDead() or character:getVehicle() ~= vehicle then return end
-    local seat = vehicle:getSeat(character)
-    if seat < 0 then return end
-    local part = vehicle:getPassengerDoor(seat)
-    if part and part:getInventoryItem() and part:getDoor() then return part end
-end
-
 function Dashboard.click(panel)
-    local part = currentDoor(panel)
-    if part and not panel.__paxRetracted then Doors.close(panel.character, panel.vehicle, part) end
+    if not panel.__paxRetracted then Doors.closeCurrent(panel.character, panel.vehicle) end
 end
 
 local function hideTooltip(button)
@@ -73,9 +63,9 @@ function Dashboard.update(panel)
         panel:addChild(button)
         panel.pzstCloseDoorButton = button
     end
-    local part = currentDoor(panel)
-    local visible = part ~= nil and not panel.__paxRetracted
-    local enabled = visible and Doors.canClose(panel.character, panel.vehicle, part)
+    local part, enabled
+    if not panel.__paxRetracted then part, enabled = Doors.status(panel.character, panel.vehicle) end
+    local visible = part ~= nil
     button:setVisible(visible)
     button:setEnable(enabled == true)
     button.tooltip = getText("ContextMenu_Close_door")

@@ -5,12 +5,18 @@ require "Vehicles/TimedActions/ISCloseVehicleDoor"
 local Doors = {}
 PZSurvivorToolkit.VehicleDoors = Doors
 
-local function openDoor(character, vehicle)
-    if not character or character:isDead() or character:getVehicle() ~= vehicle or not vehicle then return end
+local function installedDoor(character, vehicle)
+    if not character or not vehicle or character:isDead() or character:getVehicle() ~= vehicle then return end
     local seat = vehicle:getSeat(character)
     if seat < 0 then return end
     local part = vehicle:getPassengerDoor(seat)
-    if part and part:getInventoryItem() and part:getDoor() and part:getDoor():isOpen() then return part end
+    local door = part and part:getInventoryItem() and part:getDoor()
+    if door then return part, door end
+end
+
+local function paused()
+    local speeds = UIManager.getSpeedControls()
+    return speeds and speeds:getCurrentGameSpeed() == 0
 end
 
 local function pendingClose(character, vehicle, part)
@@ -21,16 +27,34 @@ local function pendingClose(character, vehicle, part)
     return false
 end
 
+local function canCloseDoor(character, vehicle, part, door)
+    return door:isOpen() and not pendingClose(character, vehicle, part)
+end
+
+function Doors.status(character, vehicle)
+    local part, door = installedDoor(character, vehicle)
+    return part, door ~= nil and not paused() and canCloseDoor(character, vehicle, part, door)
+end
+
 function Doors.canClose(character, vehicle, part)
-    local speeds = UIManager.getSpeedControls()
-    if speeds and speeds:getCurrentGameSpeed() == 0 then return false end
-    return part ~= nil and openDoor(character, vehicle) == part and not pendingClose(character, vehicle, part)
+    if not part or paused() then return false end
+    local current, door = installedDoor(character, vehicle)
+    return current == part and canCloseDoor(character, vehicle, part, door)
+end
+
+local function queueClose(character, vehicle, part)
+    ISTimedActionQueue.add(ISCloseVehicleDoor:new(character, vehicle, part))
 end
 
 function Doors.close(character, vehicle, part)
     -- Menu callbacks can outlive their seat, vehicle or installed door.
     if not Doors.canClose(character, vehicle, part) then return end
-    ISTimedActionQueue.add(ISCloseVehicleDoor:new(character, vehicle, part))
+    queueClose(character, vehicle, part)
+end
+
+function Doors.closeCurrent(character, vehicle)
+    local part, enabled = Doors.status(character, vehicle)
+    if enabled then queueClose(character, vehicle, part) end
 end
 
 local function hasCloseSlice(menu, character, part)
@@ -52,11 +76,10 @@ local function install()
         local menu = getPlayerRadialMenu(character:getPlayerNum())
         local wasVisible = menu:isReallyVisible()
         local result = showRadialMenu(character, ...)
-        local speeds = UIManager.getSpeedControls()
-        if speeds and speeds:getCurrentGameSpeed() == 0 then return result end
+        if paused() then return result end
         local vehicle = character:getVehicle()
-        local part = openDoor(character, vehicle)
-        if not part then return result end
+        local part, door = installedDoor(character, vehicle)
+        if not door or not door:isOpen() then return result end
         -- AddUI is deferred; the opened menu is not really visible until the next frame.
         -- Its previous visibility distinguishes native open from toggle-close.
         if not wasVisible and not hasCloseSlice(menu, character, part) then
