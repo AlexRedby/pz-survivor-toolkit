@@ -19,8 +19,8 @@ function View.install()
     backend.getEffective = function(obj, username, ci, ...)
         -- Match Better Containers' accepted index forms, including numeric strings.
         local index = math.max(0, math.floor(tonumber(ci) or 0))
-        local group = Groups.resolve(obj, index)
-        if group then return group.configuration.appearance or {} end
+        local appearance = Groups.readAppearance(obj, index)
+        if appearance then return appearance end
         return original(obj, username, ci, ...)
     end
     installed = true
@@ -37,9 +37,8 @@ function View.refreshNames(page, phase)
         if obj and obj.getContainerCount and obj.getContainerByIndex then
             for ci = 0, (obj:getContainerCount() or 0) - 1 do
                 if obj:getContainerByIndex(ci) == container then
-                    local group = Groups.resolve(obj, ci)
-                    if group then
-                        local appearance = group.configuration.appearance or {}
+                    local appearance = Groups.readAppearance(obj, ci)
+                    if appearance then
                         local name = appearance.name
                         if name == nil or name == "" then
                             -- Ignore a stale materialized custom name when a shared

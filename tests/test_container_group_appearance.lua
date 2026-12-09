@@ -24,7 +24,7 @@ end
 
 local function setup(active)
     PZSurvivorToolkit = {}
-    local w = {active = active, ready = true, records = {}, listeners = {}, calls = 0, refreshes = 0}
+    local w = {active = active, ready = true, records = {}, calls = 0, refreshes = 0}
     Events = {}
     for _, name in ipairs({'OnGameStart', 'OnRefreshInventoryWindowContainers'}) do
         local handlers = {}
@@ -49,16 +49,10 @@ local function setup(active)
         dlog = function() end,
     }
     local backend, customizer
-    local groups = {
-        resolve = function(obj, ci)
-            local id = obj and obj.md and obj.md.links and obj.md.links[tostring(ci)]
-            return copy(w.records[id])
-        end,
-        onChanged = function(fn) w.listeners[fn] = true end,
-    }
-    function w.change() for fn in pairs(w.listeners) do fn() end end
+    local groups
     require = function(name)
         if name == 'PZSurvivorToolkit/ContainerGroups' then return groups end
+        if name == 'PZSurvivorToolkit/ItemTags' then return {} end
         if name == 'PZSurvivorToolkit/ContainerAppearance' then return {available = function() return w.active end} end
         if name == 'BetterContainers/Helpers' then return helpers end
         if name == 'BetterContainers/Customize/Network' then return {} end
@@ -67,6 +61,15 @@ local function setup(active)
             return backend
         end
         error('unexpected require ' .. name)
+    end
+    isClient = function() return false end
+    local store = {groups = w.records}
+    ModData = {get = function() return store end}
+    groups = dofile(root .. 'shared/PZSurvivorToolkit/ContainerGroups.lua')
+    groups.resolve = function() error('inventory refresh read the full group record') end
+    local changedLink = {data = {}, getModData = function(self) return self.data end}
+    function w.change()
+        groups.applyLink(changedLink, 0, not groups.link(changedLink, 0) and 'fixture' or nil)
     end
     if bcRoot then
         backend = dofile(bcRoot .. '/shared/BetterContainers/Customize/ModData.lua')
@@ -97,7 +100,7 @@ local function setup(active)
     end
     w.original, w.backend = backend.getEffective, backend
     function w.object(types, links)
-        local obj = {kind = 'IsoObject', md = {links = links, BetterContainers = {customize = {
+        local obj = {kind = 'IsoObject', md = {[groups.FIELD] = links, BetterContainers = {customize = {
             survivor = {name = 'Saved local', icon = {kind = 'item', value = 'Base.Axe'}, color = {r = 0.9, g = 0.1, b = 0.1, a = 1}}}}}}
         local containers = {}
         for index, kind in ipairs(types) do
@@ -149,9 +152,9 @@ local w = setup(true)
 w.records.a = {configuration = {appearance = {name = 'Shared', icon = {kind = 'item', value = 'Base.Beans'},
     color = {r = 0.2, g = 0.3, b = 0.4, a = 1}}}}
 w.records.b = {configuration = {appearance = {name = 'Second'}}}
-local obj, containers = w.object({'crate', 'shelf'}, {['0'] = 'a', ['1'] = 'b'})
+local obj, containers = w.object({'crate', 'drawers'}, {['0'] = 'a', ['1'] = 'b'})
 local other, otherContainers = w.object({'crate'}, {['0'] = 'a'})
-local localObj, localContainers = w.object({'shelf'}, {})
+local localObj, localContainers = w.object({'shelf'}, {['0'] = 'missing'})
 local inventory = w.page({{containers[1], 0}, {containers[2], 1}}, containers[1])
 local loot = w.page({{otherContainers[1], 0}, {localContainers[1], 0}}, localContainers[1])
 getNumActivePlayers = function() return 1 end
@@ -168,9 +171,15 @@ local effective = w.backend.getEffective(obj, 'another-user', '1.9')
 assert(effective.name == 'Second' and w.calls == calls, 'group accessor disagreed with BC index normalization or user-independent authority')
 effective.name = 'mutated'
 assert(w.backend.getEffective(obj, 'survivor', 1).name == 'Second', 'presentation leaked a shared draft')
+local appearance = w.backend.getEffective(obj, 'survivor', 0)
+appearance.icon.value = 'Base.Axe'
+appearance.color.b = 1
+appearance = w.backend.getEffective(obj, 'survivor', 0)
+assert(appearance.icon.value == 'Base.Beans' and appearance.color.b == 0.4,
+    'presentation exposed nested group appearance')
 local first, second, third = w.backend.getEffective(localObj, 'survivor', 0, 'extra')
 assert(first.name == 'Saved local' and second == nil and third == 'native-third' and w.arguments[4] == 'extra',
-    'detached/native getter arguments or multiple results changed')
+    'missing group did not preserve the native getter arguments and results')
 w.records.a.configuration.appearance = {name = 'Shared update', icon = {kind = 'item', value = 'Base.Hammer'},
     color = {r = 0.1, g = 0.8, b = 0.2, a = 1}}
 w.change()
@@ -184,11 +193,11 @@ w.change()
 assert(inventory.title == 'Wooden crate' and inventory.backpacks[1].name == 'Wooden crate'
     and inventory.backpacks[1].image == 'native:crate' and loot.backpacks[1].backgroundColor.a == 0,
     'empty shared appearance retained a stale native/local override')
-w.records.b.configuration.appearance = {}
+w.records.b.configuration.appearance = nil
 w.change()
-assert(inventory.backpacks[2].name == 'Shelves', 'empty secondary compartment lost its own native name')
+assert(inventory.backpacks[2].name == 'Display title', 'empty secondary compartment lost its native display-type fallback')
 -- A detached container resumes the BC user/global policy without changing its peers.
-obj.md.links['0'] = nil; obj.md.customName0 = 'Saved local'
+obj.md.PZSTContainerGroups['0'] = nil; obj.md.customName0 = 'Saved local'
 before = copy(obj.md)
 w.change()
 assert(inventory.backpacks[1].name == 'Saved local' and inventory.backpacks[1].image == 'Base.Axe'

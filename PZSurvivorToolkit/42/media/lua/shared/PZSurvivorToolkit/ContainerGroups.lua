@@ -117,11 +117,22 @@ function Groups.applyLink(obj, ci, id, requiredRevision)
     return updated
 end
 
-function Groups.resolve(obj, ci)
+local function linkedRecord(obj, ci)
     local id = Groups.link(obj, ci)
     if not id then return nil end
     local store = state()
-    return store and type(store.groups) == "table" and copy(store.groups[id]) or nil
+    return store and type(store.groups) == "table" and store.groups[id] or nil
+end
+
+function Groups.resolve(obj, ci)
+    return copy(linkedRecord(obj, ci))
+end
+
+function Groups.readAppearance(obj, ci)
+    local record = linkedRecord(obj, ci)
+    if not record then return nil end
+    -- An existing group with no appearance still overrides local customization.
+    return copy(record.configuration.appearance or {})
 end
 
 function Groups.list()
