@@ -10,25 +10,41 @@ local function isVHS(item)
     return item:isRecordedMedia() and item:getMediaType() == 1
 end
 
-local function availableTapes(player)
+local function reachableContainers(player)
     -- Rebuild the native loot list: range, walls, vehicles, safehouses and locks.
     getPlayerLoot(player:getPlayerNum()):refreshBackpacks()
-    local containers = ISInventoryPaneContextMenu.getContainers(player)
+    return ISInventoryPaneContextMenu.getContainers(player)
+end
+
+local function hasUnlockedSource(player, item)
+    local source = item:getContainer()
+    return source and not source:getOutermostContainer():isLockedToCharacter(player)
+end
+
+local function availableTapes(player)
+    local containers = reachableContainers(player)
     local tapes, seen = {}, {}
     for i = 0, containers:size() - 1 do
         local container = containers:get(i)
         local items = container:getAllEvalRecurse(isVHS, ArrayList.new())
         for j = 0, items:size() - 1 do
             local item = items:get(j)
-            local source = item:getContainer()
-            if isVHS(item) and source and not seen[item]
-                and not source:getOutermostContainer():isLockedToCharacter(player) then
+            if not seen[item] and isVHS(item) and hasUnlockedSource(player, item) then
                 seen[item] = true
                 tapes[#tapes + 1] = item
             end
         end
     end
     return tapes
+end
+
+local function canInsertTape(player, item)
+    local containers = reachableContainers(player)
+    if not isVHS(item) or not hasUnlockedSource(player, item) then return false end
+    for i = 0, containers:size() - 1 do
+        if containers:get(i):contains(item, true) then return true end
+    end
+    return false
 end
 
 local function installVHS()
@@ -76,10 +92,8 @@ local function installVHS()
     end
     class.addMediaAux = function(self, item, ...)
         if not Toolkit.Settings.improveVHSControls() then return addMediaAux(self, item, ...) end
-        if not self.player or not self.deviceData or self.deviceData:hasMedia() then return end
-        for _, candidate in ipairs(availableTapes(self.player)) do
-            if candidate == item then return RWMMedia.addMediaAux(self, item) end
-        end
+        if not item or not self.player or not self.deviceData or self.deviceData:hasMedia() then return end
+        if canInsertTape(self.player, item) then return RWMMedia.addMediaAux(self, item) end
     end
     class.createChildren = function(self, ...)
         local result = createChildren(self, ...)
