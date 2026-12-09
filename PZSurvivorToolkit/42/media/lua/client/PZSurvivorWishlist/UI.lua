@@ -148,37 +148,22 @@ function Window:initialise()
     self.nextRefresh = 0
 end
 
-function Window:refresh()
-    if self.isCollapsed then
-        self.refreshDeferred = true
-        return
+local function rebuildRows(window, state)
+    local list, pane = W.Client.selected(window.playerNum), window.list
+    local selected, scroll = selectedRow(pane), pane:getYScroll()
+    window.listId = list and list.id
+    local selector = window.selector
+    selector:clear()
+    for _, candidate in ipairs(state.lists) do
+        local label = candidate.owner == state.username and text("Personal") or text("SharedBy", candidate.owner)
+        selector:addOptionWithData(label, candidate.id)
+        if candidate.id == state.selectedId then selector.selected = #selector.options end
     end
-    local state = W.Client.state(self.playerNum)
-    local list = W.Client.selected(self.playerNum)
-    local now = getTimestampMs()
-    local changed = self.generation ~= state.generation
-    if not changed and not self.refreshDeferred and (not self.hasEntries or now < self.nextRefresh) then return end
-    self.nextRefresh, self.generation = now + 750, state.generation
-    self.listId = list and list.id
-    self.refreshDeferred = nil
-    local selected, scroll = selectedRow(self.list), self.list:getYScroll()
-    if changed then
-        self.selector:clear()
-        for _, candidate in ipairs(state.lists) do
-            local label = candidate.owner == state.username and text("Personal") or text("SharedBy", candidate.owner)
-            self.selector:addOptionWithData(label, candidate.id)
-            if candidate.id == state.selectedId then self.selector.selected = #self.selector.options end
-        end
-    end
-    self.list:clear()
-    self.list.selected = 0
-    self.hasEntries = false
+    pane:clear()
+    pane.selected = 0
     if list then
-        local rows, counts = {}
+        local rows = {}
         for fullType, value in pairs(list.entries) do
-            -- Count only when a visible row needs the result. Empty refreshes
-            -- never traverse inventory, including on authoritative generations.
-            counts = counts or W.Client.carried(self.playerNum)
             local name, script = UI.itemName(value.vehicleTypes and value.vehicleTypes[1] or fullType)
             if value.vehicleTypes then
                 local class = getText("IGUI_VehicleType_" .. value.vehicleClass)
@@ -186,23 +171,46 @@ function Window:refresh()
             end
             rows[#rows + 1] = { fullType = fullType, name = name, script = script, amount = value.amount,
                 done = value.done, amountText = value.done and text("Completed") or tostring(value.amount),
-                detail = text("Carried", W.Client.carriedCount(counts, fullType, value)) .. "  |  "
-                    .. (value.vehicleTypes and text("VehicleVariants") or fullType) }
+                vehicleTypes = value.vehicleTypes,
+                detailLabel = value.vehicleTypes and text("VehicleVariants") or fullType }
         end
-        self.hasEntries = #rows > 0
         table.sort(rows, function(a, b)
             if a.done ~= b.done then return not a.done end
             if a.name ~= b.name then return a.name < b.name end
             return a.fullType < b.fullType
         end)
         for _, row in ipairs(rows) do
-            self.list:addItem(row.name, row)
-            if selected and selected.fullType == row.fullType then self.list.selected = #self.list.items end
+            pane:addItem(row.name, row)
+            if selected and selected.fullType == row.fullType then pane.selected = #pane.items end
         end
     end
-    self.list:setYScroll(scroll)
-    self.shareButton:setEnable(list ~= nil and list.owner == state.username)
-    self.addButton:setEnable(list ~= nil)
+    pane:setYScroll(scroll)
+    window.shareButton:setEnable(list ~= nil and list.owner == state.username)
+    window.addButton:setEnable(list ~= nil)
+end
+
+function Window:refresh()
+    if self.isCollapsed then
+        self.refreshDeferred = true
+        return
+    end
+    local state = W.Client.state(self.playerNum)
+    local now = getTimestampMs()
+    local changed = self.displayedState ~= state or self.generation ~= state.generation
+    if not changed and not self.refreshDeferred and (#self.list.items == 0 or now < self.nextRefresh) then return end
+    self.nextRefresh = now + 750
+    self.refreshDeferred = nil
+    if changed then
+        rebuildRows(self, state)
+        self.displayedState, self.generation = state, state.generation
+    end
+    local items = self.list.items
+    if #items == 0 then return end
+    local counts = W.Client.carried(self.playerNum)
+    for _, item in ipairs(items) do
+        local row = item.item
+        row.detail = text("Carried", W.Client.carriedCount(counts, row.fullType, row)) .. "  |  " .. row.detailLabel
+    end
 end
 
 function Window:uncollapse()

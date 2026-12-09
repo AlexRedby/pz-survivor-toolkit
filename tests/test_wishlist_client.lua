@@ -371,6 +371,9 @@ do
         return originalText(key,value)
     end
     local visits, listClears, selectorClears, bodyDraws = 0, 0, 0, 0
+    local scriptLookups, rowSorts = 0, 0
+    local originalSort = table.sort
+    table.sort=function(rows,less)rowSorts=rowSorts+1;return originalSort(rows,less)end
     local function countedContainer(items)
         return {getItems=function()return{size=function()return #items end,
             get=function(_,index)visits=visits+1;return items[index+1]end}end}
@@ -380,7 +383,7 @@ do
     local carriedBag = {class='InventoryContainer',getFullType=function()return 'Base.Bag_Schoolbag'end,
         getInventory=function()return countedContainer(contents)end}
     player.getInventory=function()return countedContainer({carriedBag})end
-    getScriptManager=function()return{getItem=function()return nil end}end
+    getScriptManager=function()return{getItem=function()scriptLookups=scriptLookups+1;return nil end}end
     local function control()
         return {setEnable=function(self,value)self.enable=value end,
             setTitle=function(self,value)self.title=value end}
@@ -414,12 +417,22 @@ do
     for _=1,1000 do subject:prerender()end
     now=now+749;subject:prerender()
     assert(visits==initialVisits, 'visible populated Wishlist retains the 750ms count guard')
+    local displayedItems,displayedItem,displayedRow=pane.items,pane.items[1],pane.items[1].item
+    local structureCount,lookupCount,sortCount=listClears,scriptLookups,rowSorts
     contents[#contents+1]=nails
     now=now+1;subject:prerender()
     assert(visits==initialVisits+4802 and pane.selected==1 and pane.scroll==-37
         and pane.items[1].item.detail:find('UI_PZSW_Carried:4801',1,true),
         'due counts read current bag contents and retain selection and scroll')
     assert(selectorClears==selectorCount, 'count refreshes must not rebuild unchanged list selectors')
+    assert(pane.items==displayedItems and pane.items[1]==displayedItem and pane.items[1].item==displayedRow
+        and listClears==structureCount and scriptLookups==lookupCount and rowSorts==sortCount,
+        'due counts update the displayed row in place without clearing, item lookup or sorting')
+    C.receive(0,populated);subject:prerender()
+    assert(pane.items~=displayedItems and pane.items[1].item~=displayedRow and listClears>structureCount
+        and scriptLookups>lookupCount and rowSorts>sortCount and selectorClears>selectorCount
+        and pane.selected==1 and pane.scroll==-37,
+        'an authoritative generation still rebuilds rows and selectors while retaining the selected goal and scroll')
     C.select(0,'bob');subject:prerender()
     assert(#pane.items==2 and not subject.shareButton.enable and subject.addButton.enable,
         'switching the displayed list bypasses the count timer and updates ownership controls')
@@ -525,11 +538,19 @@ do
         subject.collapseCounter=0;subject:collapse()
         for _=1,17 do subject:onMouseMoveOutside(0,0)end
         assert(subject.isCollapsed and subject.maxDrawHeight==16, 'native pointer exit collapses the window')
-        initialVisits=visits;contents[#contents+1]=hammer
+        displayedItems,displayedItem,displayedRow=pane.items,pane.items[1],pane.items[1].item
+        structureCount,lookupCount,sortCount=listClears,scriptLookups,rowSorts
+        pane.selected,pane.scroll=1,-37
+        initialVisits=visits;contents[#contents+1]=nails
         -- No collapsed prerender occurs between native collapse and expansion.
         mouseY=5;subject:onMouseMove(0,0);subject:prerender()
         assert(not subject.isCollapsed and not subject.maxDrawHeight and visits==initialVisits+4804,
             'native title-bar hover refreshes immediately even if no collapsed frame was drawn')
+        assert(pane.items==displayedItems and pane.items[1]==displayedItem and pane.items[1].item==displayedRow
+            and listClears==structureCount and scriptLookups==lookupCount and rowSorts==sortCount
+            and pane.selected==1 and pane.scroll==-37
+            and displayedRow.detail:find('UI_PZSW_Carried:4802',1,true),
+            'native hover refreshes carried counts in place when the authoritative generation is unchanged')
         subject:collapse();mouseY=-1
         for _=1,17 do subject:onMouseMoveOutside(0,0)end
         bodyDraws=0;initialVisits=visits;subject:prerender()
@@ -546,6 +567,7 @@ do
     end
     getText=originalText
     next=originalNext
+    table.sort=originalSort
     print('PASS wishlist refresh: empty/collapsed idle, populated freshness, selection, access and reopen')
 end
 
