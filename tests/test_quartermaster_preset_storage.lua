@@ -21,6 +21,7 @@ local function reader(path, create)
     local values, index = {}, 0
     for line in disk[path]:gmatch('(.-)\n') do values[#values + 1] = line end
     if disk[path]:sub(-1) ~= '\n' and #disk[path] > 0 then values[#values + 1] = disk[path]:match('([^\n]*)$') end
+    if behavior.truncatedRead == path then values[#values] = nil end
     return {readLine = function()
         if behavior.line == path then error('readLine failed') end
         index = index + 1; return values[index]
@@ -41,6 +42,7 @@ getFileWriter = function(path, create, append)
     end, close = function()
         behavior.writerClosed = true
         if behavior.readback then behavior.read = path end
+        if behavior.readbackTruncated then behavior.truncatedRead = path end
         if behavior.writerClose then error('writer close failed') end
     end}
 end
@@ -58,13 +60,15 @@ native, rules = records(3)
 local first = Storage.save(imported, native, rules)
 assert(first.generation == 1 and first.native[presetName].rev == 3)
 local firstBytes = disk[a]
-for _, fault in ipairs({'short', 'headerCut', 'write', 'open', 'writerClose', 'readback'}) do
+assert(firstBytes:match('^PZST_QM|1|1|%d+|%d+\n') and firstBytes:match('\nEND|1|%d+\n$'),
+    'legacy-compatible Quartermaster snapshot envelope changed')
+for _, fault in ipairs({'short', 'headerCut', 'write', 'open', 'writerClose', 'readback', 'readbackTruncated'}) do
     disk[a], disk[b], behavior = '', '', {}
     behavior[fault] = true
     assert(not pcall(Storage.save, imported, native, rules), 'first migration failure was hidden')
     behavior = {}
     local recovered = Storage.load()
-    if fault == 'writerClose' or fault == 'readback' then
+    if fault == 'writerClose' or fault == 'readback' or fault == 'readbackTruncated' then
         assert(recovered.generation == 1 and recovered.native[presetName].rev == 3,
             'first complete ambiguous commit was replaced by legacy')
         local before = writes
@@ -93,7 +97,7 @@ for _, fault in ipairs({'short', 'write', 'open'}) do
     if fault ~= 'open' then assert(behavior.writerClosed, 'writer leaked after failure') end
     behavior = {}; assertFirst()
 end
-for _, fault in ipairs({'writerClose', 'readback'}) do
+for _, fault in ipairs({'writerClose', 'readback', 'readbackTruncated'}) do
     baseline(); behavior[fault] = true
     native, rules = records(4)
     assert(not pcall(Storage.save, first, native, rules), fault .. ' failure hidden')
@@ -117,14 +121,33 @@ end
 disk[a], disk[b] = 'broken\n', 'also broken\n'
 assert(not pcall(Storage.load), 'two broken slots silently fell back to obsolete legacy files')
 disk[a], disk[b] = firstBytes, secondBytes:gsub('PZST_QM|1|', 'PZST_QM|9|', 1)
+local beforeUnknown = writes
 assert(not pcall(Storage.load), 'unknown newer format was silently overwritten')
+assert(not pcall(Storage.save, first, native, rules) and writes == beforeUnknown,
+    'unsupported snapshot format opened a writer')
 baseline(); native, rules = records(9); Storage.save(first, native, rules)
 local alternative = disk[b]
 disk[a], disk[b] = secondBytes, alternative
+local beforeConflict = writes
 assert(not pcall(Storage.load), 'same-generation disagreement was silently resolved')
+assert(not pcall(Storage.save, second, native, rules) and writes == beforeConflict,
+    'same-generation conflict opened a writer')
+disk[a], disk[b] = firstBytes, firstBytes
+local duplicated = Storage.load()
+assert(duplicated.slot == 1 and duplicated.generation == 1, 'identical same-generation slots conflicted')
+assert(Storage.save(duplicated, native, rules).slot == 2, 'identical slots did not alternate safely')
 for _, fault in ipairs({'read', 'nilRead', 'line', 'readerClose'}) do
-    baseline(); behavior[fault] = a
-    assert(not pcall(Storage.load), fault .. ' reader failure hidden')
+    for _, path in ipairs({a, b}) do
+        baseline(); behavior[fault] = path
+        local before = writes
+        assert(not pcall(Storage.load), fault .. ' reader failure hidden')
+        assert(not pcall(Storage.save, first, native, rules) and writes == before,
+            'reader failure opened a writer')
+    end
+    for _, path in ipairs({nativeFile, rulesFile}) do
+        disk[a], disk[b], behavior = '', '', {[fault] = path}
+        assert(not pcall(Storage.load), 'legacy reader failure was hidden')
+    end
 end
 behavior = {}; assert(opened == closed, 'snapshot reader leak')
 disk[a], disk[b], disk[nativeFile] = '', '', 'return { damaged'

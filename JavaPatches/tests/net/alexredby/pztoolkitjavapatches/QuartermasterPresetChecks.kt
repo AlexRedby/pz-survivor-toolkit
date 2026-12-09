@@ -30,6 +30,8 @@ object QuartermasterPresetChecks {
             arrayOf(
                 "SourceProof",
                 "TextFile",
+                "SettingsSnapshots",
+                "ContextMenuProfileStorage",
                 "QuartermasterPresetCodec",
                 "QuartermasterPresetStorage",
             )) {
@@ -48,18 +50,21 @@ object QuartermasterPresetChecks {
         }
         env.rawset("TestPresetCodec", modules["PZSurvivorToolkit/QuartermasterPresetCodec"])
         env.rawset("TestPresetStorage", modules["PZSurvivorToolkit/QuartermasterPresetStorage"])
+        env.rawset("TestContextStorage", modules["PZSurvivorToolkit/ContextMenuProfileStorage"])
         // Reader data is intact Java UTF16; the native compiler corrupts non-ASCII literals.
         env.rawset("TestPresetName", "Кладовая \"еда\" \\ 食料 😀\nnext\t" + 0.toChar() + "7")
         env.rawset("TestPresetOwner", "Игрок 😀")
         env.rawset("TestPresetItem", "Base.Тест")
+        env.rawset("TestContextUnicode", "Кухня 食料 😀")
         for (name in
-            arrayOf("test_quartermaster_preset_codec", "test_quartermaster_preset_storage")) {
+            arrayOf("test_quartermaster_preset_codec", "test_quartermaster_preset_storage",
+                "test_context_menu_profile_storage")) {
             Files.newBufferedReader(root.resolve("tests/" + name + ".lua")).use { reader ->
                 thread.call(LuaCompiler.loadis(reader, name + ".lua", env), emptyArray<Any?>())
             }
         }
         println(
-            "QUARTERMASTER_PRESET_CHECKS_PASS (strict codec, UTF16 Unicode and snapshot fault recovery in Kahlua)",
+            "QUARTERMASTER_PRESET_CHECKS_PASS (strict codec, UTF16 Unicode and both settings snapshot stores in Kahlua)",
         )
         kotlin.system.exitProcess(0)
     }

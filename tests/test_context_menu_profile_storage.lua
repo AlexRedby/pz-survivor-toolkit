@@ -15,6 +15,7 @@ getFileReader = function(path, create)
     if disk[path]:sub(-1) ~= '\n' and #disk[path] > 0 then
         values[#values + 1] = disk[path]:match('([^\n]*)$')
     end
+    if fault.truncatedRead == path then values[#values] = nil end
     opens = opens + 1
     return {readLine = function()
         if fault.readLine == path then error('reader line failed') end
@@ -38,6 +39,7 @@ getFileWriter = function(path, create, append)
     end, close = function()
         writerCloses = writerCloses + 1
         if fault.readback then fault.readOpen = path end
+        if fault.readbackTruncated then fault.truncatedRead = path end
         if fault.writerClose then error('writer close failed') end
     end}
 end
@@ -67,9 +69,11 @@ local first = Storage.save(imported, changed)
 assert(first.slot == 1 and first.generation == 1)
 equal(first.lines, changed); equal(Storage.load().lines, changed)
 local firstBytes = disk[a]
+assert(firstBytes:match('^PZST_CONTEXT|1|1|3\n') and firstBytes:match('\nEND|1|%d+\n$'),
+    'legacy-compatible context snapshot envelope changed')
 assert(disk[legacy] == legacyBytes, 'migration modified the legacy file')
 
-for _, kind in ipairs({'writerNil', 'writerOpen', 'zero', 'short', 'write', 'writeFull', 'writerClose', 'readback'}) do
+for _, kind in ipairs({'writerNil', 'writerOpen', 'zero', 'short', 'write', 'writeFull', 'writerClose', 'readback', 'readbackTruncated'}) do
     disk[a], disk[b], fault = '', '', {}
     if kind == 'zero' then fault.cut = 0
     elseif kind == 'short' or kind == 'write' then fault.cut = 8; fault.write = kind == 'write'
@@ -80,7 +84,7 @@ for _, kind in ipairs({'writerNil', 'writerOpen', 'zero', 'short', 'write', 'wri
     if kind ~= 'writerNil' and kind ~= 'writerOpen' then assert(writerCloses == closedBefore + 1) end
     fault = {}
     local recovered = Storage.load()
-    if kind == 'writeFull' or kind == 'writerClose' or kind == 'readback' then
+    if kind == 'writeFull' or kind == 'writerClose' or kind == 'readback' or kind == 'readbackTruncated' then
         assert(recovered.generation == 1, 'complete ambiguous migration was replaced by legacy')
         equal(recovered.lines, changed)
         local before = writes
@@ -96,7 +100,7 @@ end
 local function restore()
     disk[a], disk[b], fault = firstBytes, '', {}
 end
-for _, kind in ipairs({'writerNil', 'writerOpen', 'short', 'write', 'writeFull', 'writerClose', 'readback'}) do
+for _, kind in ipairs({'writerNil', 'writerOpen', 'short', 'write', 'writeFull', 'writerClose', 'readback', 'readbackTruncated'}) do
     restore()
     if kind == 'short' or kind == 'write' then fault.cut = 8; fault.write = kind == 'write'
     elseif kind == 'writeFull' then fault.write = true
@@ -105,7 +109,7 @@ for _, kind in ipairs({'writerNil', 'writerOpen', 'short', 'write', 'writeFull',
     fault = {}
     local recovered = Storage.load()
     assert(disk[a] == firstBytes and disk[legacy] == legacyBytes, 'failure changed the retained snapshot')
-    if kind == 'writeFull' or kind == 'writerClose' or kind == 'readback' then
+    if kind == 'writeFull' or kind == 'writerClose' or kind == 'readback' or kind == 'readbackTruncated' then
         assert(recovered.generation == 2)
         equal(recovered.lines, baseline)
         local before = writes
@@ -139,7 +143,14 @@ restore()
 local alternative = Storage.save(first, {'different'})
 assert(alternative.generation == second.generation)
 disk[a] = secondBytes
+local beforeConflict = writes
 fails(Storage.load)
+fails(Storage.save, second, baseline)
+assert(writes == beforeConflict, 'same-generation conflict opened a writer')
+disk[a], disk[b] = firstBytes, firstBytes
+local duplicated = Storage.load()
+assert(duplicated.slot == 1 and duplicated.generation == 1, 'identical same-generation slots conflicted')
+assert(Storage.save(duplicated, baseline).slot == 2, 'identical slots did not alternate safely')
 
 for _, kind in ipairs({'readOpen', 'readNil', 'readLine', 'readType', 'readClose'}) do
     for _, path in ipairs({a, b}) do
@@ -158,7 +169,9 @@ local stale = {generation = first.generation, slot = first.slot, lines = {'modif
 local before = writes
 fails(Storage.save, stale, baseline)
 fails(Storage.save, {generation = first.generation, slot = 2, lines = first.lines}, baseline)
-fails(Storage.save, {generation = first.generation, slot = first.slot, lines = {[0] = 'extra', unpack(first.lines)}}, baseline)
+local extraRecord = {[0] = 'extra'}
+for index, line in ipairs(first.lines) do extraRecord[index] = line end
+fails(Storage.save, {generation = first.generation, slot = first.slot, lines = extraRecord}, baseline)
 assert(writes == before, 'changed raw context opened a writer')
 local sparse = {[1] = 'first', [3] = 'third'}
 for _, invalid in ipairs({false, {'bad\nrecord'}, {'bad\rrecord'}, {string.rep('x', 8193)}, sparse,
