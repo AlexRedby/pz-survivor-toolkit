@@ -484,9 +484,24 @@ internal object CartFootprint {
         turn: Double,
         nx: Double,
         ny: Double,
-    ): Slide {
-        var sx = (x + tx + inward * nx).toFloat().toDouble() - x
-        var sy = (y + ty + inward * ny).toFloat().toDouble() - y
+    ): Slide =
+        roundedWallContact(x, y, x + tx + inward * nx, y + ty + inward * ny, inward, nx, ny) {
+            sx, sy ->
+            Slide(sx, sy, turn, Math.atan2(sy, sx), nx, ny)
+        }
+
+    private inline fun <T> roundedWallContact(
+        x: Double,
+        y: Double,
+        endX: Double,
+        endY: Double,
+        inward: Double,
+        nx: Double,
+        ny: Double,
+        result: (Double, Double) -> T,
+    ): T {
+        var sx = endX.toFloat().toDouble() - x
+        var sy = endY.toFloat().toDouble() - y
         // Nearest float rounding must not invent additional inward movement.
         if (sx * nx + sy * ny > inward + 1e-12) {
             val outwardX =
@@ -504,7 +519,7 @@ internal object CartFootprint {
             if (Math.abs((outwardX - sx) * nx) >= Math.abs((outwardY - sy) * ny)) sx = outwardX
             else sy = outwardY
         }
-        return Slide(sx, sy, turn, Math.atan2(sy, sx), nx, ny)
+        return result(sx, sy)
     }
 
     /** Relative keys own yaw; blocked steering may stop while clear tangent travel continues. */
@@ -562,24 +577,9 @@ internal object CartFootprint {
             val ny = tx * Math.signum(normal)
             var target = Math.atan2(sy, sx)
             if (dx * Math.cos(heading) + dy * Math.sin(heading) < 0) target += Math.PI
-            sx = (x + sx).toFloat().toDouble() - x
-            sy = (y + sy).toFloat().toDouble() - y
-            // Nearest rounding otherwise creeps a diagonal tangent into the hull each frame.
-            if (sx * nx + sy * ny > 1e-12) {
-                val outwardX =
-                    Math.nextAfter(
-                            (x + sx).toFloat(),
-                            if (nx > 0) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY,
-                        )
-                        .toDouble() - x
-                val outwardY =
-                    Math.nextAfter(
-                            (y + sy).toFloat(),
-                            if (ny > 0) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY,
-                        )
-                        .toDouble() - y
-                if (Math.abs((outwardX - sx) * nx) >= Math.abs((outwardY - sy) * ny)) sx = outwardX
-                else sy = outwardY
+            roundedWallContact(x, y, x + sx, y + sy, 0.0, nx, ny) { roundedX, roundedY ->
+                sx = roundedX
+                sy = roundedY
             }
             val turn = Math.max(minTurn, Math.min(maxTurn, CartSteeringMath.wrap(target - heading)))
             var allowed = rigidLimit(query, x, y, heading, sx, sy, heading + turn, front)

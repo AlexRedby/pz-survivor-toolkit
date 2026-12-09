@@ -460,6 +460,63 @@ internal object CartGrip {
         return true
     }
 
+    private fun validReach(distance: Float, firstLength: Float, secondLength: Float): Boolean =
+        distance.isFinite() &&
+            (firstLength + secondLength).isFinite() &&
+            firstLength >= .00001f &&
+            secondLength >= .00001f &&
+            distance >= .00001f &&
+            distance > Math.abs(firstLength - secondLength)
+
+    private fun reachClavicle(upper: SkinningBone, distance: Float, armLength: Float): SkinningBone? {
+        if (distance <= armLength - .01f) return null
+        val bone = upper.parent ?: return null
+        return bone.takeIf { it.name == "Bip01_L_Clavicle" || it.name == "Bip01_R_Clavicle" }
+    }
+
+    private enum class ShoulderTurn { UNREACHABLE, UNCHANGED, SHIFTED }
+
+    /** Compute a shoulder shift without touching the palette. */
+    private fun shoulderTurn(
+        shoulder: Vector3f,
+        goal: Vector3f,
+        pivot: Vector3f,
+        distance: Float,
+        armLength: Float,
+        policyWeight: Float,
+        metal: Boolean,
+        shifted: Vector3f,
+    ): ShoulderTurn {
+        val from = shifted.set(shoulder).sub(pivot)
+        val to = goal.sub(pivot, Vector3f())
+        val c = from.length()
+        val d = to.length()
+        if (c < .00001f || d < .00001f || !(c + d).isFinite()) return ShoulderTurn.UNREACHABLE
+        val reserve = armLength - distance
+        // Ease in before full extension, leaving 5 mm of elbow reserve at the limit.
+        val correction =
+            if (reserve <= 0) .005f * policyWeight - reserve
+            else (.01f - reserve) * (.01f - reserve) / .02f * policyWeight
+        val desired = distance - correction
+        if (desired <= Math.abs(c - d)) return ShoulderTurn.UNREACHABLE
+        val angle = Math.acos((from.dot(to) / (c * d)).coerceIn(-1f, 1f).toDouble()).toFloat()
+        val remaining =
+            Math.acos(
+                    ((c * c + d * d - desired * desired) / (2 * c * d)).coerceIn(-1f, 1f).toDouble(),
+                )
+                .toFloat()
+        val requested = angle - remaining
+        if (!requested.isFinite()) return ShoulderTurn.UNREACHABLE
+        // Metal's native Sprint-to-stop pose needs the wider cap to reach even at full extension.
+        val turn = Math.min(requested, Math.toRadians((if (metal) 40 else 35).toDouble()).toFloat())
+        if (turn <= .000001f)
+            return if (distance < armLength) ShoulderTurn.UNCHANGED else ShoulderTurn.UNREACHABLE
+        val axis = from.cross(to, Vector3f())
+        if (axis.lengthSquared() < .00000001f) return ShoulderTurn.UNREACHABLE
+        Quaternionf().rotationAxis(turn, axis.normalize()).transform(from).add(pivot)
+        return if (shifted.distance(goal) < armLength) ShoulderTurn.SHIFTED else ShoulderTurn.UNREACHABLE
+    }
+
     // Solve two links without stretching; leg correction keeps the planted foot target.
     @JvmStatic
     fun reach(
@@ -531,73 +588,29 @@ internal object CartGrip {
         val goal = (target ?: throw NullPointerException()).getTranslation(Vector3f())
         val a = shoulder.distance(elbow)
         val b = elbow.distance(wrist)
+        val armLength = a + b
         var distance = shoulder.distance(goal)
-        if (
-            !distance.isFinite() ||
-                !(a + b).isFinite() ||
-                a < .00001f ||
-                b < .00001f ||
-                distance < .00001f ||
-                distance <= Math.abs(a - b)
-        )
-            return false
-        val clavicle = upper.parent
+        if (!validReach(distance, a, b)) return false
         // Held grips need bounded shoulder reach; each handle keeps its own elbow bend policy.
-        if (
-            (wood || bodyDelta != null) &&
-                distance > a + b - .01f &&
-                clavicle != null &&
-                ("Bip01_L_Clavicle".equals(clavicle.name) ||
-                    "Bip01_R_Clavicle".equals(clavicle.name))
-        ) {
+        val clavicle =
+            if (wood || bodyDelta != null) reachClavicle(upper, distance, armLength) else null
+        if (clavicle != null) {
             val pivot = pose(poses, clavicle.index).getTranslation(Vector3f())
-            val from = shoulder.sub(pivot, Vector3f())
-            val to = goal.sub(pivot, Vector3f())
-            val c = from.length()
-            val d = to.length()
-            val reserve = a + b - distance
-            if (c < .00001f || d < .00001f || !(c + d).isFinite()) return false
-            // Ease in before full extension; the native clavicle rotates, with 5mm elbow reserve at
-            // the limit.
-            val correction =
-                if (reserve <= 0) .005f * policyWeight - reserve
-                else (.01f - reserve) * (.01f - reserve) / .02f * policyWeight
-            val desired = distance - correction
-            if (desired <= Math.abs(c - d)) return false
-            val angle =
-                Math.acos(Math.max(-1f, Math.min(1f, from.dot(to) / (c * d))).toDouble()).toFloat()
-            val remaining =
-                Math.acos(
-                        Math.max(
-                                -1f,
-                                Math.min(1f, (c * c + d * d - desired * desired) / (2 * c * d)),
-                            )
-                            .toDouble(),
-                    )
-                    .toFloat()
-            var turn = angle - remaining
-            if (!turn.isFinite()) return false
-            // Host's native metal Sprint-to-stop pose needs more than 35 degrees even with a
-            // straight arm.
-            // Keep the same continuous preferred-reserve solve, reducing reserve at the verified
-            // 40-degree cap.
-            // Other carts and generic reach callers retain their original 35-degree limit.
-            turn = Math.min(turn, Math.toRadians((if (metal) 40 else 35).toDouble()).toFloat())
-            if (turn > .000001f) {
-                val axis = from.cross(to, Vector3f())
-                if (axis.lengthSquared() < .00000001f) return false
-                val shifted =
-                    Quaternionf().rotationAxis(turn, axis.normalize()).transform(from).add(pivot)
-                if (shifted.distance(goal) >= a + b) return false
-                aim(poses, skeleton, clavicle, pivot, shoulder, shifted)
-                pose(poses, clavicle.index).setTranslation(pivot)
-                pose(poses, upper.index).getTranslation(shoulder)
-                pose(poses, forearm.index).getTranslation(elbow)
-                pose(poses, hand.index).getTranslation(wrist)
-                distance = shoulder.distance(goal)
+            val shifted = Vector3f()
+            when (shoulderTurn(shoulder, goal, pivot, distance, armLength, policyWeight, metal, shifted)) {
+                ShoulderTurn.UNREACHABLE -> return false
+                ShoulderTurn.UNCHANGED -> Unit
+                ShoulderTurn.SHIFTED -> {
+                    aim(poses, skeleton, clavicle, pivot, shoulder, shifted)
+                    pose(poses, clavicle.index).setTranslation(pivot)
+                    pose(poses, upper.index).getTranslation(shoulder)
+                    pose(poses, forearm.index).getTranslation(elbow)
+                    pose(poses, hand.index).getTranslation(wrist)
+                    distance = shoulder.distance(goal)
+                }
             }
         }
-        if (distance >= a + b) return false
+        if (distance >= armLength) return false
         val axis = goal.sub(shoulder, Vector3f()).div(distance)
         val bend = elbow.sub(shoulder, Vector3f())
         if (
@@ -1051,76 +1064,25 @@ internal object CartGrip {
         if (hand == null || hand.parent == null || hand.parent.parent == null) return false
         val forearm = hand.parent
         val upper = forearm.parent
-        val clavicle = upper.parent
         val shoulder = pose(poses, upper.index).getTranslation(Vector3f())
         val elbow = pose(poses, forearm.index).getTranslation(Vector3f())
         val wrist = pose(poses, hand.index).getTranslation(Vector3f())
-        val pivot =
-            if (clavicle == null) null else pose(poses, clavicle.index).getTranslation(Vector3f())
         if (change != null) {
             change.transformPosition(shoulder)
             change.transformPosition(elbow)
             change.transformPosition(wrist)
-            if (pivot != null) change.transformPosition(pivot)
         }
         val goal = target.getTranslation(Vector3f())
         val a = shoulder.distance(elbow)
         val b = elbow.distance(wrist)
-        var distance = shoulder.distance(goal)
-        if (
-            !distance.isFinite() ||
-                !(a + b).isFinite() ||
-                a < .00001f ||
-                b < .00001f ||
-                distance < .00001f ||
-                distance <= Math.abs(a - b)
-        )
-            return false
-        if (
-            distance > a + b - .01f &&
-                clavicle != null &&
-                (clavicle.name == "Bip01_L_Clavicle" || clavicle.name == "Bip01_R_Clavicle")
-        ) {
-            val from = shoulder.sub(pivot, Vector3f())
-            val to = goal.sub(pivot, Vector3f())
-            val c = from.length()
-            val d = to.length()
-            val reserve = a + b - distance
-            if (c < .00001f || d < .00001f || !(c + d).isFinite()) return false
-            val correction =
-                if (reserve <= 0) .005f - reserve else (.01f - reserve) * (.01f - reserve) / .02f
-            val desired = distance - correction
-            if (desired <= Math.abs(c - d)) return false
-            val angle =
-                Math.acos(Math.max(-1f, Math.min(1f, from.dot(to) / (c * d))).toDouble()).toFloat()
-            val remaining =
-                Math.acos(
-                        Math.max(
-                                -1f,
-                                Math.min(1f, (c * c + d * d - desired * desired) / (2 * c * d)),
-                            )
-                            .toDouble(),
-                    )
-                    .toFloat()
-            // Match the current held metal solver's verified Sprint-to-stop reserve.
-            val turn =
-                Math.min(
-                    angle - remaining,
-                    Math.toRadians((if (metal) 40 else 35).toDouble()).toFloat(),
-                )
-            if (!turn.isFinite()) return false
-            if (turn > .000001f) {
-                val axis = from.cross(to, Vector3f())
-                if (axis.lengthSquared() < .00000001f) return false
-                distance =
-                    Quaternionf()
-                        .rotationAxis(turn, axis.normalize())
-                        .transform(from)
-                        .add(pivot)
-                        .distance(goal)
-            }
-        }
-        return distance < a + b
+        val armLength = a + b
+        val distance = shoulder.distance(goal)
+        if (!validReach(distance, a, b)) return false
+        val clavicle = reachClavicle(upper, distance, armLength) ?: return distance < armLength
+        val pivot = pose(poses, clavicle.index).getTranslation(Vector3f())
+        change?.transformPosition(pivot)
+        return shoulderTurn(shoulder, goal, pivot, distance, armLength, 1f, metal, Vector3f()) !=
+            ShoulderTurn.UNREACHABLE
     }
 
     private fun injuredArmsReachable(
