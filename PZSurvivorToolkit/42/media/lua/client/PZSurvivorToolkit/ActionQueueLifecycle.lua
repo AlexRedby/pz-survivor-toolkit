@@ -245,6 +245,8 @@ function Lifecycle.prepareStop(queue, action, reason, scope, options)
     local acknowledgements = Toolkit.ActionQueueAcknowledgements
     local receipt = acknowledgements and acknowledgements.capture(action)
     if options.guarded and isClient() and not receipt and not options.pendingStart then return false end
+    if options.startedReceipt and (not options.guarded or not isClient()
+        or receipt ~= options.startedReceipt or receipt.state ~= "started") then return false end
     local settings
     if options.admit then
         -- Check geometry and the exact operation after callback-bearing setup,
@@ -271,7 +273,8 @@ function Lifecycle.prepareStop(queue, action, reason, scope, options)
             native = action.action, token = token, cancelled = cancelled,
             generation = queue.toolkitOperationGeneration or 0, invalid = rawget(queue, "toolkitOperationsInvalid"),
             settings = settings or Toolkit.Settings and Toolkit.Settings.actionQueue(), intent = queue.toolkitStopIntent,
-            wait = queue.toolkitOutcomeWait, validate = options.validate, cleanup = options.cleanup, release = options.release}
+            wait = queue.toolkitOutcomeWait, startedReceipt = options.startedReceipt,
+            validate = options.validate, cleanup = options.cleanup, release = options.release}
     end
     return true
 end
@@ -315,10 +318,39 @@ function Lifecycle.deferStop(queue, action)
     state.reachedBaseStop = true
     return true
 end
+function Lifecycle.waitingForStopOutcome(queue, action)
+    local state = guardedStops[queue]
+    return state and state.action == action and state.startedReceipt ~= nil
+end
+
+function Lifecycle.pollStopOutcome(queue, action)
+    if not Lifecycle.waitingForStopOutcome(queue, action) then return end
+    local state = guardedStops[queue]
+    if not Lifecycle.stopValid(queue, action) then return "invalid" end
+    local expired = getTimestampMs() >= state.wait.deadline
+    if state.actor:getCharacterActions():contains(state.native)
+        or not state.stoppedReturn and not state.wait.localCompleted then
+        return expired and "invalid" or "waiting"
+    end
+    if state.outcome then return state.outcome end
+    local authoritative = Toolkit.ActionQueueAcknowledgements.state(action, state.startedReceipt)
+    if authoritative == "canceled" or authoritative == "completed" or authoritative == "rejected" then
+        state.outcome = authoritative
+    elseif expired then
+        -- The native step is over locally. Retire only that row and let its
+        -- original owner settle any unknown effect without repeating the action.
+        state.outcome = "unknown"
+    end
+    return state.outcome or "waiting"
+end
+
 function Lifecycle.takeStopCleanup(queue, action)
     local state = guardedStops[queue]
     if not state then return true end
-    if not Lifecycle.stopValid(queue, action) or not state.stoppedReturn or not state.reachedBaseStop
+    local stopped = state.stoppedReturn and state.reachedBaseStop
+    local ended = stopped or state.startedReceipt and state.wait.localCompleted
+    if not Lifecycle.stopValid(queue, action) or not ended
+        or state.startedReceipt and not state.outcome
         or state.actor:getCharacterActions():contains(state.native) then return false end
     guardedStops[queue] = nil
     if not state.cleanup and not state.release then return true end
@@ -331,7 +363,12 @@ function Lifecycle.takeStopCleanup(queue, action)
             if not ok then error(problem, 0) end
             return
         end
-        local results = pack(pcall(function() if state.cleanup then return state.cleanup(action) end end))
+        local results = pack(pcall(function()
+            if state.cleanup then
+                if state.startedReceipt then return state.cleanup(action, state.outcome) end
+                return state.cleanup(action)
+            end
+        end))
         local released, problem = releaseStop(state)
         if not results[1] then error(results[2], 0) end
         if not released then error(problem, 0) end

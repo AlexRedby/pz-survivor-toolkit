@@ -1078,7 +1078,7 @@ function adapterStopMaterializedPutBack(source,defer)
   assert(f.root.items[1]==f.bagTool)
  end
 end
-function adapterStopMaterializedPlacement(source)
+function adapterStopMaterializedPlacement(source, hostOutcome)
  neatFixtureClient=false
  -- The full mod pack wraps both base callbacks while leaving stock stop intact.
  for _,name in ipairs({'isValid','complete'})do
@@ -1115,6 +1115,7 @@ function adapterStopMaterializedPlacement(source)
  toolkit.ActionQueueLifecycle.hasNativeStopBridge=function()return true end
  toolkit.ActionQueueLifecycle.prepareStop=function(q,action,reason,scope,options)
   assert(q==queue and action==ret and reason=='cancel' and scope=='action' and options.guarded)
+  assert(not hostOutcome and not options.startedReceipt or options.startedReceipt == toolkit.ActionQueueAcknowledgements.capture(ret))
   stop=options;return true
  end
  toolkit.ActionQueueLifecycle.runStop=function(action,callback)
@@ -1126,7 +1127,13 @@ function adapterStopMaterializedPlacement(source)
  local function denied()return not behavior.inspect(ret).cancelOperation and not adapter.requestKeepPutBack(queue,ret,decision)end
  assert(behavior.matches(ret))
  assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack==nil)
- neatFixtureClient=true;assert(denied(),'Host placement must remain protected');neatFixtureClient=false
+ neatFixtureClient=true
+ local receipt = {kind=ret.Type,state='completed'}
+ assert(denied(),'Host placement lost protection without a receipt')
+ toolkit.ActionQueueAcknowledgements.capture=function(action)if action==ret then return receipt end end
+ assert(denied(),'terminal receipt admitted another stop')
+ receipt.state='started'
+ neatFixtureClient=hostOutcome~=nil
  finished=true;assert(denied(),'finished placement must remain protected');finished=false
  ret.complete=function()end;assert(denied(),'foreign completion must not gain stop authority');ret.complete=nil
  local offset=ret.xoffset
@@ -1136,17 +1143,32 @@ function adapterStopMaterializedPlacement(source)
  queue.queue[2]=tail
  assert(adapter.requestKeepPutBack(queue,ret,decision) and ret.forceStopped and stop.validate(ret))
  assert(job.pending.action==ret,'stock slot was skipped before the native stop')
- ret:stop();stop.cleanup(ret);stop.release(ret)
- assert(ret.stopped and ret.stop==ISDropWorldItemAction.stop and not job.pending and job.index==2)
- assert(queue.queue[2]==tail and f.root.items[2]==f.placed and NC_ReturnToPlace.getSavedOrigin(f.placed)==saved)
+ if hostOutcome=='completed'then
+  assert(ret:complete())
+  assert(not f.root.items[2] and f.placed:getWorldItem() and stop.validate(ret),
+   'replicated world placement revoked the admitted native stop')
+ end
+ ret:stop()
+ if hostOutcome then
+  stop.cleanup(ret)
+  assert(job.pending.action==ret,'local stop claimed a server outcome')
+ end
+ stop.cleanup(ret,hostOutcome);stop.release(ret)
+ local kept=not hostOutcome or hostOutcome=='canceled'
+ assert(ret.stopped and ret.stop==ISDropWorldItemAction.stop)
+ assert(queue.queue[2]==tail and (kept and not job.pending and job.index==2
+  or not kept and job.pending.action==ret and job.index==1))
  table.remove(queue.queue,1);queue.current=tail
- NC_VanillaInputTransfer.onReturnTick()
+ for _=1,61 do NC_VanillaInputTransfer.onReturnTick()end
  assert(queue.queue[1]==tail and not job.pending)
  table.remove(queue.queue,1);queue.current=nil
  local returns=settle(f)
- assert(#returns==1 and returns[1].item==f.bagTool and f.bag.items[1]==f.bagTool
-  and f.root.items[2]==f.placed and f.root.items[10]==output and not f.placed:getWorldItem()
-  and NC_ReturnToPlace.getSavedOrigin(f.placed)==saved)
+ assert(#returns==1 and returns[1].item==f.bagTool and f.bag.items[1]==f.bagTool and f.root.items[10]==output)
+ if hostOutcome=='completed'then
+  assert(not f.root.items[2] and f.placed:getWorldItem())
+ else
+  assert(f.root.items[2]==f.placed and not f.placed:getWorldItem() and NC_ReturnToPlace.getSavedOrigin(f.placed)==saved)
+ end
 end
 
 function adapterPendingPutBackEdits(source)

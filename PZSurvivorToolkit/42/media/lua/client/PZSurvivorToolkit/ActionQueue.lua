@@ -565,6 +565,13 @@ ISTimedActionQueue.tick = function(queue)
             queue.character:setIsFarming(false)
             return
         elseif queue.toolkitOutcomeWait then
+            local receiptOutcome = Toolkit.ActionQueueLifecycle.pollStopOutcome(queue, action)
+            if receiptOutcome == "waiting" then return end
+            if receiptOutcome == "invalid" then
+                queue:resetQueue()
+                queue.character:setIsFarming(false)
+                return
+            end
             local wait = queue.toolkitOutcomeWait
             if wait.pendingStart then
                 local binding = wait.pendingStart
@@ -578,12 +585,12 @@ ISTimedActionQueue.tick = function(queue)
                 wait.acknowledgement = Toolkit.ActionQueueAcknowledgements.capture(action)
                 if wait.acknowledgement then wait.pendingStart = nil end
             end
-            local state = wait.generic and Toolkit.ActionQueueAcknowledgements.state(action, wait.acknowledgement)
+            local state = receiptOutcome or wait.generic and Toolkit.ActionQueueAcknowledgements.state(action, wait.acknowledgement)
                 or not wait.generic and Toolkit.ActionQueueWorld.buildState(action, wait.acknowledgement)
-            if queue.character:isPlayerMoving() or queue.character:pressedMovement(false)
+            if not receiptOutcome and (queue.character:isPlayerMoving() or queue.character:pressedMovement(false)
                 or getTimestampMs() >= wait.deadline or (not state and not wait.pendingStart)
                 or (wait.operation and (wait.operation.action ~= action or wait.operation.token ~= action.toolkitQueueOperation
-                    or (type(wait.operation.token) == "table" and wait.operation.token.toolkitCancelled))) then
+                    or (type(wait.operation.token) == "table" and wait.operation.token.toolkitCancelled)))) then
                 if getTimestampMs() >= wait.deadline then
                     print("[PZSurvivorToolkit] Action interruption timed out; cleared queue without replay.")
                 end
@@ -610,7 +617,8 @@ ISTimedActionQueue.tick = function(queue)
                 and (action.Type ~= "ISReadABook" or stoppable(action)) then
                 insertResumed(queue, action, index, wait.acknowledgement)
             end
-            completeStopped(queue, action, cleanup, state ~= "completed" and not resumeAfter)
+            local interrupted = state == "canceled" or not receiptOutcome and state ~= "completed"
+            completeStopped(queue, action, cleanup, interrupted and not resumeAfter)
             return
         elseif not queue.character:getCharacterActions():contains(action.action) then
             -- B42 sends the MP stop packet after Lua stop; resume only after Java removes the action.

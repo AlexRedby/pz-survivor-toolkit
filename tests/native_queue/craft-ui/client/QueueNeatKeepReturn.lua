@@ -9,6 +9,7 @@ function M.start(player,state,ids,owner)
  assert(not run,'duplicate Neat keep return dispatch')
  assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat keep return output destination differs')
  local proof={outputMode='inventory',transfers={},order={}}
+ if Placement.activeKeptCase(ids.case)then proof.readerTrace=boundary();if isClient()then proof.outcomeTrace={}end end
  run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case),placed=Placement.activeKeptCase(ids.case)}
  for i,meta in ipairs(ids.toolMeta)do
   proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
@@ -43,6 +44,18 @@ local function record(action)
   run.records[action]=existing
   return existing
  end end
+end
+function M.serverState(value)
+ if not run or not run.placed or not isClient()or value.kind~='NC_ReturnPlacedItemAction'then return false end
+ local action=run.firstAction or ISTimedActionQueue.getTimedActionQueue(run.player).current
+ if not action or action.Type~='NC_ReturnPlacedItemAction'or action.item:getID()~=run.ids.placement.id
+  or value.player~=run.ids.playerId or value.transaction~=action.toolkitNativeTransaction
+  or value.kind~=action.toolkitNativeKind then return false end
+ local row={protocol=value.protocol,player=value.player,transaction=value.transaction,kind=value.kind,
+  token=value.token,state=value.state}
+ run.proof.outcomeTrace[#run.proof.outcomeTrace+1]=row
+ print('[CRAFT_UI_TEST] PLACED_OUTCOME '..require('QueueHealthEvents').encode({case=run.ids.case,receipt=row}))
+ return true
 end
 function M.event(action,stage,succeeded)
  if not run then return end
@@ -80,8 +93,8 @@ function M.event(action,stage,succeeded)
  end
  if action==run.reader then
   if stage=='starts'then run.proof.order[#run.proof.order+1]='reader' end
-  if run.moving then
-   local trace=run.proof.reading.trace;trace[stage]=trace[stage]+1
+  if run.moving or run.placed then
+   local trace=run.placed and run.proof.readerTrace or run.proof.reading.trace;trace[stage]=trace[stage]+1
    if stage=='performFinish'or stage=='stopFinish'then trace.succeeded=trace.succeeded and succeeded==true end
   end
   return
@@ -172,7 +185,7 @@ function M.tick(q,actions,boundaries)
  end
  if current then record(current)end
  if proof.click or proof.move then
-  if not isClient()then
+  if not isClient()or run.placed then
    proof.nativeRemoved=not run.player:getCharacterActions():contains(run.firstNative) and q:indexOf(run.firstAction)==-1
   end
   return run.reader
@@ -180,6 +193,15 @@ function M.tick(q,actions,boundaries)
  local r=current and run.records[current]
  if not r or r.role~='putback'or not current.action or not current:isStarted()or current:getJobDelta()<=0 then return end
  local transaction=current.transactionId or 0
+ if run.placed and isClient()then
+  local acknowledgements=PZSurvivorToolkit.ActionQueueAcknowledgements
+  local receipt=acknowledgements.capture(current)
+  if not receipt or acknowledgements.observe(current,receipt)~='started'then return end
+  assert(receipt.kind=='NC_ReturnPlacedItemAction'and receipt.transaction==current.toolkitNativeTransaction,
+   'Neat placed return native started receipt identity differs')
+  run.ack=receipt;transaction=receipt.transaction
+  proof.ack={kind=receipt.kind,transaction=receipt.transaction,token=receipt.token,started=true}
+ end
  if isClient()and not run.placed and(transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
  assert(current:getJobDelta()<1 and r.trace.performBegin==0 and r.trace.performFinish==0,
   'Neat keep intervention missed active native pre-perform transfer')
@@ -215,6 +237,15 @@ function M.tick(q,actions,boundaries)
    and Placement.matches(entry.worldOrigin,spec.pose),'Neat active placement escaped exact native origin')
   proof.placedRow={id=spec.id,kind='NC_ReturnPlacedItemAction',originalFloor=true,
    origin=assert(Placement.keptSnapshot(run.player,spec,true)).hint}
+  if Placement.slowActiveKeptCase(run.ids.case)then
+   local duration=current:getDuration()
+   -- Native allocation adjusts the authored duration for the actor's current state.
+   assert(Placement.timingMatches(run.player,current.item,spec)and duration==15 and current.maxTime>1,
+    'Neat slow placement changed native duration or real inputs (base='..tostring(duration)
+     ..', effective='..tostring(current.maxTime)..', weight='..tostring(current.item:getActualWeight())
+     ..', allThumbs='..tostring(run.player:hasTrait(CharacterTrait.ALL_THUMBS))..')')
+   proof.placedRow.nativeDuration=duration
+  end
  end
  proof.first={id=r.id,bag=r.bag};proof.transaction=transaction;proof.progress=current:getJobDelta()
  run.firstAction,run.firstNative=current,current.action
@@ -287,7 +318,7 @@ function M.tick(q,actions,boundaries)
   assert(proof.volume.pendingRetained,'Neat tail move disturbed the pending TV operation')
  end
  local gesture=proof.move or proof.click
- if isClient()then
+ if isClient()and not run.placed then
   assert(not gesture.pressCaptured and gesture.rejected and not gesture.releaseAccepted,
    'Neat keep submitted Host transfer cancellation was admitted')
   proof.nativeContinued=q.current==current and current.action==native and current:isStarted()
@@ -297,7 +328,7 @@ function M.tick(q,actions,boundaries)
    local Toolkit=PZSurvivorToolkit
    local contract,source=Toolkit.ActionQueueDefinitions.inspect(current)
    local decision=Toolkit.ActionQueuePolicy.evaluateCancel(q,current)
-   error('Neat keep safe SP row X was refused ('..tostring(decision.reason)..', '..tostring(source)
+   error('Neat keep safe row X was refused ('..tostring(decision.reason)..', '..tostring(source)
     ..', cancelOperation='..tostring(contract and contract.cancelOperation)..')')
   end
   proof.nativeRemoved=false
@@ -345,10 +376,20 @@ function M.finish()
     'Neat move did not naturally redispatch the same stock entry after reading')
   end
  end
- if run.placed and not isClient()then
+ if run.placed then
+  if isClient()then
+   local status=PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)
+   assert(status=='canceled'or status=='completed','Neat placed return lacks an exact native terminal outcome: '..tostring(status))
+   run.proof.serverOutcome=status
+  end
   local q=ISTimedActionQueue.getTimedActionQueue(run.player)
   assert(#q.queue==0 and not require('Neat_Crafting/NC_VanillaInputTransfer').isReturningInputs(run.player),
    'active kept placement inspected before Saw completion')
+  if run.proof.serverOutcome=='completed'then
+   assert(not run.state.root:getItemById(run.ids.placement.id)
+    and Placement.matches(Placement.pose(Placement.find(run.ids.placement.pose,run.ids.placement.id)),run.ids.placement.pose),
+    'Neat completed return did not preserve the exact world pose')
+  else
   local item=assert(run.state.root:getItemById(run.ids.placement.id))
   assert(Placement.keptSnapshot(run.player,run.ids.placement,true),'active kept placement hint lost before manual option')
   local menu=ISContextMenu.get(run.player:getPlayerNum(),20,20)
@@ -361,6 +402,7 @@ function M.finish()
   menu:setVisible(false)
   run.proof.manual={source='NC_ReturnToPlace.onFillInventoryObjectContextMenu',label='UI_NC_ReturnToOriginalPlace',
    id=item:getID(),enabled=true,callbackBound=true,afterSaw=true,dispatched=false}
+  end
  end
  for _,entry in ipairs(run.proof.transfers)do entry.pickup.seen=nil;entry.putback.seen=nil;if entry.redispatch then entry.redispatch.seen=nil end end
  return run.proof

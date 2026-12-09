@@ -216,6 +216,7 @@
   "UI_PZSurvivorToolkit_queue_dependent": "Protected: preparation, restoration or an unverified dependency/callback. Use the operation header cross when available.",
   "UI_PZSurvivorToolkit_queue_active": "This running action cannot be stopped independently. Native item transactions and craft callbacks must finish normally.",
   "UI_PZSurvivorToolkit_queue_starting": "Wait until this action has started. A finishing action cannot be cancelled.",
+  "UI_PZSurvivorToolkit_queue_canceling": "Canceling…",
   "UI_PZSurvivorToolkit_queue_stopping": "Waiting for the game to stop the current action.",
   "UI_PZSurvivorToolkit_queue_unavailable": "This action is no longer available.",
   "UI_PZSurvivorToolkit_queue_drag_tip": "Drag an operation with its preparation and returns. Move active reading down to resume it after the intervening actions, keeping saved pages. Drop work above reading or dismantling to interrupt them; building supports this in single-player. Use the mouse wheel to scroll.",

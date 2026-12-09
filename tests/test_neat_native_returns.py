@@ -133,6 +133,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPlacement(source.read_text())
 
+    def test_host_placed_keep_only_skips_exact_slot_on_confirmed_cancellation(self):
+        source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()
+        for outcome in ('canceled', 'completed', 'rejected', 'unknown'):
+            with self.subTest(outcome=outcome):
+                self.setUp()
+                self.lua.globals().adapterStopMaterializedPlacement(source, outcome)
+
     def test_exact_deferred_putback_survives_captured_tail_but_unrelated_activity_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), True)

@@ -183,6 +183,7 @@ local function request(command)
  end
 end
 Events.OnServerCommand.Add(function(module,command,value)
+ if module=='PZSurvivorToolkitActions'and command=='State'and config.keepReturnFixture.serverState(value)then return end
  if module=='PZSurvivorToolkitActions'and command=='State'and config.mergedFixture.isCase(case())
   and config.mergedFixture.serverState(value)then return end
  if module=='PZSurvivorToolkitActions'and command=='State'and value.kind=='ISHandcraftAction'and ids and failure()then
@@ -1415,7 +1416,7 @@ local function finish()
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=config.batchCancel.all(case()),returnWorker=stockReturnSeen}
   if ids.placement then
-   if Placement.retainedCase(case())then
+   if Placement.retainedCase(case(),getPlayer(),ids.placement)then
     assert(Placement.activeKeptCase(case())or not placementProgress,'Neat kept placed tool ran a native return')
     value.placementClient=assert(Placement.keptSnapshot(getPlayer(),ids.placement,true))
    elseif Placement.waitingCase(case())then

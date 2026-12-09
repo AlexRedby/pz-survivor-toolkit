@@ -21,7 +21,8 @@ PZSurvivorToolkit = {Settings = {actionQueue = function() return settings end}}
 ISTimedActionQueue = {queues = {}}
 isClient = function() return client end
 getSpecificPlayer = function(slot) return specific[slot] end
-getTimestampMs = function() return 100 end
+local now = 100
+getTimestampMs = function() return now end
 local root = ProjectRoot or '.'
 local Lifecycle = assert(loadfile(root .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua'))()
 PZSurvivorToolkit.ActionQueue = {}
@@ -300,4 +301,67 @@ do
     assert(ISTimedActionQueue.queues[actor]==replacement and replacement.current==head and #replacement.queue==1
         and replacement.queue[1]==head and replacement.generation==71,'detached sweep modified replacement queue')
 end
+-- Terminal outcomes for a server-owned action can race its local stop.
+-- The exact stopped native action must be gone before the tail can continue.
+local function acknowledgedStop(onSettle)
+    local queue, action, actor = fixture()
+    local captured = {state = "started"}
+    local actual = captured
+    PZSurvivorToolkit.ActionQueueAcknowledgements = {
+        capture = function(current) if current == action then return actual end end,
+        state = function(current, expected)
+            if current == action and expected == actual then return actual.state end
+        end,
+    }
+    client, now = true, 100
+    assert(not Lifecycle.prepareStop(queue, action, 'cancel', 'action', {guarded = true, startedReceipt = {}}))
+    captured.state = "completed"
+    assert(not Lifecycle.prepareStop(queue, action, 'cancel', 'action', {guarded = true, startedReceipt = captured}))
+    captured.state = "started"
+    prepare(queue, action, {startedReceipt = captured, cleanup = onSettle})
+    assert(Lifecycle.waitingForStopOutcome(queue, action))
+    assert(not Lifecycle.waitingForStopOutcome(queue, queue.queue[2]))
+    local function replaceReceipt() actual = {state = "canceled"} end
+    return queue, action, actor, captured, replaceReceipt
+end
+
+for _, expected in ipairs({"canceled", "completed", "rejected", "unknown"}) do
+    local settled, count, actor, replaceReceipt
+    q, a, actor, receipt, replaceReceipt = acknowledgedStop(function(action, outcome)
+        assert(action == a and q.queue[1] == a and q.queue[2])
+        settled, count = outcome, (count or 0) + 1
+    end)
+    assert(Lifecycle.pollStopOutcome(q, a) == "waiting")
+    if expected == "completed" then
+        -- Local perform can finish before a stop callback. Queue.onCompleted
+        -- records the native completion without retiring the receipt's head.
+        q.toolkitOutcomeWait.localCompleted = true
+        receipt.state = expected
+        assert(Lifecycle.pollStopOutcome(q, a) == "waiting")
+        actor.present[a.action] = nil
+    else
+        stopped(q, a)
+        assert(Lifecycle.pollStopOutcome(q, a) == "waiting")
+        if expected == "unknown" then
+            replaceReceipt()
+            assert(Lifecycle.pollStopOutcome(q, a) == "waiting", "foreign receipt settled the stop")
+            assert(not Lifecycle.takeStopCleanup(q, a), "missing receipt earned early cleanup")
+            now = now + 30000
+        else
+            receipt.state = expected
+        end
+    end
+    assert(Lifecycle.pollStopOutcome(q, a) == expected)
+    receipt.state = "canceled"
+    assert(Lifecycle.pollStopOutcome(q, a) == expected, "late terminal changed a completed decision")
+    local allowed, settle = Lifecycle.takeStopCleanup(q, a)
+    assert(allowed and settle)
+    settle(a); settle(a)
+    assert(settled == expected and count == 1 and not Lifecycle.waitingForStopOutcome(q, a))
+end
+q, a = acknowledgedStop()
+now = now + 30000
+assert(Lifecycle.pollStopOutcome(q, a) == "invalid" and not Lifecycle.takeStopCleanup(q, a),
+    "live native action must not be retired at timeout")
+Lifecycle.clearStop(q)
 print('Action queue terminal stop checks passed (ownership, exact baselines, native callback scope, reset, errors and one-shot cleanup).')

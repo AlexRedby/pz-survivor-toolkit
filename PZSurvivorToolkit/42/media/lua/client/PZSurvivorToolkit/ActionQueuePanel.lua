@@ -480,7 +480,10 @@ function Panel.drawRow(list, y, row, alt)
     if current and settlement and settlement.waitingForHandAuthority then
         waiting, outcome = settlement.waitingForHandAuthority(queue, action)
     end
-    if waiting then
+    local lifecycle = Toolkit.ActionQueueLifecycle
+    if current and lifecycle and lifecycle.waitingForStopOutcome and lifecycle.waitingForStopOutcome(queue, action) then
+        prefix = "[" .. getText("UI_PZSurvivorToolkit_queue_canceling") .. "] "
+    elseif waiting then
         local status = outcome == "unknown" and "outcome_unconfirmed" or "waiting_server"
         prefix = "[" .. getText("UI_PZSurvivorToolkit_queue_" .. status) .. "] "
     elseif current and action.action then

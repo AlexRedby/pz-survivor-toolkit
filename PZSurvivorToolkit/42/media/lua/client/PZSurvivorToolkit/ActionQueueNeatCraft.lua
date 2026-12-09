@@ -1214,7 +1214,7 @@ local function capturePlacedReturn()
     end
 end
 
-local function placedPutBack(action, wrappedStop, originalStop)
+local function placedPutBackBinding(action, wrappedStop, originalStop)
     local job, pending = ownedPutBack(action)
     if not job or not placementBindingsCurrent or getmetatable(action) ~= placedReturnClass
         or not placementBindingsCurrent() or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
@@ -1228,8 +1228,8 @@ local function placedPutBack(action, wrappedStop, originalStop)
             if action.stop ~= wrappedStop or originalStop ~= method then return end
         elseif action[name] ~= method then return end
     end
-    local item, origin = waitingPutBackItem(job, actor:getInventory(), entry, true)
-    if not origin or action.item ~= item or not action.sq
+    local origin = entry.worldOrigin
+    if type(origin) ~= "table" or not action.item or action.item:getID() ~= entry.itemId or not action.sq
         or action.sq ~= getCell():getGridSquare(origin.x, origin.y, origin.z)
         or action.xoffset ~= origin.offX or action.yoffset ~= origin.offY or action.zoffset ~= origin.offZ
         or action.ncRotX ~= origin.rotX or action.ncRotY ~= origin.rotY or action.rotation ~= origin.rotZ
@@ -1239,9 +1239,23 @@ local function placedPutBack(action, wrappedStop, originalStop)
     return job, pending
 end
 
-local function canStopPutBack(action)
+local function placedPutBack(action, wrappedStop, originalStop)
+    local job, pending = placedPutBackBinding(action, wrappedStop, originalStop)
+    if not pending then return end
+    local item, origin = waitingPutBackItem(job, action.character:getInventory(), pending.entry, true)
+    if origin and action.item == item then return job, pending end
+end
+
+local function startedPlacementReceipt(action)
+    if action.Type ~= placedReturnType then return end
+    local acknowledgements = Toolkit.ActionQueueAcknowledgements
+    local receipt = acknowledgements and acknowledgements.capture and acknowledgements.capture(action)
+    if receipt and receipt.kind == placedReturnType and receipt.state == "started" then return receipt end
+end
+
+local function canStopPutBack(action, receipt)
     local lifecycle = Toolkit.ActionQueueLifecycle
-    if isClient() or not action.action or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge()
+    if isClient() and not receipt or not action.action or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge()
         or action.Type == "ISInventoryTransferAction" and (action.transactionId ~= 0 or not action.started) then
         return false
     end
@@ -1252,7 +1266,8 @@ local function canStopPutBack(action)
 end
 
 local function inspectPutBack(action, context)
-    if not canStopPutBack(action) then
+    local receipt = isClient() and startedPlacementReceipt(action)
+    if not canStopPutBack(action, receipt) then
         return {cancelOperation = false, waitingOrder = false}
     end
     local placed = action.Type == placedReturnType
@@ -1276,7 +1291,9 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local policy = Toolkit.ActionQueuePolicy
     if not evaluateAdmission and (not decision or not decision.allowed or decision.first ~= 1 or decision.last ~= 1
         or not policy.editUnchanged(queue, decision.snapshot)) then return false end
-    if not action or queue.current ~= action or not canStopPutBack(action) then return false end
+    if not action or queue.current ~= action then return false end
+    local receipt = isClient() and startedPlacementReceipt(action)
+    if not canStopPutBack(action, receipt) then return false end
     local placed = action.Type == placedReturnType
     local validate = placed and placedPutBack or carriedPutBack
     local job, pending = validate(action)
@@ -1310,13 +1327,28 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local function release()
         if rawget(action, "stop") == wrappedStop then action.stop = ownStop end
     end
-    local function stillOwned(candidate)
-        local currentJob, currentPending = validate(candidate, wrappedStop, originalStop)
-        return not isClient() and (placed or candidate.transactionId == 0)
-            and currentJob == job and currentPending == pending
+    local validateStop = receipt and placedPutBackBinding or validate
+    local entry, item, square = pending.entry, action.item, action.sq
+    local origin
+    if receipt then
+        local saved = entry.worldOrigin
+        origin = {version = saved.version, extendedPlacement = saved.extendedPlacement,
+            ignoreRemoveSandbox = saved.ignoreRemoveSandbox, clearContainerOrigin = saved.clearContainerOrigin}
+        for _, key in ipairs(placementCoordinates) do origin[key] = saved[key] end
     end
-    local function settleStop(candidate)
+    local function stillOwned(candidate)
+        local currentJob, currentPending = validateStop(candidate, wrappedStop, originalStop)
+        return (not not receipt) == isClient() and (placed or candidate.transactionId == 0)
+            and currentJob == job and currentPending == pending and currentPending.entry == entry
+            and (not receipt or candidate.item == item and candidate.sq == square
+                and samePlacedOrigin(entry.worldOrigin, origin)
+                and entry.worldOrigin.clearContainerOrigin == origin.clearContainerOrigin)
+    end
+    local function settleStop(candidate, outcome)
         if not stillOwned(candidate) then return end
+        -- Placement can win on the server while the native local stop is
+        -- draining. Only a canceled receipt and a retained item earn Keep.
+        if receipt and (outcome ~= "canceled" or placedPutBack(candidate, wrappedStop, originalStop) ~= job) then return end
         -- Keep skips the entry and preserves the manual hint. Move leaves
         -- the exact entry at the worker's cursor for normal native admission.
         job.pending = nil
@@ -1326,7 +1358,7 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     end
     if not lifecycle.prepareStop(queue, action, "cancel", "action",
         {guarded = true, admit = evaluateAdmission and admit or nil,
-            validate = stillOwned, cleanup = settleStop, release = release}) then return false, denial end
+            startedReceipt = receipt or nil, validate = stillOwned, cleanup = settleStop, release = release}) then return false, denial end
     action.stop = wrappedStop
     action:forceStop()
     return true

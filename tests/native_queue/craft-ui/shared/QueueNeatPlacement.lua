@@ -6,10 +6,35 @@ end
 
 function Placement.movingCase(case)return case=='neat-move-pending-placed-tool'end
 
-function Placement.activeKeptCase(case)return case=='neat-keep-active-placed-tool'end
+function Placement.slowActiveKeptCase(case)return case=='neat-keep-active-placed-tool-slow'end
+function Placement.activeKeptCase(case)return case=='neat-keep-active-placed-tool'or Placement.slowActiveKeptCase(case)end
 
-function Placement.retainedCase(case)
- return Placement.keptCase(case)or Placement.activeKeptCase(case)and not isClient()and not isServer()
+local timingTraits={}
+function Placement.configureTiming(player,case)
+ if not Placement.slowActiveKeptCase(case)and not timingTraits[player]then return end
+ local traits=player:getCharacterTraits()
+ if Placement.slowActiveKeptCase(case)then
+  assert(isClient()or isServer(),'slow active placement is a Host-only fixture')
+  if not timingTraits[player]then timingTraits[player]={allThumbs=player:hasTrait(CharacterTrait.ALL_THUMBS),
+   dextrous=player:hasTrait(CharacterTrait.DEXTROUS)}end
+  traits:remove(CharacterTrait.DEXTROUS);traits:add(CharacterTrait.ALL_THUMBS)
+ elseif timingTraits[player]then
+  local previous=timingTraits[player];timingTraits[player]=nil
+  if not previous.allThumbs then traits:remove(CharacterTrait.ALL_THUMBS)end
+  if previous.dextrous then traits:add(CharacterTrait.DEXTROUS)end
+ end
+end
+function Placement.timingMatches(player,item,spec)
+ return not spec.timing or item and item:getActualWeight()==spec.timing.actualWeight
+  and player:hasTrait(CharacterTrait.ALL_THUMBS)==spec.timing.allThumbs
+  and player:hasTrait(CharacterTrait.DEXTROUS)==spec.timing.dextrous
+end
+
+function Placement.retainedCase(case,player,spec)
+ if Placement.keptCase(case)then return true end
+ if not Placement.activeKeptCase(case)then return false end
+ if not isClient()and not isServer()then return true end
+ return player and spec and Placement.keptSnapshot(player,spec)~=nil
 end
 
 function Placement.keptCase(case)return case=='neat-keep-pending-placed-tool'end
@@ -105,6 +130,7 @@ function Placement.prepare(player,case,kind)
  local world=assert(tool:getWorldItem())
  world:setExtendedPlacement(true);world:setIgnoreRemoveSandbox(true)
  local spec={id=tool:getID(),pose=assert(Placement.pose(tool))}
+ if Placement.slowActiveKeptCase(case)then spec.timing={actualWeight=tool:getActualWeight(),allThumbs=true,dextrous=false}end
  if isServer()then world:transmitCompleteItemToClients()end
  if case=='neat-placed-recovery'then
   local ballast=assert(instanceItem('Base.Log'))

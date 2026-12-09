@@ -80,6 +80,15 @@ assert(draw(header):find('[73%]',1,true)
     and not header.tooltip:find('queue_waiting_server',1,true)
     and not header.tooltip:find('queue_outcome_unconfirmed',1,true),
     'settled authority must restore progress without a projection refresh')
+PZSurvivorToolkit.ActionQueueLifecycle = {waitingForStopOutcome=function(actual, action)
+    assert(actual == queue and action == current)
+    return true
+end}
+assert(draw(header):find('[UI_PZSurvivorToolkit_queue_canceling] Current action',1,true)
+    and header.tooltip:find('queue_canceling',1,true)
+    and not draw(tail):find('queue_canceling',1,true),
+    'server stop status must stay on the live action')
+PZSurvivorToolkit.ActionQueueLifecycle = nil
 queue.current=nil
 previousReads=reads
 assert(not draw(header):find('queue_outcome_unconfirmed',1,true) and reads==previousReads,

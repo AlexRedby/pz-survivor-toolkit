@@ -92,6 +92,7 @@ end}
 local function project(name)
     if name == 'ActionQueue' then project('ActionQueueSettlement'); project('ActionQueueLifecycle'); project('ActionQueueAcknowledgements') end
  assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/' .. name .. '.lua'))() end
+assert(loadfile(ProjectRoot..'/tests/support/action_queue_source.lua'))()
 project('ActionQueueOperations'); project('ActionQueueDefinitions'); project('ActionQueueLabels'); project('ActionQueuePolicy'); project('ActionQueue'); project('ActionQueueWorld'); install()
 local operations, api = PZSurvivorToolkit.ActionQueueOperations, PZSurvivorToolkit.ActionQueue
 local q = ISTimedActionQueue.getTimedActionQueue(player)
@@ -324,4 +325,60 @@ local clearedGeneration=q.toolkitOperationGeneration
 for i=1,8 do q:tick() end
 assert(q.toolkitOperationGeneration==clearedGeneration,'idle after explicit clear invalidated ownership twice')
 print('Native empty ticks preserve generation; explicit empty clear revokes once.')
+-- Keep the real queue head until the exact native action has detached and a
+-- correlated outcome is available, or until a detached action has timed out.
+do
+    local lifecycle = PZSurvivorToolkit.ActionQueueLifecycle
+    local acknowledgements = PZSurvivorToolkit.ActionQueueAcknowledgements
+    local originalClient, timestamp = isClient, getTimestampMs
+    function player:pressedCancelAction() return false end
+    function player:isRunning() return false end
+    function player:isSprinting() return false end
+    function player:isAiming() return false end
+    for _, outcome in ipairs({'canceled', 'completed', 'unknown'}) do
+        reset()
+        local head, survivor = ordinary('acknowledged-stop'), ordinary('independent')
+        local receipt, now = {state = 'started'}, 100
+        local observed
+        isClient, getTimestampMs = function() return true end, function() return now end
+        PZSurvivorToolkit.ActionQueueAcknowledgements = setmetatable({
+            capture = function(action) if action == head then return receipt end end,
+            state = function(action, record)
+                if action == head and record == receipt then return receipt.state end
+            end,
+        }, {__index = acknowledgements})
+        local stop = head.stop
+        head.stop = function(action) return lifecycle.runStop(action, stop) end
+        assert(lifecycle.prepareStop(q, head, 'cancel', 'action', {guarded = true, startedReceipt = receipt,
+            cleanup = function(action, state)
+                assert(not observed and action == head and q.queue[2] == survivor)
+                observed = state
+            end}))
+        if outcome == 'completed' then
+            -- Native perform wins locally as well as on the server. Queue must
+            -- wait for the real completion callback and detach the old head.
+            receipt.state = 'completed'
+            head.action.done = true
+        else
+            head:forceStop()
+        end
+        q:tick()
+        assert(q.current == head and not observed)
+        frame()
+        if outcome ~= 'completed' then
+            assert(q.current == head and not observed and not player.actions[head.action])
+            if outcome == 'unknown' then now = now + 30000 else receipt.state = 'canceled' end
+            q:tick()
+        end
+        assert(observed == outcome and q.current == survivor and #q.queue == 1
+            and not q.toolkitCancel and not q.toolkitOutcomeWait)
+        receipt.state = 'completed'
+        q:tick()
+        assert(observed == outcome and q.current == survivor)
+        frame(); finish()
+        assert(completed[#completed] == 'independent' and #q.queue == 0)
+    end
+    PZSurvivorToolkit.ActionQueueAcknowledgements = acknowledgements
+    isClient, getTimestampMs = originalClient, timestamp
+end
 if TestCoverage then TestCoverage('source-contract','passed')end

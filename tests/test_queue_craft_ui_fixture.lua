@@ -1,9 +1,5 @@
-local nativeRequire=require
-require=function(module)
- if module=='QueueCookEvolvedFixture'or module=='QueueNeatPlacement'then return assert(loadfile(ProjectRoot..'/tests/native_queue/craft-ui/shared/'..module..'.lua'))()end
- return nativeRequire(module)
-end
-local Fixture=assert(loadfile(ProjectRoot..'/tests/native_queue/craft-ui/shared/QueueCraftUIFixture.lua'))()
+package.path=ProjectRoot..'/tests/native_queue/craft-ui/shared/?.lua;'..package.path
+local Fixture=require 'QueueCraftUIFixture'
 instanceof=function(item,class)return class=='InventoryContainer'and item.bag end
 local makeItem
 local nextId=1000

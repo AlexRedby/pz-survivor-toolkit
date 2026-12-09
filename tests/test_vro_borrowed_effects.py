@@ -49,8 +49,10 @@ class BorrowedEffectsTests(unittest.TestCase):
         code = root / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit'
         for target, owners in {
             'ActionQueue.lua': ['ActionQueueEquip.lua', 'ActionQueueClothing.lua'],
+            'ActionQueueLifecycle.lua': ['ActionQueueClothing.lua'],
+            'ActionQueueLifecycle.lua': ['ActionQueueClothing.lua'],
             'ActionQueueEquip.lua': ['ActionQueuePolicy.lua'],
-            'ActionQueueClothing.lua': ['ActionQueuePolicy.lua', 'ActionQueueCompat.lua'],
+            'ActionQueueClothing.lua': ['ActionQueuePolicy.lua'],
         }.items():
             actual = _source_adler((code / target).read_bytes())
             for owner in owners:

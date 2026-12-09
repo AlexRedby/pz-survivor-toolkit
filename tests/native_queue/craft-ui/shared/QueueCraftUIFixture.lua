@@ -119,11 +119,12 @@ function Fixture.prepare(player,case,previous,cancelPending)
   Channel.cleanup(previous)
   Shelf.cleanup(previous)
   if previous.cleanupWorldSources then cleanupMergedWorld(previous)else World.cleanup(previous)end
-  if previous.placement and not Placement.retainedCase(previous.case)then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
+  if previous.placement and previous.verifiedPlacementPose then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
   end
  end
+ Placement.configureTiming(player,case)
  if merged(case)then return require('QueueNeatMergedFixture').prepare(player,case)end
  if sandwich(case)then return require('QueueCookSandwichFixture').prepare(player,case)end
  if Evolved.isCase(case)then return Evolved.prepare(player,case,cancelPending)end
@@ -193,12 +194,14 @@ function Fixture.descriptor(state)
  local value={case=state.case,materials=state.materials,bags=state.bags,toolMeta=state.toolMeta,
   book=state.book,baselineOutputIds=state.baselineOutputIds,placement=state.placement,activeBook=state.activeBook,
   reading=state.reading,shelf=state.shelfSpec,volume=state.volume,channel=state.channel,materialSource=state.materialSource,worldSources=state.worldSources,fluidInput=state.fluidInput}
+ if Placement.activeKeptCase(state.case)then value.playerId=state.player:getOnlineID()end
  if failure(state.case)then
   value.materialMeta=state.materialMeta;value.sparePlanks=state.sparePlanks;value.playerId=state.player:getOnlineID()
  end
  return value
 end
 function Fixture.resolve(player,ids)
+ Placement.configureTiming(player,ids.case)
  if merged(ids.case)then return require('QueueNeatMergedFixture').resolve(player,ids)end
  if sandwich(ids.case)then return require('QueueCookSandwichFixture').resolve(player,ids)end
  if Evolved.isCase(ids.case)then return Evolved.resolve(player,ids)end
@@ -327,7 +330,11 @@ function Fixture.verify(state)
   if not bag or not instanceof(bag,'InventoryContainer')or bag:getContainer()~=root or count(root,bag:getID())~=1 then
    return nil,'UI exact source changed'
   end
-  if state.placement and meta.id==state.placement.id and Placement.retainedCase(state.case)then
+  if state.placement and meta.id==state.placement.id then
+   local actual=tool or Placement.find(state.placement.pose,meta.id)
+   if not Placement.timingMatches(state.player,actual,state.placement)then return nil,'Neat placement native timing inputs changed'end
+  end
+  if state.placement and meta.id==state.placement.id and Placement.retainedCase(state.case,state.player,state.placement)then
    placementResult=Placement.keptSnapshot(state.player,state.placement)
    if not placementResult or not unchanged(tool,meta)or count(root,meta.id)~=1 then return nil,'Neat kept placed tool identity or hint differs'end
    rootTools[#rootTools+1]=metadata(tool)
