@@ -317,9 +317,27 @@ category.free = 0
 assert(D.plan(pane, {food, tool}, w.target).accepted[food] == fallback, 'fallback remains available when matching stores are full')
 -- Moving contents cannot manufacture an exact-match preference for their origin.
 local origin, destination = w.container(), w.container()
-local moving = w.item('Moving', 1, nil, origin); origin.values = {moving}
+local moving = w.item('Moving', 1, 'Parts', origin); origin.values = {moving}
+for _, order in ipairs({{origin, destination}, {destination, origin}}) do
+    w.nearby(unpack(order))
+    local drag = w.drag({moving}, nil, pane)
+    drag:update()
+    assert(not drag.itemNotOK[moving], 'preview must allow another equally suitable container in either order')
+    w.queued = {}
+    pane:transferItemsByWeight({moving}, w.target)
+    assert(#w.queued == 1 and w.queued[1].source == origin and w.queued[1].destination == destination,
+        'the executed transfer must use the other container in either order')
+end
+ISMouseDrag.dragging = nil
+w.nearby(origin)
+assert(not D.plan(pane, {moving}, w.target).accepted[moving], 'the source alone cannot accept a transfer')
+origin.values[2] = w.item('Moving', 1, 'Parts', origin)
+destination.values = {w.item('OtherPart', 1, 'Parts', destination)}
 w.nearby(destination, origin)
-assert(D.plan(pane, {moving}, w.target).accepted[moving] == destination)
+assert(not D.plan(pane, {moving}, w.target).accepted[moving], 'an exact source match outranks another category match')
+destination.values[1] = w.item('Moving', 1, 'Parts', destination)
+w.nearby(origin, destination)
+assert(D.plan(pane, {moving}, w.target).accepted[moving] == destination, 'another exact match can replace a tied source')
 
 PZSurvivorToolkit.ItemRetention.isRetained = function(x) return x.stuck end
 local stuck, ordinary, favorite = w.item('Stack', 2), w.item('Other', 1), w.item('Favorite', 1)

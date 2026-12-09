@@ -106,19 +106,25 @@ function Deposit.plan(pane, items, target)
     end
     for _, item in ipairs(ordered) do
         local fullType, category = item:getFullType(), Category.get(item)
+        local source = item:getContainer()
         local destination
         for pass = 1, 3 do
+            local sourceFits = false
             for _, record in ipairs(nearby) do
                 if (pass == 3 or pass == 1 and record.types[fullType]
                     or pass == 2 and category and record.categories[category])
                     and room(record.container, player, item, record.reserved) then
-                    destination = record
-                    break
+                    if record.container ~= source then
+                        destination = record
+                        break
+                    end
+                    sourceFits = true
                 end
             end
-            if destination then break end
+            -- Keep a suitable source if this priority has no other destination.
+            if destination or sourceFits then break end
         end
-        if destination and destination.container ~= item:getContainer() then
+        if destination then
             local container = destination.container
             if not result.groups[container] then
                 result.groups[container] = {}
