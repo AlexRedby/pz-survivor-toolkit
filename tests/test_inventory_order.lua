@@ -1,6 +1,7 @@
 -- The normal classification hook owns retention ordering even without BC,
 -- tags or inventory filters. Exercise the actual grouping/order/row helpers.
-package.path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/?.lua;'..package.path
+local luaRoot=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/'
+package.path=luaRoot..'client/?.lua;'..luaRoot..'shared/?.lua;'..package.path
 local callbacks={}
 -- CleanUI invokes subscribers immediately while mods are still loading.
 CleanUI_RegisterInventoryUiToggleCallback=function(fn)callbacks.toggle=fn;fn()end

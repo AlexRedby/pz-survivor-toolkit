@@ -34,7 +34,8 @@ require = function(name)
         or name == "PZSurvivorToolkit/ItemMediaTags" or name == "PZSurvivorToolkit/ItemCategories"
         or name == "PZSurvivorToolkit/ItemCategoryRules" or name == "PZSurvivorToolkit/ItemCategoryData"
         or name == "PZSurvivorToolkit/LegacyItemCategories"
-        or name == "PZSurvivorToolkit/InventoryMembership" or name == "PZSurvivorToolkit/ItemTagProperties" then
+        or name == "PZSurvivorToolkit/InventoryMembership" or name == "PZSurvivorToolkit/InventorySelectionItems"
+        or name == "PZSurvivorToolkit/ItemTagProperties" then
         local module = dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/shared/" .. name .. ".lua")
         if name == "PZSurvivorToolkit/ItemTags" then
             local forItem, newContext = module.forItem, module.newProjectionContext
@@ -563,6 +564,7 @@ print('Saved inventory filters share combined-rule application and detached rule
 local originalGroups=groups
 local mixed={name='mixed',cat='foodNonPerishable_candySnack',items={candy,candy,sunflower},
     count=3,weight=2,matchesSearch=true,equipped=true,cleanUIWeightKnown=true,cleanUIWeightText='2',
+    _cleanUICategoryTextCache={value='old'},cleanUIWeightNeedsFinalExact=true,
     firstItem=candy,cleanUIDisplayItem=candy,cleanUITooltipWeightKnown=true}
 groups={mixed,{name='full',cat='farmingSeed',items={fullPacket,fullPacket},matchesSearch=true},
     {name='empty',cat='farmingSeed',items={emptyPacket,emptyPacket},matchesSearch=true}}
@@ -576,7 +578,8 @@ assert(#pane.itemslist==2 and shown~=mixed and shown.items[1]==sunflower and sho
 assert(shown.count==2 and shown.realCount==1 and shown.weight==1 and shown.equippedWeight==0.5,
     'partial stack retained unfiltered count/weight')
 assert(shown.firstItem==sunflower and shown.cleanUIDisplayItem==sunflower and not shown.cleanUIWeightText
-    and not shown.cleanUITooltipWeightKnown,'partial stack retained cached hidden header or weight')
+    and not shown.cleanUITooltipWeightKnown and not shown.cleanUIWeightNeedsFinalExact
+    and not shown._cleanUICategoryTextCache,'partial stack retained cached hidden header or weight')
 assert(pane.selected[1]==shown and not pane.toolkitVisibleItems[candy] and not pane.toolkitVisibleItems[emptyPacket],
     'mixed-stack selection or item visibility included rejected items')
 pane:transferItemsByWeight({candy,sunflower,fullPacket,emptyPacket},source)
@@ -601,7 +604,8 @@ assert(#pane.itemslist==0,'item filter reused stale food category')
 sunflower.category='foodNonPerishable_candySnack'
 mixed.cleanUILargeStackOptimized,mixed.cleanUIFirstActualIndex,mixed.items=true,1,{candy,sunflower}
 pane.toolkitTagRule={mode='all',include={'seed'},exclude={}};pane:restoreSelection({})
-assert(#pane.itemslist[1].items==1 and pane.itemslist[1].items[1]==sunflower and pane.itemslist[1].count==2,
+assert(#pane.itemslist[1].items==1 and pane.itemslist[1].items[1]==sunflower and pane.itemslist[1].count==2
+    and pane.itemslist[1].cleanUILargeStackOptimized and pane.itemslist[1].cleanUIFirstActualIndex==1,
     'CleanUI virtual header gained a duplicate or lost matching item')
 pane.toolkitTagRule=nil;pane:restoreSelection({})
 assert(pane.itemslist[1]==mixed and #mixed.items==2,'clear did not restore original virtual stack')
@@ -803,6 +807,7 @@ do
     end
     local clientModules = {}
     env.require = function(name)
+        if name=='PZSurvivorToolkit/InventorySelectionItems' then return require(name) end
         if name=='PZSurvivorToolkit/InventoryClasses' then
             return {panes=function(install) install(paneClass) end,onToggle=function() end}
         end
@@ -926,7 +931,7 @@ do
             isGamePaused=function() return false end,CleanUI_getTransferMethod=function() return '1' end}, {__index=_G})
         local clientModules={}
         env.require=function(name)
-            if name=='PZSurvivorToolkit/InventoryMembership' then
+            if name=='PZSurvivorToolkit/InventoryMembership' or name=='PZSurvivorToolkit/InventorySelectionItems' then
                 return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')
             end
             if name=='PZSurvivorToolkit/InventoryClasses' then

@@ -350,7 +350,7 @@ class ModIntegrations(unittest.TestCase):
         self.lock_sources()
         args, requested = self.configure(['CleanUI'])
         self.assertEqual({'test_inventory_tags.lua', 'test_inventory_filter.lua', 'test_inventory_search.lua',
-                          'test_inventory_layout.lua', 'test_inventory_interaction.lua',
+                          'test_inventory_layout.lua', 'test_inventory_interaction.lua', 'test_inventory_category_groups.lua',
                           'test_inventory_transfer_operations.lua', 'test_container_configuration_menus.lua',
                           'test_smart_deposit.lua', 'test_inventory_refresh.lua', 'test_bc_inventory_classes.lua',
                           'test_warehouse_workload_affinity.lua'}, requested)
@@ -363,6 +363,8 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual('BC page customizer', page['NativeBCPageCustomizerSource'])
         self.assertEqual(clean / 'ISUI/ISInventoryPane.lua',
                          args.integration_sources['test_inventory_filter.lua']['CleanUIInventoryPaneSource'])
+        self.assertEqual({'CleanUIInventoryPaneSource': 'CleanUI pane'},
+                         self.bound(args, 'test_inventory_category_groups.lua'))
         self.assertEqual(self.game / 'media/lua', args.native_action_root)
         self.assertEqual(self.game / 'media/lua/client/ISUI/ISInventoryPane.lua', args.native_inventory_pane)
 

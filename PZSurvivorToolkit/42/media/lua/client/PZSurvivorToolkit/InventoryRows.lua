@@ -1,4 +1,29 @@
 local Rows = {}
+local SelectionItems = require "PZSurvivorToolkit/InventorySelectionItems"
+
+-- Members is a new array of physical items owned by the projected row.
+function Rows.projectStack(source, members, first, category)
+    local row = {}
+    for key, value in pairs(source) do row[key] = value end
+    local representative = members[1]
+    row.items, row.cat = members, category
+    row.firstItem, row.cleanUIDisplayItem = representative, representative
+    row.realCount, row.count, row.weight, row.equippedWeight = #members, #members + 1, 0, 0
+    for _, item in ipairs(members) do
+        row.weight = row.weight + item:getUnequippedWeight()
+        if source.equipped then row.equippedWeight = row.equippedWeight + item:getEquippedWeight() end
+    end
+    -- Stock CleanUI uses the optimization flag to decide whether to skip a
+    -- physical dummy header. Other clean layouts also expose the explicit index.
+    local virtual = first == 1
+    row.cleanUIFirstActualIndex, row.cleanUILargeStackOptimized = virtual and 1 or 2, virtual
+    if not virtual then table.insert(members, 1, representative) end
+    row.cleanUIStackCountSuffix = " (" .. row.realCount .. ")"
+    row.cleanUIWeightText, row.cleanUITooltipWeight, row._cleanUICategoryTextCache = nil, nil, nil
+    row.cleanUIWeightKnown, row.cleanUITooltipWeightKnown = false, false
+    row.cleanUIWeightNeedsFinalExact = false
+    return row
+end
 
 -- Refresh decorators reorder stacks before render rebuilds pane.items. Both
 -- selection and its Shift anchor must use the rows the next render will expose.
@@ -10,7 +35,7 @@ local function visit(pane, accept)
             if accept(row, group, true) then return end
             row = row + 1
             if group.items and not pane.collapsed[group.name] then
-                local first = group.cleanUIFirstActualIndex or 2
+                local first = SelectionItems.firstActual(group)
                 local last = math.min(#group.items, first + limit - 1)
                 for index = first, last do
                     if accept(row, group.items[index], false) then return end

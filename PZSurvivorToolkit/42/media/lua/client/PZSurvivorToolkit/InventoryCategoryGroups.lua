@@ -3,33 +3,8 @@
 local Groups = {}
 local Tags = require "PZSurvivorToolkit/ItemTags"
 local Retention = require "PZSurvivorToolkit/ItemRetention"
-
-local function firstActual(group)
-    if group.cleanUIFirstActualIndex then return group.cleanUIFirstActualIndex end
-    if group.cleanUILargeStackOptimized then return 1 end
-    return #group.items > 1 and group.items[1] == group.items[2] and 2 or 1
-end
-
-local function project(source, items, category, first, key)
-    local row = {}
-    for key, value in pairs(source) do row[key] = value end
-    row.items, row.cat = {}, category
-    row.toolkitCategoryBaseName = source.toolkitCategoryBaseName or source.name
-    row.name = (source.name or '')..string.char(31)..(key or category)
-    row.firstItem, row.cleanUIDisplayItem = items[1], items[1]
-    row.realCount, row.count, row.weight, row.equippedWeight = #items, #items + 1, 0, 0
-    row.cleanUIFirstActualIndex, row.cleanUILargeStackOptimized = first, false
-    row.cleanUIStackCountSuffix = ' ('..#items..')'
-    row.cleanUIWeightText, row.cleanUITooltipWeight, row._cleanUICategoryTextCache = nil, nil, nil
-    row.cleanUIWeightKnown, row.cleanUITooltipWeightKnown = false, false
-    if first == 2 then row.items[1] = items[1] end
-    for _, item in ipairs(items) do
-        row.items[#row.items + 1] = item
-        row.weight = row.weight + item:getUnequippedWeight()
-        if source.equipped then row.equippedWeight = row.equippedWeight + item:getEquippedWeight() end
-    end
-    return row
-end
+local Rows = require "PZSurvivorToolkit/InventoryRows"
+local firstActual = require("PZSurvivorToolkit/InventorySelectionItems").firstActual
 
 function Groups.split(pane, saved)
     local source = pane.itemslist
@@ -80,7 +55,9 @@ function Groups.split(pane, saved)
                 local selected = saved and (selectedGroups and selectedGroups[group.name]
                     or not selectedSplit and saved[group.items[1]] == 'group')
                 for _, key in ipairs(order) do
-                    local row = project(group, buckets[key], categories[key], first, rowKey(key))
+                    local row = Rows.projectStack(group, buckets[key], first, categories[key])
+                    row.toolkitCategoryBaseName = group.toolkitCategoryBaseName or group.name
+                    row.name = (group.name or '')..string.char(31)..rowKey(key)
                     if pane.collapsed and pane.collapsed[row.name] == nil then
                         local collapsed = pane.collapsed[group.name]
                         pane.collapsed[row.name] = collapsed ~= false

@@ -1,5 +1,7 @@
 local InventoryClasses = require "PZSurvivorToolkit/InventoryClasses"
 local Selection = require "PZSurvivorToolkit/InventorySelection"
+local SelectionItems = require "PZSurvivorToolkit/InventorySelectionItems"
+local Rows = require "PZSurvivorToolkit/InventoryRows"
 local Membership = require "PZSurvivorToolkit/InventoryMembership"
 local Categories = require "PZSurvivorToolkit/ItemCategories"
 local Search = require "PZSurvivorToolkit/InventorySearch"
@@ -65,7 +67,7 @@ end
 
 local function filterGroup(group, accepts)
     local items = {}
-    local first = group.cleanUIFirstActualIndex or (group.cleanUILargeStackOptimized and 1 or 2)
+    local first = SelectionItems.firstActual(group)
     for index = first, #group.items do
         local item = group.items[index]
         if accepts(item) then
@@ -74,23 +76,7 @@ local function filterGroup(group, accepts)
     end
     if #items == 0 then return end
     if #items == #group.items - first + 1 then return group end
-    -- Native rows duplicate the header; CleanUI can keep a virtual header instead.
-    local copy = {}
-    for key, value in pairs(group) do copy[key] = value end
-    local weight, equippedWeight = 0, 0
-    for _, item in ipairs(items) do
-        weight = weight + item:getUnequippedWeight()
-        if group.equipped then equippedWeight = equippedWeight + item:getEquippedWeight() end
-    end
-    copy.firstItem, copy.cleanUIDisplayItem = items[1], items[1]
-    copy.cat = items[1]:getDisplayCategory() or items[1]:getCategory()
-    copy.realCount, copy.count, copy.weight, copy.equippedWeight = #items, #items + 1, weight, equippedWeight
-    copy.cleanUIStackCountSuffix = " (" .. #items .. ")"
-    copy.cleanUIWeightText, copy.cleanUITooltipWeight = nil, nil
-    copy.cleanUITooltipWeightKnown = false
-    if first == 2 then table.insert(items, 1, items[1]) end
-    copy.items = items
-    return copy
+    return Rows.projectStack(group, items, first, items[1]:getDisplayCategory() or items[1]:getCategory())
 end
 
 local function filterItems(pane)

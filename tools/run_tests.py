@@ -233,6 +233,7 @@ SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',
  'test_food_goal_labels.lua': ('source-contract',),
  'test_functional_food_roles.lua': ('native-additive-flags',),
  'test_inventory_button_checks.lua': ('native-ui-element-setters',),
+ 'test_inventory_category_groups.lua': ('native-stack-consumers', 'cleanui-stack-consumers'),
  'test_inventory_freshness.lua': ('better-containers-freshness-parity',),
  'test_inventory_refresh.lua': ('native-page',
                                 'bc-proximity',
@@ -413,7 +414,8 @@ def configure_test_sources(lua, name, args):
         lua.globals().NativeInventoryContextMenuSource = args.native_inventory_context_menu.read_text(encoding="utf-8")
         if name == "test_quantity_transfers.lua":
             lua.globals().NativeTextBoxSource = (args.native_inventory_context_menu.parent / "ISTextBox.lua").read_text(encoding="utf-8")
-    if name in ("test_inventory_tags.lua", "test_inventory_filter.lua", "test_inventory_layout.lua", "test_inventory_interaction.lua") and args.native_inventory_pane:
+    if name in ("test_inventory_tags.lua", "test_inventory_filter.lua", "test_inventory_layout.lua",
+                "test_inventory_interaction.lua", "test_inventory_category_groups.lua") and args.native_inventory_pane:
         lua.globals().NativeInventoryPaneSource = args.native_inventory_pane.read_text(encoding="utf-8")
     return inputs
 

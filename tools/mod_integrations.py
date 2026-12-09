@@ -190,6 +190,7 @@ INTEGRATIONS = {
             'test_action_queue_firearm_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
             'test_inventory_tags.lua': (CLEAN_PANE,),
+            'test_inventory_category_groups.lua': (CLEAN_PANE,),
             'test_inventory_filter.lua': (CLEAN_PANE, Source('CleanUIInventoryTransferHandlerSource',
                                                           'ISUI/ISInventoryPageTransferHandler.lua', optional=True)),
             'test_inventory_search.lua': (CLEAN_PANE,),
@@ -210,7 +211,8 @@ INTEGRATIONS = {
         },
         'game_inputs': {
             **{test: ('native_inventory_pane',) for test in ('test_inventory_tags.lua', 'test_inventory_filter.lua',
-                                                           'test_inventory_layout.lua', 'test_inventory_interaction.lua')},
+                                                           'test_inventory_layout.lua', 'test_inventory_interaction.lua',
+                                                           'test_inventory_category_groups.lua')},
             **{test: ('native_action_root',) for test in ('test_inventory_transfer_operations.lua',
                                                         'test_container_configuration_menus.lua', 'test_smart_deposit.lua',
                                                         'test_inventory_refresh.lua', 'test_warehouse_workload_affinity.lua')},

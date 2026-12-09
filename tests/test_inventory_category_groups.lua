@@ -1,4 +1,5 @@
-package.path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/?.lua;'..package.path
+package.path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/?.lua;'
+ ..ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/?.lua;'..package.path
 local tagMode=false
 local contexts, projectionContext = 0
 local fakeTags={enabled=function()return tagMode end,
@@ -22,9 +23,64 @@ local function item(category,weight)
   getUnequippedWeight=function()return weight end,getEquippedWeight=function()return weight/2 end}
 end
 local a,b,c=item('a',1),item('b',3),item('a',2)
+-- CleanUI's selector reads the optimization flag, not Toolkit's first-index
+-- metadata. Model that contract even when upstream sources are unavailable.
+local function fallbackActualItems(clean)
+ return function(items)
+  local result,seen={},{}
+  local function add(value)
+   if value and not seen[value]then result[#result+1]=value;seen[value]=true end
+  end
+  for _,value in ipairs(items)do
+   if instanceof(value,'InventoryItem')then add(value)
+   else
+    local first=clean and value.cleanUILargeStackOptimized and 1 or 2
+    for index=first,#value.items do add(value.items[index])end
+   end
+  end
+  return result
+ end
+end
+local selectors={{name='native fallback',actual=fallbackActualItems(false)},
+ {name='CleanUI fallback',actual=fallbackActualItems(true),clean=true}}
+local function sourceSelector(source,clean)
+ source=source:gsub('\r','')
+ local marker='function ISInventoryPane.getActualItems('
+ local first=assert(source:find(marker,1,true),'upstream stack selector missing')
+ local last=source:find('\nfunction ',first+#marker,true)or #source+1
+ local helper=''
+ if clean then
+  local start=source:find('local function CleanUI_getStackActualStartIndex(',1,true)
+  if start then
+   local finish=assert(source:find('\nend',start,true),'upstream stack-index helper missing end')
+   helper=source:sub(start,finish+3)..'\n'
+  end
+ end
+ local env=setmetatable({ISInventoryPane={}},{__index=_G})
+ local chunk=assert(loadstring(helper..source:sub(first,last-1),'upstream stack selector'))
+ setfenv(chunk,env);chunk()
+ return env.ISInventoryPane.getActualItems
+end
+for _,input in ipairs({{name='native',source=NativeInventoryPaneSource},
+ {name='cleanui',source=CleanUIInventoryPaneSource,clean=true}})do
+ if input.source then
+  selectors[#selectors+1]={name=input.name..' source',actual=sourceSelector(input.source,input.clean),
+   clean=input.clean,check=input.name..'-stack-consumers'}
+ elseif TestCoverage then
+  TestCoverage(input.name..'-stack-consumers','skipped','Pass native/CleanUI inventory pane sources to check the upstream selector.')
+ end
+end
+local function assertActual(selector,selected,expected)
+ local actual=selector.actual(selected)
+ assert(#actual==#expected,selector.name..' lost or duplicated physical items after stack projection')
+ for index,value in ipairs(expected)do
+  assert(actual[index]==value,selector.name..' changed physical stack membership after projection')
+ end
+end
 local function source(headerless)
  return {name='Same display name',items=headerless and {a,b,c} or {a,a,b,c},cat='a',equipped=true,
-  cleanUIFirstActualIndex=headerless and 1 or 2,_cleanUICategoryTextCache={value='stale'},
+  cleanUIFirstActualIndex=headerless and 1 or 2,cleanUILargeStackOptimized=headerless,
+  _cleanUICategoryTextCache={value='stale'},
   cleanUIWeightText='stale',matchesSearch=true}
 end
 for _,headerless in ipairs({false,true})do
@@ -38,6 +94,18 @@ for _,headerless in ipairs({false,true})do
  assert(first.equippedWeight==1.5 and second.equippedWeight==1.5 and first.matchesSearch)
  assert(first.items[headerless and 1 or 2]==a and second.items[headerless and 1 or 2]==b)
  assert(first.cleanUIFirstActualIndex==(headerless and 1 or 2) and not first._cleanUICategoryTextCache)
+ assert(first.cleanUILargeStackOptimized==headerless and second.cleanUILargeStackOptimized==headerless,
+  'projection disagrees with CleanUI about virtual versus physical stack headers')
+ assert(#first.items==(headerless and 2 or 3)and #second.items==(headerless and 1 or 2),
+  'projection changed the physical header layout')
+ for _,selector in ipairs(selectors)do
+  if selector.clean or not headerless then
+   assertActual(selector,{first},{a,c})
+   assertActual(selector,{second},{b})
+   assertActual(selector,{first,second},{a,c,b})
+   assertActual(selector,{a,first,c,second,b},{a,c,b})
+  end
+ end
  assert(not pane.collapsed[first.name] and not pane.collapsed[second.name],'collapse state was not inherited')
  Rows.restoreSelection(pane,saved)
  local secondHeader=4
@@ -70,6 +138,9 @@ for _,headerless in ipairs({false,true})do
  selectedCount=0
  for _,selected in pairs(pane.selected)do selectedCount=selectedCount+1;assert(selected.cat=='a')end
  assert(selectedCount==1,'ordinary UI header marker widened a previously split category row')
+end
+for _,selector in ipairs(selectors)do
+ if selector.check and TestCoverage then TestCoverage(selector.check,'passed')end
 end
 print('InventoryCategoryGroups: native/headerless mixed categories, weights, whole/child selection, Shift anchors and bounded projection passed.')
 

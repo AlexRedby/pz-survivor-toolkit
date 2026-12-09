@@ -1,4 +1,5 @@
 local Retention = require "PZSurvivorToolkit/ItemRetention"
+local SelectionItems = require "PZSurvivorToolkit/InventorySelectionItems"
 local Inventory = {}
 
 function Inventory.invalidate(pane)
@@ -11,7 +12,7 @@ local function retainedSet(pane, row)
     local saved = cache and cache[row]
     if saved and saved.items == row.items and saved.count == #row.items then return saved.set end
     local set = false
-    local first = row.cleanUILargeStackOptimized and 1 or row.cleanUIFirstActualIndex or 2
+    local first = SelectionItems.firstActual(row)
     for index = first, #row.items do
         local item = row.items[index]
         if Retention.isRetained(item) then

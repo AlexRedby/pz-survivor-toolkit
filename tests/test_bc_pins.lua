@@ -120,6 +120,9 @@ local function setup(active)
         if name == 'PZSurvivorToolkit' then return env.PZSurvivorToolkit end
         if name == 'ISUI/ISInventoryPane' or name == 'ISUI/ISInventoryPage' then return {} end
         if name == 'PZSurvivorToolkit/InventoryPresentation' then return assert(w.presentation) end
+        if name == 'PZSurvivorToolkit/InventorySelectionItems' then
+            return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/' .. name .. '.lua')
+        end
         if name == 'PZSurvivorToolkit/InventoryClasses' then
             if not classes then local chunk = assert(loadfile(classesPath)); setfenv(chunk, env); classes = chunk() end
             return classes

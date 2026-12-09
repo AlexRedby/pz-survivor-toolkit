@@ -2,6 +2,7 @@ local root = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/'
 package.loaded['PZSurvivorToolkit/ItemAccess'] = dofile(root .. 'shared/PZSurvivorToolkit/ItemAccess.lua')
 local R = dofile(root .. 'shared/PZSurvivorToolkit/ItemRetention.lua')
 package.loaded['PZSurvivorToolkit/ItemRetention'] = R
+package.loaded['PZSurvivorToolkit/InventorySelectionItems'] = dofile(root .. 'shared/PZSurvivorToolkit/InventorySelectionItems.lua')
 local View = dofile(root .. 'client/PZSurvivorToolkit/InventoryRetention.lua')
 local function item(data)
     return {hasModData=function() return next(data) ~= nil end, getModData=function() return data end}

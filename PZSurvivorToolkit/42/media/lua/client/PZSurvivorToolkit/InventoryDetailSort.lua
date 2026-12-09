@@ -2,6 +2,7 @@
 local Options = require "PZSurvivorToolkit/InventoryDetailOptions"
 local Details = require "PZSurvivorToolkit/InventoryDetails"
 local Rows = require "PZSurvivorToolkit/InventoryRows"
+local SelectionItems = require "PZSurvivorToolkit/InventorySelectionItems"
 
 local Sorter = {
     condition = {
@@ -120,7 +121,7 @@ function Sorter.refresh(pane, class, anchor)
     local selected
     for _, stack in ipairs(pane.itemslist) do
         local items = stack.items
-        if items and #items > 2 and not pane.collapsed[stack.name] and stack.cleanUIFirstActualIndex ~= 1 then
+        if items and #items > 2 and not pane.collapsed[stack.name] and SelectionItems.firstActual(stack) == 2 then
             local compare = sortFunction(items[1])
             local count = math.min(#items - 1, maxSort)
             if compare and count > 1 then

@@ -435,7 +435,7 @@ do
    ['PZSurvivorToolkit/ItemTags']={enabled=function()return false end}}
   local real={['PZSurvivorToolkit/InventoryClasses']='client',
    ['PZSurvivorToolkit/InventoryRows']='client',['PZSurvivorToolkit/InventorySelection']='client',
-   ['PZSurvivorToolkit/InventoryMembership']='shared',
+   ['PZSurvivorToolkit/InventoryMembership']='shared',['PZSurvivorToolkit/InventorySelectionItems']='shared',
    ['PZSurvivorToolkit/ItemCategories']='shared',['PZSurvivorToolkit/ItemCategoryRules']='shared',
    ['PZSurvivorToolkit/ItemCategoryData']='shared',['PZSurvivorToolkit/LegacyItemCategories']='shared'}
   env.require=function(name)

@@ -22,7 +22,7 @@ local modules = {
 }
 local clientModules = {InventoryClasses=true, InventoryRows=true, InventorySearch=true, InventoryPresentation=true,
     InventoryDetailSort=true, InventoryCategoryGroups=true, InventoryOrder=true, InventorySelection=true}
-local sharedModules = {ItemTags=true, ItemTagSchema=true, ItemCategories=true}
+local sharedModules = {ItemTags=true, ItemTagSchema=true, ItemCategories=true, InventorySelectionItems=true}
 require = function(name)
     if modules[name] then return modules[name] end
     local short = name:match('^PZSurvivorToolkit/(.+)$')

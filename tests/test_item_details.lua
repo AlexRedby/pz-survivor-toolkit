@@ -124,6 +124,9 @@ local function run(initialEnhanced, lateVanilla)
     local loaded = {}
     require = function(name)
         if name == "PZAPI/ModOptions" then return end
+        if name == "PZSurvivorToolkit/InventorySelectionItems" then
+            return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/shared/" .. name .. ".lua")
+        end
         if not loaded[name] then loaded[name] = dofile(moduleRoot .. name .. ".lua") end
         return loaded[name]
     end

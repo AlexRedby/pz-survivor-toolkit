@@ -21,6 +21,9 @@ for _,name in ipairs({'BetterContainers/Nested','BetterContainers/Proximity','Be
  'PZSurvivorToolkit/TagCustomization','PZSurvivorToolkit/ItemRecipeCatalog'})do
  local module={consume=function()end};modules[name]=module;package.preload[name]=function()return module end
 end
+package.preload['PZSurvivorToolkit/InventorySelectionItems']=function()
+ return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/InventorySelectionItems.lua')
+end
 for _,name in ipairs({'InventoryRows','InventorySelection'})do
  package.preload['PZSurvivorToolkit/'..name]=function()
   return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'..name..'.lua')

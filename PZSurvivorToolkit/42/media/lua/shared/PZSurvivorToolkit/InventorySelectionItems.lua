@@ -1,13 +1,18 @@
 local Selection = {}
 
+function Selection.firstActual(row)
+    if row.cleanUIFirstActualIndex then return row.cleanUIFirstActualIndex end
+    -- Native stacks include a representative before the actual items.
+    return row.cleanUILargeStackOptimized and 1 or 2
+end
+
 function Selection.visit(rows, visitItem)
     for _, row in ipairs(rows or {}) do
         if type(row) ~= "table" then
             visitItem(row)
         elseif row.type ~= "separator" then
             if row.items then
-                -- Native stacks include a representative before the actual items.
-                local first = row.cleanUILargeStackOptimized and 1 or row.cleanUIFirstActualIndex or 2
+                local first = Selection.firstActual(row)
                 for index = first, #row.items do visitItem(row.items[index]) end
             else
                 visitItem(row)
