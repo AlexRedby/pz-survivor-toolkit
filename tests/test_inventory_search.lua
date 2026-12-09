@@ -20,6 +20,26 @@ assert(matches('both', 'hammer', 'tool') and not matches('both', 'hammer', 'food
 assert(matches('name', '', 'ignored') and matches('category', 'ignored', ''), 'Inactive search field must be ignored')
 assert(not Search.forPane({player=0}), 'Empty query should not activate the filter')
 
+do
+    local originalGetText, reads = getText, {}
+    getText = function(key)
+        reads[key] = (reads[key] or 0) + 1
+        return originalGetText(key)
+    end
+    local category = 'Tool'
+    local sample = {getDisplayCategory=function() return category end, getCategory=function() return category end}
+    local pane = {player=0, searchMode='category', searchCategoryText='fresh'}
+    local query = Search.forPane(pane)
+    assert(not Search.matches(query, sample) and not Search.matches(query, sample))
+    assert(reads.IGUI_ItemCat_Tool == 1, 'one filter pass must reuse a category translation miss')
+    category = 'Food'
+    assert(Search.matches(query, sample) and Search.matches(query, sample), 'item category must remain live')
+    assert(reads.IGUI_ItemCat_Food == 1, 'one filter pass must reuse a category translation match')
+    category, labels.Tool = 'Tool', 'Fresh tools'
+    assert(Search.matches(Search.forPane(pane), sample), 'a new pass must read the current translation')
+    labels.Tool, getText = 'Tools', originalGetText
+end
+
 local inventoryCategory, categoryStore
 if NativeBCInventoryCategorySource and NativeBCCategoryStoreSource then
     local storeEnv=setmetatable({require=function(name)
@@ -82,6 +102,10 @@ if CleanUIInventoryPaneSource then
         assert(categoryMatches(row,'workshop implements'),'native BC presentation search control failed')
         local query=Search.forPane({player=0,searchMode='category',searchCategoryText='Workshop implements'})
         assert(Search.matches(query,custom),'physical search lost the displayed BC category label')
+        categoryStore.definitions.CustomTools.displayName='Changed label'
+        assert(not Search.matches(query,custom),'BC label changes must take effect on the next match')
+        categoryStore.definitions.CustomTools.displayName='Workshop implements'
+        assert(Search.matches(query,custom),'a cached native miss must not hide a matching BC label')
         assert(Search.matches(Search.forPane({player=0,searchMode='both',searchText='hammer',
             searchCategoryText='customtools'}),custom),'combined physical search lost canonical BC category')
         local realGet=inventoryCategory.get

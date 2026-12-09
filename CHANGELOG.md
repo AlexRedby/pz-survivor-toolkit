@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.120
+
+- Let Smart Deposit use another equally suitable container when the item is already in one of the matches.
+- Reuse translated category matches during each inventory search pass.
+
 ### 0.2.119
 
 - Check the selected VHS when inserting it without rebuilding the tape list.

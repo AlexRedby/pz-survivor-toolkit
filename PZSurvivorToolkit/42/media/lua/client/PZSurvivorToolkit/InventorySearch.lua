@@ -21,7 +21,7 @@ function Search.forPane(pane)
     local category = mode ~= "name" and normalized(pane.searchCategoryText) or nil
     if name or category then
         return {name = name, category = category, player = name and getSpecificPlayer(pane.player) or nil,
-            presentation = category and presentationResolver() or nil}
+            presentation = category and presentationResolver() or nil, nativeCategoryMatches = category and {} or nil}
     end
 end
 
@@ -30,29 +30,42 @@ local function contains(value, query)
     return text and string.find(text, query, 1, true) ~= nil
 end
 
-local function categoryMatches(category, query)
-    return category and (contains(category, query) or contains(getText("IGUI_ItemCat_" .. category), query))
+local function categoryMatches(query, category, resolver)
+    if not category then return false end
+    local matches = query.nativeCategoryMatches
+    local nativeMatch = matches[category]
+    if nativeMatch then return true end
+    if nativeMatch == nil and contains(category, query.category) then
+        matches[category] = true
+        return true
+    end
+    -- Better Containers labels are live; only reuse native matches for this filter pass.
+    if resolver and type(resolver.getDisplayName) == "function" then
+        local named, label = pcall(resolver.getDisplayName, category)
+        if named and contains(label, query.category) then return true end
+    end
+    if nativeMatch == nil then
+        nativeMatch = contains(getText("IGUI_ItemCat_" .. category), query.category) == true
+        matches[category] = nativeMatch
+    end
+    return nativeMatch
 end
 
-local function presentationMatches(resolver, item, query)
+local function presentationMatches(query, item)
+    local resolver = query.presentation
     if not resolver then return false end
     local ok, key = pcall(resolver.get, item)
     if not ok or key == nil or tostring(key) == "" then return false end
-    if contains(key, query) then return true end
-    if type(resolver.getDisplayName) == "function" then
-        local named, label = pcall(resolver.getDisplayName, key)
-        if named and contains(label, query) then return true end
-    end
-    return categoryMatches(key, query)
+    return categoryMatches(query, key, resolver)
 end
 
 function Search.matches(query, item)
     if not query then return true end
     if query.name and not (contains(item:getName(query.player), query.name)
         or contains(item:getDisplayName(), query.name) or contains(item:getType(), query.name)) then return false end
-    if query.category and not (presentationMatches(query.presentation, item, query.category)
-        or categoryMatches(item:getDisplayCategory(), query.category)
-        or categoryMatches(item:getCategory(), query.category)) then return false end
+    if query.category and not (presentationMatches(query, item)
+        or categoryMatches(query, item:getDisplayCategory())
+        or categoryMatches(query, item:getCategory())) then return false end
     return true
 end
 
