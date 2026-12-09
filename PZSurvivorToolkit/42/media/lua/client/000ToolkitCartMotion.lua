@@ -27,10 +27,10 @@ local function nativePathAction(action)
     return true
 end
 
-local states = setmetatable({}, {__mode = "k"})
-local blocked = setmetatable({}, {__mode = "k"})
-local visuals = setmetatable({}, {__mode = "k"})
-local peers = setmetatable({}, {__mode = "k"})
+local states, blocked, peers = {}, {}, {}
+local localActors, remoteVisuals = {}, {}
+local sessionClosed = false
+local ticks, remoteSweep = 0, 0
 local serial = 0
 local protocol = "PZSTCartMotion"
 local command = "MovementV1"
@@ -81,7 +81,7 @@ local function setVisual(player, enabled, cart)
     player:setVariable("ToolkitCartMotion", enabled)
     -- Derive this locally for owners and observers; it is not another network variable.
     player:setVariable("ToolkitCartWoodPivot", enabled and wheelbarrow(cart))
-    visuals[player] = enabled and true or nil
+    remoteVisuals[player] = enabled and not player:isLocalPlayer() and remoteSweep or nil
 end
 
 local function running(player)
@@ -100,6 +100,30 @@ local function restore(player)
         end
         states[player] = nil
     end
+end
+
+local function retire(player)
+    -- A terminal actor will not get a reliable walking update. The running
+    -- getter cannot check ownership of the walking rate, so leave it alone.
+    if states[player] and not running(player) then restore(player) end
+    states[player], blocked[player], peers[player] = nil, nil, nil
+    setVisual(player, false)
+end
+
+local function bindLocalActor(slot, player)
+    local previous = localActors[slot]
+    if previous and previous ~= player then retire(previous) end
+    localActors[slot] = player
+end
+
+local function localActorReady(player)
+    local slot = player:getPlayerNum()
+    if player:isDead() or getSpecificPlayer(slot) ~= player then
+        if localActors[slot] == player then bindLocalActor(slot, nil) end
+        return false
+    end
+    if localActors[slot] ~= player then bindLocalActor(slot, player) end
+    return true
 end
 
 local function heldCart(player, finishingAction, stopped)
@@ -144,7 +168,7 @@ local function refreshRemoteModel(player, cart)
     if wanted and actual ~= wanted then SaucedCarts.updateCartVisual(cart, player, true) end
 end
 
-function ToolkitCartRefreshVisual(player, finishingAction, stopped)
+local function refreshVisual(player, finishingAction, stopped)
     local cart = heldCart(player, finishingAction, stopped)
     local enabled = cart ~= nil and motionReady(player) == true
     setVisual(player, enabled, cart)
@@ -152,10 +176,23 @@ function ToolkitCartRefreshVisual(player, finishingAction, stopped)
     return enabled and cart or nil
 end
 
+function ToolkitCartRefreshVisual(player, finishingAction, stopped)
+    if sessionClosed then return end
+    if player:isLocalPlayer() then
+        if not localActorReady(player) then return end
+    elseif not isClient() or getPlayerByOnlineID(player:getOnlineID()) ~= player then
+        setVisual(player, false)
+        return
+    end
+    return refreshVisual(player, finishingAction, stopped)
+end
+
 local function update(player)
-    if player:isLocalPlayer() then requestSupport(player) end
-    local cart = ToolkitCartRefreshVisual(player)
-    if not player:isLocalPlayer() then return end
+    if sessionClosed then return end
+    if not player:isLocalPlayer() then ToolkitCartRefreshVisual(player); return end
+    if not localActorReady(player) then return end
+    requestSupport(player)
+    local cart = refreshVisual(player)
     if blocked[player] and (player:getPrimaryHandItem() ~= blocked[player] or player:getSecondaryHandItem() ~= blocked[player]) then
         blocked[player] = nil
     end
@@ -195,32 +232,43 @@ end
 
 Events.OnPlayerUpdate.Add(update)
 Events.OnPlayerDeath.Add(function(player)
-    restore(player)
-    peers[player] = nil
-    blocked[player] = nil
-    setVisual(player, false)
+    local slot = player:isLocalPlayer() and player:getPlayerNum()
+    if slot and localActors[slot] == player then localActors[slot] = nil end
+    retire(player)
 end)
-local function resetSession()
-    for player in pairs(states) do
-        restore(player)
-    end
-    for player in pairs(visuals) do setVisual(player, false) end
-    blocked = setmetatable({}, {__mode = "k"})
-    peers = setmetatable({}, {__mode = "k"})
+Events.OnCreatePlayer.Add(function(slot, player)
+    if not sessionClosed then bindLocalActor(slot, player) end
+end)
+local function closeSession()
+    sessionClosed = true
+    for _, player in pairs(localActors) do retire(player) end
+    for player in pairs(remoteVisuals) do setVisual(player, false) end
+    localActors = {}
+    ticks, remoteSweep = 0, 0
 end
-Events.OnMainMenuEnter.Add(resetSession)
-Events.OnDisconnect.Add(resetSession)
+Events.OnMainMenuEnter.Add(closeSession)
+Events.OnDisconnect.Add(closeSession)
+if Events.OnGameExit then Events.OnGameExit.Add(closeSession) end
+Events.OnGameStart.Add(function() sessionClosed = false end)
 
--- Remote avatars can skip OnPlayerUpdate; only their visual gate needs updating.
-local ticks = 0
 Events.OnTick.Add(function()
-    if not isClient() then return end
+    if sessionClosed then return end
     ticks = ticks + 1
     if ticks % 10 ~= 0 then return end
+    for slot, player in pairs(localActors) do
+        if player:isDead() or getSpecificPlayer(slot) ~= player then bindLocalActor(slot, nil) end
+    end
+    if not isClient() then return end
+    -- Remote avatars can skip OnPlayerUpdate; visit the live roster and retire
+    -- visuals that were not refreshed in this pass.
     local players = getOnlinePlayers()
     if not players then return end
+    remoteSweep = remoteSweep + 1
     for i = 0, players:size() - 1 do
         local player = players:get(i)
-        if not player:isLocalPlayer() then ToolkitCartRefreshVisual(player) end
+        if not player:isLocalPlayer() then refreshVisual(player) end
+    end
+    for player, lastSeen in pairs(remoteVisuals) do
+        if lastSeen ~= remoteSweep then setVisual(player, false) end
     end
 end)

@@ -8,13 +8,15 @@ local collide, getup, idle = state("CollideWithWallState"), state("PlayerGetUpSt
 local function setup(options)
     options = options or {}
     local w = {calls = 0, begins = 0, ends = 0, requests = {}, world = {}, events = {}, now = 100,
-        removes = 0, spills = 0, queue = {"native-action"}, trace = {}, captures = 0, poses = 0, finishes = 0, ticks = 0}
+        removes = 0, spills = 0, queue = {"native-action"}, trace = {}, captures = 0, poses = 0, finishes = 0, ticks = 0,
+        players = {}}
     local function trace(name) w.trace[#w.trace + 1] = name end
     isServer = function() return options.server == true end
     isClient = function() return options.client == true end
     getActivatedMods = function() return {contains = function(_, name) return options.disabled ~= true and name == "SaucedCarts" end} end
     instanceof = function(value, name) return value and value.player == true and name == "IsoPlayer" end
     getTimestampMs = function() return w.now end
+    getSpecificPlayer = function(playerNum) return w.players[playerNum] end
     ISTimedActionQueue = {clear = function() error("impact release must not clear the native queue") end}
     ISInventoryPage = {renderDirty = false}
     sendRemoveItemFromContainer = function()
@@ -90,9 +92,17 @@ local function setup(options)
         if w.tickError then error("tick-failed") end
     end
     Events = {OnAIStateChange = {Add = function(handler) w.handler = handler end},
-        OnTick = {Add = function(handler) w.tick = handler end}}
-    function w.player()
-        local p = {player = true, localPlayer = true, state = idle, inventory = {}, handWrites = 0}
+        OnTick = {Add = function(handler) w.tick = handler end},
+        OnPlayerDeath = {Add = function(handler) w.death = handler end},
+        OnCreatePlayer = {Add = function(handler) w.create = handler end},
+        OnMainMenuEnter = {Add = function(handler) w.menu = handler end},
+        OnDisconnect = {Add = function(handler) w.disconnect = handler end},
+        OnGameExit = {Add = function(handler) w.exit = handler end},
+        OnGameStart = {Add = function(handler) w.start = handler end}}
+    function w.player(playerNum)
+        local p = {player = true, localPlayer = true, state = idle, inventory = {}, handWrites = 0,
+            playerNum = playerNum or 0}
+        w.players[p.playerNum] = p
         p.inventory.items = {}
         function p.inventory:contains(item) return self.items[item] == true end
         function p.inventory:Remove(item)
@@ -118,7 +128,7 @@ local function setup(options)
         function p:getX() return 10.25 end
         function p:getY() return 20.75 end
         function p:getOnlineID() return options.client and 17 or nil end
-        function p:getPlayerNum() return 0 end
+        function p:getPlayerNum() return self.playerNum end
         function p:setPrimaryHandItem(item) self.handWrites = self.handWrites + 1;self.primary = item end
         function p:setSecondaryHandItem(item) self.handWrites = self.handWrites + 1;self.secondary = item end
         function p:equip(kind)
@@ -161,6 +171,57 @@ w.now = w.now + 5000;w.fire(p, collide)
 assert(w.calls == 1, "duplicate protected episode dropped a replacement cart")
 w.fire(p, idle);w.fire(p, collide)
 assert(w.calls == 2 and w.calledCart == replacement, "new impact episode did not release the new cart")
+
+local function impactLatches(world)
+    local index = 1
+    while true do
+        local name, value = debug.getupvalue(world.handler, index)
+        assert(name, "impact latch was not found")
+        if name == "impacts" then return value end
+        index = index + 1
+    end
+end
+
+for _, options in ipairs({{}, {client = true}, {server = true, client = true}}) do
+    for _, boundary in ipairs({"death", "dead-tick", "removed", "remote", "npc", "replacement", "create"}) do
+        w = setup(options);p = w.player();p:equip()
+        local other = w.player(1);other:equip()
+        w.fire(p, collide);w.fire(p, getup);w.fire(other, collide);w.fire(other, getup)
+        w.tick()
+        assert(impactLatches(w)[p] and impactLatches(w)[other], "tick cleared a live get-up episode")
+        if boundary == "death" then p.dead = true;w.death(p)
+        elseif boundary == "dead-tick" then p.dead = true;w.tick()
+        elseif boundary == "removed" then w.players[0] = nil;w.tick()
+        elseif boundary == "remote" then p.localPlayer = false;w.tick()
+        elseif boundary == "npc" then p.npc = true;w.tick()
+        else
+            local nextPlayer = w.player();nextPlayer:equip()
+            if boundary == "create" then w.create(0, nextPlayer) else w.tick() end
+            assert(not impactLatches(w)[p], "replacement retained the previous actor: " .. boundary)
+            w.fire(p, collide)
+            assert(w.calls == 2 and not impactLatches(w)[p], "stale actor callback released a cart")
+            w.fire(nextPlayer, collide)
+            assert(w.calls == 3 and impactLatches(w)[nextPlayer], "replacement inherited the old latch")
+        end
+        assert(not impactLatches(w)[p] and impactLatches(w)[other],
+            "terminal cleanup retained an actor or cleared another local player's episode: " .. boundary)
+        local calls = w.calls
+        w.fire(other, collide)
+        assert(w.calls == calls, "another local player's get-up latch was lost")
+    end
+    for _, boundary in ipairs({"disconnect", "menu", "exit"}) do
+        w = setup(options);p = w.player();p:equip()
+        local other = w.player(1);other:equip()
+        w.fire(p, collide);w.fire(other, collide)
+        w[boundary]()
+        assert(next(impactLatches(w)) == nil, "session cleanup retained local actors: " .. boundary)
+        w.fire(p, idle);w.fire(p, collide);w.fire(other, collide);w.tick()
+        assert(w.calls == 2 and next(impactLatches(w)) == nil,
+            "late callback recreated a closed-session latch: " .. boundary)
+        w.start();w.fire(p, collide)
+        assert(w.calls == 3 and impactLatches(w)[p], "new game inherited the previous session latch")
+    end
+end
 
 for _, invalid in ipairs({"remote", "npc", "dead", "one-hand", "wrong-kind", "world", "nested", "missing-root", "no-square", "no-cart", "not-player", "stale-state"}) do
     w = setup();p = w.player();cart = p:equip()

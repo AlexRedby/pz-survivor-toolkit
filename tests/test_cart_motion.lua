@@ -1,7 +1,7 @@
 local source = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/000ToolkitCartMotion.lua"
 local originalRequire = require
 local function setup(server, active, client)
-    local w = {events = {}, dt = 1 / 60, online = {}, client = client == true, synced = {}, repaints = 0,
+    local w = {events = {}, dt = 1 / 60, online = {}, locals = {}, client = client == true, synced = {}, repaints = 0,
         sends = 0, requests = {}, now = 0, sp = true, mp = true, remote = true, serverSupport = true}
     ToolkitCartRefreshVisual = nil
     toolkitCartInjurySupported = nil
@@ -58,17 +58,27 @@ local function setup(server, active, client)
     }
     getGameTime = function() return {getRealworldSecondsSinceLastUpdate = function() return w.dt end} end
     getOnlinePlayers = function() return {size = function() return #w.online end, get = function(_, i) return w.online[i + 1] end} end
+    getSpecificPlayer = function(slot) return w.locals[slot] end
+    getPlayerByOnlineID = function(id)
+        for _, player in ipairs(w.online) do
+            if player:getOnlineID() == id then return player end
+        end
+    end
     Events = {}
     for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnMainMenuEnter", "OnTick",
-        "OnDisconnect", "OnClientCommand", "OnServerCommand"}) do
+        "OnDisconnect", "OnGameStart", "OnCreatePlayer", "OnClientCommand", "OnServerCommand"}) do
         w.events[name] = {}
         Events[name] = {Add = function(fn) w.events[name][#w.events[name] + 1] = fn end}
     end
     function w.fire(name, ...)
         for _, fn in ipairs(w.events[name]) do fn(...) end
     end
-    function w.player()
+    local nextSlot = 0
+    function w.player(slot)
+        if slot == nil then slot = nextSlot; nextSlot = nextSlot + 1 end
         local p = {normal = 1, running = false, sprinting = false, localPlayer = true, inventory = {}, vars = {}, actions = 0}
+        w.locals[slot] = p
+        function p:getPlayerNum() return slot end
         function p:getPrimaryHandItem() return self.item end
         function p:getSecondaryHandItem() return self.secondary end
         function p:getInventory() return self.inventory end
@@ -79,7 +89,7 @@ local function setup(server, active, client)
         function p:isRunning() return self.running end
         function p:isSprinting() return self.sprinting end
         function p:isLocalPlayer() return self.localPlayer end
-        function p:getOnlineID() return self.onlineID or 0 end
+        function p:getOnlineID() return self.onlineID or slot end
         function p:getCharacterActions()
             return {size = function() return self.actions end, get = function(_, index) assert(index == 0); return self.action end}
         end
@@ -155,6 +165,10 @@ do
     assert(actor.vars.ToolkitCartMotion and actor.normal < 1, "compatible peer left native controls active")
     trial.fire("OnDisconnect")
     trial.tick(actor)
+    assert(#trial.requests == 1 and not actor.vars.ToolkitCartMotion and actor.normal == 1,
+        "a late update restarted cart motion while disconnected")
+    trial.fire("OnGameStart")
+    trial.tick(actor)
     trial.fire("OnServerCommand", "PZSTCartMotion", "MovementV1", request)
     trial.tick(actor)
     assert(#trial.requests == 2 and not actor.vars.ToolkitCartMotion and actor.normal == 1,
@@ -173,6 +187,7 @@ do
     assert(not actor.vars.ToolkitCartMotion and actor.normal == 1, "missing motion patches left Lua steering active")
     trial.client = true
     actor.localPlayer = false
+    trial.online = {actor}
     trial.remote = false
     trial.tick(actor)
     assert(not actor.vars.ToolkitCartMotion, "observer played custom movement without a fresh pose")
@@ -207,6 +222,7 @@ print("PASS cart motion: server reports only its own support to the native sende
 for _, localPlayer in ipairs({true, false}) do
     local trial = setup(false, true, true)
     local actor = trial.player(); actor.localPlayer = localPlayer
+    trial.online = {actor}
     local held = actor:equip()
     if localPlayer then trial.tick(actor) end
     for _, kind in ipairs({"SaucedWheelbarrow.WheelbarrowWood", "SaucedWheelbarrow.WheelbarrowMetal", "SaucedCarts.ShoppingCart"}) do
@@ -366,10 +382,13 @@ for _ = 1, 10 do w.fire("OnTick") end
 assert(not remote.vars.ToolkitCartMotion)
 p:equip(50); w.tick(p, 60); p.running = true; w.tick(p)
 assert(p.vars.ToolkitCartMotion and p:getTurnDelta() == 0.8)
+local walkingBeforeExit = p.normal
 w.fire("OnMainMenuEnter")
 assert(not p.vars.ToolkitCartMotion)
 p.running = false; w.tick(p)
-assert(p.normal == 0.42, "pending normal restore used running value")
+assert(p.normal == walkingBeforeExit, "menu exit restored a rate whose ownership could not be checked")
+p = w.player(p:getPlayerNum()); p.normal = 0.42
+w.fire("OnGameStart")
 p:drop(); w.tick(p); p:equip(50); w.tick(p, 60)
 p.normal = 0.33; p.running = true; w.tick(p)
 p:drop(); w.tick(p); p.running = false; w.tick(p, 60)
@@ -377,6 +396,68 @@ assert(p.normal == 0.33, "external override while running was overwritten")
 getOnlinePlayers = function() return nil end
 for _ = 1, 10 do w.fire("OnTick") end
 print("PASS cart motion: external controls, death, remote-only visuals, menu cleanup and disconnected clients preserved")
+
+-- A disposed actor may never walk again. Even a late callback or a reused
+-- player slot must not restore its former cart settings.
+for _, event in ipairs({"OnDisconnect", "OnMainMenuEnter", "OnPlayerDeath", "OnCreatePlayer"}) do
+    local trial = setup(false, true, true)
+    local actor, other = trial.player(), trial.player()
+    actor:equip(50); other:equip(50)
+    trial.tick(actor, 60); trial.tick(other, 60)
+    local oldRate, otherRate = actor.normal, other.normal
+    local requests = #trial.requests
+    assert(oldRate < 1 and otherRate < 1)
+    actor.sprinting = true; actor:drop(); trial.tick(actor)
+    local replacement
+    if event == "OnCreatePlayer" then
+        replacement = trial.player(actor:getPlayerNum())
+        trial.fire(event, actor:getPlayerNum(), replacement)
+    else
+        if event == "OnPlayerDeath" then actor.dead = true end
+        trial.fire(event, actor)
+    end
+    actor.sprinting = false; trial.tick(actor)
+    assert(actor.normal == oldRate and not actor.vars.ToolkitCartMotion and #trial.requests == requests,
+        event .. " restored or renegotiated for the retired actor")
+    if event == "OnCreatePlayer" or event == "OnPlayerDeath" then
+        assert(other.vars.ToolkitCartMotion and other.normal == otherRate, event .. " retired another local slot")
+    else
+        assert(not other.vars.ToolkitCartMotion and other.normal == 1, event .. " failed to retire all local slots")
+        trial.fire("OnGameStart")
+        trial.tick(actor)
+        assert(actor.normal == oldRate, event .. " retained a pending restore into the reopened session")
+        requests = requests + 1
+        replacement = trial.player(actor:getPlayerNum())
+    end
+    if replacement then
+        replacement:equip(50); trial.tick(replacement)
+        assert(replacement.vars.ToolkitCartMotion and replacement.normal < 1 and #trial.requests == requests + 1,
+            event .. " did not admit the replacement's own cart and support request")
+    end
+end
+do
+    local trial = setup(false, true, true)
+    local actor, staying, leaving = trial.player(), trial.player(), trial.player()
+    staying.localPlayer, leaving.localPlayer = false, false
+    actor:equip(); staying:equip(); leaving:equip()
+    trial.online = {actor, staying, leaving}
+    trial.tick(actor)
+    for _ = 1, 10 do trial.fire("OnTick") end
+    assert(staying.vars.ToolkitCartMotion and leaving.vars.ToolkitCartMotion)
+    local joined = trial.player()
+    joined.localPlayer = false; joined.onlineID = leaving:getOnlineID(); joined:equip()
+    trial.online = {actor, staying, joined}
+    for _ = 1, 10 do trial.fire("OnTick") end
+    trial.tick(leaving)
+    assert(not leaving.vars.ToolkitCartMotion and not leaving.vars.ToolkitCartWoodPivot,
+        "a departed avatar kept or reacquired cart visuals after its ID was reused")
+    assert(actor.vars.ToolkitCartMotion and staying.vars.ToolkitCartMotion and joined.vars.ToolkitCartMotion,
+        "remote cleanup cleared a local slot, retained avatar or replacement")
+    trial.locals[actor:getPlayerNum()] = nil
+    for _ = 1, 10 do trial.fire("OnTick") end
+    assert(not actor.vars.ToolkitCartMotion and actor.normal == 1, "an empty local slot retained cart motion")
+end
+print("PASS cart motion: terminal sprint cleanup, split-screen replacement and exact remote roster")
 w = setup(false, true); p = w.player(); cart = p:equip()
 for _, class in ipairs({ISWalkToTimedAction, ISWalkToTimedActionF, ISPathFindAction}) do
     local object = setmetatable({}, class)
@@ -458,6 +539,7 @@ for _, kind in ipairs({"SaucedWheelbarrow.WheelbarrowWood", "SaucedWheelbarrow.W
                     return support == "enabled"
                 end or nil
                 local actor = trial.player(); actor.localPlayer = owner
+                trial.online = {actor}
                 local held = actor:equip(); held.fullType = kind
                 actor.vars.WalkInjury = injury; trial.tick(actor, 60)
                 local expected = math.abs(injury) < .15 or support == "enabled"

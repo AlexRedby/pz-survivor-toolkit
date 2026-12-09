@@ -1,14 +1,38 @@
 if isServer() and not isClient() or not getActivatedMods():contains("SaucedCarts") then return end
 local instantDrop = require "SaucedCarts/CartState/InstantDrop"
-local impacts = setmetatable({}, {__mode = "k"})
+-- Kahlua ignores weak table modes; retire actor references at their actual lifetime boundary.
+local impacts = {}
+local sessionClosed = false
+local function currentPlayer(player)
+    return not sessionClosed and player:isLocalPlayer() and not player:isNpc() and not player:isDead()
+        and getSpecificPlayer(player:getPlayerNum()) == player
+end
+local function resetSession()
+    sessionClosed = true
+    impacts = {}
+end
+Events.OnPlayerDeath.Add(function(player) impacts[player] = nil end)
+Events.OnCreatePlayer.Add(function(playerNum, player)
+    for previous in pairs(impacts) do
+        if previous:getPlayerNum() == playerNum and previous ~= player then impacts[previous] = nil end
+    end
+end)
+Events.OnMainMenuEnter.Add(resetSession)
+Events.OnDisconnect.Add(resetSession)
+if Events.OnGameExit then Events.OnGameExit.Add(resetSession) end
+Events.OnGameStart.Add(function() sessionClosed = false end)
 
 Events.OnTick.Add(function()
+    for player in pairs(impacts) do
+        if not currentPlayer(player) then impacts[player] = nil end
+    end
     if not isClient() and toolkitWoodCartImpactTick then pcall(toolkitWoodCartImpactTick) end
 end)
 
 Events.OnAIStateChange.Add(function(player, state)
-    if not player or not instanceof(player, "IsoPlayer") or not player:isLocalPlayer() or player:isNpc()
-        or state ~= player:getCurrentState() then return end
+    if not player or not instanceof(player, "IsoPlayer") then return end
+    if not currentPlayer(player) then impacts[player] = nil; return end
+    if state ~= player:getCurrentState() then return end
     local name = state and player:getCurrentStateName()
     if name ~= "CollideWithWallState" then
         if name ~= "PlayerGetUpState" then impacts[player] = nil end
