@@ -109,6 +109,11 @@ function Editor.ownerClosed(window)
         or (owner.getIsVisible and not owner:getIsVisible()))
 end
 
+function Editor.resultText(status)
+    local keys = {conflict="Conflict", timeout="Timeout", session_changed="SessionChanged"}
+    return text(keys[status] or "Rejected")
+end
+
 function Editor.configureList(window,list,onChoose)
     list.joypadParent=window
     list.setJoypadFocused=function(control,focused) control.joypadFocused=focused end
@@ -180,16 +185,26 @@ function Editor:select(row)
         local label = id and Tags.label(id) or ""
         draft = {id=id, name=label, originalName=label, definition=copy(definition or {}),
             color={r=visual.r,g=visual.g,b=visual.b}, icon=visual.icon,
-            baseRevision=Custom.getRevision(), custom=not id or self:isCustom(id)}
+            baseRevision=Custom.getRevision(), custom=not id or self:isCustom(id),
+            sessionChanged=self.toolkitTagSessionChanged}
         self.drafts[key] = draft
     end
     self.draft, self.selectedId, self.baseRevision = draft, row.id, draft.baseRevision
+    self.toolkitTagSessionChanged = draft.sessionChanged
     self.nameEntry:setText(draft.name)
-    self.status = nil
+    self.status = self.toolkitTagSessionChanged and Editor.resultText("session_changed") or nil
     self:refreshControls()
 end
 
 function Editor:newTag() self:select({}) end
+
+function Editor:sessionChanged()
+    self.toolkitTagSessionChanged = true
+    for _, draft in pairs(self.drafts) do draft.sessionChanged = true end
+    self.status = Editor.resultText("session_changed")
+    self:refreshControls()
+    if self.owner and self.owner.sessionChanged then self.owner:sessionChanged() end
+end
 
 function Editor:refreshControls()
     local draft = self.draft
@@ -197,10 +212,11 @@ function Editor:refreshControls()
     local texture = draft.icon and getTexture(draft.icon)
     self.iconButton:setImage(texture); self.iconButton:setTitle(texture and "" or text("Icon"))
     self.colorButton.backgroundColor = {r=draft.color.r,g=draft.color.g,b=draft.color.b,a=0.8}
-    self.deleteButton:setEnable(draft.id ~= nil and draft.custom and not draft.deleted and not self.pending)
-    self.resetButton:setEnable(draft.id ~= nil and not draft.custom and not self.pending)
-    self.saveButton:setEnable(not self.pending)
-    self.reloadButton:setEnable(not self.pending and draft.id ~= nil)
+    self.deleteButton:setEnable(draft.id ~= nil and draft.custom and not draft.deleted and not self.pending
+        and not self.toolkitTagSessionChanged)
+    self.resetButton:setEnable(draft.id ~= nil and not draft.custom and not self.pending and not self.toolkitTagSessionChanged)
+    self.saveButton:setEnable(not self.pending and not self.toolkitTagSessionChanged)
+    self.reloadButton:setEnable(not self.pending and (draft.id ~= nil or self.toolkitTagSessionChanged == true))
     self.newButton:setEnable(not self.pending)
     self.iconButton:setEnable(not self.pending and not draft.deleted and not self.toolkitTagCatalogPending)
     self.colorButton:setEnable(not self.pending and not draft.deleted)
@@ -227,6 +243,7 @@ end
 function Editor:reloadDraft()
     if self.pending or not self.draft then return end
     local id = self.draft.id
+    self.toolkitTagSessionChanged = nil
     self.drafts[id or "__new"] = nil
     self.draft = nil
     if id and not Custom.isActive(id) then self:newTag() else self:select({id=id}) end
@@ -267,13 +284,16 @@ end
 
 function Editor:submit(value)
     if self.toolkitTagClosed or self.pending or not self.draft then return end
+    if self.toolkitTagSessionChanged then self.status = Editor.resultText("session_changed"); return end
     self.pending, self.status = true, text("Saving")
     self:refreshControls()
     local draft = self.draft
     local owner = self.owner
     local completed = false
     local function result(status,payload)
+        if completed then return end
         completed = true
+        if self.toolkitTagClosed or Editor.ownerClosed(self) then return end
         -- This accepted definition edit is the only known change since a fresh
         -- parent draft. Keep its assignment patches, advancing only that revision.
         local acceptedRevision = payload and payload.revision
@@ -281,15 +301,15 @@ function Editor:submit(value)
             and owner.baseRevision == draft.baseRevision and acceptedRevision == draft.baseRevision + 1 then
             owner.baseRevision = acceptedRevision
         end
-        if self.toolkitTagClosed then return end
         self.pending = false
+        if status == "session_changed" then self:sessionChanged() end
         if status == "accepted" then
             self.drafts[draft.id or "__new"] = nil
             self.draft = nil
             local id = payload and payload.id or draft.id
             if id and Custom.isActive(id) then self:select({id=id}) else self:newTag() end
             self:reloadList(); self.status = text("Saved")
-        else self.status = text(status == "conflict" and "Conflict" or "Rejected") end
+        else self.status = Editor.resultText(status) end
         self:refreshControls()
     end
     local request, reason = Client.edit(self.playerNum,draft.id,value,result,draft.baseRevision)
@@ -311,7 +331,7 @@ function Editor:save()
 end
 
 function Editor:resetDefinition()
-    if not self.pending and self.draft and self.draft.id and not self.draft.custom then
+    if not self.pending and not self.toolkitTagSessionChanged and self.draft and self.draft.id and not self.draft.custom then
         local draft=self.draft
         local style=Visuals.defaults(draft.id)
         draft.name=Tags.defaultLabel(draft.id)
@@ -325,7 +345,7 @@ function Editor:resetDefinition()
 end
 
 function Editor:deleteDefinition()
-    if not self.pending and self.draft and self.draft.id and self.draft.custom then
+    if not self.pending and not self.toolkitTagSessionChanged and self.draft and self.draft.id and self.draft.custom then
         Editor.confirm(self,text("ConfirmDelete"),function()
             self.draft.deleted=true; self.status=text("DeletePending"); self:refreshControls()
         end)

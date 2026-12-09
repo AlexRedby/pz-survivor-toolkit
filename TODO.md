@@ -1,11 +1,5 @@
 # Game code refactoring
 
-## Multiplayer item metadata
-
-- [ ] Give tag edit requests a terminal outcome when the server result is missing. `TagCustomizationClient` retains callbacks until a `Result` arrives, leaving both tag editors in Saving even if `State` arrives. Release the request and retained editor on timeout or player replacement, keep the draft, and refresh authoritative state. Verify lost and late results, world exit and normal accepted, rejected and conflict replies. A refresh must never replay a write.
-- [ ] Notify inventory views once after applying a tag `State` packet. `TagCustomization.receive` announces the catalog before `TagCustomizationClient` applies item deltas and announces the same packet again. Keep catalog-only notifications and accept the first delta for an unrelated item from an older catalog revision. Verify one refresh per applicable packet and that listeners see both changes together.
-- [ ] Give item metadata revision and replay records an explicit lifetime. `TagCustomizationClient`, `TagCustomizationAuthority` and `ItemRetentionAuthority` rely on weak keys for item or player records, but Kahlua retains those keys. Tie records to the current object or actor session, and verify that replaced items, reconnects and late packets preserve ordering and replay rejection while retired objects can be released.
-
 ## Medicine indicators
 
 - [ ] Stop `MedicineMoodles` from visiting already neutral indicators on every update while their options are disabled. Sample the player and settings once for presentation and polling, and neutralize indicators when disabling their option. Keep the framework's player registration. Verify both options independently, live toggling, player replacement and Host polling after death or disablement.

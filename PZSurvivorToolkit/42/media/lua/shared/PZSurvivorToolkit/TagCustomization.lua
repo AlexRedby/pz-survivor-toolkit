@@ -311,11 +311,12 @@ function C.changed(payload)
     for _, fn in ipairs(listeners) do pcall(fn, payload) end
 end
 function C.resetReceived() received = nil; C.changed({reset=true}) end
-function C.receive(value)
+function C.receive(value, deferNotification)
     local clean = C.normalizeCatalog(value)
-    if not clean or received and clean.revision < received.revision then return false end
+    if not clean then return false end
+    if received and clean.revision <= received.revision then return false, clean.revision end
     received = clean
-    C.changed({revision=clean.revision})
-    return true
+    if not deferNotification then C.changed({revision=clean.revision}) end
+    return true, clean.revision
 end
 return C

@@ -1005,6 +1005,8 @@
   "UI_PZST_TagEdit_NameRequired": "Enter a tag name.",
   "UI_PZST_TagEdit_Conflict": "Tags changed while you were editing. Reload to start again; your draft is kept.",
   "UI_PZST_TagEdit_Rejected": "Changes could not be saved. Your draft is kept.",
+  "UI_PZST_TagEdit_Timeout": "Save not confirmed. Your draft is kept. Reload to check the saved tags.",
+  "UI_PZST_TagEdit_SessionChanged": "Player session changed. Your draft is kept. Reload before saving again.",
   "UI_PZST_TagEdit_ConfirmResetDefinition": "Restore the original name, color and icon in this draft?",
   "UI_PZST_TagEdit_ConfirmDelete": "Mark this tag for deletion? Save to delete it for everyone in this world.",
   "UI_PZST_TagEdit_Shared": "Shared by everyone in this world.",

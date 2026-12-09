@@ -1,9 +1,13 @@
 local root = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/'
 local callbacks, modules = {}, {}
 Events = {}
-for _, name in ipairs({'OnClientCommand','OnServerCommand','OnInitGlobalModData','OnReceiveGlobalModData','OnGameStart','OnCreatePlayer','OnTick'}) do
+for _, name in ipairs({'OnClientCommand','OnServerCommand','OnInitGlobalModData','OnReceiveGlobalModData',
+    'OnGameStart','OnCreatePlayer','OnTick','OnTickEvenPaused','OnMainMenuEnter','OnDisconnect','OnGameExit'}) do
     callbacks[name] = {}
     Events[name] = {Add=function(fn) callbacks[name][#callbacks[name]+1]=fn end}
+end
+local function fire(event, ...)
+    for _, fn in ipairs(callbacks[event]) do fn(...) end
 end
 local client, server = false, true
 isClient=function() return client end
@@ -32,11 +36,16 @@ end} end
 local function player(id)
     local p={online=id,square=here}
     function p:getOnlineID() return self.online end;function p:isDead() return self.dead end
+    function p:getPlayerNum() return self.online - 7 end
     function p:getCurrentSquare() return self.square end;function p:getInventory() return self.inventory end
     function p:canAccessContainer(c) return not c.locked end
     return p
 end
 local first, second = player(7),player(8)
+getPlayerByOnlineID=function(id)
+    if id==7 then return first end
+    if id==8 then return second end
+end
 local function container(owner,s)
     local c={values={},owner=owner,square=s}
     function c:isInCharacterInventory(p) return self.owner==p end
@@ -55,7 +64,8 @@ local function item(id,c,fullType)
     local i={id=id,source=c,fullType=fullType or 'Base.Apple',data={untouched=42}}
     function i:getID() return self.id end;function i:getContainer() return self.source end
     function i:getOutermostContainer() return self.outer or self.source end;function i:getWorldItem() return self.world end
-    function i:getFullType() return self.fullType end;function i:hasModData() return next(self.data)~=nil end
+    function i:getFullType() return self.fullType end
+    function i:hasModData() for _ in pairs(self.data) do return true end; return false end
     function i:getModData() return self.data end
     if c then c.values[#c.values+1]=i end
     return i
@@ -164,7 +174,12 @@ sendClientCommand=function(p,module,command,args) sent[#sent+1]={player=p,module
 local now=1000
 getTimestampMs=function()return now end
 local Client=require 'PZSurvivorToolkit/TagCustomizationClient'
-local changes=0;Client.onChange(function() changes=changes+1 end)
+local changes, observed=0
+Client.onChange(function(payload)
+    changes=changes+1
+    local definition=C.definition(tag)
+    observed={name=definition and definition.name,delta=C.itemDelta(mine).food,rows=payload.items}
+end)
 assert(not C.synced())
 Client.refresh();assert(#sent==2 and sent[1].command=='Refresh')
 for _,fn in ipairs(callbacks.OnTick)do fn()end
@@ -179,6 +194,10 @@ now=3000;for _,fn in ipairs(callbacks.OnTick)do fn()end
 assert(#sent==6,'catalog retry did not recover from delayed admission')
 Client.receive('State',{catalog=before})
 assert(C.synced() and C.getRevision()==before.revision)
+assert(changes==1 and #observed.rows==0,'catalog-only State did not notify exactly once')
+Client.receive('State',{catalog=before})
+fire('OnReceiveGlobalModData',C.MODULE,before)
+assert(changes==1,'repeated catalog notified twice')
 now=5000;local sentAtReady=#sent
 for _,fn in ipairs(callbacks.OnTick)do fn()end
 assert(#sent==sentAtReady,'catalog retry continued after readiness')
@@ -203,12 +222,19 @@ client,server=false,true;netStatus,netResult=A.applyRequest(first,'Edit',net.arg
 client,server=true,false;Client.receive('Result',netResult)
 assert(netStatus=='conflict' and calls[#calls][1]=='conflict' and C.definition(tag).name=='Network')
 local catalog=C.snapshot();catalog.revision=catalog.revision+1
-local firstDelta,secondDelta=C.itemDelta(mine),C.itemDelta(collision)
+catalog.definitions[tag].name='Batch update'
+local secondDelta=C.itemDelta(collision)
+local notifications=changes
 Client.receive('State',{catalog=catalog,owner=7,items={{locator=own,delta={food='remove'}}}})
 assert(C.itemDelta(mine).food=='remove' and C.itemDelta(collision).food==secondDelta.food,'owner inventory locator never resolves into observer inventory')
+assert(changes==notifications+1 and observed.name=='Batch update' and observed.delta=='remove' and #observed.rows==1,
+    'State did not notify once after installing both catalog and item updates')
+notifications=changes
 local older=C.copy(catalog);older.revision=older.revision-1
 Client.receive('State',{catalog=older,owner=7,items={{locator=own,delta={food='add'}}}})
+Client.receive('State',{catalog=catalog,owner=7,items={{locator=own,delta={food='add'}}}})
 assert(C.getRevision()==catalog.revision and C.itemDelta(mine).food=='remove','old State cannot roll back catalog or known item')
+assert(changes==notifications,'stale or duplicate State refreshed inventory')
 local loose=item(4,nil)
 loose.world={class='IsoWorldInventoryObject',getItem=function() return loose end,getSquare=function() return near end}
 near.objects[#near.objects+1]=loose.world
@@ -217,11 +243,66 @@ Client.receive('State',{catalog=older,owner=7,items={{locator={id=4,x=11,y=10,z=
 assert(C.getRevision()==serverRevision and C.cacheRevision()~=cacheToken,
     'delayed unrelated item State changed effective tags without invalidating local consumers')
 assert(C.itemDelta(loose).food=='add','older catalog State still delivers first update for unrelated loose item')
+assert(changes==notifications+1 and #observed.rows==1,'observers applied the same loose item State more than once')
+
+local replica=item(4,nil)
+replica.world=loose.world
+replica.world.getItem=function() return replica end
+Client.receive('State',{catalog=older,owner=7,items={{locator={id=4,x=11,y=10,z=0},delta={food='remove'}}}})
+assert(C.itemDelta(replica).food=='remove' and C.itemDelta(loose).food=='add','replacement inherited detached revision state')
+for key in pairs(replica:getModData()) do
+    assert(key=='untouched' or key==C.FIELD,'revision leaked into serialized item data')
+end
 Client.receive('State',{catalog=catalog,owner=8,items={{locator=own,delta={food='add'}}}})
 assert(C.itemDelta(collision).food=='add' and C.itemDelta(mine).food=='remove')
-assert(changes>0)
-for _,fn in ipairs(callbacks.OnGameStart) do fn() end
+
+local function editLocal(name, slot)
+    return Client.edit(slot or 0,tag,{name=name},function(s,p) calls[#calls+1]={s,p} end)
+end
+local beforeResults=#calls
+local lost=editLocal('Lost acknowledgement')
+local remoteCatalog=C.snapshot()
+remoteCatalog.revision=remoteCatalog.revision+1
+remoteCatalog.definitions[tag].name='Lost acknowledgement'
+Client.receive('State',{catalog=remoteCatalog})
+assert(#calls==beforeResults,'State finished a write without its Result')
+local sentBeforeTimeout=#sent
+now=now+10001;fire('OnTickEvenPaused')
+assert(#calls==beforeResults+1 and calls[#calls][1]=='timeout','lost Result did not release its callback')
+assert(#sent==sentBeforeTimeout+2 and sent[#sent].command=='Refresh' and sent[#sent-1].command=='Refresh',
+    'timeout did not refresh read-only state')
+Client.receive('Result',{request=lost,owner=7,status='accepted'})
+assert(#calls==beforeResults+1,'late Result reached an expired editor')
+
+local displaced=editLocal('Old player')
+local replacement=player(7)
+players[1]=replacement
+fire('OnCreatePlayer',0,replacement)
+assert(#calls==beforeResults+2 and calls[#calls][1]=='session_changed','replaced player retained a pending editor')
+local current=editLocal('New player')
+assert(current~=displaced)
+Client.receive('Result',{request=displaced,owner=7,status='accepted'})
+Client.receive('Result',{request=current,owner=8,status='accepted'})
+assert(#calls==beforeResults+2,'recycled player ID or wrong owner resolved a live request')
+Client.receive('Result',{request=current,owner=7,status='rejected'})
+assert(#calls==beforeResults+3 and calls[#calls][1]=='rejected')
+players[1]=first
+local send=sendClientCommand
+sendClientCommand=function() error('transport unavailable') end
+assert(not editLocal('Failed send') and #calls==beforeResults+4 and calls[#calls][1]=='failed')
+sendClientCommand=send
+local leaving=editLocal('Leaving world')
+fire('OnDisconnect')
+fire('OnMainMenuEnter')
+Client.receive('Result',{request=leaving,owner=7,status='accepted'})
+Client.receive('State',{catalog=remoteCatalog})
+assert(#calls==beforeResults+5 and calls[#calls][1]=='session_changed' and not C.synced(),
+    'world exit leaked callbacks or accepted late traffic')
+fire('OnGameStart')
 assert(not C.synced() and C.getRevision()==0,'new client world clears received catalog')
+local reset=C.empty()
+Client.receive('State',{catalog=reset,owner=7,items={{locator=own,delta={}}}})
+assert(C.synced() and C.itemDelta(mine).food==nil and mine.data.untouched==42,'old session revision survived world entry')
 client,server=false,false
 -- SP uses the same authority transaction/callback path and save store.
 local callbackStatus

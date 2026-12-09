@@ -199,6 +199,7 @@ require('QueuePreflight').onTick(Events,function()
    end
    if action.pickerStage and getTimestampMs()>=action.pickerAt then
     if action.pickerStage=='color'then
+     if window.toolkitTagCatalogPending then return end
      local picker=assert(window.toolkitColorPicker)
      if phase=='Create'then getCore():TakeFullScreenshot('custom-tags-color.png')end
      local color=window.fixtureColor

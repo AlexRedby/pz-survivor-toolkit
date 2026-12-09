@@ -1,7 +1,8 @@
 local root = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/'
 local callbacks = {}
 Events = {}
-for _, name in ipairs({'OnClientCommand','OnServerCommand','OnFillInventoryObjectContextMenu','OnGameStart','OnCreatePlayer'}) do
+for _, name in ipairs({'OnClientCommand','OnServerCommand','OnFillInventoryObjectContextMenu','OnGameStart','OnCreatePlayer',
+    'OnTickEvenPaused','OnMainMenuEnter','OnInitGlobalModData'}) do
     callbacks[name] = {}
     Events[name] = {Add=function(fn) callbacks[name][#callbacks[name]+1]=fn end}
 end
@@ -32,7 +33,17 @@ function player:isDead() return self.dead end
 function player:getCurrentSquare() return self.square end
 function player:getInventory() return self.inventory end
 function player:getOnlineID() return 7 end
+function player:getPlayerNum() return 0 end
 function player:canAccessContainer(c) return not c.locked end
+local onlinePlayers={player}
+getOnlinePlayers=function() return list(onlinePlayers) end
+local actorLookups=0
+getPlayerByOnlineID=function(id)
+    actorLookups=actorLookups+1
+    for _,actor in ipairs(onlinePlayers) do if actor:getOnlineID()==id then return actor end end
+end
+getNumActivePlayers=function() return 1 end
+getSpecificPlayer=function(index) if index==0 then return player end end
 local function container(s,owned)
     local c={values={},square=s,owned=owned}
     function c:isInCharacterInventory(actor) return self.owned and actor==player end
@@ -81,7 +92,8 @@ local R=dofile(root..'shared/PZSurvivorToolkit/ItemRetention.lua')
 local modules={['PZSurvivorToolkit/ItemRetention']=R,['PZSurvivorToolkit/ItemAccess']=Access}
 require=function(name)
     if modules[name] then return modules[name] end
-    local folder=name=='PZSurvivorToolkit/InventorySelectionItems' and 'shared/' or 'client/'
+    local folder=name=='PZSurvivorToolkit/InventorySelectionItems' and 'shared/'
+        or name=='PZSurvivorToolkit/ItemMetadataSessions' and 'server/' or 'client/'
     local file=root..folder..name..'.lua'
     local result=dofile(file);modules[name]=result;return result
 end
@@ -95,6 +107,8 @@ syncItemModData=function(actor,value) assert(actor==player);syncs[#syncs+1]=valu
 sendServerCommand=function(...) wire[#wire+1]={...} end
 SafeHouse={isSafehouseAllowLoot=function(s,actor) return not s.denied end}
 dofile(root..'server/PZSurvivorToolkit/ItemRetentionAuthority.lua')
+for _,fn in ipairs(callbacks.OnTickEvenPaused) do fn() end
+assert(actorLookups==0,'idle metadata cleanup must not visit actors without a request record')
 local seq=0
 local function set(locators,value)
     seq=seq+1
@@ -205,6 +219,40 @@ worldBag.inventory.locked=true
 assert(set({R.locate(worldNested,player)},true)==0,'outer world-bag lock remains authoritative for nested items')
 worldBag.inventory.locked=nil
 assert(set({R.locate(worldNested,player)},true)==1 and R.isRetained(worldNested))
+-- Replay records belong to the currently admitted actor, even if an online ID
+-- is immediately reused before the next tick. Retired actors cannot rejoin by
+-- sending a delayed command, and a rejected newer set still advances ordering.
+local replacement=setmetatable({},{__index=player})
+onlinePlayers={replacement}
+assert(R.applyRequest(replacement,{request=1,retained=true,items={{id=999,inv=true}}})==0,
+    'a replacement actor has an independent request sequence')
+assert(R.applyRequest(replacement,{request=1,retained=false,items={{id=999,inv=true}}})==nil,
+    'a current replacement retains replay protection')
+assert(R.applyRequest(player,{request=seq+100,retained=false,items={nearby}})==nil,
+    'a late command cannot restore the retired actor session')
+onlinePlayers={player}
+assert(set({nearby},true)==1)
+assert(set({{id=999,inv=true}},false)==0)
+assert(R.applyRequest(player,{request=seq-1,retained=false,items={nearby}})==nil and R.isRetained(held),
+    'an unavailable newer selection must not permit an older write')
+local Sessions=modules['PZSurvivorToolkit/ItemMetadataSessions']
+assert(Sessions.claim(player,'other metadata',1),'metadata channels keep independent high-water marks')
+local ephemeral=setmetatable({},{__index=player})
+local retired=setmetatable({ephemeral},{__mode='v'})
+onlinePlayers={ephemeral}
+assert(Sessions.claim(ephemeral,R.MODULE,1))
+ephemeral=nil
+onlinePlayers={player}
+for _,fn in ipairs(callbacks.OnTickEvenPaused) do fn() end
+collectgarbage('collect')
+assert(retired[1]==nil,'paused-tick cleanup releases the retired actor rather than accumulating strong keys')
+server=false
+assert(Sessions.claim(player,R.MODULE,1),'single-player sessions use the current local slot')
+assert(not Sessions.claim(player,R.MODULE,1),'single-player replay protection survives repeated requests')
+for _,fn in ipairs(callbacks.OnMainMenuEnter) do fn() end
+assert(Sessions.claim(player,R.MODULE,1),'world exit clears the previous session')
+server=true
+onlinePlayers={player}
 -- Client UI uses the actual menu callback and never treats optimistic state as acceptance.
 local Protection=dofile(root..'shared/PZSurvivorToolkit/InventoryTransferProtection.lua')
 modules['PZSurvivorToolkit/InventoryTransferProtection']=Protection

@@ -1,8 +1,8 @@
 if isClient() then return end
 local C = require "PZSurvivorToolkit/TagCustomization"
 local Access = require "PZSurvivorToolkit/ItemAccess"
+local Sessions = require "PZSurvivorToolkit/ItemMetadataSessions"
 local Authority = {}
-local requests = setmetatable({}, {__mode="k"})
 local function knownFields(value, fields)
     for key in pairs(value) do if not fields[key] then return false end end
     return true
@@ -40,9 +40,9 @@ function Authority.applyRequest(player, command, args)
         or not C.integer(args.baseRevision) or args.baseRevision < 0 then
         return result(player, args, "rejected", "invalid request")
     end
-    if args.request <= (requests[player] or 0) then return result(player, args, "rejected", "replayed request") end
     -- A rejected newer packet must not allow an older packet to undo the user's newer intent.
-    requests[player] = args.request
+    local accepted, reason = Sessions.claim(player, C.MODULE, args.request)
+    if not accepted then return result(player, args, "rejected", reason) end
     local candidate = C.normalizeCatalog(C.catalog())
     if not candidate then return result(player, args, "rejected", "invalid saved catalog") end
     if args.baseRevision ~= candidate.revision then
@@ -146,7 +146,6 @@ Events.OnClientCommand.Add(function(module, command, player, args)
     else Authority.applyRequest(player, command, args) end
 end)
 Events.OnInitGlobalModData.Add(function()
-    requests = setmetatable({}, {__mode="k"})
     C.catalog()
 end)
 return Authority

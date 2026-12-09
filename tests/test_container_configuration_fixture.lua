@@ -1,21 +1,20 @@
 -- The native fixture must use the current public taxonomy and owned picker categories.
 next=nil -- Stock B42 Kahlua exposes pairs, but has no global next.
-package.path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/?.lua;'..package.path
+local luaRoot=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/'
+package.path=luaRoot..'shared/?.lua;'..luaRoot..'server/?.lua;'..package.path
 local Schema=require 'PZSurvivorToolkit/ItemTagSchema'
 local Categories=require 'PZSurvivorToolkit/ItemCategories'
 isClient=function()return false end
 local catalog={}
 ModData={getOrCreate=function()return catalog end}
-Events={OnClientCommand={Add=function()end},OnInitGlobalModData={Add=function()end}}
+Events={OnClientCommand={Add=function()end},OnInitGlobalModData={Add=function()end},
+ OnTickEvenPaused={Add=function()end},OnMainMenuEnter={Add=function()end}}
 getRandomUUID=function()return '01234567-89ab-cdef-0123-456789abcdef'end
 local originalRequire=require
 require=function(name)
  if name=='PZSurvivorToolkit/QuartermasterContainerConfig'
   or name=='PZSurvivorToolkit/ContainerAppearance'
   or name=='PZSurvivorToolkit/QuartermasterTagRules'then return {} end
- if name=='PZSurvivorToolkit/TagCustomizationAuthority'then
-  return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/server/'..name..'.lua')
- end
  return originalRequire(name)
 end
 local F=dofile(ProjectRoot..'/tests/native_queue/container-configuration/shared/ContainerConfigurationFixture.lua')
@@ -37,8 +36,11 @@ local obj={setBlockAllTheSquare=function()end,setIsContainer=function()end,
  getContainer=function()return container end,getModData=function()return md end,
  getObjectIndex=function()return 1 end}
 IsoThumpable={new=function()return obj end}
-local actual,packet=F.prepare({getSquare=function()return square end,getCurrentSquare=function()return square end,
- isDead=function()return false end,getOnlineID=function()return 1 end})
+local actor={getSquare=function()return square end,getCurrentSquare=function()return square end,
+ isDead=function()return false end,getOnlineID=function()return 1 end,getPlayerNum=function()return 0 end}
+getNumActivePlayers=function()return 1 end
+getSpecificPlayer=function(slot) if slot==0 then return actor end end
+local actual,packet=F.prepare(actor)
 assert(actual==obj and packet.category==Categories.forScript(script) and packet.category=='toolCarpentry',
  'Native editor fixture persisted the native loot category instead of the owned picker category')
 assert(packet.customId=='custom:01234567-89ab-cdef-0123-456789abcdef'
@@ -78,6 +80,8 @@ require=function(name)
  if name=='PZSurvivorToolkit/TagRulePicker'then return RulePicker end
  if name=='PZSurvivorToolkit/QuartermasterTags'then return TagPicker end
  if name=='QueueTestSelection'then return {kind='sp'}end
+ if name=='QueuePreflight'then return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,
+  onTick=function(events,fn)events.OnTick.Add(fn)end}end
  if name=='ContainerConfigurationFixture'then return F end
  if name=='PZSurvivorToolkit/ContainerConfigurationMenus' or name=='BetterContainers/Helpers'then return {}end
  if name=='QueueHealthEvents'then return {encode=function(value)encoded[#encoded+1]=value;return 'encoded'end}end

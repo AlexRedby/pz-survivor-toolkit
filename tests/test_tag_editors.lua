@@ -282,6 +282,112 @@ assert(parent.baseRevision==20 and parent.drafts.item==itemDraft and itemDraft.c
 parent:close()
 print('Tag editors: own catalog acceptance advances only a fresh parent revision and preserves assignment drafts')
 
+-- Unconfirmed writes release controls without rebasing or replaying the draft.
+revision=40
+catalog=Catalog.open();catalog:select({id='custom:one'});catalog.nameEntry:setText('Unconfirmed name')
+catalog:save()
+local timedOut=lastRequest.callback
+local savedDraft=catalog.draft
+local requestCount=requests
+timedOut('timeout',{})
+assert(not catalog.pending and catalog.saveButton.enable and catalog.nameEntry.editable
+    and catalog.draft==savedDraft and catalog.draft.name=='Unconfirmed name'
+    and catalog.status:find('Timeout'),'catalog timeout kept Saving or lost the draft')
+revision=41 -- Refreshed State includes the write whose Result was lost.
+catalog:prerender()
+assert(requests==requestCount and catalog.draft==savedDraft and catalog.baseRevision==40,
+    'authoritative refresh replayed the write or rebased an uncertain catalog draft')
+timedOut('accepted',{revision=41})
+assert(catalog.draft==savedDraft and catalog.status:find('Timeout'),'late acceptance consumed the timed-out draft')
+catalog:save();assert(lastRequest.revision==40,'explicit catalog retry silently rebased after a lost Result')
+lastRequest.callback('conflict',{});catalog:close()
+
+revision=50
+window=Assignment.open({items={a}});window:cycle({id='tool'});window:save()
+timedOut=lastRequest.callback;requestCount=requests;itemDraft=window.drafts.item
+timedOut('timeout',{})
+assert(not window.pending and window.saveButton.enable and window.added
+    and window.drafts.item==itemDraft and itemDraft.changes.tool=='add' and window.status:find('Timeout'),
+    'assignment timeout kept Saving or discarded the draft')
+revision=51;window:prerender();timedOut('accepted',{revision=51})
+assert(requests==requestCount and window.added and window.baseRevision==50 and window.drafts.item==itemDraft,
+    'assignment refresh/late Result replayed a write, closed the window or rebased its draft')
+window:save();assert(lastRequest.revision==50,'explicit assignment retry silently rebased after a lost Result')
+lastRequest.callback('failed',{})
+assert(not window.pending and window.saveButton.enable and window.drafts.item==itemDraft
+    and window.status:find('Rejected'),'transport failure kept assignment Saving or erased its draft')
+window:save();lastRequest.callback('accepted',{})
+assert(window.toolkitTagClosed and not window.added,'normal assignment acceptance no longer closes the editor')
+
+-- Session cancellation preserves all drafts, but requires explicit reload before
+-- a draft from the old player/world can be written through a new session.
+catalog=Catalog.open();catalog:select({id='food'});catalog.nameEntry:setText('Other session draft')
+catalog:select({id='custom:one'});catalog.nameEntry:setText('Cancelled session draft');catalog:save()
+lastRequest.callback('session_changed',{})
+assert(not catalog.pending and not catalog.saveButton.enable and not catalog.deleteButton.enable
+    and catalog.reloadButton.enable and catalog.draft.name=='Cancelled session draft'
+    and catalog.status:find('SessionChanged'),'session replacement lost catalog draft or left stale writes enabled')
+requestCount=requests;catalog:save();catalog:deleteDefinition()
+assert(requests==requestCount and not catalog.confirmation,'old-session catalog draft could write or delete')
+catalog:reloadDraft()
+assert(catalog.saveButton.enable and not catalog.toolkitTagSessionChanged,'catalog reload did not rebind the selected draft')
+catalog:select({id='food'})
+assert(not catalog.saveButton.enable and catalog.nameEntry.value=='Other session draft',
+    'reloading one catalog draft silently enabled a different old-session draft')
+catalog:newTag();catalog.nameEntry:setText('New draft');catalog:save()
+assert(requests==requestCount and catalog.reloadButton.enable,'new old-session draft bypassed reload or could not reload')
+catalog:reloadDraft();catalog.nameEntry:setText('Fresh draft');catalog:save()
+assert(requests==requestCount+1,'reloaded new catalog draft remained blocked')
+lastRequest.callback('failed',{})
+assert(not catalog.pending and catalog.saveButton.enable and catalog.draft.name=='Fresh draft'
+    and catalog.status:find('Rejected'),'transport failure kept catalog Saving or erased its draft')
+catalog:close()
+
+window=Assignment.open({items={a}});window:cycle({id='tool'});window:save()
+lastRequest.callback('session_changed',{})
+assert(not window.pending and not window.saveButton.enable and window:draft().changes.tool=='add'
+    and window.status:find('SessionChanged'),'session replacement lost assignment draft or left stale writes enabled')
+requestCount=requests;window:save();window.scopeCombo.selected=2;window:changeScope();window:cycle({id='food'});window:save()
+assert(requests==requestCount and window.status:find('SessionChanged'),'scope change bypassed old-session assignment guard')
+window:reload();window:cycle({id='food'});window:save()
+assert(requests==requestCount+1 and lastRequest.revision==revision,'assignment reload did not rebind session/revision')
+lastRequest.callback('rejected',{});window:close()
+
+-- Replacing a child transfers UI ownership; a late callback owns neither its
+-- replacement nor the parent revision, even if the old write was accepted.
+parent=Assignment.open({items={a}});parent:cycle({id='tool'})
+ownedCatalog=parent:openCatalog();ownedCatalog:newTag();ownedCatalog.nameEntry:setText('Replaced child');ownedCatalog:save()
+local replacedResult=lastRequest.callback
+local parentRevision=parent.baseRevision
+local replacement=parent:openCatalog()
+replacedResult('accepted',{revision=parentRevision+1})
+assert(ownedCatalog.toolkitTagClosed and parent.toolkitTagEditor==replacement and replacement.added
+    and parent.baseRevision==parentRevision,'replaced catalog callback modified parent/replacement ownership')
+parent:close()
+
+parent=Assignment.open({items={a}});parent:cycle({id='tool'})
+ownedCatalog=parent:openCatalog();ownedCatalog:newTag();ownedCatalog.nameEntry:setText('Session child');ownedCatalog:save()
+lastRequest.callback('session_changed',{})
+requestCount=requests;ownedCatalog:close();parent:save()
+assert(requests==requestCount and not parent.saveButton.enable and parent.status:find('SessionChanged')
+    and parent:draft().changes.tool=='add','catalog session replacement left its parent draft writable')
+parent:close()
+
+-- Defend the local nil-request fallback as well as a terminal client callback.
+local edit=Client.edit
+Client.edit=function()return nil,'send failed'end
+catalog=Catalog.open();catalog:newTag();catalog.nameEntry:setText('Unsent');catalog:save()
+assert(not catalog.pending and catalog.saveButton.enable and catalog.draft.name=='Unsent'
+    and catalog.status:find('Rejected'),'nil request left catalog Saving')
+catalog:close();Client.edit=edit
+local assign=Client.assign
+Client.assign=function()return nil,'send failed'end
+window=Assignment.open({items={a}});window:cycle({id='tool'});window:save()
+assert(not window.pending and window.saveButton.enable and window:draft().changes.tool=='add'
+    and window.status:find('Rejected'),'nil request left assignment Saving')
+window:close();Client.assign=assign
+print('Tag editors: terminal failures, uncertain retries, session reload and callback ownership OK')
+
 -- Discovery yields across native UI frames without taking ownership of drafts.
 Tags.allIds=function()error('Editor forced synchronous automatic tag discovery')end
 local cachedIds=Tags.cachedIds

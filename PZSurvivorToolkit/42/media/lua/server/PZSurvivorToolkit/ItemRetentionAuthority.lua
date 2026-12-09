@@ -1,6 +1,6 @@
 if isClient() then return end
 local Retention = require "PZSurvivorToolkit/ItemRetention"
-local requests = setmetatable({}, {__mode="k"})
+local Sessions = require "PZSurvivorToolkit/ItemMetadataSessions"
 
 local Access = require "PZSurvivorToolkit/ItemAccess"
 local integer, validLocator = Access.integer, Access.validLocator
@@ -19,8 +19,7 @@ function Retention.applyRequest(player, args)
     if count == 0 then return end
     -- Native commands are connection-bound to this actor. The high-water mark
     -- additionally prevents a delayed/repeated old set from undoing a newer set.
-    if args.request <= (requests[player] or 0) then return end
-    requests[player] = args.request
+    if not Sessions.claim(player, Retention.MODULE, args.request) then return end
     local accepted, seen = {}, {}
     for _, locator in ipairs(args.items) do
         local item = Access.admit(player, locator)

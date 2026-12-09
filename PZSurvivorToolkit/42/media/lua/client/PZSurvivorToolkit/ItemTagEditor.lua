@@ -57,26 +57,27 @@ function Editor:cycle(row,reverse)
     if reverse then nextState=state == "default" and "remove" or state == "remove" and "add" or "default"
     else nextState=state == "add" and "remove" or state == "remove" and "default" or "add" end
     self:draft().changes[row.id]=nextState
-    self.status=nil; self:refreshPreview()
+    self.status=self.toolkitTagSessionChanged and Catalog.resultText("session_changed") or nil; self:refreshPreview()
 end
 
 function Editor:resetAssignments()
     if self.pending then return end
     self:draft().reset,self:draft().changes=true,{}
-    self.status=nil; self:refreshPreview()
+    self.status=self.toolkitTagSessionChanged and Catalog.resultText("session_changed") or nil; self:refreshPreview()
 end
 
 function Editor:reload()
     if self.pending then return end
     self.drafts={item={changes={}},type={changes={}}}
     self.baseRevision=Custom.getRevision()
+    self.toolkitTagSessionChanged=nil; self.saveButton:setEnable(true)
     self.status=nil; self:reloadList(); self:refreshPreview()
 end
 
 function Editor:changeScope()
     if self.pending then self.scopeCombo.selected=self.lastScope; return end
     self.lastScope=self.scopeCombo.selected
-    self.status=nil; self:refreshPreview()
+    self.status=self.toolkitTagSessionChanged and Catalog.resultText("session_changed") or nil; self:refreshPreview()
 end
 
 function Editor:reloadList()
@@ -115,18 +116,27 @@ function Editor:openCatalog()
     if not self.pending and not self.toolkitTagClosed then return Catalog.open({playerNum=self.playerNum,owner=self,items=self.items}) end
 end
 
+function Editor:sessionChanged()
+    self.toolkitTagSessionChanged=true
+    self.status=Catalog.resultText("session_changed")
+    self.saveButton:setEnable(false)
+end
+
 function Editor:save()
     if self.toolkitTagClosed or self.pending then return end
+    if self.toolkitTagSessionChanged then self.status=Catalog.resultText("session_changed"); return end
     local draft=self:draft()
     if not draft.reset and not Custom.hasEntries(draft.changes) then self.status=text("NoChanges"); return end
     self.pending,self.status=true,text("Saving"); self.saveButton:setEnable(false)
     local completed=false
     local function result(status,payload)
+        if completed then return end
         completed=true
-        if self.toolkitTagClosed then return end
-        self.pending=false; self.saveButton:setEnable(true)
+        if self.toolkitTagClosed or Catalog.ownerClosed(self) then return end
+        if status == "session_changed" then self:sessionChanged() end
+        self.pending=false; self.saveButton:setEnable(not self.toolkitTagSessionChanged)
         if status == "accepted" then self:close()
-        else self.status=text(status == "conflict" and "Conflict" or "Rejected") end
+        else self.status=Catalog.resultText(status) end
     end
     local request,reason=Client.assign(self.playerNum,self.items,self:scope(),draft.changes,draft.reset == true,
         result,self.baseRevision)
