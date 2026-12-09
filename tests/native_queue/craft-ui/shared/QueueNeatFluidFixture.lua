@@ -1,5 +1,6 @@
 local F={}
-function F.isCase(case)return case=='neat-cancel-waiting-fluid'end
+function F.isCase(case)return case=='neat-cancel-waiting-fluid'or F.moveCase(case)end
+function F.moveCase(case)return case=='neat-move-waiting-fluid'end
 local function count(container,id)
  local total=0
  for i=0,container:getItems():size()-1 do
@@ -27,6 +28,32 @@ function F.verify(player,meta)
   or value.pureRubbingAlcohol~=true or meta.pureRubbingAlcohol~=true
   or value.sourceCount~=1 or value.rootCount~=0 or value.totalCount~=1 then return end
  return value
+end
+function F.unpaid(player,ids)
+ local root=player:getInventory()
+ for _,id in ipairs(ids.materials)do
+  local item=root:getItemById(id)
+  assert(item and item:getFullType()=='Base.Plank'and item:getContainer()==root and count(root,id)==1,
+   'Neat moving fluid craft debited its original plank during drag')
+ end
+ local baseline={}
+ for _,id in ipairs(ids.baselineOutputIds)do baseline[id]=true end
+ local outputs=0
+ for i=0,root:getItems():size()-1 do
+  local item=root:getItems():get(i)
+  if item:getFullType()=='Base.WoodenStick2'then
+   assert(baseline[item:getID()],'Neat moving fluid craft produced an output during drag')
+   outputs=outputs+1
+  end
+ end
+ assert(outputs==#ids.baselineOutputIds,'Neat moving fluid craft changed a baseline output during drag')
+ return assert(F.verify(player,ids.fluidInput),'Neat moving fluid craft changed its unpaid bottle')
+end
+function F.completed(player,meta)
+ local expected={}
+ for key,value in pairs(meta)do expected[key]=value end
+ expected.amount=meta.amount-0.1
+ return F.verify(player,expected)
 end
 function F.prove(recipe,logic,meta)
  local inputs=assert(recipe:getInputs());assert(inputs:size()==4,'fluid fixture recipe input shape differs')

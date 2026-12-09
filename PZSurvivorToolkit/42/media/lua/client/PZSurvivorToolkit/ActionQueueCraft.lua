@@ -290,7 +290,7 @@ local function addScriptItems(list, types, input, checkOnBreak)
     return true
 end
 
-local function handcraftResources(recipe, result, checkReachableBreaksOnly)
+local function handcraftResources(recipe, result, checkReachableBreaksOnly, boundFluidInputs)
     local function output(script)
         if not instanceof(script, "OutputScript") or script:getResourceType() ~= ResourceType.Item
             or script:getCreateToItemScript() then return false end
@@ -301,7 +301,13 @@ local function handcraftResources(recipe, result, checkReachableBreaksOnly)
     for i = 0, inputs:size() - 1 do
         local input = inputs:get(i)
         if not instanceof(input, "InputScript") or input:getResourceType() ~= ResourceType.Item
-            or input:isAcceptsAnyItem() or input:getConsumeFromItemScript() then return end
+            or input:isAcceptsAnyItem() then return end
+        local consume = input:getConsumeFromItemScript()
+        if consume and (not boundFluidInputs or boundFluidInputs[input] ~= consume
+            or consume:getResourceType() ~= ResourceType.Fluid or consume:isVariableAmount() or consume:isApplyOnTick()
+            or input:isApplyOnTick() or input:isVariableAmount() or not input:isKeep()
+            or not input:isItemCount() or input:getIntAmount() ~= 1
+            or input:isReplace() or input:getCreateToItemScript()) then return end
         local checkOnBreak = not checkReachableBreaksOnly or keptInputMayBreak(recipe, input)
         if not addScriptItems(input:getPossibleInputItems(), result.dynamicInputs, true, checkOnBreak) then return end
         if input:getCreateToItemScript() and not output(input:getCreateToItemScript()) then return end
@@ -313,9 +319,9 @@ local function handcraftResources(recipe, result, checkReachableBreaksOnly)
 end
 
 -- Neat's transfer barrier has a recipe but no native action yet.
-function Craft.plainHandcraftResources(recipe)
+function Craft.plainHandcraftResources(recipe, boundFluidInputs)
     if not instanceof(recipe, "CraftRecipe") or not recipeCallbacksSafe(recipe) then return end
-    return handcraftResources(recipe, {dynamicInputs = {}, outputTypes = {}}, true)
+    return handcraftResources(recipe, {dynamicInputs = {}, outputTypes = {}}, true, boundFluidInputs)
 end
 
 function Craft.futureResources(action)

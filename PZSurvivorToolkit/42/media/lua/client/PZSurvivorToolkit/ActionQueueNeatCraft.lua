@@ -240,6 +240,9 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitin
             local consume = allowWaitingOnly and input:getConsumeFromItemScript()
             if not consume or consume:getResourceType() ~= ResourceType.Fluid then return end
             waitingOnlyInputs = waitingOnlyInputs or {}
+            local fluids = waitingOnlyInputs.fluids or {}
+            fluids[input] = consume
+            waitingOnlyInputs.fluids = fluids
         end
     end
     local resources = {items = {}, itemTypes = {}, targets = {}}
@@ -365,6 +368,50 @@ end
 
 local function inventoryOutput(panel)
     return idleOutputMode(panel) == "inventory"
+end
+
+-- The stock barrier restores the captured item IDs after the transfers.
+local function captureWaitingFluid(batch, scripts)
+    local snapshot = batch.panel.ncIterationInputs
+    if not scripts or batch.placedInputs or type(snapshot) ~= "table" then return end
+    local binding
+    for index, entry in ipairs(snapshot) do
+        if type(entry) ~= "table" then return end
+        local consume = scripts[entry.script]
+        if consume then
+            local items = entry.items
+            local selected = type(items) == "table" and #items == 1 and items[1]
+            local item = type(selected) == "table" and selected.item
+            if binding or not instanceof(item, "InventoryItem") or item:getID() ~= selected.id
+                or not batch.resources.items[selected.id] then return end
+            local source, fluid = item:getContainer(), item:getFluidContainer()
+            if not fluid or not source or not source:isInCharacterInventory(batch.actor) then return end
+            binding = {index = index, input = entry.script, items = items, consume = consume,
+                item = item, id = selected.id, source = source, fluid = fluid}
+        end
+    end
+    for input in pairs(scripts) do if not binding or binding.input ~= input then return end end
+    batch.fluidBinding, batch.fluidScripts, batch.fluidSnapshot = binding, scripts, snapshot
+    batch.fluidSnapshotSize = #snapshot
+end
+
+local function waitingFluidIsCurrent(batch)
+    local binding = batch.fluidBinding
+    local item, source, consume = binding.item, binding.source, binding.consume
+    local snapshot = batch.panel.ncIterationInputs
+    if snapshot ~= batch.fluidSnapshot or #snapshot ~= batch.fluidSnapshotSize
+        or batch.logic:getRecipe() ~= batch.recipe
+        or batch.actor:getInventory() ~= batch.root or item:getWorldItem() or item:getIsCraftingConsumed()
+        or item:getID() ~= binding.id or item:getContainer() ~= source or source:getItemById(binding.id) ~= item
+        or not source:isInCharacterInventory(batch.actor) or item:getFluidContainer() ~= binding.fluid then return false end
+    local entry = snapshot[binding.index]
+    if type(entry) ~= "table" or entry.script ~= binding.input or entry.items ~= binding.items
+        or #binding.items ~= 1 then return false end
+    local selected = binding.items[1]
+    if type(selected) ~= "table" or selected.id ~= binding.id or selected.item ~= item then return false end
+    local amount = consume:getAmount()
+    return amount > 0 and amount < math.huge and binding.fluid:getAmount() >= amount
+        and not binding.fluid:isMixture() and consume:isFluidMatch(binding.fluid)
 end
 
 local function captureInitialPreparation(batch, first, last)
@@ -867,7 +914,7 @@ local function laterIterationReady(stock, panel, ...)
 end
 
 local function waitingMoveResources(batch, context)
-    if batch.waitingCancelOnly or not inventoryOutput(batch.panel) then return false end
+    if (batch.waitingCancelOnly and not batch.fluidBinding) or not inventoryOutput(batch.panel) then return false end
     local cache = context.neatMoveResources
     if not cache then cache = {}; context.neatMoveResources = cache end
     if cache[batch] ~= nil then return cache[batch] end
@@ -880,7 +927,8 @@ local function waitingMoveResources(batch, context)
     local craft = Toolkit.ActionQueueCraft
     local qualify = craft and craft.plainHandcraftResources
     if not Proof.closure(qualify, "ActionQueueCraft.lua") then return false end
-    cache[batch] = qualify(batch.recipe) or false
+    if batch.fluidBinding and not waitingFluidIsCurrent(batch) then return false end
+    cache[batch] = qualify(batch.recipe, batch.fluidScripts) or false
     return cache[batch]
 end
 
@@ -1007,7 +1055,8 @@ local function inspect(action, context)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft or finishIteration,
-        waitingOrder = not not move, dynamicInputs = move and move.dynamicInputs or nil,
+        waitingOrder = not not move, waitingOnlyMove = move and batch.fluidBinding ~= nil or nil,
+        dynamicInputs = move and move.dynamicInputs or nil,
         outputTypes = move and move.outputTypes or nil,
         cancelWaiting = allow or finishIteration, cancelAsOperation = true, forceCancel = record.forceCancel,
         finishRequested = batch.finishRequest ~= nil,
@@ -1753,6 +1802,9 @@ function Neat.install()
                     -- Initial cancellation needs the original preparation, even
                     -- when ALL starts its first pickup immediately.
                     captureInitialPreparation(batch, first + 1, last)
+                    if batch.initialPreparation and waitingOnlyInputs then
+                        captureWaitingFluid(batch, waitingOnlyInputs.fluids)
+                    end
                 end
             end
         end

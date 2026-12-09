@@ -187,6 +187,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', let_continue, 'Fluid')
 
+    def test_exact_carried_fluid_move_requires_the_original_waiting_allocation(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterWaitingFluidMove(source.read_text())
+
     def test_other_consume_from_item_resources_remain_protected(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', False, 'Energy')

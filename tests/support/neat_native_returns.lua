@@ -177,6 +177,7 @@ local function item(id,c)
  function t:getFullType()return 'Base.Hammer'end;function t:getModData()return self.data end
  function t:getWorldItem()return self.world end;function t:getUnequippedWeight()return 1 end
  function t:getIsCraftingConsumed()return false end
+ function t:getFluidContainer()return self.fluid end
  function t:setJobDelta(value)self.jobDelta=value end
  function t:getWorldXRotation()return self.rotation[1]end
  function t:getWorldYRotation()return self.rotation[2]end
@@ -242,11 +243,16 @@ local function fixture(single,ordinary,options)
  -- An old world hint on a now-bag item must never override the true bag source.
  NC_ReturnToPlace.saveOrigin(bagTool,{x=999,y=999,z=0})
  local inputs=list({bagTool,placed,consumed});local scripts=list()
+ if options.fluidMove then
+  consumed.fluid={amount=0.5,matches=true,getAmount=function(self)return self.amount end,isMixture=function()return false end}
+ end
  for _,input in ipairs(inputs)do
   local consume= input==consumed and options.consumeFromItem
+  local nested=consume and {getResourceType=function()return consume end,
+   getAmount=function()return 0.1 end,isFluidMatch=function(_,fluid)return fluid.matches end}
   scripts:add({getResourceType=function()return ResourceType.Item end,
-   hasConsumeFromItem=function()return consume~=nil and consume~=false end,
-   getConsumeFromItemScript=function()return consume and {getResourceType=function()return consume end}end,item=input})
+   hasConsumeFromItem=function()return not not nested end,
+   getConsumeFromItemScript=function()return nested end,item=input})
  end
  local recipe={getInputs=function()return scripts end,isCanBeDoneFromFloor=function()return false end,
   containsIO=function(_,script)return scripts:contains(script)end}
@@ -1524,6 +1530,44 @@ function adapterWaitingCancelOnly(source,mode,letContinue,consume)
   'waiting cancellation lost independent work or scheduled new effects')
  assert(f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed and f.bag.items[3]==f.consumed
   and not next(f.root.items),'waiting cancellation moved an unpaid input')
+end
+
+function adapterWaitingFluidMove(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,consumeFromItem=ResourceType.Fluid,fluidMove=true})
+ local wait=f.barrier
+ local entry=f.panel.ncIterationInputs[3]
+ local bottle=f.consumed
+ local craft=PZSurvivorToolkit.ActionQueueCraft
+ craft.plainHandcraftResources=function(recipe,fluids)
+  assert(recipe==f.panel.logic:getRecipe()and fluids[entry.script]==entry.script:getConsumeFromItemScript())
+  return {dynamicInputs={['Base.Disinfectant']=true}}
+ end
+ local function canMove()
+  local seen=behavior.inspect(wait,{movePlanning=true})
+  return seen and seen.waitingOrder and seen.waitingOnlyMove and seen.items[bottle.id]
+ end
+ assert(canMove() and behavior.inspect(wait).cancelOperation,'exact carried fluid lost the waiting contract')
+ local snapshot=f.panel.ncIterationInputs
+ f.panel.ncIterationInputs={}
+ assert(not canMove(),'replaced native allocation retained move permission')
+ f.panel.ncIterationInputs=snapshot
+ local selected=entry.items[1]
+ selected.id=f.bagTool.id
+ assert(not canMove(),'same-type substitute acquired the fluid move contract')
+ selected.id=bottle.id
+ local fluid=bottle.fluid
+ fluid.amount=0.05
+ assert(not canMove(),'inadequate amount retained move permission')
+ fluid.amount=0.5;fluid.matches=false
+ assert(not canMove(),'wrong fluid retained move permission')
+ fluid.matches=true;bottle.fluid={}
+ assert(not canMove(),'replacement component inherited the fluid move contract')
+ bottle.fluid=fluid
+ assert(canMove())
+ table.remove(f.player.queue.queue,1)
+ f.player.queue.current=f.transfers[1]
+ assert(not canMove(),'started transfer retained the waiting-only move contract')
 end
 
 function adapterWaitingOnlyStockStop(source,mode,consumeFluid)

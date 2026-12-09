@@ -59,6 +59,9 @@ BATCH_LATER_CASES = (BATCH_LATER_CASE, BATCH_ALL_CASE)
 BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
 BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, *BATCH_AFTER_CASES, *ALL_PREPARATION_CASES]
 MOVE_WAITING_CASE = 'neat-move-waiting'
+MOVE_FLUID_WAITING_CASE = 'neat-move-waiting-fluid'
+MOVE_WAITING_CASES = (MOVE_WAITING_CASE, MOVE_FLUID_WAITING_CASE)
+FLUID_WAITING_CASES = (FLUID_WAITING_CASE, MOVE_FLUID_WAITING_CASE)
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
 VOLUME_READING_CASE = 'neat-before-reading-shelf-volume'
@@ -68,7 +71,7 @@ CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
 BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
-PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
+PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, *MOVE_WAITING_CASES, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
@@ -79,7 +82,7 @@ STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
 EVOLVED_CASES = WATER_CASES + [EVOLVED_CASE, STRICT_EVOLVED_CASE]
 JOINED_CASES = ['cook-sandwich-plain-joined', 'cook-sandwich-enriched-joined']
-CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, MOVE_WAITING_CASE, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + list(MERGED_PICKUP_CASES)
+CASES = SUCCESS_CASES + [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, *MOVE_WAITING_CASES, *BEFORE_READING_CASES] + FAILURE_CASES + PLACED_CASES + EVOLVED_CASES + JOINED_CASES + list(MERGED_PICKUP_CASES)
 FAILURE_CASES = FAILURE_CASES + list(MERGED_PICKUP_CASES)
 COUNTS = {case: 3 if case in (*BATCH_LATER_CASES, *ALL_PREPARATION_CASES) else 1 if case.startswith('context') or case in PREPARATION_CASES and case not in BATCH_CANCEL_CASES else 2 for case in CASES}
 OWNERS = {case: ('context' if case.startswith('context') else 'ISWidgetHandCraftControl' if case.startswith('vanilla-')
@@ -108,10 +111,10 @@ def _receipt_keys(case, cancel_pending=False):
     if case in EVOLVED_CASES:
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
-            | ({'fluidInput'} if case == FLUID_WAITING_CASE else set())
+            | ({'fluidInput'} if case in FLUID_WAITING_CASES else set())
             | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set())
             | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
-            | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
+            | ({'activeBookId', 'activeRead'} if case in MOVE_WAITING_CASES else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
             | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
             | ({'volumeResult'} if case in (VOLUME_READING_CASE, ACTIVE_RETURN_TAIL_CASE) else set())
@@ -334,7 +337,7 @@ def sources(project, selection):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     craft.stage_common(project, output, game, jdk, selection, locations, runtime)
-    if set((*ALL_CASES, FLUID_WAITING_CASE)).intersection(selection['cases']):
+    if set((*ALL_CASES, *FLUID_WAITING_CASES)).intersection(selection['cases']):
         for role in runtime['roles'].values():
             shutil.copytree(Path(project) / 'tests/native_queue/craft-ui/scripts',
                             Path(role['cache']) / 'mods/ActionQueueTest/42/media/scripts', dirs_exist_ok=True)
@@ -374,7 +377,7 @@ def _prepared_valid(prep, case):
         extra.add('playerId')
         if type(prep.get('playerId')) is not int:
             return False
-    if case == FLUID_WAITING_CASE:
+    if case in FLUID_WAITING_CASES:
         extra.add('fluidInput')
         fluid = prep.get('fluidInput')
         if (type(fluid) is not dict or set(fluid) != {'id', 'kind', 'bag', 'amount', 'capacity', 'pureRubbingAlcohol'}
@@ -397,7 +400,7 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags']
                 or not craft._same(source, dict(id=prep['materials'][0], bag=prep['bags'][0]))):
             return False
-    if case == MOVE_WAITING_CASE:
+    if case in MOVE_WAITING_CASES:
         extra.add('activeBook')
         if type(prep.get('activeBook')) is not int:
             return False
@@ -471,9 +474,9 @@ def _prepared_valid(prep, case):
         if spares != sorted(spares):
             return False
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
-                      + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
+                      + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
-                                                       + ([prep['fluidInput']['id']] if case == FLUID_WAITING_CASE else []))
+                                                       + ([prep['fluidInput']['id']] if case in FLUID_WAITING_CASES else []))
 
 
 def _pose_matches(actual, expected):
@@ -734,7 +737,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
     enabled, count = selection['mode'] == 'toolkit', COUNTS[case]
     issues = []
     failure, pooled = case in FAILURE_CASES, case in POOL_CASES
-    preparation_complete = case in [PREPARATION_COMPLETE, MOVE_WAITING_CASE, *BEFORE_READING_CASES]
+    preparation_complete = case in [PREPARATION_COMPLETE, *MOVE_WAITING_CASES, *BEFORE_READING_CASES]
     keep_case = case in KEEP_RETURN_CASES
     active_move_case = case in ACTIVE_RETURN_MOVE_CASES
     pending_case = case in PENDING_RETURN_CASES
@@ -798,7 +801,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
         issues.append('Craft UI preparation identity/metadata differs: ' + case)
         return issues, reason
     tools = [meta['id'] for meta in prep['toolMeta']]
-    if case == MOVE_WAITING_CASE:
+    if case in MOVE_WAITING_CASES:
         issues.extend(_moved_preparation(row, prep))
     elif case in BEFORE_READING_CASES:
         issues.extend(_before_reading(selection, row, prep))
@@ -841,7 +844,8 @@ def _case(selection, case, row, prep, receipt, removal=None):
     outputs = row.get('outputIds')
     if (not craft._ids(outputs, expected_outputs) or not craft._ids(prep['materials'] + prep['bags'] + tools
                                                        + [prep['book']] + prep['baselineOutputIds']
-                                                       + ([prep['activeBook']] if case == MOVE_WAITING_CASE else [])
+                                                       + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
+                                                       + ([prep['fluidInput']['id']] if case == MOVE_FLUID_WAITING_CASE else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
                                                        + [meta['id'] for meta in prep.get('sparePlanks', [])]
                                                        + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
@@ -1107,9 +1111,10 @@ def _kept_return(selection, row, prep):
 
 def _moved_preparation(row, prep):
     proof = row.get('preparation')
+    fluid = prep.get('fluidInput')
     fields = {'groupToken', 'waitToken', 'tailToken', 'currentToken', 'pendingMembers', 'moves',
               'bodyAbsent', 'outputMode', 'bodyToken', 'bodyBeforeRead', 'panelCleared',
-              'currentProgress', 'pickupTokens', 'nativeTransfers'}
+              'currentProgress', 'pickupTokens', 'nativeTransfers'} | ({'fluidInput'} if fluid else set())
     if (type(proof) is not dict or set(proof) != fields
             or not craft._matches(row, dict(tailProgress=True, tokenCancelled=False, activeRead=True,
                                             activeBookId=prep['activeBook']))
@@ -1122,13 +1127,14 @@ def _moved_preparation(row, prep):
             or proof.get('waitToken') != token or proof.get('bodyToken') != token):
         return ['Neat pending move changed its group or independent operation identities']
     tools = [meta['id'] for meta in prep['toolMeta']]
-    issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
+    inputs = tools + ([fluid['id']] if fluid else [])
+    issues = _pending_members(proof['pendingMembers'], token, sorted(inputs), numbered=True)
     if issues:
         return issues
     moves = proof['moves']
     order = list(range(1, len(proof['pendingMembers']) + 1))
     move_fields = {'after', 'allowed', 'memberOrder', 'currentSame', 'currentNativeSame', 'currentStarted',
-                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'}
+                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'} | ({'fluidInput'} if fluid else set())
     if type(moves) is not list or len(moves) != 2:
         return ['Neat pending move did not cross the waiting reader in both directions']
     for move, after in zip(moves, (True, False)):
@@ -1138,11 +1144,27 @@ def _moved_preparation(row, prep):
                                                 bodyAbsent=True, unpaid=True, groupToken=token))
                 or not _number(move.get('currentProgress')) or not 0 < move['currentProgress'] < 1):
             issues.append('Neat pending move split, replaced, started or reordered the original preparation')
-    if proof['pickupTokens'] != [dict(id=identity, token=token) for identity in sorted(tools)]:
+    if proof['pickupTokens'] != [dict(id=identity, token=token) for identity in sorted(inputs)]:
         issues.append('Neat moved original pickups lost their preparation token')
     transfers = proof['nativeTransfers']
     expected = [dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True, original=True, token=token),
-                     putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools]
+                     putback=dict(begin=1, finish=1, succeeded=True)) for identity in inputs]
+    if fluid:
+        before = dict(fluid, sourceCount=1, rootCount=0, totalCount=1)
+        fluid_proof = proof.get('fluidInput')
+        if (type(fluid_proof) is not dict or set(fluid_proof) != {'recipe', 'before'}
+                or not craft._same(fluid_proof.get('before'), before)
+                or not craft._matches(fluid_proof.get('recipe'), dict(nestedFluid=True, selectedId=fluid['id']))
+                or not _number(fluid_proof.get('recipe', {}).get('amount'))
+                or abs(fluid_proof['recipe']['amount'] - .1) > .00001
+                or any(type(move) is not dict or not craft._same(move.get('fluidInput'), before) for move in moves)):
+            issues.append('Neat moved fluid recipe selection or unpaid drag contents differ')
+        for snapshot in (row.get('fluidInput'), row.get('fluidClient')):
+            expected_fluid = dict(before, amount=fluid['amount'] - .1)
+            if (type(snapshot) is not dict or set(snapshot) != set(expected_fluid)
+                    or not craft._matches(snapshot, {key: value for key, value in expected_fluid.items() if key != 'amount'})
+                    or not _number(snapshot.get('amount')) or abs(snapshot['amount'] - expected_fluid['amount']) > .00001):
+                issues.append('Neat moved fluid exact debit or client/authority endpoint differs')
     if not craft._same(transfers, expected):
         issues.append('Neat moved pickups or PutBack replayed or bypassed original native completion')
     return issues
@@ -1391,7 +1413,7 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         issues.extend(_all_preparation(proof, prep))
     if waiting:
         base_proof = {key: value for key, value in proof.items() if key != 'all'} if all_preparation and type(proof) is dict else proof
-        fluid = prep.get('fluidInput') if case == FLUID_WAITING_CASE else None
+        fluid = prep.get('fluidInput') if case in FLUID_WAITING_CASES else None
         expected_fluid = dict(fluid, sourceCount=1, rootCount=0, totalCount=1) if fluid is not None else None
         if fluid is not None and (not craft._same(row.get('fluidInput'), expected_fluid)
                                   or not craft._same(row.get('fluidClient'), expected_fluid)):
@@ -1875,9 +1897,9 @@ def verify(root, selection, catalog):
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
-                if case == FLUID_WAITING_CASE:
+                if case in FLUID_WAITING_CASES:
                     owned.append(prep['fluidInput']['id'])
-                if case == MOVE_WAITING_CASE:
+                if case in MOVE_WAITING_CASES:
                     owned.append(prep['activeBook'])
                 if case in BORROWED_READING_CASES:
                     owned.append(prep['shelf']['tail'])
@@ -1970,7 +1992,7 @@ def verify(root, selection, catalog):
          'Neat ordinary craft is promoted before a natively progressed active skill-book reader; original preparation, paid checkpoint pages, fresh resumed native reading and exactly-once pickup/PutBack are checked. The opposite gesture is covered offline.'
          if set(BEFORE_READING_CASES).intersection(cases) else
          'Neat pending move crosses an independent waiting reader in both directions while preserving the original unstarted preparation and unrelated current; native pickups, craft, PutBack and both authoritative readings complete without replay.'
-         if MOVE_WAITING_CASE in cases else
+         if set(MOVE_WAITING_CASES).intersection(cases) else
          'Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'
          if WAITING_CASE in cases or OUTPUT_BAG_WAITING_CASE in cases or FLUID_WAITING_CASE in cases or PLACED_WAITING_CASE in cases else
          'Neat active cancellation verifies exact inputs, cleared panel, zero recipe effects and a surviving reader; Host correlates started/canceled State receipts. Native stop callback order is covered offline.'

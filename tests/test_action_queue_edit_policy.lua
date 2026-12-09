@@ -304,7 +304,8 @@ do
         matches = function(action) return getmetatable(action) == Waiting end,
         inspect = function(action, context)
             return {knownInputs = false, unknownOutputs = true, items = action.inputs, targets = {},
-                waitingOrder = context and context.movePlanning and not action.disabled}
+                waitingOrder = context and context.movePlanning and not action.disabled,
+                waitingOnlyMove = action.waitingOnlyMove}
         end,
     })
     local first, barrier = f.action(Waiting, {inputs = {}}), f.action(Waiting, {inputs = {}})
@@ -366,6 +367,11 @@ do
     f.player.getAlreadyReadPages = previousPages
     PZSurvivorToolkit.ActionQueueAcknowledgements = originalAcknowledgements
     isClient = function() return false end
+    barrier.waitingOnlyMove = true
+    assert(not policy.evaluateMove(q, barrier, reader, false).allowed
+        and not policy.evaluateMove(q, reader, barrier, true).allowed,
+        'a waiting-only craft cannot preempt or demote an active reader')
+    barrier.waitingOnlyMove = nil
     barrier.inputs[readerItem:getID()] = true
     assert(policy.evaluateMove(q, barrier, reader, false).reason == 'move_shared_item'
         and policy.evaluateMove(q, reader, barrier, true).reason == 'move_shared_item',

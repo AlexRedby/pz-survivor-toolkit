@@ -64,10 +64,10 @@ local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
-local function moveCase()return case()=='neat-move-waiting'or beforeReading()end
+local function moveCase()return case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
 local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
-local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.waiting(case())end
+local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or case()=='neat-cancel-waiting-fluid'or Placement.waitingCase(case())or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
 local function bodyCase()return case()=='neat-cancel-body'end
 local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
@@ -734,7 +734,10 @@ local function enqueue(player)
    assert(BatchCancel.later(case())or tail.toolkitQueueOperation~=preparationToken,'Neat preparation reader joined craft operation')
    if moveCase()then
     moveRun.transfers={}
-    for _,meta in ipairs(ids.toolMeta)do
+    local inputs={}
+    for _,meta in ipairs(ids.toolMeta)do inputs[#inputs+1]=meta end
+    if ids.fluidInput then inputs[#inputs+1]=ids.fluidInput end
+    for _,meta in ipairs(inputs)do
      local original
      for _,member in ipairs(preparationMembers)do
       if member.Type=='ISInventoryTransferAction'and member.item:getID()==meta.id then original=member end
@@ -825,6 +828,10 @@ local function observe()
  if current and current.Type=='ISInventoryTransferAction'and current:isStarted()and current:getJobDelta()>0 then
   if ids.materialSource and current.item:getID()==ids.materialSource.id and current.destContainer==state.root then
    picked[ids.materialSource.id]=true;preparationPickups[ids.materialSource.id]=tokenRef(current.toolkitQueueOperation)
+  end
+  if ids.fluidInput and current.item:getID()==ids.fluidInput.id and current.destContainer==state.root then
+   assert(current.toolkitQueueOperation==preparationToken,'Neat fluid pickup operation changed')
+   preparationPickups[ids.fluidInput.id]=tokenRef(current.toolkitQueueOperation)
   end
   local items=current.queueList and current.queueList[1]and current.queueList[1].items or {current.item}
   for _,item in ipairs(items)do for _,meta in ipairs(ids.toolMeta)do
@@ -1046,6 +1053,9 @@ local function moveWaiting()
  preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
   tailToken=tokenRef(tailToken),currentToken=tokenRef(currentToken),pendingMembers=members,moves={},
   bodyAbsent=true,outputMode='inventory'}
+ if ids.fluidInput then
+  preparation.fluidInput={recipe=assert(state.fluidRecipe),before=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))}
+ end
  for _,after in ipairs({true,false})do
   local allowed,reason=Toolkit.ActionQueue.move(q,wait,tail,after)
   if not allowed then
@@ -1075,6 +1085,9 @@ local function moveWaiting()
   preparation.moves[#preparation.moves+1]={after=after,allowed=allowed,memberOrder=order,
    currentSame=true,currentNativeSame=true,currentStarted=true,currentProgress=moveRun.current:getJobDelta(),
    readerPending=true,bodyAbsent=true,unpaid=true,groupToken=tokenRef(preparationToken)}
+  if ids.fluidInput then
+   preparation.moves[#preparation.moves].fluidInput=require('QueueNeatFluidFixture').unpaid(getPlayer(),ids)
+  end
  end
  print('[CRAFT_UI_TEST] WAITING_MOVE '..JSON.encode(preparation))
 end
@@ -1394,7 +1407,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -1404,7 +1417,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()or case()=='neat-move-waiting'or (case():match('^neat%-before%-reading')~=nil)then
+ if preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or (case():match('^neat%-before%-reading')~=nil)then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress
@@ -1496,7 +1509,10 @@ local function finish()
    value.automaticToolIds[#value.automaticToolIds+1]=sorted(tools)
   end
  end
- if ids.fluidInput then value.fluidClient=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))end
+ if ids.fluidInput then
+  local fluid=require('QueueNeatFluidFixture')
+  value.fluidClient=assert((fluid.moveCase(case())and fluid.completed or fluid.verify)(getPlayer(),ids.fluidInput))
+ end
  for key,entry in pairs(authority)do if key~='case'then value[key]=entry end end
  if reason then failed=failed+1 end;emit(value)
  if window then window:setVisible(false);window:removeFromUIManager()end

@@ -339,6 +339,30 @@ do
     kept.hasFlag=function(_,flag) return flag==InputFlag.MayDegrade end
     assert(not craft.plainHandcraftResources(manualRecipe),'waiting crossing must protect reachable kept-item break effects')
     kept.hasFlag=input.hasFlag
+    do
+        -- The engine keeps a bound carrier while consuming its nested fluid.
+        ResourceType.Fluid = 'Fluid'
+        local fluid = {getResourceType=function() return ResourceType.Fluid end,
+            isVariableAmount=function() return false end, isApplyOnTick=function() return false end}
+        local original = kept.getConsumeFromItemScript
+        kept.getConsumeFromItemScript = function() return fluid end
+        kept.isItemCount = function() return true end
+        kept.isApplyOnTick = function() return false end
+        local binding = {[kept]=fluid}
+        assert(craft.plainHandcraftResources(manualRecipe, binding),
+            'a bound stock kept carrier is compatible with waiting-only moves')
+        assert(not craft.plainHandcraftResources(manualRecipe)
+            and not craft.plainHandcraftResources(manualRecipe, {[input]=fluid}),
+            'unbound or wrong-script fluid inputs remain unknown')
+        kept.isKeep = function() return false end
+        assert(not craft.plainHandcraftResources(manualRecipe, binding),
+            'a destroying carrier stays outside waiting-only move')
+        kept.isKeep = function() return true end
+        fluid.isVariableAmount = function() return true end
+        assert(not craft.plainHandcraftResources(manualRecipe, binding),
+            'variable fluid use stays outside waiting-only move')
+        kept.getConsumeFromItemScript = original
+    end
     manualRecipe.getScriptLines=function() return list('OnCreate = UnknownCallback') end
     assert(not craft.plainHandcraftResources(manualRecipe),'waiting crossing must protect recipe callbacks')
     manualRecipe.getScriptLines=lines

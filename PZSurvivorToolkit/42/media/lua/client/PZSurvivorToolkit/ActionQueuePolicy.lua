@@ -2671,6 +2671,8 @@ end
 
 local waitingReturnTailIndependent
 local function stableWaitingPreemption(queue, first, last, context, demote)
+    local contract = inspect(queue.queue[last], context)
+    if contract and contract.waitingOnlyMove then return false end
     local _, readingLast = Operations.bounds(queue, queue.current)
     if (readingLast ~= 1 and readingLast ~= 2) or first <= readingLast
         or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context, spatialEdits.waitingCraftTVModes) then
