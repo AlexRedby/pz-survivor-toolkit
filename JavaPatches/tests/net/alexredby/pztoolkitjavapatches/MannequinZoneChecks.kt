@@ -99,22 +99,31 @@ object MannequinZoneChecks {
         return properties
     }
 
-    private fun changedAsset(row: KahluaTable, file: String) {
+    private fun changedAsset(source: String, file: String) {
         val modified = Files.createTempFile("pz-mannequin-negative-", ".lua")
+        Files.copy(Path.of(file), modified, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         val key = file.lowercase(Locale.ENGLISH)
         val files = zombie.ZomboidFileSystem.instance.activeFileMap
         val previous = files.put(key, modified.toString())
         try {
-            Files.writeString(modified, "-- modified asset")
             require(
                 zombie.ZomboidFileSystem.instance.getString(file) == modified.toString(),
                 "Asset override fixture not active",
             )
+            repair(source)
+            Files.writeString(modified, "-- modified asset")
+            var row = loadSource(source)
             MannequinZoneData.loaded(FILE, null, true)
             require(row.rawget("properties") == null, "Modified asset normalized: $file")
+            Files.copy(Path.of(file), modified, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            repair(source)
+            Files.delete(modified)
+            row = loadSource(source)
+            MannequinZoneData.loaded(FILE, null, true)
+            require(row.rawget("properties") == null, "Missing asset normalized: $file")
         } finally {
             if (previous == null) files.remove(key) else files.put(key, previous)
-            Files.delete(modified)
+            Files.deleteIfExists(modified)
         }
     }
 
@@ -248,15 +257,16 @@ object MannequinZoneChecks {
         set(world, IsoWorld::class.java, "metaGrid", grid)
         IsoWorld.instance = world
         val source = Files.readString(Path.of(FILE))
-        val row = loadSource(source)
+        var row = loadSource(source)
         MannequinZoneData.loaded(FILE, null, false)
         require(row.rawget("properties") == null, "Unsupported engine normalized")
         MannequinZoneData.loaded("media/maps/Custom/objects.lua", null, true)
         require(row.rawget("properties") == null, "Custom file normalized")
         MannequinZoneData.loaded(FILE, LuaManager.env.rawget("objects"), true)
         require(row.rawget("properties") == null, "Cached load normalized stale objects")
-        changedAsset(row, FILE)
-        changedAsset(row, "media/lua/server/metazones/metazoneHandler.lua")
+        changedAsset(source, FILE)
+        changedAsset(source, "media/lua/server/metazones/metazoneHandler.lua")
+        row = loadSource(source)
         row.rawset("extra", true)
         MannequinZoneData.loaded(FILE, null, true)
         require(row.rawget("properties") == null, "Changed row normalized")

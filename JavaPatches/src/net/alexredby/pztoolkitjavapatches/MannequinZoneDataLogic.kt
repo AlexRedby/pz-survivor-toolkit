@@ -1,14 +1,9 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.Collections
-import java.util.HexFormat
 import java.util.WeakHashMap
 import se.krka.kahlua.vm.KahluaTable
 import zombie.Lua.LuaManager
-import zombie.ZomboidFileSystem
 import zombie.iso.IsoMetaGrid
 import zombie.iso.objects.IsoMannequin.MannequinZone
 import zombie.iso.zones.Zone
@@ -47,6 +42,7 @@ object MannequinZoneDataLogic {
     private const val HANDLER = "media/lua/server/metazones/metazoneHandler.lua"
     private const val HANDLER_HASH =
         "c8cbc5c52a32405d2822d2601af4227afb5149937c372cd22916a7faba5ff6ba"
+    private val stockSources = listOf(FILE to HASH, HANDLER to HANDLER_HASH)
     private val pending = Collections.newSetFromMap(WeakHashMap<KahluaTable, Boolean>())
     private val repaired = Collections.newSetFromMap(WeakHashMap<MannequinZone, Boolean>())
 
@@ -68,14 +64,7 @@ object MannequinZoneDataLogic {
         if (!supported || FILE != file || LuaManager.env == null) return
         val currentObjects = LuaManager.env.rawget("objects")
         if (currentObjects === previousObjects || currentObjects !is KahluaTable) return
-        val directories = LuaManager.GlobalObject.getLotDirectories()
-        if (directories.size != 1 || directories[0] != "Muldraugh, KY") return
-        try {
-            if (!matches(FILE, HASH) || !matches(HANDLER, HANDLER_HASH)) return
-        } catch (error: Exception) {
-            System.err.println("[PZToolkitJavaPatches] Kept native mannequin data: $error")
-            return
-        }
+        if (!StockMapSources.matches(stockSources, "Kept native mannequin data")) return
         var found: KahluaTable? = null
         val entries = currentObjects.iterator()
         while (entries.advance()) {
@@ -88,11 +77,6 @@ object MannequinZoneDataLogic {
         val properties = LuaManager.platform.newTable()
         pending.add(properties)
         row.rawset("properties", properties)
-    }
-
-    private fun matches(file: String, hash: String): Boolean {
-        val bytes = Files.readAllBytes(Path.of(ZomboidFileSystem.instance.getString(file)))
-        return hash == HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     }
 
     private fun exactRow(row: KahluaTable): Boolean {

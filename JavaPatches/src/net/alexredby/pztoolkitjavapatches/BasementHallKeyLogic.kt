@@ -1,13 +1,7 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.nio.file.Files
-import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.Collections
-import java.util.HexFormat
 import java.util.WeakHashMap
-import zombie.Lua.LuaManager
-import zombie.ZomboidFileSystem
 import zombie.iso.BuildingDef
 import zombie.iso.BuildingID
 import zombie.iso.IsoWorld
@@ -41,6 +35,7 @@ internal object BasementHallKeyLogic {
     private const val ACCESS = "media/basement_access/ba_exterior_north_westside_13.pzby"
     private const val ACCESS_HASH =
         "706ac77ce0c3d5daa653f1932b8674313340606324f9bffd75fbd194573d5ae3"
+    private val stockSources = listOf(HEADER to HEADER_HASH, ACCESS to ACCESS_HASH)
     private val separated =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<RoomDef, Boolean>()))
 
@@ -86,7 +81,8 @@ internal object BasementHallKeyLogic {
             if (room.metaId == BasementHallKey.HALL_KEY) return false
             if (room.metaId == BasementHallKey.ORIGINAL_KEY) originals++
         }
-        if (originals != 1 || !stockSources()) return false
+        if (originals != 1) return false
+        if (!StockMapSources.matches(stockSources, "Kept native basement hall key")) return false
         // Keep legacy records routed to the access hall, exactly as the native loader did.
         cell.roomByMetaId.remove(BasementHallKey.ORIGINAL_KEY)
         original.metaId = BasementHallKey.HALL_KEY
@@ -141,22 +137,5 @@ internal object BasementHallKeyLogic {
             return false
         val rect = room.rects[0]
         return rect.x == 10707 && rect.y == 9484 && rect.getW() == 1 && rect.getH() == 4
-    }
-
-    private fun stockSources(): Boolean {
-        val maps = LuaManager.GlobalObject.getLotDirectories()
-        if (maps.size != 1 || maps[0] != "Muldraugh, KY") return false
-        return try {
-            matches(HEADER, HEADER_HASH) && matches(ACCESS, ACCESS_HASH)
-        } catch (error: Exception) {
-            System.err.println("[PZToolkitJavaPatches] Kept native basement hall key: $error")
-            false
-        }
-    }
-
-    private fun matches(file: String, expected: String): Boolean {
-        val bytes = Files.readAllBytes(Path.of(ZomboidFileSystem.instance.getString(file)))
-        return expected ==
-            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     }
 }
