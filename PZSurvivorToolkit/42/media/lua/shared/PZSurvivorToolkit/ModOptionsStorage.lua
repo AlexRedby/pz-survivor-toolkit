@@ -1,3 +1,4 @@
+local TextFile = require "PZSurvivorToolkit/TextFile"
 local Storage = {}
 local optionsPath = "ModOptions.ini"
 local recoveryPath = "PZSurvivorToolkitModOptionsRecovery.ini"
@@ -25,36 +26,25 @@ local function equal(left, right)
 end
 
 local function write(path, text, append)
-    local writer
-    local ok = pcall(function()
-        writer = getFileWriter(path, true, append == true)
-        if not writer then error("Cannot write settings") end
-        writer:write(text)
-    end)
-    local closed = true
-    if writer then closed = pcall(function() writer:close() end) end
-    return ok and closed
+    local ok = pcall(TextFile.write, path, text, append)
+    return ok
 end
 
 function Storage.readLines(path)
-    local reader
     local ok, lines = pcall(function()
-        reader = getFileReader(path, false)
-        local result = {}
-        if not reader then
-            -- Native getFileReader can return nil after an IO exception too.
-            if cacheFileExists and cacheFileExists("Lua/" .. path) then error("Cannot read existing settings") end
-            return result
-        end
-        while true do
-            local line = reader:readLine()
-            if line == nil then return result end
-            result[#result + 1] = line
-        end
+        local result = TextFile.withReader(path, false, function(reader)
+            local values = {}
+            while true do
+                local line = reader:readLine()
+                if line == nil then return values end
+                values[#values + 1] = line
+            end
+        end)
+        if result then return result end
+        -- Both native APIs resolve the same cache/Lua-relative name.
+        if cacheFileExists and cacheFileExists(path) == false then return {} end
     end)
-    local closed = true
-    if reader then closed = pcall(function() reader:close() end) end
-    if not ok or not closed then return nil end
+    if not ok then return nil end
     return lines
 end
 

@@ -32,6 +32,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
         sources = {
             'PZAPI/ModOptions': NATIVE,
             'PZSurvivorToolkit/ModOptionsStorage': SHARED / 'PZSurvivorToolkit/ModOptionsStorage.lua',
+            'PZSurvivorToolkit/TextFile': SHARED / 'PZSurvivorToolkit/TextFile.lua',
             'PZSurvivorToolkit/RestorationSettingsMigration': CLIENT / 'PZSurvivorToolkit/RestorationSettingsMigration.lua',
             'PZSurvivorToolkit/Settings': CLIENT / 'PZSurvivorToolkit/Settings.lua',
         }
@@ -54,7 +55,7 @@ class RestorationSettingsMigrationTests(unittest.TestCase):
                 end
             end
             function bootEvent()for _,fn in ipairs(Events.OnGameBoot.callbacks)do fn()end end
-            function cacheFileExists(path)return files[path:sub(5)]~=nil end
+            function cacheFileExists(path)return files[path]~=nil end
             function getFileReader(path,create)
                 if failures[path]=='read' then error('injected read failure')end
                 if files[path]==nil then if not create then return nil end;files[path]='' end

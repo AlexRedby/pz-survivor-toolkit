@@ -26,6 +26,7 @@ class CartKeySettingsTests(unittest.TestCase):
             files = {}; writes = {}; fail = {}; silent = {}; closeFail = {}; truncate = {}
             Keyboard = {KEY_E=18, KEY_V=47}
             getText = function(text) return text end
+            cacheFileExists = function(path) return files[path] ~= nil end
             luautils = {split=function(text, separator)
                 local parts = {}
                 for value in (text .. separator):gmatch('(.-)%' .. separator) do
@@ -70,6 +71,8 @@ class CartKeySettingsTests(unittest.TestCase):
             options:addTickBox('OtherCartOption', 'Other', false)
             PZAPI.ModOptions:create('AnotherMod'):addTextEntry('Name', 'Name', 'default')
         ''')
+        lua.globals().textFile = lua.execute((SHARED / 'PZSurvivorToolkit/TextFile.lua').read_text())
+        lua.execute("package.preload['PZSurvivorToolkit/TextFile'] = function() return textFile end")
         lua.globals().storage = lua.execute(STORAGE.read_text())
         lua.execute("package.preload['PZSurvivorToolkit/ModOptionsStorage'] = function() return storage end")
         if recovery_failure:

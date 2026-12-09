@@ -168,6 +168,7 @@ assert(tape.source.category=='Entertainment')
 local Legacy = require 'PZSurvivorToolkit/LegacyItemCategories'
 local saved = {['ModOptions.ini']={'tickbox|organizedCategories_core|useVanillaDefaults|true\r'},
  ['organizedCategories_displayOverrides.txt']={'T=Base.Thread=MySavedThread'}}
+cacheFileExists=function(name) return saved[name]~=nil end
 getFileReader=function(name)
     local lines=saved[name];if not lines then return end
     local index=0
@@ -184,7 +185,7 @@ local blank=item(script('Example.Blank',nil));blank.category='oldOCcategory'
 blank.getCategory=function() return 'Normal' end
 Categories.prepareItem(blank);assert(blank.category=='Normal','blank native category kept a saved OC stamp')
 Categories.prepareItem(override);assert(override.category=='My.ExactSavedCategory','native mode dropped instance override')
-getFileReader=nil;Legacy.reset()
+getFileReader=nil;cacheFileExists=nil;Legacy.reset()
 
 -- The product hook prepares before native grouping and also installs on a new
 -- CleanUI class created by an inventory-mode toggle.

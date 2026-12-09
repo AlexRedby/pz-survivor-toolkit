@@ -30,6 +30,7 @@ class PeekAViewSettingsTests(unittest.TestCase):
             'PeekAView_Options': OPTIONS,
             '0000ToolkitModOptionsRecovery': SHARED / '0000ToolkitModOptionsRecovery.lua',
             'PZSurvivorToolkit/ModOptionsStorage': SHARED / 'PZSurvivorToolkit/ModOptionsStorage.lua',
+            'PZSurvivorToolkit/TextFile': SHARED / 'PZSurvivorToolkit/TextFile.lua',
             **{'PZSurvivorToolkit/' + name: CLIENT / 'PZSurvivorToolkit' / (name + '.lua')
                for name in ('PeekAViewSettings',)},
         }
@@ -38,6 +39,7 @@ class PeekAViewSettingsTests(unittest.TestCase):
         lua.execute(r'''
             files={}; writes={}; failures={}; silent={}; logs={}; javaValues={}
             getText=function(key)return key end
+            function cacheFileExists(path)return files[path]~=nil end
             luautils={split=function(text,separator)
                 local parts={}
                 for value in (text..separator):gmatch('(.-)%'..separator) do parts[#parts+1]=value end

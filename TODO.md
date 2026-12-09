@@ -1,9 +1,5 @@
 # Game code refactoring
 
-## Save-file I/O and recovery
-
-- [ ] Fix unreadable-file handling in `ModOptionsStorage` and share the native Lua file open/close handling with `TextFile` and Wishlist `Service`. B42.22.2 `cacheFileExists` already resolves under `cache/Lua`, but the Mod Options recovery adds `Lua/` again and can treat an existing unreadable file as empty. Keep each store's format, size limits, overwrite/append rules and recovery policy. Verify missing versus unreadable files, read/write/close failures, sealed recovery and older snapshots.
-
 ## Item classification
 
 - [ ] Remove unused script-classification helpers together. `ItemCategoryRules.getMediaBaseCategory` has no callers and owns the reverse lookup built at startup. `ItemTags.matchesScriptRule` has only fixture callers and keeps a separate possible-state matcher. Retire its direct fixture expectations while keeping coverage for live rules, script tag choices and forward VHS/CD category refinement.

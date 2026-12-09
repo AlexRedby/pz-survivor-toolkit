@@ -31,6 +31,7 @@ def source_paths():
     return sorted([ROOT / "tools/check_wishlist_model_native.py",
                    ROOT / "tests/native_wishlist_model/WishlistModelChecks.java",
                    ROOT / "tests/test_wishlist_model.lua",
+                   lua / "shared/PZSurvivorToolkit/TextFile.lua",
                    *lua.glob("shared/PZSurvivorWishlist.lua"),
                    *lua.glob("shared/PZSurvivorWishlist/**/*.lua"),
                    *lua.glob("server/PZSurvivorWishlist/**/*.lua")])

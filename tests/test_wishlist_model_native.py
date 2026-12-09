@@ -21,6 +21,7 @@ class NativeRunnerTests(unittest.TestCase):
         self.output = self.base / "output"
         self.sources = ["tools/check_wishlist_model_native.py", "tests/native_wishlist_model/WishlistModelChecks.java", "tests/test_wishlist_model.lua",
                         "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorWishlist/Model.lua",
+                        "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/TextFile.lua",
                         "PZSurvivorToolkit/42/media/lua/server/PZSurvivorWishlist/Server.lua"]
         for path in [*(self.root / name for name in self.sources), self.game / "projectzomboid.jar",
                      self.game / "stdlib.lbc", self.jdk / "bin/java", self.jdk / "bin/javac"]:

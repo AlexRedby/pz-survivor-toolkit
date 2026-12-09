@@ -1,5 +1,6 @@
 local Model = require "PZSurvivorWishlist/Model"
 local Identity = require "PZSurvivorWishlist/StorageIdentity"
+local TextFile = require "PZSurvivorToolkit/TextFile"
 local Service = {}
 PZSurvivorWishlist.Service = Service
 local saveKey, context
@@ -81,16 +82,8 @@ local function parse(reader, identity)
     end
 end
 local function read(path, identity)
-    local reader
-    local ok, value = pcall(function()
-        -- Create only missing empty slots; nil then means an I/O failure, never an empty store.
-        reader = getFileReader(path, true)
-        return reader and parse(reader, identity) or {error = "storage_read"}
-    end)
-    if reader then
-        local closed = pcall(function() reader:close() end)
-        if not closed then ok = false end
-    end
+    -- Create only missing empty slots; a nil handle then means an I/O failure.
+    local ok, value = pcall(TextFile.withReader, path, true, function(reader) return parse(reader, identity) end)
     return ok and value or {error = "storage_read"}
 end
 local function slots(prefix, identity)
@@ -105,15 +98,10 @@ local function slots(prefix, identity)
 end
 local function prepare(prefix)
     -- Append-only bootstrap creates missing parents without truncating either slot.
-    local writer
     local ok = pcall(function()
         if cacheFileExists(prefix) then return end
-        writer = getFileWriter(prefix .. "a.txt", true, true)
-        if not writer then error("Cannot create wishlist directory") end
-        writer:close()
-        writer = nil
+        TextFile.withWriter(prefix .. "a.txt", true, function() end)
     end)
-    if writer then pcall(function() writer:close() end) end
     return ok
 end
 local write
@@ -152,12 +140,10 @@ write = function(ctx, store)
     local generation = ctx.generation + 1
     local slot = ctx.slot == "a" and "b" or "a"
     local path = ctx.prefix .. slot .. ".txt"
-    local writer, hash
-    local ok = pcall(function()
-        writer = getFileWriter(path, true, false)
-        if not writer then error("Cannot open wishlist file") end
+    local ok, hash = pcall(TextFile.withWriter, path, false, function(writer)
+        local digest = 0
         local function line(value)
-            hash = checksum(hash or 0, value)
+            digest = checksum(digest, value)
             writer:write(value .. "\n")
         end
         line("PZSW\t3\t" .. generation)
@@ -171,11 +157,9 @@ write = function(ctx, store)
                 line(prefix .. "\t" .. fullType .. "\t" .. entry.amount .. "\t" .. (entry.done and "1" or "0") .. variants)
             end
         end
-        writer:write("END\t" .. generation .. "\t" .. hash .. "\n")
-        writer:close()
-        writer = nil
+        writer:write("END\t" .. generation .. "\t" .. digest .. "\n")
+        return digest
     end)
-    if writer then pcall(function() writer:close() end) end
     if not ok then return "storage_write" end
     -- PrintWriter can swallow I/O errors; verify the new slot before acknowledging or replacing memory.
     local saved = read(path, ctx.binding)

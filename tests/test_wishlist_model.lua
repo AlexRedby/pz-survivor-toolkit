@@ -229,6 +229,7 @@ isClient = function() return client end
 ModData = {getOrCreate = function() error("Private wishlist must never enter globally requestable ModData") end}
 local world, files, paths, writeFailure, readFailure = "/Saves/Sandbox/sp-test", {}, {}, nil, false
 local directories, bootstrapFailure, opened, closed, bootstrapOpens = {}, nil, 0, 0, 0
+local writersOpened, writersClosed = 0, 0
 cacheFileExists = function(path) return directories[path] == true or files[path] ~= nil end
 getCurrentSaveName = function() return world end
 getFileReader = function(path, create)
@@ -260,18 +261,26 @@ getFileWriter = function(path, create, append)
         if bootstrapFailure == "throw" then error("directory unavailable") end
         directories[path:match("^(.*[/])")] = true
         files[path] = files[path] or ""
+        writersOpened = writersOpened + 1
         return {write = function() error("bootstrap must not write") end, close = function()
+            writersClosed = writersClosed + 1
             if bootstrapFailure == "close" then error("bootstrap close failed") end
         end}
     end
+    if writeFailure == "nil" then return nil end
+    if writeFailure == "open" then error("writer unavailable") end
     paths[#paths + 1] = path
     files[path] = ""
+    writersOpened = writersOpened + 1
     local writes = 0
     return {write = function(_, text)
         writes = writes + 1
         if writeFailure == "throw" and writes > 1 then error("disk write failed") end
         if writeFailure ~= "silent" then files[path] = files[path] .. text end
-    end, close = function() if writeFailure == "close" then error("write close failed") end end}
+    end, close = function()
+        writersClosed = writersClosed + 1
+        if writeFailure == "close" then error("write close failed") end
+    end}
 end
 Faction = {getPlayerFaction = function(username)
     local name = factions[username]
@@ -326,6 +335,28 @@ check("failed write keeps previous memory and complete disk slot", function()
     assert(Service.request(p, {action = "remove", listId = "local", revision = before.revision, fullType = "Base.Hammer"}).error == "storage_write")
     writeFailure = nil
     assert(Service.snapshot(p).lists[1].entries['Base.Hammer'].amount == 2)
+end)
+check("writer acquisition and streaming failures preserve acknowledged data and close each handle once", function()
+    local previousWorld = world
+    world = "/Saves/Sandbox/writer-lifetime"
+    local p, Identity = player(""), require "PZSurvivorWishlist/StorageIdentity"
+    assert(not Service.snapshot(p).error)
+    local path = Identity.prefix(world) .. "a.txt"
+    local original = files[path]
+    for _, fault in ipairs({"nil", "open", "throw", "close"}) do
+        writeFailure = fault
+        local payload, changed = Service.request(p, {action = "add", listId = "local", revision = 0,
+            fullType = "Base.Hammer", amount = 8})
+        assert(not changed and payload.error == "storage_write" and payload.lists[1].revision == 0)
+        assert(files[path] == original, "failed write changed the previous complete slot")
+        assert(writersOpened == writersClosed, "writer leaked or closed twice")
+    end
+    writeFailure = nil
+    assert(not Service.request(p, {action = "add", listId = "local", revision = 0,
+        fullType = "Base.Hammer", amount = 8}).error)
+    resets[#resets]()
+    assert(Service.snapshot(p).lists[1].entries['Base.Hammer'].amount == 8)
+    world = previousWorld
 end)
 check("legacy version-one journal is read and upgraded without losing exact wishes", function()
     local previousWorld = world
@@ -427,6 +458,7 @@ check("empty new slots retry after failed bootstrap/read without truncating data
         local count = #paths
         bootstrapFailure = fault
         assert(Service.snapshot(p).error == "storage_read" and #paths == count)
+        assert(writersOpened == writersClosed, "bootstrap writer leaked or closed twice")
         bootstrapFailure = nil
         assert(Service.snapshot(p).lists[1].revision == 0)
         resets[#resets]()

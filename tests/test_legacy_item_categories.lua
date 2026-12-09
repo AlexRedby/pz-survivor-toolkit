@@ -3,6 +3,7 @@ local files, reads, closes, world = {}, {}, 0, 'Save.One'
 getCore=function() return {getWorld=function() return world end} end
 getFileWriter=function() error('migration must not write legacy files') end
 fileDelete=function() error('migration must not remove legacy files') end
+cacheFileExists=function(name) return files[name]~=nil end
 getFileReader=function(name, create)
  assert(create==false,'migration tried to create a file');reads[name]=(reads[name] or 0)+1
  local lines=files[name];if not lines then return nil end

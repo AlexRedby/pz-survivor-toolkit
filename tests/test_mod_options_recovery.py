@@ -20,7 +20,7 @@ class ModOptionsRecoveryTests(unittest.TestCase):
     def boot(self, files=None):
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute(r'''
-            files={}; writes={}; faults={}; captures={}; calls=0; logs={}
+            files={}; writes={}; faults={}; captures={}; calls=0; logs={}; existenceChecks={}
             local function copy()local result={} for k,v in pairs(files)do result[k]=v end return result end
             function getFileReader(path,create)
                 if faults[path] and faults[path].read then error('injected read failure')end
@@ -36,7 +36,11 @@ class ModOptionsRecoveryTests(unittest.TestCase):
                 return {readLine=function()index=index+1;return lines[index]end,
                     close=function()if faults[path] and faults[path].readClose then error('read close failure')end end}
             end
-            function cacheFileExists(path)return files[path:sub(5)]~=nil end
+            -- Native B42.22.2 resolves this path relative to cache/Lua already.
+            function cacheFileExists(path)
+                existenceChecks[#existenceChecks+1]=path
+                return files[path]~=nil
+            end
             function getFileWriter(path,create,append)
                 writes[path]=(writes[path]or 0)+1
                 local fault=faults[path]or {}
@@ -59,8 +63,10 @@ class ModOptionsRecoveryTests(unittest.TestCase):
                 assert(writer);writer:write(nativeText);writer:close()
             end}}
         ''')
-        for path, contents in (files or {TARGET: OLD}).items():
+        for path, contents in ({TARGET: OLD} if files is None else files).items():
             lua.globals().files[path] = contents
+        lua.globals().textFile = lua.execute((SHARED / 'PZSurvivorToolkit/TextFile.lua').read_text())
+        lua.execute("package.preload['PZSurvivorToolkit/TextFile']=function()return textFile end")
         lua.globals().storage = lua.execute((SHARED / 'PZSurvivorToolkit/ModOptionsStorage.lua').read_text())
         lua.execute("package.preload['PZSurvivorToolkit/ModOptionsStorage']=function()return storage end")
         lua.globals().nativeText = NEW
@@ -186,6 +192,56 @@ class ModOptionsRecoveryTests(unittest.TestCase):
                 lua.globals().faults[path] = lua.table_from({'readNil': True})
                 self.assertFalse(lua.globals().storage.save(self.expected(lua)))
                 self.assertEqual(image, dict(lua.globals().files.items()))
+                self.assertEqual(0, lua.globals().calls)
+                self.assertIn(path, list(lua.globals().existenceChecks.values()))
+                self.assertNotIn('Lua/' + path, list(lua.globals().existenceChecks.values()))
+
+    def test_absent_files_are_read_without_creating_them(self):
+        lua = self.boot({})
+        self.assertTrue(lua.globals().storage.recover())
+        self.assertEqual([], list(lua.globals().storage.readLines(TARGET).values()))
+        self.assertFalse(lua.globals().storage.matches('Preset.ini', 'complete=1'))
+        self.assertEqual({}, dict(lua.globals().files.items()))
+        self.assertEqual({}, dict(lua.globals().writes.items()))
+
+    def test_absent_original_can_be_saved(self):
+        lua = self.boot({})
+        self.assertTrue(lua.globals().storage.save(self.expected(lua)))
+        self.assertEqual(NEW, lua.globals().files[TARGET])
+        self.assertEqual(1, lua.globals().calls)
+
+    def test_unreadable_pending_backup_blocks_recovery_and_consumers(self):
+        image = self.pending()
+        lua = self.boot(image)
+        lua.globals().faults[RECOVERY] = lua.table_from({'readNil': True})
+        self.assertFalse(lua.globals().storage.recover())
+        self.assertIsNone(lua.globals().storage.matches('Preset.ini', 'complete=1'))
+        self.assertFalse(lua.globals().storage.mark('Preset.ini', 'complete=1'))
+        self.assertFalse(lua.globals().storage.save(self.expected(lua)))
+        self.assertEqual(image, dict(lua.globals().files.items()))
+        self.assertEqual({}, dict(lua.globals().writes.items()))
+        self.assertEqual(0, lua.globals().calls)
+
+    def test_marker_read_distinguishes_unreadable_existing_file_from_absence(self):
+        for contents in ('', 'complete=1\r\n'):
+            with self.subTest(contents=contents):
+                image = {TARGET: OLD, 'Preset.ini': contents}
+                lua = self.boot(image)
+                lua.globals().faults['Preset.ini'] = lua.table_from({'readNil': True})
+                self.assertIsNone(lua.globals().storage.matches('Preset.ini', 'complete=1'))
+                self.assertEqual(image, dict(lua.globals().files.items()))
+                self.assertEqual({}, dict(lua.globals().writes.items()))
+
+    def test_inconclusive_existence_probe_cannot_authorize_an_empty_before_image(self):
+        for probe in ('nil', 'function()return nil end', "function()error('probe failed')end"):
+            with self.subTest(probe=probe):
+                lua = self.boot()
+                lua.globals().faults[TARGET] = lua.table_from({'readNil': True})
+                lua.execute('cacheFileExists=' + probe)
+                self.assertIsNone(lua.globals().storage.readLines(TARGET))
+                self.assertFalse(lua.globals().storage.save(self.expected(lua)))
+                self.assertEqual({TARGET: OLD}, dict(lua.globals().files.items()))
+                self.assertEqual({}, dict(lua.globals().writes.items()))
                 self.assertEqual(0, lua.globals().calls)
 
     def test_late_provider_reload_failure_blocks_marker_until_retry(self):
