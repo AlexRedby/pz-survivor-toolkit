@@ -15,21 +15,20 @@ local function plantingInputs()
     local props = farming_vegetableconf and farming_vegetableconf.props
     -- Shared item tags can load before the native farming definitions.
     if not props then return nil end
+    -- In-place crop edits after OnGameBoot need a reload.
+    if props == cachedProps then return plantingTypes end
+    local inputs = {}
     local populated = false
-    for _ in pairs(props) do populated = true; break end
-    if not populated then return nil end
-    -- shortcut: in-place crop edits after OnGameBoot need a reload; add invalidation if runtime editors appear.
-    if cachedProps ~= props then
-        plantingTypes, cachedProps = {}, props
-        packetTypes = nil
-        for _, crop in pairs(props) do
-            if crop.seedTypes then
-                for _, fullType in ipairs(crop.seedTypes) do plantingTypes[typeKey(fullType)] = true end
-            elseif crop.seedName then
-                plantingTypes[typeKey(crop.seedName)] = true
-            end
+    for _, crop in pairs(props) do
+        populated = true
+        if crop.seedTypes then
+            for _, fullType in ipairs(crop.seedTypes) do inputs[typeKey(fullType)] = true end
+        elseif crop.seedName then
+            inputs[typeKey(crop.seedName)] = true
         end
     end
+    if not populated then return nil end
+    cachedProps, plantingTypes, packetTypes = props, inputs, nil
     return plantingTypes
 end
 

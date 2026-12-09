@@ -16,22 +16,22 @@ local function cropIndex()
     local props = farming_vegetableconf and farming_vegetableconf.props
     if not props then return nil end
     -- As with PlantingTags, crop definitions are stable after the game boots.
+    if props == cachedProps then return seeds end
     -- Do not cache an empty table while native farming definitions are loading.
+    local bySeed, byRecipe = {}, {}
     local populated = false
-    for _ in pairs(props) do populated = true; break end
-    if not populated then return nil end
-    if cachedProps ~= props then
-        seeds, recipes, cachedProps = {}, {}, props
-        for crop, definition in pairs(props) do
-            local entry = {crop = crop, props = definition}
-            if definition.seedTypes then
-                for _, fullType in ipairs(definition.seedTypes) do seeds[key(fullType)] = entry end
-            elseif definition.seedName then
-                seeds[key(definition.seedName)] = entry
-            end
-            if definition.seasonRecipe then recipes[key(definition.seasonRecipe)] = entry end
+    for crop, definition in pairs(props) do
+        populated = true
+        local entry = {crop = crop, props = definition}
+        if definition.seedTypes then
+            for _, fullType in ipairs(definition.seedTypes) do bySeed[key(fullType)] = entry end
+        elseif definition.seedName then
+            bySeed[key(definition.seedName)] = entry
         end
+        if definition.seasonRecipe then byRecipe[key(definition.seasonRecipe)] = entry end
     end
+    if not populated then return nil end
+    cachedProps, seeds, recipes = props, bySeed, byRecipe
     return seeds
 end
 

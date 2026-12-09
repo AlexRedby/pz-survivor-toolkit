@@ -43,6 +43,11 @@ calcNextTimeFactor = function() return 1 / speed end
 local player = {isRecipeActuallyKnown = function(_, name) assert(name == 'base:test growing season'); return known end}
 local Planting = require 'PZSurvivorToolkit/InventoryPlanting'
 local seed = item('Base.TestSeed')
+local originalPairs, cropScans = pairs, 0
+pairs = function(values)
+    if farming_vegetableconf and values == farming_vegetableconf.props then cropScans = cropScans + 1 end
+    return originalPairs(values)
+end
 assert(Planting.resolve(seed) == nil, 'native definitions may load after this module')
 farming_vegetableconf = {props = {}}
 assert(Planting.resolve(seed) == nil)
@@ -58,6 +63,9 @@ assert(crop == 'Test' and definition == props)
 local full = item('Base.FullPacket', {'base:test growing season'})
 local empty = item('Base.EmptyPacket', {'base:test growing season'})
 assert(Planting.resolve(full) == 'Test', 'recipe inputs identify full packets without relying on their spelling')
+local populatedScans = cropScans
+assert(Planting.resolve(seed) == 'Test' and Planting.resolve(full) == 'Test')
+assert(cropScans == populatedScans, 'cached crop and packet lookups must not enumerate the definitions')
 assert(Planting.resolve(empty) == nil, 'empty packets teach the same recipe but cannot be planted')
 assert(Planting.resolve(item('Base.Magazine', {'base:test growing season'})) == nil)
 assert(Planting.resolve(item('Base.OtherPacket', {'base:unknown growing season'}, 'OpenPacketOfSeeds')) == nil)
@@ -87,10 +95,15 @@ props.bestMonth = {}; month = 5
 assert(Planting.describe(player, seed, true).status == 'inseason', 'an explicitly empty best-month list is not absent')
 -- Native seedTypes replaces seedName: edible planting inputs are intentionally included.
 farming_vegetableconf = {props = {Corn = {seedName = 'Base.Ignored', seedTypes = {'Base.CornSeed', 'Base.Corn'}}}}
+local previousScans = cropScans
 assert(Planting.resolve(item('Base.Corn')) == 'Corn')
 assert(Planting.resolve(item('Base.Ignored')) == nil)
+assert(cropScans > previousScans, 'replaced definitions must be indexed')
+previousScans = cropScans
 reset()
 assert(Planting.resolve(item('Base.CornSeed')) == 'Corn')
+assert(cropScans > previousScans, 'game boot must invalidate the cache even when the table is reused')
+pairs = originalPairs
 assert(props.seedName == 'Base.TestSeed' and props.waterLvl == 35 and props.sowMonth[1] == 4)
 print('Inventory planting model: identity, seasons, knowledge, live month and sandbox checks passed.')
 
