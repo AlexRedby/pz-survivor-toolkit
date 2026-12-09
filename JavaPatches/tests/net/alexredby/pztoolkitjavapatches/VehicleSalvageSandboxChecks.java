@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -29,11 +28,8 @@ public final class VehicleSalvageSandboxChecks {
     private static void require(boolean value, String message) {
         if (!value) throw new AssertionError(message);
     }
-    private static Field field(Class<?> type, String name) throws Exception {
-        Field field = type.getDeclaredField(name); field.setAccessible(true); return field;
-    }
-    private static Object scope() throws Exception {
-        return ((ThreadLocal<?>) field(VehicleSalvageSandbox.class, "LOADING").get(null)).get();
+    private static CompilerLoadScope.Scope scope() {
+        return VehicleSalvageSandbox.LOADING.current();
     }
     private static String text(Reader reader) throws IOException {
         StringBuilder result = new StringBuilder(); char[] buffer = new char[8192];
@@ -231,12 +227,14 @@ public final class VehicleSalvageSandboxChecks {
         Path inner=root.resolve("inner.lua");Files.writeString(inner,"return salvageInnerProbe()\n");files.activeFileMap.put("salvage-inner.lua",inner.toString());
         AtomicReference<Throwable> failure=new AtomicReference<>();
         LuaManager.env.rawset("salvageInnerProbe",(JavaFunction)(frame,count)->{
-            try {require(scope()!=null && field(VehicleSalvageSandbox.Scope.class,"target").get(scope())==null,"nested load inherited ownership");frame.push(19.0);return 1;}
+            try {require(scope()!=null && scope().source==null,"nested load inherited ownership");frame.push(19.0);return 1;}
             catch(Throwable error){failure.set(error);throw new RuntimeException(error);}
         });
         LuaManager.env.rawset("salvageScopeProbe",(JavaFunction)(frame,count)->{
             try {
-                Object active=scope();require(active!=null && field(VehicleSalvageSandbox.Scope.class,"claimed").getBoolean(active),"woven load scope unclaimed");
+                CompilerLoadScope.Scope active=scope();require(active!=null && active.claimed,"woven load scope unclaimed");
+                CompilerLoadScope.Scope cleanUI=CleanUIFoodAge.LOADING.current();
+                require(cleanUI!=null && cleanUI.source==null,"salvage load inherited CleanUI ownership");
                 require(Double.valueOf(19).equals(LuaManager.RunLua("salvage-inner.lua",false)),"nested RunLua failed");require(scope()==active,"nested scope not restored");
                 try {LuaManager.RunLua(null,false);}catch(NullPointerException expectedError){}
                 require(scope()==active,"throwing nested scope not restored");frame.push(71.0);return 1;

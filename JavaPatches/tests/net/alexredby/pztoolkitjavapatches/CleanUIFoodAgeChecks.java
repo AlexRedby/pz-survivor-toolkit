@@ -8,7 +8,6 @@ import java.io.PrintStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
-import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,14 +35,8 @@ public final class CleanUIFoodAgeChecks {
         if (!value) throw new AssertionError(message);
     }
 
-    private static Field field(Class<?> type, String name) throws Exception {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field;
-    }
-
-    private static Object scope() throws Exception {
-        return ((ThreadLocal<?>) field(CleanUIFoodAge.class, "LOADING").get(null)).get();
+    private static CompilerLoadScope.Scope scope() {
+        return CleanUIFoodAge.LOADING.current();
     }
 
     private static String text(Reader reader) throws IOException {
@@ -147,7 +140,7 @@ public final class CleanUIFoodAgeChecks {
         Throwable failure = null;
         System.setErr(new PrintStream(diagnostics, true, StandardCharsets.UTF_8));
         try (Reader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.US_ASCII))) {
-            CleanUIFoodAge.Scope previous = scoped ? CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true) : null;
+            CompilerLoadScope.Scope previous = scoped ? CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true) : null;
             try { closure = LuaCompiler.loadis(reader, "ISInventoryPane.lua", LuaManager.env); }
             finally { if (scoped) CleanUIFoodAge.end(previous); }
         } catch (IOException | RuntimeException observed) {
@@ -237,7 +230,7 @@ public final class CleanUIFoodAgeChecks {
                             "foreign POSIX same-basename compiler claimed scope");
                         require(text(CleanUIFoodAge.compilerInput(new StringReader(unknown), compilerName, true)).equals(unknown),
                             "validated native compiler label rejected: " + compilerName);
-                        require(field(CleanUIFoodAge.Scope.class, "claimed").getBoolean(scope()), "native label not claimed");
+                        require(scope().claimed, "native label not claimed");
                         require(CleanUIFoodAge.compilerInput(bomb, compilerName, true) == bomb, "native label claimed twice");
                     } finally { CleanUIFoodAge.end(prior); }
                 }
@@ -246,7 +239,7 @@ public final class CleanUIFoodAgeChecks {
             require(CleanUIFoodAge.transformSource(target, unknown) == unknown, "unknown target input changed");
             var parent = CleanUIFoodAge.begin(target, true);
             try {
-                require(target.equals(field(CleanUIFoodAge.Scope.class, "target").get(scope())), "candidate target identity lost");
+                require(target.equals(scope().source.target()), "candidate target identity lost");
                 String other = target.equals(CleanUIFoodAge.TARGET) ? basename(CleanUIFoodAge.VANILLA_TARGET) : basename(CleanUIFoodAge.TARGET);
                 require(CleanUIFoodAge.compilerInput(bomb, other, true) == bomb, "other target compiler claimed scope");
                 require(text(CleanUIFoodAge.compilerInput(new StringReader(unknown), name, true)).equals(unknown), "target replay failed");
@@ -318,16 +311,18 @@ public final class CleanUIFoodAgeChecks {
         AtomicReference<Throwable> probeFailure = new AtomicReference<>();
         LuaManager.env.rawset("innerProbe", (JavaFunction) (frame, count) -> {
             try {
-                require(scope() != null && !field(CleanUIFoodAge.Scope.class, "candidate").getBoolean(scope()), "unrelated nested load inherited candidate scope");
+                require(scope() != null && scope().source == null, "unrelated nested load inherited candidate scope");
                 frame.push(19.0);
                 return 1;
             } catch (Throwable error) { probeFailure.set(error); throw new RuntimeException(error); }
         });
         LuaManager.env.rawset("verifyScope", (JavaFunction) (frame, count) -> {
             try {
-                Object active = scope();
-                require(active != null && field(CleanUIFoodAge.Scope.class, "candidate").getBoolean(active), "woven RunLua did not verify selected mod input");
-                require(field(CleanUIFoodAge.Scope.class, "claimed").getBoolean(active), "woven Reader compiler advice did not claim the input");
+                CompilerLoadScope.Scope active = scope();
+                require(active != null && active.source != null, "woven RunLua did not verify selected mod input");
+                require(active.claimed, "woven Reader compiler advice did not claim the input");
+                CompilerLoadScope.Scope salvage = VehicleSalvageSandbox.LOADING.current();
+                require(salvage != null && salvage.source == null, "CleanUI load inherited salvage ownership");
                 require(Double.valueOf(19).equals(LuaManager.RunLua("media/lua/client/inner.lua", false)), "nested RunLua failed");
                 require(scope() == active, "nested load did not restore its parent scope");
                 try { LuaManager.RunLua(null, false); } catch (NullPointerException expected) { }
@@ -404,7 +399,7 @@ public final class CleanUIFoodAgeChecks {
                 previous = CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true);
                 try {
                     require(Arrays.equals(compiled(original, name), expected), "unreviewed native-label prototype changed");
-                    require(field(CleanUIFoodAge.Scope.class, "claimed").getBoolean(scope()), "unreviewed native-label input not claimed");
+                    require(scope().claimed, "unreviewed native-label input not claimed");
                 } finally { CleanUIFoodAge.end(previous); }
             }
             require(Arrays.equals(before, Files.readAllBytes(externalPane)), "unreviewed Workshop source changed");

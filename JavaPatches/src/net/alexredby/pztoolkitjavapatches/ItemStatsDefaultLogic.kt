@@ -13,25 +13,11 @@ internal object ItemStatsDefaultLogic {
     private val fields = load()
     @JvmField val supported = fields != null
 
-    private fun fields(type: Class<*>, vararg names: String): Array<Field> =
-        Array(names.size) { index ->
-            ItemStatsPacket::class.java.getDeclaredField(names[index]).apply {
-                if (this.type != type) throw NoSuchFieldException("${names[index]} type")
-                isAccessible = true
-            }
-        }
-
     private fun load(): Fields? {
-        if (
-            !BytecodeSupport.supports(
-                "zombie/network/packets/ItemStatsPacket.class",
-                "a553efea09930272533fb4c8155ccc464069f7c6577996b1bbde35531925c3a7",
-            )
-        )
-            return null
+        if (!ItemStatsPacketBinding.supported) return null
         try {
             return Fields(
-                fields(
+                ItemStatsPacketBinding.fields(
                     java.lang.Float.TYPE,
                     "cookingTime",
                     "minutesToCook",
@@ -50,8 +36,10 @@ internal object ItemStatsDefaultLogic {
                     "boredomChange",
                     "baseHunger",
                 ),
-                fields(Integer.TYPE, "fluReduction", "foodSicknessChange", "fertilizedTime"),
-                fields(Integer.TYPE, "poisonDetectionLevel")[0],
+                ItemStatsPacketBinding.fields(
+                    Integer.TYPE, "fluReduction", "foodSicknessChange", "fertilizedTime",
+                ),
+                ItemStatsPacketBinding.field("poisonDetectionLevel", Integer.TYPE),
             )
         } catch (error: ReflectiveOperationException) {
             disabled(error)

@@ -2,7 +2,6 @@ package net.alexredby.pztoolkitjavapatches;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +10,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import zombie.gameStates.ChooseGameInfo;
 import me.zed_0xff.zombie_buddy.Patch;
+import net.alexredby.pztoolkitjavapatches.CompilerLoadScope.Scope;
+import net.alexredby.pztoolkitjavapatches.CompilerLoadScope.Source;
 import zombie.ZomboidFileSystem;
 
 /** Correct the reviewed VSO sandbox helper only while its active mod source is compiled. */
@@ -20,40 +21,22 @@ public final class VehicleSalvageSandbox {
     public static final String INPUT_SHA256 = "60ee042c1fc032ac4274a5e4b0d62f171638a9fdfaf76a767ab25129f5b38426";
     public static final String OUTPUT_SHA256 = "8bb5fc315d5eda1aea224819d59a22614daf43431ed6a63a163f40467baea4f3";
     private static final int MAX_SOURCE_CHARS = 128 * 1024;
-    public static final boolean SUPPORTED =
-        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
-        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "dd2b68ac4ce7a8e65cd7c3b11a3c1672a2471b824a675d4085e7b07041d4cbad")
-        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "5b124fe4e6f8525ed431e8c1ef62238597a7981276c13c3ddaa39c1ca1cee4b0")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "9f304e567f306ff43db87e85927b794be2727f5d5cb6bafbe9c6c3802de08224");
-    private static final ThreadLocal<Scope> LOADING = new ThreadLocal<>();
+    public static final boolean SUPPORTED = CompilerLoadScope.SUPPORTED;
+    static final CompilerLoadScope LOADING = new CompilerLoadScope(MAX_SOURCE_CHARS, VehicleSalvageSandbox::revalidate,
+        (source, text) -> transformSource(text),
+        "[PZToolkitJavaPatches] VRO salvage sandbox compiler input corrected");
 
     private VehicleSalvageSandbox() { }
 
-    public static final class Scope {
-        private final String target;
-        private final String resolved;
-        private final Path provider;
-        private boolean claimed;
-        private Scope(String target, String resolved, Path provider) {
-            this.target = target; this.resolved = resolved; this.provider = provider;
-        }
-    }
-
-    /** Even an unrelated nested RunLua must temporarily mask its parent's ownership. */
     public static Scope begin(String file, boolean supported) {
-        Scope previous = LOADING.get();
-        Scope candidate = candidateScope(file, supported);
-        LOADING.set(candidate != null ? candidate : new Scope(null, null, null));
-        return previous;
+        return LOADING.begin(candidateSource(file, supported));
     }
 
     public static void end(Scope previous) {
-        if (previous == null) LOADING.remove();
-        else LOADING.set(previous);
+        LOADING.end(previous);
     }
 
-    private static Scope candidateScope(String file, boolean supported) {
+    private static Source candidateSource(String file, boolean supported) {
         if (!supported || file == null) return null;
         String normalized = file.replace('\\', '/');
         if (!normalized.equals(TARGET) && !normalized.endsWith("/" + TARGET)) return null;
@@ -66,7 +49,7 @@ public final class VehicleSalvageSandbox {
             String resolved = files.getString(normalized);
             if (Files.isRegularFile(provider)
                     && Files.isSameFile(provider, Path.of(files.getString(TARGET)))
-                    && Files.isSameFile(provider, Path.of(resolved))) return new Scope(TARGET, resolved, provider);
+                    && Files.isSameFile(provider, Path.of(resolved))) return new Source(TARGET, resolved, provider);
         } catch (IOException | RuntimeException ignored) {
             return null;
         }
@@ -111,23 +94,18 @@ public final class VehicleSalvageSandbox {
         } catch (NoSuchAlgorithmException error) { throw new AssertionError(error); }
     }
 
+    private static boolean revalidate(Source source) {
+        Source current = candidateSource(source.resolved(), true);
+        if (current == null || !source.target().equals(current.target()) || !source.provider().equals(current.provider()))
+            return false;
+        try {
+            return Files.isSameFile(source.provider(), Path.of(source.resolved()));
+        } catch (IOException | RuntimeException ignored) { return false; }
+    }
+
     /** The native loader retains ownership of closing its original Reader. */
     public static Reader compilerInput(Reader reader, String name, boolean supported) throws IOException {
-        Scope scope = LOADING.get();
-        if (!supported || scope == null || scope.target == null || scope.claimed
-                || !CompilerInputName.matches(name, scope.target.substring(scope.target.lastIndexOf('/') + 1), scope.resolved)) return reader;
-        scope.claimed = true;
-        Scope current = candidateScope(scope.resolved, supported);
-        if (current == null || !scope.target.equals(current.target) || !scope.provider.equals(current.provider)) return reader;
-        try {
-            if (!Files.isSameFile(scope.provider, Path.of(scope.resolved))) return reader;
-        } catch (IOException | RuntimeException ignored) { return reader; }
-        CompilerReaderInput.Captured captured = CompilerReaderInput.capture(reader, MAX_SOURCE_CHARS);
-        String original = captured.getText();
-        if (original == null) return captured.getReader();
-        String transformed = transformSource(original);
-        if (transformed != original) System.out.println("[PZToolkitJavaPatches] VRO salvage sandbox compiler input corrected");
-        return transformed == original ? captured.getReader() : new StringReader(transformed);
+        return LOADING.compilerInput(reader, name, supported);
     }
 
     @Patch(className="zombie.Lua.LuaManager", methodName="RunLua", warmUp=true, strictMatch=true)

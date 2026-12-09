@@ -2,7 +2,6 @@ package net.alexredby.pztoolkitjavapatches;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,6 +9,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import me.zed_0xff.zombie_buddy.Patch;
+import net.alexredby.pztoolkitjavapatches.CompilerLoadScope.Scope;
+import net.alexredby.pztoolkitjavapatches.CompilerLoadScope.Source;
 import zombie.ZomboidFileSystem;
 import zombie.gameStates.ChooseGameInfo;
 
@@ -36,42 +37,22 @@ public final class CleanUIFoodAge {
             "f47c291d0d54715cd611b85305f944da78ff8d5071abae542e87d838824562f3"),
     };
     private static final int MAX_SOURCE_CHARS = 1024 * 1024;
-    public static final boolean SUPPORTED =
-        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
-        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "dd2b68ac4ce7a8e65cd7c3b11a3c1672a2471b824a675d4085e7b07041d4cbad")
-        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "5b124fe4e6f8525ed431e8c1ef62238597a7981276c13c3ddaa39c1ca1cee4b0")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "9f304e567f306ff43db87e85927b794be2727f5d5cb6bafbe9c6c3802de08224");
-    private static final ThreadLocal<Scope> LOADING = new ThreadLocal<>();
+    public static final boolean SUPPORTED = CompilerLoadScope.SUPPORTED;
+    static final CompilerLoadScope LOADING = new CompilerLoadScope(MAX_SOURCE_CHARS, null,
+        (source, text) -> transformSource(source.target(), text),
+        "[PZToolkitJavaPatches] CleanUI food-age compiler input corrected");
 
     private CleanUIFoodAge() { }
 
-    public static final class Scope {
-        private final boolean candidate;
-        private final String target;
-        private final String resolved;
-        private boolean claimed;
-        private Scope(String target, String resolved) {
-            this.target = target;
-            this.resolved = resolved;
-            this.candidate = target != null;
-        }
-    }
-
-    /** Each nested load, including unrelated loads, temporarily owns its own compiler scope. */
     public static Scope begin(String file, boolean supported) {
-        Scope previous = LOADING.get();
-        Scope candidate = candidateScope(file, supported);
-        LOADING.set(candidate != null ? candidate : new Scope(null, null));
-        return previous;
+        return LOADING.begin(candidateSource(file, supported));
     }
 
     public static void end(Scope previous) {
-        if (previous == null) LOADING.remove();
-        else LOADING.set(previous);
+        LOADING.end(previous);
     }
 
-    private static Scope candidateScope(String file, boolean supported) {
+    private static Source candidateSource(String file, boolean supported) {
         if (!supported || file == null) return null;
         String normalized = file.replace('\\', '/');
         String target;
@@ -86,7 +67,7 @@ public final class CleanUIFoodAge {
             Path expected = Path.of(mod.getVersionDir()).resolve(target);
             String resolved = files.getString(normalized);
             return Files.isRegularFile(expected) && Files.isSameFile(expected, Path.of(resolved))
-                ? new Scope(target, resolved) : null;
+                ? new Source(target, resolved, expected) : null;
         } catch (IOException | RuntimeException error) {
             return null;
         }
@@ -175,16 +156,7 @@ public final class CleanUIFoodAge {
 
     /** The native RunLua owner still closes its original reader, including on compilation failure. */
     public static Reader compilerInput(Reader reader, String name, boolean supported) throws IOException {
-        Scope scope = LOADING.get();
-        if (!supported || scope == null || !scope.candidate || scope.claimed
-                || !CompilerInputName.matches(name, scope.target.substring(scope.target.lastIndexOf('/') + 1), scope.resolved)) return reader;
-        scope.claimed = true;
-        CompilerReaderInput.Captured captured = CompilerReaderInput.capture(reader, MAX_SOURCE_CHARS);
-        String original = captured.getText();
-        if (original == null) return captured.getReader();
-        String transformed = transformSource(scope.target, original);
-        if (transformed != original) System.out.println("[PZToolkitJavaPatches] CleanUI food-age compiler input corrected");
-        return transformed == original ? captured.getReader() : new StringReader(transformed);
+        return LOADING.compilerInput(reader, name, supported);
     }
 
     @Patch(className="zombie.Lua.LuaManager", methodName="RunLua", warmUp=true, strictMatch=true)

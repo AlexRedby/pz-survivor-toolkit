@@ -4,6 +4,9 @@ import zombie.network.packets.*
 
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
+import java.io.InputStream
+import net.bytebuddy.jar.asm.ClassWriter
+import net.bytebuddy.jar.asm.Opcodes
 import net.alexredby.pztoolkitjavapatches.BytecodeSupport
 import net.alexredby.pztoolkitjavapatches.ItemStatsDefaults
 import sun.misc.Unsafe
@@ -11,6 +14,7 @@ import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
 import zombie.inventory.InventoryItem
 import zombie.inventory.types.Food
+import zombie.inventory.types.DrainableComboItem
 
 /** Exercise omitted native wire values against a reused packet and the real apply path. */
 object ItemStatsChecks {
@@ -176,6 +180,115 @@ object ItemStatsChecks {
         )
     }
 
+    /** Keep native resource hashes while isolating field layouts to exercise binding failures. */
+    private class BindingLoader(
+        private val missing: String? = null,
+        private val wrongType: String? = null,
+        private val hiddenResource: String? = null,
+    ) : ClassLoader(ItemStatsChecks::class.java.classLoader) {
+        private val packetName = ItemStatsPacket::class.java.name
+        private val isolated = arrayOf(
+            "BytecodeSupport", "ItemStatsPacketBinding", "ItemStatsChargeLogic", "ItemStatsDefaultLogic",
+        ).map { "net.alexredby.pztoolkitjavapatches.$it" }
+
+        override fun getResourceAsStream(name: String): InputStream? =
+            if (name == hiddenResource) null else super.getResourceAsStream(name)
+
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            if (name != packetName && isolated.none { name == it || name.startsWith("$it$") })
+                return super.loadClass(name, resolve)
+            val type = findLoadedClass(name) ?: run {
+                val bytes = if (name == packetName) packetLayout() else
+                    parent.getResourceAsStream(name.replace('.', '/') + ".class")!!.use { it.readAllBytes() }
+                defineClass(name, bytes, 0, bytes.size)
+            }
+            if (resolve) resolveClass(type)
+            return type
+        }
+
+        private fun packetLayout(): ByteArray {
+            val writer = ClassWriter(0)
+            writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, packetName.replace('.', '/'), null, "java/lang/Object", null)
+            val fields = floats.map { it.field to "F" } + integers.map { it.field to "I" } +
+                listOf("uses" to "I", "usedDelta" to "F")
+            for ((name, descriptor) in fields) {
+                if (name == missing) continue
+                writer.visitField(
+                    Opcodes.ACC_PRIVATE, name, if (name == wrongType) "J" else descriptor, null, null,
+                ).visitEnd()
+            }
+            writer.visitEnd()
+            return writer.toByteArray()
+        }
+    }
+
+    private fun bindingCase(
+        unsafe: Unsafe,
+        loader: BindingLoader,
+        chargeSupported: Boolean,
+        defaultsSupported: Boolean,
+        context: String,
+    ) {
+        val packetType = loader.loadClass(ItemStatsPacket::class.java.name)
+        val packet = unsafe.allocateInstance(packetType)
+        val fields = packetType.declaredFields.onEach { it.isAccessible = true }
+        for (field in fields) {
+            when (field.type) {
+                Integer.TYPE -> field.setInt(packet, if (field.name == "uses") 53 else 7)
+                java.lang.Float.TYPE -> field.setFloat(packet, if (field.name == "usedDelta") 53 * .007f else 7f)
+                java.lang.Long.TYPE -> field.setLong(packet, 7L)
+            }
+        }
+        val before = fields.associate { it.name to it.get(packet) }
+        fun logic(name: String, supported: Boolean): Class<*> =
+            loader.loadClass("net.alexredby.pztoolkitjavapatches.$name").also {
+                require(it.getField("supported").getBoolean(null) == supported, "$context $name support")
+            }
+        val defaults = logic("ItemStatsDefaultLogic", defaultsSupported)
+        // Even a true caller flag must not revive unavailable bindings.
+        defaults.getMethod("reset", packetType, java.lang.Boolean.TYPE).invoke(null, packet, true)
+        for (field in fields) {
+            val expected = when {
+                !defaultsSupported || field.name in arrayOf("uses", "usedDelta") -> before[field.name]
+                field.name == "poisonDetectionLevel" -> -1
+                field.type == java.lang.Float.TYPE -> 0f
+                else -> 0
+            }
+            require(field.get(packet) == expected, "$context reset changed ${field.name} incorrectly")
+        }
+        val charge = logic("ItemStatsChargeLogic", chargeSupported)
+        val item = (unsafe.allocateInstance(DrainableComboItem::class.java) as DrainableComboItem).apply {
+            module = "Base"
+            type = "ItemStatsBindingRegression"
+            name = "ItemStats binding regression"
+            useDelta = .007f
+            currentUses = 52
+        }
+        charge.getMethod("restore", packetType, InventoryItem::class.java, java.lang.Boolean.TYPE)
+            .invoke(null, packet, item, true)
+        require(item.currentUses == if (chargeSupported) 53 else 52, "$context charge fallback changed")
+    }
+
+    private fun bindingGuards(unsafe: Unsafe) {
+        bindingCase(unsafe, BindingLoader(), true, true, "supported layout")
+        for (field in arrayOf("uses", "usedDelta")) {
+            bindingCase(unsafe, BindingLoader(missing = field), false, true, "missing $field")
+            bindingCase(unsafe, BindingLoader(wrongType = field), false, true, "wrong $field type")
+        }
+        for (field in floats.map { it.field } + integers.map { it.field }) {
+            bindingCase(unsafe, BindingLoader(missing = field), true, false, "missing $field")
+            bindingCase(unsafe, BindingLoader(wrongType = field), true, false, "wrong $field type")
+        }
+        bindingCase(
+            unsafe, BindingLoader(hiddenResource = "zombie/network/packets/ItemStatsPacket.class"),
+            false, false, "unsupported packet",
+        )
+        bindingCase(
+            unsafe, BindingLoader(hiddenResource = "zombie/inventory/types/DrainableComboItem.class"),
+            false, true, "unsupported drainable",
+        )
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         zombie.core.random.RandStandard.INSTANCE.init()
@@ -195,6 +308,7 @@ object ItemStatsChecks {
         val unsafe =
             Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
                 as Unsafe
+        bindingGuards(unsafe)
         val nondefault = wire(packet(true))
         val defaults = wire(packet(false))
         require(
