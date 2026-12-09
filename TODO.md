@@ -1,9 +1,5 @@
 # Game code refactoring
 
-## Inventory selections
-
-- [ ] Share ordered traversal of selected inventory rows across `InventoryTransferProtection`, `ItemTagEditor`, `ContextMenus` and Wishlist's inventory menu. Centralize which entries are physical members. Keep each caller's admission checks, deduplication, type aggregation and transfer intent. Verify direct items, separators, repeated references, native headers and CleanUI's explicit first-item index.
-
 ## Shared container appearance
 
 - [ ] Read only appearance fields during inventory refresh. `ContainerGroupAppearance` asks `ContainerGroups.resolve` to copy a group's routing configuration and tag rule to get its name or appearance. Give both the Better Containers hook and native button refresh a narrow read path. Keep returned appearance data detached from the group store. Verify group renames, unlinked or missing groups, native fallback names and isolation from edits to returned data.

@@ -81,7 +81,8 @@ local R=dofile(root..'shared/PZSurvivorToolkit/ItemRetention.lua')
 local modules={['PZSurvivorToolkit/ItemRetention']=R,['PZSurvivorToolkit/ItemAccess']=Access}
 require=function(name)
     if modules[name] then return modules[name] end
-    local file=root..'client/'..name..'.lua'
+    local folder=name=='PZSurvivorToolkit/InventorySelectionItems' and 'shared/' or 'client/'
+    local file=root..folder..name..'.lua'
     local result=dofile(file);modules[name]=result;return result
 end
 assert(R.isEnabled() and R.isRetained(mine),'OC saved flag must remain effective without OC namespace/options')

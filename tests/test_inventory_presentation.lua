@@ -114,6 +114,10 @@ local function run(initialEnhanced, lateVanilla, withFreshness)
     end}
     require=function(name)
         if modules[name] then return modules[name] end
+        if name=='PZSurvivorToolkit/InventorySelectionItems' then
+            modules[name]=dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')
+            return modules[name]
+        end
         if not name:match('^PZSurvivorToolkit/') and name~='PZSurvivorWishlist/Inventory' then return end
         if not modules[name] then modules[name]=dofile(root..name..'.lua') end
         return modules[name]

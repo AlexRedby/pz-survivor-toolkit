@@ -780,6 +780,11 @@ do
   'native representative widened the physical tag selection')
  stacked=wrapper(0,true,{{items={first,second},cleanUILargeStackOptimized=true}})
  assert(#stacked.toolkitContextTagItems==2,'CleanUI compact stack skipped an actual item')
+ stacked=wrapper(0,true,{{type='separator',items={wrong}},second,
+  {items={wrong,wrong,first,second},cleanUIFirstActualIndex=3}})
+ local selected=stacked.toolkitContextTagItems
+ assert(#selected==2 and selected[1]==second and selected[2]==first,
+  'selection must respect explicit first-item index, omit separators and deduplicate in order')
  stacked:clear();assert(stacked.toolkitContextTagItems==nil,'pooled menu kept physical tag references')
  Organizer.reset()
 end

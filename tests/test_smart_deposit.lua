@@ -135,7 +135,8 @@ local function setup(active, native)
             value = loadPresentation(_G)
         elseif name == 'PZSurvivorToolkit/InventoryRows' then
             value = dofile(root .. 'client/' .. name .. '.lua')
-        elseif name == 'PZSurvivorToolkit/ItemAccess' or name == 'PZSurvivorToolkit/InventoryTransferProtection' or name == 'PZSurvivorToolkit/ItemRetention' then
+        elseif name == 'PZSurvivorToolkit/ItemAccess' or name == 'PZSurvivorToolkit/InventoryTransferProtection'
+            or name == 'PZSurvivorToolkit/ItemRetention' or name == 'PZSurvivorToolkit/InventorySelectionItems' then
             value = dofile(root .. 'shared/' .. name .. '.lua')
         elseif name == 'BetterContainers/Proximity/Proximity_SmartDeposit' then
             value = native and assert(loadstring(NativeBCSmartDepositSource))() or {_installed = false, install = function() error('upstream installer must be replaced') end}

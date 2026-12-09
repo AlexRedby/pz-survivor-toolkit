@@ -8,6 +8,9 @@ Events = { OnServerCommand = event(), OnTick = event(), OnGameStart = event(), O
     OnFillInventoryObjectContextMenu = event() }
 PZSurvivorToolkit = {}
 require = function(name)
+    if name == "PZSurvivorToolkit/InventorySelectionItems" then
+        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/shared/" .. name .. ".lua")
+    end
     if name == "PZSurvivorToolkit/UIStyle" or name == "PZSurvivorToolkit/InventoryClasses" then
         return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
     end
@@ -215,6 +218,37 @@ local originalAdd=C.addItems
 C.addItems=function(number,entries)assert(number==0 and #entries==2)end
 captured.callback(captured.target);C.addItems=originalAdd
 print("PASS wishlist inventory: mixed stacks, clipped rows, settings, drag exclusion and deduplicated menu")
+
+do
+    local display=item('Base.DisplayOnly')
+    local function selectedTypes(selection)
+        local entries
+        local addItems=C.addItems
+        C.addItems=function(number,values) assert(number==0);entries=values end
+        captured=nil
+        Events.OnFillInventoryObjectContextMenu.fire(0,menu,selection)
+        assert(captured,'physical selected members did not produce an action')
+        captured.callback(captured.target)
+        C.addItems=addItems
+        local types={}
+        for _,entry in ipairs(entries or {}) do
+            assert(entry.amount==1 and not types[entry.fullType],'menu must deduplicate types with unit amounts')
+            types[entry.fullType]=true
+        end
+        assert(types['Base.Hammer'] and types['Base.Nails'] and not types['Base.DisplayOnly'],
+            'menu included a representative or lost a physical member')
+        assert(#entries==2,'menu added an unexpected selected type')
+    end
+    selectedTypes({
+        {type='separator',items={display,display}},
+        {items={display,hammer,nails}},
+        hammer,
+    })
+    selectedTypes({{items={display,display,hammer,nails},cleanUIFirstActualIndex=3}})
+    selectedTypes({{items={hammer,nails},cleanUIFirstActualIndex=1}})
+    selectedTypes({{items={hammer,nails},cleanUILargeStackOptimized=true}})
+    print('PASS wishlist selection menu: native representatives excluded, CleanUI physical members and type deduplication')
+end
 
 -- Single-type actions refer to the displayed list, not all highlighted/shared lists.
 Events.OnFillInventoryObjectContextMenu.fire(0,menu,{{items={hammer,hammer}}})

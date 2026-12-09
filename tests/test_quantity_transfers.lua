@@ -2,6 +2,9 @@
 local Membership = dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/InventoryMembership.lua')
 require = function(name)
     if name == 'PZSurvivorToolkit/InventoryMembership' then return Membership end
+    if name == 'PZSurvivorToolkit/InventorySelectionItems' then
+        return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')
+    end
 end
 local enabled, fill, active, player = true, nil, {}, nil
 PZSurvivorToolkit = {Settings = {quantityTransfers = function() return enabled end}}

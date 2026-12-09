@@ -1,5 +1,6 @@
 require "PZSurvivorWishlist/Client"
 require "PZSurvivorWishlist/Settings"
+local Selection = require "PZSurvivorToolkit/InventorySelectionItems"
 
 local W = PZSurvivorWishlist
 local Inventory = {}
@@ -83,12 +84,9 @@ end
 
 local function context(playerNum, menu, items)
     local types = {}
-    for _, selection in ipairs(items) do
-        local group = instanceof(selection, "InventoryItem") and { selection } or selection.items
-        for _, item in ipairs(group or {}) do
-            if instanceof(item, "InventoryItem") then types[item:getFullType()] = true end
-        end
-    end
+    Selection.visit(items, function(item)
+        if instanceof(item, "InventoryItem") then types[item:getFullType()] = true end
+    end)
     local entries = {}
     for fullType in pairs(types) do entries[#entries + 1] = { fullType = fullType, amount = 1 } end
     if #entries == 0 then return end

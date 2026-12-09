@@ -14,6 +14,9 @@ local function client(user,toolkit,clock,selection,fixture)
  local output={}
  local env=setmetatable({Events=events(),print=function(line)output[#output+1]=line end},{__index=_G})
  env.require=function(name) if name=='QueuePreflight' then return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end,removeTick=function(events,fn)events.OnTick.Remove(fn)end}end;
+  if name=='PZSurvivorToolkit/InventorySelectionItems'then
+   return load(project..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua',env)
+  end
   if name=='PZSurvivorToolkit/InventoryClasses'or name=='PZSurvivorToolkit/InventoryRows'then
    return load(project..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua',env)
   end

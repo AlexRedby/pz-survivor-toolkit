@@ -3,27 +3,13 @@ PZSurvivorToolkit = PZSurvivorToolkit or {}
 PZSurvivorToolkit.InventoryTransferProtection = Protection
 
 require "PZSurvivorToolkit/ItemRetention"
+local Selection = require "PZSurvivorToolkit/InventorySelectionItems"
 
 function Protection.allowsAutomatic(item)
     return not PZSurvivorToolkit.ItemRetention.isRetained(item)
 end
 
-function Protection.items(rows)
-    local result, seen = {}, {}
-    local function add(item)
-        if instanceof(item, "InventoryItem") and not seen[item] then
-            result[#result + 1], seen[item] = item, true
-        end
-    end
-    for _, entry in ipairs(rows or {}) do
-        if instanceof(entry, "InventoryItem") then add(entry)
-        elseif type(entry) == "table" and entry.type ~= "separator" then
-            local first = entry.cleanUILargeStackOptimized and 1 or entry.cleanUIFirstActualIndex or 2
-            for index = first, #(entry.items or {}) do add(entry.items[index]) end
-        end
-    end
-    return result
-end
+Protection.items = Selection.items
 
 local function members(rows)
     local set, found = {}, false

@@ -7,6 +7,7 @@ local Native = require "PZSurvivorToolkit/ContextMenuNative"
 if PZSurvivorToolkit.ContextMenus then return PZSurvivorToolkit.ContextMenus end
 local Profile = require "PZSurvivorToolkit/ContextMenuProfile"
 local Tags = require "PZSurvivorToolkit/ItemTags"
+local Selection = require "PZSurvivorToolkit/InventorySelectionItems"
 local Organizer = Profile.new(Rules, Tags)
 PZSurvivorToolkit.ContextMenus = Organizer
 local busy = false
@@ -271,28 +272,20 @@ local function markContext(menu, kind, items)
             menu.toolkitContextTagSets, menu.toolkitContextTagItems = kind, nil, {}, {}, {}
         local itemType, mixed, tagSets,seen = nil, false, {},{}
         local tagContext = Tags.newProjectionContext()
-        for _, selection in ipairs(items or {}) do
-            local selected = type(selection) == "table" and selection.type == "separator" and {}
-                or type(selection) == "table" and selection.items or {selection}
-            local first = type(selection) == "table" and selection.items and
-                (selection.cleanUILargeStackOptimized and 1 or selection.cleanUIFirstActualIndex or 2) or 1
-            for index=first,#selected do
-                local item=selected[index]
-                if item and item.getFullType and not seen[item] then
-                    seen[item]=true
-                    menu.toolkitContextTagItems[#menu.toolkitContextTagItems+1]=item
-                    local fullType = item:getFullType()
-                    if itemType and itemType ~= fullType then mixed = true end
-                    itemType = fullType
-                    local tags = Tags.forItem(item, tagContext)
-                    if capturing then
-                        local script = item.getScriptItem and item:getScriptItem()
-                        Organizer.rememberItem(fullType, script and script:getDisplayName() or fullType, tags)
-                    end
-                    tagSets[#tagSets + 1] = tags
-                end
+        Selection.visit(items, function(item)
+            if not item or not item.getFullType or seen[item] then return end
+            seen[item]=true
+            menu.toolkitContextTagItems[#menu.toolkitContextTagItems+1]=item
+            local fullType = item:getFullType()
+            if itemType and itemType ~= fullType then mixed = true end
+            itemType = fullType
+            local tags = Tags.forItem(item, tagContext)
+            if capturing then
+                local script = item.getScriptItem and item:getScriptItem()
+                Organizer.rememberItem(fullType, script and script:getDisplayName() or fullType, tags)
             end
-        end
+            tagSets[#tagSets + 1] = tags
+        end)
         menu.toolkitContextTagSets = tagSets
         menu.toolkitContextTagRevision = currentTagRevision()
         if Tags.enabled() then menu.toolkitContextTagScopes = Organizer.matchingTagProfiles(tagSets) end

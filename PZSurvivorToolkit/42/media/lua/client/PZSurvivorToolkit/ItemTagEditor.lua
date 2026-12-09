@@ -5,24 +5,11 @@ local Client = require "PZSurvivorToolkit/TagCustomizationClient"
 local Visuals = require "PZSurvivorToolkit/TagVisuals"
 local UIStyle = require "PZSurvivorToolkit/UIStyle"
 local Catalog = require "PZSurvivorToolkit/TagEditor"
+local Selection = require "PZSurvivorToolkit/InventorySelectionItems"
 local Editor = ISCollapsableWindowJoypad:derive("PZSTItemTagEditor")
 local function text(key) return getText("UI_PZST_TagEdit_" .. key) end
 
--- Native stacks carry a leading representative; CleanUI can explicitly omit it.
-function Editor.itemsIn(rows)
-    local items,seen = {},{}
-    local function add(item)
-        if instanceof(item,"InventoryItem") and not seen[item] then items[#items+1],seen[item]=item,true end
-    end
-    for _,row in ipairs(rows or {}) do
-        if instanceof(row,"InventoryItem") then add(row)
-        elseif row.type ~= "separator" then
-            local first = row.cleanUILargeStackOptimized and 1 or row.cleanUIFirstActualIndex or 2
-            for index=first,#(row.items or {}) do add(row.items[index]) end
-        end
-    end
-    return items
-end
+Editor.itemsIn = Selection.items
 
 function Editor:close() Catalog.finish(self) end
 function Editor:scope() return self.scopeCombo:getOptionData(self.scopeCombo.selected) end

@@ -6,6 +6,7 @@ local nativeRequire = require
 local retention = {isRetained=function(item) return item.retained == true end}
 require = function(name)
     if name == 'PZSurvivorToolkit/ItemRetention' then return retention end
+    if name == 'PZSurvivorToolkit/InventorySelectionItems' then return dofile(root .. name .. '.lua') end
     return nativeRequire(name)
 end
 PZSurvivorToolkit = {ItemRetention=retention}
@@ -29,6 +30,7 @@ local function exact(actual, expected, message)
 end
 local function pack(...) return {n=select('#', ...), ...} end
 
+exact(P.items({hammer, beans}), {hammer, beans}, 'direct item entries preserve their order')
 exact(P.items(rows), {hammer, beans}, 'mixed types and real sources remain an explicit selection')
 exact(P.items({separator, hammer, {items={hammer, hammer, beans}}, beans}),
     {hammer, beans}, 'flattening deduplicates physical copies and ignores separators')
@@ -38,6 +40,8 @@ exact(P.items({{items={other, hammer, beans}, cleanUIFirstActualIndex=2}}),
     {hammer, beans}, 'explicit first actual index excludes the header')
 exact(P.items({{items={hammer, beans}, cleanUIFirstActualIndex=1}}),
     {hammer, beans}, 'headerless stacks include their first actual item')
+exact(P.items({{items={hammer, false, beans, {}}, cleanUIFirstActualIndex=1}, hammer, other}),
+    {hammer, beans, other}, 'only physical items are collected and identity deduplication retains distinct peers')
 exact(P.items({}), {}, 'empty rows')
 exact(P.items({separator}), {}, 'separator-only rows')
 

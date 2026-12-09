@@ -120,6 +120,7 @@ require=function(name)
 end
 local sharedRoot=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/'
 modules['PZSurvivorToolkit/ItemTagSchema']=dofile(sharedRoot..'ItemTagSchema.lua')
+modules['PZSurvivorToolkit/InventorySelectionItems']=dofile(sharedRoot..'InventorySelectionItems.lua')
 -- Keep the existing UI fixtures while running their preview through production rules.
 local projection=dofile(sharedRoot..'TagCustomization.lua')
 projection.typeDelta,projection.itemDelta,projection.isActive=Custom.typeDelta,Custom.itemDelta,Custom.isActive
