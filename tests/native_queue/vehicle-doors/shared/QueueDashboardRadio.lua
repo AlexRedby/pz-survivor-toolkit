@@ -13,6 +13,9 @@ function F.seed(player)
     radio:setInventoryItem(assert(instanceItem('Base.RadioRed')))
     Vehicles.InstallComplete.Radio(vehicle, radio)
     assert(radio:getDeviceData():getMediaType()==0)
+    local battery = assert(vehicle:getPartById('Battery'))
+    assert(battery:getInventoryItem()):setUsedDelta(1)
+    radio:getDeviceData():setPower(1)
     local root = player:getInventory()
     local bag = assert(root:AddItem('Base.Bag_Military'))
     bag:getItemContainer():setExplored(true)
@@ -27,12 +30,13 @@ function F.seed(player)
     tail:getFluidContainer():Empty()
     tail:getFluidContainer():addFluid(Fluid.Water,1)
     if isServer() then
+        vehicle:transmitPartItem(battery)
         vehicle:transmitPartItem(radio)
         for _,item in ipairs({bag,disc,tail}) do sendAddItemToContainer(root,item) end
         sendClothing(player,bag:canBeEquipped(),bag)
     end
     return {vehicleId=vehicleId, radioId=radio:getInventoryItem():getID(), bagId=bag:getID(),
-        discId=disc:getID(), index=disc:getRecordedMediaIndex(), spareId=spare:getID(),
+        discId=disc:getID(), index=disc:getRecordedMediaIndex(), name=disc:getDisplayName(), spareId=spare:getID(),
         spareIndex=spare:getRecordedMediaIndex(), tailId=tail:getID()}
 end
 

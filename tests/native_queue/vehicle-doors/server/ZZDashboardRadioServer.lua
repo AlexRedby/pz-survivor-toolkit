@@ -1,6 +1,6 @@
 if not isServer() or require('QueueTestSelection').cases[1]~='dashboard-radio-media' then return end
 local F = require 'QueueDashboardRadio'
-local phases = {'ready','insert','eject','stop'}
+local phases = {'ready','insert','stop-eject','eject','stop-insert','manual-insert'}
 local ids, actor, ordinal = nil, nil, 1
 
 Events.OnClientCommand.Add(function(module, command, player)
