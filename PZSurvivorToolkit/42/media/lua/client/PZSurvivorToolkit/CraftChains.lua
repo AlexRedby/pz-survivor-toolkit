@@ -322,7 +322,8 @@ end
 
 function View:openChoices(row)
     if row.kind ~= "input" or not self:live() or self.panel.logic:getRecipe() ~= self.target then return end
-    local recipe = self.model and self.model.recipes[row.recipeId]
+    local model = self.model
+    local recipe = model and model.recipes[row.recipeId]
     if not recipe then return end
     local input
     for _, candidate in ipairs(recipe.inputs) do if candidate.index == row.inputIndex then input = candidate; break end end
@@ -338,11 +339,21 @@ function View:openChoices(row)
         menu:setOptionChecked(result, input.preference == (fullType or nil))
     end
     option(text("Auto"), false)
+    local alternatives = input.allChoices or input.choices
+    local availableByType = {}
+    for _, choice in ipairs(alternatives) do availableByType[choice.fullType] = 0 end
+    for _, resource in ipairs(model.resources or {}) do
+        local fullType = resource.fullType
+        local amount = availableByType[fullType]
+        if amount ~= nil and model.accepts(input, resource) then
+            availableByType[fullType] = amount + 1
+        end
+    end
     local choices = {}
-    for _, choice in ipairs(input.allChoices or input.choices) do
+    for _, choice in ipairs(alternatives) do
         local name, script = itemName(choice.fullType)
         choices[#choices + 1] = {choice=choice, name=name, script=script,
-            available=self:available(input, choice.fullType)}
+            available=availableByType[choice.fullType]}
     end
     table.sort(choices, function(a, b)
         if (a.available > 0) ~= (b.available > 0) then return a.available > 0 end

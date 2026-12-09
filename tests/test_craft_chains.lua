@@ -302,11 +302,31 @@ changedMaterial=false
 view=Chains.open(hand)
 local inputRow=rows(view,'input')[1]
 check(inputRow.amount==1 and inputRow.detail:find('Allocation1,1,0',1,true),'ingredient row distinguishes needed, stock and generated counts')
+local stockReads, eligibilityChecks = 0, 0
+local function countedResource(fullType, rejected)
+    return setmetatable({rejected=rejected}, {__index=function(_, key)
+        if key == 'fullType' then
+            stockReads = stockReads + 1
+            return fullType
+        end
+    end})
+end
+view.model.resources = {countedResource('Handle'), countedResource('Handle', true),
+    countedResource('Plank'), countedResource('Knife')}
+view.model.accepts = function(input, resource)
+    assert(input == spec.inputs[1], 'eligibility must use the selected ingredient slot')
+    eligibilityChecks = eligibilityChecks + 1
+    return not resource.rejected
+end
 view.preview.onmousedown(view.preview.target,inputRow)
 local menu=view.choiceMenu
 check(menu.options[1].checked and #menu.options==4,'ingredient click opens Auto and every material alternative')
 check(menu.options[2].name:find('Handle',1,true) and menu.options[2].iconTexture=='Handle-icon',
     'available choices sort first with native item icons')
+check(stockReads == #view.model.resources and eligibilityChecks == 3,
+    'one stock pass checks eligibility only for offered materials')
+check(menu.options[2].name:find('Availability1,1',1,true) and menu.options[3].name:find('Availability1,1',1,true)
+    and menu.options[4].name:find('Availability1,0',1,true), 'counts omit rejected stock and include unavailable choices')
 local choosePlank=menu.options[3]
 choosePlank.onSelect(choosePlank.target,choosePlank.selection)
 check(menu.hidden and view.overrides.spoon[0]=='Plank' and view.plan.steps[1].inputs[0].fullType=='Plank',
