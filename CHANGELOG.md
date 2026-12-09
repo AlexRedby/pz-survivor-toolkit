@@ -51,6 +51,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.121
+
+- Cancel supported Neat Crafting batches before crafting begins or after the current craft or pickup finishes. Keep completed crafts and transfers, including when a pickup comes from nearby storage.
+- Allow supported waiting Neat crafts to move ahead of reading across stationary TV controls. Allow cancellation of supported waiting crafts with routed output, fluid inputs or placed tools.
+- Reorder or cancel supported tool returns to their original placement. In single-player, an active return can wait until independent reading finishes. In Host, cancellation uses the confirmed server outcome.
+
 ### 0.2.120
 
 - Let Smart Deposit use another equally suitable container when the item is already in one of the matches.
