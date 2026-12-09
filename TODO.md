@@ -1,18 +1,3 @@
-# Game code refactoring
-
-## Vehicle dashboard radio
-
-- [ ] Update RealisticDash's displayed and shared radio source after observing the expected media change. `ZZToolkitVehicleRadioMedia` changes the source and title when the menu submits insertion or removal, before the native action can accept or reject it. Preserve manual source changes and the unknown-version fallback. Extend `dashboard-radio-media` to check the display and shared source after successful and interrupted insertion or ejection in SP and Host.
-
-## Native compatibility patches
-
-- [ ] Share the `ItemStatsPacket` version check and typed field binding used by `ItemStatsChargeLogic` and `ItemStatsDefaultLogic`. Keep charge restoration's extra `DrainableComboItem` gate and each correction's independent field checks. Run `ItemStatsChecks` against the supported packet and verify each correction stays disabled when its own bindings are unavailable.
-- [ ] Share the compiler load-scope and reader replay code used by `CleanUIFoodAge` and `VehicleSalvageSandbox`. Both attach to `RunLua` and `loadis` and separately maintain nested scopes, one-use input claims and reader fallback. Keep each patch's source owner, hashes, byte limit and revalidation rules. Verify nested unrelated loads, failed reads, unknown files, and both reviewed outputs with the existing checks.
-
-## Cart movement and pose math
-
-- [ ] Consolidate duplicated movement calculations in the cart runtime. In `CartGrip`, share the shoulder reach and clavicle calculation between the grip solver and the injury probe, keeping the probe free of bone writes and preserving both-hand commit. In `CartFootprint`, share wall-contact rounding between `contactRounded` and `slide`, with their respective inward limits. Verify injury reach and wood/metal transitions, and run diagonal-wall contact and steering checks.
-
 # Build checks
 
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
