@@ -11,6 +11,7 @@ import org.joml.Matrix4f
 import org.joml.Vector3f
 import sun.misc.Unsafe
 import zombie.core.math.PZMath
+import zombie.core.skinnedmodel.ModelManager
 import zombie.core.skinnedmodel.HelperFunctions
 import zombie.core.skinnedmodel.animation.AnimationClip
 import zombie.core.skinnedmodel.animation.AnimationPlayer
@@ -24,6 +25,7 @@ import zombie.core.skinnedmodel.model.jassimp.ImportedSkeleton
 import zombie.core.skinnedmodel.model.jassimp.ImportedSkeletonParams
 import zombie.core.skinnedmodel.model.jassimp.JAssImpImporter
 import zombie.core.skinnedmodel.model.jassimp.ProcessedAiSceneParams
+import org.lwjgl.util.vector.Matrix4f as NativeMatrix
 
 object VehicleStepPoseTest {
     private class Source(val actor: SkinningData, val clip: AnimationClip) {
@@ -263,6 +265,176 @@ object VehicleStepPoseTest {
         }
     }
 
+    private class DoorPullFixture {
+        private val unsafe =
+            Unsafe::class.java.getDeclaredField("theUnsafe").also { it.isAccessible = true }
+                .get(null) as Unsafe
+        private val names = listOf("root", "Bip01_Head")
+        val pose =
+            mapOf(
+                "root" to Matrix4f().translation(.3f, .4f, -.2f).rotateY(.31f),
+                "Bip01_Head" to Matrix4f().translation(.2f, 1.4f, -.1f).rotateZ(.27f),
+            )
+        private val nativeHead = Matrix4f().translation(.1f, 1.1f, .2f).rotateX(-.2f)
+        private val animation = unsafe.allocateInstance(AnimationPlayer::class.java) as AnimationPlayer
+
+        private fun skin(remap: Boolean): SkinningData {
+            val indices = HashMap<String, Int>()
+            for ((i, name) in names.withIndex()) indices[name] = if (remap) 1 - i else i
+            val offsets =
+                MutableList(names.size) { i ->
+                    native(Matrix4f().translation(.07f * (i + 1), -.03f, .02f).rotateY(.1f * (i + 1)))
+                }
+            val hierarchy = MutableList(names.size) { -1 }
+            hierarchy[indices.getValue("Bip01_Head")] = indices.getValue("root")
+            return SkinningData(HashMap(), offsets, offsets, offsets, hierarchy, indices)
+        }
+
+        private fun draw(remap: Boolean): ModelInstanceRenderData {
+            val model = (unsafe.allocateInstance(Model::class.java) as Model).apply { tag = skin(remap) }
+            val instance = ModelInstance().apply {
+                this.model = model
+                animPlayer = animation
+            }
+            return ModelInstanceRenderData().apply {
+                modelInstance = instance
+                matrixPalette = FloatBuffer.allocate(names.size * 16)
+                val shader = Array(names.size) { i -> native(Matrix4f().translation(i + 2f, -.5f, .3f)) }
+                for (matrix in shader) matrix.store(matrixPalette)
+                properties.SetMatrix4Array("MatrixPalette", shader)
+                matrixPalette.position(7)
+            }
+        }
+
+        val body = draw(false)
+        val clothes = draw(true)
+        val slot = ModelSlotRenderData().apply {
+            animPlayer = animation
+            modelSlot = ModelManager.ModelSlot(0, body.modelInstance, null)
+            modelData.add(body)
+            modelData.add(clothes)
+        }
+
+        init {
+            for ((field, value) in listOf(
+                "skinningData" to body.modelInstance.model.tag,
+                "modelTransforms" to arrayOf(native(Matrix4f()), native(nativeHead)),
+            )) {
+                AnimationPlayer::class.java.getDeclaredField(field)
+                    .also { it.isAccessible = true }.set(animation, value)
+            }
+        }
+
+        fun attachment(transform: Matrix4f): ModelInstanceRenderData =
+            ModelInstanceRenderData().apply {
+                parent = body
+                modelInstance = ModelInstance().apply {
+                    model = (unsafe.allocateInstance(Model::class.java) as Model).apply { isStatic = true }
+                    parentBoneName = "Bip01_Head"
+                }
+                xfrm.set(transform)
+                properties.SetMatrix4("transform", xfrm)
+                slot.modelData.add(this)
+            }
+
+        fun attachmentPose(original: Matrix4f): Matrix4f =
+            Matrix4f(pose.getValue("Bip01_Head")).mul(Matrix4f(nativeHead).invert())
+                .mul(Matrix4f(original).transpose()).transpose()
+    }
+
+    private fun native(matrix: Matrix4f): NativeMatrix =
+        PZMath.convertMatrix(Matrix4f(matrix).transpose(), NativeMatrix())
+
+    private fun floats(matrix: NativeMatrix): FloatArray =
+        FloatBuffer.allocate(16).also { matrix.store(it) }.array()
+
+    private fun unchangedDoorPull(fixture: DoorPullFixture): () -> Unit {
+        val checks = fixture.slot.modelData.map { data ->
+            val palette = data.matrixPalette
+            val contents = palette?.array()?.clone()
+            val position = palette?.position()
+            val shader = data.properties.GetParameter("MatrixPalette")?.GetValue()
+            val matrices = (shader as? Array<*>)?.map { floats(it as NativeMatrix) }
+            val transform = Matrix4f(data.xfrm).get(FloatArray(16))
+            val shaderTransform = data.properties.GetParameter("transform")?.GetValue()
+            val shaderTransformContents = (shaderTransform as? NativeMatrix)?.let(::floats)
+            val verify: () -> Unit = {
+                check(palette === data.matrixPalette, "rejected door pull replaced the palette")
+                check(contents == null || contents.contentEquals(data.matrixPalette.array()),
+                    "rejected door pull partially wrote a palette")
+                check(position == data.matrixPalette?.position(), "rejected door pull moved the palette cursor")
+                check(shader === data.properties.GetParameter("MatrixPalette")?.GetValue(),
+                    "rejected door pull replaced the shader palette")
+                if (matrices != null) for ((index, matrix) in matrices.withIndex()) {
+                    check(matrix.contentEquals(floats((shader as Array<*>)[index] as NativeMatrix)),
+                        "rejected door pull partially wrote a shader palette")
+                }
+                check(transform.contentEquals(data.xfrm.get(FloatArray(16))),
+                    "rejected door pull partially moved a head attachment")
+                check(shaderTransform === data.properties.GetParameter("transform")?.GetValue(),
+                    "rejected door pull replaced an attachment shader transform")
+                if (shaderTransformContents != null) check(
+                    shaderTransformContents.contentEquals(floats(shaderTransform as NativeMatrix)),
+                    "rejected door pull partially wrote an attachment shader transform",
+                )
+            }
+            verify
+        }
+        return { for (verify in checks) verify() }
+    }
+
+    private fun doorPullStaging() {
+        val valid = DoorPullFixture()
+        val originalAttachment = Matrix4f().translation(.2f, -.4f, .7f).rotateY(.4f).transpose()
+        val attachment = valid.attachment(originalAttachment)
+        check(VehicleDoorPullRender.applyPose(valid.slot, valid.pose), "valid door pull was rejected")
+        for (data in listOf(valid.body, valid.clothes)) {
+            val skin = data.modelInstance.model.tag as SkinningData
+            check(data.matrixPalette.position() == 7, "door pull moved the palette cursor")
+            @Suppress("UNCHECKED_CAST")
+            val shader = data.properties.GetParameter("MatrixPalette").GetValue() as Array<NativeMatrix>
+            for ((name, index) in skin.boneIndices) {
+                val expected = NativeMatrix.mul(skin.boneOffset[index], native(valid.pose.getValue(name)), NativeMatrix())
+                val actual = NativeMatrix().also { it.load(data.matrixPalette.duplicate().position(index * 16)) }
+                check(floats(expected).contentEquals(floats(actual)), "door pull wrote a wrong remapped bone: $name")
+                check(floats(actual).contentEquals(floats(shader[index])), "door pull shader differs from its buffer: $name")
+            }
+        }
+        val expectedAttachment = valid.attachmentPose(originalAttachment)
+        check(expectedAttachment.equals(attachment.xfrm, 1e-6f), "door pull lost native head attachment offsets")
+        check(expectedAttachment.equals(PZMath.convertMatrix(
+            attachment.properties.GetParameter("transform").GetValue() as NativeMatrix, Matrix4f()), 1e-6f),
+            "door pull attachment shader transform differs")
+
+        val malformedClothing: List<Pair<String, (DoorPullFixture) -> Unit>> = listOf(
+            "shader" to { it.clothes.properties.SetFloat("MatrixPalette", 1f) },
+            "null offset" to {
+                @Suppress("UNCHECKED_CAST")
+                val offsets = (it.clothes.modelInstance.model.tag as SkinningData).boneOffset as MutableList<NativeMatrix?>
+                offsets[1] = null
+            },
+            "nonfinite offset" to {
+                (it.clothes.modelInstance.model.tag as SkinningData).boneOffset[1].m03 = Float.NaN
+            },
+            "nonfinite pose" to { it.pose.getValue("Bip01_Head").m30(Float.NaN) },
+        )
+        for ((reason, corrupt) in malformedClothing) {
+            val fixture = DoorPullFixture()
+            fixture.attachment(originalAttachment)
+            corrupt(fixture)
+            val verify = unchangedDoorPull(fixture)
+            check(!VehicleDoorPullRender.applyPose(fixture.slot, fixture.pose), "door pull accepted $reason")
+            verify()
+        }
+        val badAttachment = DoorPullFixture()
+        badAttachment.attachment(originalAttachment)
+        badAttachment.attachment(Matrix4f(originalAttachment).m30(Float.NaN))
+        val verify = unchangedDoorPull(badAttachment)
+        check(!VehicleDoorPullRender.applyPose(badAttachment.slot, badAttachment.pose),
+            "door pull accepted a malformed late head attachment")
+        verify()
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         val game = Path.of("").toAbsolutePath()
@@ -283,6 +455,7 @@ object VehicleStepPoseTest {
         val clips = root.resolve("PZSurvivorToolkit/42/media/anims_X/Bob")
         val entry = read(clips.resolve("${VehicleTransitionRender.CLIP}.x"))
         val exit = read(clips.resolve("${VehicleTransitionRender.EXIT_CLIP}.x"))
+        doorPullStaging()
         checkLowDoorway(entry, ref)
         checkOutwardBodyPath(entry, exit, ref)
         var samples = 0

@@ -1,6 +1,5 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.nio.FloatBuffer
 import java.util.Collections
 import java.util.WeakHashMap
 import org.joml.Matrix4f
@@ -9,11 +8,13 @@ import org.lwjgl.util.vector.Matrix4f as NativeMatrix
 import zombie.characters.IsoGameCharacter
 import zombie.characters.IsoPlayer
 import zombie.core.math.PZMath
+import zombie.core.rendering.ShaderParameter
 import zombie.core.skinnedmodel.ModelCamera
 import zombie.core.skinnedmodel.ModelManager
+import zombie.core.skinnedmodel.animation.AnimationPlayer
+import zombie.core.skinnedmodel.model.ModelInstance
 import zombie.core.skinnedmodel.model.ModelInstanceRenderData
 import zombie.core.skinnedmodel.model.ModelSlotRenderData
-import zombie.core.skinnedmodel.model.SkinningData
 import zombie.iso.IsoCamera
 import zombie.iso.IsoDepthHelper
 import zombie.vehicles.BaseVehicle
@@ -61,46 +62,18 @@ object VehicleDoorPullRender {
             PZMath.fastfloor(frame.camCharacterX), PZMath.fastfloor(frame.camCharacterY))
     }
 
-    private data class BoneWrite(val buffer: FloatBuffer, val shader: Array<NativeMatrix>, val index: Int, val matrix: NativeMatrix) {
-        fun apply() {
-            matrix.store(buffer.duplicate().position(index * 16))
-            shader[index] = matrix
-        }
-    }
-
-    private fun palette(slot: ModelSlotRenderData, pose: Map<String, Matrix4f>): List<BoneWrite>? {
-        val writes = ArrayList<BoneWrite>()
-        var body = false
-        for (data in slot.modelData) {
-            val instance = data.modelInstance ?: continue
-            val model = instance.model ?: continue
-            if (model.isStatic || instance.animPlayer !== slot.animPlayer) continue
-            val skin = model.tag as? SkinningData ?: return null
-            val buffer = data.matrixPalette?.takeUnless { it.isReadOnly } ?: return null
-            val values = data.properties.GetParameter("MatrixPalette")?.GetValue() ?: return null
-            if (values.javaClass.componentType != NativeMatrix::class.java) return null
-            @Suppress("UNCHECKED_CAST")
-            val shader = values as Array<NativeMatrix>
-            for ((bone, index) in skin.boneIndices) {
-                val transform = pose[bone] ?: return null
-                if (index !in skin.boneOffset.indices || index !in shader.indices || index >= buffer.limit() / 16) return null
-                val matrix = PZMath.convertMatrix(Matrix4f(transform).transpose(), NativeMatrix())
-                NativeMatrix.mul(skin.boneOffset[index], matrix, matrix)
-                writes.add(BoneWrite(buffer, shader, index, matrix))
-            }
-            if (instance === slot.modelSlot.model) body = true
-        }
-        return writes.takeIf { body && it.isNotEmpty() }
-    }
-
-    private fun attachments(slot: ModelSlotRenderData, head: Matrix4f): List<Pair<ModelInstanceRenderData, Matrix4f>>? {
-        val owner = slot.modelSlot.model
-        val animation = slot.animPlayer
+    private fun attachments(
+        slot: ModelSlotRenderData,
+        owner: ModelInstance,
+        animation: AnimationPlayer,
+        head: Matrix4f,
+    ): List<Pair<ModelInstanceRenderData, Matrix4f>>? {
         val index = animation.getSkinningBoneIndex(HEAD, -1)
         if (index !in 0 until animation.getModelTransformsCount()) return null
         val native = Matrix4f()
         ModelInstanceRenderData.makeBoneTransform(animation, HEAD, native)
-        if (!native.isFinite || kotlin.math.abs(native.determinant()) < .000001f) return null
+        val determinant = native.determinant()
+        if (!native.isFinite || !determinant.isFinite() || kotlin.math.abs(determinant) < .000001f) return null
         val rebase = Matrix4f(head).mul(native.invert())
         val writes = ArrayList<Pair<ModelInstanceRenderData, Matrix4f>>()
         for (data in slot.modelData) {
@@ -109,12 +82,32 @@ object VehicleDoorPullRender {
             val attachment = owner.getAttachmentById(instance.attachmentNameParent)
                 ?: instance.parentBoneName?.let(owner::getAttachmentById)
             if ((attachment?.getBone() ?: instance.parentBoneName) != HEAD) continue
+            val properties = data.properties ?: return null
+            val transform = properties.GetParameter("transform")
+            if (transform?.GetType() == ShaderParameter.ParameterTypes.Matrix4 && transform.GetValue() !is NativeMatrix)
+                return null
             // Preserve each item's native mesh and attachment offsets in the new head frame.
             val replacement = Matrix4f(rebase).mul(Matrix4f(data.xfrm).transpose()).transpose()
             if (!replacement.isFinite) return null
             writes.add(data to replacement)
         }
         return writes
+    }
+
+    internal fun applyPose(slot: ModelSlotRenderData, pose: Map<String, Matrix4f>): Boolean {
+        val owner = slot.modelSlot?.model ?: return false
+        val animation = slot.animPlayer ?: return false
+        val head = pose[HEAD]?.takeIf { it.isFinite } ?: return false
+        val writes = VehiclePaletteWrites.prepare(slot, owner, animation) { skin, target ->
+            skin.boneIndices.all { (bone, index) -> target.stage(index, pose[bone]) }
+        } ?: return false
+        val attached = attachments(slot, owner, animation, head) ?: return false
+        writes.commit()
+        for ((data, matrix) in attached) {
+            data.xfrm.set(matrix)
+            data.properties.SetMatrix4("transform", data.xfrm)
+        }
+        return true
     }
 
     @JvmStatic
@@ -124,13 +117,7 @@ object VehicleDoorPullRender {
         if (slot.character !== draw.actor || slot.`object` !== draw.actor || slot.modelSlot !== source ||
             slot.inVehicle || source.model?.animPlayer !== slot.animPlayer) return false
         val pose = VehicleDoorPullPoses.clip(draw.sample.vehicle)?.pose(draw.sample.time) ?: return false
-        val writes = palette(slot, pose) ?: return false
-        val attached = attachments(slot, pose.getValue(HEAD)) ?: return false
-        for (write in writes) write.apply()
-        for ((data, matrix) in attached) {
-            data.xfrm.set(matrix)
-            data.properties.SetMatrix4("transform", data.xfrm)
-        }
+        if (!applyPose(slot, pose)) return false
         slot.inVehicle = true
         slot.animPlayerAngle = 0f
         slot.x = draw.vehiclePosition.x
