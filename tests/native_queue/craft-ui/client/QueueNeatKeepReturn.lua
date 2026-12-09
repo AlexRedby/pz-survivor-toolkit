@@ -1,16 +1,19 @@
 local M={}
 local Placement=require 'QueueNeatPlacement'
 local run
-function M.isMoveCase(case)return case=='neat-move-active-return'or case=='neat-move-active-return-tail'end
-function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)or Placement.activeKeptCase(case)end
+function M.isMoveCase(case)return case=='neat-move-active-return'or case=='neat-move-active-return-tail'or Placement.activeMovingCase(case)end
+function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)or Placement.activeCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
 function M.start(player,state,ids,owner)
  assert(not run,'duplicate Neat keep return dispatch')
  assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat keep return output destination differs')
  local proof={outputMode='inventory',transfers={},order={}}
- if Placement.activeKeptCase(ids.case)then proof.readerTrace=boundary();if isClient()then proof.outcomeTrace={}end end
- run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case),placed=Placement.activeKeptCase(ids.case)}
+ if Placement.activeCase(ids.case)then
+  if not M.isMoveCase(ids.case)then proof.readerTrace=boundary()end
+  if isClient()then proof.outcomeTrace={}end
+ end
+ run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case),placed=Placement.activeCase(ids.case)}
  for i,meta in ipairs(ids.toolMeta)do
   proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
  end
@@ -35,6 +38,7 @@ local function record(action)
    trace=boundary();entry.redispatch=trace
    run.proof.redispatch={freshAction=action~=run.firstAction,
     readerCompleted=run.proof.reading.trace.performFinish==1}
+   assert(run.proof.redispatch.readerCompleted,'Neat moved placement re-admitted before the independent reader completed')
    if run.volume then run.proof.redispatch.volumeCompleted=run.proof.volume.trace.performFinish==1 end
   end
   assert(not trace.seen,'Neat keep transfer was recreated or retried')
@@ -44,6 +48,11 @@ local function record(action)
   run.records[action]=existing
   return existing
  end end
+end
+function M.isPlacedRedispatch(prior,action)
+ if not run or not run.placed or not run.moving or isClient()or run.firstAction~=prior then return false end
+ local entry=record(action)
+ return entry and entry.redispatch==true
 end
 function M.serverState(value)
  if not run or not run.placed or not isClient()or value.kind~='NC_ReturnPlacedItemAction'then return false end
@@ -94,7 +103,7 @@ function M.event(action,stage,succeeded)
  if action==run.reader then
   if stage=='starts'then run.proof.order[#run.proof.order+1]='reader' end
   if run.moving or run.placed then
-   local trace=run.placed and run.proof.readerTrace or run.proof.reading.trace;trace[stage]=trace[stage]+1
+   local trace=run.moving and run.proof.reading.trace or run.proof.readerTrace;trace[stage]=trace[stage]+1
    if stage=='performFinish'or stage=='stopFinish'then trace.succeeded=trace.succeeded and succeeded==true end
   end
   return
@@ -108,6 +117,15 @@ function M.event(action,stage,succeeded)
   proof.sameJob=job==run.firstJob
   proof.sameEntry=job and job.pending and job.pending.action==action and job.pending.entry==run.firstEntry or false
   proof.freshNative=action.action~=nil and action.action~=run.firstNative
+  if run.placed then
+   local origin=run.firstEntry.worldOrigin
+   proof.originSame=action.Type=='NC_ReturnPlacedItemAction'and action.item:getID()==run.ids.placement.id
+    and action.sq==Placement.square(run.ids.placement.pose)and action.isPlaceItem==true
+    and action.xoffset==origin.offX and action.yoffset==origin.offY and action.zoffset==origin.offZ
+    and action.rotation==origin.rotZ and action.ncRotX==origin.rotX and action.ncRotY==origin.rotY
+    and action.ncExtendedPlacement==origin.extendedPlacement and action.ncIgnoreRemoveSandbox==origin.ignoreRemoveSandbox
+   assert(proof.originSame,'Neat moved placement redispatch changed the exact native origin')
+  end
  end
  r.trace[stage]=r.trace[stage]+1
  if stage=='starts'and r.role=='putback'then run.proof.order[#run.proof.order+1]=r.id end
@@ -178,6 +196,7 @@ end
 function M.tick(q,actions,boundaries)
  if not run then return end
  local current=q.current;local proof=run.proof
+ if run.placed and run.moving then for _,action in ipairs(q.queue)do record(action)end end
  if run.volume then
   proof.volume.sameTile=proof.volume.sameTile and run.player:getSquare()==run.volumeSquare
   -- Admission counts even if a waiting transfer never reaches native start.
@@ -185,7 +204,7 @@ function M.tick(q,actions,boundaries)
  end
  if current then record(current)end
  if proof.click or proof.move then
-  if not isClient()or run.placed then
+  if not isClient()or run.placed and not run.moving then
    proof.nativeRemoved=not run.player:getCharacterActions():contains(run.firstNative) and q:indexOf(run.firstAction)==-1
   end
   return run.reader
@@ -318,11 +337,16 @@ function M.tick(q,actions,boundaries)
   assert(proof.volume.pendingRetained,'Neat tail move disturbed the pending TV operation')
  end
  local gesture=proof.move or proof.click
- if isClient()and not run.placed then
+ if isClient()and(not run.placed or run.moving)then
   assert(not gesture.pressCaptured and gesture.rejected and not gesture.releaseAccepted,
    'Neat keep submitted Host transfer cancellation was admitted')
   proof.nativeContinued=q.current==current and current.action==native and current:isStarted()
   assert(proof.nativeContinued,'Neat keep refused Host click disturbed native transaction')
+  if run.placed then
+   proof.originalPending=worker.activeReturnJobs[run.player]==job and job.pending.action==current
+    and job.pending.entry==run.firstEntry and job.index==1 and #job.entries==2
+   assert(proof.originalPending,'Neat refused Host move replaced its exact stock job/entry')
+  end
  else
   if not (gesture.pressCaptured and gesture.releaseAccepted and not gesture.rejected) then
    local Toolkit=PZSurvivorToolkit
@@ -334,6 +358,12 @@ function M.tick(q,actions,boundaries)
   proof.nativeRemoved=false
  end
  proof.readerRetained=q:indexOf(run.reader)~=-1 and run.reader.toolkitQueueOperation~=token
+ if run.placed and run.moving then
+  proof.readerUnchanged=run.reader.item==run.state.book and not run.reader.action and not run.reader:isStarted()
+   and q.queue[#q.queue]==run.reader and run.reader.minutesPerPage==proof.reading.minutesPerPage
+   and run.reader.maxTime==proof.reading.maxTime
+  assert(proof.readerUnchanged,'Neat placed move disturbed the independent native reader')
+ end
  assert(proof.readerRetained,'Neat keep row X removed independent reader')
  return run.reader
 end
@@ -379,13 +409,13 @@ function M.finish()
  if run.placed then
   if isClient()then
    local status=PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)
-   assert(status=='canceled'or status=='completed','Neat placed return lacks an exact native terminal outcome: '..tostring(status))
+   assert(status=='completed'or not run.moving and status=='canceled','Neat placed return lacks an exact native terminal outcome: '..tostring(status))
    run.proof.serverOutcome=status
   end
   local q=ISTimedActionQueue.getTimedActionQueue(run.player)
   assert(#q.queue==0 and not require('Neat_Crafting/NC_VanillaInputTransfer').isReturningInputs(run.player),
    'active kept placement inspected before Saw completion')
-  if run.proof.serverOutcome=='completed'then
+  if run.moving or run.proof.serverOutcome=='completed'then
    assert(not run.state.root:getItemById(run.ids.placement.id)
     and Placement.matches(Placement.pose(Placement.find(run.ids.placement.pose,run.ids.placement.id)),run.ids.placement.pose),
     'Neat completed return did not preserve the exact world pose')

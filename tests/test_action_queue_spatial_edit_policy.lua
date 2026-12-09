@@ -733,71 +733,77 @@ do
     assert(q.queue[1]==head and q.queue[2]==shared and q.queue[3]==later and not q.toolkitCancel and not q.toolkitResume)
 end
 do
-    scene(tv)
     local returning
     PZSurvivorToolkit.ActionQueueDefinitions.registerBehavior('compat.neat-putback',{
-        types={'ISInventoryTransferAction'},matches=function(action)return action==returning end,
+        types={'ISInventoryTransferAction','NC_ReturnPlacedItemAction'},matches=function(action)return action==returning end,
         inspect=function(action,context)
-            return not isClient() and {items={[action.item:getID()]=true},itemTypes={},targets={},
-                callbacksSafe=true,cancelOperation=true,interrupt='audited-stop',deferPutBack=context.movePlanning}
-                or {cancelOperation=false}
+            if isClient() and action.Type=='ISInventoryTransferAction'then return {cancelOperation=false} end
+            return {items={[action.item:getID()]=true},itemTypes={},targets={},callbacksSafe=true,
+                cancelOperation=true,interrupt='audited-stop',deferPutBack=not isClient() and context.movePlanning}
         end,
     })
-    local reader=book()
-    function reader.item:getSkillTrained()return 'Carpentry'end
-    function reader.item:getLearnedRecipes()return nil end
-    function reader.item:hasModData()return false end
-    local inventory,skills=actor.inventory,SkillBook
-    actor.inventory={getItemById=function(_,id)if id==reader.item:getID()then return reader.item end end}
-    SkillBook={Carpentry=true}
-    returning=f.action(ISInventoryTransferAction,{item=f.item('Base.Hammer'),onCompleteFunc=function()end})
-    returning.action={isStarted=function()return true end,finished=function()return false end,
-        isForceComplete=function()return false end}
-    local q=f.queue(returning,reader)
-    local volume,preparation=queued(tv,'SetVolume',.25)
-    local preview=policy.previewMove(q,returning)
-    assert(not preview.reason,'active row could not start a drag: '..tostring(preview.reason))
-    local moved=policy.evaluateMove(q,returning,volume,true)
-    assert(moved.allowed and moved.mode=='defer-neat-putback' and moved.spatialValidated and moved.to==4,
-        'independent reading and stationary native volume pair lost deferral: '..tostring(moved.reason))
-    assert(not policy.evaluateMove(q,returning,reader,true).allowed,'stock cannot re-admit in the middle of the tail')
-    assert(not policy.evaluateMove(q,volume,returning,false).allowed,'moving just the volume pair must leave the reader in place')
-    local held=returning.item
-    returning.item=reader.item
-    local dependent=policy.evaluateMove(q,returning,volume,true)
-    assert(not dependent.allowed and dependent.reason=='operation_shared_item'
-        and dependent.resource==reader.item:getID(),'shared resource did not block deferral')
-    returning.item=held
-    actor.x=20
-    assert(not policy.evaluateMove(q,returning,volume,true).allowed,'a volume approach requiring movement crossed the return')
-    actor.x=.5
-    local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
-    assert(lifecycle.hasNativeStopBridge(),'fixture lost the common stop bridge')
-    local settings=PZSurvivorToolkit.Settings.actionQueue
-    local observed=false
-    PZSurvivorToolkit.Settings.actionQueue=function()
-        actor.x=20;observed=true
-        return settings()
+    local place=ISBaseTimedAction:derive('NC_ReturnPlacedItemAction')
+    for _,returnType in ipairs({ISInventoryTransferAction,place})do
+        scene(tv)
+        local reader=book()
+        function reader.item:getSkillTrained()return 'Carpentry'end
+        function reader.item:getLearnedRecipes()return nil end
+        function reader.item:hasModData()return false end
+        local inventory,skills=actor.inventory,SkillBook
+        actor.inventory={getItemById=function(_,id)if id==reader.item:getID()then return reader.item end end}
+        SkillBook={Carpentry=true}
+        returning=f.action(returnType,{item=f.item('Base.Hammer'),onCompleteFunc=function()end})
+        returning.action={isStarted=function()return true end,finished=function()return false end,
+            isForceComplete=function()return false end}
+        local q=f.queue(returning,reader)
+        local inverse=policy.evaluateMove(q,reader,returning,false)
+        assert(inverse.allowed and inverse.mode=='defer-neat-putback',
+            'moving the whole independent suffix before the return must admit the same defer stop')
+        local volume,preparation=queued(tv,'SetVolume',.25)
+        local preview=policy.previewMove(q,returning)
+        assert(not preview.reason,'active row could not start a drag: '..tostring(preview.reason))
+        local moved=policy.evaluateMove(q,returning,volume,true)
+        assert(moved.allowed and moved.mode=='defer-neat-putback' and moved.spatialValidated and moved.to==4,
+            'independent reading and stationary native volume pair lost deferral: '..tostring(moved.reason))
+        assert(not policy.evaluateMove(q,returning,reader,true).allowed,'stock cannot re-admit in the middle of the tail')
+        assert(not policy.evaluateMove(q,volume,returning,false).allowed,'moving just the volume pair must leave the reader in place')
+        local held=returning.item
+        returning.item=reader.item
+        local dependent=policy.evaluateMove(q,returning,volume,true)
+        assert(not dependent.allowed and dependent.reason=='operation_shared_item'
+            and dependent.resource==reader.item:getID(),'shared resource did not block deferral')
+        returning.item=held
+        actor.x=20
+        assert(not policy.evaluateMove(q,returning,volume,true).allowed,'a volume approach requiring movement crossed the return')
+        actor.x=.5
+        local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
+        assert(lifecycle.hasNativeStopBridge(),'fixture lost the common stop bridge')
+        local settings=PZSurvivorToolkit.Settings.actionQueue
+        local observed=false
+        PZSurvivorToolkit.Settings.actionQueue=function()
+            actor.x=20;observed=true
+            return settings()
+        end
+        local function admit()
+            local fresh=policy.evaluateMove(q,returning,volume,true)
+            return fresh.allowed and fresh.mode=='defer-neat-putback'
+        end
+        local admitted=lifecycle.prepareStop(q,returning,'cancel','action',{guarded=true,admit=admit})
+        PZSurvivorToolkit.Settings.actionQueue=settings
+        assert(observed and not admitted and not q.toolkitCancel and not q.toolkitStopIntent,
+            'late geometry change crossed the stop admission boundary')
+        actor.x=.5
+        assert(lifecycle.prepareStop(q,returning,'cancel','action',{guarded=true,admit=admit})
+            and q.toolkitCancel==returning,'a fresh stationary proof did not admit the guarded stop')
+        lifecycle.clearStop(q)
+        q.toolkitCancel,q.toolkitStopIntent=nil,nil
+        isClient=function()return true end
+        assert(not policy.evaluateMove(q,returning,volume,true).allowed,'submitted Host return became movable')
+        isClient=function()return false end
+        assert(q.queue[1]==returning and q.queue[2]==reader and q.queue[3]==preparation and q.queue[4]==volume)
+        actor.inventory,SkillBook=inventory,skills
+        returning=nil
     end
-    local function admit()
-        local fresh=policy.evaluateMove(q,returning,volume,true)
-        return fresh.allowed and fresh.mode=='defer-neat-putback'
-    end
-    local admitted=lifecycle.prepareStop(q,returning,'cancel','action',{guarded=true,admit=admit})
-    PZSurvivorToolkit.Settings.actionQueue=settings
-    assert(observed and not admitted and not q.toolkitCancel and not q.toolkitStopIntent,
-        'late geometry change crossed the stop admission boundary')
-    actor.x=.5
-    assert(lifecycle.prepareStop(q,returning,'cancel','action',{guarded=true,admit=admit})
-        and q.toolkitCancel==returning,'a fresh stationary proof did not admit the guarded stop')
-    lifecycle.clearStop(q)
-    q.toolkitCancel,q.toolkitStopIntent=nil,nil
-    isClient=function()return true end
-    assert(not policy.evaluateMove(q,returning,volume,true).allowed,'submitted Host transfer became movable')
-    isClient=function()return false end
-    assert(q.queue[1]==returning and q.queue[2]==reader and q.queue[3]==preparation and q.queue[4]==volume)
-    actor.inventory,SkillBook=inventory,skills
-    returning=nil
 end
 local sourceReads,candidateReads=reads,modReads
 do

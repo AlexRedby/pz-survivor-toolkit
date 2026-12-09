@@ -2807,7 +2807,8 @@ function Policy.moveReason(queue, action, target, after, context)
     -- At release the stock idle gate can honor only the end of the suffix.
     local deferDrop = first == 1 and last == 1 and (not target or targetFirst > 1 and targetLast == size and after)
         or first == 2 and last == size and targetFirst == 1 and targetLast == 1 and not after
-    if deferDrop and size > 1 and current == queue.queue[1] and current.Type == "ISInventoryTransferAction" then
+    if deferDrop and size > 1 and current == queue.queue[1]
+        and (current.Type == "ISInventoryTransferAction" or current.Type == "NC_ReturnPlacedItemAction") then
         local contract, source = inspect(current, context)
         if source == "compat.neat-putback" and contract and contract.deferPutBack then
             local reason, _, _, blocker, resource = Policy.cancelOperationReason(queue, current, context)

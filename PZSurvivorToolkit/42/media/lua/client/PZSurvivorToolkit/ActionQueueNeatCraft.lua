@@ -1243,7 +1243,17 @@ local function placedPutBack(action, wrappedStop, originalStop)
     local job, pending = placedPutBackBinding(action, wrappedStop, originalStop)
     if not pending then return end
     local item, origin = waitingPutBackItem(job, action.character:getInventory(), pending.entry, true)
-    if origin and action.item == item then return job, pending end
+    if origin and action.item == item then return job, pending, origin end
+end
+
+local function canDeferPutBack(action, job, pending, origin)
+    if not origin then
+        return waitingPutBackItem(job, action.srcContainer, pending.entry) == action.item
+    end
+    local item = action.item
+    local square = stationaryPutBackSquare(action.character, item, origin)
+    return square and square == action.sq
+        and square:getTotalWeightOfItemsOnFloor() + item:getUnequippedWeight() <= 50
 end
 
 local function startedPlacementReceipt(action)
@@ -1272,15 +1282,15 @@ local function inspectPutBack(action, context)
     end
     local placed = action.Type == placedReturnType
     local validate = placed and placedPutBack or carriedPutBack
-    local job, pending = validate(action)
+    local job, pending, origin = validate(action)
     if not job then
         return {cancelOperation = false, waitingOrder = false}
     end
     local resources = {items = {[action.item:getID()] = true}, itemTypes = {[action.item:getFullType()] = true},
         targets = {}, cancelAsOperation = true, cancelOperation = true, callbacksSafe = true,
         waitingOrder = false, interrupt = "audited-stop"}
-    if not placed and context and context.movePlanning then
-        resources.deferPutBack = waitingPutBackItem(job, action.srcContainer, pending.entry) == action.item
+    if not receipt and context and context.movePlanning then
+        resources.deferPutBack = canDeferPutBack(action, job, pending, origin)
     end
     if placed then resources.targets[action.sq] = true
     else Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer) end
@@ -1296,8 +1306,8 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     if not canStopPutBack(action, receipt) then return false end
     local placed = action.Type == placedReturnType
     local validate = placed and placedPutBack or carriedPutBack
-    local job, pending = validate(action)
-    if not job or evaluateAdmission and (placed or waitingPutBackItem(job, action.srcContainer, pending.entry) ~= action.item) then
+    local job, pending, placement = validate(action)
+    if not job or evaluateAdmission and (receipt or not canDeferPutBack(action, job, pending, placement)) then
         return false
     end
     local deferred, denial
@@ -1330,17 +1340,16 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local validateStop = receipt and placedPutBackBinding or validate
     local entry, item, square = pending.entry, action.item, action.sq
     local origin
-    if receipt then
-        local saved = entry.worldOrigin
-        origin = {version = saved.version, extendedPlacement = saved.extendedPlacement,
-            ignoreRemoveSandbox = saved.ignoreRemoveSandbox, clearContainerOrigin = saved.clearContainerOrigin}
-        for _, key in ipairs(placementCoordinates) do origin[key] = saved[key] end
+    if placement and (receipt or evaluateAdmission) then
+        origin = {version = placement.version, extendedPlacement = placement.extendedPlacement,
+            ignoreRemoveSandbox = placement.ignoreRemoveSandbox, clearContainerOrigin = placement.clearContainerOrigin}
+        for _, key in ipairs(placementCoordinates) do origin[key] = placement[key] end
     end
     local function stillOwned(candidate)
         local currentJob, currentPending = validateStop(candidate, wrappedStop, originalStop)
         return (not not receipt) == isClient() and (placed or candidate.transactionId == 0)
             and currentJob == job and currentPending == pending and currentPending.entry == entry
-            and (not receipt or candidate.item == item and candidate.sq == square
+            and (not origin or candidate.item == item and candidate.sq == square
                 and samePlacedOrigin(entry.worldOrigin, origin)
                 and entry.worldOrigin.clearContainerOrigin == origin.clearContainerOrigin)
     end

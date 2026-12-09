@@ -1,13 +1,15 @@
 local Placement={}
 
 function Placement.isCase(case)
- return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case) or Placement.keptCase(case) or Placement.movingCase(case) or Placement.activeKeptCase(case)
+ return case=='neat-placed-auto' or case=='neat-placed-recovery' or Placement.waitingCase(case) or Placement.keptCase(case) or Placement.movingCase(case) or Placement.activeCase(case)
 end
 
 function Placement.movingCase(case)return case=='neat-move-pending-placed-tool'end
 
 function Placement.slowActiveKeptCase(case)return case=='neat-keep-active-placed-tool-slow'end
 function Placement.activeKeptCase(case)return case=='neat-keep-active-placed-tool'or Placement.slowActiveKeptCase(case)end
+function Placement.activeMovingCase(case)return case=='neat-move-active-placed-tool'end
+function Placement.activeCase(case)return Placement.activeKeptCase(case)or Placement.activeMovingCase(case)end
 
 local timingTraits={}
 function Placement.configureTiming(player,case)

@@ -20,7 +20,9 @@ ACTIVE_PLACED_KEEP_CASES = (ACTIVE_PLACED_KEEP_CASE, ACTIVE_PLACED_SLOW_KEEP_CAS
 KEEP_RETURN_CASES = (KEEP_RETURN_CASE, *ACTIVE_PLACED_KEEP_CASES)
 ACTIVE_RETURN_MOVE_CASE = 'neat-move-active-return'
 ACTIVE_RETURN_TAIL_CASE = 'neat-move-active-return-tail'
-ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE]
+ACTIVE_PLACED_MOVE_CASE = 'neat-move-active-placed-tool'
+ACTIVE_PLACED_CASES = (*ACTIVE_PLACED_KEEP_CASES, ACTIVE_PLACED_MOVE_CASE)
+ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE, ACTIVE_PLACED_MOVE_CASE]
 PENDING_RETURN_CASE = 'neat-edit-pending-returns'
 PENDING_PLACED_KEEP_CASE = 'neat-keep-pending-placed-tool'
 PENDING_PLACED_MOVE_CASE = 'neat-move-pending-placed-tool'
@@ -107,7 +109,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'fluidInput'} if case == FLUID_WAITING_CASE else set())
-            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_KEEP_CASES) else set())
+            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set())
             | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
             | ({'activeBookId', 'activeRead'} if case == MOVE_WAITING_CASE else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
@@ -368,7 +370,7 @@ def _prepared_valid(prep, case):
         return _evolved_prepared(prep)
     failure = case in FAILURE_CASES
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
-    if case in ACTIVE_PLACED_KEEP_CASES:
+    if case in ACTIVE_PLACED_CASES:
         extra.add('playerId')
         if type(prep.get('playerId')) is not int:
             return False
@@ -380,7 +382,7 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags'] or fluid['bag'] != prep['bags'][0]
                 or not craft._matches(fluid, dict(kind='Base.Disinfectant', amount=.5, capacity=.5, pureRubbingAlcohol=True))):
             return False
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_KEEP_CASES):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
         extra.add('placement')
     if case == ALL_WORLD_PICKUP_CASE:
         extra.add('worldSources')
@@ -448,7 +450,7 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_KEEP_CASES):
+    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
         placed = prep.get('placement')
         recovery = case == 'neat-placed-recovery'
         if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose', 'timing'} if case == ACTIVE_PLACED_SLOW_KEEP_CASE else {'id', 'pose'})
@@ -810,7 +812,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
             issues.extend(_kept_placement(row, prep))
     elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
-    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE) or active_placed_completed
+    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_MOVE_CASE) or active_placed_completed
     if placed:
         issues.extend(_placement_issues(case, row, prep))
     if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
@@ -963,7 +965,7 @@ def _moved_pending_placement(row, prep):
 
 def _kept_return(selection, row, prep):
     moving = prep['case'] in ACTIVE_RETURN_MOVE_CASES
-    placed = prep['case'] in ACTIVE_PLACED_KEEP_CASES
+    placed = prep['case'] in ACTIVE_PLACED_CASES
     tail_case = prep['case'] == ACTIVE_RETURN_TAIL_CASE
     # Kahlua may print integral native Java numeric values with a decimal suffix.
     # Normalize only this observation envelope; booleans and fractional effects stay exact.
@@ -985,13 +987,15 @@ def _kept_return(selection, row, prep):
         return ['Neat materialized PutBack original tool or bag differs']
     host = selection['kind'] == 'mp'
     timed_out = tail_case and host and 'timeout' in proof
-    terminal = 'nativeContinued' if host and not placed else 'nativeRemoved'
+    terminal = 'nativeContinued' if host and (not placed or moving) else 'nativeRemoved'
     placement_completed = placed and host and proof.get('serverOutcome') == 'completed'
     fields = {'first', 'transaction', 'progress', 'currentNative', 'beforePerform', 'bodyPaid', 'outputId',
               'readerPending', 'readerIndependent', 'readerRetained', 'move' if moving else 'click',
               'transfers', 'order', 'outputMode', terminal}
     if placed:
-        fields |= {'placedRow', 'readerTrace'} | (set() if placement_completed else {'manual'})
+        fields |= {'placedRow'} | ({'readerTrace'} | (set() if placement_completed else {'manual'}) if not moving else {'readerUnchanged'})
+        if moving and host:
+            fields.add('originalPending')
         if host:
             fields |= {'ack', 'outcomeTrace', 'serverOutcome'}
     if moving:
@@ -1000,7 +1004,7 @@ def _kept_return(selection, row, prep):
         fields.add('volume')
     if timed_out:
         fields.add('timeout')
-    refused = host and not placed
+    refused = host and (not placed or moving)
     click = dict(source='ActionQueuePanel.row', header=False, pressCaptured=not refused,
                  releaseAccepted=not refused, rejected=refused)
     if moving:
@@ -1023,7 +1027,7 @@ def _kept_return(selection, row, prep):
                 or not craft._same(proof.get('placedRow'), dict(id=first['id'], kind='NC_ReturnPlacedItemAction',
                     originalFloor=True, origin=dict(prep['placement']['pose'], version=1),
                     **({'nativeDuration': 15} if prep['case'] == ACTIVE_PLACED_SLOW_KEEP_CASE else {})))
-                or not placement_completed and not craft._same(proof.get('manual'), dict(
+                or not moving and not placement_completed and not craft._same(proof.get('manual'), dict(
                     source='NC_ReturnToPlace.onFillInventoryObjectContextMenu', label='UI_NC_ReturnToOriginalPlace',
                     id=first['id'], enabled=True, callbackBound=True, afterSaw=True, dispatched=False))):
             return ['Neat active placed PutBack lost its exact native action, saved origin or enabled manual recovery']
@@ -1031,11 +1035,11 @@ def _kept_return(selection, row, prep):
     stopped = dict(starts=1, performBegin=0, performFinish=0, stopBegin=1, stopFinish=1, succeeded=True)
     untouched = dict(starts=0, performBegin=0, performFinish=0, stopBegin=0, stopFinish=0, succeeded=True)
     if placed:
-        if not craft._same(proof.get('readerTrace'), completed):
+        if not moving and not craft._same(proof.get('readerTrace'), completed):
             return ['Neat active placed return did not preserve exactly one independent reading']
         if host:
             trace, ack = proof.get('outcomeTrace'), proof.get('ack')
-            if (proof.get('serverOutcome') not in ('canceled', 'completed') or type(trace) is not list or len(trace) != 2
+            if (proof.get('serverOutcome') not in (('completed',) if moving else ('canceled', 'completed')) or type(trace) is not list or len(trace) != 2
                     or type(ack) is not dict or set(ack) != {'kind', 'transaction', 'token', 'started'}
                     or not craft._matches(ack, dict(kind='NC_ReturnPlacedItemAction', transaction=transaction, started=True))
                     or type(ack.get('token')) is not str
@@ -1057,15 +1061,18 @@ def _kept_return(selection, row, prep):
         if not craft._same(proof.get('timeout'), expected_timeout):
             return ['Neat Host stock timeout lost exact worker counts, unadmitted sibling or original manual endpoint']
     transfers = [dict(id=tool, bag=bag, pickup=completed,
-                      putback=untouched if timed_out and tool == remaining else stopped if tool == first['id'] and (not host or placed) else completed)
+                      putback=untouched if timed_out and tool == remaining else stopped if tool == first['id'] and (not host or placed and not moving) else completed)
                  for tool, bag in endpoints.items()]
-    if placement_completed:
+    if placement_completed and not moving:
         observed_transfers = proof.get('transfers')
         observed = next((entry.get('putback') for entry in (observed_transfers if type(observed_transfers) is list else [])
                          if type(entry) is dict and entry.get('id') == first['id']), None)
         if craft._same(observed, completed):
             next(entry for entry in transfers if entry['id'] == first['id'])['putback'] = completed
     if moving:
+        if placed and (not craft._same(proof.get('readerUnchanged'), True)
+                       or host and not craft._same(proof.get('originalPending'), True)):
+            return ['Neat active placed move replaced its original pending job/entry or reader']
         reading = proof.get('reading')
         if (type(reading) is not dict or set(reading) != {'id', 'kind', 'title', 'skill', 'recipes', 'root',
                 'initialPages', 'total', 'minutesPerPage', 'maxTime', 'trace'}
@@ -1079,6 +1086,7 @@ def _kept_return(selection, row, prep):
         if not host:
             if not craft._same(proof.get('redispatch'), dict(sameJob=True, sameEntry=True,
                     freshAction=True, freshNative=True, readerCompleted=True,
+                    **({'originSame': True} if placed else {}),
                     **({'volumeCompleted': True} if tail_case else {}))):
                 return ['Neat active PutBack move did not naturally redispatch the same stock entry after reading']
             next(entry for entry in transfers if entry['id'] == first['id'])['redispatch'] = completed
@@ -1895,7 +1903,7 @@ def verify(root, selection, catalog):
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
-            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_KEEP_CASES) else set()),
+            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set()),
             *({'keepReturn'} if case in KEEP_RETURN_CASES else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case in PENDING_RETURN_CASES else set()),
@@ -1905,10 +1913,10 @@ def verify(root, selection, catalog):
     if not craft._same(_outcomes(text), traces):
         issues.append('Craft UI raw native State receipts differ from case traces')
     placed_traces = [dict(case=row.get('id'), receipt=entry) for row in results
-                     if row.get('id') in ACTIVE_PLACED_KEEP_CASES
-                     for entry in (row['keepReturn']['outcomeTrace']
-                                   if type(row.get('keepReturn')) is dict
-                                   and type(row['keepReturn'].get('outcomeTrace')) is list else [])]
+                     if row.get('id') in ACTIVE_PLACED_CASES
+                     for proof in [row.get('activeReturnMove' if row.get('id') == ACTIVE_PLACED_MOVE_CASE else 'keepReturn')]
+                     for entry in (proof['outcomeTrace']
+                                   if type(proof) is dict and type(proof.get('outcomeTrace')) is list else [])]
     placed_raw = [json.loads(match.group(1)) for match in re.finditer(r'\[CRAFT_UI_TEST\] PLACED_OUTCOME (.*)', text)]
     if not craft._same(placed_raw, placed_traces):
         issues.append('Neat placed return raw native State receipts differ from case traces')
@@ -1951,6 +1959,8 @@ def verify(root, selection, catalog):
          if KEEP_RETURN_CASE in cases else
          'Neat active stock PutBack is dragged after independent native root skill-book reading and an adjacent powered TV owned approach/SetVolume operation; no walking occurs. SP naturally redispatches the same earned entry after the tail, while Host refuses the submitted transfer move and keeps the original return. Host either returns its sibling or retains its exact root item and manual bag origin after the stock busy timeout. Exact transfer, reading, TV identity/lifecycle/volume effect and sibling order are checked.'
          if ACTIVE_RETURN_TAIL_CASE in cases else
+         'Neat active native placed Hammer is dragged after an independent root skill-book reader. SP removes only the unpaid native placement and naturally re-admits the exact stock job/entry after reading with its original pose. Host rejects the submitted gesture and preserves the original placement and reader. Exact client/authority pose, render offsets, cleared hints, once-only Saw return and paid output are checked.'
+         if ACTIVE_PLACED_MOVE_CASE in cases else
          'Neat active stock PutBack is dragged after the last exact independent root skill-book reader. SP stops the original native transfer before perform and naturally redispatches the same worker entry as one fresh successful transfer before its sibling; Host refuses the submitted transaction and continues both original returns. Authority checks both exact endpoints and one paid craft output.'
          if ACTIVE_RETURN_MOVE_CASE in cases else
          'Neat craft crosses genuine pending native TV power-on then channel-up singleton operations while a borrowed shelf skill-book reader resumes from its paid checkpoint. SP raises craft; Host lowers reading. Original independent tokens, once-only lifecycle in power/channel order, initially off mains-powered bare TV, exact client/authority settings, stationary execution, native shelf return and independent reading are checked.'

@@ -463,7 +463,7 @@ local function openUI(player,recipe)
     assert(proof.matches(prefix..'NC_ReturnToPlace.lua',1726696580,'Neat_Crafting',true)
       and proof.closure(NC_ReturnToPlace.capturePlacedWorldOrigin,'NC_ReturnToPlace.lua'),'Neat placement capture source differs')
     if not Placement.waitingCase(case())and not Placement.keptCase(case())then
-     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',(Placement.movingCase(case())or Placement.activeKeptCase(case()))and 1912816228 or 42788018,'Neat_Crafting',true),
+     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',(Placement.movingCase(case())or Placement.activeCase(case()))and 1912816228 or 42788018,'Neat_Crafting',true),
       'Neat return placement source differs')
      assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
        and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
@@ -842,7 +842,8 @@ local function observe()
  end
  if ids.placement and current and current.Type=='NC_ReturnPlacedItemAction' then
   assert(current.item:getID()==ids.placement.id and getmetatable(current)==NC_ReturnPlacedItemAction
-    and (not placementAction or placementAction==current),'unexpected Neat placement action')
+    and (not placementAction or placementAction==current
+     or config.keepReturnFixture.isPlacedRedispatch(placementAction,current)),'unexpected Neat placement action')
   placementAction=current
   if current:isStarted()and current:getJobDelta()>0 then
    placementProgress=true;returned[ids.placement.id]=true

@@ -1078,7 +1078,7 @@ function adapterStopMaterializedPutBack(source,defer)
   assert(f.root.items[1]==f.bagTool)
  end
 end
-function adapterStopMaterializedPlacement(source, hostOutcome)
+function adapterStopMaterializedPlacement(source, hostOutcome, defer)
  neatFixtureClient=false
  -- The full mod pack wraps both base callbacks while leaving stock stop intact.
  for _,name in ipairs({'isValid','complete'})do
@@ -1086,7 +1086,7 @@ function adapterStopMaterializedPlacement(source, hostOutcome)
   local wrapper=function(self)return original(self)end
   ISDropWorldItemAction[name]=wrapper;foreignReturnClosures[wrapper]=true
  end
- local _,adapter,_,_,behavior=NeatNativeFixture.installAdapter(source)
+ local _,adapter,_,ticks,behavior=NeatNativeFixture.installAdapter(source)
  -- SaucedCarts installs its base constructor wrapper on game start.
  local originalNew=ISDropWorldItemAction.new
  ISDropWorldItemAction.new=function(...)return originalNew(...)end
@@ -1094,6 +1094,12 @@ function adapterStopMaterializedPlacement(source, hostOutcome)
  local toolkit=PZSurvivorToolkit
  local f=fixture(true,true,{placedWaiting=true})
  local queue=f.player.queue
+ function f.player:isDead()return false end
+ function f.player:isAsleep()return false end
+ function f.player:getVehicle()return nil end
+ function f.player:isEquipped()return false end
+ function f.square:isBlockedTo()return self.blocked==true end
+ function f.square:getTotalWeightOfItemsOnFloor()return self.floorWeight or 0 end
  NeatNativeFixture.pickup(f)
  queue.current=f.barrier
  local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
@@ -1116,6 +1122,7 @@ function adapterStopMaterializedPlacement(source, hostOutcome)
  toolkit.ActionQueueLifecycle.prepareStop=function(q,action,reason,scope,options)
   assert(q==queue and action==ret and reason=='cancel' and scope=='action' and options.guarded)
   assert(not hostOutcome and not options.startedReceipt or options.startedReceipt == toolkit.ActionQueueAcknowledgements.capture(ret))
+  if options.admit and not options.admit()then return false end
   stop=options;return true
  end
  toolkit.ActionQueueLifecycle.runStop=function(action,callback)
@@ -1126,13 +1133,16 @@ function adapterStopMaterializedPlacement(source, hostOutcome)
  local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
  local function denied()return not behavior.inspect(ret).cancelOperation and not adapter.requestKeepPutBack(queue,ret,decision)end
  assert(behavior.matches(ret))
- assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack==nil)
+ assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack)
  neatFixtureClient=true
  local receipt = {kind=ret.Type,state='completed'}
  assert(denied(),'Host placement lost protection without a receipt')
  toolkit.ActionQueueAcknowledgements.capture=function(action)if action==ret then return receipt end end
  assert(denied(),'terminal receipt admitted another stop')
  receipt.state='started'
+ assert(behavior.inspect(ret).cancelOperation and not behavior.inspect(ret,{movePlanning=true}).deferPutBack
+  and not adapter.requestDeferPutBack(queue,ret,ret,true) and not ret.forceStopped,
+  'Host cancellation authority must not admit another placement')
  neatFixtureClient=hostOutcome~=nil
  finished=true;assert(denied(),'finished placement must remain protected');finished=false
  ret.complete=function()end;assert(denied(),'foreign completion must not gain stop authority');ret.complete=nil
@@ -1141,6 +1151,53 @@ function adapterStopMaterializedPlacement(source, hostOutcome)
  f.placed.world={};assert(denied(),'materialized placement must not be stopped');f.placed.world=nil
  local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
  queue.queue[2]=tail
+ if defer then
+  local entry=job.pending.entry
+  toolkit.ActionQueuePolicy.evaluateMove=function(q,action,target,after)
+   assert(q==queue and action==ret and target==tail and after)
+   return decision
+  end
+  decision.mode='defer-neat-putback'
+  f.square.floorWeight=49
+  assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack,'a placement that fits exactly must remain movable')
+  f.square.floorWeight=50
+  assert(not behavior.inspect(ret,{movePlanning=true}).deferPutBack and behavior.inspect(ret).cancelOperation)
+  assert(not adapter.requestDeferPutBack(queue,ret,tail,true) and not ret.forceStopped and not stop)
+  f.square.floorWeight=nil;f.square.blocked=true
+  assert(not behavior.inspect(ret,{movePlanning=true}).deferPutBack
+   and not adapter.requestDeferPutBack(queue,ret,tail,true) and not ret.forceStopped)
+  f.square.blocked=nil
+  decision.allowed=false
+  assert(not adapter.requestDeferPutBack(queue,ret,tail,true) and not ret.forceStopped and job.pending.action==ret)
+  decision.allowed=true
+  assert(adapter.requestDeferPutBack(queue,ret,tail,true) and ret.forceStopped and stop.validate(ret))
+  saved.offX=offset+0.1;ret.xoffset=saved.offX
+  assert(not stop.validate(ret),'changed placement and hint matched a stale stop')
+  saved.offX=offset;ret.xoffset=offset
+  ret:stop();stop.cleanup(ret);stop.release(ret)
+  assert(not job.pending and job.index==1 and job.entries[1]==entry and queue.queue[2]==tail
+   and f.root.items[2]==ret.item and not ret.item:getWorldItem() and NC_ReturnToPlace.getSavedOrigin(ret.item)==saved)
+  table.remove(queue.queue,1);queue.current=tail;tail.action={}
+  for _=1,905 do for _,callback in ipairs(ticks)do callback()end end
+  assert(queue.queue[1]==tail and NC_VanillaInputTransfer.activeReturnJobs[f.player]==job
+   and job.entries[1]==entry and not job.pending and job.busyTicks==0)
+  table.remove(queue.queue,1);queue.current=nil
+  f.square.floorWeight=defer=='full-after' and 50 or nil
+  local returns=settle(f)
+  assert(returns[#returns].item==f.bagTool and f.bag.items[1]==f.bagTool and f.root.items[10]==output)
+  if f.square.floorWeight then
+   assert(#returns==1 and f.root.items[2]==ret.item and not ret.item:getWorldItem()
+    and NC_ReturnToPlace.getSavedOrigin(ret.item)==saved,'failed stock retry lost the manual placement')
+  else
+   local world=assert(ret.item:getWorldItem())
+   local x,y,z=ret.item:getWorldXRotation(),ret.item:getWorldYRotation(),ret.item:getWorldZRotation()
+   assert(#returns==2 and returns[1]~=ret and returns[1].item==ret.item and not f.root.items[2]
+    and world.sq==ret.sq and world.x==saved.offX and world.y==saved.offY and world.z==saved.offZ
+    and x==saved.rotX and y==saved.rotY and z==saved.rotZ
+    and world.extended==saved.extendedPlacement and world.ignore==saved.ignoreRemoveSandbox)
+  end
+  return
+ end
  assert(adapter.requestKeepPutBack(queue,ret,decision) and ret.forceStopped and stop.validate(ret))
  assert(job.pending.action==ret,'stock slot was skipped before the native stop')
  if hostOutcome=='completed'then

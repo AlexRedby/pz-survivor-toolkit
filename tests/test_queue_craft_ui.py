@@ -239,6 +239,103 @@ class CraftUIAdapterTests(unittest.TestCase):
                             value_row[field] = value
                             self.assertTrue(self.verify(changed)['issues'], field)
 
+    def test_active_placed_move_requires_same_stock_entry_after_reader_and_unchanged_host_return(self):
+        case = craft_ui.ACTIVE_PLACED_MOVE_CASE
+        self.selection.update(cases=[case], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                first, second = [meta['id'] for meta in prep['toolMeta']]
+                host = kind == 'mp'
+                pose = dict(x=1, y=2, z=0, offX=.23, offY=.34, offZ=.12, rotX=23, rotY=17, rotZ=37,
+                            extendedPlacement=True, ignoreRemoveSandbox=True)
+                prep.update(placement=dict(id=first, pose=pose), playerId=3 if host else 0)
+                render = dict(before=copy.deepcopy(pose), after=copy.deepcopy(pose))
+                receipt['placement'] = dict(id=first, pose=copy.deepcopy(pose), storedHintCleared=True,
+                                            renderOffsets=copy.deepcopy(render))
+                receipt['resources'][0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                row.update(tailProgress=True, returnsBeforeRead=False, pickupIds=[first, second],
+                           returnIds=[first, second], placementClient=dict(id=first, pose=copy.deepcopy(pose),
+                            rootAbsent=True, actionProgress=True, manual=False, renderOffsets=copy.deepcopy(render)),
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True))
+                completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+                stopped = dict(completed, performBegin=0, performFinish=0, stopBegin=1, stopFinish=1)
+                transfers = [dict(id=tool, bag=bag, pickup=completed.copy(), putback=putback.copy())
+                             for tool, bag, putback in zip((first, second), prep['bags'],
+                                                          (completed if host else stopped, completed))]
+                proof = dict(first=dict(id=first, bag=prep['bags'][0]), transaction=-7 if host else 0,
+                    progress=.2, currentNative=True, beforePerform=True, bodyPaid=True, outputId=receipt['outputIds'][0],
+                    readerPending=True, readerIndependent=True, readerRetained=True, readerUnchanged=True,
+                    outputMode='inventory', placedRow=dict(id=first, kind='NC_ReturnPlacedItemAction',
+                        originalFloor=True, origin=dict(pose, version=1)),
+                    move=dict(source='ActionQueuePanel.row', header=False, target='last-reader', after=True,
+                        pressCaptured=not host, releaseAccepted=not host, rejected=host),
+                    order=[first, 'reader', *([] if host else [first]), second], transfers=transfers,
+                    reading=dict(id=prep['book'], kind='Base.BookCarpentry1', title='Carpentry I: "A Guide to Nailing"',
+                        skill='Carpentry', recipes=0, root=True, initialPages=219, total=220, minutesPerPage=2,
+                        maxTime=300, trace=completed.copy()),
+                    **{'nativeContinued' if host else 'nativeRemoved': True})
+                if host:
+                    token = '12345678-1234-1234-1234-000000000001'
+                    proof.update(originalPending=True, serverOutcome='completed',
+                        ack=dict(kind='NC_ReturnPlacedItemAction', transaction=-7, token=token, started=True),
+                        outcomeTrace=[dict(protocol=1, player=3, transaction=-7,
+                            kind='NC_ReturnPlacedItemAction', token=token, state=state)
+                            for state in ('started', 'completed')])
+                else:
+                    proof['redispatch'] = dict(sameJob=True, sameEntry=True, freshAction=True,
+                                                freshNative=True, readerCompleted=True, originSame=True)
+                    transfers[0]['redispatch'] = completed.copy()
+                row['activeReturnMove'] = proof
+                self.assertEqual([], self.verify(evidence)['issues'])
+                mutations = [('readerUnchanged', False), ('readerRetained', False), ('bodyPaid', False),
+                             ('progress', 0), ('order', [first, first, 'reader', second]),
+                             ('outputId', 9999)]
+                for field, value in mutations:
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['activeReturnMove'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for location in ('placement', 'placementClient'):
+                    changed = copy.deepcopy(evidence)
+                    for target in (changed[0][1], changed[1][1][1]) if location == 'placement' else (changed[0][1],):
+                        target[location]['renderOffsets']['after']['offZ'] = 0
+                    self.assertTrue(self.verify(changed)['issues'], location)
+                for path, value in [(['placedRow', 'origin', 'rotZ'], 0),
+                                    (['reading', 'trace', 'performFinish'], 2),
+                                    (['transfers', 1, 'putback', 'performFinish'], 2),
+                                    (['move', 'releaseAccepted'], host),
+                                    (['move', 'pressCaptured'], host)]:
+                    changed = copy.deepcopy(evidence)
+                    target = changed[0][1]['activeReturnMove']
+                    for key in path[:-1]:
+                        target = target[key]
+                    target[path[-1]] = value
+                    self.assertTrue(self.verify(changed)['issues'], path)
+                if host:
+                    for path, value in [(['originalPending'], False), (['serverOutcome'], 'canceled'),
+                                        (['outcomeTrace', 1, 'state'], 'canceled'),
+                                        (['outcomeTrace', 1, 'transaction'], 7),
+                                        (['ack', 'started'], False)]:
+                        changed = copy.deepcopy(evidence)
+                        target = changed[0][1]['activeReturnMove']
+                        for key in path[:-1]:
+                            target = target[key]
+                        target[path[-1]] = value
+                        self.assertTrue(self.verify(changed)['issues'], path)
+                    self.assertTrue(self.verify(evidence, extra='[CRAFT_UI_TEST] PLACED_OUTCOME {}')['issues'])
+                else:
+                    for field in proof['redispatch']:
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['activeReturnMove']['redispatch'][field] = False
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['activeReturnMove']['transfers'][0]['redispatch']['performFinish'] = 2
+                    self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_pending_returns_edit_live_worker_before_native_dispatch(self):
         self.selection.update(cases=[craft_ui.PENDING_RETURN_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -1510,8 +1607,9 @@ print('server role barrier passed')
                                  for row in rows if row.get('id') in craft_ui.FAILURE_CASES
                                  for entry in row.get('outcomeTrace', []))
         text += '\n' + '\n'.join('[CRAFT_UI_TEST] PLACED_OUTCOME ' + json.dumps(dict(case=row['id'], receipt=entry))
-                                 for row in rows if row.get('id') in craft_ui.ACTIVE_PLACED_KEEP_CASES
-                                 for entry in row.get('keepReturn', {}).get('outcomeTrace', []))
+                                 for row in rows if row.get('id') in craft_ui.ACTIVE_PLACED_CASES
+                                 for entry in row.get('activeReturnMove' if row.get('id') == craft_ui.ACTIVE_PLACED_MOVE_CASE
+                                                      else 'keepReturn', {}).get('outcomeTrace', []))
         authority = '\n'.join('[CRAFT_UI_TEST] ' + name + ' ' + json.dumps(value) for name, value in raw)
         if self.selection['kind'] == 'mp':
             (self.root / 'server-launch.log').write_text('' if wrong_authority else authority)

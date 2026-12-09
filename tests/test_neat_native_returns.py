@@ -140,6 +140,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterStopMaterializedPlacement(source, outcome)
 
+    def test_deferred_placement_rechecks_the_exact_stock_entry_and_floor(self):
+        source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()
+        for floor in ('available', 'full-after'):
+            with self.subTest(floor=floor):
+                self.setUp()
+                self.lua.globals().adapterStopMaterializedPlacement(source, None, floor)
+
     def test_exact_deferred_putback_survives_captured_tail_but_unrelated_activity_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), True)
