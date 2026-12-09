@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.122
+
+- Move a waiting Neat Crafting recipe that uses liquid from one selected container ahead of or behind independent waiting skill-book reading. The craft uses the original container and the recipe's dose.
+
 ### 0.2.121
 
 - Cancel supported Neat Crafting batches before crafting begins or after the current craft or pickup finishes. Keep completed crafts and transfers, including when a pickup comes from nearby storage.
