@@ -141,7 +141,7 @@ function Sorter.refresh(pane, class, anchor)
         for index in pairs(pane.selected) do pane.selected[index] = nil end
         pane:restoreSelection(selected)
     end
-    Rows.restoreAnchor(pane, anchor)
+    if anchor then Rows.restoreAnchor(pane, anchor) end
 end
 
 return Sorter

@@ -9,9 +9,10 @@ local function itemRow(row)
 end
 
 function Order.prioritize(pane, pins)
-    if not pane.itemslist then return false end
+    if not pane.itemslist then return false, false end
     local showPins = pins and pins.displayPinnedItem(pane.inventoryPage)
     local rows, ordered, first = pane.itemslist, {}, 1
+    local retentionChanged = false
     while first <= #rows do
         local head, last = rows[first], first
         if itemRow(head) then
@@ -22,10 +23,14 @@ function Order.prioritize(pane, pins)
                 last = last + 1
             end
             local buckets = {{}, {}, {}}
+            local sawUnretained = false
             for index = first, last do
                 local row = rows[index]
                 local item = row.cleanUIDisplayItem or row.firstItem or row.items[1]
-                local priority = Retention.isRetained(item) and 1
+                local retained = Retention.isRetained(item)
+                if retained then retentionChanged = retentionChanged or sawUnretained
+                else sawUnretained = true end
+                local priority = retained and 1
                     or showPins and pins.isFavourite(item:getFullType()) and 2 or 3
                 local bucket = buckets[priority]
                 bucket[#bucket + 1] = row
@@ -43,7 +48,7 @@ function Order.prioritize(pane, pins)
         changed = changed or rows[index] ~= row
         rows[index] = row
     end
-    return changed
+    return changed, retentionChanged
 end
 
 return Order

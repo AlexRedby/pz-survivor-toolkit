@@ -1,11 +1,17 @@
 isClient=function()return false end
 ModData={getOrCreate=function()return {} end}
+local loadPresentation = assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
 local pickerOptions, presetMenuOptions
 local tagReads, tagContexts, projectionContext = 0, 0
+local clientModules = {}
 require = function(name)
     if name == "PZSurvivorToolkit/InventoryClasses" or name == "PZSurvivorToolkit/InventoryRows"
+        or name == "PZSurvivorToolkit/InventorySelection"
         or name == "PZSurvivorToolkit/InventorySearch" then
-        return dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+        if not clientModules[name] then
+            clientModules[name] = dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua")
+        end
+        return clientModules[name]
     end
     if name == "PZSurvivorToolkit/TagFilterPresetsMenu" then return {add=function(_,options) presetMenuOptions=options end} end
     if name == "PZSurvivorToolkit/TagRulePicker" then return {open=function(options) pickerOptions=options end} end
@@ -131,12 +137,16 @@ function class:prerender() return 'native' end
 function class:transferItemsByWeight(items, container, token) self.transferred = items; return token end
 ISInventoryPane, CleanUI_Clean_ISInventoryPane, CleanUI_Vanilla_ISInventoryPane = class, class, {}
 for name, fn in pairs(class) do CleanUI_Vanilla_ISInventoryPane[name] = fn end
+loadPresentation(_G)
+local ownedRefresh = class.refreshContainer
 dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua')
 starts[1]()
+assert(class.refreshContainer == ownedRefresh, 'filter replaced the presentation refresh owner')
 local function categoryChoices(pane) return PZSurvivorToolkit.InventoryFilter.choices(pane, false) end
 local wrapped = class.restoreSelection
-starts[1](); toggles[1]()
-assert(class.restoreSelection == wrapped, 'duplicate wrapper')
+starts[1]()
+for _, callback in ipairs(toggles) do callback() end
+assert(class.restoreSelection == wrapped and class.refreshContainer == ownedRefresh, 'duplicate wrapper')
 local pane = setmetatable({items = {}, saved = {[hammer] = 'group', [beans] = 'group'}, player = 0,
     collapsed = {beans=true,hammer=true,screwdriver=true,['mod item']=true,mixed=true,full=true,empty=true},
     inventory = source,
@@ -415,7 +425,8 @@ for _,sourceCode in ipairs({NativeInventoryPaneSource or false, CleanUIInventory
         local real={MAX_ITEMS_IN_STACK_TO_RENDER=50,prerender=function() end,
             transferItemsByWeight=function() end,drawItemDetails=function() end}
         local detailOptions={enableSort={getValue=function() return true end},maxSort={getValue=function() return 50 end}}
-        local env=setmetatable({ISInventoryPane=real,CleanUI_Clean_ISInventoryPane=false,CleanUI_Vanilla_ISInventoryPane=false,
+        local env=setmetatable({PZSurvivorToolkit={Settings=PZSurvivorToolkit.Settings},
+            ISInventoryPane=real,CleanUI_Clean_ISInventoryPane=false,CleanUI_Vanilla_ISInventoryPane=false,
             CleanUI_RegisterInventoryUiToggleCallback=false,ISInventoryPageTransferHandler=false,
             ISInventoryCommonHandler_SortMenu=false,ISMouseDrag={},
             getSpecificPlayer=function() return {} end,getPlayerHotbar=function() return {} end,
@@ -434,11 +445,16 @@ for _,sourceCode in ipairs({NativeInventoryPaneSource or false, CleanUIInventory
         env.CleanUI_getStackActualStartIndex=function(group) return group.cleanUIFirstActualIndex or 2 end
         local starts={}
         env.Events={OnGameStart={Add=function(fn) starts[#starts+1]=fn end}}
+        local clientModules={}
         env.require=function(name)
             if name=='PZSurvivorToolkit/InventoryClasses' or name=='PZSurvivorToolkit/InventoryRows'
+                or name=='PZSurvivorToolkit/InventorySelection'
                 or name=='PZSurvivorToolkit/InventoryDetailSort' or name=='PZSurvivorToolkit/InventorySearch' then
-                local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
-                setfenv(chunk,env);return chunk()
+                if not clientModules[name] then
+                    local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
+                    setfenv(chunk,env);clientModules[name]=chunk()
+                end
+                return clientModules[name]
             end
             if name=='PZSurvivorToolkit/InventoryDetailOptions' then return detailOptions end
             if name=='PZSurvivorToolkit/InventoryCapacity' then return {} end
@@ -464,8 +480,10 @@ for _,sourceCode in ipairs({NativeInventoryPaneSource or false, CleanUIInventory
             setfenv(chunk,env);return chunk()
         end
         loadProduct('PZSurvivorToolkit/InventoryPresentation.lua')
+        local ownedRefresh=real.refreshContainer
         loadProduct('PZSurvivorToolkit/InventoryFilter.lua')
         starts[1]()
+        assert(real.refreshContainer==ownedRefresh, 'filter replaced the real native/CleanUI presentation refresh owner')
         local objects={}
         for index,spec in ipairs({{'Apple','foodPerishable_fruit'},{'Steak','foodPerishable_meat'},
             {'Battery','craftingElectrical_material'},{'Beans','foodNonPerishable_cannedJarred'}}) do
@@ -783,19 +801,24 @@ do
             return key, item
         end, state, index
     end
+    local clientModules = {}
     env.require = function(name)
         if name=='PZSurvivorToolkit/InventoryClasses' then
             return {panes=function(install) install(paneClass) end,onToggle=function() end}
         end
-        if name=='PZSurvivorToolkit/InventoryRows' then
+        if name=='PZSurvivorToolkit/InventoryRows' or name=='PZSurvivorToolkit/InventorySelection' then
+            if clientModules[name] then return clientModules[name] end
             local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
             setfenv(chunk,env)
             local result=chunk()
-            local restore=result.restoreSelection
-            result.restoreSelection=function(...)
-                counts.projected=counts.projected+1
-                return restore(...)
+            if name=='PZSurvivorToolkit/InventoryRows' then
+                local restore=result.restoreSelection
+                result.restoreSelection=function(...)
+                    counts.projected=counts.projected+1
+                    return restore(...)
+                end
             end
+            clientModules[name]=result
             return result
         end
         if name=='PZSurvivorToolkit/InventorySearch' then return {forPane=function() end} end
@@ -803,9 +826,19 @@ do
         if name=='PZSurvivorToolkit/ItemCategories' then return {prepareContainer=function() end} end
         return {}
     end
+    loadPresentation(env)
+    local ownedRefresh=paneClass.refreshContainer
     local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua'))
-    setfenv(chunk,env);chunk();callbacks[1]()
-    local pane=setmetatable({mode='details',items={},selected={},collapsed={},player=0}, {__index=paneClass})
+    setfenv(chunk,env);chunk()
+    local cached={}
+    local pane=setmetatable({mode='details',items={},selected={},collapsed={},player=0,
+        toolkitFilterItems=cached,toolkitFilterSourceRows=cached}, {__index=paneClass})
+    pane:refreshContainer()
+    assert(pane.toolkitFilterItems==cached and pane.toolkitFilterSourceRows==cached,
+        'refresh preparation ran before filter activation on its class')
+    counts.upstream=0
+    callbacks[1]()
+    assert(paneClass.refreshContainer==ownedRefresh, 'inactive filter replaced the presentation refresh owner')
     for pass=1,20 do
         pane:refreshContainer()
         pane:restoreSelection({})
@@ -891,6 +924,7 @@ do
             getPlayerInventory=function() return pages[1] end,getPlayerLoot=function() return pages[2] end,
             getSpecificPlayer=function() return player end,getPlayerHotbar=function() end,
             isGamePaused=function() return false end,CleanUI_getTransferMethod=function() return '1' end}, {__index=_G})
+        local clientModules={}
         env.require=function(name)
             if name=='PZSurvivorToolkit/InventoryMembership' then
                 return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')
@@ -898,7 +932,13 @@ do
             if name=='PZSurvivorToolkit/InventoryClasses' then
                 return {panes=function(install) install(paneClass) end,onToggle=function() end}
             end
-            if name=='PZSurvivorToolkit/InventoryRows' then return {restoreSelection=function() end} end
+            if name=='PZSurvivorToolkit/InventoryRows' or name=='PZSurvivorToolkit/InventorySelection' then
+                if not clientModules[name] then
+                    local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
+                    setfenv(chunk,env);clientModules[name]=chunk()
+                end
+                return clientModules[name]
+            end
             if name=='PZSurvivorToolkit/InventorySearch' then return {forPane=function() end,matches=function() return true end} end
             if name=='PZSurvivorToolkit/ItemTags' then return {enabled=function() return false end,ruleActive=function() return false end} end
             if name=='PZSurvivorToolkit/ItemCategories' then return {prepareContainer=function() end} end
@@ -918,8 +958,11 @@ do
             env.ISInventoryPaneContextMenu={onMoveItemsTo=function(values) pages[1].inventoryPane.transferred=values end}
             env.ISInventoryPage={floorContainer={[1]=pages[2].inventoryPane.inventory}}
         end
+        loadPresentation(env)
+        local ownedRefresh=paneClass.refreshContainer
         local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/InventoryFilter.lua'))
         setfenv(chunk,env);chunk();callbacks[1]()
+        assert(paneClass.refreshContainer==ownedRefresh, 'transfer filter replaced the presentation refresh owner')
         local function resetCounts() for _,list in ipairs(rawLists) do list.gets,list.scans=0,0 end end
         local function fill(page,values)
             page.inventoryPane.inventory.list=raw(values)

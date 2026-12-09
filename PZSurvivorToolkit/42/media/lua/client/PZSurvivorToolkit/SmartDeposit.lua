@@ -19,7 +19,6 @@ local function invalidate(player)
     else inventoryRevisions[player] = (inventoryRevisions[player] or 0) + 1 end
 end
 
-local function pack(...) return {n = select("#", ...), ...} end
 local function sameItems(left, right)
     if not left or #left ~= #right then return false end
     for index, item in ipairs(right) do if left[index] ~= item then return false end end
@@ -107,19 +106,25 @@ function Deposit.plan(pane, items, target)
     end
     for _, item in ipairs(ordered) do
         local fullType, category = item:getFullType(), Category.get(item)
+        local source = item:getContainer()
         local destination
         for pass = 1, 3 do
+            local sourceFits = false
             for _, record in ipairs(nearby) do
                 if (pass == 3 or pass == 1 and record.types[fullType]
                     or pass == 2 and category and record.categories[category])
                     and room(record.container, player, item, record.reserved) then
-                    destination = record
-                    break
+                    if record.container ~= source then
+                        destination = record
+                        break
+                    end
+                    sourceFits = true
                 end
             end
-            if destination then break end
+            -- Keep a suitable source if this priority has no other destination.
+            if destination or sourceFits then break end
         end
-        if destination and destination.container ~= item:getContainer() then
+        if destination then
             local container = destination.container
             if not result.groups[container] then
                 result.groups[container] = {}
@@ -205,14 +210,9 @@ end
 local function installPane(class)
     if not class or installed[class] then return end
     installed[class] = true
-    local refresh = class.refreshContainer
-    if refresh then
-        class.refreshContainer = function(pane, ...)
-            invalidate(pane.player)
-            local result = pack(refresh(pane, ...))
-            invalidate(pane.player)
-            return unpack(result, 1, result.n)
-        end
+    if class.refreshContainer then
+        local Presentation = require "PZSurvivorToolkit/InventoryPresentation"
+        Presentation.setDepositPreviewInvalidation(class, invalidate)
     end
     local transfer, canPut = class.transferItemsByWeight, class.canPutIn
     class.transferItemsByWeight = function(pane, items, container, ...)

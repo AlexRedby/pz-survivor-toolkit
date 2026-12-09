@@ -51,6 +51,52 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.120
+
+- Let Smart Deposit use another equally suitable container when the item is already in one of the matches.
+- Reuse translated category matches during each inventory search pass.
+
+### 0.2.119
+
+- Check the selected VHS when inserting it without rebuilding the tape list.
+- Count available alternatives in one pass when opening the crafting-chain ingredient menu.
+- Resolve the occupied door once per dashboard update and again when the button is clicked.
+
+### 0.2.118
+
+- Separate the seated door-close command from vehicle entry and exit animation handling.
+
+### 0.2.117
+
+- Context menus now build their layout separately from applying it to the game's menu.
+- Vanilla and Neat Crafting windows now share the close handling for manual ingredient selection and crafting-chain previews.
+
+### 0.2.116
+
+- Preview item and item-type tag assignments using the same rules as saved tags, including aliases and legacy tags.
+
+### 0.2.115
+
+- Separate vehicle beam integrations from local spill lighting and share lamp placement geometry.
+- Use one transition handler for rotary, push, and rocker headlight controls while preserving native power acknowledgements.
+
+### 0.2.114
+
+- Enable custom multiplayer cart controls after the server confirms movement support. Use standard controls when the required patches are unavailable.
+
+### 0.2.113
+
+- Show Nutritionist food stats according to the trait of the player who owns each inventory pane in local co-op.
+
+### 0.2.112
+
+- Share inventory refresh and selection handling across categories, filters, retained items, Better Containers pins and Smart Deposit feedback.
+- Apply retained and pinned row priority together while preserving the selected item and Shift-selection anchor in both CleanUI modes.
+
+### 0.2.111
+
+- Use one inventory refresh path for preparing drag selection, sorting stacks and restoring the Shift-selection anchor in the native and CleanUI panes.
+
 ### 0.2.110
 
 - Select TV & Radio ReInvented panels, backgrounds and VHS/CD controls by device type, even when two devices share a display name. Other item names remain translated while the radio window draws.
@@ -2204,6 +2250,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.26
+
+- Check cart movement, rendering, and multiplayer support independently so a render incompatibility can leave movement and networking active.
 
 ### 0.2.25
 

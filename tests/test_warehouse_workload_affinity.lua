@@ -424,20 +424,22 @@ do
    end},ISInventoryTransferAction={new=function(_,who,value,from,to)
     assert(who==player);return {item=value,srcContainer=from,destContainer=to}
    end}}, {__index=_G})
+  local refreshOwner
   local presentation={
-   ['ISUI/ISInventoryPane']=paneClass,['PZSurvivorToolkit/Settings']={},
+   ['ISUI/ISInventoryPane']=paneClass,['ISUI/ISInventoryPage']=env.ISInventoryPage,['PZSurvivorToolkit/Settings']={},
    ['PZSurvivorToolkit/UIStyle']={},['PZSurvivorToolkit/TagVisuals']={},
    ['PZSurvivorToolkit/TagRulePicker']={},['PZSurvivorToolkit/TagFilterPresetsMenu']={},
-   ['PZSurvivorToolkit/InventoryRows']={captureAnchor=function()end,restoreAnchor=function()end,restoreSelection=function()end},
    ['PZSurvivorToolkit/InventoryCategoryGroups']={split=function()return false end},
    ['PZSurvivorToolkit/InventoryOrder']={prioritize=function()return false end},
    ['PZSurvivorToolkit/InventorySearch']={forPane=function()end,matches=function()return true end},
    ['PZSurvivorToolkit/ItemTags']={enabled=function()return false end}}
   local real={['PZSurvivorToolkit/InventoryClasses']='client',
+   ['PZSurvivorToolkit/InventoryRows']='client',['PZSurvivorToolkit/InventorySelection']='client',
    ['PZSurvivorToolkit/InventoryMembership']='shared',
    ['PZSurvivorToolkit/ItemCategories']='shared',['PZSurvivorToolkit/ItemCategoryRules']='shared',
    ['PZSurvivorToolkit/ItemCategoryData']='shared',['PZSurvivorToolkit/LegacyItemCategories']='shared'}
   env.require=function(name)
+   if name=='PZSurvivorToolkit/InventoryPresentation'then return refreshOwner end
    if presentation[name]then return presentation[name]end
    if modules[name]then return modules[name]end
    if real[name]then
@@ -463,6 +465,8 @@ do
    load(pageMethod(name),env,'ISUI/ISInventoryPage.lua')
   end
   setmetatable(personal,{__index=env.ISInventoryPage})
+  local loadPresentation=assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
+  refreshOwner=loadPresentation(env)
   for _,name in ipairs({'ToolkitItemCategories','PZSurvivorToolkit/InventoryFilter'})do
    local chunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))
    setfenv(chunk,env);chunk()

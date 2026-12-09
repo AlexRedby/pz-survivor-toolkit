@@ -33,7 +33,8 @@ getModFileReader = function(mod, path, create)
     return sourceReader(stockSources()[path:match("([^/]+)%.lua$")])
 end
 local function setup(active)
-    local w = {enabled = true, active = active ~= false, refreshes = 0, reachable = {}, queue = {},
+    local w = {enabled = true, active = active ~= false, refreshes = 0, tapeScans = 0,
+        membershipChecks = {}, reachable = {}, queue = {},
         transfers = {}, walks = {}, steps = {}, nativeCalls = {}, menus = {}, children = {}}
     require = toolkitRequire
     PZSurvivorToolkit = {Settings = {improveVHSControls = function() return w.enabled end,
@@ -77,6 +78,7 @@ local function setup(active)
         function c:getOutermostContainer() return self.outer or self end
         function c:isLockedToCharacter(player) equal(player, w.player); return self.locked == true end
         function c:getAllEvalRecurse(predicate)
+            w.tapeScans = w.tapeScans + 1
             local result = {}
             local function scan(container)
                 for _, item in ipairs(container.items) do
@@ -86,6 +88,15 @@ local function setup(active)
             end
             scan(self)
             return list(result)
+        end
+        function c:contains(target, recursive)
+            w.membershipChecks[#w.membershipChecks + 1] = self
+            for _, item in ipairs(self.items) do
+                if item == target or (recursive and item.bag and item.bag:contains(target, true)) then
+                    return true
+                end
+            end
+            return false
         end
         function c:FindAll(fullType)
             local result = {}
@@ -292,6 +303,7 @@ test("drag routes through native drop box; invalid, stale and occupied tapes nev
     w.slot:onMouseUp(2, 7); equal(inserts(), 0, "stale drag is revalidated")
     valid.container = w.inventory
     w.slot:onMouseUp(2, 7); equal(inserts(), 1)
+    equal(w.tapeScans, 0, "drag must not enumerate all tapes")
     if not NativeDropBoxSource then equal(w.dropCall[2], 2); equal(w.dropCall[3], 7) end
     -- In-game parser owns stack flattening: test its real code when supplied, not a copied implementation.
     if NativeDropBoxSource then
@@ -309,11 +321,15 @@ end)
 
 test("menu callback revalidates access and occupancy before the native insertion path", function()
     local w = setup()
-    local loot = w:container()
-    local item = w:item(loot, "Loot tape")
-    w.reachable = {loot}
+    local loot, unrelated = w:container(), w:container()
+    local bag = w:container(loot)
+    local holder = w:item(loot, "Bag")
+    holder.notMedia, holder.bag = true, bag
+    local item = w:item(bag, "Loot tape")
+    w.reachable = {loot, unrelated}
     w.panel:addMedia()
     local option = w.menus[1].options[1]
+    local scans = w.tapeScans
     loot.inaccessible = true
     option.callback(option.target, option.item)
     equal(#w.queue, 0); equal(w.nativeMedia, nil)
@@ -321,9 +337,21 @@ test("menu callback revalidates access and occupancy before the native insertion
     option.callback(option.target, option.item)
     equal(#w.queue, 0); equal(w.nativeMedia, nil)
     w.occupied = false
+    loot.locked = true
+    option.callback(option.target, option.item)
+    equal(#w.queue, 0); equal(w.nativeMedia, nil)
+    loot.locked = false
+    bag.items = {}
+    w:item(bag, item.name, item.watched, item.mediaType, item.fullType)
+    option.callback(option.target, option.item)
+    equal(#w.queue, 0); equal(w.nativeMedia, nil)
+    bag.items[1] = item
+    w.membershipChecks = {}
     option.callback(option.target, option.item)
     if NativeMediaSource then equal(w.queue[1].item, item); equal(w.transfers[1], item)
     else equal(w.nativeMedia[1], w.panel); equal(w.nativeMedia[2], item) end
+    equal(w.tapeScans, scans, "insertion must not enumerate all tapes again")
+    equal(w.membershipChecks[#w.membershipChecks], bag, "membership must stop at the matched nested tape")
 end)
 
 if NativeMediaSource then

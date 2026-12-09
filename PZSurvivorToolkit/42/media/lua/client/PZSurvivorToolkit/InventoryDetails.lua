@@ -167,7 +167,8 @@ function Details.draw(pane, item, y, xoff, yoff, red, layout)
         end
         if handled then
             if showNumeric then centered(tostring(round(hunger * 100)), "-000", rgb(good)) end
-            if Options.showNutritionist:getValue() and getPlayer():hasTrait(CharacterTrait.NUTRITIONIST2) then
+            local player = Options.showNutritionist:getValue() and pane.player ~= nil and getSpecificPlayer(pane.player)
+            if player and player:hasTrait(CharacterTrait.NUTRITIONIST2) then
                 local values = {round(item:getCalories()), round(item:getCarbohydrates()), round(item:getProteins()), round(item:getLipids())}
                 if values[1] > 0 or values[2] > 0 or values[3] > 0 or values[4] > 0 then
                     local icons = {"calories", "carbs", "proteins", "lipids"}

@@ -2,6 +2,7 @@ require "PZSurvivorToolkit/Settings"
 local Planner = require "PZSurvivorToolkit/CraftPlanner"
 local Recipes = require "PZSurvivorToolkit/CraftChainRecipes"
 local Controls = require "PZSurvivorToolkit/CraftingControls"
+local WindowClose = require "PZSurvivorToolkit/CraftWindowClose"
 local fit = require("PZSurvivorToolkit/UIStyle").fit
 require "ISUI/ISCollapsableWindow"
 require "ISUI/ISPanel"
@@ -321,7 +322,8 @@ end
 
 function View:openChoices(row)
     if row.kind ~= "input" or not self:live() or self.panel.logic:getRecipe() ~= self.target then return end
-    local recipe = self.model and self.model.recipes[row.recipeId]
+    local model = self.model
+    local recipe = model and model.recipes[row.recipeId]
     if not recipe then return end
     local input
     for _, candidate in ipairs(recipe.inputs) do if candidate.index == row.inputIndex then input = candidate; break end end
@@ -337,11 +339,21 @@ function View:openChoices(row)
         menu:setOptionChecked(result, input.preference == (fullType or nil))
     end
     option(text("Auto"), false)
+    local alternatives = input.allChoices or input.choices
+    local availableByType = {}
+    for _, choice in ipairs(alternatives) do availableByType[choice.fullType] = 0 end
+    for _, resource in ipairs(model.resources or {}) do
+        local fullType = resource.fullType
+        local amount = availableByType[fullType]
+        if amount ~= nil and model.accepts(input, resource) then
+            availableByType[fullType] = amount + 1
+        end
+    end
     local choices = {}
-    for _, choice in ipairs(input.allChoices or input.choices) do
+    for _, choice in ipairs(alternatives) do
         local name, script = itemName(choice.fullType)
         choices[#choices + 1] = {choice=choice, name=name, script=script,
-            available=self:available(input, choice.fullType)}
+            available=availableByType[choice.fullType]}
     end
     table.sort(choices, function(a, b)
         if (a.available > 0) ~= (b.available > 0) then return a.available > 0 end
@@ -477,30 +489,27 @@ Controls.register("plan", {
     end,
 })
 
-local hooked = {}
-local function pack(...) return {n=select("#", ...), ...} end
-local function after(class, method, callback)
-    if not class or not class[method] then return end
-    hooked[class] = hooked[class] or {}
-    if hooked[class][method] then return end
-    hooked[class][method] = true
-    local original = class[method]
-    class[method] = function(self, ...)
-        local result = pack(original(self, ...))
-        callback(self, ...)
-        return unpack(result, 1, result.n)
+local function onRecipeChanged(panel, ...)
+    local view = panel.cellBaseCraft and panel.cellBaseCraft.pzstPlanView
+    if view and view.target ~= panel.logic:getRecipe() then view:close() end
+    return ...
+end
+
+local recipeChangeHooked = {}
+local function hookRecipeChange(class)
+    if not class or not class.onLogicRecipeChanged or recipeChangeHooked[class] then return end
+    recipeChangeHooked[class] = true
+    local original = class.onLogicRecipeChanged
+    class.onLogicRecipeChanged = function(panel, ...)
+        return onRecipeChanged(panel, original(panel, ...))
     end
 end
 
 function Chains.install()
     Controls.install()
-    after(ISHandCraftPanel, "OnCloseWindow", closeOwner)
-    after(NC_HandCraftPanel, "onLogicRecipeChanged", function(panel)
-        local view = panel.cellBaseCraft and panel.cellBaseCraft.pzstPlanView
-        if view and view.target ~= panel.logic:getRecipe() then view:close() end
-    end)
+    WindowClose.after(closeOwner)
+    hookRecipeChange(NC_HandCraftPanel)
     for _, class in pairs({NC_HandcraftWindow, NC_EntityWindow}) do
-      after(class, "close", function(window) closeOwner(window.HandCraftPanel) end)
       if not class.pzstPlanInputGuard then
         class.pzstPlanInputGuard = true
         -- Neat's input/output navigation otherwise still exposes hidden native slots.

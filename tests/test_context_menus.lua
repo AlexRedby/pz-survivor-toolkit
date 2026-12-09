@@ -1017,6 +1017,79 @@ do
 end
 print('PASS real same-caption rebuild comparison growth')
 
+-- Editor discovery needs both layouts, but must apply only the chosen layout to native UI.
+do
+ Organizer.beginCapture()
+ for _,kind in ipairs({'inventory','loot'}) do
+  Organizer.reset()
+  local itemType='Base.LayoutSeparationProbe'
+  local custom=assert(Organizer.createGroup('Custom drinks',itemType))
+  local onKey='callback:ISInventoryPaneContextMenu.AutoDrinkOn'
+  local offKey='callback:ISInventoryPaneContextMenu.AutoDrinkOff'
+  assert(Organizer.setOverride(onKey,custom,itemType))
+  assert(Organizer.setOverride(offKey,custom,itemType))
+  assert(Organizer.setOverride('label:Hidden extra','hidden',itemType))
+  assert(Organizer.setOrder(itemType,'root',{'group:'..custom}))
+  menu=ISContextMenu:new(nil);root=menu
+  menu.toolkitContextKind=kind;menu.toolkitContextItemType=itemType
+  local target,argument={},{}
+  local on=menu:addOption('Auto drink on',target,ISInventoryPaneContextMenu.AutoDrinkOn,argument)
+  local off=menu:addOption('Auto drink off',target,ISInventoryPaneContextMenu.AutoDrinkOff,argument)
+  menu:addOption('Hidden extra',nil,function() end)
+  for index=1,3 do menu:addOption('Other '..index,nil,function() end) end
+  menu.mouseOver=1
+  local heightCalls,calcHeight=0,menu.calcHeight
+  menu.calcHeight=function(self) heightCalls=heightCalls+1;return calcHeight(self) end
+  local allocations=nextSub
+  menu:prerender()
+  assert(nextSub==allocations+1 and heightCalls==1,
+   kind..' capture must apply one chosen native layout, without a native automatic pass')
+  local drinks=assert(group(menu,custom))
+  assert(not group(menu,'consume') and drinks.options[1]==on and drinks.options[2]==off,
+   kind..' live layout must use the exact custom group actions')
+  assert(menu.options[menu.mouseOver]==anchor(menu,custom),'selected action must follow its custom group')
+  local actual=Organizer.getLayout(itemType,'root')
+  local actualDrinks=Organizer.getLayout(itemType,custom)
+  assert(#actual==4 and actual[1].key=='group:'..custom
+   and #actualDrinks==2 and actualDrinks[1].key==onKey and actualDrinks[2].key==offKey,
+   kind..' actual capture must retain the chosen layout')
+  local automatic=assert(Organizer.layouts[itemType])
+  assert(automatic.consume and #automatic.consume==2 and automatic.consume[1].key==onKey
+   and automatic.consume[2].key==offKey and not automatic[custom],
+   kind..' automatic capture must retain the default grouping independently')
+  local hiddenInAutomatic=false
+  for _,row in ipairs(automatic.root) do hiddenInAutomatic=hiddenInAutomatic or row.key=='label:Hidden extra' end
+  assert(hiddenInAutomatic,kind..' automatic capture must retain manually hidden actions')
+  local state,options,pool,selection=menu.toolkitContextState,menu.options,menu.optionPool,menu.mouseOver
+  local groupOptions,groupParent=drinks.options,drinks.parent
+  local width,height,count,onId,offId=menu.width,menu.height,menu.numOptions,on.id,off.id
+  allocations=nextSub
+  local preview=assert(Organizer.renderPreview(itemType,itemType))
+  local function sameRows(expected,rows)
+   assert(#expected==#rows,'preview and actual layout sizes differ')
+   for index,row in ipairs(expected) do
+    local other=rows[index]
+    assert(row.key==other.key and row.label==other.label and row.kind==other.kind and row.category==other.category,
+     'preview must equal the actual custom layout')
+   end
+  end
+  sameRows(actual,preview.root);sameRows(actualDrinks,preview[custom])
+  assert(not preview.consume,'preview retained the automatic group replaced by customization')
+  assert(nextSub==allocations and heightCalls==1 and menu.toolkitContextState==state
+   and menu.options==options and menu.optionPool==pool and menu.mouseOver==selection
+   and menu.width==width and menu.height==height and menu.numOptions==count
+   and #menu.options==#actual and drinks.options==groupOptions and drinks.parent==groupParent
+   and #drinks.options==#actualDrinks and drinks.options[1]==on and drinks.options[2]==off
+   and on.id==onId and off.id==offId,
+   kind..' preview must allocate no native UI and leave the live menu unchanged')
+  assert(on.onSelect==ISInventoryPaneContextMenu.AutoDrinkOn and off.onSelect==ISInventoryPaneContextMenu.AutoDrinkOff
+   and on.target==target and on.param1==argument,'capture and preview must preserve exact native callbacks and arguments')
+  Organizer.restore(menu)
+ end
+ Organizer.reset()
+end
+print('PASS inventory/loot automatic capture, one native custom application, actual layout and pure preview parity')
+
 -- Lua weak observations prove ownership of raw samples; this does not measure Java heap use.
 do
  Organizer.reset()

@@ -54,9 +54,21 @@ local function render(pane, native, details, class, ...)
     return result
 end
 
+local function finishRefresh(pane, class, state, anchor, ...)
+    Sort.refresh(pane, class)
+    if state.finishPinnedRows then state.finishPinnedRows(pane) end
+    -- Native dirty rendering clears the row cache before refresh. Its
+    -- physical anchor must survive even when detail sorting is disabled.
+    if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
+    if state.invalidateDepositPreview then state.invalidateDepositPreview(pane.player) end
+    return ...
+end
+
 local function installPane(class)
-    if not class or panes[class] then return end
-    panes[class] = true
+    if not class then return end
+    if panes[class] then return panes[class] end
+    local state = {}
+    panes[class] = state
     local nativeDetails, nativeIcons = class.renderdetails, class.rendericons
     class.renderdetails = function(pane, dragged, ...)
         if dragged then return nativeDetails(pane, dragged, ...) end
@@ -71,17 +83,39 @@ local function installPane(class)
     end
     local nativeRefresh = class.refreshContainer
     class.refreshContainer = function(pane, ...)
+        local invalidateDepositPreview = state.invalidateDepositPreview
+        if invalidateDepositPreview then invalidateDepositPreview(pane.player) end
+        -- Grouping, filtering and sorting read the current instance categories.
+        if state.categories then state.categories.prepareContainer(pane.inventory) end
+        -- The filter can install after this class is wrapped or after a CleanUI toggle.
+        local filter = PZSurvivorToolkit and PZSurvivorToolkit.InventoryFilter
+        if filter then filter.beforeRefresh(pane, class) end
+        -- Native refresh may dispatch mouse movement before rebuilding the row map.
+        if pane.draggingMarquis then
+            pane.toolkitPendingMarquee = pane:isMouseOver() and "onMouseMove" or "onMouseMoveOutside"
+        end
         Wishlist.invalidate(pane)
         Retention.invalidate(pane)
         local anchor = Rows.captureAnchor(pane)
         anchor = anchor or (contexts[pane] and contexts[pane].anchor)
-        local result = nativeRefresh(pane, ...)
-        Sort.refresh(pane, class, anchor)
-        -- Native dirty rendering clears the row cache before refresh. Its
-        -- physical anchor must survive even when detail sorting is disabled.
-        if pane.itemslist then Rows.restoreAnchor(pane, anchor) end
-        return result
+        return finishRefresh(pane, class, state, anchor, nativeRefresh(pane, ...))
     end
+    return state
+end
+
+function Presentation.enableCategoryPreparation(class)
+    local state = installPane(class)
+    state.categories = require "PZSurvivorToolkit/ItemCategories"
+end
+
+function Presentation.setDepositPreviewInvalidation(class, invalidate)
+    local state = installPane(class)
+    state.invalidateDepositPreview = invalidate
+end
+
+function Presentation.setPinnedRowsFinalizer(class, finishRows)
+    local state = installPane(class)
+    state.finishPinnedRows = finishRows
 end
 
 local function installPage(class)

@@ -558,13 +558,14 @@ do
     local env=setmetatable({PZSurvivorToolkit={},Events=events,ISInventoryPage=Page,
         CleanUI_Clean_ISInventoryPage=false,CleanUI_Vanilla_ISInventoryPage=false,ISMouseDrag={},
         getSpecificPlayer=function()return nil end}, {__index=_G})
-    local categories
+    local categories, presentation
     env.require=function(name)
         if name=='PZSurvivorToolkit/InventoryClasses'then
             return{onToggle=function()end,panes=function(fn)fn(Pane)end}
         elseif name=='PZSurvivorToolkit/ItemCategoryRules'then
             return{forItem=function(value)stats.classifications=stats.classifications+1;return value.wanted end}
         elseif name=='PZSurvivorToolkit/ItemCategories'then return categories
+        elseif name=='PZSurvivorToolkit/InventoryPresentation'then return presentation
         elseif name=='PZSurvivorToolkit/LegacyItemCategories'then return{reset=function()end}
         elseif name=='PZSurvivorToolkit/InventoryRows'then
             return{captureAnchor=function()end,restoreAnchor=function()end}
@@ -573,6 +574,8 @@ do
     end
     local categoryChunk=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/ItemCategories.lua'))
     setfenv(categoryChunk,env);categories=categoryChunk()
+    local loadPresentation=assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
+    presentation=loadPresentation(env)
     local categoryHook=assert(loadfile(client..'ToolkitItemCategories.lua'));setfenv(categoryHook,env);categoryHook()
     local refreshHook=assert(loadfile(client..'PZSurvivorToolkit/InventoryRefresh.lua'));setfenv(refreshHook,env);refreshHook()
     events.OnGameBoot.fire()
@@ -593,11 +596,16 @@ do
     physical.wanted='foodBeverage';page:refreshBackpacks()
     assert(stats.classifications==2 and physical.category=='foodBeverage' and stats.rows==0,
         'pending hidden PLAYER ignored a changed per-instance category')
-    local a,b,c,d=pane:refreshContainer()
-    assert(a=='rows' and b==nil and c==nil and d==nil and stats.rows==1 and stats.late==1
+    local function verifyRefreshResult(...)
+        local a,b,c,d=...
+        assert(select('#',...)==4 and a=='rows' and b==nil and c==19 and d==nil,
+            'explicit PLAYER refresh lost return values')
+    end
+    verifyRefreshResult(pane:refreshContainer())
+    assert(stats.rows==1 and stats.late==1
         and stats.classifications==3 and pane.rowCategory=='foodBeverage'
         and not page.toolkitRefreshState.rowsPending,
-        'explicit PLAYER pane refresh skipped category/foreign chain or lost return values')
+        'explicit PLAYER pane refresh skipped category/foreign chain')
     page:refreshBackpacks()
     physical.wanted='mechanicsFuel';page:setVisible(true)
     assert(stats.rows==2 and stats.late==2 and stats.classifications==5
@@ -619,7 +627,7 @@ do
     page.inventoryPane=setmetatable({inventory=inventory,mode='details',selected={},items={}},Pane)
     page:refreshBackpacks()
     assert(stats.classifications==6 and stats.rows==3,'loot deferral acquired extra category enumeration')
-    print('PASS hidden PLAYER actual ItemCategories/ToolkitItemCategories: physical displayCategory stays live; rows/count defer, explicit late chain/reopen/collapsed/opaque/loot contracts hold')
+    print('PASS hidden PLAYER actual ItemCategories/InventoryPresentation: physical displayCategory stays live; rows/count defer, explicit late chain/reopen/collapsed/opaque/loot contracts hold')
 end
 
 -- Unlike the scheduling fixture above, execute the entire installed CleanUI

@@ -40,16 +40,16 @@ def transform(relative, text):
         return mapper(text, 'ISInventoryPane', 'mapper.clean')
     if relative == 'CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua':
         return mapper(text, 'CleanUI_Vanilla_ISInventoryPane', 'mapper.vanilla')
-    if relative == 'PZSurvivorToolkit/InventoryFilter.lua':
-        text = replace_once(text, 'class.restoreSelection = function(self, selected)',
-            'class.restoreSelection = require("InventorySelectionProfile").wrap("filter.restore", function(self, selected)')
-        return replace_once(text, '        return result\n    end\n    class.prerender',
-                            '        return result\n    end)\n    class.prerender')
-    if relative == 'PZSurvivorToolkit/InventoryPresentation.lua':
-        text = replace_once(text, 'class.refreshContainer = function(pane, ...)',
-            'class.refreshContainer = require("InventorySelectionProfile").wrap("presentation.refresh", function(pane, ...)')
-        return replace_once(text, '        return result\n    end\nend\n\nlocal function installPage',
-                            '        return result\n    end)\nend\n\nlocal function installPage')
+    pane_callbacks = {
+        'PZSurvivorToolkit/InventorySelection.lua': ('restoreSelection', 'pane, saved', 'filter.restore'),
+        'PZSurvivorToolkit/InventoryPresentation.lua': ('refreshContainer', 'pane, ...', 'presentation.refresh'),
+    }
+    if relative in pane_callbacks:
+        # filter.restore still measures the entire restore pipeline with filters active.
+        method, arguments, label = pane_callbacks[relative]
+        text = replace_once(text, f'class.{method} = function({arguments})',
+            f'class.{method} = require("InventorySelectionProfile").wrap("{label}", function({arguments})')
+        return replace_once(text, '    end\n    return state\nend', '    end)\n    return state\nend')
     exports = {'PZSurvivorToolkit/InventoryCategoryGroups.lua': ('Groups', 'split', 'categories.split'),
                'PZSurvivorToolkit/InventoryOrder.lua': ('Order', 'prioritize', 'priority'),
                'PZSurvivorToolkit/InventoryDetailSort.lua': ('Sorter', 'refresh', 'detail.sort'),
@@ -69,7 +69,7 @@ def stage(output, runtime, selected_mod_version):
         relative_paths = {'CleanUI': ['ISUI/ISInventoryPane.lua', 'CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua'],
             'EURY_CONTAINERS': ['BetterContainers/Reorder/Reorder_ISInventoryPage.lua'],
             'PZSurvivorToolkit': ['PZSurvivorToolkit/' + name + '.lua' for name in
-                ('InventoryFilter', 'InventoryPresentation', 'InventoryCategoryGroups', 'InventoryOrder', 'InventoryDetailSort', 'InventoryRows')]}
+                ('InventorySelection', 'InventoryPresentation', 'InventoryCategoryGroups', 'InventoryOrder', 'InventoryDetailSort', 'InventoryRows')]}
         for mod, paths in relative_paths.items():
             # Use the same version selector as the runner's mod-source resolver.
             layer = selected_mod_version(mods / mod)

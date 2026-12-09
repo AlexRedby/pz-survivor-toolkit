@@ -188,28 +188,44 @@ getFileReader=nil;Legacy.reset()
 
 -- The product hook prepares before native grouping and also installs on a new
 -- CleanUI class created by an inventory-mode toggle.
-local callbacks={}
+local callbacks, toggles={}, {}
 Events={}
 for _,name in ipairs({'OnGameBoot','OnGameStart','OnCreatePlayer'}) do
     Events[name]={Add=function(fn) callbacks[name]=fn end}
 end
-CleanUI_RegisterInventoryUiToggleCallback=function(fn) callbacks.toggle=fn end
+CleanUI_RegisterInventoryUiToggleCallback=function(fn) toggles[#toggles+1]=fn end
+local expectedCategory='Material'
 local function paneClass()
     return {refreshContainer=function(pane)
-        assert(pane.inventory:getItems():get(0).category=='craftingTailoring_material','native grouping saw loot category')
+        assert(pane.inventory:getItems():get(0).category==expectedCategory,'native grouping saw the wrong category')
         pane.called=true;return 'native-result'
     end}
 end
 ISInventoryPane=paneClass()
 local requireLua=require
-require=function(name) if name=='ISUI/ISInventoryPane' then return end return requireLua(name) end
+local presentation
+require=function(name)
+    if name=='ISUI/ISInventoryPane' or name=='ISUI/ISInventoryPage' then return end
+    if name=='PZSurvivorToolkit/InventoryPresentation' then return presentation end
+    return requireLua(name)
+end
+local loadPresentation=assert(loadfile(ProjectRoot..'/tests/support/inventory_presentation.lua'))()
+presentation=loadPresentation(_G)
 dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/ToolkitItemCategories.lua')
-callbacks.OnGameBoot();callbacks.OnGameStart()
 local liveThread=item(script('Base.Thread','Material'))
 local pane=setmetatable({inventory={getItems=function() return list({liveThread}) end}},{__index=ISInventoryPane})
 assert(pane:refreshContainer()=='native-result' and pane.called)
-CleanUI_Clean_ISInventoryPane=paneClass();callbacks.toggle()
+callbacks.OnGameBoot();callbacks.OnGameStart()
+expectedCategory='craftingTailoring_material'
+assert(pane:refreshContainer()=='native-result')
+CleanUI_Clean_ISInventoryPane=paneClass()
+for _, toggle in ipairs(toggles) do toggle() end
 liveThread.category='Material'
 local clean=setmetatable({inventory=pane.inventory},{__index=CleanUI_Clean_ISInventoryPane})
 assert(clean:refreshContainer()=='native-result' and clean.called)
+CleanUI_Vanilla_ISInventoryPane=paneClass()
+callbacks.OnCreatePlayer()
+liveThread.category='Material'
+local vanilla=setmetatable({inventory=pane.inventory},{__index=CleanUI_Vanilla_ISInventoryPane})
+assert(vanilla:refreshContainer()=='native-result' and vanilla.called)
 print('ItemCategories: owned exact/fallback classifications, migrated overrides, mixtures, media, loot invariance and native/CleanUI refresh passed.')

@@ -29,7 +29,6 @@ end
 local starts,ticks={},{}
 Events={OnGameStart={Add=function(f)starts[#starts+1]=f end},OnTick={Add=function(f)ticks[#ticks+1]=f end}}
 PZSurvivorToolkit={}
-ISVehicleMenu={showRadialMenu=function()end}
 ISTimedActionQueue={queues={}}
 function ISTimedActionQueue.getTimedActionQueue(actor)return ISTimedActionQueue.queues[actor]end
 ISLogSystem={logAction=function()end}
@@ -54,7 +53,7 @@ toolkitDoorPullHandoff=function(actor,car,action)
     return true
 end
 toolkitDoorPullCancel=function(actor)active[actor]=nil;cancelCount=cancelCount+1 end
-assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDoors.lua'))()
+assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDoorTransitions.lua'))()
 for _,f in ipairs(starts)do f()end
 local function fixture()
     local actor={}

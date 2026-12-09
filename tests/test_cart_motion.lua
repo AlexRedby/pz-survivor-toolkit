@@ -1,9 +1,12 @@
 local source = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/000ToolkitCartMotion.lua"
 local originalRequire = require
 local function setup(server, active, client)
-    local w = {events = {}, dt = 1 / 60, online = {}, client = client == true, synced = {}, repaints = 0, sends = 0}
+    local w = {events = {}, dt = 1 / 60, online = {}, client = client == true, synced = {}, repaints = 0,
+        sends = 0, requests = {}, now = 0, sp = true, mp = true, remote = true, serverSupport = true}
     ToolkitCartRefreshVisual = nil
     toolkitCartInjurySupported = nil
+    toolkitCartMotionSupported = function(networked) if networked then return w.mp end; return w.sp end
+    toolkitCartRemoteMotionReady = function() return w.remote end
     isServer = function() return server end
     isClient = function() return w.client end
     addVariableToSyncList = function(key) w.synced[key] = true end
@@ -27,8 +30,14 @@ local function setup(server, active, client)
     for _, data in pairs(w.types) do for _, model in pairs(data.visualModels) do models[model] = {} end end
     models.ShoppingCartFlashlightFullModel = {}
     getScriptManager = function() return {getModelScript = function(_, name) return models[(name:gsub("^Base%.", ""))] end} end
-    sendClientCommand = function() w.sends = w.sends + 1 end
-    sendServerCommand = sendClientCommand
+    sendClientCommand = function(actor, module, command, args)
+        assert(module == "PZSTCartMotion" and command == "MovementV1")
+        local reply = {actor = actor:getOnlineID(), serial = args.serial, supported = w.serverSupport}
+        w.requests[#w.requests + 1] = reply
+        if w.serverSupport ~= nil then w.fire("OnServerCommand", module, command, reply) end
+    end
+    sendServerCommand = function() w.sends = w.sends + 1 end
+    getTimestampMs = function() return w.now end
     SaucedCarts = {
         safeIsCart = function(item) return item.cart == true end,
         getCartData = function(item) return w.types[item:getFullType()] end,
@@ -50,7 +59,8 @@ local function setup(server, active, client)
     getGameTime = function() return {getRealworldSecondsSinceLastUpdate = function() return w.dt end} end
     getOnlinePlayers = function() return {size = function() return #w.online end, get = function(_, i) return w.online[i + 1] end} end
     Events = {}
-    for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnMainMenuEnter", "OnTick"}) do
+    for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnMainMenuEnter", "OnTick",
+        "OnDisconnect", "OnClientCommand", "OnServerCommand"}) do
         w.events[name] = {}
         Events[name] = {Add = function(fn) w.events[name][#w.events[name] + 1] = fn end}
     end
@@ -69,6 +79,7 @@ local function setup(server, active, client)
         function p:isRunning() return self.running end
         function p:isSprinting() return self.sprinting end
         function p:isLocalPlayer() return self.localPlayer end
+        function p:getOnlineID() return self.onlineID or 0 end
         function p:getCharacterActions()
             return {size = function() return self.actions end, get = function(_, index) assert(index == 0); return self.action end}
         end
@@ -93,7 +104,10 @@ local function setup(server, active, client)
         return p
     end
     function w.tick(p, count)
-        for _ = 1, count or 1 do w.fire("OnPlayerUpdate", p) end
+        for _ = 1, count or 1 do
+            w.now = w.now + w.dt * 1000
+            w.fire("OnPlayerUpdate", p)
+        end
     end
     dofile(source)
     return w
@@ -121,11 +135,80 @@ for _ = 1, 10 do startup.fire("OnTick") end
 assert(observer.vars.ToolkitCartMotion, "disconnected callback continued querying remote avatars")
 print("PASS cart motion: menu preload registers native snapshots and enables remote visuals after Host connects")
 
+do
+    local trial = setup(false, true, true)
+    trial.serverSupport = nil
+    local actor = trial.player()
+    actor:equip(50)
+    trial.tick(actor)
+    local request = trial.requests[1]
+    assert(request and not actor.vars.ToolkitCartMotion and actor.normal == 1, "pending peer changed native controls")
+    trial.tick(actor, 10)
+    assert(#trial.requests == 1, "pending peer retried every frame")
+    trial.fire("OnServerCommand", "PZSTCartMotion", "MovementV1",
+        {actor = 1, serial = request.serial, supported = true})
+    trial.tick(actor)
+    assert(not actor.vars.ToolkitCartMotion, "another player's acknowledgement granted control")
+    request.supported = true
+    trial.fire("OnServerCommand", "PZSTCartMotion", "MovementV1", request)
+    trial.tick(actor)
+    assert(actor.vars.ToolkitCartMotion and actor.normal < 1, "compatible peer left native controls active")
+    trial.fire("OnDisconnect")
+    trial.tick(actor)
+    trial.fire("OnServerCommand", "PZSTCartMotion", "MovementV1", request)
+    trial.tick(actor)
+    assert(#trial.requests == 2 and not actor.vars.ToolkitCartMotion and actor.normal == 1,
+        "disconnect kept steering or admitted an acknowledgement from the prior session")
+    trial.requests[2].supported = false
+    trial.fire("OnServerCommand", "PZSTCartMotion", "MovementV1", trial.requests[2])
+    trial.tick(actor, 240)
+    assert(#trial.requests == 2 and not actor.vars.ToolkitCartMotion and actor.normal == 1,
+        "peer without the patches changed movement or received repeated queries")
+    trial.mp = false
+    trial.client = false
+    trial.tick(actor)
+    assert(actor.vars.ToolkitCartMotion and actor.normal < 1, "network mismatch disabled SP")
+    trial.sp = false
+    trial.tick(actor)
+    assert(not actor.vars.ToolkitCartMotion and actor.normal == 1, "missing motion patches left Lua steering active")
+    trial.client = true
+    actor.localPlayer = false
+    trial.remote = false
+    trial.tick(actor)
+    assert(not actor.vars.ToolkitCartMotion, "observer played custom movement without a fresh pose")
+    trial.remote = true
+    trial.tick(actor)
+    assert(actor.vars.ToolkitCartMotion, "observer failed to react to a usable pose")
+end
+print("PASS cart motion: Host negotiation, native fallback, session reset and remote pose readiness")
+
+do
+    local trial = setup(true, true)
+    local actor, reply = trial.player(), nil
+    getPlayerByOnlineID = function(id) if id == actor:getOnlineID() then return actor end end
+    sendServerCommand = function(recipient, module, command, args)
+        assert(recipient == actor and module == "PZSTCartMotion" and command == "MovementV1")
+        reply = args
+    end
+    dofile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/server/000ToolkitCartMotionProtocol.lua")
+    trial.fire("OnClientCommand", "PZSTCartMotion", "MovementV1", actor, {serial = 1.5})
+    assert(reply == nil, "malformed request was acknowledged")
+    trial.fire("OnClientCommand", "PZSTCartMotion", "MovementV1", trial.player(), {serial = 3})
+    assert(reply == nil, "non-matching native actor was acknowledged")
+    trial.fire("OnClientCommand", "PZSTCartMotion", "MovementV1", actor, {serial = 3, actor = 41})
+    assert(reply and reply.actor == 0 and reply.serial == 3 and reply.supported)
+    toolkitCartMotionSupported = nil
+    trial.fire("OnClientCommand", "PZSTCartMotion", "MovementV1", actor, {serial = 4})
+    assert(reply and reply.serial == 4 and reply.supported == false)
+end
+print("PASS cart motion: server reports only its own support to the native sender")
+
 -- The authored lateral gate is exact-type, locally derived, and cleared with its visual owner.
 for _, localPlayer in ipairs({true, false}) do
     local trial = setup(false, true, true)
     local actor = trial.player(); actor.localPlayer = localPlayer
     local held = actor:equip()
+    if localPlayer then trial.tick(actor) end
     for _, kind in ipairs({"SaucedWheelbarrow.WheelbarrowWood", "SaucedWheelbarrow.WheelbarrowMetal", "SaucedCarts.ShoppingCart"}) do
         held.fullType = kind
         assert(ToolkitCartRefreshVisual(actor) == held)
@@ -140,8 +223,9 @@ for _, localPlayer in ipairs({true, false}) do
     assert(actor.vars.ToolkitCartWoodPivot == false)
     actor:equip(); ToolkitCartRefreshVisual(actor); trial.fire("OnMainMenuEnter")
     assert(actor.vars.ToolkitCartWoodPivot == false)
-    assert(not trial.synced.ToolkitCartWoodPivot and trial.sends == 0,
-        "local exact-type gate added network traffic")
+    assert(not trial.synced.ToolkitCartWoodPivot and trial.sends == 0
+        and #trial.requests == (localPlayer and 1 or 0),
+        "pivot refresh added network traffic beyond the owner's capability check")
 end
 print("PASS cart motion: exact local/remote wooden pivot gate clears on cart change, drop, death and menu without syncing")
 
@@ -390,4 +474,6 @@ for _, kind in ipairs({"SaucedWheelbarrow.WheelbarrowWood", "SaucedWheelbarrow.W
 end
 print("PASS cart motion: " .. injuryCases .. " signed injury/type/owner/capability cases preserve identity, healing and native ownership")
 toolkitCartInjurySupported = nil
+toolkitCartMotionSupported = nil
+toolkitCartRemoteMotionReady = nil
 require = originalRequire

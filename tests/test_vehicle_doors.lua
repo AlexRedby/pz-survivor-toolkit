@@ -113,9 +113,12 @@ ISEnterVehicle.waitToStart = function(self)
     if self.previousWait then return true end
     return inheritedEnterWait(self)
 end
-local modulePath = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDoors.lua'
-assert(loadfile(modulePath))()
+local modules = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'
+local previousEnterWait = ISEnterVehicle.waitToStart
+assert(loadfile(modules .. 'VehicleDoors.lua'))()
 for _, fn in ipairs(starts) do fn() end
+assert(ISEnterVehicle.waitToStart == previousEnterWait and ISExitVehicle.waitToStart == inheritedExitWait,
+    'seated door controls must not install entry or exit handlers')
 local api = assert(PZSurvivorToolkit.VehicleDoors)
 local wrappedMenu = ISVehicleMenu.showRadialMenu
 for _, fn in ipairs(starts) do fn() end
@@ -207,6 +210,15 @@ print('Vehicle door native contracts passed: radial lifecycle, target validation
 if TestCoverage then TestCoverage('source-contract','passed')end
 
 -- Read-only animated door admission composes with existing native/mod waits.
+local startCount = #starts
+assert(loadfile(modules .. 'VehicleDoorTransitions.lua'))()
+assert(#starts == startCount + 1, 'door transitions register their own startup callback')
+starts[#starts]()
+assert(ISVehicleMenu.showRadialMenu == wrappedMenu, 'door transitions leave the installed radial menu alone')
+local enterWait, exitWait = ISEnterVehicle.waitToStart, ISExitVehicle.waitToStart
+starts[#starts]()
+assert(ISEnterVehicle.waitToStart == enterWait and ISExitVehicle.waitToStart == exitWait,
+    'repeated game start must not stack transition wrappers')
 local now, progress, probeCalls = 0, .1, 0
 getTimestampMs = function() return now end
 function character:isAiming() return false end

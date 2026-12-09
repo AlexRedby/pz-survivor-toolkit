@@ -125,9 +125,15 @@ local function fixture(class, realistic)
     local door = {open = true, isOpen = function(self) return self.open end}
     local part = {door = door, item = {}, getDoor = function(self) return self.door end,
         getInventoryItem = function(self) return self.item end}
-    local vehicle = {seat = class == YourDashPassengerDashboard and 1 or 0, part = part,
-        getSeat = function(self) return self.seat end,
-        getPassengerDoor = function(self, seat) if seat == self.seat then return self.part end end}
+    local vehicle = {seat = class == YourDashPassengerDashboard and 1 or 0, part = part, seatReads = 0, doorReads = 0,
+        getSeat = function(self)
+            self.seatReads = self.seatReads + 1
+            return self.seat
+        end,
+        getPassengerDoor = function(self, seat)
+            self.doorReads = self.doorReads + 1
+            if seat == self.seat then return self.part end
+        end}
     local character = {vehicle = vehicle, getVehicle = function(self) return self.vehicle end,
         isDead = function(self) return self.dead == true end}
     ISTimedActionQueue.queues[character] = {queue = {}}
@@ -222,7 +228,12 @@ for _, spec in ipairs({{ISVehicleDashboard, false}, {ISVehicleDashboard, true}, 
     assert(not overlap(button, dash.backgroundTex) and (not side or not overlap(button, side))
         and (not sleep or not overlap(button, sleep)), 'control must not cover native panel or existing shortcuts')
     local width, x, y = dash.width, button.x, button.y
-    for _ = 1, 4 do frame(dash) end
+    for _ = 1, 4 do
+        local seatReads, doorReads = vehicle.seatReads, vehicle.doorReads
+        frame(dash)
+        assert(vehicle.seatReads == seatReads + 1 and vehicle.doorReads == doorReads + 1,
+            'one occupied-door lookup supplies visibility and enablement')
+    end
     assert(buttonChildren(dash) == 1 and dash.width == width and button.x == x and button.y == y,
         'repeated frame/layout updates must reuse one control without geometry drift')
     assert(button.x + button.width <= dash.width and button.y >= dash.backgroundTex.y,
@@ -270,7 +281,10 @@ for _, spec in ipairs({{ISVehicleDashboard, false}, {ISVehicleDashboard, true}, 
     -- A click after a seat/door replacement uses the live installed part.
     local replacement = {getDoor = function() return door end, getInventoryItem = function() return {} end}
     vehicle.part = replacement
+    local seatReads, doorReads = vehicle.seatReads, vehicle.doorReads
     Dashboard.click(dash)
+    assert(vehicle.seatReads == seatReads + 1 and vehicle.doorReads == doorReads + 1,
+        'the click must resolve the live door once')
     assert(queued[#queued].part == replacement, 'dashboard callback must resolve current door instead of caching its part')
     ISTimedActionQueue.queues[character].queue = {}; vehicle.part = part
 

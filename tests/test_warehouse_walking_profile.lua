@@ -10,7 +10,7 @@ for i=1,2 do pages[i]=setmetatable({inventoryPane=setmetatable({refreshContainer
 function getPlayerInventory()return pages[1]end
 function getPlayerLoot()return pages[2]end
 for _,name in ipairs({'BetterContainers/Nested','BetterContainers/Proximity','BetterContainers/_Options',
- 'PZSurvivorToolkit/InventoryRows','PZSurvivorToolkit/InventoryRefresh',
+ 'PZSurvivorToolkit/InventoryRefresh',
  'PZSurvivorToolkit/InventorySearch','PZSurvivorToolkit/InventoryCategoryGroups','PZSurvivorToolkit/InventoryOrder',
  'PZSurvivorToolkit/InventoryDetailSort','PZSurvivorToolkit/ItemCategoryRules','PZSurvivorToolkit/ItemCategories',
  'PZSurvivorToolkit/ItemRetention','PZSurvivorToolkit/ItemTagProperties','PZSurvivorToolkit/PlantingTags',
@@ -20,6 +20,11 @@ for _,name in ipairs({'BetterContainers/Nested','BetterContainers/Proximity','Be
  'PZSurvivorToolkit/ItemCookingStates','PZSurvivorToolkit/ItemDisassemblyTags','PZSurvivorToolkit/ItemMediaTags',
  'PZSurvivorToolkit/TagCustomization','PZSurvivorToolkit/ItemRecipeCatalog'})do
  local module={consume=function()end};modules[name]=module;package.preload[name]=function()return module end
+end
+for _,name in ipairs({'InventoryRows','InventorySelection'})do
+ package.preload['PZSurvivorToolkit/'..name]=function()
+  return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'..name..'.lua')
+ end
 end
 -- Execute the real side-effect module: it publishes Toolkit.InventoryFilter,
 -- registers its installer and returns nil; stock require then returns true.

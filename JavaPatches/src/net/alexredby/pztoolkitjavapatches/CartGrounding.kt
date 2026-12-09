@@ -452,9 +452,9 @@ internal object CartGrounding {
         if (Main.CART_TRANSITION_SUPPORTED) CartImpactPose.render(slot)
         CartWheelSpin.prepare(slot, Double.NaN)
         CartShoppingWheels.clear(slot)
-        if (CartTransition.render(slot)) return
+        if (Main.CART_TRANSITION_SUPPORTED && CartTransition.render(slot)) return
         val player = slot.character as? IsoPlayer ?: return
-        val handoff = CartTransition.pickupHandoff(player)
+        val handoff = Main.CART_TRANSITION_SUPPORTED && CartTransition.pickupHandoff(player)
         if (!handoff && !CartMotionSync.visualEnabled(player) && !heldPresentationReady(player))
             return
         val expected = resolvedModel(player.getPrimaryHandItem()) ?: return

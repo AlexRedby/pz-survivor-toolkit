@@ -1,3 +1,44 @@
+# Game code refactoring
+
+## Inventory selections
+
+- [ ] Share ordered traversal of selected inventory rows across `InventoryTransferProtection`, `ItemTagEditor`, `ContextMenus` and Wishlist's inventory menu. Centralize which entries are physical members. Keep each caller's admission checks, deduplication, type aggregation and transfer intent. Verify direct items, separators, repeated references, native headers and CleanUI's explicit first-item index.
+
+## Shared container appearance
+
+- [ ] Read only appearance fields during inventory refresh. `ContainerGroupAppearance` asks `ContainerGroups.resolve` to copy a group's routing configuration and tag rule to get its name or appearance. Give both the Better Containers hook and native button refresh a narrow read path. Keep returned appearance data detached from the group store. Verify group renames, unlinked or missing groups, native fallback names and isolation from edits to returned data.
+
+## Save-file I/O and recovery
+
+- [ ] Fix unreadable-file handling in `ModOptionsStorage` and share the native Lua file open/close handling with `TextFile` and Wishlist `Service`. B42.22.2 `cacheFileExists` already resolves under `cache/Lua`, but the Mod Options recovery adds `Lua/` again and can treat an existing unreadable file as empty. Keep each store's format, size limits, overwrite/append rules and recovery policy. Verify missing versus unreadable files, read/write/close failures, sealed recovery and older snapshots.
+
+## Item classification
+
+- [ ] Remove unused script-classification helpers together. `ItemCategoryRules.getMediaBaseCategory` has no callers and owns the reverse lookup built at startup. `ItemTags.matchesScriptRule` has only fixture callers and keeps a separate possible-state matcher. Retire its direct fixture expectations while keeping coverage for live rules, script tag choices and forward VHS/CD category refinement.
+
+## Multiplayer item metadata
+
+- [ ] Give tag edit requests a terminal outcome when the server result is missing. `TagCustomizationClient` retains callbacks until a `Result` arrives, leaving both tag editors in Saving even if `State` arrives. Release the request and retained editor on timeout or player replacement, keep the draft, and refresh authoritative state. Verify lost and late results, world exit and normal accepted, rejected and conflict replies. A refresh must never replay a write.
+- [ ] Notify inventory views once after applying a tag `State` packet. `TagCustomization.receive` announces the catalog before `TagCustomizationClient` applies item deltas and announces the same packet again. Keep catalog-only notifications and accept the first delta for an unrelated item from an older catalog revision. Verify one refresh per applicable packet and that listeners see both changes together.
+- [ ] Give item metadata revision and replay records an explicit lifetime. `TagCustomizationClient`, `TagCustomizationAuthority` and `ItemRetentionAuthority` rely on weak keys for item or player records, but Kahlua retains those keys. Tie records to the current object or actor session, and verify that replaced items, reconnects and late packets preserve ordering and replay rejection while retired objects can be released.
+
+## Medicine indicators
+
+- [ ] Stop `MedicineMoodles` from visiting already neutral indicators on every update while their options are disabled. Sample the player and settings once for presentation and polling, and neutralize indicators when disabling their option. Keep the framework's player registration. Verify both options independently, live toggling, player replacement and Host polling after death or disablement.
+
+## Vehicle dashboard radio
+
+- [ ] Update RealisticDash's displayed and shared radio source after observing the expected media change. `ZZToolkitVehicleRadioMedia` changes the source and title when the menu submits insertion or removal, before the native action can accept or reject it. Preserve manual source changes and the unknown-version fallback. Extend `dashboard-radio-media` to check the display and shared source after successful and interrupted insertion or ejection in SP and Host.
+
+## Native compatibility patches
+
+- [ ] Share the `ItemStatsPacket` version check and typed field binding used by `ItemStatsChargeLogic` and `ItemStatsDefaultLogic`. Keep charge restoration's extra `DrainableComboItem` gate and each correction's independent field checks. Run `ItemStatsChecks` against the supported packet and verify each correction stays disabled when its own bindings are unavailable.
+- [ ] Share the compiler load-scope and reader replay code used by `CleanUIFoodAge` and `VehicleSalvageSandbox`. Both attach to `RunLua` and `loadis` and separately maintain nested scopes, one-use input claims and reader fallback. Keep each patch's source owner, hashes, byte limit and revalidation rules. Verify nested unrelated loads, failed reads, unknown files, and both reviewed outputs with the existing checks.
+
+## Cart movement and pose math
+
+- [ ] Consolidate duplicated movement calculations in the cart runtime. In `CartGrip`, share the shoulder reach and clavicle calculation between the grip solver and the injury probe, keeping the probe free of bone writes and preserving both-hand commit. In `CartFootprint`, share wall-contact rounding between `contactRounded` and `slide`, with their respective inward limits. Verify injury reach and wood/metal transitions, and run diagonal-wall contact and steering checks.
+
 # Build checks
 
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.

@@ -1,5 +1,5 @@
 local InventoryClasses = require "PZSurvivorToolkit/InventoryClasses"
-local Rows = require "PZSurvivorToolkit/InventoryRows"
+local Selection = require "PZSurvivorToolkit/InventorySelection"
 local Membership = require "PZSurvivorToolkit/InventoryMembership"
 local Categories = require "PZSurvivorToolkit/ItemCategories"
 local Search = require "PZSurvivorToolkit/InventorySearch"
@@ -293,38 +293,22 @@ local function updateButton(pane)
         or {r = 0.94, g = 0.90, b = 0.83, a = 1}
 end
 
+function Filter.beforeRefresh(pane, class)
+    if not patched[class] then return end
+    local membership = transferMembership
+    while membership do
+        membership.index = {}
+        membership.categories = {}
+        membership = membership.parent
+    end
+    pane.toolkitFilterItems, pane.toolkitFilterSourceRows = nil, nil
+end
+
 local function install(class)
     if not class or patched[class] then return end
     patched[class] = true
-    local refresh = class.refreshContainer
-    class.refreshContainer = function(self, ...)
-        local membership = transferMembership
-        while membership do
-            membership.index = {}
-            membership.categories = {}
-            membership = membership.parent
-        end
-        self.toolkitFilterItems, self.toolkitFilterSourceRows = nil, nil
-        return refresh(self, ...)
-    end
-    local restore, prerender, transfer = class.restoreSelection, class.prerender, class.transferItemsByWeight
-    class.restoreSelection = function(self, selected)
-        local saved = applyFilter(self, selected) or selected
-        local result = restore(self, saved)
-        -- Keep mod ordering/filter hooks, then publish indices for the final view.
-        if self.mode == "details" then
-            local hasSelection = false
-            for key, value in pairs(saved) do
-                if key == "_cleanUISelectedGroups" then
-                    for _ in pairs(value) do hasSelection = true; break end
-                else hasSelection = true end
-                if hasSelection then break end
-            end
-            if hasSelection then Rows.restoreSelection(self, saved)
-            else table.wipe(self.selected) end
-        end
-        return result
-    end
+    Selection.setFilter(class, applyFilter)
+    local prerender, transfer = class.prerender, class.transferItemsByWeight
     class.prerender = function(self, ...)
         local enabled, filtersEnabled = Tags.enabled(), Toolkit.Settings.inventoryFilters()
         if self.toolkitTagsEnabled ~= enabled or self.toolkitFiltersEnabled ~= filtersEnabled then

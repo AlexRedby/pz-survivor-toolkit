@@ -5,6 +5,7 @@ require "Entity/ISEntityUI"
 require "Entity/TimedActions/ISHandcraftAction"
 require "ISUI/ISCraftingUI"
 local CraftLoans = require "PZSurvivorToolkit/ActionQueueCraftLoans"
+local WindowClose = require "PZSurvivorToolkit/CraftWindowClose"
 
 local Recipes = {}
 PZSurvivorToolkit.CraftChainRecipes = Recipes
@@ -108,18 +109,6 @@ local function hookPicker(class, name)
     hooked[class][name] = wrapped
 end
 
-local function hookClose(class, method, neat)
-    if not class or not class[method] then return end
-    hooked[class] = hooked[class] or {}
-    if hooked[class][method] == class[method] then return end
-    local original = class[method]
-    local wrapped = function(self, ...)
-        release(neat and self.HandCraftPanel or self)
-        return original(self, ...)
-    end
-    class[method], hooked[class][method] = wrapped, wrapped
-end
-
 function Recipes.install()
     -- Native reloadScripts can refill the same manager/list with the same count.
     -- Invalidate before delegation, including failed reload attempts.
@@ -135,9 +124,7 @@ function Recipes.install()
     hookPicker(ISCraftInventoryPanel, "onListItemClicked")
     hookPicker(NC_InputSwitch_Panel, "onItemSelected")
     hookPicker(NC_InputSwitch_Panel, "onItemGroupDoubleClick")
-    hookClose(ISHandCraftPanel, "OnCloseWindow")
-    hookClose(NC_HandcraftWindow, "close", true)
-    hookClose(NC_EntityWindow, "close", true)
+    WindowClose.before(release)
 end
 
 local function integer(value)

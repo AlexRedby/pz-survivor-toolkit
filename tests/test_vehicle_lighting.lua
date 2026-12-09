@@ -1,6 +1,11 @@
 local events, opts = {}, {}
 Events = setmetatable({}, {__index=function(t,k)
- local e={Add=function(fn) events[k]=fn end};rawset(t,k,e);return e
+ local e={listeners={}}
+ function e.Add(fn) e.listeners[#e.listeners+1]=fn;events[k]=fn end
+ function e.Remove(fn)
+  for i=#e.listeners,1,-1 do if e.listeners[i]==fn then table.remove(e.listeners,i) end end
+ end
+ rawset(t,k,e);return e
 end})
 local options={addTitle=function() end}
 function options:addTickBox(id,_,value)
@@ -15,7 +20,21 @@ end
 PZSurvivorToolkit={}
 PZAPI={ModOptions={getOptions=function() return options end}}
 local originData=dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleLampOrigins.lua')
-require=function(name) if name=='PZSurvivorToolkit/VehicleLampOrigins' then return originData end end
+local modules={['PZSurvivorToolkit/VehicleLampOrigins']=originData}
+local function fixtureRequire(name)
+ if name=='PZSurvivorToolkit/Settings' then return end
+ if name=='ReverseDriveLights/ReverseDriveLightsShared' then
+  assert(getActivatedMods():contains('ReverseDriveLights'),'absent mod must not be required')
+  return
+ end
+ if modules[name]~=nil then return modules[name] end
+ assert(name=='PZSurvivorToolkit/VehicleBeamIntegration' or name=='PZSurvivorToolkit/VehicleLampGeometry',
+  'unexpected module: '..name)
+ local result=dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua')
+ modules[name]=result==nil and true or result
+ return modules[name]
+end
+require=fixtureRequire
 getText=function(k) return k end
 getActivatedMods=function() return {contains=function() return true end} end
 ReverseDriveLights={REVERSE_DISTANCE=36,REVERSE_INTENSITY=1,Client={players={}}}
@@ -151,11 +170,18 @@ end
 -- The spill feature has no mandatory dependency on Reverse Drive Lights.
 L.clear()
 getActivatedMods=function() return {contains=function() return false end} end
-require=function(name) if name=='PZSurvivorToolkit/VehicleLampOrigins' then return originData end;assert(name=='PZSurvivorToolkit/Settings','absent mod must not be required') end
+ReverseDriveLights.Client.players[0]={vehicle=Vehicle}
 dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleLighting.lua')
-PZSurvivorToolkit.VehicleLighting.update();assert(count==4)
+PZSurvivorToolkit.VehicleLighting.update()
+assert(count==4 and PZSurvivorToolkit.VehicleLighting.states[Vehicle].lights.rearLeft.radius==2,
+ 'inactive RDL globals do not claim reverse spill')
 PZSurvivorToolkit.VehicleLighting.clear();assert(count==0)
+ReverseDriveLights.Client.players[0]=nil
 print('PASS vehicle spill without Reverse Drive Lights')
+
+-- Reusing require's module cache must still create options for the current setup.
+getActivatedMods=function() return {contains=function() return true end} end
+dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleLighting.lua')
 
 -- Shape changes preserve raw power, colour/activation and condition scaling.
 local current=PZSurvivorToolkit.VehicleLighting
@@ -175,6 +201,7 @@ for id,part in pairs(bulbs) do
  l.getIntensity=function() return l.rawIntensity end
  l.getFocusing=function() return 100 end
  part.createSpotLight=function(self,x,y,range,power,dot)
+  self.spotCalls=(self.spotCalls or 0)+1
   self.light.rawDistance=range;self.light.rawIntensity=power
   self.light.x=x;self.light.y=y;self.light.dot=dot
  end
@@ -203,27 +230,51 @@ assert(fl.y==2,'unsupported mesh rotation retains upstream origin')
 Vehicle.rotate=vec(0,0,0)
 -- Reverse white origins are applied only while RDL owns the actual reverse state.
 local rear=bulbs.HeadlightRearLeft
-ReverseDriveLights.Client.onPlayerUpdate=function()
- if ReverseDriveLights.Client.players[0] then rear:createSpotLight(.5,-1.6,12,.3,.75)
- else rear:createSpotLight(.5,-1.6,3,.2,.75) end
+local reverseCalls=0
+ReverseDriveLights.Client.onPlayerUpdate=function(player)
+ reverseCalls=reverseCalls+1
+ local index=player:getPlayerNum()
+ if player.reversing then
+  ReverseDriveLights.Client.players[index]={vehicle=Vehicle,parts={[rear]=true}}
+  rear:createSpotLight(.5,-1.6,12,.3,.75)
+ else
+  ReverseDriveLights.Client.players[index]=nil
+  rear:createSpotLight(.5,-1.6,3,.2,.75)
+ end
 end
-Events.OnPlayerUpdate.Remove=function() end
-L.installBeamHooks()
-local driver={isLocalPlayer=function() return true end,getPlayerNum=function() return 0 end}
-ReverseDriveLights.Client.players[0]={vehicle=Vehicle,parts={[rear]=true}}
+Events.OnPlayerUpdate.Add(ReverseDriveLights.Client.onPlayerUpdate)
+current.refreshBeams()
+local frontHook,reverseHook=NepHBO7.UpdateLights,ReverseDriveLights.Client.onPlayerUpdate
+local beforeCalls,beforeSpots=originalCalls,bulbs.HeadlightLeft.spotCalls
+current.refreshBeams();current.refreshBeams()
+assert(NepHBO7.UpdateLights==frontHook and ReverseDriveLights.Client.onPlayerUpdate==reverseHook,
+ 'normal refresh must preserve the installed callbacks')
+assert(#Events.OnPlayerUpdate.listeners==1 and Events.OnPlayerUpdate.listeners[1]==reverseHook,
+ 'RDL callback registration must have a single owner')
+assert(originalCalls==beforeCalls+2 and bulbs.HeadlightLeft.spotCalls==beforeSpots+4 and reverseCalls==0,
+ 'refresh calls each front constructor and shape once without invoking RDL')
+local driver={reversing=true,isLocalPlayer=function() return true end,getPlayerNum=function() return 0 end}
+opts.VehicleLightSpill.value=1;current.update()
 ReverseDriveLights.Client.onPlayerUpdate(driver)
-local _,_,_,rx,rz=L.lampOrigin(Vehicle,'HeadlightRearLeft')
+local _,_,_,rx,rz=current.lampOrigin(Vehicle,'HeadlightRearLeft')
 close(rear.light.x,rx);close(rear.light.y,rz)
-assert(rear.light.rawDistance==12 and rear.light.rawIntensity==.3)
-ReverseDriveLights.Client.players[0]=nil;ReverseDriveLights.Client.onPlayerUpdate(driver)
+assert(rear.light.rawDistance==12 and rear.light.rawIntensity==.3 and count==0,
+ 'RDL callback geometry remains active with spill off')
+opts.VehicleLightSpill.value=3;current.update()
+assert(current.states[Vehicle].lights.rearLeft.radius==3,'spill reads the callback-owned reverse state')
+driver.reversing=false;ReverseDriveLights.Client.onPlayerUpdate(driver);current.update()
 assert(rear.light.y==-1.6 and rear.light.rawDistance==3,'native red tail restoration remains owned by RDL')
+assert(current.states[Vehicle].lights.rearLeft.radius==2 and reverseCalls==2,
+ 'RDL restoration removes reverse spill on the next live read')
+ReverseDriveLights.Client.players[0]={vehicle=Vehicle,parts={[rear]=true}};current.update()
+assert(current.states[Vehicle].lights.rearLeft.radius==3,'external live RDL state is read without a callback')
+ReverseDriveLights.Client.players[0]=nil;current.update()
+assert(current.states[Vehicle].lights.rearLeft.radius==2,'disappearing live RDL state must not remain cached')
 print('PASS mesh lamp origins: asymmetric geometry, loaded scale/offset, normalized coordinates, model changes and reverse restoration')
 
 -- VVA exposes lamps as separate rigid/animated submodels. Its shell name alone
 -- does not qualify a changed lamp or a closed/missing popup assembly.
 do
- -- The earlier optional-RDL reload installed an old module's wrapper as well.
- NepHBO7.UpdateLights=current.frontHook
  local oldName, oldScale, oldOffset = Vehicle.modelName, Vehicle.scale, Vehicle.modelOffset
  Vehicle.modelName='VVA_Vehicles_Sport';Vehicle.scale=1.82;Vehicle.modelOffset=vec(0,.2473*1.82,0)
  local profile=originData[Vehicle.modelName]
@@ -279,14 +330,20 @@ do
  p.getVehicle=function() return driving end
  opts.VehicleLightSpill.value=1;opts.VehicleBeamShape.value=true
  current.clear();local before=originalCalls
- current.update();assert(originalCalls==before+1,'new open assembly must refresh actual cone')
- local cached=current.popupStates[Vehicle]
+ opts.VehicleReverseLight.value=1;current.update()
+ assert(originalCalls==before+1 and count==0,'new open assembly must refresh actual cone with spill off')
+ assert(ReverseDriveLights.REVERSE_DISTANCE==8 and ReverseDriveLights.REVERSE_INTENSITY==.2,
+  'reverse profile remains independently configurable with spill off')
+ opts.VehicleReverseLight.value=2;current.update()
+ assert(ReverseDriveLights.REVERSE_DISTANCE==12 and ReverseDriveLights.REVERSE_INTENSITY==.3,
+  'reverse profile changes apply while spill stays off')
  before=originalCalls;current.update()
- assert(originalCalls==before and current.popupStates[Vehicle]==cached,'disabled spill must retain stable popup witness without allocation')
+ assert(originalCalls==before,'disabled spill must retain a stable popup witness')
  opened=false;current.update();assert(fl.y==2,'closing popup restores upstream constructor')
  before=originalCalls;current.update();assert(originalCalls==before,'unchanged closed popup is stable')
  opened=true;current.update();assert(fl.y~=2,'door-open transition refreshes the raised origin')
- driving=nil;current.update();assert(next(current.popupStates)==nil,'leaving discards local popup witness')
+ driving=nil;before=originalCalls;current.update()
+ assert(originalCalls==before,'leaving does not refresh an unoccupied popup')
  driving=Vehicle;before=originalCalls;current.update();assert(originalCalls==before+1,'reentering rechecks popup geometry')
  opts.VehicleBeamShape.value=false;current.update();assert(fl.y==2,'shape-off restores upstream with spill disabled')
  opts.VehicleBeamShape.value=true;current.update();assert(fl.y~=2,'shape-on requalifies popup geometry')
