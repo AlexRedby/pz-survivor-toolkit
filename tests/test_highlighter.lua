@@ -1,5 +1,6 @@
 -- Behavioural tests: the world and UI are doubles, not an in-game render test.
-local client = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/"
+local luaRoot = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/"
+local client = luaRoot .. "client/"
 local count = 0
 
 local function equal(actual, expected, message)
@@ -91,6 +92,7 @@ local function setup(savedFile, mediaActive, medicineActive, navigatorActive, ex
         if name == "PZSurvivorToolkit" then return end
         if name == "ISUI/ISButton" then assert(ISButton); return end
         if name == "ISUI/ISContextMenu" then return end
+        if name == "PZSurvivorToolkit/SourceProof" then return dofile(luaRoot .. "shared/" .. name .. ".lua") end
         if name == "PZAPI/ModOptions" then
             if NativeModOptionsSource then
                 assert(loadstring(NativeModOptionsSource))()

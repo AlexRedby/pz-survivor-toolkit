@@ -1,9 +1,5 @@
 # Game code refactoring
 
-## Medicine indicators
-
-- [ ] Stop `MedicineMoodles` from visiting already neutral indicators on every update while their options are disabled. Sample the player and settings once for presentation and polling, and neutralize indicators when disabling their option. Keep the framework's player registration. Verify both options independently, live toggling, player replacement and Host polling after death or disablement.
-
 ## Vehicle dashboard radio
 
 - [ ] Update RealisticDash's displayed and shared radio source after observing the expected media change. `ZZToolkitVehicleRadioMedia` changes the source and title when the menu submits insertion or removal, before the native action can accept or reject it. Preserve manual source changes and the unknown-version fallback. Extend `dashboard-radio-media` to check the display and shared source after successful and interrupted insertion or ejection in SP and Host.

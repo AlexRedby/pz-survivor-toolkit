@@ -115,8 +115,9 @@ check("missing, unsupported and invalid cooldown readings are unknown rather tha
     toolkitMedicineCooldown = function() return nil end
     assert(effects.capture(p).LemonGrassCooldown == false)
     toolkitMedicineCooldown = nativeCooldown
-    for _, invalid in ipairs({false, true, "3", -1, math.huge, -math.huge, 0 / 0, 1000000001}) do
-        p.raw.LemonGrassCooldown = invalid
+    local invalid = {false, true, "3", -1, math.huge, -math.huge, 0 / 0, 1000000001}
+    for index = 1, #invalid do
+        p.raw.LemonGrassCooldown = invalid[index]
         assert(effects.capture(p).LemonGrassCooldown == false)
     end
     p.raw.LemonGrassCooldown = 140
@@ -421,7 +422,7 @@ check("independent switches hide six medicine indicators and two native herb poo
     for name in pairs(scales) do assert(moodle(name):getLevel() == 0) end
     sync, herbs = true, true; poll(); receive(payload()); poll()
     Events.OnMainMenuEnter.fire()
-    assert(next(medicine.states) == nil)
+    for _ in pairs(medicine.states) do error("network state survived the menu") end
 end)
 check("split-screen slots retain their own player, nonce, and framework indicators", function()
     local other = player(1, 101); players[1] = other
@@ -448,6 +449,156 @@ check("single-player reads native effects directly without any network requests"
     near(moodle("Painkillers"):getValue(), 0.5)
     toolkitMedicineCooldown = nativeCooldown
     assert(#requests == sent)
+end)
+check("disabled groups stop framework lookups and presentation after neutralizing once", function()
+    local lookup = MF.getMoodle
+    local methods, counts, groups = {}, {}, {}
+    for name in pairs(scales) do
+        groups[medicine.names[name]] = (name == "BlackSage" or name == "CommonMallow") and "herbs" or "medicine"
+    end
+    local function visited(name, operation)
+        local group = groups[name]
+        if group then counts[group][operation] = counts[group][operation] + 1 end
+    end
+    local function reset()
+        counts = {medicine = {lookup = 0, presentation = 0}, herbs = {lookup = 0, presentation = 0}}
+    end
+    reset()
+    MF.getMoodle = function(name, ...)
+        visited(name, "lookup")
+        return lookup(name, ...)
+    end
+    for _, name in ipairs({"getValue", "getLevel", "getDescription", "setValue", "setDescription"}) do
+        local original = MF.ISMoodle[name]
+        methods[name] = original
+        MF.ISMoodle[name] = function(self, ...)
+            visited(self.name, "presentation")
+            return original(self, ...)
+        end
+    end
+    local function enabled(name)
+        if name == "BlackSage" or name == "CommonMallow" then return herbs end
+        return sync
+    end
+    server = false
+    for _, mode in ipairs({"sp", "host"}) do
+        client, sync, herbs = mode == "host", true, true
+        if client then Events.OnMainMenuEnter.fire(); poll(); receive(payload()) end
+        poll()
+        for _, switches in ipairs({{false, true}, {true, false}, {false, false}}) do
+            sync, herbs = switches[1], switches[2]
+            poll()
+            for name in pairs(scales) do
+                assert((moodle(name):getLevel() > 0) == enabled(name), "toggling must immediately neutralize the disabled group")
+            end
+            reset()
+            for _ = 1, 20 do poll() end
+            for group, isEnabled in pairs({medicine = sync, herbs = herbs}) do
+                local values = counts[group]
+                if isEnabled then
+                    assert(values.lookup > 0 and values.presentation > 0, "enabled indicators must keep refreshing")
+                else
+                    assert(values.lookup == 0 and values.presentation == 0,
+                        "already neutral disabled indicators must not visit the framework or presentation")
+                end
+            end
+            local values = client and medicine.states[0] and medicine.states[0].values or p.raw
+            local oldPain, oldSage = values.Painkillers, values.BlackSage
+            values.Painkillers, values.BlackSage = 1350, 1.75
+            poll()
+            near(moodle("Painkillers"):getValue(), sync and 0.25 or 0)
+            near(moodle("BlackSage"):getValue(), herbs and 0.25 or 0)
+            values.Painkillers, values.BlackSage = oldPain, oldSage
+            poll()
+        end
+    end
+    client = true
+    local sent = #requests
+    reset()
+    for _ = 1, 20 do now = now + 1000; poll() end
+    assert(#requests == sent, "disabled Host updates must not poll")
+    assert(counts.medicine.lookup == 0 and counts.herbs.lookup == 0
+        and counts.medicine.presentation == 0 and counts.herbs.presentation == 0)
+    MF.getMoodle = lookup
+    for name, original in pairs(methods) do MF.ISMoodle[name] = original end
+    client, sync, herbs = false, true, true
+    poll()
+end)
+check("presentation and Host polling share one actor and switch sample per update", function()
+    local actor, settings = {}, PZSurvivorToolkit.Settings
+    local medicineSetting, herbSetting = settings.medicineMoodleSync, settings.medicineHerbs
+    local reads
+    for _, name in ipairs({"isLocalPlayer", "isDead", "getPlayerNum"}) do
+        local original = p[name]
+        actor[name] = original
+        p[name] = function(self)
+            reads[name] = reads[name] + 1
+            return original(self)
+        end
+    end
+    settings.medicineMoodleSync = function() reads.medicine = reads.medicine + 1; return medicineSetting() end
+    settings.medicineHerbs = function() reads.herbs = reads.herbs + 1; return herbSetting() end
+    local function reset() reads = {isLocalPlayer = 0, isDead = 0, getPlayerNum = 0, medicine = 0, herbs = 0} end
+    for _, mode in ipairs({"sp", "host"}) do
+        client = mode == "host"
+        for _, switches in ipairs({{true, true}, {false, true}, {true, false}, {false, false}}) do
+            sync, herbs = switches[1], switches[2]
+            reset(); poll()
+            reset(); poll()
+            for name, count in pairs(reads) do assert(count == 1, name .. " must be sampled once per update, got " .. count) end
+        end
+    end
+    for name, original in pairs(actor) do p[name] = original end
+    settings.medicineMoodleSync, settings.medicineHerbs = medicineSetting, herbSetting
+    client, sync, herbs = false, true, true
+    poll()
+end)
+check("Host stops on disablement or death and late events preserve a replacement", function()
+    client, server, sync, herbs = true, false, true, true
+    Events.OnMainMenuEnter.fire()
+    poll(); receive(payload()); poll()
+    now = now + 1000; poll()
+    local oldState, late = medicine.states[0], payload()
+    local accepted = oldState.values
+    sync, herbs = false, false
+    receive(late)
+    assert(oldState.values == accepted, "a reply after disablement must not replace the accepted state")
+    poll()
+    assert(not medicine.states[0])
+    for name in pairs(scales) do assert(moodle(name):getLevel() == 0) end
+    local sent = #requests
+    now = now + 10000; poll(); receive(late)
+    assert(#requests == sent and not medicine.states[0], "disabled Host must stop polling and ignore late replies")
+    sync, herbs = true, true
+    poll()
+    assert(medicine.states[0].request ~= late.request)
+    receive(late)
+    assert(not medicine.states[0].values, "reenabling must require a fresh authoritative reply")
+    receive(payload()); poll()
+    now = now + 1000; poll()
+    oldState, late = medicine.states[0], payload()
+    accepted = oldState.values
+    p.dead = true
+    receive(late)
+    assert(oldState.values == accepted, "a reply after death must not replace the accepted state")
+    poll()
+    assert(not medicine.states[0])
+    for name in pairs(scales) do assert(moodle(name):getLevel() == 0) end
+    sent = #requests
+    now = now + 10000; poll(); receive(late)
+    assert(#requests == sent and not medicine.states[0], "dead Host must stop polling and ignore late replies")
+    Events.OnPlayerDeath.fire(p)
+    local previous = p
+    p = player(0, 103); players[0] = p
+    Events.OnCreatePlayer.fire(0)
+    poll()
+    receive(late)
+    assert(not medicine.states[0].values)
+    receive(payload()); poll()
+    local replacementState = medicine.states[0]
+    Events.OnPlayerDeath.fire(previous)
+    assert(medicine.states[0] == replacementState, "late death cleanup must not discard the replacement's Host state")
+    for name in pairs(scales) do assert(moodle(name).char == p and moodle(name):getLevel() > 0) end
 end)
 check("idle presentation skips hidden descriptions and disabled native capture", function()
     local capture, text = effects.capture, getText
