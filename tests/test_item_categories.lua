@@ -155,13 +155,19 @@ local function media(id, codes)
     return {getId=function() return id end,getLineCount=function() return #codes end,
         getLine=function(_,index) return {getCodes=function() return codes[index+1] end} end}
 end
-local tape=item(script('Base.VHS_Retail','Entertainment'))
-tape.media=media('recipe',{'BOR-1,RCP=MakeSushi'})
-Categories.prepareItem(tape);assert(tape.category=='entertainmentVideo_recipe')
-tape.media=media('skill',{'RCP=MakeSushi,CRP+1'})
-Categories.prepareItem(tape);assert(tape.category=='entertainmentVideo_experience','recipe displaced XP tape classification')
-tape.media=nil;Categories.prepareItem(tape);assert(tape.category=='entertainmentVideo','changed media binding stayed refined')
-assert(tape.source.category=='Entertainment')
+for fullType, base in pairs({
+    ['Base.VHS_Retail'] = 'entertainmentVideo',
+    ['Base.Disc_Retail'] = 'entertainmentAudio_cd',
+}) do
+    local carrier=item(script(fullType,'Entertainment'))
+    carrier.media=media('recipe',{'BOR-1,RCP=MakeSushi'})
+    assert(Categories.prepareItem(carrier)==base..'_recipe', 'recipe recording lost its category')
+    carrier.media=media('skill',{'RCP=MakeSushi,CRP+1'})
+    assert(Categories.prepareItem(carrier)==base..'_experience', 'recipe displaced XP media classification')
+    carrier.media=nil
+    assert(Categories.prepareItem(carrier)==base, 'changed media binding stayed refined')
+    assert(carrier.source.category=='Entertainment')
+end
 
 -- An existing vanilla-defaults preference preserves shipped categories while
 -- explicit saved assignments still take precedence. Filled fluids stay native.

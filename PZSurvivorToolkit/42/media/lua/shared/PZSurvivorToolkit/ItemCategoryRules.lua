@@ -850,13 +850,6 @@ local MEDIA_REFINEMENTS = {
     },
 }
 
-local MEDIA_CATEGORY_BASES = {}
-for base, refined in pairs(MEDIA_REFINEMENTS) do
-    MEDIA_CATEGORY_BASES[base] = base
-    MEDIA_CATEGORY_BASES[refined.experience] = base
-    MEDIA_CATEGORY_BASES[refined.recipe] = base
-end
-
 local MEDIA_STAT_CODES = {
     ANG = true, BOR = true, END = true, FAT = true, FIT = true,
     HUN = true, MOR = true, STS = true, PAN = true, SAN = true,
@@ -927,10 +920,6 @@ function Rules.refineMediaCategory(item, category)
     end
     local kind = mediaKind(media)
     return kind and refinements[kind] or nil
-end
-
-function Rules.getMediaBaseCategory(category)
-    return category and MEDIA_CATEGORY_BASES[category] or nil
 end
 
 function Rules.fluidCategory(item)

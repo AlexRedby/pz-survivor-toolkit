@@ -59,8 +59,6 @@ for _,case in ipairs(cases) do
     local definition, expected = case[1], case[2]
     assert(Tags.matches(Tags.forScriptItem(definition),{'edible'})==expected,definition.name..' script Eat')
     assert(Tags.matches(Tags.forItem(item(definition)),{'edible'})==expected,definition.name..' physical Eat')
-    assert(Tags.matchesScriptRule(definition,{include={'edible'},exclude={},mode='all'})==expected,
-        definition.name..' Eat filter preview')
 end
 local live = item(cases[1][1])
 live.menu='Smoke'

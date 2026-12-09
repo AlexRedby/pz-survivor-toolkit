@@ -96,7 +96,7 @@ else
 end
 
 
--- Consumers project one physical recording, or one possible recording, before manual overrides.
+-- Consumers project physical recorded content and keep script choices separate.
 local worldTags={}
 isClient=function() return false end
 ModData={getOrCreate=function() return worldTags end}
@@ -149,31 +149,30 @@ assert(not Tags.matches(preview,{'experience'}) and not Tags.matches(preview,{'r
     'script default claimed a particular recorded lesson')
 local choices=Tags.choices(preview)
 assert(Tags.matches(choices,{'experience','recipe'}),'carrier menu omitted possible lessons')
-assert(Tags.matchesScriptRule(definition,xpOnly) and Tags.matchesScriptRule(definition,recipeOnly),
-    'script preview omitted an actually available exclusive lesson')
-assert(not Tags.matchesScriptRule(definition,both) and not Tags.matchesScriptRule(definition,neither),
-    'preview combined different tapes or invented an unrecorded possibility')
-assert(Tags.matchesScriptRule(definition,rule({'experience','recipe'},nil,'any')),
-    'any-rule rejected available media effects')
+assert(Tags.matches(Tags.choicesForScriptItem(definition),{'experience','recipe'}),
+    'script catalog omitted possible recorded lessons')
 
 worldTags.types['fixture.recordingcarrier']={experience='remove'}
-assert(not Tags.matchesScriptRule(definition,rule({'experience'}))
-    and Tags.matchesScriptRule(definition,neither),
-    'hypothetical XP state overrode a manual removal')
+actual=physical(cases[2][1])
+assert(Tags.matchesRule(Tags.forItem(actual),neither),'recorded XP overrode a manual removal')
 worldTags.types['fixture.recordingcarrier'].recipe='add'
-assert(not Tags.matchesScriptRule(definition,both) and Tags.matchesScriptRule(definition,recipeOnly),
-    'hypothetical states overrode manual removal/addition')
+assert(Tags.matchesRule(Tags.forItem(actual),recipeOnly),
+    'recorded effects overrode manual removal/addition')
+assert(Tags.matchesRule(Tags.forScriptItem(definition),recipeOnly),
+    'script tags lost manual removal/addition')
 worldTags.types['fixture.recordingcarrier']={experience='add'}
-assert(Tags.matchesScriptRule(definition,both),'manual addition was applied before selecting a real recipe-only tape')
-actual=physical(cases[3][1]);actual.md={[Custom.FIELD]={experience='remove',recipe='remove'}}
+actual=physical(cases[3][1])
+assert(Tags.matchesRule(Tags.forItem(actual),both),'manual addition erased recorded recipe content')
+actual.md={[Custom.FIELD]={experience='remove',recipe='remove'}}
 assert(Tags.matchesRule(Tags.forItem(actual),neither),'instance removals failed to override type addition and content')
 worldTags.types={}
 
 registered={getAllMediaForCategory=function() return list({cases[1][1],cases[4][1]}) end}
-assert(Tags.matchesScriptRule(definition,both) and Tags.matchesScriptRule(definition,neither),
-    'replacement catalog lost actual both/neither combinations')
-assert(not Tags.matchesScriptRule(definition,xpOnly) and not Tags.matchesScriptRule(definition,recipeOnly),
-    'replacement catalog retained impossible exclusive states')
+local replacementStates=Tags.forScriptItem(definition).mediaStates
+assert(#replacementStates==2
+    and not replacementStates[1].experience and not replacementStates[1].recipe
+    and replacementStates[2].experience and replacementStates[2].recipe,
+    'script tags retained stale recording possibilities after catalog replacement')
 
 -- Snapshots carry explicit content but no live InventoryItem for native predicates.
 assert(Tags.requiresItemRule('experience') and Tags.requiresItemRule('recipe'))
@@ -240,4 +239,4 @@ assert(Tags.matches(Tags.forSnapshot(definition,definition:getFullName(),'entert
     'snapshot omitted script disassembly capability')
 assert(not Tags.matches(Tags.forItem(actual),{'dismantle'}) and nativePredicateCalls==1,
     'native predicate regression fixture did not exercise the live-item path')
-print('Media consumer integration passed: same-type recordings, exclusive/joint previews, post-state changes, snapshots and filtered manifests without live predicates.')
+print('Media consumer integration passed: same-type recordings, script choices, manual changes, snapshots and filtered manifests without live predicates.')

@@ -37,8 +37,6 @@ for _,s in ipairs({salt,bacon})do
     end
 end
 assert(not Tags.matches(Tags.forItem(item(beans)),{'seasoning'}),'ordinary beans inherited additive role')
-assert(not Tags.matchesScriptRule(beans,rule({'seasoning'})))
-assert(Tags.matchesScriptRule(bacon,rule({'condiment'})))
 assert(Tags.requiresItemRule('seasoning') and Tags.requiresItemRule('condiment'))
 assert(has(Tags.allIds(),'seasoning') and not has(Tags.allIds(),'condiment'))
 assert(Tags.defaultLabel('experience')=='Learning')
@@ -57,7 +55,6 @@ assert(Tags.normalizeRule({include={'seasoning'},exclude={'seasoning'}})==nil,'e
 world.types['fixture.salt']={condiment='remove'}
 assert(not Tags.matches(Tags.forItem(item(salt)),{'seasoning'}))
 assert(Tags.matches(Tags.forItem(item(salt,{seasoning='add'})),{'seasoning'}))
-assert(not Tags.matchesScriptRule(salt,rule({'seasoning'})))
 world.types={}
 assert(Tags.matches(Tags.forItem(item(beans,{condiment='add'})),{'seasoning'}))
 assert(C.normalizeChanges({condiment='add',seasoning='remove'},true).seasoning=='remove')
@@ -97,11 +94,9 @@ assert(Tags.matches(Tags.forItem(physical),{'beverage'}) and not Tags.matches(Ta
 local defaults=Tags.forScriptItem(bottle)
 assert(not Tags.matches(defaults,{'beverage','alcoholic'},'any'),'script claimed current contents')
 assert(has(Tags.choices(defaults),'beverage') and has(Tags.choices(defaults),'alcoholic'))
-assert(Tags.matchesScriptRule(bottle,rule({'beverage','alcoholic'})))
-assert(Tags.matchesScriptRule(bottle,rule({}, {'beverage','alcoholic'})),'empty preview missing')
-assert(not Tags.matchesScriptRule(bottle,rule({'alcoholic'},{'beverage'})))
 world.types['fixture.bottle']={alcoholic='remove'}
-assert(not Tags.matchesScriptRule(bottle,rule({'alcoholic'})),'preview overrode manual removal')
+contents[whiskey]=0.01
+assert(not Tags.matches(Tags.forItem(physical),{'alcoholic'}),'manual alcohol removal lost on mixed contents')
 world.types={}
 local function snapshot(state,delta)
     return Tags.forSnapshot(bottle,bottle:getFullName(),bottle:getDisplayCategory(),nil,delta,false,nil,state)
@@ -128,4 +123,4 @@ if NativeActionRoot then
 else
     if TestCoverage then TestCoverage('native-additive-flags','skipped','SKIP native additive flags (NativeActionRoot not supplied)') end
 end
-print('functional food roles: one seasoning, saved aliases, contents, previews, snapshots and manual precedence passed')
+print('functional food roles: one seasoning, saved aliases, contents, tag choices, snapshots and manual precedence passed')

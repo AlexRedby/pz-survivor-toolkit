@@ -374,8 +374,8 @@ assert(Tags.matchesRule(effective,customGrouped) and prepared(customGrouped),
  'grouped custom and semantic conjunction lost effective item tags')
 assert(prepared(customGrouped)==Tags.matchesRule(effective,customGrouped),
  'prepared grouped matcher differs from direct matching')
-assert(Tags.matchesScriptRule(scriptItem('Base.Fixture','foodPerishable_fruit'),customGrouped),
- 'script-state matching lost grouped semantic and custom tags')
+assert(Tags.matchesRule(Tags.forScriptItem(scriptItem('Base.Fixture','foodPerishable_fruit')),customGrouped),
+ 'script matching lost grouped semantic and custom tags')
 local opposing=assert(Tags.normalizeRule({groups={{include={'condiment'},exclude={'seasoning'}}}}))
 assert(not Tags.ruleMatcher({'seasoning'})(opposing),
  'canonical opposing aliases widened a grouped saved rule')

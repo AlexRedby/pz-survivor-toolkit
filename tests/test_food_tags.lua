@@ -184,29 +184,6 @@ physicalTags.foodStates[1]='invented'
 physicalTags[1]='invented'
 possible(Tags.forItem(food(apple)),states)
 
--- Preview matches one possible state at a time; exclusive states cannot satisfy all.
-assert(not Tags.matchesScriptRule(apple,rule({'fresh','rotten'})))
-assert(Tags.matchesScriptRule(apple,rule({'fresh','rotten'}, {}, 'any')))
-assert(Tags.matchesScriptRule(apple,rule({'food','fresh'},{'rotten'})))
-assert(Tags.matchesScriptRule(apple,rule({}, {'fresh'})),'exclusion rejected other possible states')
-assert(not Tags.matchesScriptRule(apple,rule({}, states)),
-    'preview invented a state-less normal-aging possibility')
-assert(Tags.matchesScriptRule(apple,rule({'stale'},{'fresh','rotten'})))
-assert(not Tags.matchesScriptRule(zero,rule({'fresh'})))
-assert(not Tags.matchesScriptRule(zero,rule({'stale'})))
-assert(Tags.matchesScriptRule(zero,rule({'rotten'})))
-assert(not Tags.matchesScriptRule(zero,rule({}, {'rotten'})),
-    'zero-expiry preview invented a state before immediate rot')
-assert(not Tags.matchesScriptRule(equal,rule({'stale'})))
-assert(not Tags.matchesScriptRule(canned,rule({'fresh','stale','rotten'}, {}, 'any')))
-for _,definition in ipairs({apple,canned,zero,equal}) do
-    local plain=rule({'food'},{'meat'})
-    assert(Tags.matchesScriptRule(definition,plain)==Tags.matchesRule(Tags.forScriptItem(definition),plain),
-        'possible states changed a plain saved rule')
-    assert(Tags.matchesScriptRule(definition,rule({'category:'..Tags.forScriptItem(definition).legacyCategory})),
-        'preview lost exact category matching')
-end
-
 -- Rotten describes spoilage, regardless of compost restrictions or food category.
 local worm=script('Worm','foodPerishable_insect',4,8)
 worm.tags[ItemTag.CANT_COMPOST]=true
@@ -220,13 +197,13 @@ assert(Tags.matchesRule(ids,rule({'rotten'})))
 assert(not Tags.matchesRule(ids,rule({'perishable'},{'rotten'})))
 wormItem.burnt=true
 actual(wormItem,'rotten')
-assert(Tags.matchesScriptRule(worm,rule({'rotten'})))
+assert(has(Tags.choicesForScriptItem(worm),'rotten'),'compost restriction hid the Rotten choice')
 
 -- Innate compostability does not label unspoiled matter as Rotten.
 local dung=script('Dung_Cow','Food',NEVER,NEVER)
 dung.tags[ItemTag.IS_COMPOSTABLE]=true
 actual(food(dung),nil)
-assert(not Tags.matchesScriptRule(dung,rule({'rotten'})))
+assert(not has(Tags.choicesForScriptItem(dung),'rotten'),'innate compostability invented a Rotten choice')
 for _,definition in ipairs({apple,worm,dung}) do
     for _,values in ipairs({Tags.forScriptItem(definition),Tags.forItem(food(definition))}) do
         assert(not has(values,'compost') and not has(Tags.choices(values),'compost'),
@@ -236,13 +213,15 @@ for _,definition in ipairs({apple,worm,dung}) do
 end
 -- Compost was removed before release; unknown rule IDs remain invalid, not an empty rule.
 assert(Tags.normalizeRule({include={'compost'},exclude={}})==nil)
--- Apply the same saved manual type corrections to actual and possible age states.
+-- Apply saved manual type corrections to physical state and script tags.
 worldTags.types['fixture.apple']={rotten='remove'}
 local corrected=food(apple);corrected.age=5
 assert(not Tags.matchesRule(Tags.forItem(corrected),rule({'rotten'})))
-assert(not Tags.matchesScriptRule(apple,rule({'rotten'})), 'preview restored a manually removed age tag')
 worldTags.types['fixture.apple'].recipe='add'
-assert(Tags.matchesScriptRule(apple,rule({'recipe','stale'})), 'preview lost a manual type addition')
+assert(Tags.matches(Tags.forScriptItem(apple),{'recipe'}),'script tags lost a manual type addition')
+corrected.age=3
+assert(Tags.matchesRule(Tags.forItem(corrected),rule({'recipe','stale'})),
+    'manual type addition erased the actual age state')
 worldTags.types={}
 
 -- Cooking is independent of spoilage, but native burnt food has no Fresh/Stale.
@@ -263,25 +242,17 @@ for _,state in ipairs({'raw','cooked','burnt'}) do
     assert(Tags.requiresItemRule(state),'cooking states fell back to static category matching')
     assert(has(Tags.choices(Tags.forScriptItem(steak)),state),'missing cooking-state choice')
     assert(not has(Tags.forScriptItem(steak),state),'script fabricated a current cooking state')
-    assert(Tags.matchesScriptRule(steak,rule({state})))
+    assert(has(Tags.choicesForScriptItem(steak),state),'script catalog omitted cooking-state choice')
 end
-assert(not Tags.matchesScriptRule(steak,rule({'raw','cooked'})))
-assert(not Tags.matchesScriptRule(steak,rule({'burnt','cooked'})))
-assert(not Tags.matchesScriptRule(steak,rule({'burnt','fresh'})))
-assert(not Tags.matchesScriptRule(steak,rule({'burnt','stale'})))
-assert(Tags.matchesScriptRule(steak,rule({'burnt','rotten'})))
-assert(Tags.matchesScriptRule(steak,rule({'burnt'},{'rotten','fresh','stale'})))
-zero.cookable=true
-assert(not Tags.matchesScriptRule(zero,rule({'burnt'},{'rotten'})),
-    'cooking preview invented a pre-rot state for immediate expiry')
-assert(not Tags.matchesScriptRule(apple,rule({'raw','cooked','burnt'},{},'any')),
+assert(not Tags.matches(Tags.choicesForScriptItem(apple),{'raw','cooked','burnt'},'any'),
     'ordinary uncookable fruit received cooking states')
 
 local toast=script('Toast','foodPerishable',3,5);toast.cookable=true
 toast.tags[ItemTag.ALREADY_COOKED]=true
 assert(Tags.matches(Tags.forScriptItem(toast),{'cooked'}))
-assert(Tags.matchesScriptRule(toast,rule({'burnt'},{'cooked'})))
-assert(not Tags.matchesScriptRule(toast,rule({'raw'})))
+local toastChoices=Tags.choicesForScriptItem(toast)
+assert(has(toastChoices,'burnt') and not has(toastChoices,'raw'),
+    'already-cooked food lost its remaining cooking choices')
 local function snapshot(state)
     return Tags.forSnapshot(toast,toast.name,toast.category,nil,nil,true,state)
 end
@@ -293,9 +264,7 @@ end
 -- Manual corrections win even over normally exclusive automatic states.
 worldTags.types['fixture.steak']={burnt='remove'}
 assert(not Tags.matchesRule(Tags.forItem(serving),rule({'burnt'})))
-assert(not Tags.matchesScriptRule(steak,rule({'burnt'})))
 worldTags.types['fixture.steak']={fresh='add'}
 assert(Tags.matches(Tags.forItem(serving),{'burnt','fresh'}))
-assert(Tags.matchesScriptRule(steak,rule({'burnt','fresh'})))
 worldTags.types={}
 print('food freshness tags: OK')

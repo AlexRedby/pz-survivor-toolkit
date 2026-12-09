@@ -391,8 +391,9 @@ world.types["base.peanuts"] = nil
 assert(Tags.matches(Tags.forItem(physical(hops, {ingredient = "add"})), {"ingredient"}),
     "manual ingredient assignment did not override automatic absence")
 local ingredientRule = assert(Tags.normalizeRule({include = {"ingredient"}}))
-assert(Tags.matchesScriptRule(peanuts, ingredientRule) and not Tags.matchesScriptRule(hops, ingredientRule),
-    "ingredient rule preview differs from automatic script capability")
+assert(Tags.matchesRule(Tags.forScriptItem(peanuts), ingredientRule)
+    and not Tags.matchesRule(Tags.forScriptItem(hops), ingredientRule),
+    "ingredient rule differs from automatic script capability")
 
 -- The grouped editor prepares available tags from actual script capabilities.
 local nativeRequire = require

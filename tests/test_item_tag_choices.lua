@@ -17,7 +17,7 @@ local script={getFullName=function() return name end}
 local base={'condiment','food','junk','category:Mod.Unknown',active,deleted,'condiment',
     legacyCategory='Mod.Unknown',legacyTags={food=true},itemCategory='Mod.Unknown',itemSignature='fixture',
     foodStates={'fresh','stale','rotten'},cookingStates={'raw','cooked','burnt'},
-    usageBase={managed={fuel=true}},usageStates={{fuel=true,bandage=true,fishBait=true},
+    usageStates={{fuel=true,bandage=true,fishBait=true},
         {beverage=true,alcoholic=true,disinfectant=true,trapBait=true,repair=true,spentBattery=true}},
     mediaStates={{experience=true},{recipe=true}}}
 local automatic,lastAutomatic,lastContext=Tags.automaticForScriptItem

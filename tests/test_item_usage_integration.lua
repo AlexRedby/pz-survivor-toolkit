@@ -12,7 +12,6 @@ toolkitScriptAlcoholPower=function(s)return s.alcohol or 0 end
 package.loaded['PZSurvivorToolkit/ItemCategories']={forScript=function(s)return s.category end}
 local Tags=require 'PZSurvivorToolkit/ItemTags'
 local Usage=require 'PZSurvivorToolkit/ItemUsageTags'
-local function rule(include,exclude)return assert(Tags.normalizeRule({include=include or {},exclude=exclude or {}}))end
 local function script(name,category,kind)
     return {name=name,category=category,kind=kind or ItemType.NORMAL,
         getFullName=function(s)return s.name end,getDisplayCategory=function(s)return s.category end,
@@ -32,9 +31,8 @@ local cloth=script('Fixture.DirtyCloth','craftingTailoring_cloth')
 cloth.bandage,cloth.wash,cloth.cleaning=0.5,true,'Base.RippedSheets'
 local physical=item(cloth)
 assert(Tags.matches(Tags.forItem(physical),{'bandage','dirty','medical','firstaid','cloth'}))
-assert(Tags.matchesScriptRule(cloth,rule({'bandage','dirty'})))
 world.types['fixture.dirtycloth']={dirty='remove'}
-assert(not Tags.matchesScriptRule(cloth,rule({'dirty'})) and not Tags.matches(Tags.forItem(physical),{'dirty'}))
+assert(not Tags.matches(Tags.forItem(physical),{'dirty'}))
 world.types={}
 local function snapshot(s,encoded,delta,fluid)
     return Tags.forSnapshot(s,s.name,s.category,nil,delta,nil,nil,fluid,encoded)
@@ -47,7 +45,6 @@ local tank=item(propane)
 assert(Tags.matches(Tags.forItem(tank),{'fuel','tool','welding'}))
 tank.uses=0
 assert(not Tags.matches(Tags.forItem(tank),{'fuel'}))
-assert(Tags.matchesScriptRule(propane,rule({'fuel'})) and Tags.matchesScriptRule(propane,rule({}, {'fuel'})))
 local empty=script('Base.PropaneTankEmpty','mechanicsFuel')
 assert(not Tags.matches(Tags.forItem(item(empty)),{'fuel'}),'legacy empty tank category retained Fuel')
 assert(not Tags.matches(snapshot(empty,nil),{'fuel'}),'uncaptured fuel snapshot inferred contents')
@@ -88,26 +85,21 @@ current,strength=petrol,0
 assert(Tags.matches(Tags.forItem(live),{'fuel'}) and not Tags.matches(Tags.forItem(live),{'beverage','disinfectant'},'any'))
 amount=0
 assert(not Tags.matches(Tags.forItem(live),{'fuel','beverage','disinfectant'},'any'))
-assert(Tags.matchesScriptRule(bottle,rule({'disinfectant','alcoholic'})))
-assert(Tags.matchesScriptRule(bottle,rule({'fuel'},{'beverage'})))
-assert(not Tags.matchesScriptRule(bottle,rule({'fuel','beverage'})),'preview combined two different random fluids')
-assert(not Tags.matchesScriptRule(bottle,rule({'disinfectant'},{'alcoholic'})),'preview combined water and whiskey roles')
-assert(Tags.matchesScriptRule(bottle,rule({'beverage'},{'medical'})),'medical role leaked from another possible state')
+assert(Tags.matches(Tags.choicesForScriptItem(bottle),{'fuel','beverage','alcoholic','disinfectant'}),
+    'tag choices lost supported bottle contents')
 world.types['fixture.bottle']={fuel='add'}
-assert(Tags.matchesScriptRule(bottle,rule({'fuel','disinfectant'})),'manual changes were applied before possible states')
+assert(Tags.matches(Tags.forItem(live),{'fuel'}),'manual fuel addition lost on an empty bottle')
 for _,id in ipairs({'bandage','disinfectant','dirty','fuel'})do assert(Tags.requiresItemRule(id))end
-print('medical/fuel integration: actual states, legacy negatives, joint previews, snapshots and manual overrides passed')
+print('medical/fuel integration: actual states, legacy negatives, tag choices, snapshots and manual overrides passed')
 
 world.types={}
-ItemTag.START_FIRE,ItemTag.ALREADY_COOKED='startfire','alreadyCooked'
+ItemTag.START_FIRE='startfire'
 local lighter=script('Base.Lighter','survivalLighting',ItemType.DRAINABLE)
 lighter.startfire,lighter.fuel=true,true
 local flame=item(lighter)
 assert(Tags.matches(Tags.forItem(flame),{'ignite','fuel','lighting'}))
 flame.uses=0
 assert(not Tags.matches(Tags.forItem(flame),{'ignite','fuel'},'any'))
-assert(Tags.matchesScriptRule(lighter,rule({'ignite','fuel'})))
-assert(not Tags.matchesScriptRule(lighter,rule({'ignite'},{'fuel'})), 'one shared empty resource gained incompatible roles')
 assert(Tags.matches(Tags.choices(Tags.automaticForScriptItem(lighter)),{'ignite'}))
 
 local battery=script('Base.Battery','craftingElectrical',ItemType.DRAINABLE)
@@ -120,21 +112,14 @@ charge.uses,charge.fraction=0,nil
 local spent=Tags.forItem(charge)
 assert(Tags.matches(spent,{'junk'}) and not Tags.matches(spent,{'crafting','electrical'},'any'))
 assert(Tags.signature(spent)~=Tags.signature(charged), 'empty and charged battery stacks merged')
-assert(Tags.matchesScriptRule(battery,rule({'junk'})))
-assert(Tags.matchesScriptRule(battery,rule({'electrical'},{'junk'})))
-assert(not Tags.matchesScriptRule(battery,rule({'junk','electrical'})), 'preview merged spent and charged states')
--- A native item with two use-dependent roles shares one integer remaining use.
-battery.startfire=true
-assert(not Tags.matchesScriptRule(battery,rule({'electrical'},{'ignite'})), 'preview invented charge without a remaining use')
-assert(not Tags.matchesScriptRule(battery,rule({'junk','ignite'})), 'empty battery gained usable ignition')
-battery.startfire=nil
+assert(Tags.matches(Tags.choicesForScriptItem(battery),{'junk','electrical'}),'tag choices lost a battery state')
 local batteryState=Usage.encode(Usage.read(battery,charge))
 assert(#batteryState==10 and Tags.matches(snapshot(battery,batteryState),{'junk'}))
 assert(not Tags.matches(snapshot(battery,nil),{'junk'}), 'old battery snapshot fabricated depletion')
 assert(not Tags.matches(snapshot(battery,'0000'),{'junk'}), 'legacy four-role snapshot fabricated depletion')
 assert(Tags.matches(snapshot(battery,batteryState,{electrical='add'}),{'junk','electrical'}))
 world.types['base.battery']={electrical='add'}
-assert(Tags.matchesScriptRule(battery,rule({'junk','electrical'})), 'manual battery role lost to automatic state')
+assert(Tags.matches(Tags.forItem(charge),{'junk','electrical'}),'manual battery role lost to automatic state')
 world.types={}
 for _,name in ipairs({'Base.CarBattery1','Base.CarBattery2','Base.CarBattery3','Mod.Battery'})do
     local other=item(script(name,'mechanicsVehiclePart',ItemType.DRAINABLE));other.uses=0
@@ -146,11 +131,10 @@ local garden=item(spray)
 assert(Tags.matches(Tags.forItem(garden),{'farming','treatment'}))
 garden.uses=0
 assert(Tags.matches(Tags.forItem(garden),{'farming'}) and not Tags.matches(Tags.forItem(garden),{'treatment'}))
-assert(Tags.matchesScriptRule(spray,rule({'treatment'})) and Tags.matchesScriptRule(spray,rule({}, {'treatment'})))
 assert(not Tags.matches(snapshot(spray,nil),{'treatment'}), 'old spray snapshot inferred full contents')
 local emptySpray=script('Base.GardeningSprayEmpty','farmingTreatment')
-assert(Tags.matches(Tags.forItem(item(emptySpray)),{'farming'})
-    and not Tags.matchesScriptRule(emptySpray,rule({'treatment'})))
+local emptySprayTags=Tags.forItem(item(emptySpray))
+assert(Tags.matches(emptySprayTags,{'farming'}) and not Tags.matches(emptySprayTags,{'treatment'}))
 assert(Tags.matches(Tags.forItem(item(script('Base.Pills','medicalTreatment'))),{'medical','treatment'}),
     'plant treatment rules removed an unrelated medical role')
 
@@ -167,12 +151,10 @@ local function food(name,category,cookable)
     i.getCustomMenuOption=function(i)return i.menu end
     return s,i
 end
-local worm,wriggler=food('Base.Worm','survivalFishing_baitLure',true)
+local _,wriggler=food('Base.Worm','survivalFishing_baitLure',true)
 assert(Tags.matches(Tags.forItem(wriggler),{'bait','fishing','trapping'}))
 wriggler.cooked=true
 assert(not Tags.matches(Tags.forItem(wriggler),{'bait','fishing','trapping'},'any'))
-assert(not Tags.matchesScriptRule(worm,rule({'bait','cooked'})), 'preview combined cooked and uncooked bait')
-assert(Tags.matchesScriptRule(worm,rule({'bait','raw','fishing','trapping'})))
 local fillet,fish=food('Base.FishFillet','foodPerishable_meat',true)
 assert(Tags.matches(Tags.forItem(fish),{'bait','fishing','meat'}) and not Tags.matches(Tags.forItem(fish),{'trapping'}))
 local fishState=Usage.encode(Usage.read(fillet,fish))
@@ -184,10 +166,8 @@ local bread,loaf=food('Base.Bread','foodPerishable',false)
 assert(Tags.matches(Tags.forItem(loaf),{'bait','fishing','trapping'}))
 loaf.extra=true
 assert(Tags.matches(Tags.forItem(loaf),{'bait','fishing'}) and not Tags.matches(Tags.forItem(loaf),{'trapping'}))
-local ready=food('Base.FishFillet','foodPerishable_meat',false);ready.alreadyCooked=true
-assert(not Tags.matchesScriptRule(ready,rule({'bait'})), 'inherently cooked food acquired uncooked bait preview')
 world.types['base.worm']={bait='add'}
-assert(Tags.matchesScriptRule(worm,rule({'bait','cooked'})), 'manual bait addition lost to preview constraint')
+assert(Tags.matches(Tags.forItem(wriggler),{'bait','cooked'}),'manual bait addition lost on cooked food')
 world.types={}
 
 -- Complete native recipe metadata flows through the real supply reader.
@@ -212,7 +192,6 @@ local glueItem=item(glue)
 assert(Tags.matches(Tags.forItem(glueItem),{'tool','repair','maintenance'}))
 glueItem.uses=0
 assert(not Tags.matches(Tags.forItem(glueItem),{'repair'}))
-assert(Tags.matchesScriptRule(glue,rule({'repair'})) and Tags.matchesScriptRule(glue,rule({}, {'repair'})))
 assert(Tags.matches(Tags.forItem(item(clothSupply)),{'repair','tailoring','cloth'}))
 assert(Tags.matches(Tags.allIds(),{'ignite'}), 'new dynamic-only role missing from global choices')
 for _,id in ipairs({'bait','fishing','trapping','ignite','treatment','repair','junk','electrical','crafting'})do
@@ -225,7 +204,6 @@ for _, name in ipairs({'Base.DumbBell','Base.BarBell','Base.DumbBell_Forged','Ba
     local gear=script(name,'characterHygieneFitness')
     assert(Tags.matches(Tags.forItem(item(gear)),{'fitness','character'}))
     assert(not Tags.matches(Tags.forScriptItem(gear),{'hygiene'}))
-    assert(Tags.matchesScriptRule(gear,rule({'fitness'},{'hygiene'})))
 end
 local soap=script('Base.Soap2','characterHygieneFitness')
 assert(Tags.matches(Tags.forScriptItem(soap),{'hygiene'}) and not Tags.matches(Tags.forScriptItem(soap),{'fitness'}))
@@ -235,7 +213,7 @@ assert(Tags.matches(Tags.forScriptItem(extra),{'fitness'}) and not Tags.matches(
 FitnessExercises=nil
 for _, id in ipairs({'fitness','hygiene','dirty','smelting'}) do assert(Tags.requiresItemRule(id)) end
 
--- Real laundry reader feeds physical tags, state alternatives and stored snapshots.
+-- Real laundry reader feeds physical tags, tag choices and stored snapshots.
 ItemType.CLOTHING,ItemType.CONTAINER='clothing','container'
 ItemTag.BREAK_WHEN_WET='breakwet'
 local function list(values)return {size=function()return #values end,get=function(_,i)return values[i+1]end}end
@@ -257,12 +235,12 @@ assert(not Tags.matches(Tags.forItem(laundryItem),{'dirty'}))
 assert(not Tags.matches(snapshot(shirt,nil),{'dirty'}),'old snapshot guessed laundry state')
 assert(not Tags.matches(Tags.forScriptItem(shirt),{'dirty'}),'definition claimed a current stain')
 assert(Tags.matches(Tags.choices(Tags.forScriptItem(shirt)),{'dirty'}))
-assert(Tags.matchesScriptRule(shirt,rule({'dirty'})) and Tags.matchesScriptRule(shirt,rule({}, {'dirty'})))
 local bridge=toolkitItemLaundryDirty;toolkitItemLaundryDirty=nil
 assert(Usage.read(shirt,laundryItem).dirty==nil,'missing bridge guessed clean')
 toolkitItemLaundryDirty=bridge
 world.types['fixture.shirt']={dirty='remove'}
-assert(not Tags.matchesScriptRule(shirt,rule({'dirty'})))
+laundryItem.stains=true
+assert(not Tags.matches(Tags.forItem(laundryItem),{'dirty'}),'manual stain removal lost')
 world.types={}
 
 -- Composition must not tie independent stains to remaining material/uses.
@@ -275,15 +253,6 @@ Smelting.read=function(s,i)
     end
     return readSmelting(s,i)
 end
-for _, withDirty in ipairs({false,true})do
-    for _, withSmelting in ipairs({false,true})do
-        local included,excluded={},{}
-        for id,enabled in pairs({dirty=withDirty,smelting=withSmelting})do
-            local target=enabled and included or excluded;target[#target+1]=id
-        end
-        assert(Tags.matchesScriptRule(shirt,rule(included,excluded)),'independent stains/material states collapsed')
-    end
-end
 laundryItem.stains,laundryItem.uses=true,1
 local current=Usage.encode(Usage.read(shirt,laundryItem))
 assert(#current==11 and Tags.matches(snapshot(shirt,current),{'dirty','smelting'}))
@@ -294,7 +263,7 @@ assert(current~=exhausted and not Tags.matches(snapshot(shirt,exhausted),{'smelt
 assert(Tags.matches(snapshot(shirt,exhausted,{smelting='add'}),{'smelting'}))
 Smelting.read=readSmelting
 
--- Jewelry scrapping reaches effective tags and rules through the real reader.
+-- Jewelry scrapping reaches effective tags and snapshots through the real reader.
 do
     local ring=script('Base.Ring_Left_RingFinger_Gold','clothingAccessory_wearable',ItemType.CLOTHING)
     local pearl=script('Base.Necklace_Pearl','clothingAccessory_neck',ItemType.CLOTHING)
@@ -313,19 +282,16 @@ do
     assert(Tags.matches(effective,{'accessory','dismantle'}))
     assert(not Tags.matches(effective,{'smelting','metalworking','experience'},'any'),
         'jewelry scrapping fabricated furnace eligibility or a learning role')
-    assert(Tags.matchesScriptRule(ring,rule({'accessory','dismantle'},{'smelting'})))
     assert(Tags.matches(snapshot(ring,nil),{'dismantle'}))
     for _,s in ipairs({pearl,pliers}) do
         assert(not Tags.matches(Tags.forItem(item(s)),{'dismantle'}),
             'decorative jewelry or a kept tool became the dismantled subject')
-        assert(not Tags.matchesScriptRule(s,rule({'dismantle'})))
     end
     worn.favorite=true
     assert(not Tags.matches(Tags.forItem(worn),{'dismantle'}),'live recipe status was ignored')
     worn.favorite=false
     world.types['base.ring_left_ringfinger_gold']={dismantle='remove'}
     assert(not Tags.matches(Tags.forItem(worn),{'dismantle'}))
-    assert(not Tags.matchesScriptRule(ring,rule({'dismantle'})),'manual removal was ignored in previews')
     world.types={}
     recipes=previousRecipes
 end
@@ -347,8 +313,6 @@ local fullMask=Usage.encode(Usage.read(refill,refillItem))
 assert(Tags.matches(snapshot(refill,fullMask),{'fuel'}) and not Tags.matches(snapshot(refill,fullMask),{'lighting'}))
 refillItem.fraction,refillItem.uses=0,0
 assert(not Tags.matches(Tags.forItem(refillItem),{'fuel','lighting'},'any'))
-assert(Tags.matchesScriptRule(refill,rule({'fuel'},{'lighting'})))
-assert(Tags.matchesScriptRule(refill,rule({}, {'fuel'})))
 assert(not Tags.matches(snapshot(refill,nil),{'fuel'}),'old refill snapshot invented usable fuel')
 assert(Tags.matches(Tags.forItem(item(script('Base.Lantern_Propane','survivalLighting',ItemType.DRAINABLE))),{'lighting'}))
 
@@ -357,7 +321,6 @@ for _, spec in ipairs({{'Base.Thread','craftingTailoring_material'}, {'Base.Thre
     {'Base.Thread_Sinew','husbandryAnimalPart'}, {'Fixture.NewThread','husbandryAnimalPart'}})do
     local thread=script(spec[1],spec[2],ItemType.DRAINABLE);thread.thread=true
     assert(Tags.matches(Tags.forItem(item(thread)),{'crafting','tailoring','material'}))
-    assert(Tags.matchesScriptRule(thread,rule({'tailoring','material'})))
     assert(Tags.matches(snapshot(thread,nil),{'tailoring','material'}))
     if spec[2]=='husbandryAnimalPart' then
         assert(Tags.matches(Tags.forScriptItem(thread),{'husbandry','animalpart'}),'thread lost animal origin')
@@ -367,10 +330,10 @@ local adapter=script('Base.ThreadAdapter','weaponPart_firearm')
 assert(not Tags.matches(Tags.forItem(item(adapter)),{'tailoring'}),'thread name was confused with native sewing tag')
 world.types['base.thread_sinew']={tailoring='remove'}
 local sinew=script('Base.Thread_Sinew','husbandryAnimalPart',ItemType.DRAINABLE);sinew.thread=true
-assert(not Tags.matchesScriptRule(sinew,rule({'tailoring'})))
+assert(not Tags.matches(Tags.forItem(item(sinew)),{'tailoring'}),'manual thread role removal lost')
 world.types={}
 
--- Current sharpening state flows through common rules and snapshot codecs.
+-- Current sharpening state flows through item tags and snapshot codecs.
 ItemTag.SHARPENABLE='sharp';Attribute={Sharpness='sharpness'};ComponentType.Attributes='attributes'
 local function attributes(value)return {getAttribute=function()return {getFloatValue=function()return value end}end}end
 local knife=script('Base.KitchenKnife','toolCooking');knife.sharp=true
@@ -383,7 +346,6 @@ blade.getMaxSharpness=function()return 1 end
 blade.isBroken=function(i)return i.broken==true end
 blade.getSharpness=function()error('classification mutated native sharpness')end
 assert(Tags.matches(Tags.forItem(blade),{'sharpen','tool','cooking'}))
-assert(Tags.matchesScriptRule(knife,rule({'sharpen'})) and Tags.matchesScriptRule(knife,rule({}, {'sharpen'})))
 assert(not Tags.matches(Tags.forScriptItem(knife),{'sharpen'}))
 assert(Tags.matches(Tags.choices(Tags.forScriptItem(knife)),{'sharpen'}))
 local bluntMask=Usage.encode(Usage.read(knife,blade))
@@ -398,32 +360,11 @@ assert(not Tags.matches(Tags.forItem(blade),{'sharpen'}))
 blade.sharpness,blade.broken=0.1,true
 assert(not Tags.matches(Tags.forItem(blade),{'sharpen'}),'broken blade treated as sharpenable')
 world.types['base.kitchenknife']={sharpen='remove'}
-assert(not Tags.matchesScriptRule(knife,rule({'sharpen'})))
+blade.broken=false
+assert(not Tags.matches(Tags.forItem(blade),{'sharpen'}),'manual sharpening removal lost')
 world.types={}
 assert(Tags.matches(snapshot(knife,sharpMask,{sharpen='add'}),{'sharpen'}),'manual snapshot correction lost')
 for _, id in ipairs({'sharpen','lighting','tailoring','material'})do assert(Tags.requiresItemRule(id))end
-
--- Unusual mod items can combine independent stains, uses and sharpening.
-shirt.sharp=true;shirt.getComponentScriptFor=knife.getComponentScriptFor
-Smelting.read=function(s,i)
-    if s==shirt then
-        if i then return i.uses>0 end
-        return nil,{false,true}
-    end
-    return readSmelting(s,i)
-end
-for _, dirty in ipairs({false,true})do
-    for _, sharpen in ipairs({false,true})do
-        for _, smelting in ipairs({false,true})do
-            local included,excluded={},{}
-            for id,value in pairs({dirty=dirty,sharpen=sharpen,smelting=smelting})do
-                local target=value and included or excluded;target[#target+1]=id
-            end
-            assert(Tags.matchesScriptRule(shirt,rule(included,excluded)),'independent sharpening state was coupled to stains/uses')
-        end
-    end
-end
-Smelting.read=readSmelting
 
 if NativeActionRoot then
     local f=assert(io.open(NativeActionRoot..'/../scripts/generated/items/drainable.txt','r'))
@@ -445,9 +386,6 @@ assert(not Tags.matches(Tags.forItem(blade),{'sharpen'}))
 assert(not Tags.matches(Tags.forScriptItem(knife),{'broken'}),'script invented a current broken flag')
 assert(Tags.matches(Tags.choices(Tags.forScriptItem(knife)),{'broken','sharpen'}))
 assert(Tags.requiresItemRule('broken'))
-assert(Tags.matchesScriptRule(knife,rule({'broken'},{'sharpen'})))
-assert(Tags.matchesScriptRule(knife,rule({'sharpen'},{'broken'})))
-assert(not Tags.matchesScriptRule(knife,rule({'broken','sharpen'})),'preview invented a broken sharpening subject')
 local brokenMask=Usage.encode(Usage.read(knife,blade))
 assert(#brokenMask==13 and Tags.matches(snapshot(knife,brokenMask),{'broken'}))
 for _, length in ipairs({4,10,11,12})do
@@ -464,7 +402,6 @@ blade.isBroken=function(i)return i.broken==true end
 blade.broken=true
 world.types['base.kitchenknife']={broken='remove'}
 assert(not Tags.matches(Tags.forItem(blade),{'broken'}))
-assert(not Tags.matchesScriptRule(knife,rule({'broken'})))
 world.types={}
 assert(Tags.matches(snapshot(knife,repairedMask,{broken='add'}),{'broken'}),'manual Broken snapshot addition was lost')
 
@@ -481,8 +418,6 @@ Smelting.read=function(s,i)
     return readSmelting(s,i)
 end
 assert(Tags.matches(Tags.forItem(blade),{'broken','smelting'}))
-assert(Tags.matchesScriptRule(knife,rule({'broken','smelting'},{'sharpen'})))
-assert(not Tags.matchesScriptRule(knife,rule({'broken','smelting','sharpen'})))
 Smelting.read=readSmelting
 
 -- Empty is the vessel's current amount, not its name or a missing content role.
@@ -504,13 +439,7 @@ do
     end
     assert(not Tags.matches(Tags.forScriptItem(vessel),{'empty'}),'script invented current empty contents')
     assert(Tags.requiresItemRule('empty') and Tags.matches(Tags.allIds(),{'empty'}))
-    assert(Tags.matchesScriptRule(vessel,rule({'liquid','empty'})))
-    assert(Tags.matchesScriptRule(vessel,rule({'liquid'},{'empty'})),
-        'factory-empty vessel could not preview a later fill')
-    for _,content in ipairs({'beverage','alcoholic','fuel','disinfectant'}) do
-        assert(not Tags.matchesScriptRule(bottle,rule({'empty',content})),
-            'automatic preview combined Empty and '..content)
-    end
+    assert(Tags.matches(Tags.choicesForScriptItem(vessel),{'liquid','empty'}),'tag choices lost empty vessels')
     amount=0.000001
     local filledMask=Usage.encode(Usage.read(vessel,can))
     assert(not Tags.matches(Tags.forItem(can),{'empty'}) and filledMask~=emptyMask)
@@ -527,7 +456,6 @@ do
     world.types['base.emptypetrolcan']={empty='remove'}
     can.container={isEmpty=function()return true end}
     assert(not Tags.matches(Tags.forItem(can),{'empty'}))
-    assert(not Tags.matchesScriptRule(vessel,rule({'empty'})),'manual Empty removal lost in preview')
     world.types={}
     assert(Tags.matches(snapshot(vessel,filledMask,{empty='add'}),{'empty'}))
 end

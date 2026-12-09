@@ -77,29 +77,26 @@ end
 
 local function setTag(tags, id, value, present)
     if value == nil then return false end
-    if present then
-        if value then
-            if present[id] then return false end
-            tags[#tags + 1], present[id] = id, true
-            return true
-        elseif not present[id] then return false end
+    if value then
+        if present[id] then return false end
+        tags[#tags + 1], present[id] = id, true
+        return true
     end
+    if not present[id] then return false end
     for i, existing in ipairs(tags) do
         if existing == id then
-            if not value then
-                table.remove(tags, i)
-                if present then
-                    present[id] = nil
-                    -- Keep the public helper's first-occurrence behavior even
-                    -- when an imported definition contains duplicate IDs.
-                    for index = i, #tags do if tags[index] == id then present[id] = true; break end end
+            table.remove(tags, i)
+            present[id] = nil
+            -- Imported definitions can contain repeated IDs.
+            for index = i, #tags do
+                if tags[index] == id then
+                    present[id] = true
+                    break
                 end
-                return true
             end
-            return false
+            return true
         end
     end
-    if value then tags[#tags + 1] = id; return true end
     return false
 end
 
@@ -195,7 +192,6 @@ local function itemTags(category, fullType, script, item, context, membershipOnl
     end
     refined = applyUsage(tags, roles, base, snapshot, present, liveMembership) or refined
     tags.usageStates = usageStates
-    if not item and not snapshot then tags.usageBase = base end
     refined = put("edible", properties.edible(script, item)) or refined
     local seasoning = properties.seasoning(script, item)
     refined = put("seasoning", seasoning) or refined
@@ -669,58 +665,6 @@ local function matchesRule(present, rule)
         if matchesGroup(present, group, "all") then return true end
     end
     return false
-end
-
-function Tags.matchesScriptRule(script, rule)
-    if not script then return false end
-    local tags = Tags.automaticForScriptItem(script)
-    -- Scripts have no current age or cooking flags. Match one coherent possible
-    -- item at a time, then apply the same manual corrections as for live items.
-    local function matchesFoodStates(burnt)
-        for _, state in ipairs(tags.foodStates or {}) do
-            -- Burnt food loses Fresh/Stale but may still be Rotten. A pre-rot
-            -- burnt item has no freshness tag, not a fabricated Fresh state.
-            local visible = not burnt or state == "rotten"
-            if visible then tags[#tags + 1] = state end
-            local matches = Tags.matchesRule(Custom.project(tags, script:getFullName()), rule)
-            if visible then table.remove(tags) end
-            if matches then return true end
-        end
-        if tags.foodStates and #tags.foodStates > 0 then return false end
-        return Tags.matchesRule(Custom.project(tags, script:getFullName()), rule)
-    end
-    local function matchesCookingStates(requiredCooked)
-        for _, state in ipairs(tags.cookingStates or {}) do
-            if requiredCooked == nil or state == "burnt" or (state == "cooked") == requiredCooked then
-                for _, id in ipairs({"raw", "cooked", "burnt"}) do setTag(tags, id, state == id) end
-                if matchesFoodStates(state == "burnt") then return true end
-            end
-        end
-        if tags.cookingStates and #tags.cookingStates > 0 then return false end
-        if requiredCooked == true then return false end
-        return matchesFoodStates(false)
-    end
-    local function matchesUsageStates()
-        for _, state in ipairs(tags.usageStates or {}) do
-            applyUsage(tags, state, tags.usageBase)
-            setTag(tags, "beverage", state.beverage)
-            setTag(tags, "alcoholic", state.alcoholic)
-            if matchesCookingStates(state.cooked) then return true end
-        end
-        if tags.usageStates and #tags.usageStates > 0 then return false end
-        return matchesCookingStates()
-    end
-    -- A carrier preview must use one real recording's combination of effects.
-    -- Project manual changes after these automatic possibilities, just as for live items.
-    if tags.mediaStates then
-        for _, state in ipairs(tags.mediaStates) do
-            setTag(tags, "experience", state.experience)
-            setTag(tags, "recipe", state.recipe)
-            if matchesUsageStates() then return true end
-        end
-        return false
-    end
-    return matchesUsageStates()
 end
 
 function Tags.matchesRule(categoryOrTags, rule)

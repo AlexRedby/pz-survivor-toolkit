@@ -1,9 +1,5 @@
 # Game code refactoring
 
-## Item classification
-
-- [ ] Remove unused script-classification helpers together. `ItemCategoryRules.getMediaBaseCategory` has no callers and owns the reverse lookup built at startup. `ItemTags.matchesScriptRule` has only fixture callers and keeps a separate possible-state matcher. Retire its direct fixture expectations while keeping coverage for live rules, script tag choices and forward VHS/CD category refinement.
-
 ## Multiplayer item metadata
 
 - [ ] Give tag edit requests a terminal outcome when the server result is missing. `TagCustomizationClient` retains callbacks until a `Result` arrives, leaving both tag editors in Saving even if `State` arrives. Release the request and retained editor on timeout or player replacement, keep the draft, and refresh authoritative state. Verify lost and late results, world exit and normal accepted, rejected and conflict replies. A refresh must never replay a write.
