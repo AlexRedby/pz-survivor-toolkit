@@ -1,19 +1,25 @@
 local M={}
 local Placement=require 'QueueNeatPlacement'
+local Sources=require 'QueueNeatPendingSources'
 local run
-function M.isCase(case)return case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)end
+function M.isCase(case)return case=='neat-edit-pending-returns'or Sources.isCase(case)or Placement.keptCase(case)or Placement.movingCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
 function M.start(player,state,ids,owner)
  assert(not run,'duplicate pending return fixture')
  assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','pending return output mode differs')
  run={player=player,state=state,ids=ids,records={},placed=Placement.keptCase(ids.case)or Placement.movingCase(ids.case),
-  moving=Placement.movingCase(ids.case),square=player:getCurrentSquare(),proof={transfers={},order={}}}
+  moving=Placement.movingCase(ids.case)or Sources.isCase(ids.case),endpoints=Sources.isCase(ids.case),square=player:getCurrentSquare(),proof={transfers={},order={}}}
+ if run.endpoints then
+  run.returnContainers={assert(Sources.source(player,ids.returnSources,1)),assert(Sources.source(player,ids.returnSources,2))}
+  run.returnVehicle=assert(Sources.vehicle(ids.returnSources));run.returnPart=run.returnContainers[2]:getVehiclePart()
+  run.returnVehicleSquare=assert(run.returnVehicle:getCurrentSquare())
+ end
  if run.placed then run.proof.nativePlacedReturns=0 end
  if run.moving then
   local sq=run.square
   run.proof.position={x=sq:getX(),y=sq:getY(),z=sq:getZ(),sameTile=true,walkingStarts=0}
-  run.proof.sourceDirect=true
+  if not run.endpoints then run.proof.sourceDirect=true end
  end
  for i,meta in ipairs(ids.toolMeta)do
   run.proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
@@ -27,7 +33,7 @@ local function record(action)
  if not run or not action.item or(action.Type~='ISInventoryTransferAction'and action.Type~='NC_ReturnPlacedItemAction')then return end
  local prior=run.records[action];if prior then return prior end
  for i,meta in ipairs(run.ids.toolMeta)do if meta.id==action.item:getID()then
-  local root=run.state.root;local bag=assert(root:getItemById(run.ids.bags[i])):getItemContainer()
+  local root=run.state.root;local bag=run.endpoints and assert(Sources.source(run.player,run.ids.returnSources,i))or assert(root:getItemById(run.ids.bags[i])):getItemContainer()
   local source=run.placed and i==1 and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or bag
   local role=run.moving and i==1 and action.Type=='NC_ReturnPlacedItemAction'and 'putback'
    or action.srcContainer==source and action.destContainer==root and 'pickup'
@@ -113,6 +119,18 @@ end
 local function position()
  if not run.moving then return end
  local proof=run.proof.position;proof.sameTile=proof.sameTile and run.player:getCurrentSquare()==run.square
+ if run.endpoints then
+  for i,source in ipairs(run.returnContainers)do
+   assert(Sources.source(run.player,run.ids.returnSources,i)==source,'pending original return container replaced')
+  end
+  assert(Sources.vehicle(run.ids.returnSources)==run.returnVehicle and run.returnContainers[2]:getVehiclePart()==run.returnPart,
+   'pending original vehicle or cargo part replaced')
+  assert(run.returnVehicle:getCurrentSquare()==run.returnVehicleSquare,'pending original vehicle square changed after setup')
+  local endpoints,problem=Sources.snapshot(run.player,run.ids.returnSources)
+  run.proof.returnSources=assert(endpoints,problem)
+  assert(proof.sameTile and proof.walkingStarts==0,'pending source return walked')
+  return
+ end
  for _,id in ipairs(run.ids.bags)do
   local bag=assert(run.state.root:getItemById(id),'pending original source bag absent')
   run.proof.sourceDirect=run.proof.sourceDirect and bag:getContainer()==run.state.root
@@ -141,6 +159,12 @@ function M.tick(q,actions,boundaries)
  local rows=api.pendingPutBack(run.player);assert(rows and #rows==2,'earned pending return rows differ')
  assert(rows[1].job==job and rows[2].job==job,'pending rows do not reference live worker')
  local first,second=rows[1],rows[2];local proof=run.proof
+ if run.endpoints then
+  for i,row in ipairs(rows)do
+   assert(row.destination==Sources.source(run.player,run.ids.returnSources,i)and row.entry.originalContainer==row.destination,
+    'pending row lost exact nested or vehicle original container')
+  end
+ end
  if run.placed then
   assert(first.item:getID()==run.ids.placement.id and first.placed==true and first.origin==first.entry.worldOrigin
    and first.destination==ISInventoryPage.GetFloorContainer(run.player:getPlayerNum()),'pending placed row lost exact stock origin')

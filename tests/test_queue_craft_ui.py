@@ -382,6 +382,74 @@ class CraftUIAdapterTests(unittest.TestCase):
                         changed[0][1]['activeReturnMove']['redispatch'] = dict(sameJob=True)
                         self.assertTrue(self.verify(changed)['issues'], 'completion winner may not replay')
 
+    def test_pending_nested_and_cargo_returns_preserve_exact_sources_before_dispatch(self):
+        self.selection.update(cases=[craft_ui.PENDING_NESTED_CARGO_CASE], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                first, second = tools = [meta['id'] for meta in prep['toolMeta']]
+                source = dict(outerBag=prep['bags'][0], innerBag=130, location='Back', vehicleId=7,
+                              script='Base.CarNormal', part='TruckBed', containerType='TruckBed', x=10, y=12, z=0)
+                prep['returnSources'] = source
+                endpoints = dict(source, worn=True, nested=True, accessible=True, outsideVehicle=True)
+                receipt['returnSources'] = endpoints.copy()
+                row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+                row.update(tailProgress=True, returnsBeforeRead=False, pickupIds=tools, returnIds=tools,
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True))
+                completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+                gesture = dict(source='ActionQueuePanel.pending', pressCaptured=True, releaseAccepted=True)
+                row['pendingReturns'] = dict(before=tools, bodyPaid=True, noNativeBeforeEdit=True,
+                    readerIndependent=True, readerUnchanged=True, liveJobSame=True, outputId=receipt['outputIds'][0],
+                    position=dict(x=10, y=15, z=0, sameTile=True, walkingStarts=0), returnSources=endpoints.copy(),
+                    moves=[gesture.copy() for _ in range(3)],
+                    dragOrders=[[second, first], tools, [second, first]], order=['reader', second, first],
+                    transfers=[dict(id=tool, bag=bag, pickup=completed.copy(), putback=completed.copy())
+                               for tool, bag in zip(tools, prep['bags'])])
+                self.assertEqual([], self.verify(evidence)['issues'])
+                for field, value in (('outerBag', prep['bags'][1]), ('innerBag', 999), ('location', 'Belt'),
+                                     ('vehicleId', 8), ('script', 'Base.PickUpVan'), ('part', 'GloveBox'),
+                                     ('containerType', 'shelf'), ('x', None), ('y', 'unknown'), ('z', 1),
+                                     ('worn', False), ('nested', False), ('accessible', False), ('outsideVehicle', False)):
+                    changed = copy.deepcopy(evidence)
+                    # Even matching fabricated client/authority endpoints must match PREPARED.
+                    for target in (changed[0][1]['returnSources'], changed[1][1][1]['returnSources'],
+                                   changed[0][1]['pendingReturns']['returnSources']):
+                        target[field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('noNativeBeforeEdit', False), ('readerUnchanged', False), ('bodyPaid', False),
+                                     ('liveJobSame', False), ('order', ['reader', first, second]),
+                                     ('dragOrders', [[second, first]] * 3)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for field, value in (('sameTile', False), ('walkingStarts', 1)):
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['pendingReturns']['position'][field] = value
+                    self.assertTrue(self.verify(changed)['issues'], field)
+                for index in range(2):
+                    for phase, value in (('starts', 2), ('performFinish', 0), ('stopBegin', 1)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['pendingReturns']['transfers'][index]['putback'][phase] = value
+                        self.assertTrue(self.verify(changed)['issues'], (index, phase))
+                    changed = copy.deepcopy(evidence)
+                    for target in (changed[0][1], changed[1][1][1]):
+                        target['resources'][index].update(sourceCount=0, rootCount=1)
+                    self.assertTrue(self.verify(changed)['issues'], 'missing native return')
+                for value in (prep['bags'][1], first):
+                    changed = copy.deepcopy(evidence)
+                    changed[1][0][1]['returnSources']['innerBag'] = value
+                    self.assertTrue(self.verify(changed)['issues'], 'aliased nested source')
+                changed = copy.deepcopy(evidence)
+                changed[0][1]['returnSources']['vehicleId'] = 999
+                self.assertTrue(self.verify(changed)['issues'], 'client/authority disagreement')
+                if kind == 'mp':
+                    evidence[1][1][1]['returnSources']['x'] += 1
+                    row['returnSources']['x'] += 1
+                    self.assertEqual([], self.verify(evidence)['issues'])
+
     def test_neat_pending_returns_edit_live_worker_before_native_dispatch(self):
         self.selection.update(cases=[craft_ui.PENDING_RETURN_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):

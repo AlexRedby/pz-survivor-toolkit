@@ -85,10 +85,14 @@ local function pendingRows(player)
 end
 
 local function samePending(first, second)
-    return first and second and first.entry == second.entry and first.job == second.job
+    if not (first and second and first.entry == second.entry and first.job == second.job
         and first.item == second.item and first.destination == second.destination and first.segment == second.segment
         and first.origin == second.origin and first.placed == second.placed and first.movable == second.movable
-        and first.entryIndex == second.entryIndex and first.placementsBefore == second.placementsBefore
+        and first.entryIndex == second.entryIndex and first.placementsBefore == second.placementsBefore) then return false end
+    if first.destinationProof == second.destinationProof then return true end
+    local backend = pendingBackend()
+    return backend and backend.samePutBackDestination
+        and backend.samePutBackDestination(first.destinationProof, second.destinationProof)
 end
 
 local function pendingTarget(source, target)

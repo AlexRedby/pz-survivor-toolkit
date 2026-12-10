@@ -190,6 +190,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterPendingPutBackEdits(source.read_text())
 
+    def test_pending_nested_and_cargo_returns_check_topology_shared_room_and_dispatch(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterExtendedPendingPutBack(source.read_text())
+
     def test_keep_pending_placed_tool_proves_original_manual_hint_without_issuing_drop(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterPendingPlacedPutBack(source.read_text())

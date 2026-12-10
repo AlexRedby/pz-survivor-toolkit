@@ -27,9 +27,10 @@ ACTIVE_PLACED_MOVE_CASES = (ACTIVE_PLACED_MOVE_CASE, ACTIVE_PLACED_DEFER_CASE)
 ACTIVE_PLACED_CASES = (*ACTIVE_PLACED_KEEP_CASES, *ACTIVE_PLACED_MOVE_CASES)
 ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE, ACTIVE_FIXED_RETURN_CASE, *ACTIVE_PLACED_MOVE_CASES]
 PENDING_RETURN_CASE = 'neat-edit-pending-returns'
+PENDING_NESTED_CARGO_CASE = 'neat-move-pending-nested-cargo'
 PENDING_PLACED_KEEP_CASE = 'neat-keep-pending-placed-tool'
 PENDING_PLACED_MOVE_CASE = 'neat-move-pending-placed-tool'
-PENDING_RETURN_CASES = (PENDING_RETURN_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE)
+PENDING_RETURN_CASES = (PENDING_RETURN_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, PENDING_NESTED_CARGO_CASE)
 PICKUP_CASE = 'neat-cancel-pickup'
 OUTPUT_BAG_PICKUP_CASE = 'neat-cancel-pickup-output-bag'
 FLUID_PICKUP_CASE = 'neat-cancel-pickup-fluid'
@@ -132,7 +133,7 @@ def _receipt_keys(case, cancel_pending=False):
         return EVOLVED_RECEIPT_KEYS | {'rival'} | ({'blocker'} if cancel_pending else set())
     if case in EVOLVED_CASES:
         return EVOLVED_RECEIPT_KEYS
-    return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
+    return (RECEIPT_KEYS | ({'returnSources'} if case == PENDING_NESTED_CARGO_CASE else set()) | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
             | ({'fluidInput'} if case in FLUID_INPUT_CASES else set())
             | ({'bodyOutcome','bodyReturned'} if case == BODY_FLUID_CASE else set())
             | ({'outputBag'} if case in (MOVE_OUTPUT_BAG_WAITING_CASE, OUTPUT_BAG_PICKUP_CASE) else set())
@@ -404,6 +405,16 @@ def _prepared_valid(prep, case):
         return _evolved_prepared(prep)
     failure = case in FAILURE_CASES
     extra = {'materialMeta', 'sparePlanks', 'playerId'} if failure else set()
+    if case == PENDING_NESTED_CARGO_CASE:
+        extra.add('returnSources')
+        source = prep.get('returnSources')
+        if (type(source) is not dict or set(source) != {'outerBag', 'innerBag', 'location', 'vehicleId', 'script', 'part', 'containerType', 'x', 'y', 'z'}
+                or any(type(source.get(key)) is not int for key in ('outerBag', 'innerBag', 'vehicleId', 'x', 'y', 'z'))
+                or source['vehicleId'] < 0 or source['outerBag'] != (prep.get('bags') or [None])[0]
+                or not craft._ids([source['outerBag'], source['innerBag']])
+                or any(type(source.get(key)) is not str or not source[key] for key in ('location', 'containerType'))
+                or not craft._matches(source, dict(script='Base.CarNormal', part='TruckBed', z=0))):
+            return False
     if case in ACTIVE_PLACED_CASES:
         extra.add('playerId')
         if type(prep.get('playerId')) is not int:
@@ -529,7 +540,8 @@ def _prepared_valid(prep, case):
                       + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
                                                        + ([prep['shelf']['bag']] if case == NESTED_BAG_READING_CASE else [])
-                                                       + ([prep['fluidInput']['id']] if case in FLUID_INPUT_CASES else []))
+                                                       + ([prep['fluidInput']['id']] if case in FLUID_INPUT_CASES else [])
+                                                       + ([prep['returnSources']['innerBag']] if case == PENDING_NESTED_CARGO_CASE else []))
 
 
 def _pose_matches(actual, expected):
@@ -952,6 +964,8 @@ def _kept_placement(row, prep):
 
 
 def _pending_returns(row, prep):
+    if prep['case'] == PENDING_NESTED_CARGO_CASE:
+        return _moved_pending_sources(row, prep)
     if prep['case'] == PENDING_PLACED_MOVE_CASE:
         return _moved_pending_placement(row, prep)
     proof = row.get('pendingReturns')
@@ -991,6 +1005,42 @@ def _pending_returns(row, prep):
                  for tool, bag in zip(tools, prep['bags'])]
     if not craft._same(proof.get('transfers'), transfers):
         return ['Neat pending PutBack created a hidden native transfer or replayed payment']
+    return []
+
+
+def _moved_pending_sources(row, prep):
+    proof = row.get('pendingReturns')
+    source = prep['returnSources']
+    first, second = tools = [meta['id'] for meta in prep['toolMeta']]
+    gesture = dict(source='ActionQueuePanel.pending', pressCaptured=True, releaseAccepted=True)
+    completed = dict(starts=1, performBegin=1, performFinish=1, stopBegin=0, stopFinish=0, succeeded=True)
+    endpoints = proof.get('returnSources') if type(proof) is dict else None
+    authority = row.get('returnSources')
+    identity = {key: value for key, value in source.items() if key not in ('x', 'y')}
+    identity.update(worn=True, nested=True, accessible=True, outsideVehicle=True)
+    # Replicas can round the vehicle position into different squares. Each role
+    # proves native access on its live vehicle; IDs, script and part must agree.
+    for endpoint in (endpoints, authority):
+        if (type(endpoint) is not dict or set(endpoint) != set(identity) | {'x', 'y'}
+                or not craft._matches(endpoint, identity)
+                or any(type(endpoint[key]) is not int for key in ('x', 'y'))):
+            return ['Neat pending nested/cargo PutBack lost exact original endpoint identity or native access']
+    position = proof.get('position')
+    if (type(position) is not dict or set(position) != {'x', 'y', 'z', 'sameTile', 'walkingStarts'}
+            or any(type(position.get(key)) is not int for key in ('x', 'y', 'z'))
+            or not craft._matches(position, dict(z=source['z'], sameTile=True, walkingStarts=0))):
+        return ['Neat pending nested/cargo PutBack actor moved or walked']
+    expected = dict(before=tools, bodyPaid=True, noNativeBeforeEdit=True, readerIndependent=True,
+                    readerUnchanged=True, liveJobSame=True, outputId=proof.get('outputId'),
+                    position=position, returnSources=endpoints,
+                    moves=[gesture] * 3, dragOrders=[[second, first], tools, [second, first]],
+                    order=['reader', second, first],
+                    transfers=[dict(id=tool, bag=bag, pickup=completed, putback=completed)
+                               for tool, bag in zip(tools, prep['bags'])])
+    if (set(proof) != set(expected) or not craft._same(proof, expected)
+            or not craft._same(row.get('tailProgress'), True)
+            or not craft._same(row.get('outputIds'), [proof.get('outputId')])):
+        return ['Neat pending nested/cargo PutBack lost exact original endpoints, worker order or once-only native delivery']
     return []
 
 
@@ -2198,6 +2248,8 @@ def verify(root, selection, catalog):
                     retained += prep['outputRouting']['floorBaseline']
                     if case == MOVE_SMART_OUTPUT_WAITING_CASE:
                         owned.append(prep['outputRouting']['seed'])
+                if case == PENDING_NESTED_CARGO_CASE:
+                    owned.append(prep['returnSources']['innerBag'])
                 if case in FLUID_INPUT_CASES:
                     owned.append(prep['fluidInput']['id'])
                 if case in MOVE_WAITING_CASES:
@@ -2275,6 +2327,8 @@ def verify(root, selection, catalog):
          if ALL_INPUT_READY_CASE in cases else
          'Neat ALL naturally merges heavy carried inputs during its second stock iteration. After the first internal group settles, the real operation header retains the current group and original executor/Host transaction while pruning the unsubmitted group. Exact authority endpoints preserve the first craft and independent reader; no next craft or PutBack is admitted.'
          if ALL_MERGED_PICKUP_CASE in cases else
+         'Neat paid single craft leaves exact nested worn-bag Hammer and parked direct TruckBed Saw returns pending behind an independent reader. Virtual-row drags reverse, restore and reverse the same unsubmitted worker entries; both original native transfers complete once. Client and authority confirm exact ancestry, vehicle/part/container/square, accessible cargo, stationary outside actor, paid output and completed reader. Host edits occur before dispatch; submitted ordinary transfers remain protected.'
+         if PENDING_NESTED_CARGO_CASE in cases else
          'Neat paid single craft leaves stock PutBack waiting behind an independent native reader; virtual-row drag changes the live worker order and row X keeps one exact tool at root before any native return transfer. Authority confirms the remaining return and one output.'
          if PENDING_RETURN_CASE in cases else
          'Neat paid single craft starts the exact native placed Hammer return. Its real queue row X stops only the unpaid SP placement and keeps Hammer at root with its original pose hint and enabled stock manual menu. Host waits for the exact native started receipt before the row X, then cross-checks its correlated terminal outcome: canceled retains the same item/manual pose; completed preserves the exact world pose and clears the old hint. The sibling Saw returns once, the independent reader completes and authority confirms exact tool identities, payment and output.'

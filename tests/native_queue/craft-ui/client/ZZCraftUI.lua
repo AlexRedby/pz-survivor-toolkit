@@ -104,6 +104,13 @@ local function refreshSources(player,waitForSources)
    'UI did not expose the placed tool in the real floor cache')
   if not containers:contains(floor)then containers:add(floor)end
  end
+ if ids.returnSources then
+  local Sources=require 'QueueNeatPendingSources'
+  local cargo=assert(Sources.source(player,ids.returnSources,2))
+  if not containers:contains(cargo)and waitForSources then return false end
+  assert(containers:contains(cargo),'ordinary loot UI did not expose exact parked cargo')
+  containers=Sources.exposeNestedSource(player,ids.returnSources)
+ end
  if ids.worldSources then
   local World=require 'QueueNeatWorldSource'
   for _,spec in ipairs(ids.worldSources)do
@@ -523,7 +530,9 @@ local function openUI(player,recipe)
   elseif index==0 then for i,id in ipairs(ids.materials)do if not BatchCancel.all(case())or i==1 then items:add(assert(state.root:getItemById(id)))end end
   else
    local id=ids.toolMeta[index].id
-   if ids.worldSources then
+   if ids.returnSources then
+    items:add(assert(require('QueueNeatPendingSources').source(player,ids.returnSources,index)):getItemById(id))
+   elseif ids.worldSources then
     local source=assert(require('QueueNeatWorldSource').fixed(ids.worldSources[index],player))
     local item=source:getItemById(id)
     assert(item,'selected world tool absent from its original source')
@@ -745,6 +754,11 @@ local function enqueue(player)
   else
    owner.quantityInput:setText(tostring(requested));if not owner.craftButton.enable then return false end
     if config.keepReturnFixture.isCase(case())then config.keepReturnFixture.start(player,state,ids,owner)end
+    if ids.returnSources then
+     local sources=require 'QueueNeatPendingSources'
+     if not sources.place(player,ids.returnSources)then return false end
+     sources.exposeNestedSource(player,ids.returnSources)
+    end
     if config.pendingReturnFixture.isCase(case())then config.pendingReturnFixture.start(player,state,ids,owner)end
    if ids.fluidInput then state.fluidRecipe=require('QueueNeatFluidFixture').prove(recipe,logic,ids.fluidInput)end
    owner.craftButton:forceClick()

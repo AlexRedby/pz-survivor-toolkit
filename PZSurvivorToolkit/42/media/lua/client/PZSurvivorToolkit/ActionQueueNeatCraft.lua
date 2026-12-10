@@ -1274,6 +1274,60 @@ local function directlyCarriedDestination(root, destination)
         and root:getItemById(bag:getID()) == bag
 end
 
+local vehicleCargo = {TruckBed = true, TruckBedOpen = true, TrailerTrunk = true}
+
+local function putBackDestination(actor, root, destination, item)
+    if directlyCarriedDestination(root, destination) then return true end
+    if not destination or destination == root then return end
+    local saved = NC_ReturnToPlace.getSavedContainerOrigin(item)
+    local origins = NC_ReturnToPlace.liveContainerOrigins
+    if not saved or type(origins) ~= "table" or origins[item:getID()] ~= destination then return end
+
+    local bag = destination:getContainingItem()
+    if bag then
+        local adapters = Toolkit.ActionQueueItemEditAdapters
+        local carried = adapters and adapters.pendingCarriedContainer
+        if saved.kind ~= "bag" or saved.bagId ~= bag:getID()
+            or not Proof.closure(carried, "ActionQueueItemEditAdapters.lua") then return end
+        local _, owners = carried(destination, actor)
+        if not owners then return end
+        local containers = {}
+        for _, owner in pairs(owners) do containers[#containers + 1] = owner.item:getItemContainer() end
+        return {owners = owners, containers = containers}
+    end
+
+    local part = destination.getVehiclePart and destination:getVehiclePart()
+    if not part or not vehicleCargo[part:getId()] or part:getItemContainer() ~= destination
+        or saved.kind ~= "session" or saved.containerType ~= destination:getType() or actor:getVehicle()
+        or not destination:isExistYet() or destination:getAcceptItemFunction()
+        or destination:getOnlyAcceptCategory() then return end
+    local vehicle, index = part:getVehicle(), part:getIndex()
+    if not vehicle or not instanceof(vehicle, "BaseVehicle") or destination:getParent() ~= vehicle
+        or vehicle:getPartById(part:getId()) ~= part or getVehicleById(vehicle:getId()) ~= vehicle
+        or not vehicle:isStopped() then return end
+    local square, here, area = vehicle:getCurrentSquare(), actor:getCurrentSquare(), part:getArea()
+    if not square or not here or square:getZ() ~= here:getZ() or not area
+        or not vehicle:isInArea(area, actor) or not vehicle:canAccessContainer(index, actor) then return end
+    return {vehicle = vehicle, part = part, index = index, square = square, containers = {destination}}
+end
+
+local function samePutBackDestination(left, right)
+    if left == right then return true end
+    if type(left) ~= "table" or type(right) ~= "table" then return false end
+    if left.vehicle or right.vehicle then
+        return left.vehicle == right.vehicle and left.part == right.part
+            and left.index == right.index and left.square == right.square
+    end
+    for id, owner in pairs(left.owners) do
+        local current = right.owners[id]
+        if not current or current.item ~= owner.item or current.location ~= owner.location then return false end
+    end
+    for id in pairs(right.owners) do if not left.owners[id] then return false end end
+    return true
+end
+
+Neat.samePutBackDestination = samePutBackDestination
+
 local function containerPutBackBinding(action, wrappedStop, originalStop)
     local job, pending = ownedPutBack(action)
     if not job or not NC_VanillaInputTransfer or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
@@ -1297,7 +1351,7 @@ local function containerPutBack(action, wrappedStop, originalStop)
     local job, pending = containerPutBackBinding(action, wrappedStop, originalStop)
     if not job then return end
     local actor, item, destination = action.character, action.item, action.destContainer
-    if directlyCarriedDestination(action.srcContainer, destination) then return job, pending end
+    if putBackDestination(actor, action.srcContainer, destination, item) then return job, pending end
     if not stationaryWorldStorage(destination, actor) then return end
     local saved = NC_ReturnToPlace.getSavedContainerOrigin(item)
     local origins = NC_ReturnToPlace.liveContainerOrigins
@@ -1346,8 +1400,9 @@ local function waitingPutBackItem(job, root, entry, allowPlaced)
     if origin then
         if allowPlaced and destination and destination:getType() == "floor" and not item:getWorldItem()
             and samePlacedOrigin(origin, saved) then return item, origin end
-    elseif not saved and directlyCarriedDestination(root, destination) then
-        return item
+    elseif not saved then
+        local proof = putBackDestination(job.panel.player, root, destination, item)
+        if proof then return item, nil, proof end
     end
 end
 
@@ -1365,12 +1420,13 @@ function Neat.pendingPutBack(actor)
     local rows, segment, placementsBefore = {}, 1, 0
     for index = first, #job.entries do
         local entry = job.entries[index]
-        local item, origin = waitingPutBackItem(job, root, entry, true)
+        local item, origin, destinationProof = waitingPutBackItem(job, root, entry, true)
         local movable = item and (not origin or stationaryPutBackSquare(actor, item, origin) ~= nil)
         if item then
             rows[#rows + 1] = {job = job, entry = entry, item = item, entryIndex = index,
-                destination = entry.originalContainer, segment = segment, placed = origin ~= nil, origin = origin,
-                movable = movable, placementsBefore = placementsBefore}
+                destination = entry.originalContainer, destinationProof = destinationProof,
+                segment = segment, placed = origin ~= nil, origin = origin, movable = movable,
+                placementsBefore = placementsBefore}
         end
         if not movable then segment, placementsBefore = segment + 1, 0
         elseif origin then placementsBefore = placementsBefore + 1 end
@@ -1383,8 +1439,9 @@ local function waitingPutBackIndex(job, first, root, row, allowPlaced)
     for index = first, #job.entries do
         local entry = job.entries[index]
         if entry == row.entry and entry.originalContainer == row.destination then
-            local item, origin = waitingPutBackItem(job, root, entry, allowPlaced)
-            if item == row.item and origin == row.origin then return index end
+            local item, origin, destinationProof = waitingPutBackItem(job, root, entry, allowPlaced)
+            if item == row.item and origin == row.origin
+                and samePutBackDestination(row.destinationProof, destinationProof) then return index end
             return
         end
     end
@@ -1408,14 +1465,61 @@ local function addFloorWeight(floors, square, item)
     return true
 end
 
+local function putBackTargets(transfer)
+    return type(transfer.proof) == "table" and transfer.proof.containers or {transfer.destination}
+end
+
+local function sharedPutBackCapacity(actor, job, root, first, transfers)
+    local seen, shared, hasShared = {}, {}, false
+    for _, transfer in ipairs(transfers) do
+        for _, container in ipairs(putBackTargets(transfer)) do
+            if seen[container] then
+                shared[container] = {amount = 0, count = 0}
+                hasShared = true
+            end
+            seen[container] = true
+        end
+    end
+    if not hasShared then return true end
+    local function add(transfer)
+        local weight
+        for _, container in ipairs(putBackTargets(transfer)) do
+            local load = shared[container]
+            if load then
+                weight = weight or Weights.unequipped(transfer.item)
+                if not weight then return false end
+                load.amount, load.count = load.amount + weight, load.count + 1
+            end
+        end
+        return true
+    end
+    for _, transfer in ipairs(transfers) do if not add(transfer) then return false end end
+    -- Include unchanged earlier stock jobs when they can spend the same room.
+    -- A paid transfer is already reflected in live capacity, not counted again.
+    for index = job.index, first - 1 do
+        local entry = job.entries[index]
+        if root:getItemById(entry.itemId) and not entry.worldOrigin then
+            local item, _, proof = waitingPutBackItem(job, root, entry)
+            if not item or not add({item = item, destination = entry.originalContainer, proof = proof}) then return false end
+        end
+    end
+    for container, load in pairs(shared) do
+        local occupied = Weights.capacity(container, actor)
+        local capacity = container:getEffectiveCapacity(actor)
+        local total = occupied and Weights.shiftedCapacity(occupied, load.amount, load.count)
+        if not total or type(capacity) ~= "number" or not (total <= capacity) then return false end
+    end
+    return true
+end
+
 local function waitingPutBackSpan(actor, job, root, from, to)
-    local floors, fromPlaced
+    local floors, fromPlaced, extended
     local placements = 0
     local carried = {}
     local first, last = math.min(from, to), math.max(from, to)
     for index = first, last do
         local entry = job.entries[index]
-        local item, origin = waitingPutBackItem(job, root, entry, true)
+        local item, origin, destinationProof = waitingPutBackItem(job, root, entry, true)
         if not item then return false end
         if origin then
             local square = stationaryPutBackSquare(actor, item, origin)
@@ -1425,13 +1529,14 @@ local function waitingPutBackSpan(actor, job, root, from, to)
             placements = placements + 1
             fromPlaced = fromPlaced or index == from
         else
-            carried[#carried + 1] = {item = item, destination = entry.originalContainer}
+            carried[#carried + 1] = {item = item, destination = entry.originalContainer, proof = destinationProof}
+            extended = extended or type(destinationProof) == "table"
         end
     end
-    if not floors then return true end
+    if not floors and not extended then return true end
     -- Moving a placed return preserves the order of the container transfers.
     -- A container transfer crossing placements must preserve that order too.
-    if not fromPlaced and #carried > 1 then return false end
+    if floors and not fromPlaced and #carried > 1 then return false end
     if placements > 1 then
         -- An earlier pending or submitted placement can use the same space
         -- before the swapped returns. Do not ignore that unchanged prefix.
@@ -1450,7 +1555,7 @@ local function waitingPutBackSpan(actor, job, root, from, to)
         if instanceof(item, "InventoryContainer") or actor:isEquipped(item) or destination:getAcceptItemFunction()
             or not root:isRemoveItemAllowed(item) or not destination:hasRoomFor(actor, item) then return false end
     end
-    return true
+    return not extended or sharedPutBackCapacity(actor, job, root, first, carried)
 end
 
 function Neat.movePendingPutBack(actor, row, target, after)

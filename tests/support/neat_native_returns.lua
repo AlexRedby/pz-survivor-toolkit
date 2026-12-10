@@ -58,7 +58,9 @@ function isItemTransactionRejected(id)return transactionStates[id]=='rejected'en
 function require(name)
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/SourceProof'then return adapterProof end
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/ActionQueueWeights'then
-  return {capacity=function(c)return c.fixtureOccupied end}
+  return {capacity=function(c)return c.fixtureOccupied end,
+   unequipped=function(item)return item:getUnequippedWeight()end,
+   shiftedCapacity=function(load,extra)return load+extra end}
  end
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/ActionQueueTransferOutcome'then
   return assert(loadstring(neatTransferOutcomeSource,'@ActionQueueTransferOutcome.lua'))()
@@ -1445,6 +1447,141 @@ function adapterPendingPutBackEdits(source)
  table.remove(other.player.queue.queue,1);effect(pending.action)
  assert(#settle(other)==0 and other.bag.items[1]==other.bagTool and other.root.items[2]==other.placed)
 end
+function adapterExtendedPendingPutBack(source)
+ neatFixtureClient=true
+ local _,adapter,_,_,putBack=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true)
+ local actor,root,queue=f.player,f.root,f.player.queue
+ function actor:isDead()return false end
+ function actor:isAsleep()return false end
+ function actor:isEquipped()return false end
+ function root:isRemoveItemAllowed()return true end
+ local outer=container('bag')
+ local outerItem=item(42,root)
+ local innerItem=item(41,outer)
+ function outerItem:getItemContainer()return outer end
+ function innerItem:getItemContainer()return f.bag end
+ function outer:getContainingItem()return outerItem end
+ function f.bag:getContainingItem()return innerItem end
+ local function capacityShape(c)
+  function c:hasRoomFor()return not self.full end
+  function c:getAcceptItemFunction()end
+  function c:getOnlyAcceptCategory()end
+  function c:isExistYet()return true end
+  function c:getEffectiveCapacity()return self.limit or 10 end
+  c.fixtureOccupied=0
+ end
+ capacityShape(f.bag);capacityShape(outer)
+ PZSurvivorToolkit.ActionQueueItemEditAdapters.pendingCarriedContainer=function(dest,player)
+  if dest==f.bag and player==actor and root.items[42]==outerItem and outer.items[41]==innerItem then
+   return {},{[41]={item=innerItem,location=innerItem.container},[42]={item=outerItem,location=root}}
+  end
+ end
+
+ local cargo=container('TruckBed');capacityShape(cargo)
+ local vehicle={kind='BaseVehicle',square=f.square};local part={}
+ function vehicle:getId()return 77 end
+ function vehicle:getPartById(id)if id=='TruckBed'then return self.part end end
+ function vehicle:isStopped()return not self.driving end
+ function vehicle:isInArea(area,player)return area=='TruckBed'and player==actor and not self.away end
+ function vehicle:canAccessContainer(index,player)return index==7 and player==actor and not self.locked end
+ function vehicle:getCurrentSquare()return self.square end
+ function part:getId()return 'TruckBed'end
+ function part:getArea()return 'TruckBed'end
+ function part:getIndex()return 7 end
+ function part:getItemContainer()return cargo end
+ function part:getVehicle()return vehicle end
+ function cargo:getParent()return vehicle end
+ function cargo:getVehiclePart()return part end
+ function getVehicleById(id)if id==77 then return vehicle end end
+ vehicle.part=part
+ function f.square:getZ()return 0 end
+
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ f.output=item(10,root)
+ craft.onCompleteFunc(f.panel)
+ table.remove(queue.queue,1);queue.current=nil
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[actor])
+ local nestedEntry,cargoEntry=job.entries[1],job.entries[2]
+ cargoEntry.originalContainer=cargo
+ NC_ReturnToPlace.saveContainerOrigin(f.placed,cargo)
+ local tail={Type='ISReadABook',character=actor,toolkitQueueOperation={}}
+ queue.queue[1]=tail;queue.current=tail
+ local rows=assert(adapter.pendingPutBack(actor))
+ local nested,cargoRow=rows[1],rows[2]
+ assert(#rows==2 and nested.entry==nestedEntry and cargoRow.entry==cargoEntry and nested.segment==cargoRow.segment)
+ vehicle.locked=true
+ assert(#adapter.pendingPutBack(actor)==1 and not adapter.movePendingPutBack(actor,cargoRow,nested,false))
+ vehicle.locked=nil;vehicle.driving=true
+ assert(not adapter.keepPendingPutBack(actor,cargoRow))
+ vehicle.driving=nil;vehicle.square={getZ=function()return 0 end}
+ assert(not adapter.keepPendingPutBack(actor,cargoRow),'stale cargo square retained edit authority')
+ vehicle.square=f.square;vehicle.part={}
+ assert(not adapter.keepPendingPutBack(actor,cargoRow),'replaced cargo part retained edit authority')
+ vehicle.part=part
+ innerItem.container=container('bag')
+ assert(not adapter.keepPendingPutBack(actor,nested),'changed nested ancestry retained edit authority')
+ innerItem.container=outer
+
+ assert(adapter.movePendingPutBack(actor,cargoRow,nested,false)
+  and job.entries[1]==cargoEntry and job.entries[2]==nestedEntry and not job.pending and queue.current==tail)
+ assert(adapter.movePendingPutBack(actor,nested,cargoRow,false))
+ cargoEntry.originalContainer=outer
+ NC_ReturnToPlace.saveContainerOrigin(f.placed,outer)
+ local outerRow=assert(adapter.pendingPutBack(actor)[2])
+ outer.limit=1.5
+ assert(not adapter.movePendingPutBack(actor,outerRow,nested,false),
+  'returns to a bag and a nested bag booked the same ancestor space')
+ outer.limit=3
+ assert(adapter.movePendingPutBack(actor,outerRow,nested,false),'shared ancestor with room should permit a move')
+ local prefix=table.remove(job.entries,3)
+ prefix.originalContainer=outer
+ f.root.items[3]=f.consumed;f.consumed.container=f.root
+ NC_ReturnToPlace.saveContainerOrigin(f.consumed,outer)
+ table.insert(job.entries,1,prefix)
+ rows=adapter.pendingPutBack(actor)
+ outer.limit=2.5
+ assert(not adapter.movePendingPutBack(actor,rows[3],rows[2],false),
+  'the earlier return must keep its share of the same ancestor space')
+ outer.limit=4
+ assert(adapter.movePendingPutBack(actor,rows[3],rows[2],false))
+ assert(adapter.movePendingPutBack(actor,rows[2],rows[3],false))
+ assert(table.remove(job.entries,1)==prefix)
+ f.root.items[3]=nil;f.consumed.container=nil
+ cargoEntry.originalContainer=cargo;NC_ReturnToPlace.saveContainerOrigin(f.placed,cargo)
+
+ rows=adapter.pendingPutBack(actor)
+ assert(rows[1].entry==cargoEntry and rows[2].entry==nestedEntry)
+ table.remove(queue.queue,1);queue.current=nil
+ for _=1,3 do NC_VanillaInputTransfer.onReturnTick()end
+ local pending=assert(job.pending)
+ assert(pending.entry==cargoEntry and #adapter.pendingPutBack(actor)==1
+  and not adapter.keepPendingPutBack(actor,rows[1]),'an allocated Host cargo transfer became editable')
+ local action=pending.action
+ queue.current=action;action.started=true
+ action.action={isStarted=function()return true end,finished=function()return false end,isForceComplete=function()return false end}
+ PZSurvivorToolkit.ActionQueueLifecycle.hasNativeStopBridge=function()return true end
+ PZSurvivorToolkit.ActionQueuePolicy.matchesTransferCompletionBinding=function(candidate,callback)
+  return candidate==action and candidate.onCompleteFunc==callback
+ end
+ assert(putBack.matches(action)and not putBack.inspect(action).cancelOperation,
+  'a current ordinary Host transfer gained stop authority from a zero local transaction ID')
+ neatFixtureClient=false
+ assert(putBack.inspect(action).interrupt=='audited-stop','an exact unpaid SP cargo transfer lost its stop')
+ vehicle.locked=true
+ assert(not putBack.inspect(action).cancelOperation,'inaccessible active SP cargo retained edit authority')
+ vehicle.locked=nil;neatFixtureClient=true;queue.current=nil
+ local hint=assert(NC_ReturnToPlace.getSavedContainerOrigin(f.bagTool))
+ assert(adapter.keepPendingPutBack(actor,rows[2]) and job.pending==pending and job.index==1)
+ table.remove(queue.queue,1);effect(pending.action)
+ assert(#settle(f)==0 and cargo.items[2]==f.placed and root.items[1]==f.bagTool
+  and NC_ReturnToPlace.getSavedContainerOrigin(f.bagTool)==hint)
+end
+
 function adapterPendingPlacedPutBack(source)
  neatFixtureClient=true
  local _,adapter=NeatNativeFixture.installAdapter(source)

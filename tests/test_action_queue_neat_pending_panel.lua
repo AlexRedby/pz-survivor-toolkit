@@ -61,9 +61,11 @@ local pending={a,b,c}
 local kept,moved,nativeMoves=0,0,0
 local neat={pendingPutBack=function() local rows,placementsBefore={},0;for i,row in ipairs(pending) do
     rows[i]={entry=row.entry,job=row.job,item=row.item,destination=row.destination,segment=row.segment,
-        placed=row.placed,origin=row.origin,movable=row.movable,entryIndex=i,placementsBefore=placementsBefore}
+        placed=row.placed,origin=row.origin,movable=row.movable,entryIndex=i,placementsBefore=placementsBefore,
+        destinationProof=row.destinationProof and {outer=row.destinationProof.outer}}
     if row.placed then placementsBefore=placementsBefore+1 end
 end;return #rows>0 and rows or nil end,
+samePutBackDestination=function(first,second)return first and second and first.outer==second.outer end,
 keepPendingPutBack=function(_,row) for i,current in ipairs(pending) do if current.entry==row.entry then table.remove(pending,i);kept=kept+1;return true end end;return false end,
 movePendingPutBack=function(_,row,target,after)
     assert(row.job==target.job and row.segment==target.segment)
@@ -89,6 +91,15 @@ list.rects,list.texts,list.textures={},{},{}
 list.doDrawItem(list,0,list.items[1],false)
 assert(list.texts[1]:find('IGUI_PuttingInContainer: Hammer',1,true) and list.textures[2]=='Hammer-icon')
 assert(not list.texts[1]:find('%%') and not list.items[1].header,'pending work must not impersonate native progress/header')
+a.destinationProof={outer={}}
+view:update();local nestedRows=list.items
+view:update();assert(list.items==nestedRows,'equivalent nested ancestry rebuilt unchanged rows')
+local nestedCancelX=list:cancelX()+12
+list:onMouseDown(nestedCancelX,16);assert(list.pressedPendingReturn.entry==a.entry)
+a.destinationProof={outer={}};view:update()
+assert(list.items~=nestedRows,'changed ancestry did not refresh the pending row')
+list:onMouseUp(nestedCancelX,16)
+assert(kept==0,'changed ancestry inherited a pressed Keep gesture')
 local function drag(from,to,after)
     list:onMouseDown(30,list:topOfItem(from)+16)
     assert(list.dragPendingReturn and not list.dragAction)
