@@ -1,20 +1,18 @@
--- Test-only observation of the existing P4 idle boundary and shared loan
--- diagnostics. P4 exports registration functions, not its private state maps.
+-- Observe the native idle boundary and public Toolkit settlement diagnostics.
 local M={}
 function M.new(toolkit,player,empty,proof,events)
- local compat,settlement=toolkit.ActionQueueCompat,toolkit.ActionQueueSettlement
- local owner=P4TidyUpMeister
- assert(type(owner)=='table'and type(compat)=='table'and type(settlement)=='table','P4/Settlement observation unavailable')
- local installed,verify,operation,blocked=compat.isInstalled,compat.verifySources,settlement.operationState,settlement.hasActiveBlockedReturn
- assert(proof.closure(installed,'ActionQueueCompat.lua')and proof.closure(verify,'ActionQueueCompat.lua')
-  and proof.closure(operation,'ActionQueueSettlement.lua')and proof.closure(blocked,'ActionQueueSettlement.lua')
-  and proof.closure(owner.registerActionPolicy,'P4TidyUpMeister.lua')
-  and proof.closure(owner.registerWornItemReplacement,'P4TidyUpMeister.lua'),'P4/Settlement source bindings unavailable')
- assert(installed('P4TidyUpMeister')==true and verify('P4TidyUpMeister')==true,'selected P4 source integration unavailable')
- local guard=assert(proof.captureBindings({{owner=_G,keys={'P4TidyUpMeister'}},
-  {owner=toolkit,keys={'ActionQueueCompat','ActionQueueSettlement'}},
-  {owner=compat,keys={'isInstalled','verifySources'}},{owner=settlement,keys={'operationState','hasActiveBlockedReturn'}},
-  {owner=owner,keys={'registerActionPolicy','registerWornItemReplacement'}}}))
+ local settlement=assert(toolkit.ActionQueueSettlement,'Toolkit settlement observation unavailable')
+ local operation,blocked=settlement.operationState,settlement.hasActiveBlockedReturn
+ local activated=getActivatedMods
+ assert(type(activated)=='function'and proof.closure(operation,'ActionQueueSettlement.lua')
+  and proof.closure(blocked,'ActionQueueSettlement.lua'),'Toolkit settlement source bindings unavailable')
+ local function provider()
+  return P4TidyUpMeister~=nil,activated():contains('P4TidyUpMeister')
+ end
+ local loaded,selected=provider()
+ assert(not loaded and selected==false,'P4 is loaded or selected during the Equip check')
+ local guard=assert(proof.captureBindings({{owner=_G,keys={'getActivatedMods'}},
+  {owner=toolkit,keys={'ActionQueueSettlement'}},{owner=settlement,keys={'operationState','hasActiveBlockedReturn'}}}))
  local idleUpdates=0
  events.OnPlayerUpdate.Add(function(character)
   if character==player then idleUpdates=guard()and empty()and idleUpdates+1 or 0 end
@@ -24,7 +22,7 @@ function M.new(toolkit,player,empty,proof,events)
  function observer.diagnose(tracks)
   local value={bindingsCurrent=guard()==true,idlePlayerUpdates=idleUpdates,queueEmpty=empty(),privateTablesObserved=false,operations={}}
   if not value.bindingsCurrent then return value end
-  value.integrationInstalled=installed('P4TidyUpMeister')==true;value.activeBlockedReturn=blocked(player)
+  value.p4Loaded,value.p4Selected=provider();value.activeBlockedReturn=blocked(player)
   local count=0
   for action in pairs(tracks)do
    count=count+1;if count>8 then value.truncated=true;break end
@@ -33,7 +31,9 @@ function M.new(toolkit,player,empty,proof,events)
   return value
  end
  function observer.read(tracks)
-  if not guard()or installed('P4TidyUpMeister')~=true or idleUpdates<6 or not empty()or blocked(player)~=false then return end
+  if not guard()or idleUpdates<6 or not empty()or blocked(player)~=false then return end
+  local p4Loaded,p4Selected=provider()
+  if p4Loaded or p4Selected~=false then return end
   local retained,borrowings,seen=0,0,0
   for action in pairs(tracks)do
    seen=seen+1;assert(seen<=8,'fixture action observation bound exceeded')
@@ -48,7 +48,7 @@ function M.new(toolkit,player,empty,proof,events)
    end
   end
   if not guard()or not empty()or blocked(player)~=false then return end
-  return{sourceVerified=true,integrationInstalled=true,idlePlayerUpdates=idleUpdates,
+  return{sourceVerified=true,p4Loaded=p4Loaded,p4Selected=p4Selected,idlePlayerUpdates=idleUpdates,
    observer='ActionQueueSettlement.operationState',retainedOperations=retained,observedBorrowings=borrowings,
    outstandingBorrowings=0,activeBlockedReturn=false,privateTablesObserved=false}
  end

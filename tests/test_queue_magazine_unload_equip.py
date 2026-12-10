@@ -34,7 +34,8 @@ def evidence(segment='reorder-two', kind='sp', mode='toolkit'):
                placementProof=placement_proof(origin, 'replica' if kind == 'mp' else 'local'), inventory=inventory)
     def snapshot(final=False):
         rows = copy.deepcopy(inventory)
-        if final and prepared and not(editing and segment in ('prepared-cancel-fetch', 'prepared-cancel-body')):
+        if final and (segment in ('dependent', 'capacity') or
+                      prepared and not (editing and segment in ('prepared-cancel-fetch', 'prepared-cancel-body'))):
             next(row for row in rows if row['id'] == items['nested']['id'])['path'] = []
         books = {name: dict(id=items[name]['id'], present=True, root=True, total=100, pages=100 if final else 99, characterPages=100 if final else 99) for name in ('front', 'tail')}
         return dict(case='equip-edit', segment=segment, inventory=rows, books=books, backpack=True,
@@ -79,7 +80,11 @@ def evidence(segment='reorder-two', kind='sp', mode='toolkit'):
         for event, phase in events:
             serial += 1
             if command['type'] == 'ISInventoryTransferAction' and event == 'finish' and phase == ('perform' if kind == 'mp' else 'complete'): transferred = True
-            if command['type'] == 'ISEquipWeaponAction' and event == 'finish' and phase == ('perform' if kind == 'mp' else 'complete'): hands['primary' if command['primary'] else 'secondary'] = command['item']
+            if command['type'] == 'ISEquipWeaponAction' and event == 'finish' and phase == ('perform' if kind == 'mp' else 'complete'):
+                hand, other = ('primary', 'secondary') if command['primary'] else ('secondary', 'primary')
+                if hands[other] == command['item']:
+                    hands[other] = False
+                hands[hand] = command['item']
             item_name = name.removeprefix('equip-')
             if name == 'transfer': item_name = 'nested'
             if name == 'equip-bag': item_name = 'heldBag'
@@ -104,7 +109,7 @@ def evidence(segment='reorder-two', kind='sp', mode='toolkit'):
                client=copy.deepcopy(final), server=copy.deepcopy(final), commands=commands, edits=edits,
                componentGuard=dict(item=items['a']['id'], size=2, quiet=False, components=[dict(index=0, type='Attributes', **{'class': 'Attributes'}), dict(index=1, type='Script', **{'class': 'EntityScriptInfo'})]) if segment == 'component-guard' else False,
                pendingBefore=snapshot(), pendingAfter=snapshot(), pendingOrder=order, queueIdle=True, tidyQuiescent=True,
-               tidyObservation=dict(sourceVerified=True, integrationInstalled=True, idlePlayerUpdates=6, observer='ActionQueueSettlement.operationState', retainedOperations=0, observedBorrowings=0, outstandingBorrowings=0, activeBlockedReturn=False, privateTablesObserved=False), settleMilliseconds=1000, frameCadence=dict(count=2, totalMilliseconds=33, maxMilliseconds=17))
+               tidyObservation=dict(sourceVerified=True, p4Loaded=False, p4Selected=False, idlePlayerUpdates=6, observer='ActionQueueSettlement.operationState', retainedOperations=0, observedBorrowings=0, outstandingBorrowings=0, activeBlockedReturn=False, privateTablesObserved=False), settleMilliseconds=1000, frameCadence=dict(count=2, totalMilliseconds=33, maxMilliseconds=17))
     if prepared:
         row['preparedGroup'] = dict(schema=1, producer='ISInventoryPaneContextMenu.OnPrimaryWeapon', scope='source-bound-menu-route-and-final-retained-effect',
             operationGrouping='ActionQueueOperations.run', sourceVerified=True, intentRouteVerified=True, tokenShared=True,
@@ -215,7 +220,8 @@ for _,segment in ipairs(fixture.selectedSegments(true))do
   local nested=state.items.nested;local child=nested:getContainer()
   for index,item in ipairs(child.items)do if item==nested then table.remove(child.items,index);break end end
   nested.container=authority.root;authority.root.items[#authority.root.items+1]=nested
-  authority.primary=nested;authority.secondary=segment=='prepared-move'and state.items.b or nil
+  if segment=='prepared-dependent'then authority.secondary=nested
+  else authority.primary=nested;authority.secondary=segment=='prepared-move'and state.items.b or nil end
   for _,name in ipairs({'front','tail'})do local book=state.items[name];book.pages=100;authority.read[book.fullType]=100 end
   assert(fixture.verify(state),'prepared retained-root final snapshot rejected')
   local found=false
@@ -306,6 +312,11 @@ end
             values = evidence('prepared-dependent', kind)
             self.assertEqual([], verifier.check_segment(*values))
             self.assertEqual([False, False], [edit['allowed'] for edit in values[0]['edits']])
+            item = values[2]['items']['nested']['id']
+            self.assertEqual(dict(primary=False, secondary=item), values[0]['client']['hands'])
+            wrong_hand = copy.deepcopy(values)
+            wrong_hand[0]['client']['hands'] = dict(primary=item, secondary=False)
+            self.assertTrue(verifier.check_segment(*wrong_hand))
             for edit in values[0]['edits']:
                 self.assertEqual(edit['queueBefore'], edit['queueAfter'])
             changed = copy.deepcopy(values); changed[0]['edits'][0]['allowed'] = True
@@ -457,7 +468,9 @@ assert(not pcall(setup,true),'prepared source-reader rebound API accepted')
             elif change == 'duplicate': row['client']['inventory'].append(copy.deepcopy(row['client']['inventory'][-1]))
             elif change == 'wrong-hands': row['client']['hands']['primary'] = row['ids']['items']['a']['id']
             elif change == 'backpack': row['client']['backpack'] = False
-            elif change == 'contents': next(value for value in row['client']['inventory'] if value['id'] == row['ids']['items']['nested']['id'])['path'] = []
+            elif change == 'contents':
+                nested = row['ids']['items']['nested']['id']
+                next(value for value in row['client']['inventory'] if value['id'] == nested)['path'] = [row['ids']['items']['bag']['id']]
             elif change == 'authority': row['server']['books']['tail']['pages'] -= 1
             else: row['pendingAfter']['inventory'].pop()
             self.assertTrue(verifier.check_segment(*values), change)
@@ -686,15 +699,12 @@ end
             else: row['tidyQuiescent'] = False
             self.assertTrue(verifier.check_segment(*values), change)
 
-    def test_native_transfer_and_equip_effects_precede_original_p4_returns(self):
+    def test_native_transfer_and_equip_have_separate_physical_receipts(self):
         for segment in ('dependent', 'capacity'):
             values = evidence(segment)
-            primary = values[2]['items']['heldBag']['id'] if segment == 'capacity' else False
-            self.assertEqual(dict(primary=primary, secondary=False), values[0]['client']['hands'])
-            self.assertEqual(values[2]['inventory'], values[0]['client']['inventory'])
-            for change in ('transfer-effect', 'equip-effect', 'invented-retention'):
+            for change in ('transfer-effect', 'equip-effect', 'lost-hand'):
                 changed = copy.deepcopy(values); row = changed[0]
-                if change == 'invented-retention': row['client']['hands']['primary'] = row['ids']['items']['nested']['id'] if segment == 'dependent' else False
+                if change == 'lost-hand': row['client']['hands']['primary'] = False
                 else:
                     command = next(value for value in row['commands'] if value['name'] == ('transfer' if change == 'transfer-effect' else 'equip-nested' if segment == 'dependent' else 'equip-bag'))
                     event = next(value for value in command['lifecycle'] if value['event'] == 'finish' and value['phase'] == 'complete')
@@ -702,7 +712,7 @@ end
                     else: event['hands'] = dict(primary=False, secondary=False)
                 self.assertTrue(verifier.check_segment(*changed), (segment, change))
 
-    def test_capacity_preserves_exact_held_source_bag_while_dependent_clears_pencil(self):
+    def test_pending_transfer_checks_preserve_the_exact_hand_and_root_item(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
                 values = evidence('capacity', kind, mode)
@@ -714,32 +724,42 @@ end
                         changed = copy.deepcopy(values); changed[0][role]['hands']['primary'] = wrong
                         self.assertTrue(verifier.check_segment(*changed), (kind, mode, role, wrong))
                 dependent = evidence('dependent', kind, mode)
-                self.assertEqual(dict(primary=False, secondary=False), dependent[0]['client']['hands'])
+                pencil = dependent[2]['items']['nested']['id']
+                self.assertEqual(dict(primary=pencil, secondary=False), dependent[0]['client']['hands'])
                 self.assertEqual([], verifier.check_segment(*dependent))
+                for receipt in (values, dependent):
+                    changed = copy.deepcopy(receipt)
+                    nested = changed[2]['items']['nested']['id']
+                    original = next(row for row in changed[2]['inventory'] if row['id'] == nested)
+                    value = next(row for row in changed[0]['client']['inventory'] if row['id'] == nested)
+                    value['path'] = original['path']
+                    self.assertTrue(verifier.check_segment(*changed), (kind, mode, 'wrong final source'))
 
     def test_quiescence_observes_real_idle_updates_and_retained_loans_without_private_maps(self):
         from lupa.lua51 import LuaRuntime
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.globals().helper_path = str(PROJECT / 'tests/native_queue/magazine-unload/client/QueueEquipEditQuiescence.lua')
-        # Explicit source-metadata and private-loan observer doubles; no P4 map is exposed.
+        # Explicit source metadata and public settlement observer doubles.
         lua.execute('''
 local helper=assert(loadfile(helper_path))()
 local idle,valid,blocked=true,true,false
 local updates,states={},{}
-P4TidyUpMeister={registerActionPolicy=function()end,registerWornItemReplacement=function()end}
-local compat={isInstalled=function()return true end,verifySources=function()return true end}
+local selected=false
+getActivatedMods=function()return {contains=function(_,id)return id=='P4TidyUpMeister' and selected end}end
 local settlement={operationState=function(action)return states[action]end,hasActiveBlockedReturn=function()return blocked end}
 local proof={closure=function(value)return type(value)=='function'end,captureBindings=function()return function()return valid end end}
 local events={OnPlayerUpdate={Add=function(callback)updates[#updates+1]=callback end}}
 local player,other,action={},{},{}
 local tracks={[action]={}}
-local observer=helper.new({ActionQueueCompat=compat,ActionQueueSettlement=settlement},player,function()return idle end,proof,events)
+local observer=helper.new({ActionQueueSettlement=settlement},player,function()return idle end,proof,events)
 local function tick(who)for _,callback in ipairs(updates)do callback(who or player)end end
 for i=1,8 do tick(other)end
 assert(observer.read(tracks)==nil,'foreign player updates became quiescence')
 for i=1,5 do tick()end
-assert(observer.read(tracks)==nil,'P4 idle boundary completed too early')
+assert(observer.read(tracks)==nil,'Settlement idle boundary completed too early')
 tick();local receipt=assert(observer.read(tracks));assert(receipt.idlePlayerUpdates==6 and receipt.privateTablesObserved==false and receipt.retainedOperations==0)
+P4TidyUpMeister={};assert(observer.read(tracks)==nil,'loaded P4 produced a receipt');P4TidyUpMeister=nil
+selected=true;assert(observer.read(tracks)==nil,'selected P4 produced a receipt');selected=false
 states[action]={borrowings={{state='prepare'}}};assert(observer.read(tracks)==nil,'outstanding borrowing was ignored')
 local diagnostic=observer.diagnose(tracks);assert(diagnostic.privateTablesObserved==false and diagnostic.operations[1].state.borrowings[1].state=='prepare','failure diagnosis lost original retained-loan state')
 states[action].borrowings[1].state='completed';receipt=assert(observer.read(tracks));assert(receipt.retainedOperations==1 and receipt.observedBorrowings==1)
@@ -752,7 +772,7 @@ assert(observer.read(tracks));observer.reset();assert(observer.read(tracks)==nil
 
     def test_quiescence_receipt_cannot_claim_private_maps_or_outstanding_loans(self):
         for field, value in (('idlePlayerUpdates', 5), ('outstandingBorrowings', 1), ('activeBlockedReturn', True),
-                             ('privateTablesObserved', True), ('sourceVerified', False), ('integrationInstalled', False)):
+                             ('privateTablesObserved', True), ('sourceVerified', False), ('p4Loaded', True), ('p4Selected', True)):
             values = evidence(); values[0]['tidyObservation'][field] = value
             self.assertTrue(verifier.check_segment(*values), field)
 

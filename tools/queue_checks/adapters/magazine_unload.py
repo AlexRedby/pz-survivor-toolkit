@@ -47,8 +47,8 @@ NATIVE_CRC = {
 # Current CleanUI keeps equip/unload/transfer helpers unchanged. Its new
 # per-action wear guard is outside this direct-constructor equipment bank.
 SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 263037846),
-                'P4TidyUpMeister': ('P4TidyUpMeister.lua', 945150908),
                 'WildernessProgressionArcheryNexusCompanion': ('WPANC_BowReload.lua', 1505744173)}
+LEGACY_UNLOAD_CRC = {'P4TidyUpMeister': ('P4TidyUpMeister.lua', 945150908)}
 
 
 def definitions():
@@ -66,7 +66,7 @@ def definitions():
                         'move-independent': {'equip-edit': dict(pendingEditsVerified=True)},
                         'move-dependent': {'equip-edit': dict(pendingProtectionVerified=True)}},
                 toolkit_only=['cancel-waiting', 'move-independent', 'move-dependent'],
-                scope='Grouped full selected pack native explicit pending Equip actions: SP/menu Host reorder-two/reorder-three/cancel, inert worn backpack, unavailable nested input, container-transfer coupling and Hammer Script+Attributes component eligibility protected; Host edits only unsubmitted native order in a private-ledger-qualified singleton root cohort; callbacks, validity and effects stay native, with no forecast credit. Unchanged native source-order queue-off controls, paid native front/tail readers, canonical final hands and full inventory multiset/count, original native delegates/durations, attested source-owned transfer stop guard, native lifecycle receipts and P4 quiescence. Programmatic constructors; no active edit, physical input or future capacity credit.')},
+                scope='Grouped full selected pack native explicit pending Equip actions: SP/menu Host reorder-two/reorder-three/cancel, inert worn backpack, unavailable nested input, container-transfer coupling and Hammer Script+Attributes component eligibility protected; Host edits only unsubmitted native order in a private-ledger-qualified singleton root cohort; callbacks, validity and effects stay native, with no forecast credit. Unchanged native source-order queue-off controls, paid native front/tail readers, canonical final hands and full inventory multiset/count, original native delegates/durations, attested source-owned transfer stop guard, native lifecycle receipts and Toolkit settlement quiescence without P4. Programmatic constructors; no active edit, physical input or future capacity credit.')},
         cases=[dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN']) for case in (*CASES, *EQUIP_CASES)])}
 
 
@@ -116,9 +116,14 @@ def audit_native(game, selection=None):
     return result
 
 
-def audit_selected(locations, version):
+def audit_selected(locations, version, selection=None):
+    expected_sources = SELECTED_CRC
+    if selection and selection['cases'] != list(EQUIP_CASES):
+        expected_sources = {**expected_sources, **LEGACY_UNLOAD_CRC}
     result = {}
-    for identifier, (name, expected) in SELECTED_CRC.items():
+    for identifier, (name, expected) in expected_sources.items():
+        if identifier not in locations:
+            raise ValueError('Magazine selected producer unavailable: ' + identifier)
         files = [path for path in lua_sources(Path(locations[identifier]), version) if path.name == name]
         if len(files) != 1 or zlib.crc32(files[0].read_bytes()) != expected:
             raise ValueError('Magazine selected producer audit requires review: ' + identifier)
@@ -251,7 +256,8 @@ def _work_probe(project, output, game, jdk, locations, runtime):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     reviewed = audit_equip_sources(project, selection, locations, game_version(game))
-    audit = audit_native(game, selection); audit.update(audit_selected(locations, game_version(game)))
+    audit = audit_native(game, selection)
+    audit.update(audit_selected(locations, game_version(game), selection))
     root = Path(project) / 'tests/native_queue'
     if selection.get('options', {}).get('equip_workload'):
         _work_probe(project, output, game, jdk, locations, runtime)

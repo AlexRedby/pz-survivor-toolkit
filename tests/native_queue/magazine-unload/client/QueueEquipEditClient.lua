@@ -131,7 +131,7 @@ local function book(name)return track(name,ISReadABook:new(getPlayer(),state.ite
 local function equip(name,item,primary)return track(name,ISEquipWeaponAction:new(getPlayer(),item,50,primary,false))end
 local function transfer(item,source)return track('transfer',ISInventoryTransferAction:new(getPlayer(),item,source,getPlayer():getInventory()))end
 local function queueOrder()
- local order={};for _,action in ipairs(queue().queue)do order[#order+1]=assert(tracks[action],'unexpected native/P4 queued action').name end;return order
+ local order={};for _,action in ipairs(queue().queue)do order[#order+1]=assert(tracks[action],'unexpected queued action').name end;return order
 end
 local function unchanged(before)
  assert(F.equal(before,F.snapshot(state)),'pending equip edit changed physical inventory/hands/pages')
@@ -315,7 +315,7 @@ require('QueuePreflight').onTick(Events,function()
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
    local client=assert(F.verify(state));assert(F.equal(client,receipt),'client/authority equip effect differs')
-   local tidyProof=assert(tidyQuiet(),'P4 idle cleanup observation unavailable');assert(empty(),'native queue became active after observation')
+   local tidyProof=assert(tidyQuiet(),'Toolkit settlement observation unavailable');assert(empty(),'native queue became active after observation')
    segments[#segments+1]={segment=segment(),ids=ids,input=state.input,clientPlacement=proof,client=client,server=receipt,
     commands=commands,edits=edits,preparedGroup=preparedGroup,handPoint=handPoint,workload=index==1 and work and work.result or nil,componentGuard=componentGuard or false,pendingBefore=pendingBefore,pendingAfter=pendingAfter,pendingOrder=pendingOrder,
     queueIdle=true,tidyQuiescent=true,tidyObservation=tidyProof,settleMilliseconds=now()-quiet,frameCadence=frameCadence}

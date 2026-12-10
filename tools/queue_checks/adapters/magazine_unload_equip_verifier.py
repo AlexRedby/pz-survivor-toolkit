@@ -101,6 +101,8 @@ def expected_hands(ids, editing):
     if segment == 'cancel': return dict(primary=item['a' if editing else 'c']['id'], secondary=item['b']['id'])
     if segment == 'component-guard': return dict(primary=item['b']['id'], secondary=False)
     if segment == 'capacity': return dict(primary=item['heldBag']['id'], secondary=False)
+    if segment == 'dependent': return dict(primary=item['nested']['id'], secondary=False)
+    if segment == 'prepared-dependent': return dict(primary=False, secondary=item['nested']['id'])
     if segment in PREPARED_SEGMENTS:
         cancelled = editing and segment in ('prepared-cancel-fetch', 'prepared-cancel-body')
         return dict(primary=item['b' if cancelled else 'nested']['id'], secondary=item['b']['id'] if segment == 'prepared-move' else False)
@@ -317,9 +319,11 @@ def check_segment(row, selection, prepared, verified):
             require(value['case'] == 'equip-edit' and value['segment'] == segment and value['backpack'] is True
                     and value['hands'] == expected_hands(ids, editing), 'final native hand identities/backpack')
             current = rows(value['inventory']); require(set(current) == set(baseline), 'exact inventory multiset/count conservation')
+            fetch_kept = (segment in ('dependent', 'capacity') or
+                          prepared_scene and not (editing and segment in ('prepared-cancel-fetch', 'prepared-cancel-body')))
             for identifier, before in baseline.items():
                 expected = dict(before)
-                if prepared_scene and identifier == specs['nested']['id'] and not(editing and segment in ('prepared-cancel-fetch', 'prepared-cancel-body')):
+                if fetch_kept and identifier == specs['nested']['id']:
                     expected['path'] = []
                 require(current[identifier] == expected, 'inventory source/contents/condition changed')
             for name in ('front', 'tail'):
@@ -327,18 +331,18 @@ def check_segment(row, selection, prepared, verified):
                 require(book == dict(id=spec['id'], present=True, root=True, pages=spec['pages'], characterPages=spec['pages'], total=spec['pages']), 'native front/tail completion')
         require(row['client'] == row['server'] and row['pendingBefore'] == row['pendingAfter'], 'authority parity/pending edit physical mutation')
         require(row['queueIdle'] is True and row['tidyQuiescent'] is True and type(row['settleMilliseconds']) in (int, float)
-                and row['settleMilliseconds'] >= 1000, 'quiescent native/P4 idle boundary')
+                and row['settleMilliseconds'] >= 1000, 'quiescent native queue and Toolkit settlement')
         tidy = row['tidyObservation']
-        require(type(tidy) is dict and set(tidy) == {'sourceVerified', 'integrationInstalled', 'idlePlayerUpdates', 'observer',
+        require(type(tidy) is dict and set(tidy) == {'sourceVerified', 'p4Loaded', 'p4Selected', 'idlePlayerUpdates', 'observer',
                 'retainedOperations', 'observedBorrowings', 'outstandingBorrowings', 'activeBlockedReturn', 'privateTablesObserved'}
-                and tidy['sourceVerified'] is True and tidy['integrationInstalled'] is True
+                and tidy['sourceVerified'] is True and tidy['p4Loaded'] is False and tidy['p4Selected'] is False
                 and type(tidy['idlePlayerUpdates']) is int and tidy['idlePlayerUpdates'] >= 6
                 and tidy['observer'] == 'ActionQueueSettlement.operationState'
                 and type(tidy['retainedOperations']) is int and 0 <= tidy['retainedOperations'] <= len(row['commands'])
                 and type(tidy['observedBorrowings']) is int and 0 <= tidy['observedBorrowings'] <= 32 * tidy['retainedOperations']
                 and type(tidy['outstandingBorrowings']) is int and tidy['outstandingBorrowings'] == 0
                 and tidy['activeBlockedReturn'] is False and tidy['privateTablesObserved'] is False,
-                'truthful source-backed P4 idle boundary/shared retained-loan observation')
+                'source-backed Toolkit settlement and P4-free selection')
         cadence = row['frameCadence']
         require(type(cadence) is dict and set(cadence) == {'count', 'totalMilliseconds', 'maxMilliseconds'}
                 and type(cadence['count']) is int and cadence['count'] > 0
@@ -468,10 +472,10 @@ def check_segment(row, selection, prepared, verified):
                 complete = [value for value in events if value['event'] == 'finish' and value['phase'] == 'complete']
                 require(len(complete) == 1 and complete[0]['succeeded'] is True, 'SP native complete boundary')
                 if segment in ('dependent', 'capacity') and name == 'transfer' or prepared_scene and name == 'prepared-fetch':
-                    require(complete[0]['itemLocation'] == dict(root=True, containerPresent=True, owner=False), 'SP native transfer effect before P4 restoration')
+                    require(complete[0]['itemLocation'] == dict(root=True, containerPresent=True, owner=False), 'SP native transfer placed the item in the actor inventory')
                 if segment in ('dependent', 'capacity') and name.startswith('equip-'):
                     require(complete[0]['hands'] == dict(primary=command['item'], secondary=False)
-                            and complete[0]['itemLocation'] == dict(root=True, containerPresent=True, owner=False), 'SP native equip effect before P4 restoration')
+                            and complete[0]['itemLocation'] == dict(root=True, containerPresent=True, owner=False), 'SP native equip set the exact hand and root item')
                 if prepared_scene and command['type'] == 'ISEquipWeaponAction':
                     require(complete[0]['hands']['primary' if command['primary'] else 'secondary'] == command['item'],
                             'actual prepared native equip hand effect')
@@ -523,7 +527,7 @@ def verify(root, selection, catalog):
         preparedSelected=selection.get('options', {}).get('equip_prepared', False), failedPickupQualified=False, limits=[
         'Programmatic native constructors/durations and original delegates; only the exact source-proven local transfer stop guard may differ. No physical-input or active-edit claim.',
         'Original Host positives qualify unsubmitted singleton root-input order. Optional prepared positives qualify only complete untouched carried-bag fetch/Equip menu operations. Native effects/validity remain authoritative; no deterministic hand forecast, active/earned/return edit, replay or future capacity credit.',
-        'P4 returns borrowed Pencil/Plank to the original nested source. Native transfer removes only the transferred item from hands: dependent clears held Pencil, capacity preserves the held source bag. No explicit menu-intent claim or future capacity grant.',
-        'P4 quiescence uses real idle callbacks and shared retained-loan diagnostics; its private state tables are not observed.',
+        'Explicit Pencil and Plank transfers retain their exact items in the main inventory. The dependent Equip holds the Pencil and the capacity case keeps the held source bag.',
+        'Quiescence uses real idle callbacks and public Toolkit settlement diagnostics with P4 absent.',
         'Prepared menu scenes preserve the explicit native menu intent and canonical post-fetch Equip item; itemless owned approach evidence does not claim paid progress or unchanged native callbacks. Authoritative failed-pickup isolation is not qualified by this bank.',
         'Optional work receipts measure programmatic widget handlers and actual UIManager row draws with native pointer getters. No physical OS routing, focus request, filesystem-cold claim, inactive-span cost or whole-project performance verdict. Instrumentation overhead is uncorrected; completed hook intervals omit open/boundary-discarded spans.']))

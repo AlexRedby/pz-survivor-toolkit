@@ -7,13 +7,13 @@ local custom={'onStartFunc','onCancelFunc','onCompleteFunc','onCompleteArgs','on
  'additionalTest','toolkitQueueSafeOnComplete'}
 local sources={
  {'client','BulkActions.lua',3109997898},
- {'client','ActionQueuePolicy.lua',862001351},
+ {'client','ActionQueuePolicy.lua',744730467},
  {'shared','SourceProof.lua',3444982222},
 }
 local preparedSources={
- {'client','ActionQueueOperations.lua',186400742},
- {'client','ActionQueueApproach.lua',2332775529},
- {'client','ActionQueueTidyIntent.lua',2938826591},
+ {'client','ActionQueueOperations.lua',1917338592},
+ {'client','ActionQueueApproach.lua',1108694136},
+ {'client','ActionQueueTidyIntent.lua',2964376103},
 }
 -- Full native compilation of BulkActions: root child6/child1; creation pc32
 -- captures parent register4 (the original transfer.stop) into slot0.

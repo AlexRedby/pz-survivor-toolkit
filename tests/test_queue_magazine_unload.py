@@ -147,7 +147,9 @@ class MagazineUnloadTests(unittest.TestCase):
                 source.write_bytes(content)
             expected = zlib.crc32(b'current producer')
             with patch.object(a, 'SELECTED_CRC', {'Selected': ('Producer.lua', expected)}):
-                self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22)))
+                self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22), {'cases': ['equip-edit']}))
+                with self.assertRaisesRegex(ValueError, 'producer unavailable: P4TidyUpMeister'):
+                    a.audit_selected({'Selected': root}, (42, 22), {'cases': ['direct']})
                 with self.assertRaisesRegex(ValueError, 'producer audit requires review'):
                     a.audit_selected({'Selected': root}, (42, 21))
 

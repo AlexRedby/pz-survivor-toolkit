@@ -43,13 +43,12 @@ local function expectedHands(ids)
  if ids.segment=='reorder-two'then p=edited and item.a.id or item.b.id
  elseif ids.segment=='reorder-three'then p=item.b.id;s=edited and item.a.id or item.c.id
  elseif ids.segment=='cancel'then p=edited and item.a.id or item.c.id;s=item.b.id
- -- P4 returns only the fetched item to its recorded source. The native
- -- return transfer clears that item from hands; it does not clear another
- -- held object. No restore-hands policy is armed by these low-level actions.
- elseif ids.segment=='dependent'then p=false;s=false
+ -- These explicit transfers leave the picked-up item in the root inventory.
+ elseif ids.segment=='dependent'then p=item.nested.id
  elseif ids.segment=='capacity'then p=item.heldBag.id;s=false
  elseif ids.segment=='component-guard'then p=item.b.id end
- if F.isPrepared(ids.segment)then
+ if ids.segment=='prepared-dependent'then s=item.nested.id
+ elseif F.isPrepared(ids.segment)then
   p=cancelled(ids)and item.b.id or item.nested.id
   if ids.segment=='prepared-move'then s=item.b.id end
  end
@@ -61,10 +60,12 @@ function F.verify(state)
  for _,name in ipairs({'front','tail'})do local row=value.books[name]
   if not row.present or not row.root or row.pages~=row.total or row.characterPages~=row.total then return end
  end
+ local segment=state.ids.segment
+ local fetchKept=segment=='dependent'or segment=='capacity'or F.isPrepared(segment)and not cancelled(state.ids)
  local baseline={};for _,row in ipairs(state.ids.inventory)do baseline[row.id]=row end
  for _,row in ipairs(value.inventory)do local prior=baseline[row.id];if not prior then return end
   for key,v in pairs(prior)do
-   if key=='path'and F.isPrepared(state.ids.segment)and not cancelled(state.ids)and row.id==state.ids.items.nested.id then v={}end
+   if key=='path'and fetchKept and row.id==state.ids.items.nested.id then v={}end
    if not F.equal(row[key],v)then return end
   end
   baseline[row.id]=nil

@@ -8,7 +8,7 @@
 
 # Next queue deliveries
 
-- [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Requalify the `magazine-unload/equip-edit` live cases with Toolkit settlement and the current P4-free selection. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
+- [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.
 
 # Shared queue resources and container capacity
