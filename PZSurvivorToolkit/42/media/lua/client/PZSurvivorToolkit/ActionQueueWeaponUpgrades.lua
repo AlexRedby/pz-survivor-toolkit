@@ -10,6 +10,8 @@ local removalBinding
 local menuFile = 'ISInventoryPaneContextMenu.lua'
 local menuPath = 'media/lua/client/ISUI/' .. menuFile
 local registrations = {}
+local pendingRemovals = setmetatable({}, {__mode='k'})
+local removalEditsRegistered
 local profiles = {
     {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3772, 4308},
     {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3763, 4299},
@@ -111,6 +113,84 @@ local function carried(actor, item, inventory)
     return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
 end
 
+local function screwdriverReady(item)
+    return not item:isBroken()
+end
+
+local function atSource(saved, source, target)
+    local item=saved.item
+    return item:getContainer()==source and source:getItemById(saved.id)==item and item:getFullType()==saved.kind
+        and (source==target.inventory or target.policy.isCarriedContainer(source,target.actor))
+end
+
+local function removalCurrent(target)
+    local actor,root=target.actor,target.inventory
+    return target.binding.current() and Toolkit.ActionQueuePolicy==target.policy
+        and Toolkit.ActionQueueOperations==target.operations and Toolkit.ActionQueueWorldScrap==target.scrap
+        and Toolkit.Settings.actionQueue() and Toolkit.Settings.automaticRestoration(actor)
+        and getSpecificPlayer(actor:getPlayerNum())==actor and not actor:isDead() and not actor:isAsleep()
+        and actor:getInventory()==root and ISTimedActionQueue.queues[actor]==target.queue
+        and atSource(target.weapon,target.weaponSource,target) and atSource(target.tool,target.toolSource,target)
+        and not target.tool.item:isBroken() and target.tool.item:hasTag(ItemTag.SCREWDRIVER)
+        and target.weapon.item:getWeaponPart(target.partType)==target.part.item
+        and target.part.item:getID()==target.part.id and target.part.item:getFullType()==target.part.kind
+end
+
+local function inspectPendingRemoval(action)
+    local target=pendingRemovals[action]
+    if not target or action.character~=target.actor or action.addActionsFunction~=target.start
+        or action.weapon~=target.weapon.item or action.partType~=target.partType
+        or action.action or action.started or action._isAddingActions or action.onFailFunc
+        or action.additionalTest or action.additionalContext or action.retriggerLastAction or action.toolkitQueueLinked
+        or target.queue.current==action or not target.operations.isCommand(action)
+        or not removalCurrent(target) then return end
+    local items,itemTypes={},{}
+    for _,saved in ipairs({target.weapon,target.tool,target.part}) do
+        items[saved.id],itemTypes[saved.kind]=true,true
+    end
+    local actor=target.actor
+    local contract={knownInputs=true,items=items,itemTypes=itemTypes,targets={},
+        hands=actor,equipment=actor,outputTypes={[target.part.kind]=true},
+        deferred=true,cancelWaiting=true,waitingOrder=true}
+    target.policy.addContainerResources(contract,target.weaponSource)
+    if target.toolSource~=target.weaponSource then target.policy.addContainerResources(contract,target.toolSource) end
+    return contract
+end
+
+local function deferRemoval(target, binding, scrap)
+    local actor,root=target.actor,target.inventory
+    local queue=ISTimedActionQueue.queues[actor]
+    local operations,policy=Toolkit.ActionQueueOperations,Toolkit.ActionQueuePolicy
+    if not removalEditsRegistered or not Toolkit.Settings.actionQueue() or not queue or #queue.queue==0
+        or not operations.commandConstructionTrusted() then return false end
+    -- The reviewed native menu uses this selector and does not change inventory
+    -- synchronously. Check it again at admission before letting it enqueue gear.
+    local tool=root:getFirstTagEvalRecurse(ItemTag.SCREWDRIVER,screwdriverReady)
+    if not tool then return false end
+    local nativeTarget=target
+    target={actor=actor,inventory=root,binding=binding,scrap=scrap,operations=operations,policy=policy,queue=queue,
+        weapon=nativeTarget.weapon,part=nativeTarget.part,partType=nativeTarget.partType,tool=ref(tool),
+        toolSource=tool:getContainer(),weaponSource=nativeTarget.weapon.item:getContainer()}
+    if not target.toolSource or not target.weaponSource or not removalCurrent(target) then return false end
+    local function start(player)
+        local action=queue.current
+        if player~=actor or not action or action~=queue.queue[1] or pendingRemovals[action]~=target
+            or not action._isAddingActions or action.addActionsFunction~=target.start then return end
+        pendingRemovals[action]=nil
+        if not removalCurrent(target) or not target.part.item:canDetach(actor,target.weapon.item)
+            or root:getFirstTagEvalRecurse(ItemTag.SCREWDRIVER,screwdriverReady)~=tool then return end
+        scrap.weaponUpgrade(binding.callback,actor,nativeTarget,binding,target.weapon.item,target.part.item,actor)
+    end
+    target.start=start
+    operations.run(function()
+        local action=operations.command(actor,start,{}, {fields={toolkitWorldOperation='removeWeaponUpgrade',
+            weapon=target.weapon.item,partType=target.partType}})
+        pendingRemovals[action]=target
+        ISTimedActionQueue.add(action)
+    end)
+    return true
+end
+
 local function bind(menu, profile, role)
     local name,body=profile[1],profile[2]
     local class,callback=_G[body],menu[name]
@@ -139,6 +219,7 @@ local function bind(menu, profile, role)
             or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(weapon,part,actor) end
         local target={object=weapon,weapon=ref(weapon),part=ref(part),partType=part:getPartType(),
             install=install,inventory=inventory,actor=actor}
+        if not install and deferRemoval(target,binding,scrap) then return end
         return scrap.weaponUpgrade(callback,actor,target,binding,weapon,part,actor)
     end
     binding.current=function() return menu[name]==wrapper and watch() end
@@ -221,6 +302,14 @@ function Upgrades.install()
     if Proof.matches(menuPath,3980587789) then role=4
     elseif Proof.matches(menuPath,1708080922) then role=5 end
     if not role or not Proof.closure(menu.equipWeapon,menuFile) or not Proof.closure(menu.transferIfNeeded,menuFile) then return end
+    if not removalEditsRegistered and Toolkit.ActionQueueDefinitions then
+        Toolkit.ActionQueueDefinitions.registerBehavior('toolkit.weapon-part-removal',{
+            types={'ISQueueActionsAction'},
+            matches=function(action) return pendingRemovals[action]~=nil end,
+            inspect=inspectPendingRemoval,
+        })
+        removalEditsRegistered=true
+    end
     for _,profile in ipairs(profiles) do bind(menu,profile,role) end
 end
 

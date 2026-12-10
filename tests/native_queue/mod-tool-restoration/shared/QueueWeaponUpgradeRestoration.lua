@@ -68,6 +68,17 @@ function F.prepare(p,case,at,proof)
   assert(#ids.partOrder==2 and(ids.partOrder[1]==ids.partId or ids.partOrder[1]==ids.secondPartId)
    and ids.partOrder[1]~=ids.partOrder[2],'exact native detachable order differs')
  end
+ if case=='upgrade-remove'and require('QueueTestSelection').options.upgrade_remove_pending==true then
+  ids.readers={}
+  for _,kind in ipairs({'Base.BookCarpentry1','Base.BookFirstAid1'})do
+   local book=assert(inv:AddItem(kind));local pages=book:getNumberOfPages()
+   ids.owned[tostring(book:getID())]=true
+   assert(pages>1,'native skill book has no reading duration')
+   book:setAlreadyReadPages(pages-1);p:setAlreadyReadPages(kind,pages-1)
+   ids.readers[#ids.readers+1]={id=book:getID(),type=kind,pages=pages}
+  end
+  for _,perk in ipairs({Perks.Woodwork,Perks.Doctor})do p:setPerkLevelDebug(perk,0)end
+ end
  local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)
  local tail=add('tailId','Base.WaterBottle',inv);tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
  p:setWornItem(bag:canBeEquipped(),bag);p:setWornItem(other:canBeEquipped(),other)
@@ -83,7 +94,14 @@ function F.prepare(p,case,at,proof)
 end
 function F.resolve(p,ids)
  local s={player=p,ids=ids};local row=F.snapshot(s)
- if row and Base.same(row,ids.baseline)then return s end
+ if not row or not Base.same(row,ids.baseline)then return end
+ for _,reader in ipairs(ids.readers or{})do
+  local book=p:getInventory():getItemById(reader.id)
+  if not book or book:getFullType()~=reader.type or book:getAlreadyReadPages()~=reader.pages-1 then return end
+  p:setAlreadyReadPages(reader.type,reader.pages-1)
+ end
+ if ids.readers then for _,perk in ipairs({Perks.Woodwork,Perks.Doctor})do p:setPerkLevelDebug(perk,0)end end
+ return s
 end
 -- Exact paid prefix; preparation pickups are retained on manual cancellation.
 function F.expected(ids,paid,collected,primary,secondary,tail)
@@ -138,6 +156,7 @@ function F.dispose(s)
   assert(ids.owned[tostring(row.id)],'foreign upgrade cleanup')
   local item=assert(inv:getItemWithIDRecursiv(row.id));if item:getContainer()==inv then remove[#remove+1]=item end
  end
+ for _,reader in ipairs(ids.readers or{})do remove[#remove+1]=assert(inv:getItemById(reader.id))end
  for _,id in ipairs({ids.bagId,ids.otherBagId})do
   local bag=assert(Base.find(p,id));p:removeWornItem(bag,false)
   if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end

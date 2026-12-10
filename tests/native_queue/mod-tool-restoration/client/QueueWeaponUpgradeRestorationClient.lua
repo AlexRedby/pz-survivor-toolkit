@@ -24,22 +24,90 @@ function C.produce(s,evidence)
  assert(not option.notAvailable,'weapon upgrade option unavailable')
  local source=assert(getFilenameOfClosure(callback))
  assert(source:match('ActionQueueWeaponUpgrades.lua$'),'own upgrade menu binding unavailable')
- option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
+ local T=PZSurvivorToolkit;local queue=ISTimedActionQueue.getTimedActionQueue(p)
+ local operations=T.ActionQueueOperations
+ local function selectOption()
+  operations.runWith({},option.onSelect,option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
+ end
+ if ids.readers then
+  local readers={}
+  assert(#queue.queue==0,'pending removal needs an empty setup')
+  for _,reader in ipairs(ids.readers)do
+   local book=assert(inv:getItemById(reader.id))
+   local action=ISReadABook:new(p,book)
+   readers[#readers+1]=action
+   operations.runWith({},ISTimedActionQueue.add,action)
+  end
+  assert(queue.current==readers[1]and queue.queue[2]==readers[2],'native pending removal anchors differ')
+  selectOption()
+  local pending,editor=queue.queue[3],evidence.editor
+  if editor then
+   assert(#queue.queue==3 and pending.toolkitWorldOperation=='removeWeaponUpgrade','waiting removal added native work early')
+   assert(T.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==readers[2],'waiting removal did not cancel atomically')
+   selectOption();local moved=queue.queue[3]
+   assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation=='removeWeaponUpgrade'
+    and T.ActionQueue.move(queue,moved,readers[2]),'new waiting removal did not move before the second reader')
+   assert(queue.current==readers[1]and queue.queue[2]==moved and queue.queue[3]==readers[2],'moving removal changed the active reader')
+  else assert(#queue.queue>3 and pending.toolkitWorldOperation~='removeWeaponUpgrade','queue-off removal was deferred')end
+  local tool=assert(inv:getItemWithIDRecursiv(ids.toolId))
+  local bag=assert(inv:getItemById(ids.otherBagId))
+  assert(gun:getWeaponPart(ids.partType)==part and tool:getContainer()==bag:getItemContainer(),
+   'pending edit paid a native effect')
+  evidence.pendingEdit={queueOn=editor,canceled=editor,moved=editor,activeReader=ids.readers[1].id,
+   waitingReader=ids.readers[2].id,selectedPart=ids.partId,selectedTool=ids.toolId}
+ else
+  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
+ end
  menu:hideAndChildren()
  local body
  for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do
   if action.Type==bodies[ids.case]then assert(not body,'duplicate upgrade body');body=action end
  end
- assert(body and body.weapon==gun and (ids.case=='upgrade-install'and body.part==part or ids.case=='upgrade-remove'and body.partType==ids.partType),'native upgrade body exact selection differs')
- local bodySource=assert(getFilenameOfClosure(body.complete))
+ if not ids.readers or not evidence.editor then
+  assert(body and body.weapon==gun and (ids.case=='upgrade-install'and body.part==part or ids.case=='upgrade-remove'and body.partType==ids.partType),'native upgrade body exact selection differs')
+ else assert(not body,'waiting removal has a native body before admission')end
+ local bodySource=assert(getFilenameOfClosure(body and body.complete or ISRemoveWeaponUpgrade.complete))
  assert(bodySource:match(bodies[ids.case]..'.lua$'),'native upgrade complete was replaced')
  return{producer='ISInventoryPaneContextMenu.createMenu/'..callbacks[ids.case],bodyType=bodies[ids.case],expectedBodyItemId=ids.gunId,
   selectedGunId=ids.gunId,selectedPartId=ids.partId,menuExact=true,menuSource=source,bodySource=bodySource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
 end
 function C.tick(s,evidence,queue)
+ local current=queue.current
+ if s.ids.readers and not evidence.pendingEdit.readerAtBody and current and current.Type=='ISRemoveWeaponUpgrade'and current:isStarted()then
+  local inv=s.player:getInventory()
+  evidence.pendingEdit.readerAtBody={}
+  for _,reader in ipairs(s.ids.readers)do
+   local book=assert(inv:getItemById(reader.id))
+   evidence.pendingEdit.readerAtBody[#evidence.pendingEdit.readerAtBody+1]=book:getAlreadyReadPages()
+  end
+ end
+ if s.ids.readers and evidence.editor and not evidence.pendingEdit.nativeExpanded then
+  local ids=s.ids;local seen={}
+  for _,action in ipairs(queue.queue)do
+   if action.Type=='ISRemoveWeaponUpgrade'then
+    assert(action.weapon:getID()==ids.gunId and action.partType==ids.partType
+     and getFilenameOfClosure(action.complete):match('ISRemoveWeaponUpgrade.lua$'),'expanded removal changed its native body')
+    evidence.pendingEdit.nativeExpanded=true
+   end
+   if action.Type=='ISEquipWeaponAction'or action.Type=='ISRemoveWeaponUpgrade'then
+    local item=action.weapon or action.item
+    seen[#seen+1]={type=action.Type,itemId=item:getID(),duration=action.maxTime}
+   end
+  end
+  if evidence.pendingEdit.nativeExpanded then for _,row in ipairs(seen)do evidence.actions[#evidence.actions+1]=row end end
+ end
  if require('QueueWeaponUpgradeRestoration').stopStage(s.ids.case)or require('QueueWeaponUpgradeRestoration').bulk(s.ids.case)then require('QueueWeaponUpgradeLifecycleClient').tick(s,evidence,queue)end
 end
 function C.done(s,evidence)
+ if s.ids.readers then
+  assert(not evidence.editor or evidence.pendingEdit.nativeExpanded,'moved removal never expanded its native body')
+  local inv=s.player:getInventory()
+  evidence.pendingEdit.readerPages={}
+  for _,reader in ipairs(s.ids.readers)do
+   local book=assert(inv:getItemById(reader.id))
+   evidence.pendingEdit.readerPages[#evidence.pendingEdit.readerPages+1]=book:getAlreadyReadPages()
+  end
+ end
  if require('QueueWeaponUpgradeRestoration').stopStage(s.ids.case)or require('QueueWeaponUpgradeRestoration').bulk(s.ids.case)then require('QueueWeaponUpgradeLifecycleClient').done(s,evidence)end
 end
 return C

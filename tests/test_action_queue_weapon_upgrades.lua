@@ -144,25 +144,29 @@ local function check(client,install,queueEnabled,chooseLater,sameBag)
 end
 -- The unchanged native stop clears work and retains the prepared grips
 -- paid by this operation; its canceled Host transaction is separate evidence.
-local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
-    local f,gun,screw,part,primary,secondary,tail,toolBag,paid=fixture(client,true,queueEnabled)
+local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent,removal)
+    local f,gun,screw,part,primary,secondary,tail,toolBag,paid=fixture(client,not removal,queueEnabled)
     local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
     e.PZSurvivorToolkit.Settings.forceReequip=function()return force end
     local moving=false
     p.isPlayerMoving=function()return moving end
     p.pressedMovement=function()return moving end
     p.isRunning=function()return moving end
-    e.ISInventoryPaneContextMenu.onUpgradeWeapon(gun,part,p)
+    local partContainer,offhand,attached,bodyType=inventory,part,nil,'ISUpgradeWeapon'
+    if removal then
+        partContainer,offhand,attached,bodyType=nil,secondary,part,'ISRemoveWeaponUpgrade'
+        e.ISInventoryPaneContextMenu.onRemoveUpgradeWeapon(gun,part,p)
+    else e.ISInventoryPaneContextMenu.onUpgradeWeapon(gun,part,p) end
     e.ISInventoryPaneContextMenu.readItem(tail,0)
     local function atBoundary(row)
         return stage=='preparation'and row.Type=='ISEquipWeaponAction'and row.item==part
             or stage=='tool-preparation'and row.Type=='ISEquipWeaponAction'and row.item==screw
             or stage=='pickup'and row.Type=='ISInventoryTransferAction'and row.item==screw
-            or stage=='body'and row.Type=='ISUpgradeWeapon'
+            or stage=='body'and row.Type==bodyType
     end
     local function start(row)
         f.start(row,terminal=='no-start'and atBoundary(row))
-        if row.Type=='ISUpgradeWeapon'then
+        if row.Type==bodyType then
             e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
             if client then
                 row.toolkitNativeTransaction,row.toolkitNativeKind=81,row.Type
@@ -190,8 +194,8 @@ local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
         if atBoundary(row)then stopped=row;break end
         finish(row)
     end
-    assert(stopped and gun.container==inventory and not gun.attachment and paid()==0 and part.container==inventory,
-        'native stop must retain exact collected gun and unpaid loose attachment')
+    assert(stopped and gun.container==inventory and gun.attachment==attached and paid()==0 and part.container==partContainer,
+        'native stop must retain the exact collected gun and the initial attachment state')
     if stage=='preparation'then
         assert(p.primary==primary and p.secondary==secondary and screw.container==toolBag,
             'unpaid part preparation acquired a grip or screwdriver pickup')
@@ -208,7 +212,7 @@ local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
         assert(p.primary==primary and p.secondary==part and screw.container==inventory,
             'screwdriver preparation must retain its pickup and the earlier paid secondary grip')
     else
-        assert(p.primary==screw and p.secondary==part and screw.container==inventory,
+        assert(p.primary==screw and p.secondary==offhand and screw.container==inventory,
             'native attachment body must follow both paid grips and exact pickups')
     end
     local locations={gun=gun.container,screw=screw.container,part=part.container}
@@ -267,7 +271,7 @@ local function manualStop(client,queueEnabled,force,stage,terminal,laterIntent)
         'attachment stop lost exact earned grips or newer hand intent: '..tostring(client)..'/'..tostring(queueEnabled)
             ..'/'..tostring(force)..'/'..stage..'/'..tostring(terminal))
     assert(gun.container==locations.gun and screw.container==locations.screw and part.container==locations.part
-        and not gun.attachment and paid()==0,'native attachment stop returned pocket gear or replayed native part payment')
+        and gun.attachment==attached and paid()==0,'native attachment stop returned pocket gear or replayed native part payment')
     assert(not p.readItem and not p.readCount,'native attachment reset replayed the independent tail')
 end
 for _,client in ipairs({false,true})do
@@ -276,6 +280,7 @@ for _,client in ipairs({false,true})do
             for _,stage in ipairs({'preparation','pickup','tool-preparation','body'})do manualStop(client,enabled,force,stage)end
         end
         manualStop(client,enabled,true,'body','canceled',true)
+        manualStop(client,enabled,false,'body','canceled',false,true)
         manualStop(client,enabled,true,'pickup','canceled',true)
         if client then
             for _,stage in ipairs({'tool-preparation','body'})do
@@ -293,4 +298,78 @@ for _,client in ipairs({false,true})do
         check(client,false,queue,false,true)
     end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock install and remove with exact parts, carried loans, both hands and an independent tail.')end
+local function queueReader(f,id,skill)
+    local e=f.env
+    local book=f.book(id,f.inventory)
+    e.SkillBook[skill]={perk=skill,maxMultiplier1=3}
+    e.addXpMultiplier=function()end
+    f.player.getXp=function()return {getMultiplier=function()return 3 end}end
+    book.getSkillTrained=function()return skill end
+    book.getLvlSkillTrained=function()return 1 end
+    book.getMaxLevelTrained=function()return 2 end
+    book.getFullType=function()return 'Base.Book'..skill..'1'end
+    local action=e.ISReadABook:new(f.player,book)
+    e.ISTimedActionQueue.add(action)
+    return action
+end
+
+local function pendingRemoval(client,outcome)
+    local f,gun,screw,part,primary,_,_,toolBag,paid=fixture(client,false,true)
+    local e,actor,queue=f.env,f.player,f.queue
+    local current=queueReader(f,2510,'Carpentry')
+    local independent=queueReader(f,2511,'FirstAid')
+    e.ISInventoryPaneContextMenu.onRemoveUpgradeWeapon(gun,part,actor)
+    local row=queue.queue[3]
+    assert(#queue.queue==3 and row and row.Type=='ISQueueActionsAction'
+        and row.toolkitWorldOperation=='removeWeaponUpgrade','pending removal materialized native steps early')
+    local toolkit=e.PZSurvivorToolkit
+    local contract=assert(toolkit.ActionQueuePolicy.inspect(row),'pending removal has no source contract')
+    assert(contract.items[gun.id] and contract.items[screw.id] and contract.items[part.id],
+        'pending removal footprint omitted a selected item')
+    assert(toolkit.ActionQueue.move(queue,row,independent),'pending removal cannot cross independent reading')
+    assert(queue.current==current and queue.queue[2]==row and queue.queue[3]==independent,
+        'moving the pending removal interrupted its active neighbor or split its work')
+    assert(paid()==0 and screw.container==toolBag and gun.attachment==part and actor.primary==primary,
+        'pending edit paid a native effect')
+    if outcome=='cancel'then
+        assert(toolkit.ActionQueue.cancel(queue,row) and queue.queue[2]==independent and #queue.queue==2,
+            'pending removal did not cancel as one group')
+        return
+    end
+    if outcome=='dependency'then
+        local transfer=e.ISInventoryTransferAction:new(actor,screw,toolBag,f.inventory)
+        e.ISTimedActionQueue.add(transfer)
+        assert(not toolkit.ActionQueue.move(queue,row,transfer,true) and not toolkit.ActionQueue.cancel(queue,row)
+            and queue.queue[2]==row and queue.queue[4]==transfer,'removal ignored a shared tool dependency')
+        return
+    end
+    if outcome=='stale'then
+        gun.attachment=f.tool(2512,'Base.x2Scope',nil)
+        f.start(current)
+        f.dispatch(current,'perform')
+        assert(queue.current==row,'deferred removal lost its queue position')
+        f.start(row)
+        f.dispatch(row,'perform')
+        assert(queue.current==independent and paid()==0 and screw.container==toolBag and gun.attachment~=part,
+            'stale selection queued native payment or lost independent work')
+        return
+    end
+    f.start(current)
+    f.dispatch(current,'perform')
+    assert(queue.current==row,'move did not change execution order')
+    f.start(row)
+    assert(#queue.queue>3 and queue.queue[#queue.queue]==independent,'deferred native preparation lost the independent suffix')
+    local token=row.toolkitQueueOperation
+    local body
+    for index=2,#queue.queue-1 do
+        local action=queue.queue[index]
+        assert(action.toolkitQueueOperation==token,'expanded removal lost shared operation ownership')
+        if action.Type=='ISRemoveWeaponUpgrade'then body=action end
+    end
+    assert(body and body.weapon==gun and body.partType=='Scope'and paid()==0,'deferred removal substituted or paid its native body')
+end
+for _,client in ipairs({false,true})do
+    for _,outcome in ipairs({'run','cancel','dependency','stale'})do pendingRemoval(client,outcome) end
+end
+
+if TestCoverage then TestCoverage('source-contract','passed','Stock install and remove with exact parts, carried loans, both hands, pending edits and an independent tail.')end

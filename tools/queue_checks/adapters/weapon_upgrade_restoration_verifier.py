@@ -97,6 +97,25 @@ def evidence_errors(row, ids, selection):
                 or row['diagnostics']['blocked']):
             return ['Upgrade actual menu, native body progress, editor, independent tail or no-P4 evidence differs']
         errors = loan_transfer_errors(row, ids, [ids['gunId'], ids['toolId']])
+        pending = case == 'upgrade-remove' and selection.get('options', {}).get('upgrade_remove_pending', False)
+        if pending:
+            first, second = ids['readers']
+            readers = [first, second]
+            if ([book['type'] for book in readers] != ['Base.BookCarpentry1', 'Base.BookFirstAid1']
+                    or any(type(book['id']) is not int or book['id'] <= 0 or type(book['pages']) is not int
+                           or book['pages'] <= 1 for book in readers)
+                    or first['id'] == second['id']):
+                return ['Pending removal reader identities differ']
+            editing = row['editor']
+            expected = dict(queueOn=editing, canceled=editing, moved=editing,
+                            activeReader=first['id'], waitingReader=second['id'], selectedPart=ids['partId'],
+                            selectedTool=ids['toolId'], readerPages=[first['pages'], second['pages']],
+                            readerAtBody=[first['pages'], second['pages'] - int(editing)])
+            if editing: expected['nativeExpanded'] = True
+            if row.get('pendingEdit') != expected:
+                errors.append('Pending removal move/cancel or native read order differs')
+        elif 'pendingEdit' in row or 'readers' in ids:
+            errors.append('Unexpected pending removal evidence')
         if any(transfer['itemId'] == ids['partId'] for transfer in row['diagnostics']['transfers']):
             errors.append('Root/attached upgrade part unexpectedly transferred or returned')
         actions = row['actions']
