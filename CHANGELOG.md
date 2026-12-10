@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.124
+
+- Stop supported meals and water emptying from the action queue after pickup. Keep the remaining item and let independent queued work continue after the native stop.
+
 ### 0.2.123
 
 - Move supported waiting Neat Crafting jobs past independent actions, including borrowed book reading. A moved Create All batch keeps its new queue position for the whole series.
