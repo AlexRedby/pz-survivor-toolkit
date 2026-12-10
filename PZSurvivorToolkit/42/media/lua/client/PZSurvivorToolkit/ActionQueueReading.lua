@@ -24,6 +24,9 @@ function Reading.capture(queue, first, last, waitingCraft)
             reader.returnAction = action
             local execution = Toolkit.ActionQueueExecution
             if execution and type(execution.captureReturnOrigin) == "function" then execution.captureReturnOrigin(action) end
+        elseif action.Type == "ISQueueActionsAction" then
+            local floor = Toolkit.ActionQueueFloorReturn
+            if floor and floor.originalReturn(action) then reader.floorReturn = action end
         end
     end
     local insertions, pickups = {}, {}
@@ -86,6 +89,8 @@ function Reading.resumed(previous, resumed, anchor)
     local record = previous.toolkitReadingMove
     if record and record.marker == marker and record.kind == "read" then
         remember(resumed, "read")
+        local floor = Toolkit.ActionQueueFloorReturn
+        if floor and record.floorReturn then floor.rebindReader(record.floorReturn, previous, resumed) end
         local neat = Toolkit.ActionQueueNeatCraft
         if neat and record.waitingCraft then neat.linkReader(resumed, anchor, record.returnAction) end
     end

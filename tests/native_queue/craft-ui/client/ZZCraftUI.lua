@@ -269,7 +269,8 @@ local function moveTransferSample(action,stage,succeeded)
 end
 local function shelfTransferSample(action,stage,succeeded)
  if not shelfCase()or not moveRun.shelfProof then return false end
- local role=action==moveRun.bookPickup and'pickup'or action==moveRun.bookReturn and'putback'
+ if Shelf.floorCase(case())and action==moveRun.bookReturn then return false end
+ local role=action==moveRun.bookPickup and'pickup'or action==(moveRun.floorPlacement or moveRun.bookReturn)and'putback'
  if not role then return false end
  local proof=moveRun.shelfProof[role];proof[stage]=proof[stage]+1
  if stage=='finish'then proof.succeeded=proof.succeeded and succeeded==true end
@@ -284,7 +285,8 @@ local function canonicalShelfBook()
 end
 local function sealShelfReturn()
  if moveRun.returnPreview then return end
- local action,before=moveRun.bookReturn,moveRun.returnStructure
+ local command=moveRun.bookReturn
+ local action,before=Toolkit.ActionQueueFloorReturn.originalReturn(command)or command,moveRun.returnStructure
  local group=action.queueList and action.queueList[1]
  assert(before and action.srcContainer==before.source and action.destContainer==before.destination
   and action.item and action.item:getID()==ids.book and action.queueList==before.groups and #action.queueList==1
@@ -292,6 +294,9 @@ local function sealShelfReturn()
   and group.time==before.time and group.type==before.kind,'shelf original native return structure changed during pickup')
  -- Native pickup may replace the root replica; seal each native alias exactly
  -- as it exists at the progressed reader checkpoint, without repairing either.
+ if Shelf.floorCase(case())then
+  moveRun.returnCommandPreview={command=command,native=action,resolver=command.addActionsFunction,args=command.args,record=command.toolkitQueueCommand}
+ end
  moveRun.returnPreview={item=action.item,groups=action.queueList,group=group,items=group.items,member=group.items[1],
   time=group.time,kind=group.type,source=action.srcContainer,destination=action.destContainer}
 end
@@ -314,7 +319,13 @@ local function shelfReadiness(player)
  return book
 end
 local function returnUnchanged()
- local action,before=moveRun.bookReturn,moveRun.returnPreview
+ local command=moveRun.bookReturn;local action=Toolkit.ActionQueueFloorReturn.originalReturn(command)or command
+ local before=moveRun.returnPreview
+ if Shelf.floorCase(case())then
+  local saved=moveRun.returnCommandPreview
+  if not saved or command~=saved.command or action~=saved.native or command.addActionsFunction~=saved.resolver
+   or command.args~=saved.args or command.toolkitQueueCommand~=saved.record then return false end
+ end
  local group=action and action.queueList and action.queueList[1]
  return before and action.srcContainer==before.source and action.destContainer==before.destination
   and action.item==before.item and action.queueList==before.groups and #action.queueList==1
@@ -354,10 +365,21 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
    if role then proof.order[#proof.order+1]=role end
   end
   if shelfCase()and moveRun.shelfProof then
+   if Shelf.floorCase(case())and action.Type=='PZSurvivorToolkitReturnFloorBook'and action.item and action.item:getID()==ids.book then
+    assert(not moveRun.floorPlacement or moveRun.floorPlacement==action,'duplicate exact floor-book placement')
+    moveRun.floorPlacement=action;local proof=moveRun.shelfProof.floorReturn
+    proof.placementStarts=proof.placementStarts+1
+    proof.sameToken=action.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
+    proof.afterRead=moveRun.reading.resumed.performFinish==1
+    proof.nativeOriginUnchanged=returnUnchanged()
+    proof.originSame=action.sq==getCell():getGridSquare(ids.shelf.x,ids.shelf.y,ids.shelf.z)
+    proof.sameSquare=Shelf.present(state.shelf,getPlayer())
+   end
    if action==moveRun.bookReturn then
     local proof=moveRun.shelfProof
     proof.returnOriginalAtAdmission=returnUnchanged()and action.toolkitQueueOperation==moveRun.current.toolkitQueueOperation
     proof.returnAfterRead=moveRun.reading.resumed.performFinish==1
+    if proof.floorReturn then proof.floorReturn.commandStarts=proof.floorReturn.commandStarts+1 end
     if proof.bagSource then proof.bagSource.wornAtReturn=Shelf.present(state.shelf,getPlayer())end
    elseif action==moveRun.independent then
     moveRun.shelfProof.independentStarts=moveRun.shelfProof.independentStarts+1
@@ -597,14 +619,20 @@ local function enqueue(player)
       local proof={producer='ISInventoryPaneContextMenu.onLiteratureItems/readItem',sourceBound=true,pickup={begin=0,finish=0,succeeded=true},
        putback={begin=0,finish=0,succeeded=true},returnOriginalAtAdmission=false,returnAfterRead=false,independentStarts=0,intervention=false}
       moveRun.shelfProof=proof;moveRun.reading.shelf=proof
+      if Shelf.floorCase(case())then
+       proof.floorReturn={commandStarts=0,placementStarts=0}
+      end
       if Shelf.bagCase(case())then
-       assert(Shelf.present(state.shelf,player),'native literature source is not the directly worn bag')
+       assert(Shelf.present(state.shelf,player),'native literature source lost exact carried bag ancestry')
        proof.bagSource={id=state.shelf:getID(),location=ids.shelf.location,wornAtStart=true}
+       if ids.shelf.outerBag then proof.bagSource.outerId=ids.shelf.outerBag end
       end
       state.book:setAlreadyReadPages(ids.reading.initialPages);player:setAlreadyReadPages(state.book:getFullType(),ids.reading.initialPages)
       ISInventoryPaneContextMenu.onLiteratureItems({state.book},player:getPlayerNum())
       for _,action in ipairs(queue().queue)do
        if action.Type=='ISReadABook'and action.item==state.book then moveRun.current=action
+       elseif Shelf.floorCase(case())and Toolkit.ActionQueueFloorReturn.originalReturn(action)then
+        assert(not moveRun.bookReturn,'duplicate floor return command');moveRun.bookReturn=action
        elseif action.Type=='ISInventoryTransferAction'and action.item==state.book then
         if action.destContainer==state.root then moveRun.bookPickup=action
         elseif action.srcContainer==state.root and action.destContainer==Shelf.container(state.shelf)then moveRun.bookReturn=action end
@@ -614,7 +642,8 @@ local function enqueue(player)
       assert(moveRun.bookPickup.srcContainer==Shelf.container(state.shelf)and moveRun.bookPickup.destContainer==state.root,
        'native borrowed book pickup source changed')
       assert(moveRun.current.minutesPerPage==2.0 and moveRun.current.maxTime>1,'native shelf reader duration changed')
-      local action=moveRun.bookReturn;local group=assert(action.queueList[1])
+      local command=moveRun.bookReturn;local action=Toolkit.ActionQueueFloorReturn.originalReturn(command)or command
+      local group=assert(action.queueList[1])
       assert(#action.queueList==1 and #group.items==1 and group.items[1]==state.book,'native shelf return is not singleton')
       moveRun.returnStructure={groups=action.queueList,group=group,items=group.items,time=group.time,kind=group.type,
        source=action.srcContainer,destination=action.destContainer}
@@ -944,6 +973,7 @@ local function finishMovePreparation()
     if loan.id==ids.book then settled=settled and(loan.state=='completed'or loan.state=='waived')end
    end
    proof.debtAbsent=settled;proof.borrowingObserved=proof.borrowingObserved==true
+   if Shelf.floorCase(case())then proof.borrowingObserved=nil end
    proof.readerCancelled=moveRun.current.toolkitQueueOperation.toolkitCancelled==true
    proof.returnRetired=true
    for _,action in ipairs(queue().queue)do if action==moveRun.bookReturn then proof.returnRetired=false end end
@@ -1704,11 +1734,19 @@ require('QueuePreflight').onTick(Events,function()
     request('Verify');phase='receipt'
    end
   elseif phase=='receipt'and authority then
+   if ids.shelf and ids.shelf.floor then
+    moveRun.floorReceiptAt=moveRun.floorReceiptAt or getTimestampMs()
+    local endpoint=Shelf.floorEndpoint(player,ids)
+    if(endpoint.bookId~=ids.book or endpoint.worldCount~=1 or endpoint.rootCount~=0 or not endpoint.sameSquare)
+     and getTimestampMs()-moveRun.floorReceiptAt<2500 then return end
+    moveRun.shelfProof.clientEndpoint=endpoint
+   end
    if ids.shelf and ids.shelf.bag then
     moveRun.bagReceiptAt=moveRun.bagReceiptAt or getTimestampMs()
     local endpoint=Fixture.wornBookEndpoint(player,ids)
     local matches=endpoint.bookCount==1 and endpoint.sourceBagId==ids.shelf.bag
       and endpoint.sourceWorn and endpoint.sourceCount==1 and endpoint.rootCount==0
+      and(not ids.shelf.outerBag or endpoint.outerBagId==ids.shelf.outerBag and endpoint.sourceNested)
     if not matches and getTimestampMs()-moveRun.bagReceiptAt<2500 then return end
     moveRun.shelfProof.clientEndpoint=endpoint
    end

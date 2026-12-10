@@ -37,10 +37,16 @@ function Fixture.wornBookEndpoint(player,ids)
  local root=player:getInventory();local bag=Shelf.object(ids.shelf,player)
  local source=bag and Shelf.container(bag)
  local book=root:getItemById(ids.book)
- return {bookCount=count(root,ids.book),sourceBagId=bag and bag:getID()or false,
+ local value={bookCount=count(root,ids.book),sourceBagId=bag and bag:getID()or false,
   sourceWorn=bag and Shelf.present(bag,player)or false,
   sourceCount=source and count(source,ids.book)or 0,
   rootCount=book and book:getContainer()==root and 1 or 0}
+ if ids.shelf.outerBag then
+  local outer=bag and bag:getContainer():getContainingItem()
+  value.outerBagId=outer and outer:getID()or false
+  value.sourceNested=outer and outer:getID()==ids.shelf.outerBag and bag:getContainer()==outer:getItemContainer()or false
+ end
+ return value
 end
 function Fixture.sparePresent(player,meta)
  local root=player:getInventory();local item=root:getItemById(meta.id)
@@ -100,7 +106,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
    local bag=validate(entry.meta)
    assert(instanceof(bag,'InventoryContainer'),'UI cleanup bag type differs')
    local source=bag:getItemContainer();local contents=list(source)
-   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0)+(entry.fluidInput and 1 or 0)+#(entry.outputs or {}),'UI cleanup bag has unexpected contents')
+   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0)+(entry.nestedBookBag and 1 or 0)+(entry.fluidInput and 1 or 0)+#(entry.outputs or {}),'UI cleanup bag has unexpected contents')
    if entry.tool then
     local tool=source:getItemById(entry.tool.id);owned(entry.tool)
     assert(unchanged(tool,entry.tool)and tool:getContainer()==source and count(root,tool:getID())==1
@@ -113,6 +119,15 @@ function Fixture.prepare(player,case,previous,cancelPending)
    for _,meta in ipairs(entry.outputs or {})do
     owned(meta);local item=source:getItemById(meta.id)
     assert(unchanged(item,meta)and item:getContainer()==source and count(root,meta.id)==1,'UI cleanup routed output changed')
+   end
+   if entry.nestedBookBag then
+    local nested=entry.nestedBookBag;owned(nested.meta);owned(nested.book)
+    local inner=source:getItemById(nested.meta.id)
+    assert(unchanged(inner,nested.meta)and instanceof(inner,'InventoryContainer')and inner:getContainer()==source
+     and count(root,inner:getID())==1,'UI cleanup nested book bag changed')
+    local books=inner:getItemContainer();local book=books:getItemById(nested.book.id)
+    assert(books:getItems():size()==1 and unchanged(book,nested.book)and book:getContainer()==books
+     and count(root,book:getID())==1,'UI cleanup nested borrowed book changed')
    end
    if entry.borrowedBook then
     owned(entry.borrowedBook)
@@ -190,7 +205,9 @@ function Fixture.prepare(player,case,previous,cancelPending)
  end
  if isServer()then
   if Shelf.bagCase(case)then
-   sendAddItemToContainer(root,state.shelf);sendClothing(player,state.shelf:canBeEquipped(),state.shelf)
+   local outer=state.shelfSpec.outerBag and assert(root:getItemById(state.shelfSpec.outerBag))or state.shelf
+   sendAddItemToContainer(root,outer);sendClothing(player,outer:canBeEquipped(),outer)
+  elseif Shelf.floorCase(case)then book:getWorldItem():transmitCompleteItemToClients()
   elseif state.shelf then state.shelf:transmitCompleteItemToClients()else sendAddItemToContainer(root,book)end
  end
  return state
@@ -233,9 +250,10 @@ function Fixture.resolve(player,ids)
    if ids.placement.ballast and not Placement.find(ids.placement.pose,ids.placement.ballast)then return end
   elseif not root:getItemById(meta.id)then return end
  end
+ if Shelf.floorCase(ids.case)then getPlayerLoot(player:getPlayerNum()):refreshBackpacks()end
  local shelf=ids.shelf and Shelf.object(ids.shelf,player)
  if ids.shelf and(not shelf or not root:getItemById(ids.shelf.tail))then return end
- local book=ids.shelf and Shelf.container(shelf):getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
+ local book=Shelf.floorCase(ids.case)and Shelf.floorBook(ids.shelf)or ids.shelf and Shelf.container(shelf):getItemById(ids.book)or root:getItemById(ids.book);if not book or ids.activeBook and not root:getItemById(ids.activeBook)then return end
  local tv=ids.volume and Volume.object(ids.volume)or ids.channel and Channel.object(ids.channel)
  if (ids.volume or ids.channel)and not tv then return end
  return {root=root,containers=containers,book=book,placed=placed,shelf=shelf,tv=tv,worldSources=ids.worldSources}
@@ -395,12 +413,13 @@ function Fixture.verify(state)
  end
  local source=state.shelf and Shelf.container(state.shelf)
  local bagSource=Shelf.bagCase(state.case)
- local book=root:getItemById(state.book)or source and source:getItemById(state.book)
- local worldCount=source and not bagSource and count(source,state.book)or 0
+ local floorSource=Shelf.floorCase(state.case)
+ local book=root:getItemById(state.book)or(floorSource and Shelf.floorBook(state.shelfSpec))or source and source:getItemById(state.book)
+ local worldCount=floorSource and(Shelf.floorBook(state.shelfSpec)and 1 or 0)or source and not bagSource and count(source,state.book)or 0
  local rootCount=count(root,state.book)
  local expectedWorld=state.shelfSpec and state.shelfSpec.variant=='normal'
  if not book or book:getFullType()~='Base.BookCarpentry1'or rootCount+worldCount~=1
-  or book:getContainer()~=(expectedWorld and source or root)then return nil,'UI independent book changed'end
+  or not floorSource and book:getContainer()~=(expectedWorld and source or root)then return nil,'UI independent book changed'end
  local value={case=state.case,materialIds=state.materials,consumed=consumed,outputIds=outputIds,outputs=#outputIds,
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
@@ -422,14 +441,26 @@ function Fixture.verify(state)
   value.shelfResult={bookCount=rootCount+worldCount,bookContainer=expectedWorld and(bagSource and'bag'or'world')or'root',
    sourcePresent=Shelf.present(state.shelf,state.player),independentBookId=independent:getID(),
    independentRead=independent:getAlreadyReadPages()==independent:getNumberOfPages(),intervention=state.shelfIntervention or false}
+  if floorSource then
+   value.shelfResult.floorEndpoint=Shelf.floorEndpoint(state.player,Fixture.descriptor(state))
+   local endpoint=value.shelfResult.floorEndpoint
+   if endpoint.bookId~=state.book or endpoint.worldCount~=1 or endpoint.rootCount~=0 or not endpoint.sameSquare
+    or not sameReceipt(endpoint.pose,state.shelfSpec.pose)then return nil,'borrowed floor book origin or pose changed'end
+  end
   if bagSource then
    value.shelfResult.sourceBagId=state.shelf:getID()
    value.shelfResult.sourceWorn=Shelf.present(state.shelf,state.player)
    value.shelfResult.sourceCount=count(source,state.book)
    value.shelfResult.rootCount=book:getContainer()==root and 1 or 0
-   if state.shelf:getID()~=state.bags[1]or not value.shelfResult.sourceWorn
+   local outerId=state.shelfSpec.outerBag or state.shelf:getID()
+   if outerId~=state.bags[1]or not value.shelfResult.sourceWorn
     or value.shelfResult.sourceCount~=1 or value.shelfResult.rootCount~=0 then return nil,'borrowed worn bag endpoint changed'end
-   bags[1].borrowedBook=metadata(book)
+   if Shelf.nestedCase(state.case)then
+    local endpoint=Fixture.wornBookEndpoint(state.player,Fixture.descriptor(state))
+    value.shelfResult.outerBagId=endpoint.outerBagId;value.shelfResult.sourceNested=endpoint.sourceNested
+    if endpoint.outerBagId~=state.shelfSpec.outerBag or not endpoint.sourceNested then return nil,'borrowed nested bag endpoint changed'end
+    bags[1].nestedBookBag={meta=metadata(state.shelf),book=metadata(book)}
+   else bags[1].borrowedBook=metadata(book)end
   end
  end
  if state.volume then

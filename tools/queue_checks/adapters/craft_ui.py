@@ -84,7 +84,10 @@ CHANNEL_READING_CASE = 'neat-before-reading-shelf-channel'
 POWER_CHANNEL_READING_CASE = 'neat-before-reading-shelf-power-channel'
 CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
-BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
+NESTED_BAG_READING_CASE = 'neat-before-reading-nested-bag'
+FLOOR_READING_CASE = 'neat-before-reading-floor'
+BAG_READING_CASES = (WORN_BAG_READING_CASE, NESTED_BAG_READING_CASE)
+BORROWED_READING_CASES = [*SHELF_READING_CASES, *BAG_READING_CASES, FLOOR_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
 PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, *MOVE_WAITING_CASES, *BEFORE_READING_CASES, PREPARATION_CASE, *PICKUP_CASES, *BODY_CASES, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
@@ -447,11 +450,18 @@ def _prepared_valid(prep, case):
         extra.add('shelf')
         shelf = prep.get('shelf')
         variant = 'full' if case.endswith('-full') else 'unavailable' if case.endswith('-unavailable') else 'normal'
-        if case == WORN_BAG_READING_CASE:
-            if (type(shelf) is not dict or set(shelf) != {'bag', 'location', 'tail', 'variant'}
+        if case == FLOOR_READING_CASE:
+            if (type(shelf) is not dict or set(shelf) != {'floor', 'x', 'y', 'z', 'book', 'tail', 'variant', 'pose'}
+                    or shelf.get('floor') is not True or shelf.get('variant') != 'normal'
+                    or any(type(shelf.get(key)) is not int for key in ('x', 'y', 'z', 'book', 'tail'))
+                    or shelf['book'] != prep.get('book') or not _floor_book_pose(shelf.get('pose'), shelf)):
+                return False
+        elif case in BAG_READING_CASES:
+            if (type(shelf) is not dict or set(shelf) != {'bag', 'location', 'tail', 'variant'} | ({'outerBag'} if case == NESTED_BAG_READING_CASE else set())
                     or shelf.get('variant') != 'normal' or type(shelf.get('location')) is not str or not shelf['location']
                     or type(shelf.get('bag')) is not int or type(shelf.get('tail')) is not int
-                    or type(prep.get('bags')) is not list or not prep['bags'] or shelf['bag'] != prep['bags'][0]):
+                    or type(prep.get('bags')) is not list or not prep['bags']
+                    or (shelf.get('outerBag') if case == NESTED_BAG_READING_CASE else shelf['bag']) != prep['bags'][0]):
                 return False
         elif (type(shelf) is not dict or set(shelf) != {'x', 'y', 'z', 'index', 'tail', 'variant'}
                 or shelf.get('variant') != variant or any(type(shelf.get(key)) is not int for key in ('x', 'y', 'z', 'index', 'tail'))
@@ -493,6 +503,7 @@ def _prepared_valid(prep, case):
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
                       + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
+                                                       + ([prep['shelf']['bag']] if case == NESTED_BAG_READING_CASE else [])
                                                        + ([prep['fluidInput']['id']] if case in FLUID_INPUT_CASES else []))
 
 
@@ -866,6 +877,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
                                                        + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
                                                        + ([prep['fluidInput']['id']] if case == MOVE_FLUID_WAITING_CASE else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
+                                                       + ([prep['shelf']['bag']] if case == NESTED_BAG_READING_CASE else [])
                                                        + [meta['id'] for meta in prep.get('sparePlanks', [])]
                                                        + ([prep['placement']['ballast']] if case == 'neat-placed-recovery' else [])
                                                        + (outputs or []))):
@@ -1333,7 +1345,7 @@ def _before_reading(selection, row, prep):
     issues = _pending_members(proof['pendingMembers'], token, sorted(tools), numbered=True)
     if issues:
         return issues
-    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
+    if not craft._same(proof.get('move'), dict(after=prep['case'] in (SHELF_READING_CASES[0], *BAG_READING_CASES, FLOOR_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES) and selection['kind'] == 'mp', allowed=True, originalCurrent=True, bodyAbsent=True, unpaid=True)):
         issues.append('Neat promotion did not move the entirely waiting operation before the active reader')
     reading = proof.get('reading')
     shelf_case = prep['case'] in BORROWED_READING_CASES
@@ -1442,6 +1454,17 @@ def _channel_baseline(value, powered=True):
             and type(value.get('mediaIndex')) is int and value['mediaIndex'] >= -1)
 
 
+def _floor_book_pose(pose, source):
+    return (type(pose) is dict and set(pose) == {'x', 'y', 'z', 'offX', 'offY', 'offZ', 'rx', 'ry', 'rz', 'extended', 'persistent'}
+            and all(type(pose.get(key)) is int and pose[key] == source[key] for key in ('x', 'y', 'z'))
+            and all(type(pose.get(key)) in (int, float) and 0 <= pose[key] <= 1 for key in ('offX', 'offY', 'offZ'))
+            and craft._matches(pose, dict(rx=23, ry=17, rz=37, extended=True, persistent=False)))
+
+
+def _floor_book_endpoint(prep):
+    return dict(bookId=prep['book'], worldCount=1, rootCount=0, pose=prep['shelf']['pose'], sameSquare=True)
+
+
 def _shelf_reading(selection, row, prep, proof):
     variant = prep['shelf']['variant']
     normal = variant == 'normal'
@@ -1455,10 +1478,18 @@ def _shelf_reading(selection, row, prep, proof):
                         returnOriginalAtAdmission=True, returnAfterRead=True, intervention=False)
     else:
         expected.update(interventionObserved=True, interventionWhileReading=True)
-    if prep['case'] == WORN_BAG_READING_CASE:
-        expected['bagSource'] = dict(id=prep['bags'][0], location=prep['shelf']['location'],
+    if prep['case'] in BAG_READING_CASES:
+        expected['bagSource'] = dict(id=prep['shelf']['bag'], location=prep['shelf']['location'],
                                     wornAtStart=True, wornAtMove=True, wornAtResume=True, wornAtReturn=True)
-        expected['clientEndpoint'] = dict(bookCount=1, sourceBagId=prep['bags'][0], sourceWorn=True, sourceCount=1, rootCount=0)
+        expected['clientEndpoint'] = dict(bookCount=1, sourceBagId=prep['shelf']['bag'], sourceWorn=True, sourceCount=1, rootCount=0)
+        if prep['case'] == NESTED_BAG_READING_CASE:
+            expected['bagSource']['outerId'] = prep['shelf']['outerBag']
+            expected['clientEndpoint'].update(outerBagId=prep['shelf']['outerBag'], sourceNested=True)
+    if prep['case'] == FLOOR_READING_CASE:
+        del expected['borrowingObserved']
+        expected['floorReturn'] = dict(commandStarts=1, placementStarts=1, sameToken=True, afterRead=True,
+                                       nativeOriginUnchanged=True, originSame=True, sameSquare=True)
+        expected['clientEndpoint'] = _floor_book_endpoint(prep)
     fields = set(expected) | ({'intervention', 'putback', 'returnOriginalAtAdmission', 'returnAfterRead', 'blocked', 'keep'} if not normal else set())
     if type(proof) is not dict or set(proof) != fields or not craft._matches(proof, expected):
         return ['Neat shelf native producer/return identity, lifecycle, independent tail or settled borrowing differs']
@@ -1490,8 +1521,12 @@ def _shelf_reading(selection, row, prep, proof):
             return ['Neat shelf Keep did not retire only observed debt after the independent tail']
     result = dict(bookCount=1, bookContainer='world' if normal else 'root', sourcePresent=variant != 'unavailable',
                   independentBookId=prep['shelf']['tail'], independentRead=True, intervention=intervention)
-    if prep['case'] == WORN_BAG_READING_CASE:
-        result.update(bookContainer='bag', sourceBagId=prep['bags'][0], sourceWorn=True, sourceCount=1, rootCount=0)
+    if prep['case'] in BAG_READING_CASES:
+        result.update(bookContainer='bag', sourceBagId=prep['shelf']['bag'], sourceWorn=True, sourceCount=1, rootCount=0)
+        if prep['case'] == NESTED_BAG_READING_CASE:
+            result.update(outerBagId=prep['shelf']['outerBag'], sourceNested=True)
+    if prep['case'] == FLOOR_READING_CASE:
+        result['floorEndpoint'] = _floor_book_endpoint(prep)
     if not craft._same(row.get('shelfResult'), result):
         return ['Neat shelf authoritative exact book/source endpoint or independent tail differs']
     return []
@@ -2096,6 +2131,8 @@ def verify(root, selection, catalog):
                     owned.append(prep['activeBook'])
                 if case in BORROWED_READING_CASES:
                     owned.append(prep['shelf']['tail'])
+                if case == NESTED_BAG_READING_CASE:
+                    owned.append(prep['shelf']['bag'])
                 if case == 'neat-placed-recovery':
                     owned.append(prep['placement']['ballast'])
             if cleanup_ids.intersection(retained):
@@ -2191,6 +2228,10 @@ def verify(root, selection, catalog):
          if POWER_CHANNEL_READING_CASE in cases else
          'Neat craft crosses the unchanged native TV channel-up singleton while a borrowed shelf skill-book reader is stopped and resumed from its paid checkpoint. SP raises craft; Host lowers reading. Exact native SetChannel identity, once-only lifecycle, unchanged other powered bare-TV settings, stationary execution, original shelf return and independent reader are checked.'
          if CHANNEL_READING_CASE in cases else
+         'Neat craft interrupts a natively progressed floor skill-book reader. The exact original pickup and return command survive the paid resume; one native floor-book placement restores the same book to its original square and pose before independent reading. Client and authority endpoints are checked.'
+         if FLOOR_READING_CASE in cases else
+         'Neat craft interrupts a natively progressed skill-book reader from an inner bag carried inside the directly worn outer bag. Exact inner/outer identities, native pickup, paid resume and once-only native return are checked on client and authority.'
+         if NESTED_BAG_READING_CASE in cases else
          'Neat ordinary craft is promoted before a natively progressed active skill-book reader; original preparation, paid checkpoint pages, fresh resumed native reading and exactly-once pickup/PutBack are checked. The opposite gesture is covered offline.'
          if set(BEFORE_READING_CASES).intersection(cases) else
          'Neat moved Create All runs every paid native iteration before its original independent waiting reader, with ALL off and native ALL selecting compatible later types. Exact original materials, distinct outputs, unchanged pending preparation and once-only tool pickup/PutBack are checked.'

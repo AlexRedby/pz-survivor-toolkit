@@ -2672,6 +2672,31 @@ local function canDeferPutBackPastTail(queue, action, context)
 end
 
 local waitingReturnTailIndependent
+local function retainedBookTransfer(actor, reader, returned)
+    local groups = returned.queueList
+    local settlement = Toolkit.ActionQueueSettlement
+    local ownsReturn = settlement and settlement.canWaivePendingReturn
+    if returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
+        or type(groups) ~= "table" or not groups[1]
+        or not Proof.closure(ownsReturn, "ActionQueueSettlement.lua") then return false end
+    local destination = returned.destContainer
+    local worn = ItemEditAdapters and ItemEditAdapters.directWornContainer
+    if not (Proof.closure(worn, "ActionQueueItemEditAdapters.lua") and worn(destination, actor)) then
+        local carried = ItemEditAdapters and ItemEditAdapters.pendingCarriedContainer
+        local owners = Proof.closure(carried, "ActionQueueItemEditAdapters.lua") and carried(destination, actor)
+        if owners then
+            local holder = destination:getContainingItem()
+            if not holder or holder:getContainer() == actor:getInventory()
+                or not destination:hasRoomFor(actor, reader.item) then return false end
+            return ownsReturn(returned, pendingReturnGuard)
+        end
+        local world = ItemEditAdapters and ItemEditAdapters.worldContainer
+        local endpoints = Proof.closure(world, "ActionQueueItemEditAdapters.lua") and world(destination, actor)
+        if not endpoints or #endpoints ~= 1 or endpoints[1] ~= destination then return false end
+    end
+    return ownsReturn(returned, pendingReturnGuard)
+end
+
 local function stableWaitingPreemption(queue, first, last, context, demote)
     local contract = inspect(queue.queue[last], context)
     if contract and contract.waitingOnlyMove then return false end
@@ -2695,21 +2720,12 @@ local function stableWaitingPreemption(queue, first, last, context, demote)
     end
     if readingLast == 2 then
         local returned = queue.queue[2]
-        local groups = returned.queueList
-        local settlement = Toolkit.ActionQueueSettlement
-        local ownsReturn = settlement and settlement.canWaivePendingReturn
-        if returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
-            or type(groups) ~= "table" or not groups[1]
-            or not Proof.closure(ownsReturn, "ActionQueueSettlement.lua") then return false end
-        local destination, actor = returned.destContainer, queue.character
-        local worn = ItemEditAdapters and ItemEditAdapters.directWornContainer
-        if not (Proof.closure(worn, "ActionQueueItemEditAdapters.lua") and worn(destination, actor)) then
-            local worldContainer = ItemEditAdapters and ItemEditAdapters.worldContainer
-            local endpoints = Proof.closure(worldContainer, "ActionQueueItemEditAdapters.lua") and worldContainer(destination, actor)
-            if not endpoints or #endpoints ~= 1 or endpoints[1] ~= destination then return false end
-        end
-        if not ownsReturn(returned, pendingReturnGuard)
-            or not waitingReturnTailIndependent(queue, returned, demote and readingLast + 1 or first, last) then return false end
+        local floor = Toolkit.ActionQueueFloorReturn
+        local checkFloor = floor and floor.canRetainReadingReturn
+        local floorReturn = returned.Type == "ISQueueActionsAction"
+            and Proof.closure(checkFloor, "ActionQueueFloorReturn.lua") and checkFloor(queue, reader, returned)
+        if not (floorReturn or retainedBookTransfer(queue.character, reader, returned))
+            or not waitingReturnTailIndependent(queue, returned, demote and readingLast + 1 or first, last, floorReturn) then return false end
         local neat = Toolkit.ActionQueueNeatCraft
         local fits = neat and neat.waitingCraftFits
         if not Proof.closure(fits, "ActionQueueNeatCraft.lua") then return false end
@@ -2728,17 +2744,7 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
     local current = queue.current
     if first ~= 1 or queue.queue[1] ~= current or not current or current.Type ~= "ISReadABook"
         or Policy.cancelReason(queue, current, context) then return "move_active" end
-    for i = first, last do
-        local member = queue.queue[i]
-        if (member ~= current and member.action) or member._isAddingActions
-            or not knownCraftInputs(member, context) then
-            if not (member ~= current and member.action) then return unknownDenial(context, "move_dependent", member) end
-            return "move_dependent"
-        end
-    end
-    if targetFirst == first then return nil, first, first, last end
     local rangeFirst, rangeLast = last + 1, after and targetLast or targetFirst - 1
-    if rangeLast < rangeFirst then return nil, first, first, last end
     local capacityCheck = {first = rangeFirst, last = rangeLast, to = 1, readDemotion = true}
     local waitingOrder
     local anchor = queue.queue[rangeLast]
@@ -2747,7 +2753,8 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
     -- A retained return needs the craft's capacity proof before crossing the
     -- device gap. Identify the private Neat anchor without inspecting some
     -- unrelated last member before an earlier native conflict.
-    if last > 1 and Proof.closure(ownsAnchor, "ActionQueueNeatCraft.lua") and ownsAnchor(queue, anchor) then
+    if rangeLast >= rangeFirst and last > 1
+        and Proof.closure(ownsAnchor, "ActionQueueNeatCraft.lua") and ownsAnchor(queue, anchor) then
         local _, contract = knownCraftInputs(anchor, context)
         local craftFirst, craftLast = Operations.bounds(queue, anchor)
         if contract and contract.waitingOrder == true and craftFirst and craftFirst >= rangeFirst and craftLast == rangeLast then
@@ -2757,6 +2764,15 @@ local function demoteReading(queue, first, last, targetFirst, targetLast, after,
             capacityCheck.retainedReadingReturn = context.retainedReadingReturn
         end
     end
+    for i = first, last do
+        local member = queue.queue[i]
+        if (member ~= current and member.action) or member._isAddingActions
+            or member ~= context.retainedReadingReturn and not knownCraftInputs(member, context) then
+            if not (member ~= current and member.action) then return unknownDenial(context, "move_dependent", member) end
+            return "move_dependent"
+        end
+    end
+    if targetFirst == first or rangeLast < rangeFirst then return nil, first, first, last end
     for i = rangeFirst, rangeLast do
         local member = queue.queue[i]
         local opFirst, opLast = Operations.bounds(queue, member)
@@ -2871,7 +2887,7 @@ function Policy.moveReason(queue, action, target, after, context)
             local crossed = queue.queue[i]
             if crossed._isAddingActions then return deny(context, "move_dependent", "edit_in_flight", crossed), nil, nil, nil, nil, crossed end
             local known, contract = knownCraftInputs(crossed, context, true)
-            if not known and not repairInputs(crossed) then
+            if not known and crossed ~= context.retainedReadingReturn and not repairInputs(crossed) then
                 return craft(crossed) and "move_craft_inputs" or unknownDenial(context, "move_dependent", crossed), nil, nil, nil, nil, crossed
             end
             if waitingOrder and not preempt and not stableWaitingCrossing(crossed, context) then
@@ -2907,7 +2923,7 @@ function Policy.moveReason(queue, action, target, after, context)
         if i < first or i > last then
             local crossed = queue.queue[i]
             if crossed._isAddingActions then return deny(context, "move_dependent", "edit_in_flight", crossed), nil, nil, nil, nil, crossed end
-            if not knownCraftInputs(crossed, context, true) and not repairInputs(crossed) then
+            if crossed ~= context.retainedReadingReturn and not knownCraftInputs(crossed, context, true) and not repairInputs(crossed) then
                 return craft(crossed) and "move_craft_inputs" or unknownDenial(context, "move_dependent", crossed), nil, nil, nil, nil, crossed
             end
             if mayShareGroupResource(groupItems, crossed, context) then
@@ -2974,7 +2990,7 @@ function returnFailureSuffix.wringPair(queue, action, index)
     return allowed and Toolkit.ActionQueueSettlement == owner and owner.pendingWringReturnSuffix == checker
         and Proof.closure == returnApproachClosure
 end
-local function returnFailureIndependent(queue, action, scope, movedFirst, movedLast)
+local function returnFailureIndependent(queue, action, scope, movedFirst, movedLast, retainedFloor)
     -- Unsupported is a closed result, never permission on budget exhaustion.
     -- The first slice intentionally has no large-queue or recipe-input forecast.
     if not queue or #queue.queue > MAX_RETURN_EXECUTION_MEMBERS then return false, "unsupported_queue_size" end
@@ -2984,8 +3000,9 @@ local function returnFailureIndependent(queue, action, scope, movedFirst, movedL
     local outer = scope and scope.context
     local context = {contracts = outer and outer.contracts or {}, items = outer and outer.items or {},
         executionProbe = true, failurePositionPrerequisite = action}
-    local own = inspect(action, context)
-    if not own or own.knownInputs == false or own.unknownOutputs then return false end
+    local own, source = inspect(action, context)
+    if not own or (own.knownInputs == false and not (retainedFloor and source == "toolkit.floor-book-return"))
+        or own.unknownOutputs then return false end
     local radioProjectionIndependent = returnRadioProjectionIndependent(own)
     context.failureOverrides = {}
     -- Transfer reachability is a position prerequisite, not a position effect.
@@ -3055,8 +3072,8 @@ end
 
 -- Only the moved range leaves the return's suffix. Raising the craft leaves
 -- any preceding device setters after the return; lowering the reader moves them.
-waitingReturnTailIndependent = function(queue, action, first, last)
-    return returnFailureIndependent(queue, action, nil, first, last)
+waitingReturnTailIndependent = function(queue, action, first, last, retainedFloor)
+    return returnFailureIndependent(queue, action, nil, first, last, retainedFloor)
 end
 
 function Policy.returnFailureIndependent(queue, action)
