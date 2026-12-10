@@ -80,7 +80,7 @@ def evidence_errors(row, ids, selection):
     if ids.get('case') not in BODY:
         from .weapon_upgrade_lifecycle_verifier import evidence_errors as check
         return check(row, ids, selection)
-    from .mod_tool_restoration_verifier import loan_transfer_errors
+    from .mod_tool_restoration_verifier import loan_transfer_errors, pending_read_edit
     try:
         case = ids['case']; duration = row['bodyDuration']
         if (row['case'] != case or row['before'] != ids['baseline']
@@ -100,18 +100,9 @@ def evidence_errors(row, ids, selection):
         options = selection.get('options', {})
         pending = options.get('upgrade_pending_edits', False) or case == 'upgrade-remove' and options.get('upgrade_remove_pending', False)
         if pending:
-            first, second = ids['readers']
-            readers = [first, second]
-            if ([book['type'] for book in readers] != ['Base.BookCarpentry1', 'Base.BookFirstAid1']
-                    or any(type(book['id']) is not int or book['id'] <= 0 or type(book['pages']) is not int
-                           or book['pages'] <= 1 for book in readers)
-                    or first['id'] == second['id']):
-                return ['Pending attachment reader identities differ']
             editing = row['editor']
-            expected = dict(queueOn=editing, canceled=editing, moved=editing,
-                            activeReader=first['id'], waitingReader=second['id'], selectedPart=ids['partId'],
-                            selectedTool=ids['toolId'], readerPages=[first['pages'], second['pages']],
-                            readerAtBody=[first['pages'], second['pages'] - int(editing)])
+            expected = pending_read_edit(ids, editing)
+            expected.update(selectedPart=ids['partId'], selectedTool=ids['toolId'])
             if editing: expected['nativeExpanded'] = True
             if row.get('pendingEdit') != expected:
                 errors.append('Pending attachment move/cancel or native read order differs')

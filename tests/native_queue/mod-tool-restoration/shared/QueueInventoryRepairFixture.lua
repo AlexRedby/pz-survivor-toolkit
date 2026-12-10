@@ -1,6 +1,7 @@
 local F={}
 local Common=require 'QueueMedicalMusicRestoration'
 local Placement=require 'QueueEnergyPlacement'
+local Pending=require 'QueuePendingEditFixture'
 local function endpoint(item,root,bag,other)
  if not item then return false end
  local source=item:getContainer()
@@ -138,6 +139,9 @@ function F.prepare(player,case,target,proof)
  local tail=assert(root:AddItem('Base.WaterBottle'))
  tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
  local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor,decoyId=decoy and decoy:getID() or nil}
+ if case=='repair-complete'and require('QueueTestSelection').options.repair_pending_edits==true then
+  ids.readers=Pending.seed(player)
+ end
  local perk=ordinary and Perks.Aiming or Perks.Mechanics
  local level=player:getPerkLevel(perk)
  player:setPerkLevelDebug(perk,(ordinary or vro) and 10 or 4)
@@ -153,7 +157,7 @@ function F.prepare(player,case,target,proof)
 end
 function F.resolve(player,ids)
  local s={player=player,ids=ids}
- if Common.same(F.snapshot(s),ids.baseline)then return s end
+ if Common.same(F.snapshot(s),ids.baseline)and Pending.resolve(player,ids.readers)then return s end
 end
 function F.verify(s)
  local value=F.snapshot(s)
@@ -168,6 +172,7 @@ function F.dispose(s)
  local player,ids=s.player,s.ids
  local root=player:getInventory()
  player:setPerkLevelDebug(s.perk,s.level)
+ Pending.dispose(player,ids.readers)
  for _,id in ipairs({ids.inputId,ids.tapeId,ids.tailId,ids.bagId,ids.otherBagId,ids.decoyId})do
   local item=id==ids.inputId and F.findTarget(s) or root:getItemById(id)
   if item then

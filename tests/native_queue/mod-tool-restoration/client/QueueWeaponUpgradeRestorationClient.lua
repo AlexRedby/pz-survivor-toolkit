@@ -1,4 +1,5 @@
 local C={}
+local Pending=require 'QueuePendingEditFixture'
 local bodies={['upgrade-install']='ISUpgradeWeapon',['upgrade-remove']='ISRemoveWeaponUpgrade'}
 local callbacks={['upgrade-install']='onUpgradeWeapon',['upgrade-remove']='onRemoveUpgradeWeapon'}
 local function bodyMatches(action,ids)
@@ -33,38 +34,18 @@ function C.produce(s,evidence)
  assert(not option.notAvailable,'weapon upgrade option unavailable')
  local source=assert(getFilenameOfClosure(callback))
  assert(source:match('ActionQueueWeaponUpgrades.lua$'),'own upgrade menu binding unavailable')
- local T=PZSurvivorToolkit;local queue=ISTimedActionQueue.getTimedActionQueue(p)
- local operations=T.ActionQueueOperations
+ local operations=PZSurvivorToolkit.ActionQueueOperations
  local function selectOption()
   operations.runWith({},option.onSelect,option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
  end
  if ids.readers then
-  local readers={}
-  assert(#queue.queue==0,'pending attachment work needs an empty setup')
-  for _,reader in ipairs(ids.readers)do
-   local book=assert(inv:getItemById(reader.id))
-   local action=ISReadABook:new(p,book)
-   readers[#readers+1]=action
-   operations.runWith({},ISTimedActionQueue.add,action)
-  end
-  assert(queue.current==readers[1]and queue.queue[2]==readers[2],'native pending attachment anchors differ')
-  selectOption()
-  local pending,editor=queue.queue[3],evidence.editor
-  if editor then
-   assert(#queue.queue==3 and pending.toolkitWorldOperation==kind,'waiting attachment work added native steps early')
-   assert(T.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==readers[2],'waiting attachment work did not cancel atomically')
-   selectOption();local moved=queue.queue[3]
-   assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation==kind
-    and T.ActionQueue.move(queue,moved,readers[2]),'waiting attachment work did not move before the second reader')
-   assert(queue.current==readers[1]and queue.queue[2]==moved and queue.queue[3]==readers[2],'moving attachment work changed the active reader')
-  else assert(#queue.queue>3 and pending.toolkitWorldOperation~=kind,'queue-off attachment work was deferred')end
+  evidence.pendingEdit=Pending.edit(p,ids.readers,evidence.editor,kind,selectOption)
   local tool=assert(inv:getItemWithIDRecursiv(ids.toolId))
   local bag=assert(inv:getItemById(ids.otherBagId))
   assert(gun:getWeaponPart(ids.partType)==slot and part:getContainer()==partSource
    and tool:getContainer()==bag:getItemContainer(),
    'pending edit paid a native effect')
-  evidence.pendingEdit={queueOn=editor,canceled=editor,moved=editor,activeReader=ids.readers[1].id,
-   waitingReader=ids.readers[2].id,selectedPart=ids.partId,selectedTool=ids.toolId}
+  evidence.pendingEdit.selectedPart,evidence.pendingEdit.selectedTool=ids.partId,ids.toolId
  else
   option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
  end
@@ -85,12 +66,7 @@ function C.tick(s,evidence,queue)
  local current=queue.current
  local ids=s.ids;local bodyType=bodies[ids.case]
  if ids.readers and not evidence.pendingEdit.readerAtBody and current and current.Type==bodyType and current:isStarted()then
-  local inv=s.player:getInventory()
-  evidence.pendingEdit.readerAtBody={}
-  for _,reader in ipairs(s.ids.readers)do
-   local book=assert(inv:getItemById(reader.id))
-   evidence.pendingEdit.readerAtBody[#evidence.pendingEdit.readerAtBody+1]=book:getAlreadyReadPages()
-  end
+  evidence.pendingEdit.readerAtBody=Pending.pages(s.player,ids.readers)
  end
  if s.ids.readers and evidence.editor and not evidence.pendingEdit.nativeExpanded then
   local seen={}
@@ -112,12 +88,7 @@ end
 function C.done(s,evidence)
  if s.ids.readers then
   assert(not evidence.editor or evidence.pendingEdit.nativeExpanded,'moved attachment work never expanded its native body')
-  local inv=s.player:getInventory()
-  evidence.pendingEdit.readerPages={}
-  for _,reader in ipairs(s.ids.readers)do
-   local book=assert(inv:getItemById(reader.id))
-   evidence.pendingEdit.readerPages[#evidence.pendingEdit.readerPages+1]=book:getAlreadyReadPages()
-  end
+  evidence.pendingEdit.readerPages=Pending.pages(s.player,s.ids.readers)
  end
  if require('QueueWeaponUpgradeRestoration').stopStage(s.ids.case)or require('QueueWeaponUpgradeRestoration').bulk(s.ids.case)then require('QueueWeaponUpgradeLifecycleClient').done(s,evidence)end
 end

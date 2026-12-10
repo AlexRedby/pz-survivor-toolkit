@@ -1,6 +1,7 @@
 -- Exact native attachment identity and borrowed gear, shared by client and authority.
 local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
+local Pending=require 'QueuePendingEditFixture'
 local F={}
 function F.install(case)return case:match('^upgrade%-install')~=nil end
 function F.bulk(case)return case:match('^upgrade%-remove%-bulk')~=nil end
@@ -71,15 +72,7 @@ function F.prepare(p,case,at,proof)
  local options=require('QueueTestSelection').options
  if (case=='upgrade-install'or case=='upgrade-remove')and options.upgrade_pending_edits==true
   or case=='upgrade-remove'and options.upgrade_remove_pending==true then
-  ids.readers={}
-  for _,kind in ipairs({'Base.BookCarpentry1','Base.BookFirstAid1'})do
-   local book=assert(inv:AddItem(kind));local pages=book:getNumberOfPages()
-   ids.owned[tostring(book:getID())]=true
-   assert(pages>1,'native skill book has no reading duration')
-   book:setAlreadyReadPages(pages-1);p:setAlreadyReadPages(kind,pages-1)
-   ids.readers[#ids.readers+1]={id=book:getID(),type=kind,pages=pages}
-  end
-  for _,perk in ipairs({Perks.Woodwork,Perks.Doctor})do p:setPerkLevelDebug(perk,0)end
+  ids.readers=Pending.seed(p)
  end
  local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)
  local tail=add('tailId','Base.WaterBottle',inv);tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
@@ -97,12 +90,7 @@ end
 function F.resolve(p,ids)
  local s={player=p,ids=ids};local row=F.snapshot(s)
  if not row or not Base.same(row,ids.baseline)then return end
- for _,reader in ipairs(ids.readers or{})do
-  local book=p:getInventory():getItemById(reader.id)
-  if not book or book:getFullType()~=reader.type or book:getAlreadyReadPages()~=reader.pages-1 then return end
-  p:setAlreadyReadPages(reader.type,reader.pages-1)
- end
- if ids.readers then for _,perk in ipairs({Perks.Woodwork,Perks.Doctor})do p:setPerkLevelDebug(perk,0)end end
+ if not Pending.resolve(p,ids.readers)then return end
  return s
 end
 -- Exact paid prefix; preparation pickups are retained on manual cancellation.
@@ -158,7 +146,7 @@ function F.dispose(s)
   assert(ids.owned[tostring(row.id)],'foreign upgrade cleanup')
   local item=assert(inv:getItemWithIDRecursiv(row.id));if item:getContainer()==inv then remove[#remove+1]=item end
  end
- for _,reader in ipairs(ids.readers or{})do remove[#remove+1]=assert(inv:getItemById(reader.id))end
+ Pending.dispose(p,ids.readers)
  for _,id in ipairs({ids.bagId,ids.otherBagId})do
   local bag=assert(Base.find(p,id));p:removeWornItem(bag,false)
   if isServer()then sendClothing(p,bag:canBeEquipped(),nil)end

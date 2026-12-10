@@ -2,6 +2,7 @@
 -- repair only releases the exact items its menu actually fetched.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Pending = require 'PZSurvivorToolkit/ActionQueuePendingCommands'
 local Floor = require 'PZSurvivorToolkit/ActionQueueFloorReturn'
 local Placement = require 'PZSurvivorToolkit/FloorRepairPlacement'
 local Repair = {}
@@ -106,6 +107,47 @@ local function bindingFor(callback, current, class, target, fixedStorage)
     return binding
 end
 
+local function carried(actor, root, source, item, id, policy)
+    return source and item:getContainer()==source and source:getItemById(id)==item
+        and not actor:isEquipped(item) and not item:getWorldItem()
+        and (source==root or policy.isCarriedContainer(source,actor))
+end
+
+local function deferRepair(actor, target, binding, scrap, helper, player)
+    local queue=Pending.waitingQueue(actor)
+    if not queue or target.fixing:getGlobalItem() or target.required:size()~=1 then return false end
+    local item,root=target.object,actor:getInventory()
+    local donor=target.required:get(0)
+    if not donor or donor==item or not instanceof(donor,'DrainableComboItem') then return false end
+    local policy=Toolkit.ActionQueuePolicy
+    local source,donorSource=target.source,donor:getContainer()
+    local kind,id=donor:getFullType(),donor:getID()
+    local dose=target.costs[kind]
+    if not dose then return false end
+    return Pending.enqueue(queue, {toolkitWorldOperation='inventoryRepair',item=item}, function()
+        return binding.current() and Toolkit.ActionQueuePolicy==policy
+            and sameTarget(item,target) and item:getCondition()<item:getConditionMax()
+            and carried(actor,root,source,item,target.id,policy)
+            and donor:getFullType()==kind and donor:getCurrentUses()>dose
+            and carried(actor,root,donorSource,donor,id,policy)
+    end, function()
+        -- FixingManager chooses the root donor by full type at completion.
+        local contract={knownInputs=true,items={[target.id]=true,[id]=true},itemTypes={[target.kind]=true,[kind]=true},
+            targets={},dynamicInputs=target.costs,deferred=true,cancelWaiting=true,waitingOrder=true}
+        policy.addContainerResources(contract,source)
+        if donorSource~=source then policy.addContainerResources(contract,donorSource) end
+        return contract
+    end, function()
+        local fixing=helper.getSafeFixing(item,target.fixingNum)
+        if fixing~=target.fixing or fixing:getGlobalItem() or fixing:getFixers():get(target.fixerNum)~=target.fixer
+            or target.fixer:getFixerName()~=kind or target.fixer:getNumberOfUse()~=dose
+            or fixing:countUses(actor,target.fixer,item)<dose then return end
+        local required=fixing:getRequiredItems(actor,target.fixer,item)
+        if not required or required:size()~=1 or required:get(0)~=donor then return end
+        scrap.inventoryRepair(binding.callback,actor,target,binding,item,player,target.fixingNum,target.fixerNum,nil)
+    end)
+end
+
 function Repair.install()
     if installed then return installed() end
     local menu, class, helper, scrap = ISInventoryPaneContextMenu, ISFixAction, CleanUI_FixingHelper, Toolkit.ActionQueueWorldScrap
@@ -165,15 +207,17 @@ function Repair.install()
         end
         if not hasSource then return end
         return {object=item,id=item:getID(),kind=item:getFullType(),fixing=fixing,fixer=fixer,
-            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs,source=item:getContainer()}
+            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs,
+            source=item:getContainer(),required=required}
     end
     wrapper = function(item, player, fixingNum, fixerNum, vehiclePart, ...)
         local actor = getSpecificPlayer(player)
         if not vehiclePart and item and actor and Toolkit.Settings.automaticRestoration(actor) and current() then
             local ok, target = pcall(selectRepair,actor,item,fixingNum,fixerNum)
             if ok and target then
-                return scrap.inventoryRepair(callback,actor,target,bindingFor(callback,current,class,target,fixedStorage),
-                    item,player,fixingNum,fixerNum,vehiclePart,...)
+                local binding=bindingFor(callback,current,class,target,fixedStorage)
+                if deferRepair(actor,target,binding,scrap,helper,player) then return end
+                return scrap.inventoryRepair(callback,actor,target,binding,item,player,fixingNum,fixerNum,vehiclePart,...)
             end
         end
         return callback(item,player,fixingNum,fixerNum,vehiclePart,...)

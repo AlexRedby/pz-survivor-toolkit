@@ -1,6 +1,7 @@
 local F={}
 local Toolkit=PZSurvivorToolkit
 local Native=require 'QueueInventoryRepairFixture'
+local Pending=require 'QueuePendingEditFixture'
 local function drink(s)
  local player=s.player
  player:getStats():set(CharacterStat.THIRST,.8)
@@ -46,7 +47,7 @@ local function selectFromLoot(s,item,index)
  return {producer=vro and 'VRO.inventory/repair' or 'CleanUI.createMenu/repair',
   bodyType=vro and 'VRO_DoFixAction' or 'ISFixAction',expectedBodyItemId=s.ids.inputId,dose=vro and 2 or 1}
 end
-function F.produce(s)
+function F.produce(s,evidence)
  local player=s.player;local index=player:getPlayerNum()
  if isClient() and s.initialSkill==nil then
   s.perk=(s.ids.world or s.ids.floor) and s.ids.case~='repair-vro-world' and Perks.Aiming or Perks.Mechanics
@@ -68,7 +69,19 @@ function F.produce(s)
     local option=assert(owner.addFixerSubOption(item,index,fixing,i,fixer,j,menu,nil))
     assert(option.onSelect==owner.onFix and option.target==item and not option.notAvailable and not option.isDisabled,
      'CleanUI did not offer the exact inventory repair')
-    menu:setVisible(true);menu.mouseOver=option.id;menu:onMouseUp(0,0)
+    local function selectAction()
+     menu:setVisible(true);menu.mouseOver=option.id;menu:onMouseUp(0,0)
+    end
+    if s.ids.readers then
+     local operations=Toolkit.ActionQueueOperations
+     evidence.pendingEdit=Pending.edit(player,s.ids.readers,evidence.editor,'inventoryRepair',function()
+      operations.runWith({},selectAction)
+     end)
+     local before=Native.snapshot(s)
+     assert(before.target.container=='bag'and before.target.condition==s.ids.baseline.target.condition
+      and before.tape.container=='other'and before.tape.uses==s.ids.baseline.tape.uses,'pending repair paid a native effect')
+     evidence.pendingEdit.target,evidence.pendingEdit.donor=s.ids.inputId,s.ids.tapeId
+    else selectAction()end
     return {producer='CleanUI.addFixerSubOption/onFix',bodyType='ISFixAction',expectedBodyItemId=s.ids.inputId,
      tailQueued=s.ids.case=='repair-stop',fixingName=tostring(fixing:getName()),dose=fixer:getNumberOfUse()}
    end
@@ -90,6 +103,7 @@ function F.tick(s,e,q)
  if action and action.Type=='ISFixAction'and action.action and action:isStarted()and action:getJobDelta()>0 then
   s.action=action
   e.nativeDuration=action:getDuration()
+  if s.ids.readers and not e.pendingEdit.readerAtBody then e.pendingEdit.readerAtBody=Pending.pages(s.player,s.ids.readers)end
   if isClient()then s.receipt=s.receipt or Toolkit.ActionQueueAcknowledgements.capture(action)end
   local state=s.receipt and Toolkit.ActionQueueAcknowledgements.observe(action,s.receipt)
   if s.ids.case=='repair-stop'and not e.interrupted and (not isClient()or state=='started')then
@@ -119,7 +133,8 @@ function F.tick(s,e,q)
   s.fresh=true;drink(s)
  end
 end
-function F.done(s)
+function F.done(s,evidence)
+ if s.ids.readers then evidence.pendingEdit.readerPages=Pending.pages(s.player,s.ids.readers)end
  if s.initialSkill~=nil then s.player:setPerkLevelDebug(s.perk,s.initialSkill);s.initialSkill=nil end
 end
 return F

@@ -140,6 +140,19 @@ def repair_result_errors(ids, result, authority):
     return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
 
+def pending_read_edit(ids, editor):
+    first, second = ids['readers']
+    readers = (first, second)
+    if ([book['type'] for book in readers] != ['Base.BookCarpentry1', 'Base.BookFirstAid1']
+            or any(type(book['id']) is not int or book['id'] <= 0 or type(book['pages']) is not int
+                   or book['pages'] <= 1 for book in readers)
+            or first['id'] == second['id']):
+        raise ValueError('Pending edit reader identities differ')
+    return dict(queueOn=editor, canceled=editor, moved=editor, activeReader=first['id'], waitingReader=second['id'],
+                readerPages=[first['pages'], second['pages']],
+                readerAtBody=[first['pages'], second['pages'] - int(editor)])
+
+
 def repair_evidence_errors(ids, row, selection):
     case = ids['case']
     stopped = case == 'repair-stop'
@@ -155,6 +168,13 @@ def repair_evidence_errors(ids, row, selection):
             or row['dose'] != (2 if vro or not ordinary else 1) or row['bodyProgress'] is not True or row['tailProgress'] is not True
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
+    if case == 'repair-complete' and selection.get('options', {}).get('repair_pending_edits', False):
+        expected = pending_read_edit(ids, expected_editor)
+        expected.update(target=ids['inputId'], donor=ids['tapeId'])
+        if row.get('pendingEdit') != expected:
+            return ['Pending repair move/cancel or native read order differs']
+    elif 'pendingEdit' in row or 'readers' in ids:
+        return ['Unexpected pending repair evidence']
     if vro:
         before_tail = row.get('beforeTail', {})
         if (row.get('vroFixer') != 'Base.DuctTape'
