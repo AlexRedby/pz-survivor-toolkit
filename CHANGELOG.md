@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.125
+
+- Restore reordering and cancellation for supported waiting equipment and wringing actions, including items in a carried bag. Preserve explicitly equipped items after wringing.
+
 ### 0.2.124
 
 - Stop supported meals and water emptying from the action queue after pickup. Keep the remaining item and let independent queued work continue after the native stop.
