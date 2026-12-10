@@ -2798,7 +2798,7 @@ function Policy.moveReason(queue, action, target, after, context)
     context.movePlanning = true
     context.captureReading = nil
     context.retainedReadingReturn = nil
-    context.deferPutBack = nil
+    context.deferPutBack, context.movedBatchAnchor = nil, nil
     clearDenial(context)
     if not Toolkit.Settings.actionQueue() or not queue or not live(queue)
         or queue:indexOf(action) == -1 or queue:indexOf(target or action) == -1 then return "unavailable" end
@@ -2826,7 +2826,7 @@ function Policy.moveReason(queue, action, target, after, context)
     if first == 1 then
         return demoteReading(queue, first, last, targetFirst, targetLast, after, context)
     end
-    local projectionRequired, waitingOrder = false, false
+    local projectionRequired, waitingOrder, movedBatchAnchor = false, false, nil
     for i = first, last do
         local member = queue.queue[i]
         if member.action or member == queue.current or i == 1 then return "move_active" end
@@ -2837,6 +2837,7 @@ function Policy.moveReason(queue, action, target, after, context)
         end
         projectionRequired = projectionRequired or (type(contract) == "table" and contract.moveRequiresProjection == true)
         waitingOrder = waitingOrder or contract and contract.waitingOrder == true
+        movedBatchAnchor = movedBatchAnchor or contract and contract.movedBatchAnchor
     end
     if first == targetFirst then return nil, first, first, last end
     local to = after and targetLast + 1 or targetFirst
@@ -2876,7 +2877,10 @@ function Policy.moveReason(queue, action, target, after, context)
             if waitingOrder and not preempt and not stableWaitingCrossing(crossed, context) then
                 return "move_dependent", nil, nil, nil, nil, crossed
             end
-            if contract and contract.waitingOrder == true then crossedWaitingOrder = crossed end
+            if contract and contract.waitingOrder == true then
+                crossedWaitingOrder = crossed
+                movedBatchAnchor = movedBatchAnchor or contract.movedBatchAnchor
+            end
         end
     end
     if crossedWaitingOrder then
@@ -2919,6 +2923,7 @@ function Policy.moveReason(queue, action, target, after, context)
         context.captureReading = waitingOrder
     end
     if first < to then to = to - (last - first + 1) end
+    context.movedBatchAnchor = movedBatchAnchor
     return nil, to, first, last, preempt
 end
 
@@ -3405,6 +3410,7 @@ function Policy.evaluateMove(queue, action, target, after, context)
     return {allowed = reason == nil, reason = reason, to = to, first = first, last = last,
         mode = context.deferPutBack and "defer-neat-putback" or preempt and "audited-resume" or "move",
         preempt = preempt, demote = demote, captureReading = context.captureReading,
+        movedBatchAnchor = context.movedBatchAnchor,
         blocker = blocker, resource = resource, snapshot = snapshot}
 end
 

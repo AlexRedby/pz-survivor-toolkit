@@ -499,7 +499,7 @@ function adapterBatchCancellation(source,client)
  toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
  local waiting=fixture(true,true,{waiting=true,quantity=2})
  local w=waiting.player.queue
- assert(behavior.inspect(waiting.barrier).cancelOperation and not behavior.inspect(waiting.barrier,{movePlanning=true}).waitingOrder)
+ assert(behavior.inspect(waiting.barrier).cancelOperation and behavior.inspect(waiting.barrier,{movePlanning=true}).waitingOrder)
  waiting.barrier.toolkitQueueOperation.toolkitCancelled=true
  for i=#w.queue,2,-1 do table.remove(w.queue,i):forceCancel()end
  assert(w.queue[1]==waiting.independent and #w.queue==1 and not waiting.panel.craftTimes)
@@ -510,7 +510,7 @@ function adapterBatchCancellation(source,client)
  local allWaiting=fixture(true,true,{waiting=true,quantity=3,allCompatible=true})
  local wait=allWaiting.barrier
  local allQueue=allWaiting.player.queue
- assert(behavior.inspect(wait).cancelOperation and not behavior.inspect(wait,{movePlanning=true}).waitingOrder)
+ assert(behavior.inspect(wait).cancelOperation and behavior.inspect(wait,{movePlanning=true}).waitingOrder)
  local ids=allWaiting.panel.ncPendingTransferIds
  allWaiting.panel.ncPendingTransferIds={}
  assert(not behavior.inspect(wait).cancelOperation,'replacement preparation IDs retained ALL cancellation')
@@ -566,25 +566,31 @@ function adapterBatchCancellation(source,client)
   'native early finish lost the original tool destinations')
  assert(f.root.items[4]==remaining and f.root.items[5]==output and #queue.queue==0)
 end
-function adapterLaterBatchCancellation(source,allCompatible)
+function adapterLaterBatchCancellation(source,allCompatible,ordered)
  neatFixtureClient=true
  local behavior,adapter=NeatNativeFixture.installAdapter(source)
  local toolkit=PZSurvivorToolkit
  toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
  toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
- local f=fixture(true,true,{quantity=3,allCompatible=allCompatible})
+ local f=fixture(true,true,{quantity=3,allCompatible=allCompatible,waiting=ordered})
  local queue=f.player.queue
- if allCompatible then
+ if allCompatible and not ordered then
   assert(not behavior.inspect(f.barrier).cancelOperation,'ALL preparation without a live queue head gained an edit permission')
  end
  toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
+ if ordered then
+  local move=behavior.inspect(f.barrier,{movePlanning=true})
+  assert(move.waitingOnlyMove and move.movedBatchAnchor==f.barrier,'stock waiting batch lost its complete move scope')
+  assert(adapter.keepMovedBatchPosition(queue,move.movedBatchAnchor))
+  assert(table.remove(queue.queue,1)==f.independent);queue.current=nil
+ end
  NeatNativeFixture.pickup(f)
  queue.current=f.barrier
  local first=NeatNativeFixture.crossBarrier(f);queue.current=first
  first.onStartFunc(first.onStartTarget,first)
  local token=first.toolkitQueueOperation
  local firstOutput=item(4,f.root)
- local secondInput=item(5,f.root)
+ local secondInput=item(5,ordered and f.bag or f.root)
  local thirdInput=item(6,f.root)
  if allCompatible then
   function secondInput:getFullType()return 'Base.TreeBranch2'end
@@ -598,11 +604,23 @@ function adapterLaterBatchCancellation(source,allCompatible)
  local earlier={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
  queue.queue[2]=earlier
  first.onCompleteFunc(f.panel)
- assert(f.panel.craftTimes==2 and f.panel.logic.handcraftCreated==1 and queue.queue[2]==earlier
-  and queue.queue[3].Type=='NC_InputTransferWait','stock continuation changed independent queue order')
- table.remove(queue.queue,1);table.remove(queue.queue,1)
+ assert(f.panel.craftTimes==2 and f.panel.logic.handcraftCreated==1
+  and queue.queue[ordered and 3 or 2]==earlier
+  and queue.queue[ordered and 2 or 3].Type=='NC_InputTransferWait','stock resolver lost its queue position')
+ table.remove(queue.queue,1);if not ordered then table.remove(queue.queue,1)end
  local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
+ if ordered then
+  local pickup=table.remove(queue.queue,1)
+  assert(pickup.Type=='ISInventoryTransferAction' and pickup.item==secondInput
+   and pickup.toolkitQueueOperation==token and queue.queue[2]==earlier,'later stock pickup lost its original queue scope')
+  local ready=queue.queue[1];queue.current=ready;ready:perform();table.remove(queue.queue,1)
+  assert(queue.queue[1].Type=='NC_InputTransferWait'and queue.queue[1]~=ready
+   and queue.queue[1].toolkitQueueOperation==token and queue.queue[2]==earlier,
+   'stock transfer confirmation retry fell behind independent reading')
+  effect(pickup)
+ end
  local ready=queue.queue[1];queue.current=ready;ready:perform();table.remove(queue.queue,1)
+ if ordered then assert(queue.queue[2]==earlier,'later allocated craft fell behind the original reader')end
  local second=queue.queue[1];queue.current=second
  assert(second~=first and second.toolkitQueueOperation==token and second.items==applied
   and f.panel.logic.handcraftCreated==2,'later craft was not rebound to its concrete inputs')
@@ -625,7 +643,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  second.items=list({f.bagTool,f.placed,thirdInput})
  assert(not behavior.inspect(second).cancelOperation,'admitted a substituted later input')
  second.items=applied
- local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ local tail=ordered and earlier or {Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
  queue.queue[2]=tail
  assert(adapter.requestStopAfterCraft(queue,second,{allowed=true,first=1,last=1,snapshot=queue.queue}))
  assert(not token.toolkitCancelled and f.root.items[5]==secondInput)
@@ -639,7 +657,7 @@ function adapterLaterBatchCancellation(source,allCompatible)
  table.remove(queue.queue,1);assert(table.remove(queue.queue,1)==tail);queue.current=nil
  assert(#settle(f)==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
-function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,readyOutcome,world)
+function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,readyOutcome,world,ordered)
  neatFixtureClient=client
  assert(loadstring(nativeMerge,'@ISInventoryTransferAction.lua'))()
  table.wipe=function(value)for key in pairs(value)do value[key]=nil end end
@@ -648,9 +666,14 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  local toolkit=PZSurvivorToolkit
  toolkit.ActionQueueCraft.plainHandcraftResources=function(recipe)return recipe end
  toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
- local f=fixture(true,true,{quantity=3,allCompatible=true})
+ local f=fixture(true,true,{quantity=3,allCompatible=true,waiting=ordered})
  local queue=f.player.queue
  toolkit.ActionQueueLifecycle.current=function(actor)if actor==f.player then return queue.current end end
+ if ordered then
+  local move=behavior.inspect(f.barrier,{movePlanning=true})
+  assert(move.movedBatchAnchor==f.barrier and adapter.keepMovedBatchPosition(queue,f.barrier))
+  assert(table.remove(queue.queue,1)==f.independent);queue.current=nil
+ end
  NeatNativeFixture.pickup(f)
  queue.current=f.barrier
  local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
@@ -682,10 +705,11 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
  end
  local applied=list(inputs)
  f.panel.logic:getRecipeData().getAllInputItems=function()return applied end
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ if ordered then queue.queue[2]=tail end
  craft.onCompleteFunc(f.panel)
  table.remove(queue.queue,1)
- local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
- queue.queue[2]=tail
+ if not ordered then queue.queue[2]=tail end
  local resolve=queue.queue[1];queue.current=resolve;resolve:perform();table.remove(queue.queue,1)
  local executor,wait=queue.queue[1],queue.queue[#inputs+1]
  local following=mixed and queue.queue[#inputs]

@@ -19,6 +19,7 @@ config.channelFixture=require 'QueueNeatReadingChannel'
 config.outputFixture=require 'QueueNeatOutputFixture'
 config.placedMoveFixture=require 'QueueNeatWaitingPlacement'
 config.worldMoveFixture=require 'QueueNeatWaitingWorld'
+config.waitingBatchFixture=require 'QueueNeatWaitingBatch'
 local JSON=require 'QueueHealthEvents'
 local actor=config.actor or 'client1'
 local joined=actor=='client2'
@@ -67,7 +68,7 @@ local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
-local function moveCase()return case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or beforeReading()end
+local function moveCase()return config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
 local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
 local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or case()=='neat-cancel-waiting-fluid'or Placement.waitingCase(case())or BatchCancel.waiting(case())end
@@ -327,6 +328,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   config.placedMoveFixture.started(moveRun,action)
   config.worldMoveFixture.started(moveRun,action)
   BatchCancel.started(action)
+  config.waitingBatchFixture.started(moveRun,action,tail)
   if BatchCancel.worldPickup(case())then config.worldPickupFixture.started(action)end
   config.keepReturnFixture.event(action,'starts')
   config.pendingReturnFixture.event(action,'starts')
@@ -395,6 +397,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   end
  end,
  begin=function(action,nativePhase)
+  config.waitingBatchFixture.event(moveRun,action,nativePhase,false)
   if config.mergedFixture.begin(action,nativePhase)then return true end
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performBegin');config.keepReturnFixture.event(action,'performBegin')
   elseif nativePhase=='stop'then config.pendingReturnFixture.event(action,'stopBegin');config.keepReturnFixture.event(action,'stopBegin')end
@@ -417,6 +420,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
   config.mergedFixture.finished(action,nativePhase,succeeded)
   config.worldMoveFixture.finished(moveRun,action,nativePhase,succeeded)
   BatchCancel.finished(action,nativePhase,succeeded)
+  config.waitingBatchFixture.event(moveRun,action,nativePhase,true,succeeded)
   if BatchCancel.worldPickup(case())then config.worldPickupFixture.finished(action,nativePhase,succeeded)end
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performFinish',succeeded);config.keepReturnFixture.event(action,'performFinish',succeeded)
   elseif nativePhase=='stop'then config.pendingReturnFixture.event(action,'stopFinish',succeeded);config.keepReturnFixture.event(action,'stopFinish',succeeded)end
@@ -697,7 +701,8 @@ local function enqueue(player)
    print('[CRAFT_UI_TEST] WAITING_READER progress='..tostring(tail:getJobDelta()))
   end
   local requested=config.mergedFixture.isCase(case())and 3 or #ids.materials
-  if config.mergedFixture.isCase(case())then config.mergedFixture.prepareAll(owner,logic,ids)
+  if config.waitingBatchFixture.isCase(case())then config.waitingBatchFixture.prepare(moveRun,owner,logic,ids,state,recipe)
+  elseif config.mergedFixture.isCase(case())then config.mergedFixture.prepareAll(owner,logic,ids)
   elseif BatchCancel.all(case())then BatchCancel.prepareAll(owner,logic,ids)end
   assert((BatchCancel.all(case())and owner:getMaxCraftCount(true)or logic:getPossibleCraftCount(true))>=requested,'UI batch has insufficient real inputs')
   if case():match('^vanilla%-')then
@@ -792,6 +797,7 @@ local function observe()
   assert(not current or current==tail,'Neat waiting placed tool started a native preparation or return')
  end
  BatchCancel.observe(queue(),stockRecipe)
+ config.waitingBatchFixture.observe(moveRun,current,preparationToken,tail)
  if beforeReading()and moveRun.reading then
   if moveRun.originalAck then moveRun.reading.original.outcome=Toolkit.ActionQueueAcknowledgements.observe(moveRun.current,moveRun.originalAck)end
   if moveRun.resumed and current==moveRun.resumed and moveRun.resumed:isStarted()then
@@ -876,7 +882,7 @@ local function observe()
   if preparationComplete()or moveCase()then
    local body=actions[1];local queued=false
    for _,action in ipairs(queue().queue)do if action==body then queued=true end end
-   preparation.bodyBeforeRead=#actions==1 and progress[1]==true and not queued
+   preparation.bodyBeforeRead=#actions==(config.waitingBatchFixture.isCase(case())and #ids.materials or 1)and progress[1]==true and not queued
   end
   for i,meta in ipairs(ids.toolMeta)do
    local bag=state.root:getItemById(ids.bags[i]);local tool=bag and bag:getItemContainer():getItemById(meta.id)
@@ -961,6 +967,7 @@ local function finishMovePreparation()
  for _,entry in ipairs(moveRun.transfers)do
   preparation.nativeTransfers[#preparation.nativeTransfers+1]={id=entry.id,pickup=entry.pickup,putback=entry.putback}
  end
+ if config.waitingBatchFixture.isCase(case())then preparation.batch=config.waitingBatchFixture.finish(moveRun,tokenRef)end
  preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()
   and (owner.craftTimes or 0)==0 and owner.ncPendingTransferIds==nil
   and owner.ncIterationInputs==nil and owner.ncCurrentCraftConsumableIds==nil and #(owner.ncReturnEntries or {})==0
@@ -1454,7 +1461,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -1464,7 +1471,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)then
+ if preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress

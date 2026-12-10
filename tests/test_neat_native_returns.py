@@ -125,6 +125,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterLaterBatchCancellation(source.read_text(), True)
 
+    def test_moved_batch_retains_native_resolver_pickup_confirmation_and_craft_position(self):
+        source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()
+        for all_compatible in (False, True):
+            with self.subTest(all_compatible=all_compatible):
+                self.setUp()
+                self.lua.globals().adapterLaterBatchCancellation(source, all_compatible, True)
+
     def test_keep_materialized_return_requires_unpaid_exact_worker_entry(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPutBack(source.read_text(), False)
@@ -294,6 +301,13 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             '-- This is to support returning crafting ingredients', 1
         )[0]
         return source.read_text(), merge
+
+    def test_moved_all_preserves_cancellation_at_the_original_merged_pickup(self):
+        source, merge = self.merged_pickup_sources()
+        for client in (False, True):
+            with self.subTest(client=client):
+                self.setUp()
+                self.lua.globals().adapterMergedPreparation(source, merge, client, False, True, None, None, True)
 
     def test_all_merged_pickups_keep_the_active_payload_and_cut_the_pending_group(self):
         source, merge = self.merged_pickup_sources()

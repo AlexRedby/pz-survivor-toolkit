@@ -1,4 +1,5 @@
 local Fixture={}
+local WaitingBatch=require 'QueueNeatWaitingBatch'
 local function merged(case)return require('QueueNeatMergedFixture').isCase(case)end
 local function fixedPutBack(case)return case=='neat-move-active-fixed-world-tool'end
 local Evolved=require 'QueueCookEvolvedFixture'
@@ -9,8 +10,8 @@ local Channel=require 'QueueCraftUIChannel'
 local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
-local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
+local function all(case)return WaitingBatch.all(case)or case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or(all(case)and not WaitingBatch.isCase(case))end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -160,14 +161,14 @@ function Fixture.prepare(player,case,previous,cancelPending)
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or fixedPutBack(case)or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or Placement.activeCase(case)or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,WaitingBatch.isCase(case)and WaitingBatch.count(case)or(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or fixedPutBack(case)or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or Placement.activeCase(case)or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(source,item)end
  end
- if case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)then
+ if WaitingBatch.isCase(case)or case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)then
   local book=assert(root:AddItem('Base.BookMechanic1'));state.activeBook=book:getID()
   book:setAlreadyReadPages(book:getNumberOfPages()-1)
   player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)

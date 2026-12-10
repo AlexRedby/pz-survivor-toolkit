@@ -305,18 +305,30 @@ do
         inspect = function(action, context)
             return {knownInputs = false, unknownOutputs = true, items = action.inputs, targets = {},
                 waitingOrder = context and context.movePlanning and not action.disabled,
-                waitingOnlyMove = action.waitingOnlyMove}
+                waitingOnlyMove = action.waitingOnlyMove, movedBatchAnchor = action.movedBatchAnchor}
         end,
     })
     local first, barrier = f.action(Waiting, {inputs = {}}), f.action(Waiting, {inputs = {}})
     first.toolkitQueueOperation = barrier.toolkitQueueOperation
     local q = f.queue(head, first, barrier, reader)
+    local neat, moves = PZSurvivorToolkit.ActionQueueNeatCraft, 0
+    barrier.movedBatchAnchor = barrier
+    PZSurvivorToolkit.ActionQueueNeatCraft = {keepMovedBatchPosition = function(queue, anchor)
+        assert(queue == q and anchor == barrier, 'committed move lost the original batch anchor')
+        moves = moves + 1
+        return true
+    end}
+    assert(policy.previewMove(q, barrier, reader, true).reason == nil and moves == 0,
+        'preview must not claim the batch position')
     assert(Queue.move(q, barrier, reader, true), 'a selected child moves the intact waiting range down')
     assert(q.current == head and q.queue[2] == reader and q.queue[3] == first and q.queue[4] == barrier)
     assert(Queue.move(q, barrier, reader, false), 'the intact waiting range can move back up')
     assert(q.current == head and q.queue[2] == first and q.queue[3] == barrier and q.queue[4] == reader)
     assert(Queue.move(q, reader, first, false), 'the independent reader can also cross the waiting range')
     assert(q.queue[2] == reader and q.queue[3] == first and q.queue[4] == barrier)
+    assert(moves == 3, 'moving the batch or moving the reader across it must commit the same anchor')
+    assert(Queue.move(q, barrier, barrier) and moves == 3, 'a no-op move must leave the batch position unclaimed')
+    PZSurvivorToolkit.ActionQueueNeatCraft, barrier.movedBatchAnchor = neat, nil
     assert(not Queue.move(q, barrier, head, false), 'the waiting range cannot preempt an unqualified current reader')
     assert(not Queue.move(q, head, barrier, true), 'lowering an unqualified reader cannot bypass the pending boundary')
     barrier.inputs[readerItem:getID()] = true

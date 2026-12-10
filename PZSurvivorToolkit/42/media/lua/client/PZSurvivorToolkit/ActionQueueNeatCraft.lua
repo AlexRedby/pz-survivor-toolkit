@@ -833,6 +833,22 @@ local function completingIteration(panel)
     return batch
 end
 
+local function keepsQueuePosition(batch)
+    return batch.orderedGeneration == (batch.queue.toolkitOperationGeneration or 0)
+        and Toolkit.Settings.actionQueue()
+end
+
+-- The validated stock callback creates its own native children. Give it the
+-- existing queue insertion scope for this parent, preserving Lua/native order.
+local function insertIterationChildren(batch, parent, stock, panel, ...)
+    parent:beginAddingActions()
+    local ok, result = pcall(Operations.runWith, batch.token, stock, panel, ...)
+    local added = parent._numAddedActions
+    parent:endAddingActions()
+    if not ok then error(result, 0) end
+    return result, added
+end
+
 local function queueNextIteration(stock, panel, ...)
     local batch = completingIteration(panel)
     if not batch then return stock(panel, ...) end
@@ -843,9 +859,15 @@ local function queueNextIteration(stock, panel, ...)
         -- Stock completion takes its early-finish path, including delayed PutBack.
         return false
     end
-    local queued = stock(panel, ...)
+    local queued, added
+    if keepsQueuePosition(batch) then
+        queued, added = insertIterationChildren(batch, action, stock, panel, ...)
+    else
+        queued = stock(panel, ...)
+    end
     if queued and currentBatch(batch) then
-        batch.nextIteration = {remaining = panel.craftTimes, generation = batch.queue.toolkitOperationGeneration}
+        batch.nextIteration = {remaining = panel.craftTimes, generation = batch.queue.toolkitOperationGeneration,
+            resolve = added == 1 and batch.list[2] or nil}
     end
     return queued
 end
@@ -949,33 +971,50 @@ end
 
 local function laterIterationResolve(stock, panel, ...)
     local batch, episode = laterIterationOwner(panel)
-    local resolve = batch and batch.allCompatible and laterIterationWait(batch, panelMethods.onNCProgressiveResolveReady)
-    if not resolve then return stock(panel, ...) end
+    local resolve = batch and laterIterationWait(batch, panelMethods.onNCProgressiveResolveReady)
+    local ordered = resolve and keepsQueuePosition(batch) and episode.resolve == resolve
+        and resolve.toolkitQueueOperation == batch.token
+    if not resolve or not (ordered or batch.allCompatible) then return stock(panel, ...) end
     local list = batch.list
     local count, nextAction = #list, list[2]
-    local result = stock(panel, ...)
+    local result
+    if ordered then result = insertIterationChildren(batch, resolve, stock, panel, ...)
+    else result = stock(panel, ...) end
     -- The operation router inserts synchronous continuation work directly
     -- behind the current resolve, ahead of any unrelated pre-existing tail.
     local last = 1 + #list - count
     if currentBatch(batch) and list[1] == resolve and list[last + 1] == nextAction
         and panel.craftTimes == episode.remaining then
-        enrollLaterPreparation(batch, 2, last, episode)
+        local ready = list[last]
+        if ordered and last > 1 and ready.toolkitQueueOperation == batch.token then episode.ready = ready end
+        if batch.allCompatible then enrollLaterPreparation(batch, 2, last, episode) end
     end
     return result
 end
 
 local function laterIterationReady(stock, panel, ...)
-    local batch = laterIterationOwner(panel)
-    if not batch or not laterIterationWait(batch, panelMethods.onNCInputTransfersReady)
-        or not NC_VanillaInputTransfer.arePendingTransfersInMain(panel) then return stock(panel, ...) end
+    local batch, episode = laterIterationOwner(panel)
+    local ready = batch and laterIterationWait(batch, panelMethods.onNCInputTransfersReady)
+    if not ready then return stock(panel, ...) end
+    local ordered = keepsQueuePosition(batch) and episode.ready == ready
+        and ready.toolkitQueueOperation == batch.token
+    local confirmed = NC_VanillaInputTransfer.arePendingTransfersInMain(panel)
+    if not confirmed then
+        if not ordered then return stock(panel, ...) end
+        local result, added = insertIterationChildren(batch, ready, stock, panel, ...)
+        -- The stock wait may retry once inventory replication catches up.
+        episode.ready = added == 1 and batch.list[2] or nil
+        return result
+    end
     local list = batch.list
-    batch.laterPreparation = nil
-    -- Let the stock barrier apply its exact concrete input snapshot and append
-    -- the craft at its usual position. Prior iterations used different IDs.
-    batch.nextIteration = nil
-    local count = #list
-    local result = Operations.runWith(batch.token, stock, panel, ...)
-    local action = list[count + 1]
+    batch.laterPreparation, batch.nextIteration = nil, nil
+    -- Let the stock barrier restore the exact IDs selected for this iteration.
+    local count, nextAction = #list, list[2]
+    local result
+    if ordered then result = insertIterationChildren(batch, ready, stock, panel, ...)
+    else result = Operations.runWith(batch.token, stock, panel, ...) end
+    local inserted = list[2] ~= nextAction and list[3] == nextAction
+    local action = list[inserted and 2 or count + 1]
     if currentBatch(batch) and #list == count + 1 and action.Type == "ISHandcraftAction"
         and action.toolkitQueueOperation == batch.token then
         local recipe, resources, inputTypes, carriedOrigins = exactItemInputs(panel, batch.allCompatible)
@@ -1076,6 +1115,17 @@ local function waitingMoveResources(batch, context)
 end
 
 -- Read only private producer identity before choosing the demotion verifier.
+function Neat.keepMovedBatchPosition(queue, anchor)
+    local record = actionRecord(anchor)
+    local batch = record and record.batch
+    if batch and batch.queue == queue and batch.wait == anchor and batch.quantity > 1
+        and currentBatch(batch) and not batch.token.toolkitStarted and not batch.token.toolkitCancelled then
+        batch.orderedGeneration = queue.toolkitOperationGeneration or 0
+        return true
+    end
+    return false
+end
+
 function Neat.ownsWaitingAnchor(queue, anchor)
     local record = actionRecord(anchor)
     local batch = record and record.batch
@@ -1161,7 +1211,7 @@ local function inspect(action, context)
         and preparationMode(batch, context, fullContract or batch.finishPickupOnly)
     local waiting = mode == "cancel-waiting"
     local allow = prepared or mode == "finish-pickup" or waiting
-    local move = single and waiting and context and context.movePlanning and waitingMoveResources(batch, context)
+    local move = waiting and context and context.movePlanning and waitingMoveResources(batch, context)
     local crafting = (fullContract or batch.fluidBody and output == "inventory")
         and active and record.kind == "ISHandcraftAction"
     local startedCraft = single and crafting and craftCanStop(action, batch)
@@ -1170,7 +1220,8 @@ local function inspect(action, context)
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft or finishIteration,
         waitingOrder = not not move,
-        waitingOnlyMove = move and (batch.waitingCancelOnly or batch.waitingWorldOrigins ~= nil) or nil,
+        waitingOnlyMove = move and (not single or batch.waitingCancelOnly or batch.waitingWorldOrigins ~= nil) or nil,
+        movedBatchAnchor = move and not single and batch.wait or nil,
         dynamicInputs = move and move.dynamicInputs or nil,
         outputTypes = move and move.outputTypes or nil,
         cancelWaiting = allow or finishIteration, cancelAsOperation = true, forceCancel = record.forceCancel,
@@ -1789,11 +1840,13 @@ local function finishMergedPickup(record, action, succeeded)
     run.native, run.transaction = native, action.transactionId
 end
 
-local function routedReturnReader(batch)
-    if not batch.outputBag then return end
+local function followingReturnReader(batch)
     local panel, reader = batch.panel, batch.list[2]
     local capture, entries = panel._ncOutputCapture, panel.ncReturnEntries
-    if not capture or capture.recipe ~= batch.recipe or not entries or #entries == 0
+    if batch.outputBag then
+        if not capture or capture.recipe ~= batch.recipe then return end
+    elseif not keepsQueuePosition(batch) or not inventoryOutput(panel) then return end
+    if not entries or #entries == 0
         or not reader or reader.character ~= batch.actor or reader.action or reader.started
         or reader[resumedReaderKey] then return end
     local first, last = Operations.bounds(batch.queue, reader)
@@ -1830,7 +1883,7 @@ local function installLifecycleObservers(transfer)
             local batch = record.batch
             if not currentBatch(batch) or not panelIsCurrent(batch.panel) or batch.queue.current ~= action
                 or not recordMatches(record, batch, action) or jobs[batch.actor] then return end
-            local resume = batch.resumedReader or routedReturnReader(batch)
+            local resume = batch.resumedReader or followingReturnReader(batch)
             if resume and not resume.returnJob and readerStillOwned(resume) then
                 record.readerReturn, record.readerReturnPhase = resume, phase
                 return true
@@ -1855,6 +1908,7 @@ local function installLifecycleObservers(transfer)
                 end
             elseif job and job.panel == batch.panel and job.entries == batch.panel.ncReturnEntries then
                 resume.returnJob, resume.returnEntries = job, job.entries
+                resume.reader[resumedReaderKey] = resume
             end
         end,
     })

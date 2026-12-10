@@ -135,7 +135,6 @@ These operations can execute normally while some queue controls remain disabled.
 
 Add contracts in Definitions/Policy/Operations for each family. Expose only verified capabilities; leave the rest with an explicit denial reason.
 
-- [ ] Keep a moved Neat Crafting **Create All** batch in one queue position. The stock resolver can start later iterations after an unrelated queued action. Preserve native per-iteration selection and exact item IDs, including merged pickups and cancellations after a paid iteration. Check ALL on and off across one waiting reader in SP and Host.
 - [ ] Move a waiting Neat craft ahead of reading a book borrowed from the floor or a nested bag. Prove that the exact original placement or container return still runs once and that postponing it leaves enough carried capacity.
 - [ ] Qualify Neat Crafting **Smart Store** and ground output for waiting moves. For cancellation after a routed body starts, keep the stock output callback alive when the server has already paid for the craft. Verify normal delivery and the native fallback for a full or lost endpoint.
 - [ ] Qualify Neat Crafting PutBack to nested bags and vehicle cargo. Reordering a submitted ordinary container transfer in Host requires a correlated cancellation that guarantees the server has yet to pay the transfer.

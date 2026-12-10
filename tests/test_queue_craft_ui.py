@@ -972,6 +972,62 @@ class CraftUIAdapterTests(unittest.TestCase):
                     changed[0][1][field] = changed[1][1][1][field] = value
                     self.assertTrue(self.verify(changed)['issues'], field)
 
+    def test_neat_moved_create_all_requires_every_distinct_native_payment_before_reader(self):
+        self.selection.update(options={'neat_stock_returns': True})
+        for case in craft_ui.MOVE_BATCH_WAITING_CASES:
+            for kind in ('sp', 'mp'):
+                with self.subTest(case=case, kind=kind):
+                    self.selection.update(cases=[case], kind=kind)
+                    craft_ui.validate(self.selection)
+                    evidence = self.evidence()
+                    row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                    tools = [meta['id'] for meta in prep['toolMeta']]
+                    prep['activeBook'] = 999
+                    receipt.update(activeBookId=999, activeRead=True)
+                    enabled_all = case == craft_ui.MOVE_ALL_WAITING_CASE
+                    members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
+                                    token='group', allocated=False, started=False)
+                               for index, identity in enumerate(tools, 1)]
+                    members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+                    iterations = [dict(starts=1, performBegin=1, performFinish=1,
+                                       completeFinish=1 if kind == 'sp' else 0, succeeded=True,
+                                       material=material, kind='Base.TreeBranch2' if enabled_all and index else 'Base.Plank',
+                                       inputIds=sorted([material] + tools), token='group', progress=.1, outputId=output)
+                                  for index, (material, output) in enumerate(zip(prep['materials'], receipt['outputIds']))]
+                    row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, activeBookId=999, activeRead=True,
+                               stock=dict(p4Absent=True, progressive=True, direct=False, all=enabled_all, returnWorker=True),
+                               tailProgress=True, tokenCancelled=False,
+                               preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
+                                                currentToken='current', pendingMembers=members, bodyAbsent=True,
+                                                outputMode='inventory', bodyBeforeRead=True, panelCleared=True, currentProgress=True,
+                                                pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
+                                                moves=[dict(after=after, allowed=True, memberOrder=[1, 2, 3], currentSame=True,
+                                                            currentNativeSame=True, currentStarted=True, currentProgress=.1,
+                                                            readerPending=True, bodyAbsent=True, unpaid=True, groupToken='group')
+                                                       for after in (True, False)],
+                                                nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
+                                                                                              original=True, token='group'),
+                                                                      putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools],
+                                                batch=dict(all=enabled_all, allButtonNative=enabled_all,
+                                                           selectedTypeCount=1 if enabled_all else len(iterations),
+                                                           compatibleCount=len(iterations), iterations=iterations,
+                                                           readerStarts=1, readerFinish=1, readerSucceeded=True, allCraftsBeforeReader=True)))
+                    self.assertEqual([], self.verify(evidence)['issues'])
+                    for field, value in (('all', not enabled_all), ('allButtonNative', not enabled_all),
+                                         ('selectedTypeCount', 0), ('compatibleCount', 0), ('readerStarts', 2),
+                                         ('readerFinish', 0), ('readerSucceeded', False), ('allCraftsBeforeReader', False),
+                                         ('iterations', iterations[:1])):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['batch'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    for field, value in (('material', iterations[0]['material']), ('outputId', iterations[0]['outputId']),
+                                         ('kind', 'Base.Hammer'), ('token', 'reader'), ('starts', 2), ('performBegin', 0),
+                                         ('performFinish', 0), ('completeFinish', 0 if kind == 'sp' else 1),
+                                         ('succeeded', False), ('progress', 0), ('inputIds', tools)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['preparation']['batch']['iterations'][1][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+
     def test_neat_output_bag_pending_move_keeps_exact_router_and_created_item(self):
         case = craft_ui.MOVE_OUTPUT_BAG_WAITING_CASE
         self.selection.update(cases=[case], options={'neat_stock_returns': True})

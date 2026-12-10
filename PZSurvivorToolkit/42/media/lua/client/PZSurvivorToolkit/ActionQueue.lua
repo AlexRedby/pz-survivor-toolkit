@@ -343,6 +343,10 @@ function Queue.move(queue, action, target, after)
         if fresh.to ~= to or fresh.first ~= first or fresh.last ~= last
             or fresh.preempt ~= preempt or fresh.demote ~= decision.demote then return false, "unavailable" end
     end
+    if decision.movedBatchAnchor then
+        local neat = Toolkit.ActionQueueNeatCraft
+        if not neat or not neat.keepMovedBatchPosition(queue, decision.movedBatchAnchor) then return false, "unavailable" end
+    end
     local moved = {}
     for i = first, last do moved[#moved + 1] = table.remove(queue.queue, first) end
     if preempt then to = 2 end
