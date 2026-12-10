@@ -43,6 +43,8 @@ def validate(selection):
             or type(options.get('queue_editor_enabled', True)) is not bool
             or type(options.get('upgrade_remove_pending', False)) is not bool
             or options.get('upgrade_remove_pending') and 'upgrade-remove' not in cases
+            or type(options.get('upgrade_pending_edits', False)) is not bool
+            or options.get('upgrade_pending_edits') and not {'upgrade-install', 'upgrade-remove'}.intersection(cases)
             or type(options.get('legacy_force_reequip', False)) is not bool
             or type(options.get('compost_confirmation_delay', False)) is not bool
             or options.get('compost_confirmation_delay') and (selection['kind'] != 'mp' or 'compost' not in cases)

@@ -97,7 +97,8 @@ def evidence_errors(row, ids, selection):
                 or row['diagnostics']['blocked']):
             return ['Upgrade actual menu, native body progress, editor, independent tail or no-P4 evidence differs']
         errors = loan_transfer_errors(row, ids, [ids['gunId'], ids['toolId']])
-        pending = case == 'upgrade-remove' and selection.get('options', {}).get('upgrade_remove_pending', False)
+        options = selection.get('options', {})
+        pending = options.get('upgrade_pending_edits', False) or case == 'upgrade-remove' and options.get('upgrade_remove_pending', False)
         if pending:
             first, second = ids['readers']
             readers = [first, second]
@@ -105,7 +106,7 @@ def evidence_errors(row, ids, selection):
                     or any(type(book['id']) is not int or book['id'] <= 0 or type(book['pages']) is not int
                            or book['pages'] <= 1 for book in readers)
                     or first['id'] == second['id']):
-                return ['Pending removal reader identities differ']
+                return ['Pending attachment reader identities differ']
             editing = row['editor']
             expected = dict(queueOn=editing, canceled=editing, moved=editing,
                             activeReader=first['id'], waitingReader=second['id'], selectedPart=ids['partId'],
@@ -113,9 +114,9 @@ def evidence_errors(row, ids, selection):
                             readerAtBody=[first['pages'], second['pages'] - int(editing)])
             if editing: expected['nativeExpanded'] = True
             if row.get('pendingEdit') != expected:
-                errors.append('Pending removal move/cancel or native read order differs')
+                errors.append('Pending attachment move/cancel or native read order differs')
         elif 'pendingEdit' in row or 'readers' in ids:
-            errors.append('Unexpected pending removal evidence')
+            errors.append('Unexpected pending attachment evidence')
         if any(transfer['itemId'] == ids['partId'] for transfer in row['diagnostics']['transfers']):
             errors.append('Root/attached upgrade part unexpectedly transferred or returned')
         actions = row['actions']

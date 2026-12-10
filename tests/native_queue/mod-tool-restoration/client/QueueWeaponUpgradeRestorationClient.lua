@@ -1,6 +1,11 @@
 local C={}
 local bodies={['upgrade-install']='ISUpgradeWeapon',['upgrade-remove']='ISRemoveWeaponUpgrade'}
 local callbacks={['upgrade-install']='onUpgradeWeapon',['upgrade-remove']='onRemoveUpgradeWeapon'}
+local function bodyMatches(action,ids)
+ return action.weapon and action.weapon:getID()==ids.gunId
+  and (ids.case=='upgrade-install'and action.part and action.part:getID()==ids.partId
+   or ids.case=='upgrade-remove'and action.partType==ids.partType)
+end
 local function find(menu,callback,weapon,part,player)
  local found
  for _,option in ipairs(menu.options)do
@@ -16,8 +21,12 @@ end
 function C.produce(s,evidence)
  if require("QueueWeaponUpgradeRestoration").stopStage(s.ids.case)or require("QueueWeaponUpgradeRestoration").bulk(s.ids.case)then return require("QueueWeaponUpgradeLifecycleClient").produce(s,evidence)end
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId),'selected gun missing from carried bag')
- local part=ids.case=='upgrade-install'and inv:getItemById(ids.partId)or gun:getWeaponPart(ids.partType)
+ local install=ids.case=='upgrade-install'
+ local part=install and inv:getItemById(ids.partId)or gun:getWeaponPart(ids.partType)
  assert(part and part:getID()==ids.partId,'upgrade exact selected part missing')
+ local slot=gun:getWeaponPart(ids.partType)
+ local partSource=part:getContainer()
+ local kind=install and 'installWeaponUpgrade'or'removeWeaponUpgrade'
  local callback=assert(ISInventoryPaneContextMenu[callbacks[ids.case]])
  local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{gun},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
  local option=assert(find(menu,callback,gun,part,p),'actual native weapon upgrade option missing')
@@ -31,27 +40,28 @@ function C.produce(s,evidence)
  end
  if ids.readers then
   local readers={}
-  assert(#queue.queue==0,'pending removal needs an empty setup')
+  assert(#queue.queue==0,'pending attachment work needs an empty setup')
   for _,reader in ipairs(ids.readers)do
    local book=assert(inv:getItemById(reader.id))
    local action=ISReadABook:new(p,book)
    readers[#readers+1]=action
    operations.runWith({},ISTimedActionQueue.add,action)
   end
-  assert(queue.current==readers[1]and queue.queue[2]==readers[2],'native pending removal anchors differ')
+  assert(queue.current==readers[1]and queue.queue[2]==readers[2],'native pending attachment anchors differ')
   selectOption()
   local pending,editor=queue.queue[3],evidence.editor
   if editor then
-   assert(#queue.queue==3 and pending.toolkitWorldOperation=='removeWeaponUpgrade','waiting removal added native work early')
-   assert(T.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==readers[2],'waiting removal did not cancel atomically')
+   assert(#queue.queue==3 and pending.toolkitWorldOperation==kind,'waiting attachment work added native steps early')
+   assert(T.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==readers[2],'waiting attachment work did not cancel atomically')
    selectOption();local moved=queue.queue[3]
-   assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation=='removeWeaponUpgrade'
-    and T.ActionQueue.move(queue,moved,readers[2]),'new waiting removal did not move before the second reader')
-   assert(queue.current==readers[1]and queue.queue[2]==moved and queue.queue[3]==readers[2],'moving removal changed the active reader')
-  else assert(#queue.queue>3 and pending.toolkitWorldOperation~='removeWeaponUpgrade','queue-off removal was deferred')end
+   assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation==kind
+    and T.ActionQueue.move(queue,moved,readers[2]),'waiting attachment work did not move before the second reader')
+   assert(queue.current==readers[1]and queue.queue[2]==moved and queue.queue[3]==readers[2],'moving attachment work changed the active reader')
+  else assert(#queue.queue>3 and pending.toolkitWorldOperation~=kind,'queue-off attachment work was deferred')end
   local tool=assert(inv:getItemWithIDRecursiv(ids.toolId))
   local bag=assert(inv:getItemById(ids.otherBagId))
-  assert(gun:getWeaponPart(ids.partType)==part and tool:getContainer()==bag:getItemContainer(),
+  assert(gun:getWeaponPart(ids.partType)==slot and part:getContainer()==partSource
+   and tool:getContainer()==bag:getItemContainer(),
    'pending edit paid a native effect')
   evidence.pendingEdit={queueOn=editor,canceled=editor,moved=editor,activeReader=ids.readers[1].id,
    waitingReader=ids.readers[2].id,selectedPart=ids.partId,selectedTool=ids.toolId}
@@ -64,16 +74,17 @@ function C.produce(s,evidence)
   if action.Type==bodies[ids.case]then assert(not body,'duplicate upgrade body');body=action end
  end
  if not ids.readers or not evidence.editor then
-  assert(body and body.weapon==gun and (ids.case=='upgrade-install'and body.part==part or ids.case=='upgrade-remove'and body.partType==ids.partType),'native upgrade body exact selection differs')
- else assert(not body,'waiting removal has a native body before admission')end
- local bodySource=assert(getFilenameOfClosure(body and body.complete or ISRemoveWeaponUpgrade.complete))
+  assert(body and bodyMatches(body,ids)and body.weapon==gun,'native upgrade body exact selection differs')
+ else assert(not body,'waiting attachment work has a native body before admission')end
+ local bodySource=assert(getFilenameOfClosure(body and body.complete or _G[bodies[ids.case]].complete))
  assert(bodySource:match(bodies[ids.case]..'.lua$'),'native upgrade complete was replaced')
  return{producer='ISInventoryPaneContextMenu.createMenu/'..callbacks[ids.case],bodyType=bodies[ids.case],expectedBodyItemId=ids.gunId,
   selectedGunId=ids.gunId,selectedPartId=ids.partId,menuExact=true,menuSource=source,bodySource=bodySource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
 end
 function C.tick(s,evidence,queue)
  local current=queue.current
- if s.ids.readers and not evidence.pendingEdit.readerAtBody and current and current.Type=='ISRemoveWeaponUpgrade'and current:isStarted()then
+ local ids=s.ids;local bodyType=bodies[ids.case]
+ if ids.readers and not evidence.pendingEdit.readerAtBody and current and current.Type==bodyType and current:isStarted()then
   local inv=s.player:getInventory()
   evidence.pendingEdit.readerAtBody={}
   for _,reader in ipairs(s.ids.readers)do
@@ -82,14 +93,14 @@ function C.tick(s,evidence,queue)
   end
  end
  if s.ids.readers and evidence.editor and not evidence.pendingEdit.nativeExpanded then
-  local ids=s.ids;local seen={}
+  local seen={}
   for _,action in ipairs(queue.queue)do
-   if action.Type=='ISRemoveWeaponUpgrade'then
-    assert(action.weapon:getID()==ids.gunId and action.partType==ids.partType
-     and getFilenameOfClosure(action.complete):match('ISRemoveWeaponUpgrade.lua$'),'expanded removal changed its native body')
+   if action.Type==bodyType then
+    assert(bodyMatches(action,ids)
+     and getFilenameOfClosure(action.complete):match(bodyType..'.lua$'),'expanded attachment work changed its native body')
     evidence.pendingEdit.nativeExpanded=true
    end
-   if action.Type=='ISEquipWeaponAction'or action.Type=='ISRemoveWeaponUpgrade'then
+   if action.Type=='ISEquipWeaponAction'or action.Type==bodyType then
     local item=action.weapon or action.item
     seen[#seen+1]={type=action.Type,itemId=item:getID(),duration=action.maxTime}
    end
@@ -100,7 +111,7 @@ function C.tick(s,evidence,queue)
 end
 function C.done(s,evidence)
  if s.ids.readers then
-  assert(not evidence.editor or evidence.pendingEdit.nativeExpanded,'moved removal never expanded its native body')
+  assert(not evidence.editor or evidence.pendingEdit.nativeExpanded,'moved attachment work never expanded its native body')
   local inv=s.player:getInventory()
   evidence.pendingEdit.readerPages={}
   for _,reader in ipairs(s.ids.readers)do

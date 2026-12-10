@@ -313,44 +313,59 @@ local function queueReader(f,id,skill)
     return action
 end
 
-local function pendingRemoval(client,outcome)
-    local f,gun,screw,part,primary,_,_,toolBag,paid=fixture(client,false,true)
+local function pendingUpgrade(client,install,outcome)
+    local f,gun,screw,part,primary,_,_,toolBag,paid=fixture(client,install,true)
     local e,actor,queue=f.env,f.player,f.queue
+    local expectedSlot,partSource=gun.attachment,part.container
+    local bodyType=install and 'ISUpgradeWeapon' or 'ISRemoveWeaponUpgrade'
+    local kind=install and 'installWeaponUpgrade' or 'removeWeaponUpgrade'
+    local producer=install and 'onUpgradeWeapon' or 'onRemoveUpgradeWeapon'
     local current=queueReader(f,2510,'Carpentry')
     local independent=queueReader(f,2511,'FirstAid')
-    e.ISInventoryPaneContextMenu.onRemoveUpgradeWeapon(gun,part,actor)
+    e.ISInventoryPaneContextMenu[producer](gun,part,actor)
     local row=queue.queue[3]
     assert(#queue.queue==3 and row and row.Type=='ISQueueActionsAction'
-        and row.toolkitWorldOperation=='removeWeaponUpgrade','pending removal materialized native steps early')
+        and row.toolkitWorldOperation==kind,'pending attachment work added native steps early')
     local toolkit=e.PZSurvivorToolkit
-    local contract=assert(toolkit.ActionQueuePolicy.inspect(row),'pending removal has no source contract')
+    local contract=assert(toolkit.ActionQueuePolicy.inspect(row),'pending attachment work has no source contract')
     assert(contract.items[gun.id] and contract.items[screw.id] and contract.items[part.id],
-        'pending removal footprint omitted a selected item')
-    assert(toolkit.ActionQueue.move(queue,row,independent),'pending removal cannot cross independent reading')
+        'pending attachment footprint omitted a selected item')
+    assert(install and not contract.outputTypes or not install and contract.outputTypes[part:getFullType()],
+        'pending attachment contract confused installation inputs with removal outputs')
+    assert(toolkit.ActionQueue.move(queue,row,independent),'pending attachment work cannot cross independent reading')
     assert(queue.current==current and queue.queue[2]==row and queue.queue[3]==independent,
-        'moving the pending removal interrupted its active neighbor or split its work')
-    assert(paid()==0 and screw.container==toolBag and gun.attachment==part and actor.primary==primary,
+        'moving pending attachment work interrupted its active neighbor or split its work')
+    assert(paid()==0 and screw.container==toolBag and gun.attachment==expectedSlot
+        and part.container==partSource and actor.primary==primary,
         'pending edit paid a native effect')
     if outcome=='cancel'then
         assert(toolkit.ActionQueue.cancel(queue,row) and queue.queue[2]==independent and #queue.queue==2,
-            'pending removal did not cancel as one group')
+            'pending attachment work did not cancel as one group')
         return
     end
     if outcome=='dependency'then
-        local transfer=e.ISInventoryTransferAction:new(actor,screw,toolBag,f.inventory)
+        local transfer
+        if install then transfer=e.ISInventoryTransferAction:new(actor,part,partSource,toolBag)
+        else transfer=e.ISInventoryTransferAction:new(actor,screw,toolBag,f.inventory) end
         e.ISTimedActionQueue.add(transfer)
         assert(not toolkit.ActionQueue.move(queue,row,transfer,true) and not toolkit.ActionQueue.cancel(queue,row)
-            and queue.queue[2]==row and queue.queue[4]==transfer,'removal ignored a shared tool dependency')
+            and queue.queue[2]==row and queue.queue[4]==transfer,'pending attachment work ignored a shared item dependency')
         return
     end
-    if outcome=='stale'then
-        gun.attachment=f.tool(2512,'Base.x2Scope',nil)
+    if outcome=='stale-slot' or outcome=='stale-part' then
+        if outcome=='stale-slot'then
+            gun.attachment=f.tool(2512,'Base.x2Scope',nil)
+        else
+            f.inventory:DoRemoveItem(part)
+            toolBag:AddItem(part)
+        end
+        local slot=gun.attachment
         f.start(current)
         f.dispatch(current,'perform')
-        assert(queue.current==row,'deferred removal lost its queue position')
+        assert(queue.current==row,'deferred attachment work lost its queue position')
         f.start(row)
         f.dispatch(row,'perform')
-        assert(queue.current==independent and paid()==0 and screw.container==toolBag and gun.attachment~=part,
+        assert(queue.current==independent and paid()==0 and screw.container==toolBag and gun.attachment==slot,
             'stale selection queued native payment or lost independent work')
         return
     end
@@ -363,13 +378,17 @@ local function pendingRemoval(client,outcome)
     local body
     for index=2,#queue.queue-1 do
         local action=queue.queue[index]
-        assert(action.toolkitQueueOperation==token,'expanded removal lost shared operation ownership')
-        if action.Type=='ISRemoveWeaponUpgrade'then body=action end
+        assert(action.toolkitQueueOperation==token,'expanded attachment work lost shared operation ownership')
+        if action.Type==bodyType then body=action end
     end
-    assert(body and body.weapon==gun and body.partType=='Scope'and paid()==0,'deferred removal substituted or paid its native body')
+    assert(body and body.weapon==gun and (install and body.part==part or not install and body.partType=='Scope') and paid()==0,
+        'deferred attachment work substituted or paid its native body')
 end
 for _,client in ipairs({false,true})do
-    for _,outcome in ipairs({'run','cancel','dependency','stale'})do pendingRemoval(client,outcome) end
+    for _,install in ipairs({false,true})do
+        for _,outcome in ipairs({'run','cancel','dependency','stale-slot'})do pendingUpgrade(client,install,outcome) end
+    end
+    pendingUpgrade(client,true,'stale-part')
 end
 
 if TestCoverage then TestCoverage('source-contract','passed','Stock install and remove with exact parts, carried loans, both hands, pending edits and an independent tail.')end

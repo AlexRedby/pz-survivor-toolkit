@@ -68,7 +68,9 @@ function F.prepare(p,case,at,proof)
   assert(#ids.partOrder==2 and(ids.partOrder[1]==ids.partId or ids.partOrder[1]==ids.secondPartId)
    and ids.partOrder[1]~=ids.partOrder[2],'exact native detachable order differs')
  end
- if case=='upgrade-remove'and require('QueueTestSelection').options.upgrade_remove_pending==true then
+ local options=require('QueueTestSelection').options
+ if (case=='upgrade-install'or case=='upgrade-remove')and options.upgrade_pending_edits==true
+  or case=='upgrade-remove'and options.upgrade_remove_pending==true then
   ids.readers={}
   for _,kind in ipairs({'Base.BookCarpentry1','Base.BookFirstAid1'})do
    local book=assert(inv:AddItem(kind));local pages=book:getNumberOfPages()
