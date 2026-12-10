@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.126
+
+- Move a waiting single weapon-part removal ahead of independent reading or cancel it before it starts. When removal completes, the detached part stays in the inventory and the borrowed screwdriver returns to its original bag.
+
 ### 0.2.125
 
 - Restore reordering and cancellation for supported waiting equipment and wringing actions, including items in a carried bag. Preserve explicitly equipped items after wringing.
