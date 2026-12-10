@@ -104,10 +104,15 @@ def stopped_receipt(case, *, no_debit=False):
 
 class ConsumableStopChecks(unittest.TestCase):
     def test_native_stop_selection_keeps_canonical_order_in_both_editor_modes(self):
-        self.assertEqual(['compost', 'food-partial', 'food-consumed', 'fluid-empty', 'food-stop', 'fluid-empty-stop'], a.CASES)
+        self.assertEqual(['compost', 'food-partial', 'food-consumed', 'fluid-empty', *a.STOP_CASES, *a.ROW_CANCEL_CASES], a.CASES)
         for case in a.STOP_CASES:
             value = selection(); value['cases'] = [case]; a.validate(value)
             value['options']['queue_editor_enabled'] = False; a.validate(value)
+        for case in a.ROW_CANCEL_CASES:
+            value = selection(); value['cases'] = [case]; a.validate(value)
+            value['options']['queue_editor_enabled'] = False
+            with self.assertRaises(ValueError):
+                a.validate(value)
 
     def test_stop_preserves_actual_native_debit_including_zero(self):
         for case in a.STOP_CASES:
@@ -207,7 +212,8 @@ q={queue={fetch,body,tail},current=body,indexOf=function(_,action)for i,value in
 ISTimedActionQueue={getTimedActionQueue=function()return q end}
 PZSurvivorToolkit={ActionQueueLifecycle={registerObserver=function(_,value)observer=value;return true end},ActionQueueSettlement={blockedReturns=function()return{}end},ActionQueueAcknowledgements={capture=function()return ack end,observe=function()return not removed and ack.state or nil end}}
 snapshot={items={{id=1,container='root',hunger=-.4},{id=4,amount=1}},primary=false,secondary=false}
-F={stopCase=function(case)return case=='food-stop'end,find=function(_,id)return id==1 and input or tailItem end,
+F={stopCase=function(case)return case=='food-stop'end,rowCancel=function()return false end,
+ find=function(_,id)return id==1 and input or tailItem end,
  snapshot=function()return snapshot end,same=function(a,b)return a.items==b.items end}
 package.preload.QueueConsumableRestoration=function()return F end
 state={player=actor,bag={getItemContainer=function()return storage end},ids={case='food-stop',inputId=1,tailId=4,baseline=snapshot}}

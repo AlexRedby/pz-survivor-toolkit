@@ -6,11 +6,9 @@
 
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
 
-- [ ] Diagnose the B42.22.2 `wring-return` source-fixture failure in `test_action_queue_restoration_composition.lua` on `4a8352c1`. With the reference P4 2.0.8 inputs, the fixture finds no earned optional return between wringing and the independent tail. Trace eligibility and placement while preserving the exact order assertion.
+- [ ] Diagnose the B42.22.2 `wring-return` source-fixture failure in `test_action_queue_restoration_composition.lua` on `4a8352c1`. With the reference P4 2.0.8 inputs, the fixture finds no earned optional return between wringing and the independent tail. Trace eligibility and placement while preserving the exact order assertion. The separate `test_action_queue_wring.lua` prepared carried-body case also receives no contract from `s.adapter.inspect(body)` on B42.22.2 and unchanged main `ecf023c7`. Check the fixture binding and native contract before relying on this case as edit coverage.
 
 # Next queue deliveries
-
-- [ ] Qualify individual queue cancellation of ongoing eating and fluid emptying after pickup, with an independent action already waiting. Both SP and menu Host rejected the active meal with `edit_unknown` and the active emptying action with `operation_active`. Preserve actual paid use and the pending independent command when admitting these edits.
 
 - [ ] Qualify live-scope retirement for cancelled members with no borrowing link, such as an ordinary root equipment write sharing a P4 scope with a later prepared group. The cancelled task can still conservatively block that later edit until the scope retires. Prove its exact never-started owner and complete scope membership using a cheap lifecycle contract; do not infer retirement from a public cancelled flag or add a persistent actor/scope cache.
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.

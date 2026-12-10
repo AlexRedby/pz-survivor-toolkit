@@ -9,8 +9,12 @@ PRODUCERS = {'food-partial': 'ISInventoryPaneContextMenu.onEatItems',
              'fluid-empty': 'ISFluidContainerMenu.emptyFluidContainer',
              'compost': 'ISWorldObjectContextMenu.onGetCompost',
              'food-stop': 'ISInventoryPaneContextMenu.onEatItems',
-             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer'}
+             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer',
+             'food-row-cancel': 'ISInventoryPaneContextMenu.onEatItems',
+             'fluid-empty-row-cancel': 'ISFluidContainerMenu.emptyFluidContainer'}
 STOP_CASES = ('food-stop', 'fluid-empty-stop')
+ROW_CANCEL_CASES = ('food-row-cancel', 'fluid-empty-row-cancel')
+FLUID_CASES = ('fluid-empty', 'fluid-empty-stop', 'fluid-empty-row-cancel')
 
 def complete(selection, role, text):
     return role == 'client1' and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
@@ -30,7 +34,7 @@ def row_map(snapshot):
 def seed_errors(ids):
     try:
         case = ids['case']
-        kind = 'Base.EmptySandbag' if case == 'compost' else 'Base.WaterBottle' if case in ('fluid-empty', 'fluid-empty-stop') else 'Base.Cereal'
+        kind = 'Base.EmptySandbag' if case == 'compost' else 'Base.WaterBottle' if case in FLUID_CASES else 'Base.Cereal'
         wanted = [ids[name] for name in ('bagId', 'inputId', 'decoyId', 'neighborId', 'tailId')]
         baseline = ids['baseline']; rows = row_map(baseline)
         if (case not in PRODUCERS or ids['inputType'] != kind or len(set(wanted)) != len(wanted)
@@ -68,11 +72,11 @@ def result_errors(ids, result, *, authority):
                 or tail['capacity'] != seed_tail['capacity'] or tail['weight'] != seed_tail['weight'] or tail['water'] is not True):
             errors.append('Independent native tail effect differs')
         item, seed = after.get(ids['inputId']), before[ids['inputId']]
-        if case in STOP_CASES:
+        if case in (*STOP_CASES, *ROW_CANCEL_CASES):
             if (not item or item['type'] != seed['type'] or item['container'] != 'root'
                     or item['favorite'] != seed['favorite']):
                 errors.append('Interrupted consumable exact remainder/ownership differs')
-            elif case == 'food-stop':
+            elif case not in FLUID_CASES:
                 fraction = item['hunger'] / seed['hunger']
                 if (not 0 < fraction <= 1 or item['baseHunger'] != seed['baseHunger']
                         or not close(item['weight'], seed['weight'] * fraction)):
@@ -106,7 +110,55 @@ def result_errors(ids, result, *, authority):
     return errors
 
 
+def row_cancellation_errors(row, ids, selection):
+    try:
+        proof = row['cancellation']
+        pickup = proof['pickup']
+        baseline, paid = row_map(ids['baseline']), row_map(pickup['snapshot'])
+        before, after = row_map(proof['before']), row_map(row['after'])
+        case = ids['case']
+        kind = 'ISFluidEmptyAction' if case in FLUID_CASES else 'ISEatFoodAction'
+        if (proof['source'] != 'ActionQueuePanel.row'
+                or not all(proof[field] is True for field in ('requested', 'started', 'tailQueued',
+                    'pressed', 'accepted', 'nativeDrained', 'oldTailStarted', 'tailAfterStop'))
+                or proof['preview'] is not False or proof['sharedDenial'] != 'operation_shared_item'
+                or any(proof[key] != 1 for key in ('bodyStarts', 'tailStarts'))
+                or proof['returnStarts'] != 0 or proof['completions'] != 0
+                or not .25 <= proof['progress'] < .8
+                or not proof['stopSource'].endswith('/' + kind + '.lua')
+                or any(proof[key] in ('', 'nil') for key in ('bodyRef', 'nativeRef', 'oldTailRef'))):
+            return ['Individual consumable cancel lost its native stop or independent original tail: ' + str(proof.get('preview'))]
+        if selection['kind'] == 'mp':
+            started, terminal = proof['wireStarted'], proof['wireTerminal']
+            if (proof.get('wireConflict') or proof.get('terminalMissing') or proof['terminal'] != 'canceled'
+                    or started['protocol'] != 1 or started['player'] != proof['actorOnline']
+                    or started['kind'] != kind or started['state'] != 'started'
+                    or type(started['transaction']) is not int or started['transaction'] == 0
+                    or not isinstance(started['token'], str) or len(started['token']) != 36
+                    or terminal != dict(started, state='canceled')):
+                return ['Individual Host stop lacks its matching native canceled episode']
+        ident = ids['inputId']
+        if (pickup['succeeded'] is not True or pickup['sameOperation'] is not True
+                or pickup['itemId'] != ident or pickup['source'] != 'bag' or pickup['destination'] != 'root'
+                or paid[ident] != dict(baseline[ident], container='root')
+                or any(snapshot.keys() != baseline.keys()
+                    or any(snapshot[key] != baseline[key] for key in baseline.keys() - {ident})
+                    for snapshot in (paid, before))):
+            return ['Individual cancel missed the exact paid pickup or started the tail early']
+        if case in FLUID_CASES:
+            if (not 0 < after[ident]['amount'] < paid[ident]['amount']
+                    or after[ident]['amount'] > before[ident]['amount'] + .0001):
+                return ['Individual fluid stop lost the partly drained amount']
+        elif before[ident] != paid[ident] or not paid[ident]['hunger'] < after[ident]['hunger'] < 0:
+            return ['Individual food stop failed to preserve the paid partial bite']
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
+        return ['Invalid individual consumable cancel evidence']
+    return []
+
+
 def cancellation_errors(row, ids, selection):
+    if ids['case'] in ROW_CANCEL_CASES:
+        return row_cancellation_errors(row, ids, selection)
     if ids['case'] not in STOP_CASES:
         return ['Unexpected consumable cancellation'] if 'cancellation' in row else []
     try:
@@ -191,7 +243,7 @@ def cancellation_errors(row, ids, selection):
 def evidence_errors(row, ids, selection):
     errors = []
     case = ids['case']
-    body = 'PZSurvivorToolkitCollectCompost' if case == 'compost' else 'ISFluidEmptyAction' if case in ('fluid-empty', 'fluid-empty-stop') else 'ISEatFoodAction'
+    body = 'PZSurvivorToolkitCollectCompost' if case == 'compost' else 'ISFluidEmptyAction' if case in FLUID_CASES else 'ISEatFoodAction'
     duration = row.get('bodyDuration')
     if (row.get('case') != case or row.get('producer') != PRODUCERS[case]
             or row.get('inputId') != ids['inputId'] or row.get('before') != ids['baseline']

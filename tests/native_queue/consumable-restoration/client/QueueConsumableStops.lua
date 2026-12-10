@@ -66,7 +66,15 @@ assert(T.ActionQueueLifecycle.registerObserver('fixture-consumable-stops',{
    and action.destContainer==s.bag:getItemContainer()and action.item and action.item:getID()==s.ids.inputId then
    s.proof.returnStarts=s.proof.returnStarts+1
   end
-  if action==s.tail then s.proof.oldTailStarted=true end
+  if action==s.body and F.rowCancel(s.ids.case)then s.proof.bodyStarts=s.proof.bodyStarts+1 end
+  if action==s.tail then
+   s.proof.oldTailStarted=true
+   if F.rowCancel(s.ids.case)then
+    s.proof.tailStarts=(s.proof.tailStarts or 0)+1
+    s.proof.tailAfterStop=drained(s)
+     and(not isClient()or s.proof.wireTerminal and s.proof.wireTerminal.state=='canceled')or false
+   end
+  end
   if s.restarting and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId then
    s.newTail=action;s.newTailReference=s.newTailReference or tostring(action)
    s.proof.newTailBoundary={bodyDrained=drained(s)or false,independent=action~=s.tail and action~=s.body,
@@ -96,6 +104,10 @@ function S.begin(state,evidence)
  end
  assert(s.body and s.tail and s.body~=s.tail,'consumable body/independent original tail missing')
  s.proof={source='IsoPlayer.StopAllActionQueue',requested=false,returnStarts=0,completions=0,oldTailStarted=false}
+ if F.rowCancel(state.ids.case)then
+  s.proof.source='ActionQueuePanel.row'
+  s.proof.bodyStarts=0
+ end
  evidence.cancellation=s.proof;active=s
 end
 function S.receiveAuthority(value)
@@ -103,6 +115,44 @@ function S.receiveAuthority(value)
  assert(s.observeRequested and not s.proof.authorityIdle and value.case==s.ids.case,'unexpected stopped consumable authority')
  s.proof.authorityIdle=value
 end
+local function probeSharedInput(s,q,item)
+ local shared=F.fluidCase(s.ids.case)and ISDrinkFluidAction:new(s.player,item,.25)
+  or ISEatFoodAction:new(s.player,item,.25)
+ ISTimedActionQueue.add(shared)
+ assert(q:indexOf(shared)>1 and not shared.action,'shared-input control must be waiting')
+ local decision=T.ActionQueuePolicy.evaluateCancel(q,s.body)
+ shared:forceCancel()
+ q:removeFromQueue(shared)
+ return decision.reason or false
+end
+
+local function clickActiveRow(s,q)
+ local panel=T.ActionQueuePanel:new(80,80,420,600)
+ panel.queue,panel.playerNum=q,s.player:getPlayerNum()
+ panel:initialise();panel:addToUIManager();panel:update()
+ local list=panel.list
+ local function row(header)
+  for _,entry in ipairs(list.items)do
+   if entry.operation==s.body.toolkitQueueOperation and (entry.header==true)==header
+    and(header or entry.item==s.body)then return entry end
+  end
+ end
+ local header=row(true)
+ if header then
+  local y=list:topOfItem(header.index)+header.height/2
+  list:onMouseDown(10,y);list:onMouseUp(10,y)
+ end
+ local target=assert(row(false),'active consumable row missing')
+ list:setYScroll(0)
+ local x,y=list:cancelX()+4,list:topOfItem(target.index)+target.height/2
+ assert(list:rowUnderMouse(x,y)==target,'active consumable cancel hit differs')
+ list:onMouseDown(x,y)
+ s.proof.pressed=list.pressedCancel==s.body
+ list:onMouseUp(x,y)
+ s.proof.accepted=q.toolkitCancel==s.body and not list.cancelFeedback
+ panel:removeFromUIManager()
+end
+
 function S.tick(q)
  local s=active;if not s then return end
  assert(not s.failure,s.failure)
@@ -116,6 +166,7 @@ function S.tick(q)
    if getTimestampMs()<s.terminalDeadline then return 'waiting'end
    p.terminalMissing=true;p.terminalWaitMS=5000
   end
+  if F.rowCancel(s.ids.case)then return end
   if not s.observeRequested then
    s.observeRequested=true;p.originalTailRemoved=q:indexOf(s.tail)==-1
    p.clientIdle=assert(F.snapshot(s));p.queueIdle=true
@@ -165,7 +216,21 @@ function S.tick(q)
  p.stopSource=assert(getFilenameOfClosure(body.stop),'native consumable stop source unavailable')
  p.requested=true
  if isClient()then s.terminalDeadline=getTimestampMs()+5000 end
- s.player:StopAllActionQueue()
+ if F.rowCancel(s.ids.case)then
+  local input=assert(F.find(s.player,s.ids.inputId))
+  if F.fluidCase(s.ids.case)then
+   local wrapper=body.container
+   local fluid=wrapper.fluidContainer
+   local owner=fluid:getOwner()
+   p.vessel={rootOwner=owner==input,bound=body.containerObject==fluid and owner:getFluidContainer()==fluid,
+    rootContainer=owner:getContainer()==s.player:getInventory(),remaining=fluid:getAmount(),capacity=fluid:getCapacity(),
+    ratio=fluid:getFilledRatio(),captured=body.amount,emptyable=fluid:canPlayerEmpty(),
+    nativeBound=s.native:getTable()==body,stalled=s.native:hasStalled(),forceComplete=s.native:isForceComplete()}
+  end
+  p.sharedDenial=probeSharedInput(s,q,input)
+  p.preview=T.ActionQueuePolicy.evaluateCancel(q,body).reason or false
+  clickActiveRow(s,q)
+ else s.player:StopAllActionQueue()end
  return 'waiting'
 end
 function S.finish(q)

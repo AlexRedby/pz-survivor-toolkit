@@ -1,8 +1,9 @@
 -- Authority seeds and exact physical receipts; every gameplay effect stays native.
 local F={}
 local P=require 'QueueEnergyPlacement'
-function F.stopCase(case)return case=='food-stop'or case=='fluid-empty-stop'end
-function F.fluidCase(case)return case=='fluid-empty'or case=='fluid-empty-stop'end
+function F.rowCancel(case)return case=='food-row-cancel'or case=='fluid-empty-row-cancel'end
+function F.stopCase(case)return case=='food-stop'or case=='fluid-empty-stop'or F.rowCancel(case)end
+function F.fluidCase(case)return case=='fluid-empty'or case=='fluid-empty-stop'or case=='fluid-empty-row-cancel'end
 function F.find(player,id)return player:getInventory():getItemById(id)end
 function F.same(a,b)
  if type(a)~=type(b)then return false end
@@ -111,7 +112,7 @@ function F.observeStopped(s)
   local id=contents:get(i):getID();assert(id==ids.inputId or id==ids.neighborId,'unsafe foreign item in stopped consumable bag')
  end
  local input=found[ids.inputId]
- assert(not input and ids.case=='food-stop'or input and input.type==ids.inputType
+ assert(not input and not F.fluidCase(ids.case)or input and input.type==ids.inputType
   and(input.container=='root'or input.container=='bag')and input.favorite==before[ids.inputId].favorite,
   'unsafe stopped consumable input ownership')
  value.authority=not isClient();s.cleanupSafe=true;s.final=value;return value
@@ -127,7 +128,7 @@ function F.verify(s)
  if F.stopCase(ids.case)then
   if not input or input.container~='root'then return end
   local seed=before[ids.inputId]
-  if ids.case=='food-stop'then
+  if not F.fluidCase(ids.case)then
    local fraction=input.hunger/seed.hunger
    if fraction<=0 or fraction>1 or math.abs(input.weight-seed.weight*fraction)>.0001 then return end
   elseif input.amount<0 or input.amount>seed.amount or not input.water then return end

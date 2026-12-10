@@ -2407,31 +2407,48 @@ local function optionalBodyItem(plan)
         or getmetatable(plan.body) ~= ISFluidEmptyAction or plan.body.Type ~= "ISFluidEmptyAction" then return end
     return plan.itemResolver(plan.body)
 end
+local function cancellationItem(plan, fluidProxy)
+    local item, bodyItem = optionalItem(plan), optionalBodyItem(plan)
+    if fluidProxy then
+        -- Host can replace the picked-up item in inventory while the native
+        -- wrapper still points at the exact object captured before the pickup.
+        if plan.fluidInput ~= fluidProxy or bodyItem ~= fluidProxy then return end
+    elseif item ~= bodyItem then return end
+    return item
+end
+
 -- Inspection can only consume a live own producer's already-earned singleton
 -- plan. No public row flag or reconstructed queue history creates this proof.
 local optionalCancellationBusy
-local function activeOptionalCancellation(plan, body, native)
+local function activeOptionalCancellation(plan, body, native, fluidProxy)
     if plan.body ~= body or plan.state ~= "queued"
-        or plan.bodySettled or not body.action or plan.queue.current ~= body or plan.list[1] ~= body
+        or plan.bodySettled or not native or plan.queue.current ~= body or plan.list[1] ~= body
         or plan.list[2] ~= plan.action or plan.action.action or plan.action.started
-        or not optionalQueue(plan) or not optionalEarned(plan) or optionalItem(plan) ~= optionalBodyItem(plan) then return false end
-    -- Invoke the producer lease directly: optionalGuard's diagnostic writes do
-    -- not belong in read-only inspection. Its Wring binding uses callback/shape
-    -- proof only, so nested inspection is refused instead of recursing.
+        or not optionalQueue(plan) or not optionalEarned(plan) then return end
+    local item = cancellationItem(plan, fluidProxy)
+    if not item then return end
+    -- Use the producer lease without recording diagnostic writes or recursing
+    -- into another active cancellation query.
     local valid = plan.guard(plan.pickup, body, "cancel")
-    return valid == true and optionalBodies[body] == plan and plan.state == "queued"
+    if valid == true and optionalBodies[body] == plan and plan.state == "queued"
         and not plan.bodySettled and body.action == native and optionalQueue(plan) and optionalEarned(plan)
-        and optionalItem(plan) == optionalBodyItem(plan) and plan.queue.current == body
+        and cancellationItem(plan, fluidProxy) == item and plan.queue.current == body
         and plan.list[1] == body and plan.list[2] == plan.action
-        and not plan.action.action and not plan.action.started
+        and not plan.action.action and not plan.action.started then return item end
+end
+local function inspectActiveCancellation(body, fluidProxy)
+    local plan = optionalBodies[body]
+    if not plan or optionalCancellationBusy then return end
+    optionalCancellationBusy = true
+    local ok, item = pcall(activeOptionalCancellation, plan, body, body.action, fluidProxy)
+    optionalCancellationBusy = nil
+    if ok then return item end
 end
 function Settlement.activeOptionalCancellation(body)
-    local plan = optionalBodies[body]
-    if not plan or optionalCancellationBusy then return false end
-    optionalCancellationBusy = true
-    local ok, valid = pcall(activeOptionalCancellation, plan, body, body.action)
-    optionalCancellationBusy = nil
-    return ok and valid == true
+    return inspectActiveCancellation(body) ~= nil
+end
+function Settlement.activeFluidStopItem(body, proxy)
+    if proxy and isClient() then return inspectActiveCancellation(body, proxy) end
 end
 local function optionalDebt(plan, reason, revoked, editorInvalidated)
     if plan.failure then return true end
@@ -2531,7 +2548,8 @@ local function planOptionalReturn(body, guard, contract, itemResolver)
         actor = record.character, queue = record.queue, list = record.queue.queue, generation = record.generation,
         token = record.token, pickup = step.action, body = body, bodyStep = bodyStep, guard = guard,
         id = candidate.id, fullType = candidate.fullType, destination = candidate.source,
-        root = candidate.destination, item = item, itemResolver = itemResolver, title = candidate.fullType, state = "planned"}
+        root = candidate.destination, item = item, itemResolver = itemResolver, fluidInput = itemResolver and item,
+        title = candidate.fullType, state = "planned"}
     local restoration=Toolkit.ActionQueueRestoration
     if body.Type=="ISDryMyself" and getmetatable(body)==ISDryMyself and restoration
         and executionProof.closure(restoration.dryProof,"ActionQueueRestoration.lua") then

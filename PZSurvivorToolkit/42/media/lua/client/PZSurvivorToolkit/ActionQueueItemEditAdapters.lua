@@ -221,11 +221,7 @@ local function unchanged(owner,action)
     end
     return true
 end
-local function pending(action,owner)
-    if type(action)~="table" or getmetatable(action)~=owner or action.Type~=owner.Type or action.action or action.started
-        or action._isAddingActions or action.transactionId and action.transactionId~=0
-        or type(action.toolkitQueueOperation)=="table" and (action.toolkitQueueOperation.toolkitStarted or action.toolkitQueueOperation.toolkitCancelled)
-        or not instanceof(action.character,"IsoPlayer") then return false end
+local function nativeBinding(action,owner)
     if not pinned("media/lua/shared/TimedActions/ISBaseTimedAction.lua",3104185167) then return false end
     if owner==transfer then
         if not containmentBinding() or not pinned("media/lua/client/TimedActions/ISInventoryTransferAction.lua",460776186)
@@ -238,6 +234,34 @@ local function pending(action,owner)
         if not pinned("media/lua/shared/TimedActions/ISEatFoodAction.lua",178315973) then return false end
     elseif not pinned("media/lua/shared/TimedActions/ISDrinkFluidAction.lua",3564665289) then return false end
     return unchanged(owner,action)
+end
+local function pending(action,owner)
+    if type(action)~="table" or getmetatable(action)~=owner or action.Type~=owner.Type or action.action or action.started
+        or action._isAddingActions or action.transactionId and action.transactionId~=0
+        or type(action.toolkitQueueOperation)=="table" and (action.toolkitQueueOperation.toolkitStarted or action.toolkitQueueOperation.toolkitCancelled)
+        or not instanceof(action.character,"IsoPlayer") then return false end
+    return nativeBinding(action,owner)
+end
+local function activeConsumable(action,owner)
+    local token,actor,native=action.toolkitQueueOperation,action.character,action.action
+    if getmetatable(action)~=owner or action.Type~=owner.Type or action._isAddingActions
+        or type(token)~="table" or getmetatable(token) or token.toolkitStarted~=true or token.toolkitCancelled
+        or not instanceof(actor,"IsoPlayer") or not instanceof(native,"LuaTimedActionNew") then return false end
+    local queue=ISTimedActionQueue.queues[actor]
+    if not queue or queue.character~=actor or queue.current~=action or queue.queue[1]~=action
+        or native:getTable()~=action or not native:isStarted() or native:finished() or native:isForceComplete()
+        or not actor:getCharacterActions():contains(native) then return false end
+    local lifecycle=Toolkit.ActionQueueLifecycle
+    local bridge=lifecycle and lifecycle.hasNativeStopBridge
+    if not Proof.closure(bridge,"ActionQueueLifecycle.lua") or not bridge() then return false end
+    if isClient() then
+        local ack=Toolkit.ActionQueueAcknowledgements
+        local capture=ack and ack.capture
+        if not Proof.closure(capture,"ActionQueueAcknowledgements.lua") then return false end
+        local receipt=capture(action)
+        if not receipt or receipt.state~="started" or receipt.kind~=owner.Type then return false end
+    end
+    return nativeBinding(action,owner)
 end
 -- Fixed source owners register their immutable factory identity during module
 -- initialization. Observation never discovers or invokes a replacement callback
@@ -947,11 +971,13 @@ end
 function Adapters.emptyFluid(action)
     -- Native self-pruning can abort the whole tail. A complete local effect
     -- requires the owned active-empty completion repair, even before it starts.
-    if not emptyEnabled or type(emptyRepairAuthorizes)~="function" or EmptyRepair.authorizes~=emptyRepairAuthorizes
+    if type(action)~="table" or not emptyEnabled or type(emptyRepairAuthorizes)~="function" or EmptyRepair.authorizes~=emptyRepairAuthorizes
         or Proof.own(empty,"__index")~=empty or Proof.own(fluidWrapper,"__index")~=fluidWrapper
         or not guarded(function()return emptyRepairAuthorizes(empty,"isValid",empty.isValid)
-            and emptyRepairAuthorizes(empty,"updateEmpty",empty.updateEmpty)end)
-        or not pending(action,empty) then return end
+            and emptyRepairAuthorizes(empty,"updateEmpty",empty.updateEmpty)end) then return end
+    local active=action.action~=nil
+    local bound=active and activeConsumable(action,empty) or not active and pending(action,empty)
+    if not bound then return end
     local wrapper=action.container
     if type(wrapper)~="table" or getmetatable(wrapper)~=fluidWrapper or Proof.own(fluidWrapper,"__index")~=fluidWrapper
         or wrapper.Type~=fluidWrapper.Type
@@ -960,20 +986,35 @@ function Adapters.emptyFluid(action)
     for _,value in pairs(wrapper) do if type(value)=="function" then return end end
     for name,callback in pairs(snapshots[fluidWrapper]) do if wrapper[name]~=callback then return end end
     local fluid=wrapper.fluidContainer
-    if not instanceof(fluid,"FluidContainer") or action.containerObject~=fluid or not cleanWater(fluid)
-        or not fluid:canPlayerEmpty() then return end
-    local item=fluid:getOwner()
-    if not instanceof(item,"ComboItem") or not leaf(item,action.character)
-        or not ancestry(item:getContainer(),action.character) or not Weights.factoryFree(item) then return end
+    if not instanceof(fluid,"FluidContainer") or action.containerObject~=fluid then return end
+    local actor, item = action.character, fluid:getOwner()
+    if not instanceof(item,"ComboItem") or item:getFluidContainer()~=fluid then return end
+    local root = actor:getInventory()
+    if active and isClient() and (item:getContainer()~=root or root:getItemById(item:getID())~=item) then
+        local settlement = Toolkit.ActionQueueSettlement
+        local resolve = settlement and settlement.activeFluidStopItem
+        if not Proof.closure(resolve,"ActionQueueSettlement.lua") then return end
+        item = resolve(action,item)
+        if not instanceof(item,"ComboItem") then return end
+        fluid = item:getFluidContainer()
+    end
+    if not cleanWater(fluid) or not fluid:canPlayerEmpty() or not leaf(item,actor)
+        or not ancestry(item:getContainer(),actor) or not Weights.factoryFree(item) then return end
     local facts=itemFacts(item)
     if not facts or facts.fluid~=fluid then return end
-    local amount,capacity,ratio,rate=fluid:getAmount(),fluid:getCapacity(),fluid:getFilledRatio(),fluid:getTransferRate()
-    if not finite(amount) or not finite(capacity) or not finite(ratio) or not finite(rate)
-        or amount<=0 or capacity<=0 or amount>capacity or ratio<=0 or ratio>1 or rate<0
+    local amount,capacity=fluid:getAmount(),fluid:getCapacity()
+    if not finite(amount) or not finite(capacity) or amount<=0 or capacity<=0 or amount>capacity then return end
+    if active then
+        -- The server can already have drawn down this exact vessel. Native
+        -- stop ends the same episode without depending on a pending forecast.
+        if facts.location==root then return nil,item end
+        return
+    end
+    local ratio,rate=fluid:getFilledRatio(),fluid:getTransferRate()
+    if not finite(ratio) or not finite(rate) or ratio<=0 or ratio>1 or rate<0
         or math.abs(amount/capacity-ratio)>0.000001 or action.amount~=amount then return end
-    -- Inspection never executes timing helpers. Native construction owns the
-    -- duration, which this edit leaves unchanged; the resource bound depends
-    -- on captured amount, not speed. Invalid/unbounded timing stays protected.
+    -- Native construction owns the duration. The pending resource bound
+    -- depends on captured amount; invalid/unbounded timing stays protected.
     if not finite(action.maxTime) or action.maxTime<=0 then return end
     -- updateEmpty may raise a previously reduced amount back towards the
     -- constructor's capture. Its peak stays within this initial full weight;
@@ -1061,7 +1102,10 @@ local function fullReplacement(action,item,script)
 end
 
 function Adapters.food(action)
-    if not pending(action,eat) or not instanceof(action.container,"ItemContainer")
+    if type(action)~="table" then return end
+    local active=action.action~=nil
+    local bound=active and activeConsumable(action,eat) or not active and pending(action,eat)
+    if not bound or not instanceof(action.container,"ItemContainer")
         or action.carLighter or action.openFlame or action.fromRelaunch or not leaf(action.item,action.character)
         or not instanceof(action.item,"Food") then return end
     local item=action.item
@@ -1084,6 +1128,7 @@ function Adapters.food(action)
     local script=item:getScriptItem()
     local cookedOutputs=item:getReplaceOnCooked()
     local replacement=script and (script:getReplaceOnUse() or item:getReplaceOnUse())
+    if active and (utensil or replacement) then return end
     local fullOutput=script and replacement and fullReplacement(action,item,script)
     if not script or script:isCantEat() or script:getOpeningRecipe() or script:getOnBreak()
         or script:getReplaceOnDeplete() or item:haveExtraItems() and not replacement
@@ -1105,6 +1150,13 @@ function Adapters.food(action)
     local portion=action.percentage
     if not facts or not facts.foodLower or not finite(base) or base<=0 or facts.foodUpper>base+0.000001
         or not finite(portion) or portion<=0 or portion>1 then return end
+    if active then
+        -- Native stop settles the actual progress, potentially deleting the
+        -- last bite. Expose identity and actor dependencies, no forecast.
+        local root=action.character:getInventory()
+        if facts.location==root and root:getItemById(item:getID())==item then return nil,nil,item end
+        return
+    end
     local actor=fullness(action.character)
     if not actor then return end
     local debit=base*portion

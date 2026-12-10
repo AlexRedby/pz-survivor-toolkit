@@ -917,6 +917,12 @@ local function targetResources(action)
     result.targets[target] = true
     return result
 end
+local function activeConsumableResources(result)
+    -- Row and group gestures must both check the entire suffix before the
+    -- native stop charges the partial meal or leaves the partially emptied item.
+    result.interrupt, result.cancelAsOperation = "audited-stop", true
+    return result
+end
 local function fluidResources(action)
     local result = resources(action)
     local wrappers = action.Type == "ISFluidTransferAction" and {action.source, action.target} or {action.container}
@@ -937,7 +943,9 @@ local function fluidResources(action)
         if resource then result.targets[resource] = true end
     end
     if action.Type=="ISFluidEmptyAction" and ItemEditAdapters and type(ItemEditAdapters.emptyFluid)=="function" then
-        result.edit=ItemEditAdapters.emptyFluid(action)
+        local edit,activeItem=ItemEditAdapters.emptyFluid(action)
+        result.edit=edit
+        if activeItem then return activeConsumableResources(result) end
         if result.edit then
             -- The captured emptying peak is bounded by current full weight;
             -- completion's released fluid is never a capacity credit.
@@ -1405,8 +1413,13 @@ function Policy.installContracts()
         end
     end, {"updateEat", "setOverrideHandModels"})
     registerNative("ISEatFoodAction", function(action)
-        local edit,fullOutput
-        if ItemEditAdapters then edit,fullOutput=ItemEditAdapters.food(action) end
+        local edit,fullOutput,activeItem
+        if ItemEditAdapters then edit,fullOutput,activeItem=ItemEditAdapters.food(action) end
+        if activeItem then
+            local result=resources(action)
+            result.targets[action.character]=true
+            return activeConsumableResources(result)
+        end
         if edit then
             local result=resources(action)
             result.edit=edit

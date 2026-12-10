@@ -8,13 +8,16 @@ from .razor_restoration import MODS, audit_bridge
 SUITE = 'consumable-restoration'
 PREFIX = '[CONSUMABLE_RESTORATION] '
 STOP_CASES = ['food-stop', 'fluid-empty-stop']
-CASES = ['compost', 'food-partial', 'food-consumed', 'fluid-empty', *STOP_CASES]
+ROW_CANCEL_CASES = ['food-row-cancel', 'fluid-empty-row-cancel']
+CASES = ['compost', 'food-partial', 'food-consumed', 'fluid-empty', *STOP_CASES, *ROW_CANCEL_CASES]
 PRODUCERS = {'food-partial': 'ISInventoryPaneContextMenu.onEatItems',
              'food-consumed': 'ISInventoryPaneContextMenu.onEatItems',
              'fluid-empty': 'ISFluidContainerMenu.emptyFluidContainer',
              'compost': 'ISWorldObjectContextMenu.onGetCompost',
              'food-stop': 'ISInventoryPaneContextMenu.onEatItems',
-             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer'}
+             'fluid-empty-stop': 'ISFluidContainerMenu.emptyFluidContainer',
+             'food-row-cancel': 'ISInventoryPaneContextMenu.onEatItems',
+             'fluid-empty-row-cancel': 'ISFluidContainerMenu.emptyFluidContainer'}
 
 
 def definitions():
@@ -30,6 +33,7 @@ def validate(selection):
             or selection.get('clients') != 1 or type(selection.get('clients')) is not int
             or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
             or type(options.get('queue_editor_enabled', True)) is not bool
+            or (any(case in ROW_CANCEL_CASES for case in cases) and not options.get('queue_editor_enabled', True))
             or type(options.get('legacy_force_reequip', False)) is not bool
             or options.get('world_template') or options.get('seed_run')
             or selection['kind'] == 'mp' and options.get('mp_host') is not True):
