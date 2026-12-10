@@ -1097,6 +1097,82 @@ class CraftUIAdapterTests(unittest.TestCase):
                     changed[0][1]['outputBagClient']['transfers'][0][field] = value
                     self.assertTrue(self.verify(changed)['issues'], field)
 
+    def test_neat_smart_store_and_ground_pending_moves_keep_stock_router_and_exact_world_output(self):
+        for case in craft_ui.ROUTED_OUTPUT_WAITING_CASES:
+            self.selection.update(cases=[case], options={'neat_stock_returns': True})
+            for kind in ('sp', 'mp'):
+                self.selection['kind'] = kind
+                craft_ui.validate(self.selection)
+                evidence = self.evidence()
+                row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+                tools = [meta['id'] for meta in prep['toolMeta']]
+                mode = 'external' if case == craft_ui.MOVE_SMART_OUTPUT_WAITING_CASE else 'ground'
+                route = dict(mode=mode, x=100, y=100, z=0, floorBaseline=[700])
+                if mode == 'external':
+                    route.update(seed=701, source=dict(x=100, y=99, z=0, index=2, slot=0, kind='shelf', id=701))
+                prep['outputRouting'] = copy.deepcopy(route)
+                prep['activeBook'] = 999
+                receipt.update(activeBookId=999, activeRead=True)
+                unpaid = dict(mode=mode, selectionRetained=True, captureAbsent=True, pendingAbsent=True,
+                              outputsAbsent=True, destinationRetained=True)
+                members = [dict(member=index, kind='ISInventoryTransferAction', id=identity,
+                                token='group', allocated=False, started=False) for index, identity in enumerate(tools, 1)]
+                members.append(dict(member=3, kind='NC_InputTransferWait', token='group', allocated=False, started=False))
+                row.update(pickupIds=tools, returnIds=tools, returnsBeforeRead=False, activeBookId=999, activeRead=True,
+                           stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                           tailProgress=True, tokenCancelled=False,
+                           preparation=dict(groupToken='group', waitToken='group', bodyToken='group', tailToken='reader',
+                                            currentToken='current', pendingMembers=members, bodyAbsent=True,
+                                            outputMode=mode, bodyBeforeRead=True, panelCleared=True, currentProgress=True,
+                                            outputRouting=copy.deepcopy(unpaid),
+                                            pickupTokens=[dict(id=identity, token='group') for identity in sorted(tools)],
+                                            moves=[dict(after=after, allowed=True, memberOrder=[1, 2, 3], currentSame=True,
+                                                        currentNativeSame=True, currentStarted=True, currentProgress=.1,
+                                                        readerPending=True, bodyAbsent=True, unpaid=True, groupToken='group',
+                                                        outputRouting=copy.deepcopy(unpaid)) for after in (True, False)],
+                                            nativeTransfers=[dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True,
+                                                                                          original=True, token='group'),
+                                                                  putback=dict(begin=1, finish=1, succeeded=True)) for identity in tools]))
+                endpoint = dict(mode=mode, destination=copy.deepcopy(route),
+                                outputs=[dict(id=identity, kind='Base.WoodenStick2', rootCount=0,
+                                              destinationCount=1, totalCount=1) for identity in receipt['outputIds']])
+                receipt['outputRouting'] = copy.deepcopy(endpoint)
+                row['outputRouting'] = copy.deepcopy(endpoint)
+                row['outputRoutingClient'] = dict(routerSourceBound=True, routerUnchanged=True, selectionRetained=True,
+                    captureAbsent=True, pendingAbsent=True, sameTile=True, walkingStarts=0, endpoint=copy.deepcopy(endpoint),
+                    transfers=[dict(id=identity, begin=1, finish=1, succeeded=True, rootObserved=True, singleton=True)
+                               for identity in receipt['outputIds']])
+                with self.subTest(case=case, kind=kind):
+                    self.assertEqual([], self.verify(evidence)['issues'])
+                    for field, value in (('mode', 'inventory'), ('destinationRetained', False), ('selectionRetained', False),
+                                         ('captureAbsent', False), ('pendingAbsent', False), ('outputsAbsent', False)):
+                        for target in ('before', 'after', 'preparation'):
+                            changed = copy.deepcopy(evidence)
+                            proof = changed[0][1]['preparation']
+                            (proof if target == 'preparation' else proof['moves'][target == 'after'])['outputRouting'][field] = value
+                            self.assertTrue(self.verify(changed)['issues'], (target, field))
+                    for field, value in (('routerSourceBound', False), ('routerUnchanged', False), ('selectionRetained', False),
+                                         ('captureAbsent', False), ('pendingAbsent', False), ('sameTile', False), ('walkingStarts', 1)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['outputRoutingClient'][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    for field, value in (('id', 800), ('begin', 2), ('finish', 0), ('succeeded', False),
+                                         ('rootObserved', False), ('singleton', False)):
+                        changed = copy.deepcopy(evidence)
+                        changed[0][1]['outputRoutingClient']['transfers'][0][field] = value
+                        self.assertTrue(self.verify(changed)['issues'], field)
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['outputRouting']['outputs'][0].update(rootCount=1, destinationCount=0)
+                    changed[1][1][1]['outputRouting'] = copy.deepcopy(changed[0][1]['outputRouting'])
+                    changed[0][1]['outputRoutingClient']['endpoint'] = copy.deepcopy(changed[0][1]['outputRouting'])
+                    self.assertTrue(self.verify(changed)['issues'])
+                    changed = copy.deepcopy(evidence)
+                    del changed[1][0][1]['outputRouting']['floorBaseline']
+                    self.assertTrue(self.verify(changed)['issues'])
+                    changed = copy.deepcopy(evidence)
+                    changed[0][1]['outputIds'] = changed[1][1][1]['outputIds'] = [700]
+                    self.assertTrue(self.verify(changed)['issues'])
+
     def test_neat_placed_input_pending_move_preserves_world_pose_and_native_return(self):
         case = craft_ui.MOVE_PLACED_WAITING_CASE
         self.selection.update(cases=[case], options={'neat_stock_returns': True})

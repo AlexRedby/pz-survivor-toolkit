@@ -17,6 +17,7 @@ config.keepReturnFixture=require 'QueueNeatKeepReturn'
 config.pendingReturnFixture=require 'QueueNeatPendingReturns'
 config.channelFixture=require 'QueueNeatReadingChannel'
 config.outputFixture=require 'QueueNeatOutputFixture'
+config.routedOutputFixture=require 'QueueNeatRoutedOutput'
 config.placedMoveFixture=require 'QueueNeatWaitingPlacement'
 config.worldMoveFixture=require 'QueueNeatWaitingWorld'
 config.waitingBatchFixture=require 'QueueNeatWaitingBatch'
@@ -68,12 +69,12 @@ local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
-local function moveCase()return config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or beforeReading()end
+local function moveCase()return config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or config.outputFixture.moveCase(case())or config.routedOutputFixture.isCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
+local function bodyCase()return case()=='neat-cancel-body'or config.routedOutputFixture.cancelCase(case())or require('QueueNeatFluidFixture').bodyCase(case())end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or bodyCase()or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
 local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or case()=='neat-cancel-waiting-fluid'or Placement.waitingCase(case())or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
-local function bodyCase()return case()=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case())end
 local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
 local function preparationComplete()return case()=='neat-complete-preparation'end
 local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
@@ -249,7 +250,7 @@ local function pickupSample(action,stage,succeeded)
 end
 local function moveTransferSample(action,stage,succeeded)
  if not moveCase()or not moveRun.transfers or(action.Type~='ISInventoryTransferAction'and action.Type~='NC_ReturnPlacedItemAction')then return false end
- if config.outputFixture.event(moveRun,action,stage,succeeded)then return true end
+ if config.outputFixture.event(moveRun,action,stage,succeeded)or config.routedOutputFixture.event(moveRun,action,stage,succeeded)then return true end
  if config.worldMoveFixture.isCase(case())then config.worldMoveFixture.transfer(moveRun,action,ids)end
  local id=action.item and action.item:getID()
  for _,entry in ipairs(moveRun.transfers)do if id==entry.id then
@@ -336,6 +337,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
  started=function(action)
   config.mergedFixture.started(action)
   config.outputFixture.event(moveRun,action,'start')
+  config.routedOutputFixture.event(moveRun,action,'start')
   config.placedMoveFixture.started(moveRun,action)
   config.worldMoveFixture.started(moveRun,action)
   BatchCancel.started(action)
@@ -712,7 +714,11 @@ local function enqueue(player)
    end
    if ids.channel and not moveRun.channel then config.channelFixture.enqueue(moveRun,player,state,ids)end
    if config.outputFixture.moveCase(case())then config.outputRun=moveRun;config.outputFixture.select(moveRun,player,ids,owner)
+   elseif config.routedOutputFixture.isCase(case())then config.routedOutputRun=moveRun;config.routedOutputFixture.select(moveRun,player,ids,owner)
    else assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')end
+  end
+  if config.routedOutputFixture.cancelCase(case())then
+   config.routedOutputRun={};config.routedOutputFixture.select(config.routedOutputRun,player,ids,owner)
   end
   if config.outputFixture.pickupCase(case())then
    config.outputRun={};config.outputFixture.select(config.outputRun,player,ids,owner)
@@ -1105,8 +1111,9 @@ local function moveWaiting()
   and tailToken~=preparationToken,'Neat moving independent operations joined')
  preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
   tailToken=tokenRef(tailToken),currentToken=tokenRef(currentToken),pendingMembers=members,moves={},
-  bodyAbsent=true,outputMode=config.outputFixture.moveCase(case())and'bag'or'inventory'}
+  bodyAbsent=true,outputMode=config.outputFixture.moveCase(case())and'bag'or config.routedOutputFixture.isCase(case())and ids.outputRouting.mode or'inventory'}
  if config.outputFixture.moveCase(case())then preparation.outputBag=config.outputFixture.unpaid(moveRun,getPlayer(),ids)end
+ if config.routedOutputFixture.isCase(case())then preparation.outputRouting=config.routedOutputFixture.unpaid(moveRun,getPlayer(),ids)end
  if config.placedMoveFixture.isCase(case())then preparation.placedTool={before=config.placedMoveFixture.unpaid(moveRun,getPlayer(),ids)}end
  if config.worldMoveFixture.isCase(case())then preparation.worldInput={before=config.worldMoveFixture.unpaid(moveRun,getPlayer(),ids,preparationMembers,owner)}end
  if ids.fluidInput then
@@ -1147,6 +1154,7 @@ local function moveWaiting()
    currentSame=true,currentNativeSame=true,currentStarted=true,currentProgress=moveRun.current:getJobDelta(),
    readerPending=true,bodyAbsent=true,unpaid=true,groupToken=tokenRef(preparationToken)}
   if config.outputFixture.moveCase(case())then preparation.moves[#preparation.moves].outputBag=config.outputFixture.unpaid(moveRun,getPlayer(),ids)end
+  if config.routedOutputFixture.isCase(case())then preparation.moves[#preparation.moves].outputRouting=config.routedOutputFixture.unpaid(moveRun,getPlayer(),ids)end
   if config.placedMoveFixture.isCase(case())then preparation.moves[#preparation.moves].placedTool=config.placedMoveFixture.unpaid(moveRun,getPlayer(),ids)end
   if config.worldMoveFixture.isCase(case())then preparation.moves[#preparation.moves].worldInput=config.worldMoveFixture.unpaid(moveRun,getPlayer(),ids,preparationMembers,owner)end
   if ids.fluidInput then
@@ -1406,6 +1414,14 @@ local function intervene()
      assert(preparation.bodyToken==tokenRef(first.toolkitQueueOperation),'Neat body group differs before cancellation')
      preparation.bodyInputIds=actual;preparation.canonicalInputsAtRoot=true
     end
+    if config.routedOutputFixture.cancelCase(case())then
+     local capture=assert(owner._ncOutputCapture,'routed native body has no output capture')
+     local decision=Toolkit.ActionQueuePolicy.evaluateCancel(queue(),first,true)
+     assert(capture.recipe==first.craftRecipe and capture.selection.mode==ids.outputRouting.mode
+      and not owner._ncOutputPending and decision.allowed
+      and (config.kind~='mp'or decision.mode=='stop-routed-craft'),'routed native body lacks its exact cancellation route')
+     preparation.routedStop={mode=decision.mode,captureOwned=true}
+    end
     local allowed,reason=Toolkit.ActionQueue.cancelOperation(queue(),first);assert(allowed,reason)
     if bodyCase()then preparation.cancelAllowed=allowed end
    else first:forceStop()end
@@ -1491,7 +1507,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.routedOutputFixture.isCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -1501,7 +1517,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)then
+ if preparationComplete()or config.waitingBatchFixture.isCase(case())or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.routedOutputFixture.isCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress
@@ -1587,7 +1603,7 @@ local function finish()
     assert(stockReturnSeen and #actions==(config.batchCancel.later(case())and 2 or 1),'Neat batch cancellation lost stock returns or started second body')
    elseif require('QueueNeatFluidFixture').bodyCase(case())and authority.bodyReturned then
     assert(stockReturnSeen and #actions==1,'completed fluid body lost its original native returns or replayed')
-   else assert(not stockReturnSeen and #actions==((case()=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case()))and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
+   else assert(not stockReturnSeen and #actions==((case()=='neat-cancel-body'or config.routedOutputFixture.cancelCase(case())or require('QueueNeatFluidFixture').bodyCase(case()))and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
   end
   if pool()then
    assert(poolPhaseProof.observedBeforeSecondAllocation,'UI shared-pool prestart removal gate was not reached')
@@ -1615,6 +1631,7 @@ local function finish()
    or (fluid.moveCase(case())and fluid.completed or fluid.verify)(getPlayer(),ids.fluidInput))
  end
  if config.outputFixture.moveCase(case())then value.outputBagClient=config.outputFixture.finish(config.outputRun,getPlayer(),ids,authority.outputIds)end
+ if config.routedOutputFixture.isCase(case())or config.routedOutputFixture.cancelCase(case())then value.outputRoutingClient=config.routedOutputFixture.finish(config.routedOutputRun,getPlayer(),ids,authority.outputIds)end
  for key,entry in pairs(authority)do if key~='case'then value[key]=entry end end
  if reason then failed=failed+1 end;emit(value)
  if window then window:setVisible(false);window:removeFromUIManager()end

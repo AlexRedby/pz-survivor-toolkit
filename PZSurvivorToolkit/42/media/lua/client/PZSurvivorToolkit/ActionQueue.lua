@@ -149,6 +149,9 @@ function Queue.cancel(queue, action)
     return true
 end
 
+local neatStops = {["finish-current-craft"] = "requestStopAfterCraft",
+    ["keep-neat-putback"] = "requestKeepPutBack", ["stop-routed-craft"] = "requestRoutedCraftStop"}
+
 function Queue.cancelOperation(queue, action, expected)
     local decision = Policy.evaluateCancel(queue, action, true)
     Policy.record("cancel-operation", action, decision)
@@ -164,9 +167,9 @@ function Queue.cancelOperation(queue, action, expected)
     decision = Policy.evaluateCancel(queue, action, true)
     if not decision.allowed then return false, decision.reason, decision end
     if decision.first ~= first or decision.last ~= last then return false, "unavailable" end
-    if decision.mode == "finish-current-craft" or decision.mode == "keep-neat-putback" then
+    local method = neatStops[decision.mode]
+    if method then
         local neat = Toolkit.ActionQueueNeatCraft
-        local method = decision.mode == "finish-current-craft" and "requestStopAfterCraft" or "requestKeepPutBack"
         local request = neat and neat[method]
         local proof = require "PZSurvivorToolkit/SourceProof"
         if proof.closure(request, "ActionQueueNeatCraft.lua") and request(queue, action, decision) then return true end

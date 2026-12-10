@@ -3450,9 +3450,9 @@ function Policy.evaluateCancel(queue, action, whole, context)
         if source == "compat.neat-progressive-single" and contract and contract.finishPickupGroup then
             mode = "finish-neat-pickup-group"
         elseif last == 1 and current == action then
-            if source == "compat.neat-progressive-single" and action.Type == "ISHandcraftAction"
-                and contract and contract.interrupt == "finish-step" then
-                mode = "finish-current-craft"
+            if source == "compat.neat-progressive-single" and action.Type == "ISHandcraftAction" and contract then
+                if contract.routedStop then mode = "stop-routed-craft"
+                elseif contract.interrupt == "finish-step" then mode = "finish-current-craft" end
             elseif source == "compat.neat-putback" and contract and contract.interrupt == "audited-stop" then
                 mode = "keep-neat-putback"
             end

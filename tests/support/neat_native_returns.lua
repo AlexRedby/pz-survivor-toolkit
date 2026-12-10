@@ -203,6 +203,7 @@ local function fixture(single,ordinary,options)
   for i,v in ipairs(self.queue)do if v==action then return i end end;return -1
  end
  function player:getInventory()return root end;function player:hasTrait()return false end
+ function player:getVehicle()end
  if options.placedWaiting then
   function player:getPlayerNum()return 0 end
   ISInventoryPage={GetFloorContainer=function()return floor end}
@@ -1675,7 +1676,7 @@ function adapterWaitingCancelOnly(source,mode,letContinue,consume)
   NeatNativeFixture.pickup(f)
   q.current=wait
   local body=NeatNativeFixture.crossBarrier(f)
-  assert(body.Type=='ISHandcraftAction' and not behavior.matches(body)
+  assert(body.Type=='ISHandcraftAction' and behavior.matches(body)==(mode=='external'or mode=='ground')
    and body.onCompleteTarget==f.panel and body.onCompleteFunc==f.panel.onHandcraftActionComplete
    and f.panel.outputDestination.mode==mode,
    'continuing craft must retain its stock completion callback')
@@ -2419,6 +2420,162 @@ function adapterActiveCraftBehavior(source,nativeSource,client)
  assert(not NC_VanillaInputTransfer.isReturningInputs(f.player) and #f.player.queue.queue==1,
   'active craft cancellation queued returns or disturbed independent work')
 end
+function stockSmartStoreFallback(source,unavailable)
+ local router=assert(loadstring(source,'@NC_OutputDestination.lua'))()
+ local root=container('inventory')
+ local shelf=container('shelf')
+ function root:getItems()
+  local values=list()
+  for _,value in pairs(self.items)do values:add(value)end
+  return values
+ end
+ function shelf:getParent()return self end
+ function shelf:getItems()return list()end
+ function shelf:hasRoomFor()return self.available end
+ function shelf:isItemAllowed()return true end
+ local actor={getInventory=function()return root end}
+ local nearby=list({shelf})
+ ISInventoryPaneContextMenu={getContainers=function()return nearby end}
+ local queued=0
+ ISInventoryTransferUtil.newInventoryTransferAction=function()
+  queued=queued+1;error('unavailable Smart Store queued an output transfer')
+ end
+ local panel={player=actor,craftTimes=1,outputDestination={mode='external'}}
+ local resultScript={}
+ local recipe={
+  getOutputs=function()return list({{getResourceType=function()return ResourceType.Item end,
+   getIntAmount=function()return 1 end}})end,
+  canOutputItem=function(_,script)return script==resultScript end,
+ }
+ local original=item(1,root)
+ function original:getScriptItem()return resultScript end
+ shelf.available=true
+ router.beginCraft(panel,{craftRecipe=recipe})
+ assert(panel._ncOutputCapture.seen[original.id])
+ local fresh=item(2,root)
+ function fresh:getScriptItem()return resultScript end
+ local finished=0
+ router.afterCraft(panel,function()
+  finished=finished+1;panel.craftTimes=nil
+ end)
+ assert(panel._ncOutputPending,'routed completion did not wait for stock delivery')
+ if unavailable=='full'then shelf.available=false else nearby=list()end
+ for _=1,15 do router.onTick()end
+ assert(finished==1 and queued==0 and not panel._ncOutputPending and not panel._ncOutputCapture
+  and root:getItemById(original.id)==original and root:getItemById(fresh.id)==fresh
+  and fresh:getContainer()==root and #shelf:getItems()==0,
+  'stock fallback lost or transferred a native output or pre-existing item')
+end
+
+function adapterRoutedCraftStop(source,nativeSource,lifecycleSource,mode,outcome)
+ neatFixtureClient=true
+ assert(loadstring(nativeSource,'@ISHandcraftAction.lua'))()
+ NC_OutputDestination.beginCraft=function(panel,action)
+  panel._ncOutputCapture={recipe=action.craftRecipe,selection={mode=panel.outputDestination.mode}}
+ end
+ NC_OutputDestination.cancel=function(panel)
+  panel.outputCancelCalls=(panel.outputCancelCalls or 0)+1
+  panel._ncOutputCapture,panel._ncOutputPending=nil,nil
+ end
+ local route
+ NC_OutputDestination.afterCraft=function(panel,continuation)
+  assert(not route,'stock output callback dispatched twice')
+  route={panel=panel,capture=assert(panel._ncOutputCapture),continuation=continuation}
+  panel._ncOutputCapture,panel._ncOutputPending=nil,route
+ end
+ local behavior,adapter,observer=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,outputMode=mode})
+ local q,toolkit=f.player.queue,PZSurvivorToolkit
+ assert(table.remove(q.queue,1)==f.independent);q.current=nil
+ NeatNativeFixture.pickup(f);q.current=f.barrier
+ local body=NeatNativeFixture.crossBarrier(f);q.current=body
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={},item=item(77,f.root)}
+ q.queue[2]=tail
+ local native={isStarted=function()return true end}
+ body.action,body.craftStarted=native,true
+ body.onStartFunc(body.onStartTarget,body)
+ local capture=assert(f.panel._ncOutputCapture)
+ local receipt={native=native,state='started'}
+ craftReceipts[body]=receipt
+ local now,allocated=0,true
+ function getTimestampMs()return now end
+ function f.player:getPlayerNum()return 0 end
+ function f.player:isLocalPlayer()return true end
+ function f.player:isDead()return false end
+ function f.player:isAsleep()return false end
+ function f.player:isPlayerMoving()return false end
+ function f.player:pressedMovement()return false end
+ function f.player:pressedCancelAction()return false end
+ function f.player:getCharacterActions()
+  return {contains=function(_,action)return action==native and allocated end}
+ end
+ function getSpecificPlayer(id)if id==0 then return f.player end end
+ ISQueueActionsAction={}
+ toolkit.ActionQueue={}
+ toolkit.ActionQueueOperations.adoptCommandLifecycle=function()end
+ toolkit.ActionQueuePolicy.editUnchanged=function(queue,snapshot)return queue.queue==snapshot end
+ toolkit.ActionQueuePolicy.isIndependentSkillReader=function(action)return action==tail end
+ local requireOriginal=require
+ require=function(name)
+  if name=='TimedActions/ISQueueActionsAction' or name=='PZSurvivorToolkit/ActionQueueOperations'then return end
+  if name=='PZSurvivorToolkit/ActionQueueTransfers'then return toolkit.ActionQueueTransfers end
+  return requireOriginal(name)
+ end
+ local lifecycle=assert(loadstring(lifecycleSource,'@ActionQueueLifecycle.lua'))()
+ require=requireOriginal
+ assert(lifecycle.registerObserver('test-production-adapter',observer))
+ local baseStop=ISBaseTimedAction.stop
+ ISBaseTimedAction.stop=function(action)
+  assert(lifecycle.deferStop(q,action),'guard did not hold the native Base.stop reset')
+  baseStop(action)
+ end
+ assert(lifecycle.bindStopBridge(baseStop,ISBaseTimedAction.stop))
+ local function cancelAllowed()
+  local contract=behavior.inspect(body)
+  return contract and contract.routedStop and contract.cancelOperation
+ end
+ local decision={allowed=true,first=1,last=1,snapshot=q.queue}
+ receipt.state='completed'
+ assert(not cancelAllowed() and not adapter.requestRoutedCraftStop(q,body,decision),
+  'terminal receipt was admitted as a new stop')
+ receipt.state='started'
+ assert(cancelAllowed() and adapter.requestRoutedCraftStop(q,body,decision))
+ assert(body.forceStopped and not adapter.requestRoutedCraftStop(q,body,decision))
+ if outcome=='native-completed'then
+  assert(observer.begin(body,'perform'))
+  f.root.items[3]=nil;f.consumed.container=nil
+  body.onCompleteFunc(body.onCompleteTarget)
+  observer.finish(body,'perform',true)
+  q.toolkitOutcomeWait.localCompleted=true
+  receipt.state='completed'
+ else
+  body:stop()
+  assert(body.stopped and not f.panel.stops and not route and f.panel._ncOutputCapture==capture,
+   'local native stop cleared the stock router before the receipt')
+  allocated=false
+  assert(lifecycle.pollStopOutcome(q,body)=='waiting')
+  if outcome=='unknown'then now=31000 else receipt.state=outcome end
+  if outcome=='completed'then f.root.items[3]=nil;f.consumed.container=nil end
+ end
+ allocated=false
+ assert(lifecycle.pollStopOutcome(q,body)==(outcome=='native-completed'and 'completed'or outcome))
+ local valid,cleanup=lifecycle.takeStopCleanup(q,body)
+ assert(valid and cleanup);cleanup(body);cleanup(body)
+ assert(body.stop==ISHandcraftAction.stop and body.onCancelFunc==f.panel.onHandcraftActionCancelled
+  and body.onCompleteFunc==f.panel.onHandcraftActionComplete and q.queue[2]==tail
+  and not body.toolkitQueueOperation.toolkitCancelled)
+ if outcome=='completed'or outcome=='native-completed'then
+  assert(route and route.capture==capture and route.capture.selection.mode==mode
+   and f.panel.stops==1 and not f.panel.stopAll and not f.panel.outputCancelCalls)
+  f.panel._ncOutputPending=nil;route.continuation()
+  assert(NC_VanillaInputTransfer.isReturningInputs(f.player))
+ else
+  assert(not route and f.panel.stops==1 and f.panel.stopAll and f.panel.outputCancelCalls==1
+   and not f.panel.craftTimes and not f.panel._ncOutputCapture and not NC_VanillaInputTransfer.isReturningInputs(f.player))
+  assert(f.root.items[3]==f.consumed)
+ end
+end
+
 function singleCraftBarrier()
  local f=NeatNativeFixture.startSingle()
  assert(not f.panel.logic.handcraftCreated and not next(f.panel.queuedCraftActions),

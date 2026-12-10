@@ -24,6 +24,7 @@ local panelClass, panelMethods, scopeIsCurrent, stockReturnJobs, mergeObserverIn
 local placedReturnClass, placedReturnMethods, placementBindingsCurrent
 local nativeForceCancel = ISBaseTimedAction.forceCancel
 local routedOutputModes = {bag = true, external = true, ground = true}
+local deferredOutputModes = {external = true, ground = true}
 
 local function capturePanelMethods(panel)
     local methods = {}
@@ -93,7 +94,7 @@ local function wrapWait(action, record, cleanupOnly)
             or settlingPickupCancellation(batch, action)) then abort(batch) end
     end
     -- After allocation, the stock pickup stop or continuation owns cleanup.
-    if batch.waitingCancelOnly and not batch.fluidBody and not batch.outputBag then return end
+    if batch.waitingCancelOnly and not batch.fluidBody and not batch.outputBag and not batch.routeSelection then return end
     if cleanupOnly then
         action.onCompleteFunc = function(panel, ...)
             local request = batch.queue.toolkitGroupCancel
@@ -778,9 +779,10 @@ local function craftCanStop(action, batch)
     if not action.craftStarted or not action.action or not action.action:isStarted()
         or action.force or action.recipeItem or action.retriggerLastAction or action.onFailFunc or action.additionalTest
         or not craft or not craft.matchesHandcraftBinding(action) or not craftOwnerMatches(action, batch) then return false end
+    local receipt
     if isClient() then
         local acks = Toolkit.ActionQueueAcknowledgements
-        local receipt = acks and acks.capture(action)
+        receipt = acks and acks.capture(action)
         if not receipt or acks.state(action, receipt) ~= "started" then return false end
     end
     local logic = action.logic
@@ -789,7 +791,7 @@ local function craftCanStop(action, batch)
     local data = logic:getRecipeData()
     local applied = data and data:getAllInputItems()
     return exactCarriedInputs(applied, batch) and (action.items == applied or exactCarriedInputs(action.items, batch))
-        and (not batch.fluidBody or fluidBodyIsCurrent(batch, data))
+        and (not batch.fluidBody or fluidBodyIsCurrent(batch, data)), receipt
 end
 
 local function canFinishIteration(action, record)
@@ -1085,8 +1087,33 @@ local function outputBagFits(batch)
         and occupied + extra + 0.01 <= capacity
 end
 
+local function routeSelectionCurrent(batch)
+    local panel = batch.panel
+    return batch.routeSelection ~= nil and panel.outputDestination == batch.routeSelection
+        and panel.outputDestination.mode == batch.routeMode
+end
+
+local function routedCapture(batch)
+    local panel = batch.panel
+    local capture = panel._ncOutputCapture
+    if batch.routeSelection and capture and capture.recipe == batch.recipe and capture.selection
+        and capture.selection.mode == batch.routeMode and panel.craftTimes == 1
+        and not panel._ncOutputPending then return capture end
+end
+
+local function routedCraftCanStop(action, batch)
+    local capture = routedCapture(batch)
+    if not capture then return end
+    local lifecycle = Toolkit.ActionQueueLifecycle
+    if isClient() and (not lifecycle or not lifecycle.hasNativeStopBridge or not lifecycle.hasNativeStopBridge()) then return end
+    local allowed, receipt = craftCanStop(action, batch)
+    if allowed then return capture, receipt end
+end
+
 local function waitingMoveResources(batch, context)
-    if not batch.outputBag and ((batch.waitingCancelOnly and not batch.fluidBinding and not batch.placedInputs)
+    local routed = not batch.outputBag and routeSelectionCurrent(batch) and not batch.actor:getVehicle()
+        and idleOutputMode(batch.panel) == batch.routeMode
+    if not batch.outputBag and not routed and ((batch.waitingCancelOnly and not batch.fluidBinding and not batch.placedInputs)
         or not inventoryOutput(batch.panel)) then return false end
     local cache = context.neatMoveResources
     if not cache then cache = {}; context.neatMoveResources = cache end
@@ -1109,7 +1136,8 @@ local function waitingMoveResources(batch, context)
     if not Proof.closure(qualify, "ActionQueueCraft.lua") then return false end
     if batch.fluidBinding and not waitingFluidIsCurrent(batch) then return false end
     local resources = qualify(batch.recipe, batch.fluidScripts)
-    if not resources or batch.outputBag and not outputBagFits(batch) then return false end
+    if not resources or batch.outputBag and not outputBagFits(batch)
+        or routed and not recipeOutputWeight(batch.recipe) then return false end
     cache[batch] = resources
     return resources
 end
@@ -1174,9 +1202,11 @@ local function inspect(action, context)
     if not batch or batch.unreviewed or not currentBatch(batch) or not panelIsCurrent(batch.panel)
         or batch.token.toolkitCancelled or not recordMatches(record, batch, action, record.mergedPreparation ~= nil) then return end
     local single = batch.quantity == 1
+    local active = batch.queue.current == action and batch.list[1] == action
+    local routedBody = single and active and record.kind == "ISHandcraftAction" and routedCraftCanStop(action, batch)
     local output = idleOutputMode(batch.panel)
     local fullContract = output == "inventory" and not batch.waitingCancelOnly
-    if not fullContract and (not single or batch.allCompatible
+    if not fullContract and not routedBody and (not single or batch.allCompatible
         or not (output == "inventory" or routedOutputModes[output])) then return end
     if preparation then
         local cache = context and context.neatPreparation
@@ -1204,7 +1234,6 @@ local function inspect(action, context)
             cancelAsOperation = true, cancelOperation = canCancel, cancelWaiting = canCancel,
             preparationFinish = activePickup or ready, finishPickupGroup = activePickup and allowed == "merged"}
     end
-    local active = batch.queue.current == action and batch.list[1] == action
     local prepared = fullContract and single and active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
     local mode = record.kind ~= "ISHandcraftAction" and not prepared
@@ -1214,7 +1243,7 @@ local function inspect(action, context)
     local move = waiting and context and context.movePlanning and waitingMoveResources(batch, context)
     local crafting = (fullContract or batch.fluidBody and output == "inventory")
         and active and record.kind == "ISHandcraftAction"
-    local startedCraft = single and crafting and craftCanStop(action, batch)
+    local startedCraft = not not routedBody or single and crafting and craftCanStop(action, batch)
     local finishIteration = not single and crafting and canFinishIteration(action, record)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
@@ -1226,6 +1255,7 @@ local function inspect(action, context)
         outputTypes = move and move.outputTypes or nil,
         cancelWaiting = allow or finishIteration, cancelAsOperation = true, forceCancel = record.forceCancel,
         finishRequested = batch.finishRequest ~= nil,
+        routedStop = routedBody and isClient() or nil,
         preparationFinish = active and (mode == "finish-pickup" or finishIteration),
         -- The craft owns its native cancel and completion notifications.
         -- Inventory transfers instead settle through their item transaction.
@@ -1843,7 +1873,7 @@ end
 local function followingReturnReader(batch)
     local panel, reader = batch.panel, batch.list[2]
     local capture, entries = panel._ncOutputCapture, panel.ncReturnEntries
-    if batch.outputBag then
+    if batch.outputBag or batch.routeSelection then
         if not capture or capture.recipe ~= batch.recipe then return end
     elseif not keepsQueuePosition(batch) or not inventoryOutput(panel) then return end
     if not entries or #entries == 0
@@ -1871,6 +1901,93 @@ local function readerOwnsReturnJob(resume, job)
     return false
 end
 
+local function retainReturnReader(batch, resume)
+    if not resume or not readerStillOwned(resume) or not panelIsCurrent(batch.panel) then return end
+    local job, task = stockReturnJobs[batch.actor], batch.panel._ncOutputPending
+    if resume.routedCapture and not job then
+        if task and task.panel == batch.panel and task.capture == resume.routedCapture
+            and resume.returnEntries == batch.panel.ncReturnEntries then
+            resume.reader[resumedReaderKey] = resume
+        end
+    elseif job and job.panel == batch.panel and job.entries == batch.panel.ncReturnEntries then
+        resume.returnJob, resume.returnEntries = job, job.entries
+        resume.reader[resumedReaderKey] = resume
+    end
+end
+
+function Neat.requestRoutedCraftStop(queue, action, decision)
+    local record = actionRecord(action)
+    local batch = record and record.batch
+    local policy, lifecycle = Toolkit.ActionQueuePolicy, Toolkit.ActionQueueLifecycle
+    if not isClient() or not batch or batch.unreviewed or record.kind ~= "ISHandcraftAction" or record.routedStop
+        or batch.queue ~= queue or batch.list[1] ~= action or queue.current ~= action
+        or not decision.allowed or decision.first ~= 1 or decision.last ~= 1
+        or not policy.editUnchanged(queue, decision.snapshot)
+        or not currentBatch(batch) or not panelIsCurrent(batch.panel) or not recordMatches(record, batch, action) then return false end
+    local capture, receipt = routedCraftCanStop(action, batch)
+    if not capture or not receipt then return false end
+
+    local panel, native = batch.panel, action.action
+    local originalStop, ownStop = action.stop, rawget(action, "stop")
+    local onCancel, onComplete = action.onCancelFunc, action.onCompleteFunc
+    local episode = {capture = capture, native = native}
+    local wrappedStop
+    local function stillOwned(candidate)
+        local cancel, complete = onCancel, onComplete
+        if episode.stopping then cancel, complete = nil, nil end
+        return candidate == action and candidate.stop == wrappedStop and candidate.action == native
+            and candidate.character == batch.actor and candidate.toolkitQueueOperation == batch.token
+            and candidate.perform == record.perform and candidate.forceCancel == record.forceCancel
+            and candidate.onCancelFunc == cancel and candidate.onCompleteFunc == complete
+            and candidate.onCancelTarget == panel and candidate.onCompleteTarget == panel
+            and candidate.craftRecipe == batch.recipe and panelIsCurrent(panel)
+            and (episode.completed or currentBatch(batch) and routedCapture(batch) == capture)
+    end
+    episode.stillOwned = stillOwned
+    local function settle(outcome)
+        if episode.settled or episode.completed or not panelIsCurrent(panel) or routedCapture(batch) ~= capture then return end
+        episode.settled = true
+        if outcome == "completed" then
+            local resume = followingReturnReader(batch)
+            onComplete(panel)
+            retainReturnReader(batch, resume)
+        else
+            onCancel(panel)
+        end
+    end
+    local function nativeStop(candidate, ...)
+        -- Vanilla stop calls both panel callbacks. Keep the original stop for
+        -- animation, sound and networking, and choose one panel callback only
+        -- after the matching server outcome has arrived.
+        if not stillOwned(candidate) then return originalStop(candidate, ...) end
+        episode.stopping, episode.suppressed = true, true
+        candidate.onCancelFunc, candidate.onCompleteFunc = nil, nil
+        local ok, problem = pcall(originalStop, candidate, ...)
+        candidate.onCancelFunc, candidate.onCompleteFunc = onCancel, onComplete
+        episode.stopping = false
+        if not ok then error(problem, 0) end
+    end
+    wrappedStop = function(candidate, ...)
+        if candidate ~= action then return originalStop(candidate, ...) end
+        return lifecycle.runStop(candidate, nativeStop, ...)
+    end
+    local function release()
+        if rawget(action, "stop") == wrappedStop then action.stop = ownStop end
+        record.routedStop = nil
+        if episode.suppressed then settle() end
+    end
+    if not lifecycle.prepareStop(queue, action, "cancel", "action", {
+        guarded = true, startedReceipt = receipt, validate = stillOwned,
+        cleanup = function(candidate, outcome)
+            if stillOwned(candidate) then settle(outcome) end
+        end,
+        release = release,
+    }) then return false end
+    record.routedStop, action.stop = episode, wrappedStop
+    action:forceStop()
+    return true
+end
+
 local function installLifecycleObservers(transfer)
     local jobs, returnTick = transfer.activeReturnJobs, transfer.onReturnTick
     Toolkit.ActionQueueLifecycle.registerObserver("toolkit.neat-reader-returns", {
@@ -1881,13 +1998,18 @@ local function installLifecycleObservers(transfer)
             if phase == "perform" and record.mergedPreparation then return beginMergedPickup(record, action) end
             if record.kind ~= "ISHandcraftAction" or phase ~= (isClient() and "perform" or "complete") then return end
             local batch = record.batch
+            local stopping = record.routedStop
+            local matches = stopping and stopping.stillOwned(action) or recordMatches(record, batch, action)
             if not currentBatch(batch) or not panelIsCurrent(batch.panel) or batch.queue.current ~= action
-                or not recordMatches(record, batch, action) or jobs[batch.actor] then return end
+                or not matches then return end
+            if stopping then stopping.performing = true end
+            if jobs[batch.actor] then return stopping ~= nil end
             local resume = batch.resumedReader or followingReturnReader(batch)
             if resume and not resume.returnJob and readerStillOwned(resume) then
                 record.readerReturn, record.readerReturnPhase = resume, phase
                 return true
             end
+            return stopping ~= nil
         end,
         finish = function(action, phase, succeeded)
             local record = actionRecord(action)
@@ -1895,21 +2017,16 @@ local function installLifecycleObservers(transfer)
             if phase == "perform" and record.pickupPerform then return finishSingletonPickup(record, action, succeeded) end
             if phase == "perform" and record.mergedPreparation and record.mergedPreparation.perform
                 and record.mergedPreparation.executor == action then return finishMergedPickup(record, action, succeeded) end
+            local stopping = record.routedStop
+            if phase == "perform" and stopping and stopping.performing then
+                local task = record.batch.panel._ncOutputPending
+                stopping.completed = succeeded and task and task.capture == stopping.capture
+                stopping.performing = nil
+            end
             if record.readerReturnPhase ~= phase then return end
             local resume = record.readerReturn
             record.readerReturn, record.readerReturnPhase = nil, nil
-            local batch = record.batch
-            if not succeeded or not readerStillOwned(resume) or not panelIsCurrent(batch.panel) then return end
-            local job, task = jobs[batch.actor], batch.panel._ncOutputPending
-            if resume.routedCapture and not job then
-                if task and task.panel == batch.panel and task.capture == resume.routedCapture
-                    and resume.returnEntries == batch.panel.ncReturnEntries then
-                    resume.reader[resumedReaderKey] = resume
-                end
-            elseif job and job.panel == batch.panel and job.entries == batch.panel.ncReturnEntries then
-                resume.returnJob, resume.returnEntries = job, job.entries
-                resume.reader[resumedReaderKey] = resume
-            end
+            if succeeded then retainReturnReader(record.batch, resume) end
         end,
     })
     -- Neat's native tick is already registered. Its idle gate stays in charge
@@ -2045,6 +2162,10 @@ function Neat.install()
                     worldInputs = worldInputs, placedInputs = waitingOnlyInputs and waitingOnlyInputs.placed,
                     finishPickupOnly = routedOutput or waitingOnlyInputs and waitingOnlyInputs.fluids and not waitingOnlyInputs.placed,
                     waitingCancelOnly = routedOutput or waitingOnlyInputs ~= nil, approaches = {}}
+                if routedOutput and deferredOutputModes[output] and panel.outputDestination
+                    and panel.outputDestination.mode == output then
+                    batch.routeMode, batch.routeSelection = output, panel.outputDestination
+                end
                 if waitingOnlyInputs then
                     captureWaitingFluid(batch, waitingOnlyInputs.fluids)
                     batch.fluidBody = fluidBodyEffectsKnown(batch)

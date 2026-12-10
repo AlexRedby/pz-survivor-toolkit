@@ -36,7 +36,8 @@ FLUID_PICKUP_CASE = 'neat-cancel-pickup-fluid'
 PICKUP_CASES = (PICKUP_CASE, OUTPUT_BAG_PICKUP_CASE, FLUID_PICKUP_CASE)
 BODY_CASE = 'neat-cancel-body'
 BODY_FLUID_CASE = 'neat-cancel-body-fluid'
-BODY_CASES = (BODY_CASE, BODY_FLUID_CASE)
+BODY_ROUTED_CASE = 'neat-cancel-body-output-ground'
+BODY_CASES = (BODY_CASE, BODY_FLUID_CASE, BODY_ROUTED_CASE)
 WAITING_CASE = 'neat-cancel-waiting'
 OUTPUT_BAG_WAITING_CASE = 'neat-cancel-waiting-output-bag'
 FLUID_WAITING_CASE = 'neat-cancel-waiting-fluid'
@@ -72,9 +73,12 @@ MOVE_ALL_WAITING_CASE = 'neat-move-waiting-all'
 MOVE_BATCH_WAITING_CASES = (MOVE_BATCH_WAITING_CASE, MOVE_ALL_WAITING_CASE)
 MOVE_FLUID_WAITING_CASE = 'neat-move-waiting-fluid'
 MOVE_OUTPUT_BAG_WAITING_CASE = 'neat-move-waiting-output-bag'
+MOVE_SMART_OUTPUT_WAITING_CASE = 'neat-move-waiting-output-smart-store'
+MOVE_GROUND_OUTPUT_WAITING_CASE = 'neat-move-waiting-output-ground'
+ROUTED_OUTPUT_WAITING_CASES = (MOVE_SMART_OUTPUT_WAITING_CASE, MOVE_GROUND_OUTPUT_WAITING_CASE)
 MOVE_PLACED_WAITING_CASE = 'neat-move-waiting-placed-tool'
 MOVE_WORLD_WAITING_CASE = 'neat-move-waiting-world-tools'
-MOVE_WAITING_CASES = (*MOVE_BATCH_WAITING_CASES, MOVE_WAITING_CASE, MOVE_FLUID_WAITING_CASE, MOVE_OUTPUT_BAG_WAITING_CASE, MOVE_PLACED_WAITING_CASE, MOVE_WORLD_WAITING_CASE)
+MOVE_WAITING_CASES = (*MOVE_BATCH_WAITING_CASES, MOVE_WAITING_CASE, MOVE_FLUID_WAITING_CASE, MOVE_OUTPUT_BAG_WAITING_CASE, *ROUTED_OUTPUT_WAITING_CASES, MOVE_PLACED_WAITING_CASE, MOVE_WORLD_WAITING_CASE)
 FLUID_WAITING_CASES = (FLUID_WAITING_CASE, MOVE_FLUID_WAITING_CASE)
 FLUID_INPUT_CASES = (*FLUID_WAITING_CASES, FLUID_PICKUP_CASE, BODY_FLUID_CASE)
 BEFORE_READING_CASE = 'neat-before-reading'
@@ -132,6 +136,7 @@ def _receipt_keys(case, cancel_pending=False):
             | ({'fluidInput'} if case in FLUID_INPUT_CASES else set())
             | ({'bodyOutcome','bodyReturned'} if case == BODY_FLUID_CASE else set())
             | ({'outputBag'} if case in (MOVE_OUTPUT_BAG_WAITING_CASE, OUTPUT_BAG_PICKUP_CASE) else set())
+            | ({'outputRouting'} if case in (*ROUTED_OUTPUT_WAITING_CASES, BODY_ROUTED_CASE) else set())
             | ({'placement'} if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set())
             | ({'worldSources'} if case in (ALL_WORLD_PICKUP_CASE, MOVE_WORLD_WAITING_CASE, ACTIVE_FIXED_RETURN_CASE) else set())
             | ({'activeBookId', 'activeRead'} if case in MOVE_WAITING_CASES else set())
@@ -386,6 +391,12 @@ def _authority(text):
     return result
 
 
+def _routed_source(spec, seed):
+    return (type(spec) is dict and set(spec) == {'x', 'y', 'z', 'index', 'slot', 'kind', 'id'}
+            and all(type(spec.get(key)) is int for key in ('x', 'y', 'z', 'index', 'slot', 'id'))
+            and spec['index'] >= 0 and spec['slot'] == 0 and spec['kind'] == 'shelf' and spec['id'] == seed)
+
+
 def _prepared_valid(prep, case):
     if case in MERGED_PICKUP_CASES:
         return _merged_prepared(prep)
@@ -396,6 +407,20 @@ def _prepared_valid(prep, case):
     if case in ACTIVE_PLACED_CASES:
         extra.add('playerId')
         if type(prep.get('playerId')) is not int:
+            return False
+    if case in (*ROUTED_OUTPUT_WAITING_CASES, BODY_ROUTED_CASE):
+        extra.add('outputRouting')
+        route = prep.get('outputRouting')
+        external = case == MOVE_SMART_OUTPUT_WAITING_CASE
+        if (type(route) is not dict or set(route) != {'mode', 'x', 'y', 'z', 'floorBaseline'} | ({'source', 'seed'} if external else set())
+                or route.get('mode') != ('external' if external else 'ground')
+                or any(type(route.get(key)) is not int for key in ('x', 'y', 'z'))
+                or not craft._ids(route.get('floorBaseline'))):
+            return False
+        if external and (type(route.get('seed')) is not int
+                         or not _routed_source(route.get('source'), route.get('seed'))
+                         or route['source']['z'] != route['z']
+                         or abs(route['source']['x'] - route['x']) + abs(route['source']['y'] - route['y']) != 1):
             return False
     if case in FLUID_INPUT_CASES:
         extra.add('fluidInput')
@@ -1177,15 +1202,17 @@ def _moved_preparation(row, prep):
     proof = row.get('preparation')
     fluid = prep.get('fluidInput')
     output_bag = row.get('id') == MOVE_OUTPUT_BAG_WAITING_CASE
+    routed = row.get('id') in ROUTED_OUTPUT_WAITING_CASES
+    output_mode = prep['outputRouting']['mode'] if routed else 'bag' if output_bag else 'inventory'
     placed = row.get('id') == MOVE_PLACED_WAITING_CASE
     world = row.get('id') == MOVE_WORLD_WAITING_CASE
     fields = {'groupToken', 'waitToken', 'tailToken', 'currentToken', 'pendingMembers', 'moves',
               'bodyAbsent', 'outputMode', 'bodyToken', 'bodyBeforeRead', 'panelCleared',
-              'currentProgress', 'pickupTokens', 'nativeTransfers'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set()) | ({'batch'} if row.get('id') in MOVE_BATCH_WAITING_CASES else set())
+              'currentProgress', 'pickupTokens', 'nativeTransfers'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'outputRouting'} if routed else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set()) | ({'batch'} if row.get('id') in MOVE_BATCH_WAITING_CASES else set())
     if (type(proof) is not dict or set(proof) != fields
             or not craft._matches(row, dict(tailProgress=True, tokenCancelled=False, activeRead=True,
                                             activeBookId=prep['activeBook']))
-            or not craft._matches(proof, dict(bodyAbsent=True, outputMode='bag' if output_bag else 'inventory', bodyBeforeRead=True,
+            or not craft._matches(proof, dict(bodyAbsent=True, outputMode=output_mode, bodyBeforeRead=True,
                                               panelCleared=True, currentProgress=True))):
         return ['Neat pending move completion/current/owner proof differs']
     token = proof.get('groupToken')
@@ -1201,7 +1228,7 @@ def _moved_preparation(row, prep):
     moves = proof['moves']
     order = list(range(1, len(proof['pendingMembers']) + 1))
     move_fields = {'after', 'allowed', 'memberOrder', 'currentSame', 'currentNativeSame', 'currentStarted',
-                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set())
+                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'outputRouting'} if routed else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set())
     if type(moves) is not list or len(moves) != 2:
         return ['Neat pending move did not cross the waiting reader in both directions']
     for move, after in zip(moves, (True, False)):
@@ -1222,6 +1249,8 @@ def _moved_preparation(row, prep):
         issues.extend(_moved_placed_input(proof, moves, prep['placement']))
     if output_bag:
         issues.extend(_moved_output_bag(row, prep, proof, moves))
+    if routed:
+        issues.extend(_moved_routed_output(row, prep, proof, moves))
     if fluid:
         before = dict(fluid, sourceCount=1, rootCount=0, totalCount=1)
         fluid_proof = proof.get('fluidInput')
@@ -1304,6 +1333,29 @@ def _moved_placed_input(proof, moves, spec):
                 or not craft._matches(value, dict(id=spec['id'], rootAbsent=True, worldCount=1))
                 or not _pose_matches(value.get('pose'), spec['pose'])):
             return ['Neat moved placed input changed its original unpaid world identity or pose during drag']
+    return []
+
+
+def _moved_routed_output(row, prep, proof, moves):
+    route = prep['outputRouting']
+    unpaid = dict(mode=route['mode'], selectionRetained=True, captureAbsent=True, pendingAbsent=True,
+                  outputsAbsent=True, destinationRetained=True)
+    if (not craft._same(proof.get('outputRouting'), unpaid)
+            or any(type(move) is not dict or not craft._same(move.get('outputRouting'), unpaid) for move in moves)):
+        return ['Neat routed waiting move changed its exact unpaid endpoint, selection or router work']
+    outputs = row.get('outputIds')
+    baseline = route['floorBaseline'] + ([route['seed']] if route['mode'] == 'external' else [])
+    if not craft._ids(outputs, 1) or set(outputs).intersection(baseline):
+        return ['Neat routed waiting move lacks one exact new native output']
+    endpoint = dict(mode=route['mode'], destination=route,
+                    outputs=[dict(id=identity, kind='Base.WoodenStick2', rootCount=0, destinationCount=1, totalCount=1)
+                             for identity in outputs])
+    client = dict(routerSourceBound=True, routerUnchanged=True, selectionRetained=True,
+                  captureAbsent=True, pendingAbsent=True, sameTile=True, walkingStarts=0, endpoint=endpoint,
+                  transfers=[dict(id=identity, begin=1, finish=1, succeeded=True, rootObserved=True, singleton=True)
+                             for identity in outputs])
+    if not craft._same(row.get('outputRouting'), endpoint) or not craft._same(row.get('outputRoutingClient'), client):
+        return ['Neat stock Smart Store/ground did not route each original native root output once to its exact endpoint']
     return []
 
 
@@ -1581,6 +1633,9 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
                     interrupted=True, outcomeTrace=[], status='passed', reason=None)
     if waiting:
         expected['returnsBeforeRead'] = True
+    if case == BODY_ROUTED_CASE and selection['kind'] == 'mp':
+        # The guarded stop retires through one native-owned continuation after the receipt.
+        expected.update(tokenCancelled=False, localDeferrals=1)
     if body:
         expected.update(actions=1, progressIds=[1])
         if completed_winner:
@@ -1623,7 +1678,20 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
                                      placed_tool=case == PLACED_WAITING_CASE))
         return issues, None
     if body:
-        issues.extend(_body_proof(prep, proof, all_pickups))
+        body_proof = proof
+        if case == BODY_ROUTED_CASE and type(proof) is dict:
+            body_proof = {key: value for key, value in proof.items() if key != 'routedStop'}
+            route = prep['outputRouting']
+            endpoint = dict(mode='ground', destination=route, outputs=[])
+            client = dict(routerSourceBound=True, routerUnchanged=True, selectionRetained=True,
+                          captureAbsent=True, pendingAbsent=True, sameTile=True, walkingStarts=0,
+                          endpoint=endpoint, transfers=[])
+            if (not craft._same(proof.get('routedStop'), dict(captureOwned=True,
+                                mode='stop-routed-craft' if selection['kind'] == 'mp' else 'active'))
+                    or not craft._same(row.get('outputRouting'), endpoint)
+                    or not craft._same(row.get('outputRoutingClient'), client)):
+                issues.append('Neat unpaid routed body did not retire the original router without delivery')
+        issues.extend(_body_proof(prep, body_proof, all_pickups))
         if body_fluid:
             fluid=dict(prep['fluidInput'],sourceCount=0,rootCount=1,totalCount=1)
             after=dict(fluid,amount=fluid['amount']-(.1 if completed_winner else 0),sourceCount=int(body_returned),rootCount=int(not body_returned))
@@ -2003,7 +2071,8 @@ def _failure(selection, case, row, prep, terminal='canceled'):
                    'removed' if case in POOL_CASES else 'surviving') for meta in prep['materialMeta']]
     if (not craft._matches(row, dict(materialStates=states, sparePlanks=prep['sparePlanks']))
             or type(row.get('tokenCancelled')) is not bool
-            or selection['mode'] == 'toolkit' and row['tokenCancelled'] is not (case not in BATCH_AFTER_CASES)):
+            or selection['mode'] == 'toolkit' and row['tokenCancelled'] is not (case not in BATCH_AFTER_CASES
+                and (case != BODY_ROUTED_CASE or selection['kind'] != 'mp'))):
         issues.append('Craft UI exact surviving material evidence differs: ' + case)
     trace = row.get('outcomeTrace')
     if selection['kind'] == 'sp':
@@ -2125,6 +2194,10 @@ def verify(root, selection, catalog):
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
+                if case in (*ROUTED_OUTPUT_WAITING_CASES, BODY_ROUTED_CASE):
+                    retained += prep['outputRouting']['floorBaseline']
+                    if case == MOVE_SMART_OUTPUT_WAITING_CASE:
+                        owned.append(prep['outputRouting']['seed'])
                 if case in FLUID_INPUT_CASES:
                     owned.append(prep['fluidInput']['id'])
                 if case in MOVE_WAITING_CASES:
@@ -2160,6 +2233,7 @@ def verify(root, selection, catalog):
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case in PENDING_RETURN_CASES else set()),
             *({'outputBagClient'} if case == MOVE_OUTPUT_BAG_WAITING_CASE else set()),
+            *({'outputRoutingClient'} if case in (*ROUTED_OUTPUT_WAITING_CASES, BODY_ROUTED_CASE) else set()),
             *({'inputReadyPickup'} if case in LATER_INPUT_READY_CASES else {'separatePickup'} if case == ALL_LATER_SEPARATE_PICKUP_CASE else {'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
@@ -2246,7 +2320,7 @@ def verify(root, selection, catalog):
              'Cancellation won: fluid amount and original plank remain unchanged at root; independent reading completes without body replay or automatic PutBack.'))
          if BODY_FLUID_CASE in cases else
          'Neat active cancellation verifies exact inputs, cleared panel, zero recipe effects and a surviving reader; Host correlates started/canceled State receipts. Native stop callback order is covered offline.'
-         if BODY_CASE in cases else
+         if BODY_CASE in cases or BODY_ROUTED_CASE in cases else
          'Neat single-craft active pickup cancellation lets the original borrowed-tool singleton and its Host item transaction finish once. Its paid tool stays at root; the untouched tool and any fluid bottle remain in their exact sources with no dose, craft, output or PutBack. A selected worn output bag retains its exact preference without creating router work, and the independent reader completes.'
          if set(PICKUP_CASES).intersection(cases) else
          'Neat ALL cancels the progressed first pickup from fixed adjacent direct world shelves through the operation header. Its exact original transfer and Host transaction finish once; the second exact tool stays in its world source, the original wait retires without allocating a craft or PutBack, materials stay unspent and the independent reader completes. Both source object slots, coordinates and exact authority endpoints are checked; the first exact deferred container approach resolves once, the second is never allocated, and neither creates physical walking.'

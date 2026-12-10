@@ -20,6 +20,7 @@ HANDCRAFT_SHA256 = 'f00613e1f2fb8b0f2b1297fa5aada0935ef22ecda104243a2f2364ec0c67
 SOURCES = {
     'client/Neat_Crafting/NC_CraftActionPanel.lua': 'd059c49a7f7f3d1dc09b4583ebed2b00ae8667d7155525a27954c667a898f430',
     'client/Neat_Crafting/NC_VanillaInputTransfer.lua': '1a52a453f68d4a7777860c2eee06e4f3dbb574188abcccf1004b980d829d330f',
+    'client/Neat_Crafting/NC_OutputDestination.lua': 'fd0c76e73e73e55e7d68014e8cf653f3eb0f577b2b5824187231ae316b7fb49a',
     'client/Neat_Crafting/NC_ReturnToPlace.lua': '8989f28e0bdebe9f410be546772b681ac49ba25903e7aee0281ea7db96d6f08f',
     'shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua': '0a9eb12be8fc90ecbfee4a4f55edb99c0601f11a10f13fd60eb55162c9fc4088',
 }
@@ -67,6 +68,13 @@ class NeatNativeReturnTests(unittest.TestCase):
 
     def test_actual_transfer_capture_and_completion_worker_own_exact_returns(self):
         self.lua.globals().completionReturns()
+
+    def test_smart_store_keeps_output_when_storage_fills_or_disappears(self):
+        for unavailable in ('full', 'lost'):
+            with self.subTest(unavailable=unavailable):
+                self.setUp()
+                native = self.lua.globals().selectedSource('client/Neat_Crafting/NC_OutputDestination.lua')
+                self.lua.globals().stockSmartStoreFallback(native, unavailable)
 
     def test_explicit_craft_and_transfer_abort_after_pickup_do_not_start_returns(self):
         self.lua.globals().explicitAbort()
@@ -359,6 +367,20 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 with self.subTest(client=client, outcome=outcome):
                     self.setUp()
                     self.lua.globals().adapterMergedPreparation(source, merge, client, False, True, outcome)
+
+    def test_routed_host_stop_selects_one_stock_callback_after_native_receipt(self):
+        client = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit'
+        adapter = (client / 'ActionQueueNeatCraft.lua').read_text()
+        lifecycle = (client / 'ActionQueueLifecycle.lua').read_text()
+        native = (Path(os.environ['PZ_GAME']) / 'media/lua' / HANDCRAFT_SOURCE).read_bytes()
+        self.assertEqual(hashlib.sha256(native).hexdigest(), HANDCRAFT_SHA256)
+        for mode, outcome in (('external', 'completed'), ('ground', 'native-completed'),
+                              ('ground', 'canceled'), ('external', 'rejected'), ('ground', 'unknown')):
+            with self.subTest(mode=mode, outcome=outcome):
+                self.setUp()
+                self.lua.globals().adapterRoutedCraftStop(
+                    adapter, native.decode('utf-8-sig'), lifecycle, mode, outcome,
+                )
 
     def active_craft(self, client):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
