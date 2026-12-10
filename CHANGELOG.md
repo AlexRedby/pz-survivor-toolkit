@@ -51,6 +51,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.127
+
+- Move a waiting single weapon-part installation ahead of independent reading or cancel it before it starts. On completion, the selected part fits its slot and the borrowed screwdriver returns to its bag.
+- Move or cancel a waiting CleanUI carried inventory repair that uses one material with uses left over. A completed repair returns the item and remaining material to their original bags.
+
 ### 0.2.126
 
 - Move a waiting single weapon-part removal ahead of independent reading or cancel it before it starts. When removal completes, the detached part stays in the inventory and the borrowed screwdriver returns to its original bag.
