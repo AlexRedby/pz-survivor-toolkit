@@ -207,14 +207,14 @@ if baseSourceSafe then
  for _,name in ipairs(inheritedNames)do inherited[name]=class[name]or false end
  for _,name in ipairs(optionalNames)do inherited[name]=false;if class[name]~=nil then baseSourceSafe=false end end
 end
-local queueSourceSafe
 adoptBase=function(name,previous,replacement)
  if (name~='begin'and name~='stop')or not bindingsTrusted()or not baseSourceSafe
   or ISBaseTimedAction~=base or base[name]~=replacement or baseMethods[name]~=nil and baseMethods[name]~=previous
   or inherited[name]~=nil and inherited[name]~=previous
-  or not Proof.closure(previous,'ISBaseTimedAction.lua')or not Proof.closure(replacement,'ActionQueue.lua')then return false end
- if queueSourceSafe==nil then queueSourceSafe=Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',4231311363,'PZSurvivorToolkit',true)end
- if not queueSourceSafe then return false end
+  or not Proof.closure(previous,'ISBaseTimedAction.lua')then return false end
+ local lifecycle=Toolkit.ActionQueueLifecycle
+ local reviewed=lifecycle and lifecycle.isReviewedControllerHook
+ if not Proof.closure(reviewed,'ActionQueueLifecycle.lua')or not reviewed(name,replacement)then return false end
  if baseMethods[name]~=nil then baseMethods[name]=replacement end
  if inherited[name]~=nil then inherited[name]=replacement end
  return true
@@ -636,7 +636,7 @@ installObserver=function()
  if witnessSourceTrusted==nil then
   witnessSourceTrusted=Proof.closure(registerObserver,'ActionQueueLifecycle.lua')
    and Proof.closure(captureAck,'ActionQueueAcknowledgements.lua')and Proof.closure(observeAck,'ActionQueueAcknowledgements.lua')
-   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',3988292015,'PZSurvivorToolkit',true)
+   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',1057665145,'PZSurvivorToolkit',true)
    and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',3284420208,'PZSurvivorToolkit',true)
  end
  if not witnessSourceTrusted then bootstrapFailure=bootstrapFailure or 'bootstrap:source';return false end

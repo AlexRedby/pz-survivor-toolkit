@@ -200,6 +200,9 @@ do
  local front=s.f.action(ISReadABook,{item=s.item()})
  local a=s.action(s.item(),true,false);local b=s.action(s.item(),false,false)
  local q=s.f.queue(front,a,b)
+ local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
+ assert(not lifecycle.isReviewedControllerHook('stop',ISBaseTimedAction.begin),
+  'the approved begin callback was accepted for the stop slot')
  local contract=assert(policy.inspect(a))
  assert(contract.edit and contract.moveRequiresProjection and contract.cancelWaiting and not contract.cancelTailOnly,
   'Policy did not use the complete pending Equip source owner')
@@ -209,6 +212,18 @@ do
  assert(cancel.allowed,'pending Equip cancellation before surviving suffix denied: '..tostring(cancel.reason))
  assert(api.cancel(q,a)and #q.queue==2 and q.queue[1]==front and q.queue[2]==b and s.effects()==0,
   'real Queue did not erase only the qualified pending operation')
+end
+-- The real controller is the adoption boundary. Its sibling hook and
+-- unreviewed bytes must not renew an otherwise valid Equip contract.
+do
+ local s=setup('ActionQueue.lua')
+ s.f.project('ActionQueueOperations');s.f.project('ActionQueueDefinitions')
+ local policy=s.f.project('ActionQueuePolicy')
+ s.f.project('ActionQueueLabels');s.f.project('ActionQueue')
+ local action=s.action(s.item(),true,false)
+ assert(not s.owner.inspect(action),'unreviewed controller gained an Equip contract')
+ local contract=assert(policy.inspect(action))
+ assert(contract.cancelTailOnly and not contract.edit,'unreviewed controller bypassed the native fallback')
 end
 -- The full Host policy uses actual private enqueue/started history, then the
 -- real Queue API changes only the unsubmitted order. No effect certificate,

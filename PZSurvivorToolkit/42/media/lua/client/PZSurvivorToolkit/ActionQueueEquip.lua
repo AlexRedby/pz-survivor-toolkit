@@ -57,14 +57,18 @@ bindingsTrusted=function()
   and equal(Toolkit.ActionQueueHandEffects,Effects)and equal(Effects.certify,certify)
   and kind(watch)=='function'and watch()
 end
-local nativeSources,queueSource
+local nativeSources
+local adoptedBase={}
 adoptBase=function(name,previous,replacement)
  if (name~='begin'and name~='stop')or not bindingsTrusted()or not initial or ISBaseTimedAction~=base
   or base[name]~=replacement or baseMethods[name]~=nil and baseMethods[name]~=previous
   or inherited[name]~=nil and inherited[name]~=previous
-  or not closure(previous,'ISBaseTimedAction.lua')or not closure(replacement,'ActionQueue.lua')then return false end
- if queueSource==nil then queueSource=matches('media/lua/client/PZSurvivorToolkit/ActionQueue.lua',4231311363,'PZSurvivorToolkit',true)end
- if not queueSource then return false end
+  or kind(line)~='function'or getFirstLineOfClosure~=line
+  or not closure(previous,'ISBaseTimedAction.lua')or line(previous)~=baseRoles[name]then return false end
+ local lifecycle=Toolkit.ActionQueueLifecycle
+ local reviewed=lifecycle and lifecycle.isReviewedControllerHook
+ if not closure(reviewed,'ActionQueueLifecycle.lua')or not reviewed(name,replacement)then return false end
+ adoptedBase[name]=replacement
  if baseMethods[name]~=nil then baseMethods[name]=replacement end
  if inherited[name]~=nil then inherited[name]=replacement end
  return true
@@ -91,12 +95,12 @@ local function source(action)
  for name,value in each(class)do if kind(value)=='function'and methods[name]~=value then return false end end
  for name,value in each(baseMethods)do
   if base[name]~=value or not(closure(value,'ISBaseTimedAction.lua')and line(value)==baseRoles[name]
-   or name=='stop'and closure(value,'ActionQueue.lua')and line(value)==362)then return false end
+   or adoptedBase[name]==value)then return false end
  end
  for name,value in each(inherited)do
   if (action[name]or false)~=value then return false end
   if value~=false and not(closure(value,'ISBaseTimedAction.lua')and line(value)==baseRoles[name]
-   or name=='begin'and closure(value,'ActionQueue.lua')and line(value)==70)then return false end
+   or adoptedBase[name]==value)then return false end
  end
  for _,slot in array(enums)do if slot.value==nil or slot.owner[slot.name]~=slot.value then return false end end
  if #enums~=4 then return false end

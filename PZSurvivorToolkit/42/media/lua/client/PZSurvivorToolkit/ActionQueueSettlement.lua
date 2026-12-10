@@ -5819,7 +5819,7 @@ function Settlement.discardUnstartedPickups(queue,token,members)
     return true
 end
 
-local explicitEquipmentRole={adler=2938826591,line=176}
+local explicitEquipmentRole={adler=2964376103,line=94}
 local explicitEquipmentMatches=executionProof and executionProof.matches
 local retainingExplicitEquipment=false
 local function explicitPickupCapture(candidate,capture)

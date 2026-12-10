@@ -1053,10 +1053,10 @@ end
 -- pickup/effect receipts and private records are produced by real Settlement
 -- APIs; this does not claim native actor, transport or getter provenance.
 local function retainedFixture(waiting)
-    local role={source=true,line=176,calls=0}
+    local role={source=true,line=94,calls=0}
     local s=preparedFixture(true,function(proof)
         proof.matches=function(path,adler,mod,fresh)
-            check(path=='media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'and adler==2938826591
+            check(path=='media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'and adler==2964376103
                 and mod=='PZSurvivorToolkit'and fresh==true,'explicit getter source role loosened')
             return role.source
         end
@@ -1154,7 +1154,7 @@ for _,mode in ipairs({'foreign-getter','wrong-line','wrong-source','foreign-rece
     local s=retainedFixture();local item=s.group.item;local body=s.group.body
     local receipt=s.receipt
     if mode=='foreign-getter'then PZSurvivorToolkit.ActionQueueTidyIntent.confirmedEquipmentIntent=function()error('foreign intent getter executed')end
-    elseif mode=='wrong-line'then s.role.line=146
+    elseif mode=='wrong-line'then s.role.line=176
     elseif mode=='wrong-source'then s.role.source=false
     elseif mode=='foreign-receipt'then
         local foreign={character=s.actor,toolkitQueueOperation={},action={}}

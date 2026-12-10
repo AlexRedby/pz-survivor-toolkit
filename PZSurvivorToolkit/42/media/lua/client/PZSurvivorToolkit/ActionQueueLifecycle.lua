@@ -570,4 +570,22 @@ if Events and Events.OnMainMenuEnter then
         for queue in pairs(guardedStops) do Lifecycle.clearStop(queue) end
     end)
 end
+local controllerSourceReviewed
+local controllerHookLines = {begin = 70, stop = 403}
+
+-- Authenticate both inherited hooks once against the same reviewed controller.
+-- Consumers still retain the exact approved callback and native predecessor.
+function Lifecycle.isReviewedControllerHook(name, callback)
+    local line = controllerHookLines[name]
+    if not line or type(getFirstLineOfClosure) ~= "function" then return false end
+    local proof = require "PZSurvivorToolkit/SourceProof"
+    if not proof or not proof.closure(callback, "ActionQueue.lua")
+        or getFirstLineOfClosure(callback) ~= line then return false end
+    if controllerSourceReviewed == nil then
+        controllerSourceReviewed = proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueue.lua",
+            62195162, "PZSurvivorToolkit", true)
+    end
+    return controllerSourceReviewed
+end
+
 return Lifecycle

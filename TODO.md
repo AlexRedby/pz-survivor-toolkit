@@ -6,12 +6,9 @@
 
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
 
-- [ ] Diagnose the B42.22.2 `wring-return` source-fixture failure in `test_action_queue_restoration_composition.lua` on `4a8352c1`. With the reference P4 2.0.8 inputs, the fixture finds no earned optional return between wringing and the independent tail. Trace eligibility and placement while preserving the exact order assertion. The separate `test_action_queue_wring.lua` prepared carried-body case also receives no contract from `s.adapter.inspect(body)` on B42.22.2 and unchanged main `ecf023c7`. Check the fixture binding and native contract before relying on this case as edit coverage.
-
 # Next queue deliveries
 
-- [ ] Qualify live-scope retirement for cancelled members with no borrowing link, such as an ordinary root equipment write sharing a P4 scope with a later prepared group. The cancelled task can still conservatively block that later edit until the scope retires. Prove its exact never-started owner and complete scope membership using a cheap lifecycle contract; do not infer retirement from a public cancelled flag or add a persistent actor/scope cache.
-- [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
+- [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip to actual fetch/use/return groups through shared identity, dependency and cleanup ownership; remove the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Requalify the `magazine-unload/equip-edit` live cases with Toolkit settlement and the current P4-free selection. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.
 
 # Shared queue resources and container capacity
@@ -31,8 +28,6 @@ Implementation and migration are conditional on the performance gate in [the des
 - [ ] Retire the legacy queue-capacity algorithm only after all applicable consumers have verified contracts, matching queue-off/on SP/Host controls and performance qualification. Recheck shipped component versions against main and record delivered behavior before release; do not install into the user's game automatically.
 
 # Queue edit and performance qualification
-
-- [ ] Reconcile the pending Equip integration fixture on B42.22.2. In `test_action_queue_equip.lua` the Policy case receives the fallback `cancelTailOnly` contract after loading the queue modules and fails its complete-owner assertion on the unchanged baseline. Establish whether the fixture or the source gate is stale before extending pending equip edit coverage.
 
 - [ ] Reconcile the separate shelf-book decision benchmark on B42.22.2: with P4 absent, the real `world.move-volume` gesture succeeded but the synthetic 32-member panel sample reported `Toolkit32 intended edit denied`. Check the specific rejected decision and whether its fixture meets the current capacity contract before using that sample for timing. The book restoration profile verifies gameplay separately.
 
