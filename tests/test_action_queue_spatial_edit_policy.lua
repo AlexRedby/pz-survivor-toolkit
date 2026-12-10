@@ -801,6 +801,19 @@ do
         assert(not policy.evaluateMove(q,returning,volume,true).allowed,'submitted Host return became movable')
         isClient=function()return false end
         assert(q.queue[1]==returning and q.queue[2]==reader and q.queue[3]==preparation and q.queue[4]==volume)
+
+        q=f.queue(returning)
+        queued(tv,'ToggleOnOff',true)
+        ISTimedActionQueue.add(reader)
+        local channel=queued(tv,'SetChannel',220)
+        tvData.on=true
+        assert(not policy.evaluateMove(q,returning,channel,true).allowed,
+            'power off must invalidate a later channel change even across independent reading')
+        tvData.on=false
+        local switched=policy.evaluateMove(q,returning,channel,true)
+        assert(switched.allowed and switched.mode=='defer-neat-putback' and switched.spatialValidated,
+            'stationary power on, reading and channel change must share one admitted suffix')
+        tvData.on=true
         actor.inventory,SkillBook=inventory,skills
         returning=nil
     end

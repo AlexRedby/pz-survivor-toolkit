@@ -1,7 +1,9 @@
 local M={}
 local Placement=require 'QueueNeatPlacement'
+local World=require 'QueueNeatWorldSource'
 local run
-function M.isMoveCase(case)return case=='neat-move-active-return'or case=='neat-move-active-return-tail'or Placement.activeMovingCase(case)end
+function M.isFixedCase(case)return case=='neat-move-active-fixed-world-tool'end
+function M.isMoveCase(case)return M.isFixedCase(case)or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or Placement.activeMovingCase(case)end
 function M.isCase(case)return case=='neat-keep-tool-return'or M.isMoveCase(case)or Placement.activeCase(case)end
 function M.reset()run=nil end
 local function boundary()return {starts=0,performBegin=0,performFinish=0,stopBegin=0,stopFinish=0,succeeded=true}end
@@ -14,8 +16,14 @@ function M.start(player,state,ids,owner)
   if isClient()then proof.outcomeTrace={}end
  end
  run={player=player,state=state,ids=ids,owner=owner,proof=proof,records={},moving=M.isMoveCase(ids.case),placed=Placement.activeCase(ids.case)}
+ if M.isFixedCase(ids.case)then
+  run.fixedSquare=player:getCurrentSquare()
+  proof.position={sameTile=true,walkingStarts=0}
+ end
  for i,meta in ipairs(ids.toolMeta)do
-  proof.transfers[i]={id=meta.id,bag=ids.bags[i],pickup=boundary(),putback=boundary()}
+  local transfer={id=meta.id,pickup=boundary(),putback=boundary()}
+  if run.fixedSquare then transfer.storage=ids.worldSources[i]else transfer.bag=ids.bags[i]end
+  proof.transfers[i]=transfer
  end
 end
 local function record(action)
@@ -23,15 +31,18 @@ local function record(action)
  local existing=run.records[action];if existing then return existing end
  if(action.Type~='ISInventoryTransferAction'and not(run.placed and action.Type=='NC_ReturnPlacedItemAction'))or not action.item then return end
  for i,meta in ipairs(run.ids.toolMeta)do if meta.id==action.item:getID()then
-  local root=run.state.root;local bag=assert(root:getItemById(run.ids.bags[i])):getItemContainer()
-  local source=run.placed and i==1 and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or bag
+  local root=run.state.root
+  local destination=run.fixedSquare and assert(World.fixed(run.ids.worldSources[i],run.player))
+   or assert(root:getItemById(run.ids.bags[i])):getItemContainer()
+  local source=run.placed and i==1 and ISInventoryPage.GetFloorContainer(run.player:getPlayerNum())or destination
   local role=run.placed and i==1 and action.Type=='NC_ReturnPlacedItemAction'and 'putback'
    or action.srcContainer==source and action.destContainer==root and 'pickup'
-   or action.srcContainer==root and action.destContainer==bag and 'putback'
+   or action.srcContainer==root and action.destContainer==destination and 'putback'
   assert(role,'Neat keep transfer escaped exact former endpoints')
   local trace=run.proof.transfers[i][role]
   if trace.seen and run.moving and role=='putback'and run.firstAction and meta.id==run.proof.first.id then
-   assert(not isClient()and action~=run.firstAction and trace.stopFinish==1 and trace.performBegin==0,
+   assert((not isClient()or run.placed and PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)=='canceled')
+    and action~=run.firstAction and trace.stopFinish==1 and trace.performBegin==0,
     'Neat move retried an unsafe or already performed native return')
    local entry=run.proof.transfers[i]
    assert(not entry.redispatch,'Neat move redispatched the stock return more than once')
@@ -43,31 +54,51 @@ local function record(action)
   end
   assert(not trace.seen,'Neat keep transfer was recreated or retried')
   trace.seen=true
-  existing={trace=trace,role=role,id=meta.id,bag=run.ids.bags[i],action=action,
+  existing={trace=trace,role=role,id=meta.id,bag=not run.fixedSquare and run.ids.bags[i]or nil,
+   storage=run.fixedSquare and run.ids.worldSources[i]or nil,action=action,
    redispatch=trace==run.proof.transfers[i].redispatch}
   run.records[action]=existing
   return existing
  end end
 end
 function M.isPlacedRedispatch(prior,action)
- if not run or not run.placed or not run.moving or isClient()or run.firstAction~=prior then return false end
+ if not run or not run.placed or not run.moving or run.firstAction~=prior then return false end
  local entry=record(action)
  return entry and entry.redispatch==true
 end
 function M.serverState(value)
  if not run or not run.placed or not isClient()or value.kind~='NC_ReturnPlacedItemAction'then return false end
  local action=run.firstAction or ISTimedActionQueue.getTimedActionQueue(run.player).current
+ local redispatch
+ if action and value.transaction~=action.toolkitNativeTransaction then
+  for candidate,entry in pairs(run.records)do
+   if entry.redispatch and candidate.toolkitNativeTransaction==value.transaction then action=candidate;redispatch=true;break end
+  end
+ end
  if not action or action.Type~='NC_ReturnPlacedItemAction'or action.item:getID()~=run.ids.placement.id
   or value.player~=run.ids.playerId or value.transaction~=action.toolkitNativeTransaction
   or value.kind~=action.toolkitNativeKind then return false end
  local row={protocol=value.protocol,player=value.player,transaction=value.transaction,kind=value.kind,
   token=value.token,state=value.state}
- run.proof.outcomeTrace[#run.proof.outcomeTrace+1]=row
+ local trace=run.proof.outcomeTrace
+ if redispatch then
+  assert(PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)=='canceled',
+   'Neat Host redispatch preceded its authoritative cancellation')
+  run.proof.redispatchStates=run.proof.redispatchStates or {};trace=run.proof.redispatchStates
+ end
+ trace[#trace+1]=row
  print('[CRAFT_UI_TEST] PLACED_OUTCOME '..require('QueueHealthEvents').encode({case=run.ids.case,receipt=row}))
  return true
 end
 function M.event(action,stage,succeeded)
  if not run then return end
+ if run.fixedSquare then
+  local position=run.proof.position
+  position.sameTile=position.sameTile and run.player:getCurrentSquare()==run.fixedSquare
+  if stage=='starts'and(action.Type=='ISWalkToTimedAction'or action.Type=='ISPathFindAction'or action.Type=='ISWalkToTimedActionF')then
+   position.walkingStarts=position.walkingStarts+1
+  end
+ end
  if run.volume then
   local proof=run.proof.volume
   proof.sameTile=proof.sameTile and run.player:getSquare()==run.volumeSquare
@@ -165,8 +196,10 @@ local function drag(q,action,reader)
  end
  assert(panel,'Neat move queue panel unavailable');panel:update()
  panel.expanded[action.toolkitQueueOperation]=true;panel.expanded[reader.toolkitQueueOperation]=true;panel:update()
- local decision=Toolkit.ActionQueuePolicy.previewMove(q,action,reader,true)
- assert((decision.reason==nil)==not isClient(),
+ local beforeReader=isClient()and run.placed and not Placement.deferredCase(run.ids.case)
+ local refused=isClient()and(not run.placed or beforeReader)
+ local decision=Toolkit.ActionQueuePolicy.previewMove(q,action,reader,not beforeReader)
+ assert((decision.reason==nil)==not refused,
   'Neat move exact drop preview differs from native transaction safety: '..tostring(decision.reason))
  local list=panel.list;local source,sourceIndex,target,targetIndex
  for i,row in ipairs(list.items)do
@@ -182,16 +215,16 @@ local function drag(q,action,reader)
  list:onMouseDown(x,y)
  local captured=list.dragAction==action
  assert(not list.dragPendingReturn and not list.pressedOperation,'Neat move captured another edit authority')
- y=list:topOfItem(targetIndex)+target.height-2
- assert(list:rowUnderMouse(x,y)==target,'Neat move last reader lower-half geometry differs')
+ y=list:topOfItem(targetIndex)+(beforeReader and 2 or target.height-2)
+ assert(list:rowUnderMouse(x,y)==target,'Neat move last reader drop geometry differs')
  list:onMouseMove(0,y-list:topOfItem(sourceIndex))
- local drop=captured and list.dragging and list.dropTarget==reader and list.dropAfter==true
- if captured then assert(drop,'Neat move did not capture the lower half of the exact last reader')end
+ local drop=captured and list.dragging and list.dropTarget==reader and list.dropAfter==not beforeReader
+ if captured then assert(drop,'Neat move did not capture the exact last-reader drop position')end
  list:onMouseUp(x,y)
  local accepted=drop and(q.toolkitCancel==action or run.records[action].trace.stopBegin==1)
  list.getMouseX,list.getMouseY=getX,getY
- return {source='ActionQueuePanel.row',header=false,target=run.volume and'last-operation'or'last-reader',after=true,
-  pressCaptured=captured,releaseAccepted=accepted==true,rejected=not captured}
+ return {source='ActionQueuePanel.row',header=false,target=run.volume and'last-operation'or'last-reader',after=not beforeReader,
+  pressCaptured=captured,releaseAccepted=accepted==true,rejected=not accepted}
 end
 function M.tick(q,actions,boundaries)
  if not run then return end
@@ -204,7 +237,7 @@ function M.tick(q,actions,boundaries)
  end
  if current then record(current)end
  if proof.click or proof.move then
-  if not isClient()or run.placed and not run.moving then
+  if not isClient()or run.placed and(not run.moving or Placement.deferredCase(run.ids.case))then
    proof.nativeRemoved=not run.player:getCharacterActions():contains(run.firstNative) and q:indexOf(run.firstAction)==-1
   end
   return run.reader
@@ -266,13 +299,18 @@ function M.tick(q,actions,boundaries)
    proof.placedRow.nativeDuration=duration
   end
  end
- proof.first={id=r.id,bag=r.bag};proof.transaction=transaction;proof.progress=current:getJobDelta()
+ proof.first={id=r.id,bag=r.bag,storage=r.storage};proof.transaction=transaction;proof.progress=current:getJobDelta()
  run.firstAction,run.firstNative=current,current.action
  run.firstJob,run.firstEntry=job,job.pending.entry
  proof.currentNative=true;proof.beforePerform=true;proof.bodyPaid=true;proof.outputId=outputs[1]
  local native=current.action;local token=current.toolkitQueueOperation
  local before=#q.queue
- ISInventoryPaneContextMenu.onLiteratureItems({run.state.book},run.player:getPlayerNum())
+ local book=run.state.book
+ -- The Host client remembers skill-book pages by FullType across cases.
+ -- Reset the disposable actor at native admission, as on the server fixture.
+ local pages=book:getNumberOfPages()-1
+ book:setAlreadyReadPages(pages);run.player:setAlreadyReadPages(book:getFullType(),pages)
+ ISInventoryPaneContextMenu.onLiteratureItems({book},run.player:getPlayerNum())
  assert(#q.queue==before+1,'Neat keep native literature producer added unexpected actions')
  run.reader=q.queue[#q.queue]
  assert(run.reader.Type=='ISReadABook'and run.reader.item==run.state.book
@@ -337,8 +375,8 @@ function M.tick(q,actions,boundaries)
   assert(proof.volume.pendingRetained,'Neat tail move disturbed the pending TV operation')
  end
  local gesture=proof.move or proof.click
- if isClient()and(not run.placed or run.moving)then
-  assert(not gesture.pressCaptured and gesture.rejected and not gesture.releaseAccepted,
+ if isClient()and(not run.placed or run.moving and not Placement.deferredCase(run.ids.case))then
+  assert(gesture.pressCaptured==(run.placed and run.moving)and gesture.rejected and not gesture.releaseAccepted,
    'Neat keep submitted Host transfer cancellation was admitted')
   proof.nativeContinued=q.current==current and current.action==native and current:isStarted()
   assert(proof.nativeContinued,'Neat keep refused Host click disturbed native transaction')
@@ -399,7 +437,8 @@ function M.finish()
     sibling={id=item:getID(),bag=bag:getID(),root=true,origin={version=origin.version,kind=origin.kind,bagId=origin.bagId},
      resolvedOriginal=true,noNative=true}}
   end
-  if not isClient()then
+  if not isClient()or run.placed and Placement.deferredCase(run.ids.case)and
+   PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)=='canceled'then
    assert(proof.redispatch and proof.redispatch.sameJob and proof.redispatch.sameEntry
     and proof.redispatch.freshAction and proof.redispatch.freshNative and proof.redispatch.readerCompleted
     and(not run.volume or proof.redispatch.volumeCompleted),
@@ -409,7 +448,7 @@ function M.finish()
  if run.placed then
   if isClient()then
    local status=PZSurvivorToolkit.ActionQueueAcknowledgements.observe(run.firstAction,run.ack)
-   assert(status=='completed'or not run.moving and status=='canceled','Neat placed return lacks an exact native terminal outcome: '..tostring(status))
+   assert(status=='completed'or(not run.moving or Placement.deferredCase(run.ids.case))and status=='canceled','Neat placed return lacks an exact native terminal outcome: '..tostring(status))
    run.proof.serverOutcome=status
   end
   local q=ISTimedActionQueue.getTimedActionQueue(run.player)

@@ -2593,31 +2593,35 @@ local function stableWaitingCrossing(action, context)
     return not data or not (data.learnedRecipe or data.literatureTitle or data.printMedia)
 end
 
-spatialEdits.waitingCraftTVModes = {SetVolume = true, SetChannel = true, ToggleOnOff = true}
-spatialEdits.putBackTVModes = {SetVolume = true}
+function Policy.isIndependentSkillReader(action)
+    return stableWaitingCrossing(action, {contracts = {}, items = {}})
+end
+
+spatialEdits.stationaryTVModes = {SetVolume = true, SetChannel = true, ToggleOnOff = true}
+
+function spatialEdits.validDeviceEdits(edits)
+    return #edits == 0 or (EditModel and Toolkit.ActionQueueEditModel == EditModel
+        and Proof.closure(EditModel.evaluate, "ActionQueueEditModel.lua")
+        and EditModel.evaluate(edits).status == "allowed")
+end
 
 -- Neither a waiting ordinary craft nor a native skill reader changes the
 -- prerequisites of these fixed TV controls.
-function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
+function spatialEdits.waitingDeviceGap(queue, first, last, context, collected)
     if first > last then return true end
     if #queue.queue > spatialEdits.maxMembers or not targetCheckersUnchanged()
         or not spatialEdits.radioInspectorCurrent() then return false end
     local members, i = queue.queue, first
-    local deviceEdits = modes.ToggleOnOff and {}
+    local deviceEdits = collected or {}
     while i <= last do
         local a, b = Operations.bounds(queue, members[i])
         if a ~= i or b > last or b > i + 1 then return false end
         local action = members[b]
         if action.character ~= queue.character or action.Type ~= "ISRadioAction"
-            or not modes[action.mode] or not instanceof(action.device, "IsoTelevision") then return false end
+            or not spatialEdits.stationaryTVModes[action.mode] or not instanceof(action.device, "IsoTelevision") then return false end
         local contract, source = inspect(action, context)
         if source ~= "native.ISRadioAction" or not spatialEdits.deviceOnly(contract) then return false end
-        if deviceEdits then
-            deviceEdits[#deviceEdits + 1] = {action = action, edit = contract.edit}
-        else
-            local facts = contract.edit.resources[1].facts
-            if facts.on ~= true or facts.powered ~= true then return false end
-        end
+        deviceEdits[#deviceEdits + 1] = {action = action, edit = contract.edit}
         if b ~= i then
             -- The menu can queue a deferred walk even beside the TV. Accept
             -- its original pair only with the common no-movement lease.
@@ -2634,16 +2638,14 @@ function spatialEdits.waitingDeviceGap(queue, first, last, context, modes)
         end
         i = b + 1
     end
-    -- Moving the reading or craft keeps the gap's controls in this order.
-    return not deviceEdits or (Toolkit.ActionQueueEditModel == EditModel
-        and Proof.closure(EditModel.evaluate, "ActionQueueEditModel.lua")
-        and EditModel.evaluate(deviceEdits).status == "allowed")
+    -- Evaluate the controls in their original order, including across readers.
+    return collected ~= nil or spatialEdits.validDeviceEdits(deviceEdits)
 end
 
 -- Stock PutBack re-admits only at idle. Bound the exact crossed suffix to
 -- skill reading and device-only operations with the existing stationary proof.
 local function canDeferPutBackPastTail(queue, action, context)
-    local list, seen = queue.queue, {}
+    local list, seen, deviceEdits = queue.queue, {}, {}
     local activeToken = action.toolkitQueueOperation
     if activeToken then seen[activeToken] = true end
     local first = 2
@@ -2663,10 +2665,10 @@ local function canDeferPutBackPastTail(queue, action, context)
                 or member.retriggerLastAction then return false end
         end
         if not (first == last and stableWaitingCrossing(list[first], context))
-            and not spatialEdits.waitingDeviceGap(queue, first, last, context, spatialEdits.putBackTVModes) then return false end
+            and not spatialEdits.waitingDeviceGap(queue, first, last, context, deviceEdits) then return false end
         first = last + 1
     end
-    return true
+    return spatialEdits.validDeviceEdits(deviceEdits)
 end
 
 local waitingReturnTailIndependent
@@ -2675,7 +2677,7 @@ local function stableWaitingPreemption(queue, first, last, context, demote)
     if contract and contract.waitingOnlyMove then return false end
     local _, readingLast = Operations.bounds(queue, queue.current)
     if (readingLast ~= 1 and readingLast ~= 2) or first <= readingLast
-        or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context, spatialEdits.waitingCraftTVModes) then
+        or not spatialEdits.waitingDeviceGap(queue, readingLast + 1, first - 1, context) then
         return false
     end
     local groupFirst, groupLast = Operations.bounds(queue, queue.queue[first])

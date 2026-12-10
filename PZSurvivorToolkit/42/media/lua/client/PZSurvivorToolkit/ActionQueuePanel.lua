@@ -97,8 +97,7 @@ local function pendingTarget(source, target)
     local first, last = source, target
     if source.entryIndex > target.entryIndex then first, last = target, source end
     local count = last.placementsBefore - first.placementsBefore + (last.placed and 1 or 0)
-    return count == 0 or count == 1 and (source.placed
-        or target.placed and math.abs(source.entryIndex - target.entryIndex) == 1)
+    return count == 0 or source.placed or count == last.entryIndex - first.entryIndex
 end
 
 local function liveRow(queue, row)

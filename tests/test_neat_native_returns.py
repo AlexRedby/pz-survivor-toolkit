@@ -138,6 +138,9 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         for outcome in ('canceled', 'completed', 'rejected', 'unknown'):
             with self.subTest(outcome=outcome):
                 self.setUp()
+                self.lua.globals().neatAcknowledgementsSource = (
+                    ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua'
+                ).read_text()
                 self.lua.globals().adapterStopMaterializedPlacement(source, outcome)
 
     def test_deferred_placement_rechecks_the_exact_stock_entry_and_floor(self):
@@ -146,6 +149,23 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             with self.subTest(floor=floor):
                 self.setUp()
                 self.lua.globals().adapterStopMaterializedPlacement(source, None, floor)
+
+    def test_host_deferred_placement_uses_sealed_outcomes_before_stock_redispatch(self):
+        source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()
+        for outcome in ('canceled', 'completed', 'rejected', 'unknown'):
+            with self.subTest(outcome=outcome):
+                self.setUp()
+                self.lua.globals().neatAcknowledgementsSource = (
+                    ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua'
+                ).read_text()
+                self.lua.globals().adapterStopMaterializedPlacement(source, outcome, 'available')
+
+    def test_fixed_furniture_putback_preserves_the_original_shelf_and_capacity(self):
+        source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                self.setUp()
+                self.lua.globals().adapterStopMaterializedPutBack(source, moved, True)
 
     def test_exact_deferred_putback_survives_captured_tail_but_unrelated_activity_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
@@ -187,6 +207,14 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
                 self.setUp()
                 self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', let_continue, 'Fluid')
 
+    def test_routed_output_waits_for_the_exact_reader_before_returning_tools(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterRoutedReturnDeferral(source.read_text())
+
+    def test_waiting_routed_output_move_requires_the_exact_worn_bag_and_space(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterWaitingRoutedBagMove(source.read_text())
+
     def test_exact_carried_fluid_move_requires_the_original_waiting_allocation(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingFluidMove(source.read_text())
@@ -194,6 +222,25 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     def test_other_consume_from_item_resources_remain_protected(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterWaitingCancelOnly(source.read_text(), 'inventory', False, 'Energy')
+
+    def test_fixed_world_waiting_move_preserves_storage_identity_and_no_walk(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterWaitingFixedWorldMove(source.read_text())
+
+    def test_cancel_started_fixed_fluid_body_preserves_unspent_fluid(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for client in (False, True):
+            with self.subTest(client=client):
+                self.setUp()
+                self.lua.globals().adapterCancelStartedFluidBody(source.read_text(), client)
+
+    def test_cancel_routed_or_fluid_preparation_after_the_exact_pickup_settles(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        for mode, fluid in (('inventory', True), ('bag', False)):
+            for client in (False, True):
+                with self.subTest(mode=mode, client=client):
+                    self.setUp()
+                    self.lua.globals().adapterFinishSpecialPickup(source.read_text(), mode, fluid, client)
 
     def test_started_waiting_only_preparation_keeps_stock_pickup_cleanup(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

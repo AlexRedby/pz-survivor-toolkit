@@ -20,15 +20,23 @@ ACTIVE_PLACED_KEEP_CASES = (ACTIVE_PLACED_KEEP_CASE, ACTIVE_PLACED_SLOW_KEEP_CAS
 KEEP_RETURN_CASES = (KEEP_RETURN_CASE, *ACTIVE_PLACED_KEEP_CASES)
 ACTIVE_RETURN_MOVE_CASE = 'neat-move-active-return'
 ACTIVE_RETURN_TAIL_CASE = 'neat-move-active-return-tail'
+ACTIVE_FIXED_RETURN_CASE = 'neat-move-active-fixed-world-tool'
 ACTIVE_PLACED_MOVE_CASE = 'neat-move-active-placed-tool'
-ACTIVE_PLACED_CASES = (*ACTIVE_PLACED_KEEP_CASES, ACTIVE_PLACED_MOVE_CASE)
-ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE, ACTIVE_PLACED_MOVE_CASE]
+ACTIVE_PLACED_DEFER_CASE = 'neat-defer-active-placed-tool'
+ACTIVE_PLACED_MOVE_CASES = (ACTIVE_PLACED_MOVE_CASE, ACTIVE_PLACED_DEFER_CASE)
+ACTIVE_PLACED_CASES = (*ACTIVE_PLACED_KEEP_CASES, *ACTIVE_PLACED_MOVE_CASES)
+ACTIVE_RETURN_MOVE_CASES = [ACTIVE_RETURN_MOVE_CASE, ACTIVE_RETURN_TAIL_CASE, ACTIVE_FIXED_RETURN_CASE, *ACTIVE_PLACED_MOVE_CASES]
 PENDING_RETURN_CASE = 'neat-edit-pending-returns'
 PENDING_PLACED_KEEP_CASE = 'neat-keep-pending-placed-tool'
 PENDING_PLACED_MOVE_CASE = 'neat-move-pending-placed-tool'
 PENDING_RETURN_CASES = (PENDING_RETURN_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE)
 PICKUP_CASE = 'neat-cancel-pickup'
+OUTPUT_BAG_PICKUP_CASE = 'neat-cancel-pickup-output-bag'
+FLUID_PICKUP_CASE = 'neat-cancel-pickup-fluid'
+PICKUP_CASES = (PICKUP_CASE, OUTPUT_BAG_PICKUP_CASE, FLUID_PICKUP_CASE)
 BODY_CASE = 'neat-cancel-body'
+BODY_FLUID_CASE = 'neat-cancel-body-fluid'
+BODY_CASES = (BODY_CASE, BODY_FLUID_CASE)
 WAITING_CASE = 'neat-cancel-waiting'
 OUTPUT_BAG_WAITING_CASE = 'neat-cancel-waiting-output-bag'
 FLUID_WAITING_CASE = 'neat-cancel-waiting-fluid'
@@ -60,8 +68,12 @@ BATCH_AFTER_CASES = (BATCH_AFTER_CASE, *BATCH_LATER_CASES)
 BATCH_CANCEL_CASES = [BATCH_WAITING_CASE, *BATCH_AFTER_CASES, *ALL_PREPARATION_CASES]
 MOVE_WAITING_CASE = 'neat-move-waiting'
 MOVE_FLUID_WAITING_CASE = 'neat-move-waiting-fluid'
-MOVE_WAITING_CASES = (MOVE_WAITING_CASE, MOVE_FLUID_WAITING_CASE)
+MOVE_OUTPUT_BAG_WAITING_CASE = 'neat-move-waiting-output-bag'
+MOVE_PLACED_WAITING_CASE = 'neat-move-waiting-placed-tool'
+MOVE_WORLD_WAITING_CASE = 'neat-move-waiting-world-tools'
+MOVE_WAITING_CASES = (MOVE_WAITING_CASE, MOVE_FLUID_WAITING_CASE, MOVE_OUTPUT_BAG_WAITING_CASE, MOVE_PLACED_WAITING_CASE, MOVE_WORLD_WAITING_CASE)
 FLUID_WAITING_CASES = (FLUID_WAITING_CASE, MOVE_FLUID_WAITING_CASE)
+FLUID_INPUT_CASES = (*FLUID_WAITING_CASES, FLUID_PICKUP_CASE, BODY_FLUID_CASE)
 BEFORE_READING_CASE = 'neat-before-reading'
 SHELF_READING_CASES = ['neat-before-reading-shelf', 'neat-before-reading-shelf-full', 'neat-before-reading-shelf-unavailable']
 VOLUME_READING_CASE = 'neat-before-reading-shelf-volume'
@@ -71,12 +83,12 @@ CHANNEL_READING_CASES = (CHANNEL_READING_CASE, POWER_CHANNEL_READING_CASE)
 WORN_BAG_READING_CASE = 'neat-before-reading-worn-bag'
 BORROWED_READING_CASES = [*SHELF_READING_CASES, WORN_BAG_READING_CASE, VOLUME_READING_CASE, *CHANNEL_READING_CASES]
 BEFORE_READING_CASES = [BEFORE_READING_CASE, *BORROWED_READING_CASES]
-PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, *MOVE_WAITING_CASES, *BEFORE_READING_CASES, PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
+PREPARATION_CASES = [PREPARATION_COMPLETE, *KEEP_RETURN_CASES, *ACTIVE_RETURN_MOVE_CASES, *PENDING_RETURN_CASES, *MOVE_WAITING_CASES, *BEFORE_READING_CASES, PREPARATION_CASE, *PICKUP_CASES, *BODY_CASES, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES, *MERGED_PICKUP_CASES]
 CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-active', 'cook-cancel-active']
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
-FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES]
+FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, *PICKUP_CASES, *BODY_CASES, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES]
 EVOLVED_CASE = 'cook-evolved-return'
 STRICT_EVOLVED_CASE = 'cook-evolved-strict'
 WATER_CASES = ['cook-water-soup', 'cook-water-stew', 'cook-water-soup-world', 'cook-water-stew-beans', 'cook-water-stew-floor-plus']
@@ -111,9 +123,11 @@ def _receipt_keys(case, cancel_pending=False):
     if case in EVOLVED_CASES:
         return EVOLVED_RECEIPT_KEYS
     return (RECEIPT_KEYS | (FAILURE_RECEIPT_KEYS if case in FAILURE_CASES else set())
-            | ({'fluidInput'} if case in FLUID_WAITING_CASES else set())
-            | ({'placement'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set())
-            | ({'worldSources'} if case == ALL_WORLD_PICKUP_CASE else set())
+            | ({'fluidInput'} if case in FLUID_INPUT_CASES else set())
+            | ({'bodyOutcome','bodyReturned'} if case == BODY_FLUID_CASE else set())
+            | ({'outputBag'} if case in (MOVE_OUTPUT_BAG_WAITING_CASE, OUTPUT_BAG_PICKUP_CASE) else set())
+            | ({'placement'} if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set())
+            | ({'worldSources'} if case in (ALL_WORLD_PICKUP_CASE, MOVE_WORLD_WAITING_CASE, ACTIVE_FIXED_RETURN_CASE) else set())
             | ({'activeBookId', 'activeRead'} if case in MOVE_WAITING_CASES else set())
             | ({'bookPages', 'characterPages'} if case in BEFORE_READING_CASES else set())
             | ({'shelfResult'} if case in BORROWED_READING_CASES else set())
@@ -337,7 +351,7 @@ def sources(project, selection):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     craft.stage_common(project, output, game, jdk, selection, locations, runtime)
-    if set((*ALL_CASES, *FLUID_WAITING_CASES)).intersection(selection['cases']):
+    if set((*ALL_CASES, *FLUID_INPUT_CASES)).intersection(selection['cases']):
         for role in runtime['roles'].values():
             shutil.copytree(Path(project) / 'tests/native_queue/craft-ui/scripts',
                             Path(role['cache']) / 'mods/ActionQueueTest/42/media/scripts', dirs_exist_ok=True)
@@ -377,7 +391,7 @@ def _prepared_valid(prep, case):
         extra.add('playerId')
         if type(prep.get('playerId')) is not int:
             return False
-    if case in FLUID_WAITING_CASES:
+    if case in FLUID_INPUT_CASES:
         extra.add('fluidInput')
         fluid = prep.get('fluidInput')
         if (type(fluid) is not dict or set(fluid) != {'id', 'kind', 'bag', 'amount', 'capacity', 'pureRubbingAlcohol'}
@@ -385,9 +399,9 @@ def _prepared_valid(prep, case):
                 or type(prep.get('bags')) is not list or not prep['bags'] or fluid['bag'] != prep['bags'][0]
                 or not craft._matches(fluid, dict(kind='Base.Disinfectant', amount=.5, capacity=.5, pureRubbingAlcohol=True))):
             return False
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
+    if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
         extra.add('placement')
-    if case == ALL_WORLD_PICKUP_CASE:
+    if case in (ALL_WORLD_PICKUP_CASE, MOVE_WORLD_WAITING_CASE, ACTIVE_FIXED_RETURN_CASE):
         extra.add('worldSources')
         if not _world_sources(prep.get('worldSources'), prep.get('toolMeta')):
             return False
@@ -453,7 +467,7 @@ def _prepared_valid(prep, case):
             return False
         tools.append(meta['id'])
     spares = []
-    if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
+    if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES):
         placed = prep.get('placement')
         recovery = case == 'neat-placed-recovery'
         if (type(placed) is not dict or set(placed) != ({'id', 'pose', 'ballast'} if recovery else {'id', 'pose', 'timing'} if case == ACTIVE_PLACED_SLOW_KEEP_CASE else {'id', 'pose'})
@@ -476,7 +490,7 @@ def _prepared_valid(prep, case):
     return craft._ids(prep['materials'] + prep['bags'] + tools + [prep.get('book')]
                       + prep['baselineOutputIds'] + spares + ([prep['activeBook']] if case in MOVE_WAITING_CASES else [])
                                                        + ([prep['shelf']['tail']] if case in BORROWED_READING_CASES else [])
-                                                       + ([prep['fluidInput']['id']] if case in FLUID_WAITING_CASES else []))
+                                                       + ([prep['fluidInput']['id']] if case in FLUID_INPUT_CASES else []))
 
 
 def _pose_matches(actual, expected):
@@ -730,7 +744,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
         return _merged_case(selection, row, prep, receipt), None
     if case in EVOLVED_CASES:
         return _evolved_case(selection, row, prep, receipt)
-    if case in (PREPARATION_CASE, PICKUP_CASE, BODY_CASE, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, BATCH_WAITING_CASE, *ALL_PREPARATION_CASES):
+    if case in (PREPARATION_CASE, *PICKUP_CASES, *BODY_CASES, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, BATCH_WAITING_CASE, *ALL_PREPARATION_CASES):
         return _preparation_case(selection, row, prep, receipt, case)
     if case in BATCH_AFTER_CASES:
         return _batch_after_case(selection, row, prep, receipt, case)
@@ -815,7 +829,7 @@ def _case(selection, case, row, prep, receipt, removal=None):
             issues.extend(_kept_placement(row, prep))
     elif preparation_complete:
         issues.extend(_completed_preparation(row, tools))
-    placed = case in (*PLACED_CASES, PENDING_PLACED_MOVE_CASE, ACTIVE_PLACED_MOVE_CASE) or active_placed_completed
+    placed = case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_MOVE_CASES) or active_placed_completed
     if placed:
         issues.extend(_placement_issues(case, row, prep))
     if case in AUTO_CASES and not craft._same(row.get('automaticToolIds'), [sorted(tools)] * count):
@@ -985,34 +999,45 @@ def _kept_return(selection, row, prep):
     if type(proof) is not dict:
         return ['Neat materialized PutBack edit evidence missing']
     first = proof.get('first')
-    endpoints = {tool['id']: bag for tool, bag in zip(prep['toolMeta'], prep['bags'])}
-    if (type(first) is not dict or set(first) != {'id', 'bag'} or type(first.get('id')) is not int
-            or first['id'] not in endpoints or not craft._same(first.get('bag'), endpoints[first['id']])):
+    fixed = prep['case'] == ACTIVE_FIXED_RETURN_CASE
+    endpoint_key = 'storage' if fixed else 'bag'
+    destinations = prep['worldSources'] if fixed else prep['bags']
+    endpoints = {tool['id']: destination for tool, destination in zip(prep['toolMeta'], destinations)}
+    if (type(first) is not dict or set(first) != {'id', endpoint_key} or type(first.get('id')) is not int
+            or first['id'] not in endpoints or not craft._same(first.get(endpoint_key), endpoints[first['id']])):
         return ['Neat materialized PutBack original tool or bag differs']
     host = selection['kind'] == 'mp'
+    host_defer = host and prep['case'] == ACTIVE_PLACED_DEFER_CASE
+    canceled_defer = host_defer and proof.get('serverOutcome') == 'canceled'
+    redispatched = moving and (not host or canceled_defer)
     timed_out = tail_case and host and 'timeout' in proof
-    terminal = 'nativeContinued' if host and (not placed or moving) else 'nativeRemoved'
+    terminal = 'nativeContinued' if host and (not placed or moving and not host_defer) else 'nativeRemoved'
     placement_completed = placed and host and proof.get('serverOutcome') == 'completed'
     fields = {'first', 'transaction', 'progress', 'currentNative', 'beforePerform', 'bodyPaid', 'outputId',
               'readerPending', 'readerIndependent', 'readerRetained', 'move' if moving else 'click',
               'transfers', 'order', 'outputMode', terminal}
     if placed:
         fields |= {'placedRow'} | ({'readerTrace'} | (set() if placement_completed else {'manual'}) if not moving else {'readerUnchanged'})
-        if moving and host:
+        if moving and host and not host_defer:
             fields.add('originalPending')
+        if canceled_defer:
+            fields.add('redispatchStates')
         if host:
             fields |= {'ack', 'outcomeTrace', 'serverOutcome'}
     if moving:
-        fields |= {'reading'} | ({'redispatch'} if not host else set())
+        fields |= {'reading'} | ({'redispatch'} if redispatched else set())
+    if fixed:
+        fields.add('position')
     if tail_case:
         fields.add('volume')
     if timed_out:
         fields.add('timeout')
-    refused = host and (not placed or moving)
-    click = dict(source='ActionQueuePanel.row', header=False, pressCaptured=not refused,
+    refused = host and (not placed or moving and not host_defer)
+    click = dict(source='ActionQueuePanel.row', header=False, pressCaptured=not refused or placed and moving,
                  releaseAccepted=not refused, rejected=refused)
     if moving:
-        click.update(target='last-operation' if tail_case else 'last-reader', after=True)
+        click.update(target='last-operation' if tail_case else 'last-reader',
+                     after=not (host and placed and not host_defer))
     remaining = next(tool for tool in endpoints if tool != first['id'])
     transaction = proof.get('transaction')
     progress = proof.get('progress')
@@ -1020,7 +1045,7 @@ def _kept_return(selection, row, prep):
             or not craft._matches(proof, dict(currentNative=True, beforePerform=True, bodyPaid=True,
                 outputMode='inventory', readerPending=True, readerIndependent=True, readerRetained=True,
                 order=[first['id'], 'reader', *(['approach', 'volume'] if tail_case else []),
-                       *([first['id']] if moving and not host else []), *([] if timed_out else [remaining])],
+                       *([first['id']] if redispatched else []), *([] if timed_out else [remaining])],
                 **{'move' if moving else 'click': click}, **{terminal: True}))
             or type(transaction) is not int or (transaction != 0 if not host else transaction == 0)
             or not -128 <= transaction <= 127 or not _number(progress) or not 0 < progress < 1
@@ -1043,7 +1068,7 @@ def _kept_return(selection, row, prep):
             return ['Neat active placed return did not preserve exactly one independent reading']
         if host:
             trace, ack = proof.get('outcomeTrace'), proof.get('ack')
-            if (proof.get('serverOutcome') not in (('completed',) if moving else ('canceled', 'completed')) or type(trace) is not list or len(trace) != 2
+            if (proof.get('serverOutcome') not in (('completed',) if moving and not host_defer else ('canceled', 'completed')) or type(trace) is not list or len(trace) != 2
                     or type(ack) is not dict or set(ack) != {'kind', 'transaction', 'token', 'started'}
                     or not craft._matches(ack, dict(kind='NC_ReturnPlacedItemAction', transaction=transaction, started=True))
                     or type(ack.get('token')) is not str
@@ -1064,10 +1089,11 @@ def _kept_return(selection, row, prep):
                 origin=dict(version=1, kind='bag', bagId=endpoints[remaining]), resolvedOriginal=True, noNative=True))
         if not craft._same(proof.get('timeout'), expected_timeout):
             return ['Neat Host stock timeout lost exact worker counts, unadmitted sibling or original manual endpoint']
-    transfers = [dict(id=tool, bag=bag, pickup=completed,
-                      putback=untouched if timed_out and tool == remaining else stopped if tool == first['id'] and (not host or placed and not moving) else completed)
-                 for tool, bag in endpoints.items()]
-    if placement_completed and not moving:
+    transfers = [dict(id=tool, pickup=completed,
+                      putback=untouched if timed_out and tool == remaining else stopped if tool == first['id'] and (not host or placed and (not moving or host_defer)) else completed,
+                      **{endpoint_key: destination})
+                 for tool, destination in endpoints.items()]
+    if placement_completed and (not moving or host_defer):
         observed_transfers = proof.get('transfers')
         observed = next((entry.get('putback') for entry in (observed_transfers if type(observed_transfers) is list else [])
                          if type(entry) is dict and entry.get('id') == first['id']), None)
@@ -1075,7 +1101,7 @@ def _kept_return(selection, row, prep):
             next(entry for entry in transfers if entry['id'] == first['id'])['putback'] = completed
     if moving:
         if placed and (not craft._same(proof.get('readerUnchanged'), True)
-                       or host and not craft._same(proof.get('originalPending'), True)):
+                       or host and not host_defer and not craft._same(proof.get('originalPending'), True)):
             return ['Neat active placed move replaced its original pending job/entry or reader']
         reading = proof.get('reading')
         if (type(reading) is not dict or set(reading) != {'id', 'kind', 'title', 'skill', 'recipes', 'root',
@@ -1087,13 +1113,28 @@ def _kept_return(selection, row, prep):
                 or type(reading.get('initialPages')) is not int or not 0 <= reading['initialPages'] < reading['total']
                 or not _number(reading.get('maxTime')) or reading['maxTime'] <= 1):
             return ['Neat active PutBack move changed or replayed the independent native skill-book reader']
-        if not host:
+        if redispatched:
             if not craft._same(proof.get('redispatch'), dict(sameJob=True, sameEntry=True,
                     freshAction=True, freshNative=True, readerCompleted=True,
                     **({'originSame': True} if placed else {}),
                     **({'volumeCompleted': True} if tail_case else {}))):
                 return ['Neat active PutBack move did not naturally redispatch the same stock entry after reading']
             next(entry for entry in transfers if entry['id'] == first['id'])['redispatch'] = completed
+        if canceled_defer:
+            states = proof.get('redispatchStates')
+            if (type(states) is not list or len(states) != 2 or not all(type(entry) is dict for entry in states)):
+                return ['Neat Host deferred placement lacks a fresh authoritative redispatch lifecycle']
+            started = states[0]
+            if (type(started.get('transaction')) is not int or started['transaction'] == 0
+                    or not -128 <= started['transaction'] <= 127 or started['transaction'] == transaction
+                    or type(started.get('token')) is not str or started['token'] == proof['ack']['token']
+                    or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', started['token'])):
+                return ['Neat Host deferred placement reused its canceled native episode']
+            for entry, state in zip(states, ('started', 'completed')):
+                if (set(entry) != craft.STATE_KEYS or not craft._same(entry, dict(protocol=1,
+                        player=prep['playerId'], kind='NC_ReturnPlacedItemAction',
+                        transaction=started['transaction'], token=started['token'], state=state))):
+                    return ['Neat Host deferred placement redispatch receipt identity or outcome differs']
     if tail_case:
         expected_volume = dict(producer='RWMVolume.onVolumeChange', sourceBound=True, nativeDuration=30,
             pendingAtMove=True, pendingRetained=True, sameAction=True, sameToken=True,
@@ -1104,6 +1145,12 @@ def _kept_return(selection, row, prep):
         if (not craft._same(proof.get('volume'), expected_volume)
                 or not craft._same(row.get('volumeResult'), dict(volume=prep['volume']['target'], powered=True))):
             return ['Neat active PutBack move changed the exact native TV operation, position, lifecycle or effect']
+    if fixed:
+        expected = [dict(spec, sourceCount=1, rootCount=0, totalCount=1, direct=True, adjacent=True, unlocked=True, reachable=True)
+                    for spec in destinations]
+        if (not craft._same(row.get('worldSources'), expected)
+                or not craft._same(proof.get('position'), dict(sameTile=True, walkingStarts=0))):
+            return ['Neat deferred PutBack changed its original fixed furniture or actor position']
     if not craft._same(proof.get('transfers'), transfers):
         return ['Neat materialized PutBack executed or retried a native transfer unexpectedly']
     return []
@@ -1112,13 +1159,16 @@ def _kept_return(selection, row, prep):
 def _moved_preparation(row, prep):
     proof = row.get('preparation')
     fluid = prep.get('fluidInput')
+    output_bag = row.get('id') == MOVE_OUTPUT_BAG_WAITING_CASE
+    placed = row.get('id') == MOVE_PLACED_WAITING_CASE
+    world = row.get('id') == MOVE_WORLD_WAITING_CASE
     fields = {'groupToken', 'waitToken', 'tailToken', 'currentToken', 'pendingMembers', 'moves',
               'bodyAbsent', 'outputMode', 'bodyToken', 'bodyBeforeRead', 'panelCleared',
-              'currentProgress', 'pickupTokens', 'nativeTransfers'} | ({'fluidInput'} if fluid else set())
+              'currentProgress', 'pickupTokens', 'nativeTransfers'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set())
     if (type(proof) is not dict or set(proof) != fields
             or not craft._matches(row, dict(tailProgress=True, tokenCancelled=False, activeRead=True,
                                             activeBookId=prep['activeBook']))
-            or not craft._matches(proof, dict(bodyAbsent=True, outputMode='inventory', bodyBeforeRead=True,
+            or not craft._matches(proof, dict(bodyAbsent=True, outputMode='bag' if output_bag else 'inventory', bodyBeforeRead=True,
                                               panelCleared=True, currentProgress=True))):
         return ['Neat pending move completion/current/owner proof differs']
     token = proof.get('groupToken')
@@ -1134,7 +1184,7 @@ def _moved_preparation(row, prep):
     moves = proof['moves']
     order = list(range(1, len(proof['pendingMembers']) + 1))
     move_fields = {'after', 'allowed', 'memberOrder', 'currentSame', 'currentNativeSame', 'currentStarted',
-                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'} | ({'fluidInput'} if fluid else set())
+                   'currentProgress', 'readerPending', 'bodyAbsent', 'unpaid', 'groupToken'} | ({'fluidInput'} if fluid else set()) | ({'outputBag'} if output_bag else set()) | ({'placedTool'} if placed else set()) | ({'worldInput'} if world else set())
     if type(moves) is not list or len(moves) != 2:
         return ['Neat pending move did not cross the waiting reader in both directions']
     for move, after in zip(moves, (True, False)):
@@ -1149,6 +1199,12 @@ def _moved_preparation(row, prep):
     transfers = proof['nativeTransfers']
     expected = [dict(id=identity, pickup=dict(begin=1, finish=1, succeeded=True, original=True, token=token),
                      putback=dict(begin=1, finish=1, succeeded=True)) for identity in inputs]
+    if world:
+        issues.extend(_moved_world_input(row, proof, moves, prep['worldSources']))
+    if placed:
+        issues.extend(_moved_placed_input(proof, moves, prep['placement']))
+    if output_bag:
+        issues.extend(_moved_output_bag(row, prep, proof, moves))
     if fluid:
         before = dict(fluid, sourceCount=1, rootCount=0, totalCount=1)
         fluid_proof = proof.get('fluidInput')
@@ -1168,6 +1224,56 @@ def _moved_preparation(row, prep):
     if not craft._same(transfers, expected):
         issues.append('Neat moved pickups or PutBack replayed or bypassed original native completion')
     return issues
+
+
+def _moved_world_input(row, proof, moves, sources):
+    expected = [dict(spec, sourceCount=1, rootCount=0, totalCount=1,
+                     direct=True, adjacent=True, unlocked=True, reachable=True) for spec in sources]
+    witness = proof.get('worldInput')
+    after = dict(sameTile=True, walkingStarts=0, stockReturnsExact=True,
+                 approaches=[dict(id=spec['id'], starts=1, finishes=1, original=True) for spec in sources])
+    if (type(witness) is not dict or set(witness) != {'before', 'after'}
+            or not craft._same(witness, dict(before=expected, after=after))
+            or not craft._same(row.get('worldSources'), expected)
+            or any(type(move) is not dict or not craft._same(move.get('worldInput'), expected) for move in moves)):
+        return ['Neat moved world input changed exact canonical sources, unpaid inputs, original approaches or stock returns']
+    return []
+
+
+def _moved_placed_input(proof, moves, spec):
+    placed = proof.get('placedTool')
+    if (type(placed) is not dict or set(placed) != {'before', 'position'}
+            or not craft._same(placed.get('position'), dict(sameTile=True, walkingStarts=0))):
+        return ['Neat moved placed input did not remain stationary through native return']
+    snapshots = [placed.get('before')] + [move.get('placedTool') if type(move) is dict else None for move in moves]
+    for value in snapshots:
+        if (type(value) is not dict or set(value) != {'id', 'pose', 'rootAbsent', 'worldCount'}
+                or not craft._matches(value, dict(id=spec['id'], rootAbsent=True, worldCount=1))
+                or not _pose_matches(value.get('pose'), spec['pose'])):
+            return ['Neat moved placed input changed its original unpaid world identity or pose during drag']
+    return []
+
+
+def _moved_output_bag(row, prep, proof, moves):
+    bag, tool = prep['bags'][0], prep['toolMeta'][0]['id']
+    unpaid = dict(id=bag, kind='Base.Bag_Schoolbag', worn=True, selectionRetained=True,
+                  captureAbsent=True, pendingAbsent=True, outputsAbsent=True)
+    if (not craft._same(proof.get('outputBag'), unpaid)
+            or any(type(move) is not dict or not craft._same(move.get('outputBag'), unpaid) for move in moves)):
+        return ['Neat moved output bag changed selection, endpoint or unpaid router state']
+    outputs = row.get('outputIds')
+    if not craft._ids(outputs, 1):
+        return ['Neat moved output bag has no single exact new output']
+    endpoint = dict(id=bag, kind='Base.Bag_Schoolbag', worn=True, sourceToolId=tool,
+                    outputs=[dict(id=identity, kind='Base.WoodenStick2', sourceCount=1, rootCount=0, totalCount=1)
+                             for identity in outputs])
+    client = dict(routerSourceBound=True, routerUnchanged=True, selectionRetained=True,
+                  captureAbsent=True, pendingAbsent=True, endpoint=endpoint,
+                  transfers=[dict(id=identity, begin=1, finish=1, succeeded=True, rootObserved=True, bag=bag, singleton=True)
+                             for identity in outputs])
+    if not craft._same(row.get('outputBag'), endpoint) or not craft._same(row.get('outputBagClient'), client):
+        return ['Neat moved output did not retain its exact native root item, router or original bag endpoint once']
+    return []
 
 
 def _before_reading(selection, row, prep):
@@ -1376,16 +1482,21 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
     if (prep['playerId'] < 0 if selection['kind'] == 'mp' else prep['playerId'] != 0):
         issues.append('Neat preparation authority actor differs')
     proof = row.get('preparation')
-    pickup = case in (PICKUP_CASE, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
+    pickup = case in (*PICKUP_CASES, ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE, ALL_WORLD_PICKUP_CASE)
     all_preparation = case in ALL_PREPARATION_CASES
-    body = case == BODY_CASE
+    body = case in BODY_CASES
+    body_fluid = case == BODY_FLUID_CASE
+    body_outcome = proof.get('fluidInput', {}).get('terminal') if body_fluid and type(proof) is dict else 'canceled'
+    completed_winner = body_fluid and selection['kind'] == 'mp' and body_outcome == 'completed'
+    body_returned = completed_winner and row.get('bodyReturned') is True
+    all_pickups = sorted(tools + ([prep['fluidInput']['id']] if body_fluid else []))
     waiting = case in (WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, BATCH_WAITING_CASE, ALL_WAITING_CASE)
     pickup_id = proof.get('pickupId') if type(proof) is dict else None
-    picked = [] if waiting else tools if case == ALL_LATER_PICKUP_CASE else [pickup_id] if pickup else tools
+    picked = [] if waiting else tools if case == ALL_LATER_PICKUP_CASE else [pickup_id] if pickup else all_pickups
     expected = dict(requested=COUNTS[case], actions=0, progressIds=[], callbackClass='NC_CraftActionPanel',
                     callbacksUnchanged=True, callbackSafe=True, nativeDuration=150, localDeferrals=0,
                     sharedPerformCount=0, sharedCompleteCount=0, ownerIdle=True, remaining=0,
-                    pickupIds=picked, returnIds=[], returnsBeforeRead=False,
+                    pickupIds=tools if body_fluid else picked, returnIds=[], returnsBeforeRead=False,
                     stock=dict(p4Absent=True, progressive=True, direct=False, all=all_preparation, returnWorker=False),
                     materialIds=prep['materials'], consumed=0, outputs=0, outputIds=[],
                     bookId=prep['book'], tailRead=True, tailProgress=True, tokenCancelled=True,
@@ -1396,6 +1507,14 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
         expected['returnsBeforeRead'] = True
     if body:
         expected.update(actions=1, progressIds=[1])
+        if completed_winner:
+            expected.update(consumed=1, outputs=1, outputIds=row.get('outputIds'),
+                materialStates=[dict(meta,state='spent') for meta in prep['materialMeta']])
+            if body_returned:
+                expected.update(toolsReturned=2,returnIds=tools,stock=dict(p4Absent=True,progressive=True,direct=False,all=False,returnWorker=True))
+            if row.get('sharedPerformCount') in (0, 1): expected['sharedPerformCount']=row['sharedPerformCount']
+            if not craft._ids(row.get('outputIds'),1) or not craft._ids(prep['materials']+prep['bags']+all_pickups+[prep['book']]+prep['baselineOutputIds']+(row.get('outputIds')or [])):
+                issues.append('Neat completed fluid body output is not one fresh native item')
         del expected['outcomeTrace']
     if not craft._matches(row, expected):
         issues.append('Neat preparation cancellation changed paid effects, owner state or independent reader')
@@ -1407,13 +1526,14 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
                       rootCount=int(case == ALL_PICKUP_CASE or meta['id'] in picked)) for meta in prep['toolMeta']]
     if case == PLACED_WAITING_CASE:
         resources[0] = dict(prep['toolMeta'][0], sourceCount=0, rootCount=0, worldCount=1)
-    if not craft._matches(row, dict(resources=resources, toolsReturned=0 if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE) else 2 if waiting else 1 if pickup else 0)):
+    if body_returned: resources=[dict(meta,sourceCount=1,rootCount=0)for meta in prep['toolMeta']]
+    if not craft._matches(row, dict(resources=resources, toolsReturned=2 if body_returned else 0 if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE) else 2 if waiting else 1 if pickup else 0)):
         issues.append('Neat preparation exact unchanged tool endpoint differs')
     if all_preparation:
         issues.extend(_all_preparation(proof, prep))
     if waiting:
         base_proof = {key: value for key, value in proof.items() if key != 'all'} if all_preparation and type(proof) is dict else proof
-        fluid = prep.get('fluidInput') if case in FLUID_WAITING_CASES else None
+        fluid = prep.get('fluidInput') if case in FLUID_INPUT_CASES else None
         expected_fluid = dict(fluid, sourceCount=1, rootCount=0, totalCount=1) if fluid is not None else None
         if fluid is not None and (not craft._same(row.get('fluidInput'), expected_fluid)
                                   or not craft._same(row.get('fluidClient'), expected_fluid)):
@@ -1427,8 +1547,18 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
                                      placed_tool=case == PLACED_WAITING_CASE))
         return issues, None
     if body:
-        issues.extend(_body_proof(prep, proof, tools))
-        issues.extend(_failure(selection, case, row, prep))
+        issues.extend(_body_proof(prep, proof, all_pickups))
+        if body_fluid:
+            fluid=dict(prep['fluidInput'],sourceCount=0,rootCount=1,totalCount=1)
+            after=dict(fluid,amount=fluid['amount']-(.1 if completed_winner else 0),sourceCount=int(body_returned),rootCount=int(not body_returned))
+            expected_fluid=dict(selectedId=fluid['id'],fixedDose=.10000000149011612,kept=True,itemCount=1,applyOnTick=False,
+                before=fluid,after=after,terminal=body_outcome,returned=body_returned)
+            if (body_outcome not in ('canceled','completed') or body_outcome=='completed'and not completed_winner
+                    or not craft._same(proof.get('fluidInput'),expected_fluid)
+                    or not craft._same(row.get('fluidInput'),after)or not craft._same(row.get('fluidClient'),after)
+                    or row.get('bodyOutcome')!=body_outcome or row.get('bodyReturned')is not body_returned):
+                issues.append('Neat fluid body carrier, exact dose or authoritative terminal differs')
+        issues.extend(_failure(selection, case, row, prep, body_outcome if body_fluid else 'canceled'))
         return issues, None
     if pickup and case == ALL_WORLD_PICKUP_CASE:
         issues.extend(_world_pickup_proof(selection, row, prep, proof))
@@ -1439,8 +1569,28 @@ def _preparation_case(selection, row, prep, receipt, case=PREPARATION_CASE):
             issues.append('Neat ALL exact world source or settled/pending endpoint differs')
         return issues, None
     if pickup:
-        base_proof = {key: value for key, value in proof.items() if key not in
-                      {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn', 'sourceHeld', 'firstPickup'}} if all_preparation and type(proof) is dict else proof
+        if type(proof) is not dict:
+            return issues + ['Neat pickup cancellation evidence missing'], None
+        extra_fields = {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn', 'sourceHeld', 'firstPickup'} if all_preparation else set()
+        if case == OUTPUT_BAG_PICKUP_CASE:
+            extra_fields |= {'outputBag', 'outputBagAfter'}
+            bag = dict(id=prep['bags'][0], kind='Base.Bag_Schoolbag', worn=True,
+                       selectionRetained=True, captureAbsent=True, pendingAbsent=True, outputsAbsent=True)
+            endpoint = dict(id=prep['bags'][0], kind='Base.Bag_Schoolbag', worn=True,
+                            sourceToolId=prep['toolMeta'][0]['id'], outputs=[])
+            if (not craft._same(row.get('outputBag'), endpoint)
+                    or not craft._matches(proof, dict(outputBag=bag, outputBagAfter=bag))):
+                issues.append('Neat pickup cancellation changed output selection or created router work')
+        if case == FLUID_PICKUP_CASE:
+            extra_fields.add('fluidInput')
+            fluid = dict(prep['fluidInput'], sourceCount=1, rootCount=0, totalCount=1)
+            recipe = dict(nestedFluid=True, amount=.10000000149011612, selectedId=prep['fluidInput']['id'])
+            if (not craft._same(row.get('fluidInput'), fluid) or not craft._same(row.get('fluidClient'), fluid)
+                    or not craft._same(proof.get('fluidInput'), dict(before=fluid, after=fluid, recipe=recipe))):
+                issues.append('Neat pickup cancellation changed the unpaid exact fluid dose or carrier')
+        base_proof = {key: value for key, value in proof.items() if key not in extra_fields} if extra_fields and type(proof) is dict else proof
+        if extra_fields and (type(proof) is not dict or set(proof) != set(base_proof) | extra_fields):
+            issues.append('Neat pickup cancellation ancillary proof fields differ')
         issues.extend(_pickup_proof(selection, row, prep, base_proof, tools))
         if case in (ALL_PICKUP_CASE, ALL_LATER_PICKUP_CASE):
             extra = {'all', 'operationClick', 'singleton', 'readyBarrier', 'nativeContinued', 'waitRetired', 'sourceWorn'}
@@ -1541,6 +1691,7 @@ def _batch_after_case(selection, row, prep, receipt, case=BATCH_AFTER_CASE):
     body_proof.pop('batch', None)
     body_proof.update(bodyInputIds=batch['inputIds'], canonicalInputsAtRoot=batch.get('canonicalInputsAtRoot'))
     issues.extend(_body_proof(prep, body_proof, tools, input_ids=sorted([first] + tools)))
+    if case == BODY_FLUID_CASE and terminal == 'completed': spent=prep['materials']
     states = [dict(meta, state='spent' if meta['id'] in spent else 'surviving') for meta in prep['materialMeta']]
     expected = dict(requested=COUNTS[case], actions=completed, progressIds=list(range(1, completed + 1)), callbacksUnchanged=True, callbackSafe=True,
                     callbackClass='NC_CraftActionPanel', nativeDuration=150, localDeferrals=0,
@@ -1760,7 +1911,7 @@ def _pickup_trace(selection, trace, transaction):
     return []
 
 
-def _failure(selection, case, row, prep):
+def _failure(selection, case, row, prep, terminal='canceled'):
     issues = []
     progress = row.get('interruptionProgress')
     if (not craft._matches(row, {'interrupted': True, 'playerId': prep['playerId']})
@@ -1771,6 +1922,7 @@ def _failure(selection, case, row, prep):
     batch = row.get('preparation', {}).get('batch', {}) if case in BATCH_AFTER_CASES else {}
     spent = ([batch.get('activeMaterial'), batch.get('previous', {}).get('material')] if case in BATCH_LATER_CASES else
              [batch.get('firstMaterial')] if case == BATCH_AFTER_CASE else [])
+    if case == BODY_FLUID_CASE and terminal == 'completed': spent=prep['materials']
     states = [dict(meta, state='spent' if meta['id'] in spent else
                    'removed' if case in POOL_CASES else 'surviving') for meta in prep['materialMeta']]
     if (not craft._matches(row, dict(materialStates=states, sparePlanks=prep['sparePlanks']))
@@ -1784,7 +1936,7 @@ def _failure(selection, case, row, prep):
     elif type(trace) is not list or len(trace) != (4 if case in BATCH_LATER_CASES else 2):
         issues.append('Craft UI native State lifecycle missing/duplicated: ' + case)
     else:
-        for entry, state in zip(trace, ('started', 'completed' if case in POOL_CASES or case in BATCH_AFTER_CASES else 'canceled')
+        for entry, state in zip(trace, ('started', 'completed' if case in POOL_CASES or case in BATCH_AFTER_CASES else terminal)
                                 * (2 if case in BATCH_LATER_CASES else 1)):
             if (type(entry) is not dict or set(entry) != craft.STATE_KEYS
                     or not craft._matches(entry, dict(protocol=1, player=prep['playerId'], kind='ISHandcraftAction', state=state))
@@ -1897,7 +2049,7 @@ def verify(root, selection, catalog):
             else:
                 retained = [meta['id'] for meta in prep.get('sparePlanks', [])] + prep['baselineOutputIds']
                 owned = prep['materials'] + prep['bags'] + [meta['id'] for meta in prep['toolMeta']] + [prep['book']]
-                if case in FLUID_WAITING_CASES:
+                if case in FLUID_INPUT_CASES:
                     owned.append(prep['fluidInput']['id'])
                 if case in MOVE_WAITING_CASES:
                     owned.append(prep['activeBook'])
@@ -1925,10 +2077,11 @@ def verify(root, selection, catalog):
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
-            *({'placementClient'} if case in (*PLACED_CASES, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set()),
+            *({'placementClient'} if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set()),
             *({'keepReturn'} if case in KEEP_RETURN_CASES else set()),
             *({'activeReturnMove'} if case in ACTIVE_RETURN_MOVE_CASES else set()),
             *({'pendingReturns'} if case in PENDING_RETURN_CASES else set()),
+            *({'outputBagClient'} if case == MOVE_OUTPUT_BAG_WAITING_CASE else set()),
             *({'inputReadyPickup'} if case in LATER_INPUT_READY_CASES else {'separatePickup'} if case == ALL_LATER_SEPARATE_PICKUP_CASE else {'mergedPickup'} if case in MERGED_PICKUP_CASES else set())}}))
     traces = [dict(case=row.get('id'), receipt=entry) for row in results if row.get('id') in FAILURE_CASES
               for entry in (row.get('outcomeTrace') if type(row.get('outcomeTrace')) is list else [])]
@@ -1936,9 +2089,10 @@ def verify(root, selection, catalog):
         issues.append('Craft UI raw native State receipts differ from case traces')
     placed_traces = [dict(case=row.get('id'), receipt=entry) for row in results
                      if row.get('id') in ACTIVE_PLACED_CASES
-                     for proof in [row.get('activeReturnMove' if row.get('id') == ACTIVE_PLACED_MOVE_CASE else 'keepReturn')]
-                     for entry in (proof['outcomeTrace']
-                                   if type(proof) is dict and type(proof.get('outcomeTrace')) is list else [])]
+                     for proof in [row.get('activeReturnMove' if row.get('id') in ACTIVE_PLACED_MOVE_CASES else 'keepReturn')]
+                     for entry in ((proof.get('outcomeTrace', []) + proof.get('redispatchStates', []))
+                                   if type(proof) is dict and type(proof.get('outcomeTrace')) is list
+                                   and type(proof.get('redispatchStates', [])) is list else [])]
     placed_raw = [json.loads(match.group(1)) for match in re.finditer(r'\[CRAFT_UI_TEST\] PLACED_OUTCOME (.*)', text)]
     if not craft._same(placed_raw, placed_traces):
         issues.append('Neat placed return raw native State receipts differ from case traces')
@@ -1981,7 +2135,14 @@ def verify(root, selection, catalog):
          if KEEP_RETURN_CASE in cases else
          'Neat active stock PutBack is dragged after independent native root skill-book reading and an adjacent powered TV owned approach/SetVolume operation; no walking occurs. SP naturally redispatches the same earned entry after the tail, while Host refuses the submitted transfer move and keeps the original return. Host either returns its sibling or retains its exact root item and manual bag origin after the stock busy timeout. Exact transfer, reading, TV identity/lifecycle/volume effect and sibling order are checked.'
          if ACTIVE_RETURN_TAIL_CASE in cases else
-         'Neat active native placed Hammer is dragged after an independent root skill-book reader. SP removes only the unpaid native placement and naturally re-admits the exact stock job/entry after reading with its original pose. Host rejects the submitted gesture and preserves the original placement and reader. Exact client/authority pose, render offsets, cleared hints, once-only Saw return and paid output are checked.'
+         ('Neat active placed PutBack tail deferral preserves exact worker, native origin, reader and paid craft effects. '
+          + ('Host cancellation won; the same stock entry was re-admitted once after the reader with a fresh correlated started/completed native episode.'
+             if any(row.get('id') == ACTIVE_PLACED_DEFER_CASE and row.get('activeReturnMove', {}).get('serverOutcome') == 'canceled' for row in results) else
+             'Host completion won; no redispatch occurred. This run does not qualify the canceled-and-redispatched Host branch.'
+             if selection['kind'] == 'mp' else
+             'SP stopped the original unpaid placement and re-admitted the exact stock entry after the independent reader.'))
+         if ACTIVE_PLACED_DEFER_CASE in cases else
+         'Neat active placed PutBack preserves exact origin, payment and independent reading. SP tail deferral re-admits the exact stock entry once after the reader; Host refuses the explicit drop before the reader and finishes the original placement without retry.'
          if ACTIVE_PLACED_MOVE_CASE in cases else
          'Neat active stock PutBack is dragged after the last exact independent root skill-book reader. SP stops the original native transfer before perform and naturally redispatches the same worker entry as one fresh successful transfer before its sibling; Host refuses the submitted transaction and continues both original returns. Authority checks both exact endpoints and one paid craft output.'
          if ACTIVE_RETURN_MOVE_CASE in cases else
@@ -1995,10 +2156,15 @@ def verify(root, selection, catalog):
          if set(MOVE_WAITING_CASES).intersection(cases) else
          'Neat waiting cancellation removes only unallocated preparation members behind an already started independent reader; tools stay in their exact sources with no body or PutBack.'
          if WAITING_CASE in cases or OUTPUT_BAG_WAITING_CASE in cases or FLUID_WAITING_CASE in cases or PLACED_WAITING_CASE in cases else
+         ('Neat fluid body cancellation validates the original started native carrier after all exact pickups. '
+          + ('Host completion won: the original plank and fixed fluid dose are paid once with one native output; cancellation-without-dose remains unqualified by this run.'
+             if any(row.get('id')==BODY_FLUID_CASE and row.get('bodyOutcome')=='completed' for row in results)else
+             'Cancellation won: fluid amount and original plank remain unchanged at root; independent reading completes without body replay or automatic PutBack.'))
+         if BODY_FLUID_CASE in cases else
          'Neat active cancellation verifies exact inputs, cleared panel, zero recipe effects and a surviving reader; Host correlates started/canceled State receipts. Native stop callback order is covered offline.'
          if BODY_CASE in cases else
-         'Neat active pickup cancellation observes the unchanged vanilla perform and its Host transaction outcome; exact authority endpoints prove the paid tool remains at root and the untouched tool remains in its source.'
-         if PICKUP_CASE in cases else
+         'Neat single-craft active pickup cancellation lets the original borrowed-tool singleton and its Host item transaction finish once. Its paid tool stays at root; the untouched tool and any fluid bottle remain in their exact sources with no dose, craft, output or PutBack. A selected worn output bag retains its exact preference without creating router work, and the independent reader completes.'
+         if set(PICKUP_CASES).intersection(cases) else
          'Neat ALL cancels the progressed first pickup from fixed adjacent direct world shelves through the operation header. Its exact original transfer and Host transaction finish once; the second exact tool stays in its world source, the original wait retires without allocating a craft or PutBack, materials stay unspent and the independent reader completes. Both source object slots, coordinates and exact authority endpoints are checked; the first exact deferred container approach resolves once, the second is never allocated, and neither creates physical walking.'
          if ALL_WORLD_PICKUP_CASE in cases else
          'Neat ALL later pickup cancellation waits for the exact worn tool to settle naturally, then retains the original unpaid held-tool singleton allocation and Host transaction through the operation header. Both exact tools remain at root, the original owner wait retires, and no craft or PutBack runs before the unchanged independent reader completes.'

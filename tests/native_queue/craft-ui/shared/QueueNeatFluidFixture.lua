@@ -1,5 +1,7 @@
 local F={}
-function F.isCase(case)return case=='neat-cancel-waiting-fluid'or F.moveCase(case)end
+function F.bodyCase(case)return case=='neat-cancel-body-fluid'end
+function F.pickupCase(case)return case=='neat-cancel-pickup-fluid'end
+function F.isCase(case)return case=='neat-cancel-waiting-fluid'or F.moveCase(case)or F.pickupCase(case)or F.bodyCase(case)end
 function F.moveCase(case)return case=='neat-move-waiting-fluid'end
 local function count(container,id)
  local total=0
@@ -28,6 +30,37 @@ function F.verify(player,meta)
   or value.pureRubbingAlcohol~=true or meta.pureRubbingAlcohol~=true
   or value.sourceCount~=1 or value.rootCount~=0 or value.totalCount~=1 then return end
  return value
+end
+-- Exact body-stage endpoint; a receipt decides whether the dose was paid.
+function F.bodySnapshot(player,meta,spent,returned)
+ if returned then
+  local expected={};for key,value in pairs(meta)do expected[key]=value end
+  expected.amount=meta.amount-(spent and 0.1 or 0)
+  return F.verify(player,expected)
+ end
+ local value=F.read(player,meta)
+ if not value or value.id~=meta.id or value.kind~=meta.kind or value.bag~=meta.bag
+  or math.abs(value.amount-(meta.amount-(spent and 0.1 or 0)))>0.00001
+  or math.abs(value.capacity-meta.capacity)>0.00001 or value.pureRubbingAlcohol~=true
+  or value.sourceCount~=0 or value.rootCount~=1 or value.totalCount~=1 then return end
+ return value
+end
+function F.bodyProof(action,meta)
+ local recipe=action.craftRecipe;local input=recipe:getInputs():get(3)
+ local consume=input:getConsumeFromItemScript()
+ assert(input:getResourceType()==ResourceType.Item and input:isKeep()and input:isItemCount()
+  and input:getIntAmount()==1 and not input:isVariableAmount()and not input:isApplyOnTick()
+  and not input:isReplace()and not input:getCreateToItemScript()
+  and consume and consume:getResourceType()==ResourceType.Fluid
+  and not consume:isVariableAmount()and not consume:isApplyOnTick()
+  and math.abs(consume:getAmount()-0.1)<0.00001,'body carrier is not the fixed kept fluid input')
+ local logic=assert(action.logic);local data=assert(logic:getRecipeData():getDataForInputScript(input))
+ local item=assert(data:getAppliedItem(0));local root=action.character:getInventory()
+ assert(logic:getRecipe()==recipe and logic:getPlayer()==action.character and data:getAppliedItemsCount()==1
+  and item:getID()==meta.id and item==root:getItemById(meta.id)and item:getContainer()==root,
+  'started native body lost the exact applied kept carrier')
+ return {selectedId=item:getID(),fixedDose=consume:getAmount(),kept=true,itemCount=1,applyOnTick=false,
+  before=assert(F.bodySnapshot(action.character,meta,false))}
 end
 function F.unpaid(player,ids)
  local root=player:getInventory()

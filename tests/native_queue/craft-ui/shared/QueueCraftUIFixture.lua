@@ -1,5 +1,6 @@
 local Fixture={}
 local function merged(case)return require('QueueNeatMergedFixture').isCase(case)end
+local function fixedPutBack(case)return case=='neat-move-active-fixed-world-tool'end
 local Evolved=require 'QueueCookEvolvedFixture'
 local Placement=require 'QueueNeatPlacement'
 local Shelf=require 'QueueCraftUIBorrowedSource'
@@ -9,7 +10,7 @@ local World=require 'QueueNeatWorldSource'
 local function sandwich(c)return c=='cook-sandwich-plain-joined'or c=='cook-sandwich-enriched-joined'end
 local function pool(case)return case:find('missing-batch-pool',1,true)~=nil end
 local function all(case)return case=='neat-cancel-all-later'or case=='neat-cancel-all-waiting'or case=='neat-cancel-all-pickup'or case=='neat-cancel-all-later-pickup'or World.isCase(case)end
-local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
+local function failure(case)return case:find('cancel-active',1,true)~=nil or pool(case)or case=='neat-cancel-preparation'or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-cancel-batch-waiting'or case=='neat-cancel-batch-after-first'or case=='neat-cancel-batch-later'or all(case)end
 local function list(container)
  local result={}
  for i=0,container:getItems():size()-1 do result[#result+1]=container:getItems():get(i)end
@@ -98,7 +99,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
    local bag=validate(entry.meta)
    assert(instanceof(bag,'InventoryContainer'),'UI cleanup bag type differs')
    local source=bag:getItemContainer();local contents=list(source)
-   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0)+(entry.fluidInput and 1 or 0),'UI cleanup bag has unexpected contents')
+   assert(#contents==(entry.tool and 1 or 0)+(entry.borrowedBook and 1 or 0)+(entry.fluidInput and 1 or 0)+#(entry.outputs or {}),'UI cleanup bag has unexpected contents')
    if entry.tool then
     local tool=source:getItemById(entry.tool.id);owned(entry.tool)
     assert(unchanged(tool,entry.tool)and tool:getContainer()==source and count(root,tool:getID())==1
@@ -107,6 +108,10 @@ function Fixture.prepare(player,case,previous,cancelPending)
    if entry.fluidInput then
     owned(entry.fluidInput)
     assert(require('QueueNeatFluidFixture').verify(player,entry.fluidInput),'UI cleanup fluid input changed')
+   end
+   for _,meta in ipairs(entry.outputs or {})do
+    owned(meta);local item=source:getItemById(meta.id)
+    assert(unchanged(item,meta)and item:getContainer()==source and count(root,meta.id)==1,'UI cleanup routed output changed')
    end
    if entry.borrowedBook then
     owned(entry.borrowedBook)
@@ -118,7 +123,9 @@ function Fixture.prepare(player,case,previous,cancelPending)
   Volume.cleanup(previous)
   Channel.cleanup(previous)
   Shelf.cleanup(previous)
-  if previous.cleanupWorldSources then cleanupMergedWorld(previous)else World.cleanup(previous)end
+  if previous.cleanupWorldSources then cleanupMergedWorld(previous)
+  elseif fixedPutBack(previous.case)or require('QueueNeatWaitingWorld').isCase(previous.case)then require('QueueNeatWaitingWorld').cleanup(previous)
+  else World.cleanup(previous)end
   if previous.placement and previous.verifiedPlacementPose then Placement.cleanup(previous.placement,previous.verifiedPlacementPose)end
   for _,item in ipairs(targets)do
    root:Remove(item);if isServer()then sendRemoveItemFromContainer(root,item)end
@@ -143,7 +150,7 @@ function Fixture.prepare(player,case,previous,cancelPending)
  for i,kind in ipairs({'Base.Hammer','Base.Saw'})do
   local bag=assert(root:AddItem('Base.Bag_Schoolbag'));state.bags[i]=bag:getID()
   local tool
-  if World.isCase(case)then
+  if fixedPutBack(case)or World.isCase(case)or require('QueueNeatWaitingWorld').isCase(case)then
    state.worldSources=state.worldSources or {};state.worldContainers=state.worldContainers or {}
    tool,state.worldSources[i],state.worldContainers[i]=World.prepare(player,kind,i,state.worldSources[1])
   elseif i==1 and Placement.isCase(case)then tool,state.placement=Placement.prepare(player,case,kind)
@@ -153,14 +160,14 @@ function Fixture.prepare(player,case,previous,cancelPending)
   if isServer()and not(Shelf.bagCase(case)and i==1)then sendAddItemToContainer(root,bag)end
   if isServer()and case=='neat-cancel-all-pickup'then sendAddItemToContainer(root,tool)end
  end
- for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or Placement.activeCase(case)or case=='neat-cancel-pickup'or case=='neat-cancel-body'or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or Shelf.beforeReading(case))and 1 or 2 do
+ for i=1,(case=='neat-cancel-batch-later'or all(case))and 3 or(case:match('^context')or case=='neat-cancel-preparation'or case=='neat-complete-preparation'or case=='neat-keep-tool-return'or fixedPutBack(case)or case=='neat-move-active-return'or case=='neat-move-active-return-tail'or case=='neat-edit-pending-returns'or Placement.keptCase(case)or Placement.movingCase(case)or Placement.activeCase(case)or case=='neat-cancel-pickup'or require('QueueNeatFluidFixture').pickupCase(case)or require('QueueNeatOutputFixture').pickupCase(case)or case=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case)or case=='neat-cancel-waiting'or case=='neat-cancel-waiting-output-bag'or case=='neat-cancel-waiting-fluid'or Placement.waitingCase(case)or case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)or Shelf.beforeReading(case))and 1 or 2 do
   local source=case=='neat-cancel-all-pickup'and i==1 and root:getItemById(state.bags[1]):getItemContainer()or root
   local item=assert(source:AddItem(all(case)and i>1 and 'Base.TreeBranch2'or 'Base.Plank'));state.materials[i]=item:getID()
   if source~=root then state.materialSource={id=item:getID(),bag=state.bags[1]}end
   if state.materialMeta then state.materialMeta[i]=metadata(item)end
   if isServer()then sendAddItemToContainer(source,item)end
  end
- if case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)then
+ if case=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case)or require('QueueNeatOutputFixture').moveCase(case)or require('QueueNeatWaitingPlacement').isCase(case)or require('QueueNeatWaitingWorld').isCase(case)then
   local book=assert(root:AddItem('Base.BookMechanic1'));state.activeBook=book:getID()
   book:setAlreadyReadPages(book:getNumberOfPages()-1)
   player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
@@ -279,6 +286,8 @@ function Fixture.verify(state)
  if Evolved.isCase(state.case)then return Evolved.verify(state)end
  local root=state.player:getInventory();local baseline={};local outputIds={}
  local batchCount=(state.case=='neat-cancel-batch-later'or state.case=='neat-cancel-all-later')and 2 or state.case=='neat-cancel-batch-after-first'and 1 or nil
+ local bodyFluid=require('QueueNeatFluidFixture').bodyCase(state.case)
+ if bodyFluid then batchCount=count(root,state.materials[1])==0 and 1 or 0 end
  local materialStates,consumed={},0
  local spentMaterials,survivingMaterials,removedMaterials={},{},{}
  if failure(state.case)then
@@ -313,9 +322,11 @@ function Fixture.verify(state)
   if not item or item:getFullType()~='Base.WoodenStick2'or item:getContainer()~=root or count(root,id)~=1 then return nil,'UI baseline output changed'end
   baseline[id]=true
  end
- for _,item in ipairs(list(root))do
+ local outputSource=root
+ if require('QueueNeatOutputFixture').moveCase(state.case)then outputSource=assert(root:getItemById(state.bags[1])):getItemContainer()end
+ for _,item in ipairs(list(outputSource))do
   if item:getFullType()=='Base.WoodenStick2'and not baseline[item:getID()]then
-   if item:getContainer()~=root or count(root,item:getID())~=1 then return nil,'UI output identity/endpoint differs'end
+   if item:getContainer()~=outputSource or count(root,item:getID())~=1 then return nil,'UI output identity/endpoint differs'end
    outputIds[#outputIds+1]=item:getID()
   end
  end
@@ -393,7 +404,10 @@ function Fixture.verify(state)
   resources=resources,toolsReturned=returned,bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),
   placement=placementResult}
  if state.worldSources then
-  local result,reason=World.verify(state);if not result then return nil,reason end
+  local result,reason
+  if fixedPutBack(state.case)or require('QueueNeatWaitingWorld').isCase(state.case)then result,reason=require('QueueNeatWaitingWorld').verify(state)
+  else result,reason=World.verify(state)end
+  if not result then return nil,reason end
   value.worldSources=result
  end
  if state.reading then
@@ -443,18 +457,28 @@ function Fixture.verify(state)
    value.outputPlankCounts[#value.outputPlankCounts+1]=root:getItemById(id):getModData()['Base.Plank']or 0
   end
  end
+ if bodyFluid then
+  value.bodyOutcome=consumed==1 and 'completed'or 'canceled'
+  value.bodyReturned=consumed==1 and resources[1].sourceCount==1 and resources[2].sourceCount==1
+ end
  if state.fluidInput then
   local fluid=require('QueueNeatFluidFixture')
-  value.fluidInput=(fluid.moveCase(state.case)and fluid.completed or fluid.verify)(state.player,state.fluidInput)
+  value.fluidInput=bodyFluid and fluid.bodySnapshot(state.player,state.fluidInput,consumed==1,value.bodyReturned)or (fluid.moveCase(state.case)and fluid.completed or fluid.verify)(state.player,state.fluidInput)
   if not value.fluidInput then return nil,'Neat waiting exact fluid identity, contents or source changed'end
-  bags[1].fluidInput=value.fluidInput
+  if not bodyFluid or value.bodyReturned then bags[1].fluidInput=value.fluidInput end
+ end
+ if require('QueueNeatOutputFixture').moveCase(state.case)or require('QueueNeatOutputFixture').pickupCase(state.case)then
+  value.outputBag=require('QueueNeatOutputFixture').endpoint(state.player,{bags=state.bags,toolMeta=state.toolMeta,baselineOutputIds=state.baselineOutputIds},outputIds)
+  bags[1].outputs={}
+  for _,id in ipairs(outputIds)do bags[1].outputs[#bags[1].outputs+1]=metadata(root:getItemById(id))end
  end
  local cleanup={}
+ if bodyFluid and not value.bodyReturned then cleanup[#cleanup+1]=metadata(assert(root:getItemById(state.fluidInput.id)))end
  for _,meta in ipairs(materialStates)do
   if meta.state=='surviving'then cleanup[#cleanup+1]=metadata(root:getItemById(meta.id))end
  end
  if state.introducedSpare then cleanup[#cleanup+1]=metadata(root:getItemById(state.introducedSpare.id))end
- for _,id in ipairs(outputIds)do cleanup[#cleanup+1]=metadata(root:getItemById(id))end
+ if outputSource==root then for _,id in ipairs(outputIds)do cleanup[#cleanup+1]=metadata(root:getItemById(id))end end
  if book:getContainer()==root then cleanup[#cleanup+1]=metadata(book)end
  if state.shelf then cleanup[#cleanup+1]=metadata(root:getItemById(state.shelfSpec.tail))end
  if state.activeBook then cleanup[#cleanup+1]=metadata(root:getItemById(state.activeBook))end

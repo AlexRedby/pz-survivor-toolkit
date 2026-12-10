@@ -16,6 +16,9 @@ config.mergedFixture=require 'QueueNeatMergedPickup'
 config.keepReturnFixture=require 'QueueNeatKeepReturn'
 config.pendingReturnFixture=require 'QueueNeatPendingReturns'
 config.channelFixture=require 'QueueNeatReadingChannel'
+config.outputFixture=require 'QueueNeatOutputFixture'
+config.placedMoveFixture=require 'QueueNeatWaitingPlacement'
+config.worldMoveFixture=require 'QueueNeatWaitingWorld'
 local JSON=require 'QueueHealthEvents'
 local actor=config.actor or 'client1'
 local joined=actor=='client2'
@@ -64,13 +67,13 @@ local function pool()return case():find('missing-batch-pool',1,true)~=nil end
 local function beforeReading()return Shelf.beforeReading(case())end
 local function shelfCase()return Shelf.isCase(case())end
 local function volumeCase()return Volume.isCase(case())and not Volume.isTailCase(case())end
-local function moveCase()return case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or beforeReading()end
+local function moveCase()return case()=='neat-move-waiting'or require('QueueNeatFluidFixture').moveCase(case())or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or beforeReading()end
 local function outputBagCase()return case()=='neat-cancel-waiting-output-bag'end
-local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
+local function preparationCase()return moveCase()or case()=='neat-cancel-preparation'or case()=='neat-complete-preparation'or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or case()=='neat-cancel-body'or case()=='neat-cancel-waiting'or outputBagCase()or require('QueueNeatFluidFixture').isCase(case())or Placement.waitingCase(case())or BatchCancel.isCase(case())end
 local function waitingCase()return case()=='neat-cancel-waiting'or outputBagCase()or case()=='neat-cancel-waiting-fluid'or Placement.waitingCase(case())or BatchCancel.waiting(case())end
 local function waitingPreparation()return waitingCase()or moveCase()end
-local function bodyCase()return case()=='neat-cancel-body'end
-local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
+local function bodyCase()return case()=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case())end
+local function pickupCase()return BatchCancel.worldPickup(case())or case()=='neat-cancel-pickup'or config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())or case()=='neat-cancel-all-pickup'or BatchCancel.laterPickup(case())end
 local function preparationComplete()return case()=='neat-complete-preparation'end
 local function failure()return BatchCancel.isCase(case())or waitingCase()or bodyCase()or pickupCase()or case()=='neat-cancel-preparation'or case():find('cancel-active',1,true)~=nil or pool()end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
@@ -244,10 +247,13 @@ local function pickupSample(action,stage,succeeded)
  return true
 end
 local function moveTransferSample(action,stage,succeeded)
- if not moveCase()or not moveRun.transfers or action.Type~='ISInventoryTransferAction'then return false end
+ if not moveCase()or not moveRun.transfers or(action.Type~='ISInventoryTransferAction'and action.Type~='NC_ReturnPlacedItemAction')then return false end
+ if config.outputFixture.event(moveRun,action,stage,succeeded)then return true end
+ if config.worldMoveFixture.isCase(case())then config.worldMoveFixture.transfer(moveRun,action,ids)end
  local id=action.item and action.item:getID()
  for _,entry in ipairs(moveRun.transfers)do if id==entry.id then
-  local direction=action.destContainer==state.root and 'pickup'or action.srcContainer==state.root and 'putback'
+  local direction=config.placedMoveFixture.returnAction(moveRun,action,ids)and'putback'
+   or action.destContainer==state.root and 'pickup'or action.srcContainer==state.root and 'putback'
   local witness=direction and entry[direction]
   if not witness then return false end
   witness[stage]=witness[stage]+1
@@ -317,6 +323,9 @@ end
 assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,{
  started=function(action)
   config.mergedFixture.started(action)
+  config.outputFixture.event(moveRun,action,'start')
+  config.placedMoveFixture.started(moveRun,action)
+  config.worldMoveFixture.started(moveRun,action)
   BatchCancel.started(action)
   if BatchCancel.worldPickup(case())then config.worldPickupFixture.started(action)end
   config.keepReturnFixture.event(action,'starts')
@@ -406,6 +415,7 @@ assert(Toolkit.ActionQueueLifecycle.registerObserver('fixture.craft-ui-pickup' ,
  end,
  finish=function(action,nativePhase,succeeded)
   config.mergedFixture.finished(action,nativePhase,succeeded)
+  config.worldMoveFixture.finished(moveRun,action,nativePhase,succeeded)
   BatchCancel.finished(action,nativePhase,succeeded)
   if BatchCancel.worldPickup(case())then config.worldPickupFixture.finished(action,nativePhase,succeeded)end
   if nativePhase=='perform'then config.pendingReturnFixture.event(action,'performFinish',succeeded);config.keepReturnFixture.event(action,'performFinish',succeeded)
@@ -463,7 +473,7 @@ local function openUI(player,recipe)
     assert(proof.matches(prefix..'NC_ReturnToPlace.lua',1726696580,'Neat_Crafting',true)
       and proof.closure(NC_ReturnToPlace.capturePlacedWorldOrigin,'NC_ReturnToPlace.lua'),'Neat placement capture source differs')
     if not Placement.waitingCase(case())and not Placement.keptCase(case())then
-     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',(Placement.movingCase(case())or Placement.activeCase(case()))and 1912816228 or 42788018,'Neat_Crafting',true),
+     assert(proof.matches('media/lua/shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua',(Placement.movingCase(case())or Placement.activeCase(case())or config.placedMoveFixture.isCase(case()))and 1912816228 or 42788018,'Neat_Crafting',true),
       'Neat return placement source differs')
      assert(proof.closure(NC_ReturnToPlace.onContextReturn,'NC_ReturnToPlace.lua')
        and proof.closure(NC_ReturnPlacedItemAction.complete,'NC_ReturnPlacedItemAction.lua'),'Neat placement implementation changed')
@@ -668,7 +678,11 @@ local function enqueue(player)
      approach={sourceBound=true,pendingAtMove=true,originalIndex=before+1,volumeIndex=before+2,starts=0}}
    end
    if ids.channel and not moveRun.channel then config.channelFixture.enqueue(moveRun,player,state,ids)end
-   assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')
+   if config.outputFixture.moveCase(case())then config.outputRun=moveRun;config.outputFixture.select(moveRun,player,ids,owner)
+   else assert(not owner.outputDestination or owner.outputDestination.mode=='inventory','Neat moving output destination differs')end
+  end
+  if config.outputFixture.pickupCase(case())then
+   config.outputRun={};config.outputFixture.select(config.outputRun,player,ids,owner)
   end
   if waitingCase()then
    if not tail then enqueueReader(player);return false end
@@ -938,6 +952,8 @@ local function finishMovePreparation()
   config.channelFixture.finalize(moveRun,state)
   preparation.reading=moveRun.reading
  else preparation.currentProgress=moveRun.currentProgress==true end
+ if config.placedMoveFixture.isCase(case())then preparation.placedTool.position=config.placedMoveFixture.position(moveRun,getPlayer())end
+ if config.worldMoveFixture.isCase(case())then preparation.worldInput.after=config.worldMoveFixture.finish(moveRun,getPlayer(),ids)end
  preparation.pickupTokens={};preparation.nativeTransfers={}
  for _,id in ipairs(sorted(preparationPickups))do
   preparation.pickupTokens[#preparation.pickupTokens+1]={id=id,token=preparationPickups[id]}
@@ -1052,7 +1068,10 @@ local function moveWaiting()
   and tailToken~=preparationToken,'Neat moving independent operations joined')
  preparation={groupToken=tokenRef(preparationToken),waitToken=tokenRef(wait.toolkitQueueOperation),
   tailToken=tokenRef(tailToken),currentToken=tokenRef(currentToken),pendingMembers=members,moves={},
-  bodyAbsent=true,outputMode='inventory'}
+  bodyAbsent=true,outputMode=config.outputFixture.moveCase(case())and'bag'or'inventory'}
+ if config.outputFixture.moveCase(case())then preparation.outputBag=config.outputFixture.unpaid(moveRun,getPlayer(),ids)end
+ if config.placedMoveFixture.isCase(case())then preparation.placedTool={before=config.placedMoveFixture.unpaid(moveRun,getPlayer(),ids)}end
+ if config.worldMoveFixture.isCase(case())then preparation.worldInput={before=config.worldMoveFixture.unpaid(moveRun,getPlayer(),ids,preparationMembers,owner)}end
  if ids.fluidInput then
   preparation.fluidInput={recipe=assert(state.fluidRecipe),before=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))}
  end
@@ -1078,13 +1097,21 @@ local function moveWaiting()
    order[#order+1]=index
   end
   for i,meta in ipairs(ids.toolMeta)do
-   local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
-   assert(item and item:getContainer()==bag:getItemContainer(),'Neat moving debited an unpaid pickup')
+   if config.placedMoveFixture.isCase(case())and meta.id==ids.placement.id then
+    config.placedMoveFixture.unpaid(moveRun,getPlayer(),ids)
+   elseif config.worldMoveFixture.isCase(case())then config.worldMoveFixture.unpaid(moveRun,getPlayer(),ids,preparationMembers,owner)
+   else
+    local bag=assert(state.root:getItemById(ids.bags[i]));local item=bag:getItemContainer():getItemById(meta.id)
+    assert(item and item:getContainer()==bag:getItemContainer(),'Neat moving debited an unpaid pickup')
+   end
   end
   assert(#actions==0,'Neat moving allocated a body')
   preparation.moves[#preparation.moves+1]={after=after,allowed=allowed,memberOrder=order,
    currentSame=true,currentNativeSame=true,currentStarted=true,currentProgress=moveRun.current:getJobDelta(),
    readerPending=true,bodyAbsent=true,unpaid=true,groupToken=tokenRef(preparationToken)}
+  if config.outputFixture.moveCase(case())then preparation.moves[#preparation.moves].outputBag=config.outputFixture.unpaid(moveRun,getPlayer(),ids)end
+  if config.placedMoveFixture.isCase(case())then preparation.moves[#preparation.moves].placedTool=config.placedMoveFixture.unpaid(moveRun,getPlayer(),ids)end
+  if config.worldMoveFixture.isCase(case())then preparation.moves[#preparation.moves].worldInput=config.worldMoveFixture.unpaid(moveRun,getPlayer(),ids,preparationMembers,owner)end
   if ids.fluidInput then
    preparation.moves[#preparation.moves].fluidInput=require('QueueNeatFluidFixture').unpaid(getPlayer(),ids)
   end
@@ -1170,6 +1197,11 @@ local function intervene()
   if current~=pickupAction or not current:isStarted()or current:getJobDelta()<=0 then return end
   local transaction=current.transactionId or 0
   if isClient()and (transaction==0 or isItemTransactionDone(transaction)or isItemTransactionRejected(transaction))then return end
+  if config.outputFixture.pickupCase(case())or require('QueueNeatFluidFixture').pickupCase(case())then
+   local group=current.queueList and current.queueList[1]
+   assert(current.action and current==queue().queue[1]and group and #current.queueList==1
+    and #group.items==1 and group.items[1]==current.item,'Neat ancillary pickup edit requires the original native singleton')
+  end
   if BatchCancel.worldPickup(case())then
    assert(#actions==0,'world pickup cancellation allocated the first craft')
    preparation,config.allPreparationWait=config.worldPickupFixture.cancel(queue(),current,ids,state,tail,tokenRef,
@@ -1209,6 +1241,12 @@ local function intervene()
    waitToken=tokenRef(wait.toolkitQueueOperation),tailToken=tokenRef(tail.toolkitQueueOperation),
    completedPickupIds={},pickupId=id,sourceBag=sourceBag,physicallyUnpaid=true,bodyAbsent=true,
    transactionAtCancel=transaction,nativeTrace=pickupTrace}
+  if config.outputFixture.pickupCase(case())then
+   preparation.outputBag=config.outputFixture.unpaid(config.outputRun,getPlayer(),ids)
+  end
+  if require('QueueNeatFluidFixture').pickupCase(case())then
+   preparation.fluidInput={recipe=assert(state.fluidRecipe),before=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))}
+  end
   local allowed,reason
   if BatchCancel.before(case())then
    local q=queue();local group=current.queueList and current.queueList[1]
@@ -1246,7 +1284,12 @@ local function intervene()
    local tool=state.root:getItemById(meta.id)
    if tool and tool:getContainer()==state.root then completed[meta.id]=true end
   end
-  if #sorted(completed)~=#ids.toolMeta then return end
+  if require('QueueNeatFluidFixture').bodyCase(case())then
+   local carrier=state.root:getItemById(ids.fluidInput.id)
+   if not carrier or carrier:getContainer()~=state.root then return end
+   completed[carrier:getID()]=true
+  end
+  if #sorted(completed)~=#ids.toolMeta+(require('QueueNeatFluidFixture').bodyCase(case())and 1 or 0)then return end
   local wait
   for _,action in ipairs(queue().queue)do
    assert(action.Type~='ISHandcraftAction','Neat preparation edit missed pre-craft gate')
@@ -1308,6 +1351,10 @@ local function intervene()
     if bodyCase()then
      local expected={};for _,id in ipairs(ids.materials)do expected[id]=true end
      for _,meta in ipairs(ids.toolMeta)do expected[meta.id]=true end
+     if require('QueueNeatFluidFixture').bodyCase(case())then
+      expected[ids.fluidInput.id]=true
+      preparation.fluidInput=require('QueueNeatFluidFixture').bodyProof(first,ids.fluidInput)
+     end
      local applied={}
      assert(first.items,'Neat body has no real canonical input allocation')
      for index=0,first.items:size()-1 do
@@ -1407,7 +1454,7 @@ local function finish()
  end
  local ownerIdle=not logic:isCraftActionInProgress();local remaining=owner and owner.craftTimes or 0
  local reason=(not ownerIdle or remaining>0)and 'owner-still-busy'or not authority.tailRead and 'native-independent-tail-not-preserved'
-  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
+  or not returnsBeforeRead and not (neatStock and failure()or config.keepReturnFixture.isCase(case())or config.pendingReturnFixture.isCase(case())or preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)) and 'native-returns-not-before-tail'or nil
  if pool()then
   if secondAllocated or secondStarted then reason='native-second-craft-allocated'
   elseif authority.outputs~=1 or #authority.outputPlankCounts~=1 or authority.outputPlankCounts[1]~=1 then reason='native-retained-input-effect-differs'end
@@ -1417,7 +1464,7 @@ local function finish()
   callbacksUnchanged=unchanged,callbackSafe=safe,nativeDuration=150,localDeferrals=localDeferrals,
   sharedPerformCount=boundaries.perform,sharedCompleteCount=boundaries.complete,
   ownerIdle=ownerIdle,remaining=remaining,pickupIds=sorted(picked),returnIds=sorted(returned),returnsBeforeRead=returnsBeforeRead==true}
- if preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or (case():match('^neat%-before%-reading')~=nil)then
+ if preparationComplete()or case()=='neat-move-waiting'or case()=='neat-move-waiting-fluid'or config.outputFixture.moveCase(case())or config.placedMoveFixture.isCase(case())or config.worldMoveFixture.isCase(case())or (case():match('^neat%-before%-reading')~=nil)then
   assert(preparation and preparation.bodyToken and progress[1],'Neat preparation/body success gate absent')
   preparation.panelCleared=owner.progressiveCraftBatch==nil and not logic:isCraftActionInProgress()and (owner.craftTimes or 0)==0
   value.preparation=preparation;value.tailProgress=tailProgress
@@ -1464,6 +1511,12 @@ local function finish()
     proof.pendingAbsent=proof.pendingAbsent and owner._ncOutputPending==nil
    end
    if pickupCase()then
+    if config.outputFixture.pickupCase(case())then
+     preparation.outputBagAfter=config.outputFixture.unpaid(config.outputRun,getPlayer(),ids)
+    end
+    if require('QueueNeatFluidFixture').pickupCase(case())then
+     preparation.fluidInput.after=assert(require('QueueNeatFluidFixture').verify(getPlayer(),ids.fluidInput))
+    end
     if config.batchCancel.worldPickup(case())then config.worldPickupFixture.finish(ISTimedActionQueue.getTimedActionQueue(getPlayer()))end
     local item=state.root:getItemById(preparation.pickupId)
     if item and item:getContainer()==state.root then preparation.completedPickupIds={preparation.pickupId}end
@@ -1484,10 +1537,20 @@ local function finish()
      assert(preparation.waitRetired,'ALL original waiting preparation did not retire after native pickup')
     end
    end
+   if require('QueueNeatFluidFixture').bodyCase(case())then
+    local terminal=config.kind=='mp'and outcomeTrace[2]and outcomeTrace[2].state or 'canceled'
+    assert(terminal=='canceled'or terminal=='completed','body fluid has no exact terminal receipt')
+    assert(authority.bodyOutcome==terminal,'body fluid authority effect differs from native terminal')
+    preparation.fluidInput.terminal=terminal
+    preparation.fluidInput.returned=authority.bodyReturned
+    preparation.fluidInput.after=assert(require('QueueNeatFluidFixture').bodySnapshot(getPlayer(),ids.fluidInput,terminal=='completed',authority.bodyReturned))
+   end
    value.preparation=preparation
    if config.batchCancel.after(case())then
     assert(stockReturnSeen and #actions==(config.batchCancel.later(case())and 2 or 1),'Neat batch cancellation lost stock returns or started second body')
-   else assert(not stockReturnSeen and #actions==(case()=='neat-cancel-body'and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
+   elseif require('QueueNeatFluidFixture').bodyCase(case())and authority.bodyReturned then
+    assert(stockReturnSeen and #actions==1,'completed fluid body lost its original native returns or replayed')
+   else assert(not stockReturnSeen and #actions==((case()=='neat-cancel-body'or require('QueueNeatFluidFixture').bodyCase(case()))and 1 or 0),'Neat cancellation started unexpected body or automatic returns')end
   end
   if pool()then
    assert(poolPhaseProof.observedBeforeSecondAllocation,'UI shared-pool prestart removal gate was not reached')
@@ -1511,8 +1574,10 @@ local function finish()
  end
  if ids.fluidInput then
   local fluid=require('QueueNeatFluidFixture')
-  value.fluidClient=assert((fluid.moveCase(case())and fluid.completed or fluid.verify)(getPlayer(),ids.fluidInput))
+  value.fluidClient=assert(fluid.bodyCase(case())and fluid.bodySnapshot(getPlayer(),ids.fluidInput,authority.bodyOutcome=='completed',authority.bodyReturned)
+   or (fluid.moveCase(case())and fluid.completed or fluid.verify)(getPlayer(),ids.fluidInput))
  end
+ if config.outputFixture.moveCase(case())then value.outputBagClient=config.outputFixture.finish(config.outputRun,getPlayer(),ids,authority.outputIds)end
  for key,entry in pairs(authority)do if key~='case'then value[key]=entry end end
  if reason then failed=failed+1 end;emit(value)
  if window then window:setVisible(false);window:removeFromUIManager()end

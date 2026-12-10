@@ -57,6 +57,9 @@ function isItemTransactionDone(id)return transactionStates[id]=='completed'end
 function isItemTransactionRejected(id)return transactionStates[id]=='rejected'end
 function require(name)
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/SourceProof'then return adapterProof end
+ if neatAdapterBootstrap and name=='PZSurvivorToolkit/ActionQueueWeights'then
+  return {capacity=function(c)return c.fixtureOccupied end}
+ end
  if neatAdapterBootstrap and name=='PZSurvivorToolkit/ActionQueueTransferOutcome'then
   return assert(loadstring(neatTransferOutcomeSource,'@ActionQueueTransferOutcome.lua'))()
  end
@@ -269,6 +272,54 @@ local function fixture(single,ordinary,options)
   allCompatibleConsumables=options.allCompatible==true,outputDestination={mode=options.outputMode or 'inventory'},
   quantityInput={setText=function(self,text)self.text=text end},
   refreshAfterCraftBatch=function(self)self.refreshed=true end,updateCraftAction=function(self)self.updated=true end},NC_CraftActionPanel)
+ if options.cancelFluidBody then
+  for _,script in ipairs(scripts)do
+   function script:isReplace()return false end
+   function script:isApplyOnTick()return false end
+   function script:isVariableAmount()return false end
+   function script:getCreateToItemScript()end
+  end
+  function recipe:getOutputs()return list({{isApplyOnTick=function()return false end,
+   isVariableAmount=function()return false end,isReplaceInput=function()return false end}})end
+  consumed.fluid.kind='FluidContainer'
+  function consumed.fluid:getOwner()return self.owner or consumed end
+ end
+ if options.fixedWaiting then
+  function player:getVehicle()end
+  function square:DistToProper()return self.fixtureDistance or 1 end
+  for _,source in ipairs(worldSources)do function source:getVehiclePart()end end
+  function PZSurvivorToolkit.ActionQueueItemEditAdapters.fixedStorage(source,actor)
+   if actor==player and source.adjacent then return source:getParent(),source:getSourceGrid()end
+  end
+ end
+ if options.routedBag then
+  local outputBag=item(40,root)
+  outputBag.kind='InventoryContainer'
+  function outputBag:getFullType()return 'Base.Bag_Schoolbag'end
+  function outputBag:getInventory()return bag end
+  function root:getItemWithID(id)return self.items[id]end
+  function player:getVehicle()end
+  bag.fixtureWorn=true;bag.fixtureOccupied=5
+  function bag:getEffectiveCapacity()return 10 end
+  panel.outputDestination={mode='bag',bagId=outputBag.id,bagType=outputBag:getFullType()}
+  function PZSurvivorToolkit.ActionQueueItemEditAdapters.directWornContainer(c,actor)
+   return c==bag and actor==player and bag.fixtureWorn
+  end
+  local result={getItemType=function()return 'base:normal'end,getActualWeight=function()return 1 end,
+   getCount=function()return 1 end}
+  for _,name in ipairs({'getObsolete','hasComponents','getLuaCreate','getItemConfig','getItemConfigKey'})do
+   result[name]=function()return false end
+  end
+  local output={getResourceType=function()return ResourceType.Item end,getIntAmount=function()return 1 end,
+   getAmount=function()return 1 end,getPossibleResultItems=function()return list({result})end}
+  for _,name in ipairs({'isVariableAmount','isApplyOnTick','isReplaceInput','hasFlag'})do output[name]=function()return false end end
+  for _,script in ipairs(scripts)do
+   function script:isReplace()return false end
+   function script:getCreateToItemScript()end
+  end
+  OutputFlag={EquipSecondary='equip',SetActivated='activate'}
+  function recipe:getOutputs()return list({output})end
+ end
  if ordinary then panel.refreshAfterCraftBatch=nil;panel.updateCraftAction=nil end
  function logic:stopCraftAction(all)
   panel.stopAll=all==true;panel.stops=(panel.stops or 0)+1
@@ -958,15 +1009,22 @@ function adapterMergedPreparation(source,nativeMerge,client,finalGroup,multi,rea
   and not NC_VanillaInputTransfer.isReturningInputs(f.player))
 end
 
-function adapterStopMaterializedPutBack(source,defer)
+function adapterStopMaterializedPutBack(source,defer,fixed)
  neatFixtureClient=false
  local _,adapter,_,ticks,behavior=NeatNativeFixture.installAdapter(source)
  local toolkit=PZSurvivorToolkit
- local f=fixture(true,true)
+ local f=fixture(true,true,fixed and {worldInputs=true,fixedWaiting=true})
  local queue=f.player.queue
- local bagItem=item(41,f.root)
- function bagItem:getItemContainer()return f.bag end
- function f.bag:getContainingItem()return bagItem end
+ if fixed then
+  function f.player:isEquipped()return false end
+  function f.bagTool:isFavorite()return false end
+  function f.root:isRemoveItemAllowed()return true end
+  f.worldSources[1].hasRoomFor=function(self)return not self.full end
+ else
+  local bagItem=item(41,f.root)
+  function bagItem:getItemContainer()return f.bag end
+  function f.bag:getContainingItem()return bagItem end
+ end
  NeatNativeFixture.pickup(f)
  queue.current=f.barrier
  local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
@@ -1015,6 +1073,14 @@ function adapterStopMaterializedPutBack(source,defer)
  local foreign={character=f.player,action={}}
  queue.queue[2]=tail
  assert(behavior.inspect(ret).interrupt=='audited-stop')
+ if fixed then
+  f.worldSources[1].full=true
+  assert(not behavior.inspect(ret,{movePlanning=true}).deferPutBack,'full fixed destination remained movable')
+  f.worldSources[1].full=false
+  f.square.fixtureDistance=2
+  assert(not behavior.inspect(ret).cancelOperation,'distant furniture kept the active edit contract')
+  f.square.fixtureDistance=1
+ end
  if defer then
   function f.player:isDead()return false end
   function f.player:isAsleep()return false end
@@ -1076,10 +1142,12 @@ function adapterStopMaterializedPutBack(source,defer)
  end
  queue.current=nil
  local returns=settle(f)
- assert(#returns==(defer and 2 or 1) and f.bag.items[2]==f.placed and f.root.items[4]==output)
+ local first,second=f.bag,f.bag
+ if fixed then first,second=f.worldSources[1],f.worldSources[2]end
+ assert(#returns==(defer and 2 or 1) and second.items[2]==f.placed and f.root.items[4]==output)
  if defer then
   assert(returns[1]~=ret and returns[1].item==ret.item and returns[1].destContainer==ret.destContainer
-   and f.bag.items[1]==f.bagTool)
+   and first.items[1]==f.bagTool)
  else
   assert(f.root.items[1]==f.bagTool)
  end
@@ -1141,14 +1209,40 @@ function adapterStopMaterializedPlacement(source, hostOutcome, defer)
  assert(behavior.matches(ret))
  assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack)
  neatFixtureClient=true
- local receipt = {kind=ret.Type,state='completed'}
- assert(denied(),'Host placement lost protection without a receipt')
- toolkit.ActionQueueAcknowledgements.capture=function(action)if action==ret then return receipt end end
- assert(denied(),'terminal receipt admitted another stop')
- receipt.state='started'
- assert(behavior.inspect(ret).cancelOperation and not behavior.inspect(ret,{movePlanning=true}).deferPutBack
-  and not adapter.requestDeferPutBack(queue,ret,ret,true) and not ret.forceStopped,
-  'Host cancellation authority must not admit another placement')
+ local receipt, receive, acknowledge
+ if hostOutcome then
+  function f.player:getPlayerNum()return 0 end
+  function f.player:getOnlineID()return 7 end
+  function getSpecificPlayer(index)if index==0 then return f.player end end
+  ret.toolkitNativeTransaction=7;ret.toolkitNativeKind=ret.Type
+  Events.OnServerCommand={Add=function(callback)receive=callback end}
+  local originalRequire=require
+  require=function(name)
+   if name=='PZSurvivorToolkit/Settings'then return toolkit.Settings end
+   if name=='TimedActions/ISTimedActionQueue'then return ISTimedActionQueue end
+   return originalRequire(name)
+  end
+  assert(loadstring(neatAcknowledgementsSource,'@ActionQueueAcknowledgements.lua'))()
+  require=originalRequire
+  acknowledge=function(state,token)
+   receive('PZSurvivorToolkitActions','State',{protocol=1,player=7,transaction=7,kind=ret.Type,
+    token=token or '12345678-1234-1234-1234-000000000001',state=state})
+  end
+  assert(denied(),'Host placement without a sealed receipt gained authority')
+  acknowledge('completed')
+  assert(denied(),'terminal-only receipt admitted another stop')
+  acknowledge('started')
+  receipt=assert(toolkit.ActionQueueAcknowledgements.capture(ret))
+  assert(receipt.state=='started'and toolkit.ActionQueueAcknowledgements.observe(ret,receipt)=='started')
+ else
+  receipt={kind=ret.Type,state='completed'}
+  assert(denied(),'Host placement lost protection without a receipt')
+  toolkit.ActionQueueAcknowledgements.capture=function(action)if action==ret then return receipt end end
+  assert(denied(),'terminal receipt admitted another stop')
+  receipt.state='started'
+ end
+ assert(behavior.inspect(ret).cancelOperation and behavior.inspect(ret,{movePlanning=true}).deferPutBack,
+  'started Host placement must use the exact guarded stop before deferral')
  neatFixtureClient=hostOutcome~=nil
  finished=true;assert(denied(),'finished placement must remain protected');finished=false
  ret.complete=function()end;assert(denied(),'foreign completion must not gain stop authority');ret.complete=nil
@@ -1180,7 +1274,38 @@ function adapterStopMaterializedPlacement(source, hostOutcome, defer)
   saved.offX=offset+0.1;ret.xoffset=saved.offX
   assert(not stop.validate(ret),'changed placement and hint matched a stale stop')
   saved.offX=offset;ret.xoffset=offset
-  ret:stop();stop.cleanup(ret);stop.release(ret)
+  ret:stop()
+  if hostOutcome then
+   for _=1,75 do NC_VanillaInputTransfer.onReturnTick()end
+   assert(job.pending and job.pending.action==ret and job.index==1 and not queue.queue[2].action,
+    'stock settled the pinned original row before its authoritative outcome')
+   stop.cleanup(ret)
+   assert(job.pending and job.pending.action==ret,'local stop earned Host redispatch')
+   acknowledge('canceled','12345678-1234-1234-1234-000000000099')
+   assert(toolkit.ActionQueueAcknowledgements.observe(ret,receipt)=='started','foreign cancellation settled the native episode')
+   if hostOutcome=='completed'then assert(ret:complete())end
+   if hostOutcome~='unknown'then acknowledge(hostOutcome)end
+   local terminal=toolkit.ActionQueueAcknowledgements.observe(ret,receipt)
+   assert(terminal==(hostOutcome=='unknown'and 'started'or hostOutcome))
+   stop.cleanup(ret,hostOutcome=='unknown'and 'unknown'or terminal);stop.release(ret)
+   if hostOutcome~='canceled'then
+    assert(job.pending and job.pending.action==ret and job.index==1,
+     'uncanceled Host placement earned deferral or advanced the stock cursor')
+    table.remove(queue.queue,1);queue.current=tail
+    for _=1,61 do NC_VanillaInputTransfer.onReturnTick()end
+    assert(not job.pending and job.index==2,'stock owner did not settle the original placement')
+    table.remove(queue.queue,1);queue.current=nil
+    local returns=settle(f)
+    assert(#returns==1 and returns[1].item==f.bagTool and f.bag.items[1]==f.bagTool,
+     'uncanceled original placement was automatically replayed')
+    assert((hostOutcome=='completed')==not not ret.item:getWorldItem())
+    if hostOutcome~='completed'then
+     assert(f.root.items[2]==ret.item and NC_ReturnToPlace.getSavedOrigin(ret.item)==saved)
+    end
+    assert(f.root.items[10]==output)
+    return
+   end
+  else stop.cleanup(ret);stop.release(ret)end
   assert(not job.pending and job.index==1 and job.entries[1]==entry and queue.queue[2]==tail
    and f.root.items[2]==ret.item and not ret.item:getWorldItem() and NC_ReturnToPlace.getSavedOrigin(ret.item)==saved)
   table.remove(queue.queue,1);queue.current=tail;tail.action={}
@@ -1216,7 +1341,8 @@ function adapterStopMaterializedPlacement(source, hostOutcome, defer)
   stop.cleanup(ret)
   assert(job.pending.action==ret,'local stop claimed a server outcome')
  end
- stop.cleanup(ret,hostOutcome);stop.release(ret)
+ if hostOutcome and hostOutcome~='unknown'then acknowledge(hostOutcome)end
+ stop.cleanup(ret,hostOutcome and(hostOutcome=='unknown'and 'unknown'or toolkit.ActionQueueAcknowledgements.observe(ret,receipt)));stop.release(ret)
  local kept=not hostOutcome or hostOutcome=='canceled'
  assert(ret.stopped and ret.stop==ISDropWorldItemAction.stop)
  assert(queue.queue[2]==tail and (kept and not job.pending and job.index==2
@@ -1350,8 +1476,23 @@ function adapterPendingPlacedPutBack(source)
  third.originalContainer=f.floor;third.worldOrigin=saved
  NC_ReturnToPlace.saveOrigin(f.consumed,saved)
  local extra=assert(adapter.pendingPutBack(actor)[3])
- assert(extra.placed and extra.movable and not adapter.movePendingPutBack(actor,extra,row,false),
-  'cannot reorder two distinct placements as one independent crossing')
+ assert(extra.placed and extra.movable)
+ function f.square:getTotalWeightOfItemsOnFloor()return 49 end
+ assert(not adapter.movePendingPutBack(actor,extra,row,false),
+  'two placements cannot claim the same final unit of floor capacity')
+ function f.square:getTotalWeightOfItemsOnFloor()return 48 end
+ local prefix=job.entries[1]
+ prefix.originalContainer=f.floor;prefix.worldOrigin=saved
+ NC_ReturnToPlace.saveOrigin(f.bagTool,saved)
+ assert(not adapter.movePendingPutBack(actor,extra,row,false),
+  'the earlier return must keep its share of the same floor capacity')
+ prefix.originalContainer=f.bag;prefix.worldOrigin=nil
+ NC_ReturnToPlace.clearSavedOrigin(f.bagTool)
+ assert(adapter.movePendingPutBack(actor,extra,row,false) and job.entries[2]==third,
+  'two stationary placements that fit together should commute')
+ local swapped=adapter.pendingPutBack(actor)
+ assert(adapter.movePendingPutBack(actor,swapped[2],swapped[3],true) and job.entries[3]==third)
+ function f.square:getTotalWeightOfItemsOnFloor()return 0 end
  third.originalContainer=originalDestination;third.worldOrigin=nil
  f.root.items[3]=nil;f.consumed.container=nil
  local replica={}
@@ -1532,6 +1673,77 @@ function adapterWaitingCancelOnly(source,mode,letContinue,consume)
   and not next(f.root.items),'waiting cancellation moved an unpaid input')
 end
 
+function adapterRoutedReturnDeferral(source)
+ local finishOutput
+ NC_OutputDestination.beginCraft=function(panel,action)
+  panel._ncOutputCapture={recipe=action.craftRecipe,selection=panel.outputDestination}
+ end
+ NC_OutputDestination.afterCraft=function(panel,callback)
+  panel._ncOutputPending={panel=panel,capture=panel._ncOutputCapture}
+  panel._ncOutputCapture=nil
+  finishOutput=function()panel._ncOutputPending=nil;callback()end
+ end
+ local _,_,observer,ticks=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,outputMode='bag',routedBag=true})
+ local queue=f.player.queue
+ function f.player:isDead()return false end
+ assert(table.remove(queue.queue,1)==f.independent);queue.current=nil
+ local book=item(77,f.root)
+ local reader={Type='ISReadABook',character=f.player,toolkitQueueOperation={},item=book,
+  isStarted=function(self)return self.action~=nil end}
+ local policy=PZSurvivorToolkit.ActionQueuePolicy
+ policy.isIndependentSkillReader=function(action)return action==reader end
+ queue.queue[#queue.queue+1]=reader
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local craft=NeatNativeFixture.crossBarrier(f);queue.current=craft
+ assert(craft.Type=='ISHandcraftAction','routed craft body lost its original place ahead of the pending reader')
+ craft.onStartFunc(craft.onStartTarget,craft)
+ f.root.items[3]=nil;f.consumed.container=nil
+ assert(observer.begin(craft,'complete'),'routed craft body was not enrolled by its stock preparation')
+ craft.onCompleteFunc(f.panel)
+ observer.finish(craft,'complete',true)
+ assert(not NC_VanillaInputTransfer.activeReturnJobs[f.player] and f.panel._ncOutputPending)
+ assert(table.remove(queue.queue,1)==craft and queue.queue[1]==reader)
+ queue.current=reader;reader.action={}
+ finishOutput()
+ local job=assert(NC_VanillaInputTransfer.activeReturnJobs[f.player])
+ for _=1,905 do for _,callback in ipairs(ticks)do callback()end end
+ assert(job.busyTicks==0 and NC_VanillaInputTransfer.activeReturnJobs[f.player]==job,
+  'pending native output caused PutBack to abandon the exact reader')
+ local other={Type='ISReadABook',character=f.player,toolkitQueueOperation=reader.toolkitQueueOperation,action=reader.action}
+ queue.queue[1]=other;queue.current=other
+ for _,callback in ipairs(ticks)do callback()end
+ assert(job.busyTicks==1,'another action inherited the exact reader exemption')
+ table.remove(queue.queue,1);queue.current=nil
+ local returns=settle(f)
+ assert(#returns==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
+end
+
+function adapterWaitingRoutedBagMove(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,outputMode='bag',routedBag=true})
+ local wait=f.barrier
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function()
+  return {outputTypes={['Base.WoodenStick2']=true}}
+ end
+ local function canMove()
+  local seen=behavior.inspect(wait,{movePlanning=true})
+  return seen and seen.waitingOrder and seen.waitingOnlyMove and seen.containerOwners[f.bag]
+ end
+ assert(canMove() and behavior.inspect(wait).cancelOperation,'exact worn output did not qualify')
+ f.bag.fixtureOccupied=9.5
+ assert(not canMove(),'a pending pickup was credited toward eventual output capacity')
+ f.bag.fixtureOccupied=5;f.bag.fixtureWorn=false
+ assert(not canMove(),'unequipped output bag retained admission')
+ f.bag.fixtureWorn=true
+ local selection=f.panel.outputDestination
+ selection.bagId=41
+ assert(not canMove(),'same-type fallback was treated as the original output bag')
+ selection.bagId=40
+ assert(canMove())
+end
+
 function adapterWaitingFluidMove(source)
  local behavior=NeatNativeFixture.installAdapter(source)
  local f=fixture(true,true,{waiting=true,consumeFromItem=ResourceType.Fluid,fluidMove=true})
@@ -1570,6 +1782,88 @@ function adapterWaitingFluidMove(source)
  assert(not canMove(),'started transfer retained the waiting-only move contract')
 end
 
+function adapterWaitingFixedWorldMove(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,approach=true,worldInputs=true,fixedWaiting=true})
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function()return {}end
+ local function canMove()
+  local seen=behavior.inspect(f.barrier,{movePlanning=true})
+  return seen and seen.waitingOrder and seen.waitingOnlyMove
+ end
+ assert(canMove(),'exact nearby furniture pickup did not qualify')
+ f.square.fixtureDistance=2
+ assert(not canMove(),'a source requiring a route was treated as stationary')
+ f.square.fixtureDistance=nil
+ local source=f.worldSources[1]
+ local parent=source.parent
+ source.parent=f.worldSources[2].parent
+ assert(not canMove(),'a replacement world owner retained the original move permission')
+ source.parent=parent
+ assert(canMove())
+end
+
+function adapterCancelStartedFluidBody(source,client)
+ neatFixtureClient=client
+ local behavior=NeatNativeFixture.installAdapter(source)
+ PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources=function()return {}end
+ local f=fixture(true,true,{consumeFromItem=ResourceType.Fluid,fluidMove=true,cancelFluidBody=true})
+ local queue=f.player.queue
+ NeatNativeFixture.pickup(f)
+ queue.current=f.barrier
+ local body=NeatNativeFixture.crossBarrier(f);queue.current=body
+ local tail={Type='ISReadABook',character=f.player,toolkitQueueOperation={}}
+ table.insert(queue.queue,tail)
+ body.action={isStarted=function()return true end};body.craftStarted=true
+ if client then craftReceipts[body]={native=body.action,state='started'}end
+ local function canStop()
+  local seen=behavior.inspect(body)
+  return seen and seen.interrupt=='audited-stop' and seen.cancelOperation
+ end
+ assert(canStop(),'fluid body was not bound after native allocation with an empty starting queue')
+ f.consumed.fluid.owner=f.bagTool
+ assert(not canStop(),"another item's fluid component retained cancel authority")
+ f.consumed.fluid.owner=nil
+ assert(canStop())
+ body.onCancelFunc(body.onCancelTarget)
+ assert(f.root.items[f.consumed.id]==f.consumed and f.consumed.fluid.amount==0.5
+  and queue.queue[2]==tail and not f.panel.craftTimes and not f.panel.progressiveCraftBatch
+  and not NC_VanillaInputTransfer.isReturningInputs(f.player),
+  'fluid body cancellation moved or spent a paid ingredient or lost the independent tail')
+end
+
+function adapterFinishSpecialPickup(source,mode,fluid,client)
+ neatFixtureClient=client
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local f=fixture(true,true,{waiting=true,approach=true,outputMode=mode,
+  consumeFromItem=fluid and ResourceType.Fluid,fluidMove=fluid})
+ local q,wait=f.player.queue,f.barrier
+ local pickup=f.transfers[fluid and 3 or 1]
+ while q.queue[1]~=pickup do
+  local previous=table.remove(q.queue,1)
+  if previous.Type=='ISInventoryTransferAction'then effect(previous)end
+ end
+ q.current=pickup;table.insert(q.queue,f.independent)
+ pickup.action={isStarted=function()return true end};pickup.started=true
+ pickup.transactionId=client and 31 or 0
+ local token=wait.toolkitQueueOperation
+ token.toolkitStarted=true
+ local contract=assert(behavior.inspect(pickup))
+ assert(contract.cancelOperation and contract.preparationFinish and not contract.interrupt)
+ local request={action=pickup,token=token}
+ q.toolkitGroupCancel=request;token.toolkitCancelled=true
+ wait:forceCancel()
+ assert(f.panel.craftTimes==1 and not f.panel.outputCancelCalls,'unsettled request cleared the special craft')
+ effect(pickup);pickup.queueList={};pickup.transactionId=0
+ request.settlement=true
+ for i=#q.queue-1,2,-1 do table.remove(q.queue,i):forceCancel()end
+ assert(#q.queue==2 and q.queue[1]==pickup and q.queue[2]==f.independent
+  and f.panel.outputCancelCalls==1 and not f.panel.craftTimes and not f.panel.progressiveCraftBatch
+  and not f.panel.logic.handcraftCreated and f.root.items[pickup.item.id]==pickup.item
+  and (not fluid or pickup.item.fluid.amount==0.5)
+  and not NC_VanillaInputTransfer.isReturningInputs(f.player),
+  'settled special pickup lost paid inputs, cleanup or unrelated tail')
+end
+
 function adapterWaitingOnlyStockStop(source,mode,consumeFluid)
  local behavior=NeatNativeFixture.installAdapter(source)
  local f=fixture(true,true,{waiting=true,outputMode=mode,consumeFromItem=consumeFluid and ResourceType.Fluid})
@@ -1596,12 +1890,20 @@ function adapterWaitingPlacedInput(source,letContinue)
   return seen and seen.cancelOperation and not seen.waitingOrder and not seen.interrupt
  end
  assert(canCancel(),'Neat did not enroll exact, untouched placed input cancellation')
+ local craft=PZSurvivorToolkit.ActionQueueCraft
+ local function canMove()
+  craft.plainHandcraftResources=function()return {dynamicInputs={['Base.Hammer']=true}}end
+  local seen=behavior.inspect(wait,{movePlanning=true})
+  craft.plainHandcraftResources=nil
+  return seen and seen.waitingOrder and seen.waitingOnlyMove and seen.items[f.placed.id]
+ end
+ assert(canMove(),'exact same-square placement was not eligible for a waiting-only move')
  local world=f.placed.world
  local pickup=f.transfers[2]
  local fakeWorld={}
  for key,value in pairs(world)do fakeWorld[key]=value end
  f.placed.world=fakeWorld;f.square.worldObjects=list({fakeWorld})
- assert(not canCancel(),'replacement world object inherited the original cancellation proof')
+ assert(not canCancel() and not canMove(),'replacement world object inherited the original edit proof')
  f.placed.world=world;f.square.worldObjects=list({world})
  f.square.worldObjects=list({})
  assert(not canCancel(),'missing world object retained cancellation authority')

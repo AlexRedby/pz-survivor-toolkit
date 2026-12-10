@@ -6,6 +6,7 @@ local TransferOutcome = require "PZSurvivorToolkit/ActionQueueTransferOutcome"
 
 local pickupAuthority = TransferOutcome.authorityReader(isItemTransactionDone, isItemTransactionRejected)
 local Neat = {}
+local Weights = require "PZSurvivorToolkit/ActionQueueWeights"
 local panelName = "NC_CraftActionPanel"
 local panelSource = panelName .. ".lua"
 local transferSource = "NC_VanillaInputTransfer.lua"
@@ -69,18 +70,30 @@ local function waitArgsMatch(args, panel)
     return true
 end
 
+local function settlingPickupCancellation(batch, action)
+    if not batch.finishPickupOnly or action ~= batch.wait or action.action or not batch.token.toolkitCancelled then
+        return false
+    end
+    local current = batch.queue.current
+    local request = batch.queue.toolkitGroupCancel
+    if not current or batch.list[1] ~= current or not request or not request.settlement
+        or request.action ~= current or request.token ~= batch.token then return false end
+    local pickup = actionRecord(current)
+    return pickup and pickup.batch == batch and pickup.kind == "ISInventoryTransferAction"
+        and current.toolkitQueueOperation == batch.token
+end
+
 local enroll
 local function wrapWait(action, record, cleanupOnly)
     local batch = record.batch
     local perform, stop, continuation = action.perform, action.stop, action.onCompleteFunc
     action.forceCancel = function(self)
         nativeForceCancel(self)
-        if self == action and (not batch.waitingCancelOnly or not batch.token.toolkitStarted) then
-            abort(batch)
-        end
+        if self == action and (not batch.waitingCancelOnly or not batch.token.toolkitStarted
+            or settlingPickupCancellation(batch, action)) then abort(batch) end
     end
     -- After allocation, the stock pickup stop or continuation owns cleanup.
-    if batch.waitingCancelOnly then return end
+    if batch.waitingCancelOnly and not batch.fluidBody and not batch.outputBag then return end
     if cleanupOnly then
         action.onCompleteFunc = function(panel, ...)
             local request = batch.queue.toolkitGroupCancel
@@ -93,10 +106,12 @@ local function wrapWait(action, record, cleanupOnly)
         end
         return
     end
-    action.stop = function(self, ...)
-        local result = stop(self, ...)
-        if self == action then abort(batch) end
-        return result
+    if not batch.waitingCancelOnly then
+        action.stop = function(self, ...)
+            local result = stop(self, ...)
+            if self == action then abort(batch) end
+            return result
+        end
     end
     action.onCompleteFunc = function(panel, ...)
         if record.continued or panel ~= batch.panel or not currentBatch(batch)
@@ -149,16 +164,29 @@ local function captureWorldOrigin(source, actor)
     return {source = source, parent = parent, square = parent:getSquare(), objectIndex = objectIndex, slot = slot}
 end
 
+local function worldOriginMatches(source, origin)
+    local parent = origin.parent
+    return source == origin.source and source:getParent() == parent and parent:getSquare() == origin.square
+        and parent:getObjectIndex() == origin.objectIndex and parent:getContainerByIndex(origin.slot) == source
+end
+
+local function stationaryWorldStorage(source, actor)
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    local fixed = adapters and adapters.fixedStorage
+    if not Proof.closure(fixed, "ActionQueueItemEditAdapters.lua") or actor:getVehicle() then return false end
+    local parent, square = fixed(source, actor)
+    local here = actor:getCurrentSquare()
+    -- This is the early native walkToContainer branch for nearby non-vehicle
+    -- storage. A matching approach alone proves ownership, not no movement.
+    return parent and square and here and not source:getVehiclePart() and square:DistToProper(here) < 2
+end
+
 local function allPickupSource(batch, source, item)
     if not source then return false end
     local input = batch.worldInputs and batch.worldInputs[item:getID()]
     if not input then return source:isInCharacterInventory(batch.actor) end
-    local origin = input.origin
-    local parent = origin.parent
-    return input.item == item and source == origin.source and not item:getIsCraftingConsumed()
-        and source:getParent() == parent and parent:getSquare() == origin.square
-        and parent:getObjectIndex() == origin.objectIndex and parent:getContainerByIndex(origin.slot) == source
-        and fixedWorldSource(source, batch.actor)
+    return input.item == item and not item:getIsCraftingConsumed()
+        and worldOriginMatches(source, input.origin) and fixedWorldSource(source, batch.actor)
 end
 
 local function enrollAction(batch, action, cleanupOnly)
@@ -395,6 +423,30 @@ local function captureWaitingFluid(batch, scripts)
     batch.fluidSnapshotSize = #snapshot
 end
 
+local function fluidAvailable(consume, fluid)
+    local amount = consume:getAmount()
+    return amount > 0 and amount < math.huge and fluid:getAmount() >= amount
+        and not fluid:isMixture() and consume:isFluidMatch(fluid)
+end
+
+local function fluidBodyEffectsKnown(batch)
+    if not batch.fluidBinding then return false end
+    local craft = Toolkit.ActionQueueCraft
+    local qualify = craft and craft.plainHandcraftResources
+    if not Proof.closure(qualify, "ActionQueueCraft.lua") or not qualify(batch.recipe, batch.fluidScripts) then return false end
+    local inputs, outputs = batch.recipe:getInputs(), batch.recipe:getOutputs()
+    for i = 0, inputs:size() - 1 do
+        local input = inputs:get(i)
+        if input:isApplyOnTick() or input:isVariableAmount() or input:getCreateToItemScript()
+            or input:isReplace() then return false end
+    end
+    for i = 0, outputs:size() - 1 do
+        local output = outputs:get(i)
+        if output:isApplyOnTick() or output:isVariableAmount() or output:isReplaceInput() then return false end
+    end
+    return true
+end
+
 local function waitingFluidIsCurrent(batch)
     local binding = batch.fluidBinding
     local item, source, consume = binding.item, binding.source, binding.consume
@@ -409,9 +461,7 @@ local function waitingFluidIsCurrent(batch)
         or #binding.items ~= 1 then return false end
     local selected = binding.items[1]
     if type(selected) ~= "table" or selected.id ~= binding.id or selected.item ~= item then return false end
-    local amount = consume:getAmount()
-    return amount > 0 and amount < math.huge and binding.fluid:getAmount() >= amount
-        and not binding.fluid:isMixture() and consume:isFluidMatch(binding.fluid)
+    return fluidAvailable(consume, binding.fluid)
 end
 
 local function captureInitialPreparation(batch, first, last)
@@ -428,7 +478,16 @@ local function captureInitialPreparation(batch, first, last)
                 if ids[pickup] ~= id then return end
                 actionRecord(action).observeSingletonPickup = true
             end
-            if placedPickups and batch.placedInputs[id] then placedPickups[id] = true end
+            local source = action.srcContainer
+            if placedPickups and batch.placedInputs[id] then placedPickups[id] = true
+            elseif batch.quantity == 1 and not source:isInCharacterInventory(batch.actor)
+                and stationaryWorldStorage(source, batch.actor) then
+                local origin = captureWorldOrigin(source, batch.actor)
+                if origin then
+                    batch.waitingWorldOrigins = batch.waitingWorldOrigins or {}
+                    batch.waitingWorldOrigins[action] = origin
+                end
+            end
         end
         original[#original + 1] = action
     end
@@ -699,6 +758,19 @@ local function exactCarriedInputs(items, batch)
     return true
 end
 
+local function fluidBodyIsCurrent(batch, data)
+    local binding, root = batch.fluidBinding, batch.root
+    local input = data and data:getDataForInputScript(binding.input)
+    local item = input and input:getAppliedItemsCount() == 1 and input:getAppliedItem(0)
+    if not instanceof(item, "InventoryItem") or item:getID() ~= binding.id
+        or item:getContainer() ~= root or root:getItemById(binding.id) ~= item then return false end
+    -- Host can replace the wrapper during pickup. The new native logic must
+    -- bind the same physical ID to this exact script and a live component.
+    local fluid = item:getFluidContainer()
+    return instanceof(fluid, "FluidContainer") and fluid:getOwner() == item
+        and fluidAvailable(binding.consume, fluid)
+end
+
 local function craftCanStop(action, batch)
     local nextAction = batch.list[2]
     local craft = Toolkit.ActionQueueCraft
@@ -717,6 +789,7 @@ local function craftCanStop(action, batch)
     local data = logic:getRecipeData()
     local applied = data and data:getAllInputItems()
     return exactCarriedInputs(applied, batch) and (action.items == applied or exactCarriedInputs(action.items, batch))
+        and (not batch.fluidBody or fluidBodyIsCurrent(batch, data))
 end
 
 local function canFinishIteration(action, record)
@@ -913,23 +986,22 @@ local function laterIterationReady(stock, panel, ...)
     return result
 end
 
-local function waitingMoveResources(batch, context)
-    if (batch.waitingCancelOnly and not batch.fluidBinding) or not inventoryOutput(batch.panel) then return false end
-    local cache = context.neatMoveResources
-    if not cache then cache = {}; context.neatMoveResources = cache end
-    if cache[batch] ~= nil then return cache[batch] end
-    cache[batch] = false
-    for _, action in ipairs(batch.initialPreparation) do
-        -- Carried approaches need no relocation. World access retains its own boundary.
-        if action.Type == "ISInventoryTransferAction"
-            and not action.srcContainer:isInCharacterInventory(batch.actor) then return false end
+local function exactWornOutput(batch)
+    if idleOutputMode(batch.panel) ~= "bag" then return end
+    local selection = batch.panel.outputDestination
+    local id, fullType = selection.bagId, selection.bagType
+    if type(id) ~= "number" or type(fullType) ~= "string" or fullType == "" then return end
+    local actor, root = batch.actor, batch.root
+    if actor:getInventory() ~= root or actor:getVehicle() then return end
+    local bag = root:getItemWithID(id)
+    if not instanceof(bag, "InventoryContainer") or bag:getFullType() ~= fullType
+        or bag:getContainer() ~= root then return end
+    local container = bag:getInventory()
+    local adapters = Toolkit.ActionQueueItemEditAdapters
+    local worn = adapters and adapters.directWornContainer
+    if Proof.closure(worn, "ActionQueueItemEditAdapters.lua") and worn(container, actor) then
+        return container
     end
-    local craft = Toolkit.ActionQueueCraft
-    local qualify = craft and craft.plainHandcraftResources
-    if not Proof.closure(qualify, "ActionQueueCraft.lua") then return false end
-    if batch.fluidBinding and not waitingFluidIsCurrent(batch) then return false end
-    cache[batch] = qualify(batch.recipe, batch.fluidScripts) or false
-    return cache[batch]
 end
 
 local function recipeOutputWeight(recipe)
@@ -961,6 +1033,46 @@ local function recipeOutputWeight(recipe)
         total = total + weight * count
     end
     if total < math.huge then return total end
+end
+
+local function outputBagFits(batch)
+    local container = exactWornOutput(batch)
+    if container ~= batch.outputBag then return false end
+    local extra = recipeOutputWeight(batch.recipe)
+    if not extra then return false end
+    local occupied, capacity = Weights.capacity(container, batch.actor), container:getEffectiveCapacity(batch.actor)
+    -- Ignore space that any later preparation transfer may free in this bag.
+    return occupied ~= nil and type(capacity) == "number" and capacity < math.huge
+        and occupied + extra + 0.01 <= capacity
+end
+
+local function waitingMoveResources(batch, context)
+    if not batch.outputBag and ((batch.waitingCancelOnly and not batch.fluidBinding and not batch.placedInputs)
+        or not inventoryOutput(batch.panel)) then return false end
+    local cache = context.neatMoveResources
+    if not cache then cache = {}; context.neatMoveResources = cache end
+    if cache[batch] ~= nil then return cache[batch] end
+    cache[batch] = false
+    for _, action in ipairs(batch.initialPreparation) do
+        if action.Type == "ISInventoryTransferAction"
+            and not action.srcContainer:isInCharacterInventory(batch.actor) then
+            -- Waiting preparation already revalidates the exact same-square
+            -- placed object, floor projection and native pickup binding.
+            if not (batch.placedInputs and batch.placedInputs[action.item:getID()]) then
+                local origin = batch.waitingWorldOrigins and batch.waitingWorldOrigins[action]
+                if not origin or not worldOriginMatches(action.srcContainer, origin)
+                    or not stationaryWorldStorage(action.srcContainer, batch.actor) then return false end
+            end
+        end
+    end
+    local craft = Toolkit.ActionQueueCraft
+    local qualify = craft and craft.plainHandcraftResources
+    if not Proof.closure(qualify, "ActionQueueCraft.lua") then return false end
+    if batch.fluidBinding and not waitingFluidIsCurrent(batch) then return false end
+    local resources = qualify(batch.recipe, batch.fluidScripts)
+    if not resources or batch.outputBag and not outputBagFits(batch) then return false end
+    cache[batch] = resources
+    return resources
 end
 
 -- Read only private producer identity before choosing the demotion verifier.
@@ -1045,17 +1157,20 @@ local function inspect(action, context)
     local active = batch.queue.current == action and batch.list[1] == action
     local prepared = fullContract and single and active and record.kind == pendingType
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
-    local mode = record.kind ~= "ISHandcraftAction" and not prepared and preparationMode(batch, context, fullContract)
+    local mode = record.kind ~= "ISHandcraftAction" and not prepared
+        and preparationMode(batch, context, fullContract or batch.finishPickupOnly)
     local waiting = mode == "cancel-waiting"
     local allow = prepared or mode == "finish-pickup" or waiting
     local move = single and waiting and context and context.movePlanning and waitingMoveResources(batch, context)
-    local crafting = fullContract and active and record.kind == "ISHandcraftAction"
+    local crafting = (fullContract or batch.fluidBody and output == "inventory")
+        and active and record.kind == "ISHandcraftAction"
     local startedCraft = single and crafting and craftCanStop(action, batch)
     local finishIteration = not single and crafting and canFinishIteration(action, record)
     return {items = batch.resources.items, itemTypes = batch.resources.itemTypes,
         containerOwners = batch.resources.containerOwners, targets = batch.resources.targets,
         knownInputs = false, unknownOutputs = true, callbacksSafe = true, cancelOperation = allow or startedCraft or finishIteration,
-        waitingOrder = not not move, waitingOnlyMove = move and batch.fluidBinding ~= nil or nil,
+        waitingOrder = not not move,
+        waitingOnlyMove = move and (batch.waitingCancelOnly or batch.waitingWorldOrigins ~= nil) or nil,
         dynamicInputs = move and move.dynamicInputs or nil,
         outputTypes = move and move.outputTypes or nil,
         cancelWaiting = allow or finishIteration, cancelAsOperation = true, forceCancel = record.forceCancel,
@@ -1078,7 +1193,7 @@ local function directlyCarriedDestination(root, destination)
         and root:getItemById(bag:getID()) == bag
 end
 
-local function carriedPutBack(action, wrappedStop, originalStop)
+local function containerPutBackBinding(action, wrappedStop, originalStop)
     local job, pending = ownedPutBack(action)
     if not job or not NC_VanillaInputTransfer or NC_VanillaInputTransfer.activeReturnJobs ~= stockReturnJobs then return end
     local entry = pending.entry
@@ -1093,9 +1208,21 @@ local function carriedPutBack(action, wrappedStop, originalStop)
         or not Toolkit.ActionQueuePolicy.matchesTransferCompletionBinding(action, callback, wrappedStop, originalStop) then return end
     for index in pairs(args) do if index ~= 1 and index ~= 2 then return end end
     local root = actor:getInventory()
-    if action.srcContainer ~= root or item:getContainer() ~= root or root:getItemById(entry.itemId) ~= item
-        or not directlyCarriedDestination(root, destination) then return end
+    if action.srcContainer ~= root or item:getContainer() ~= root or root:getItemById(entry.itemId) ~= item then return end
     return job, pending
+end
+
+local function containerPutBack(action, wrappedStop, originalStop)
+    local job, pending = containerPutBackBinding(action, wrappedStop, originalStop)
+    if not job then return end
+    local actor, item, destination = action.character, action.item, action.destContainer
+    if directlyCarriedDestination(action.srcContainer, destination) then return job, pending end
+    if not stationaryWorldStorage(destination, actor) then return end
+    local saved = NC_ReturnToPlace.getSavedContainerOrigin(item)
+    local origins = NC_ReturnToPlace.liveContainerOrigins
+    if not saved or saved.kind ~= "session" or type(origins) ~= "table" or origins[item:getID()] ~= destination then return end
+    local storage = captureWorldOrigin(destination, actor)
+    if storage then return job, pending, nil, storage end
 end
 
 local function waitingPutBack(actor)
@@ -1192,8 +1319,17 @@ function Neat.keepPendingPutBack(actor, row)
     return true
 end
 
+local function addFloorWeight(floors, square, item)
+    local load = floors[square] or square:getTotalWeightOfItemsOnFloor()
+    local weight = item:getUnequippedWeight()
+    if type(weight) ~= "number" or not (weight >= 0 and load + weight <= 50) then return false end
+    floors[square] = load + weight
+    return true
+end
+
 local function waitingPutBackSpan(actor, job, root, from, to)
-    local placedIndex, placedItem, placedOrigin
+    local floors, fromPlaced
+    local placements = 0
     local carried = {}
     local first, last = math.min(from, to), math.max(from, to)
     for index = first, last do
@@ -1201,19 +1337,32 @@ local function waitingPutBackSpan(actor, job, root, from, to)
         local item, origin = waitingPutBackItem(job, root, entry, true)
         if not item then return false end
         if origin then
-            if placedIndex then return false end
-            placedIndex, placedItem, placedOrigin = index, item, origin
+            local square = stationaryPutBackSquare(actor, item, origin)
+            if not square then return false end
+            floors = floors or {}
+            if not addFloorWeight(floors, square, item) then return false end
+            placements = placements + 1
+            fromPlaced = fromPlaced or index == from
         else
             carried[#carried + 1] = {item = item, destination = entry.originalContainer}
         end
     end
-    if not placedIndex then return true end
-    -- A placement may cross carried returns without changing their order.
-    -- Dragging a carried return across it is equivalent only for a pair.
-    if placedIndex ~= from and last - first ~= 1 then return false end
-    local square = stationaryPutBackSquare(actor, placedItem, placedOrigin)
-    if not square or not (square:getTotalWeightOfItemsOnFloor() + placedItem:getUnequippedWeight() <= 50) then
-        return false
+    if not floors then return true end
+    -- Moving a placed return preserves the order of the container transfers.
+    -- A container transfer crossing placements must preserve that order too.
+    if not fromPlaced and #carried > 1 then return false end
+    if placements > 1 then
+        -- An earlier pending or submitted placement can use the same space
+        -- before the swapped returns. Do not ignore that unchanged prefix.
+        for index = job.index, first - 1 do
+            local entry = job.entries[index]
+            local item, origin = waitingPutBackItem(job, root, entry, true)
+            if not item and root:getItemById(entry.itemId) then return false end
+            if origin then
+                local square = stationaryPutBackSquare(actor, item, origin)
+                if not square or floors[square] and not addFloorWeight(floors, square, item) then return false end
+            end
+        end
     end
     for _, transfer in ipairs(carried) do
         local item, destination = transfer.item, transfer.destination
@@ -1295,7 +1444,12 @@ local function placedPutBack(action, wrappedStop, originalStop)
     if origin and action.item == item then return job, pending, origin end
 end
 
-local function canDeferPutBack(action, job, pending, origin)
+local function canDeferPutBack(action, job, pending, origin, storage)
+    if storage then
+        local item, actor, destination = action.item, action.character, action.destContainer
+        return not item:isFavorite() and not actor:isEquipped(item) and not instanceof(item, "InventoryContainer")
+            and action.srcContainer:isRemoveItemAllowed(item) and destination:hasRoomFor(actor, item)
+    end
     if not origin then
         return waitingPutBackItem(job, action.srcContainer, pending.entry) == action.item
     end
@@ -1330,16 +1484,16 @@ local function inspectPutBack(action, context)
         return {cancelOperation = false, waitingOrder = false}
     end
     local placed = action.Type == placedReturnType
-    local validate = placed and placedPutBack or carriedPutBack
-    local job, pending, origin = validate(action)
+    local validate = placed and placedPutBack or containerPutBack
+    local job, pending, origin, storage = validate(action)
     if not job then
         return {cancelOperation = false, waitingOrder = false}
     end
     local resources = {items = {[action.item:getID()] = true}, itemTypes = {[action.item:getFullType()] = true},
         targets = {}, cancelAsOperation = true, cancelOperation = true, callbacksSafe = true,
         waitingOrder = false, interrupt = "audited-stop"}
-    if not receipt and context and context.movePlanning then
-        resources.deferPutBack = canDeferPutBack(action, job, pending, origin)
+    if context and context.movePlanning then
+        resources.deferPutBack = canDeferPutBack(action, job, pending, origin, storage)
     end
     if placed then resources.targets[action.sq] = true
     else Toolkit.ActionQueuePolicy.addContainerResources(resources, action.destContainer) end
@@ -1354,9 +1508,9 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local receipt = isClient() and startedPlacementReceipt(action)
     if not canStopPutBack(action, receipt) then return false end
     local placed = action.Type == placedReturnType
-    local validate = placed and placedPutBack or carriedPutBack
-    local job, pending, placement = validate(action)
-    if not job or evaluateAdmission and (receipt or not canDeferPutBack(action, job, pending, placement)) then
+    local validate = placed and placedPutBack or containerPutBack
+    local job, pending, placement, storage = validate(action)
+    if not job or evaluateAdmission and not canDeferPutBack(action, job, pending, placement, storage) then
         return false
     end
     local deferred, denial
@@ -1386,7 +1540,7 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local function release()
         if rawget(action, "stop") == wrappedStop then action.stop = ownStop end
     end
-    local validateStop = receipt and placedPutBackBinding or validate
+    local validateStop = receipt and placedPutBackBinding or storage and containerPutBackBinding or validate
     local entry, item, square = pending.entry, action.item, action.sq
     local origin
     if placement and (receipt or evaluateAdmission) then
@@ -1398,6 +1552,7 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
         local currentJob, currentPending = validateStop(candidate, wrappedStop, originalStop)
         return (not not receipt) == isClient() and (placed or candidate.transactionId == 0)
             and currentJob == job and currentPending == pending and currentPending.entry == entry
+            and (not storage or candidate.destContainer == storage.source)
             and (not origin or candidate.item == item and candidate.sq == square
                 and samePlacedOrigin(entry.worldOrigin, origin)
                 and entry.worldOrigin.clearContainerOrigin == origin.clearContainerOrigin)
@@ -1405,13 +1560,18 @@ local function requestPutBackStop(queue, action, decision, evaluateAdmission)
     local function settleStop(candidate, outcome)
         if not stillOwned(candidate) then return end
         -- Placement can win on the server while the native local stop is
-        -- draining. Only a canceled receipt and a retained item earn Keep.
+        -- draining. Only a canceled receipt and a retained item can change the worker cursor.
         if receipt and (outcome ~= "canceled" or placedPutBack(candidate, wrappedStop, originalStop) ~= job) then return end
         -- Keep skips the entry and preserves the manual hint. Move leaves
         -- the exact entry at the worker's cursor for normal native admission.
         job.pending = nil
-        if deferred then job[deferredPutBackKey] = deferred
-        else job.index = job.index + 1 end
+        local destination = candidate.destContainer
+        if deferred and (not storage or worldOriginMatches(destination, storage)
+            and stationaryWorldStorage(destination, candidate.character)) then
+            job[deferredPutBackKey] = deferred
+        else
+            job.index = job.index + 1
+        end
         job.busyTicks, job.prepareTicks = 0, 0
     end
     if not lifecycle.prepareStop(queue, action, "cancel", "action",
@@ -1629,6 +1789,35 @@ local function finishMergedPickup(record, action, succeeded)
     run.native, run.transaction = native, action.transactionId
 end
 
+local function routedReturnReader(batch)
+    if not batch.outputBag then return end
+    local panel, reader = batch.panel, batch.list[2]
+    local capture, entries = panel._ncOutputCapture, panel.ncReturnEntries
+    if not capture or capture.recipe ~= batch.recipe or not entries or #entries == 0
+        or not reader or reader.character ~= batch.actor or reader.action or reader.started
+        or reader[resumedReaderKey] then return end
+    local first, last = Operations.bounds(batch.queue, reader)
+    local check = Toolkit.ActionQueuePolicy.isIndependentSkillReader
+    if first ~= 2 or last ~= 2 or not Proof.closure(check, "ActionQueuePolicy.lua") or not check(reader) then return end
+    return {reader = reader, batch = batch, token = reader.toolkitQueueOperation,
+        generation = batch.queue.toolkitOperationGeneration or 0,
+        routedCapture = capture, returnEntries = entries}
+end
+
+local function readerOwnsReturnJob(resume, job)
+    if resume.returnJob then return resume.returnJob == job end
+    local panel = resume.batch.panel
+    -- The stock router creates the worker asynchronously. Its original entry
+    -- list stays in the panel until the worker finishes or the batch is reset.
+    if resume.routedCapture and job.panel == panel and job.entries == resume.returnEntries
+        and panel.ncReturnEntries == job.entries and not panel._ncOutputPending and not panel.craftTimes
+        and panelIsCurrent(panel) then
+        resume.returnJob = job
+        return true
+    end
+    return false
+end
+
 local function installLifecycleObservers(transfer)
     local jobs, returnTick = transfer.activeReturnJobs, transfer.onReturnTick
     Toolkit.ActionQueueLifecycle.registerObserver("toolkit.neat-reader-returns", {
@@ -1639,12 +1828,11 @@ local function installLifecycleObservers(transfer)
             if phase == "perform" and record.mergedPreparation then return beginMergedPickup(record, action) end
             if record.kind ~= "ISHandcraftAction" or phase ~= (isClient() and "perform" or "complete") then return end
             local batch = record.batch
-            local resume = batch.resumedReader
-            if resume and not resume.returnJob and readerStillOwned(resume)
-                and currentBatch(batch) and panelIsCurrent(batch.panel)
-                and batch.queue.current == action and recordMatches(record, batch, action)
-                and not jobs[batch.actor] then
-                record.readerReturnPhase = phase
+            if not currentBatch(batch) or not panelIsCurrent(batch.panel) or batch.queue.current ~= action
+                or not recordMatches(record, batch, action) or jobs[batch.actor] then return end
+            local resume = batch.resumedReader or routedReturnReader(batch)
+            if resume and not resume.returnJob and readerStillOwned(resume) then
+                record.readerReturn, record.readerReturnPhase = resume, phase
                 return true
             end
         end,
@@ -1655,18 +1843,24 @@ local function installLifecycleObservers(transfer)
             if phase == "perform" and record.mergedPreparation and record.mergedPreparation.perform
                 and record.mergedPreparation.executor == action then return finishMergedPickup(record, action, succeeded) end
             if record.readerReturnPhase ~= phase then return end
-            record.readerReturnPhase = nil
+            local resume = record.readerReturn
+            record.readerReturn, record.readerReturnPhase = nil, nil
             local batch = record.batch
-            local resume, job = batch.resumedReader, jobs[batch.actor]
-            if succeeded and resume and readerStillOwned(resume) and job and job.panel == batch.panel
-                and job.entries == batch.panel.ncReturnEntries and panelIsCurrent(batch.panel) then
+            if not succeeded or not readerStillOwned(resume) or not panelIsCurrent(batch.panel) then return end
+            local job, task = jobs[batch.actor], batch.panel._ncOutputPending
+            if resume.routedCapture and not job then
+                if task and task.panel == batch.panel and task.capture == resume.routedCapture
+                    and resume.returnEntries == batch.panel.ncReturnEntries then
+                    resume.reader[resumedReaderKey] = resume
+                end
+            elseif job and job.panel == batch.panel and job.entries == batch.panel.ncReturnEntries then
                 resume.returnJob, resume.returnEntries = job, job.entries
             end
         end,
     })
     -- Neat's native tick is already registered. Its idle gate stays in charge
-    -- of every transfer. The intentionally resumed reader and its original
-    -- attached return consume no busy grace from this craft's exact job.
+    -- of every transfer. The exact reader selected for this craft, and its
+    -- still-owned attached return if present, consume no busy grace.
     Events.OnTick.Add(function()
         if transfer.activeReturnJobs ~= jobs or transfer.onReturnTick ~= returnTick
             or transfer.ncPriorReturnTick ~= returnTick then return end
@@ -1691,9 +1885,9 @@ local function installLifecycleObservers(transfer)
                 end
             end
             local resume = not deferred and action and rawget(action, resumedReaderKey)
-            if resume and resume.returnJob == job and queue.queue[1] == action and action.action
+            if resume and queue.queue[1] == action and action.action
                 and not job.pending and job.index <= #job.entries and job.entries == resume.returnEntries
-                and job.busyTicks > 0 and readerStillOwned(resume) then
+                and job.busyTicks > 0 and readerStillOwned(resume) and readerOwnsReturnJob(resume, job) then
                 local ownedReader = action == resume.reader and action:isStarted()
                 local ownedReturn = action == resume.returnAction and action.character == actor
                     and action.toolkitQueueOperation == resume.token and action.item == resume.reader.item
@@ -1795,16 +1989,24 @@ function Neat.install()
                     logic = panel.logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
                     worldInputs = worldInputs, placedInputs = waitingOnlyInputs and waitingOnlyInputs.placed,
+                    finishPickupOnly = routedOutput or waitingOnlyInputs and waitingOnlyInputs.fluids and not waitingOnlyInputs.placed,
                     waitingCancelOnly = routedOutput or waitingOnlyInputs ~= nil, approaches = {}}
+                if waitingOnlyInputs then
+                    captureWaitingFluid(batch, waitingOnlyInputs.fluids)
+                    batch.fluidBody = fluidBodyEffectsKnown(batch)
+                end
+                if first > 0 and output == "bag" then batch.outputBag = exactWornOutput(batch) end
                 enroll(batch, first + 1, last)
                 if requested > 1 and not batch.unreviewed then state[progressiveBatchKey] = batch end
                 if (first > 0 or allCompatible) and not batch.unreviewed and batch.wait == list[last] then
                     -- Initial cancellation needs the original preparation, even
                     -- when ALL starts its first pickup immediately.
                     captureInitialPreparation(batch, first + 1, last)
-                    if batch.initialPreparation and waitingOnlyInputs then
-                        captureWaitingFluid(batch, waitingOnlyInputs.fluids)
-                    end
+                end
+                if batch.initialPreparation and batch.outputBag then
+                    Toolkit.ActionQueuePolicy.addContainerResources(batch.resources, batch.outputBag)
+                else
+                    batch.outputBag = nil
                 end
             end
         end
