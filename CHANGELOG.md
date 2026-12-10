@@ -51,6 +51,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.123
+
+- Move supported waiting Neat Crafting jobs past independent actions, including borrowed book reading. A moved Create All batch keeps its new queue position for the whole series.
+- Preserve Smart Store and ground output when moving or stopping supported crafts. Finished crafts stay finished, and output stays with the character if the chosen destination becomes unavailable.
+- Allow supported PutBack steps to be moved or canceled for placed items, nested bags and parked vehicle cargo. Host keeps submitted transfers protected until their result is known.
+
 ### 0.2.122
 
 - Move a waiting Neat Crafting recipe that uses liquid from one selected container ahead of or behind independent waiting skill-book reading. The craft uses the original container and the recipe's dose.
