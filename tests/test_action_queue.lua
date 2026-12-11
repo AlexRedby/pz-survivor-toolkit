@@ -1,3 +1,10 @@
+-- Preserve the real editor lifecycle while controlling only the Host receipt.
+local function withReceipt(ack, capture, state)
+    local result = {}
+    for key, value in pairs(ack) do result[key] = value end
+    result.capture, result.state = capture, state
+    return result
+end
 local function hasEntry(value)
     for _ in pairs(value) do return true end
     return false
@@ -26,6 +33,8 @@ require = function(name)
         return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua')
     end
 end
+isClient = function() return false end
+getFilenameOfClosure = NativeFilenameOfClosure or function(callback) return debug.getinfo(callback, 'S').source end
 local enabled, activePlayer = true, nil
 PZSurvivorToolkit = {Settings = {actionQueue = function() return enabled end}}
 getSpecificPlayer = function() return activePlayer end
@@ -645,16 +654,17 @@ print('Native queue cancellation: middle/current, 21 rows, callbacks, dependenci
 -- Fire cleanup runs before native completion starts the remaining return/tail.
 do
     local previous=PZSurvivorToolkit.ActionQueueFire
-    for _, setting in ipairs({true,false}) do
+    for _, scenario in ipairs({{true, false}, {false, false}, {false, true}}) do
+        local setting, independent = scenario[1], scenario[2]
         enabled=setting;p=player();a,b,c=book(p),book(p),book(p)
         q=ISTimedActionQueue.add(a);ISTimedActionQueue.add(b);ISTimedActionQueue.add(c);frame(p)
         local calls=0
         PZSurvivorToolkit.ActionQueueFire={skipUnavailableReturns=function(queue,action)
             calls=calls+1;assert(queue==q and action==a and q.current==a and q.queue[1]==a and q.queue[2]==b)
-            table.remove(q.queue,2)
+            if enabled or independent then table.remove(q.queue,2) end
         end}
         a.action.done=true;frame(p)
-        assert(calls==(setting and 1 or 0) and q.current==(setting and c or b))
+        assert(calls==1 and q.current==((setting or independent) and c or b))
     end
     enabled=true;PZSurvivorToolkit.ActionQueueFire=previous
 end
@@ -1759,8 +1769,9 @@ do
     for _,outcome in ipairs({'canceled','completed','rejected','changed-constructor'}) do
         character,queue,read,returned,power,insert,play=scenario()
         local receipt={state='started'}
-        PZSurvivorToolkit.ActionQueueAcknowledgements={capture=function(action)if action==read then return receipt end end,
-            state=function()return receipt.state end,reset=function()end}
+        PZSurvivorToolkit.ActionQueueAcknowledgements=withReceipt(ack,
+            function(action) if action==read then return receipt end end,
+            function() return receipt.state end)
         assert(api.move(queue,read,play,true));frame(character)
         assert(queue.current==read and #queue.queue==5)
         local constructor=ISReadABook.new
@@ -1845,7 +1856,7 @@ do
     isClient=previousClient
 end
 print('Walking native completion: SP/MP callbacks, movement input, Java removal, single followup start and explicit abort guards passed.')
--- Skip audited unavailable successors before native validation/start, preserving cleanup and independent work.
+-- Skip unavailable successors without undoing completed pickups or starting returns.
 for _,family in ipairs({'ActionQueueGenerators','ActionQueueFire'}) do
     local previous=PZSurvivorToolkit[family]
     for _,sameOperation in ipairs({false,true}) do
@@ -1871,13 +1882,8 @@ for _,family in ipairs({'ActionQueueGenerators','ActionQueueFire'}) do
             and not blocker.action.stopping and not ending.toolkitQueueOperation.toolkitCancelled,
             'an audited unavailable successor must drop its linked operation without stopping the finished owner or independent tail')
         if sameOperation then
-            local cleanup=q.current
-            assert(#q.queue==2 and cleanup~=originalReturn and cleanup.Type=='ISInventoryTransferAction'
-                and cleanup.item==item and cleanup.destContainer==bag and cleanup.allowMissingItems
-                and q.queue[2]==ending and not ending.action,
-                'same-operation completion must rebuild exactly one borrowed-item return before the independent tail')
-            cleanup.action.done=true;frame(p)
-            assert(item.container==bag and q.current==ending,'borrowed cleanup must finish before the independent tail starts')
+            assert(#q.queue==1 and q.current==ending and item.container==p.inventory,
+                'an unavailable body must keep its paid pickup carried and start only the independent tail')
         else
             assert(#q.queue==1 and q.current==ending and item.container==bag,
                 'a separate unavailable operation must not discard the independent native tail')
@@ -1921,17 +1927,10 @@ list:onMouseDown(cancelX,cancelY);list:onMouseUp(cancelX,cancelY)
 assert(q.toolkitCancel==a and q.toolkitGroupCancel and q.current==a and #q.queue==4)
 q:tick();assert(q.current==a and not restore.action)
 frame(p)
-local returned=q.current
-assert(returned.Type=='ISInventoryTransferAction' and returned~=restore and returned.item==a.item)
-assert(returned.allowMissingItems and #q.queue==2 and q.queue[2]==d and not q.toolkitGroupCancel)
-assert(api.cancelReason(q,returned)=='dependent' and api.cancelOperationReason(q,returned)=='operation_dependent',
-    'a second UI cancellation cannot revoke earned mandatory cleanup')
-assert(not api.cancel(q,returned) and not api.cancelOperation(q,returned) and q.current==returned and q.queue[2]==d)
-
-assert(not b.action and not p.actions[a.action], 'group stop must precede native cleanup; remaining work never starts')
-returned.action.done=true;frame(p)
-assert(a.item.container==bag and q.current==d, 'borrowed item returns once, then the unrelated operation starts')
--- A running transfer is allowed to finish its native transaction before cancellation cleans the group.
+assert(q.current==d and #q.queue==1 and not q.toolkitGroupCancel and not q.toolkitCancel
+    and not restore.action and not b.action and not p.actions[a.action] and a.item.container==p.inventory,
+    'header cancellation must stop the body, discard its unstarted returns and keep the paid pickup carried')
+-- A running pickup finishes its native transaction before the cancelled body is discarded.
 p=player();a,d=book(p),book(p);bag=sourceContainer();borrowed(a.item,bag)
 pickup=transfer(p,a.item,bag,p.inventory)
 operations.run(function() q=ISTimedActionQueue.add(pickup);ISTimedActionQueue.add(a) end)
@@ -1939,8 +1938,9 @@ ISTimedActionQueue.add(d);frame(p)
 assert(api.cancelOperation(q,a) and q.toolkitGroupCancel and not q.toolkitCancel and not pickup.action.stopping)
 assert(api.cancelOperationReason(q,a)=='stopping' and not api.move(q,d,pickup))
 pickup.action.done=true;frame(p)
-assert(not a.action and q.current.item==a.item and q.current.destContainer==bag)
-q.current.action.done=true;frame(p);assert(q.current==d and a.item.container==bag)
+assert(not a.action and q.current==d and #q.queue==1 and a.item.container==p.inventory
+    and not q.toolkitGroupCancel and not q.toolkitCancel,
+    'completed pickup cancellation must retain the actual destination without inventing a return')
 -- Completed outputs/consumed inputs are not recreated; removed containers leave surviving items carried.
 for _, mode in ipairs({'consumed','missing-source','completion-race','ordinary-clear','movement','death'}) do
     p=player();a,b,d=book(p),book(p),book(p);bag=sourceContainer();borrowed(a.item,p.inventory)
@@ -1961,14 +1961,16 @@ for _, mode in ipairs({'consumed','missing-source','completion-race','ordinary-c
         assert(q.current==d and #q.queue==1 and not b.action and a.item.container==p.inventory, mode)
     end
 end
--- A failed cleanup transfer must not discard the unrelated tail.
+-- An ordinary native return has no former synthetic-cleanup stop exemption.
 p=player();a,d=book(p),book(p);bag=sourceContainer();borrowed(a.item,p.inventory)
-q=ISTimedActionQueue.add(a);a.toolkitQueueOperation.toolkitPickups={[a.item]=bag}
-ISTimedActionQueue.add(d);frame(p);assert(api.cancelOperation(q,a));frame(p)
-returned=q.current;assert(returned.toolkitQueueReturn)
+local returned=transfer(p,a.item,p.inventory,bag);returned.allowMissingItems=true
+operations.run(function() q=ISTimedActionQueue.add(a);ISTimedActionQueue.add(returned) end)
+ISTimedActionQueue.add(d);frame(p);a.action.done=true;frame(p)
+assert(q.current==returned and not d.action,'successful work must retain its exact queued native return')
 frame(p);returned:forceStop();frame(p)
-assert(q.current==d and a.item.container==p.inventory, 'failed native return keeps the item and the unrelated queue')
-print('Started-operation cancellation: header, native stop ordering, pickup transaction completion, returns, consumed inputs, lost containers, completion races and abort guards passed.')
+assert(#q.queue==0 and not d.action and a.item.container==p.inventory,
+    'an ordinary failed native return must retain native queue reset and leave its item carried')
+print('Started-operation cancellation: header, native stop ordering, paid pickup endpoints, consumed inputs, completion races, abort guards and ordinary native-return failure passed.')
 
 -- A mod cannot opt an active preparation into cancellation by copying a native Type.
 p=player();a=book(p);bag=sourceContainer();borrowed(a.item,bag)
@@ -2010,12 +2012,10 @@ a.toolkitQueueOperation.toolkitPickups={[original]=bag}
 ISTimedActionQueue.add(d);frame(p)
 assert(api.cancelOperation(q,a));frame(p)
 returned=q.current
-assert(returned.item==replacement and returned.destContainer==bag and #q.queue==2 and q.queue[2]==d,
-    'old pickup and new native-return references to one ID must produce exactly one live-item return')
-returned.action.done=true;frame(p)
-assert(q.current==d and replacement.container==bag and original.container==nil,
-    'return the resolved native object without recreating the stale object')
--- A consumed-input pickup has no native return; recovery must resolve its stale token key itself.
+assert(returned==d and #q.queue==1 and not restore.action and not b.action
+    and replacement.container==p.inventory and original.container==nil,
+    'cancellation must keep the live replacement carried without reviving the stale item or native return')
+-- A stale pickup-token key cannot synthesize a return for an unfinished body.
 p=player();a,b,d=book(p),book(p),book(p);bag=sourceContainer()
 original=borrowed(a.item,nil)
 replacement=replacementItem(p,original,p.inventory);a.item=replacement
@@ -2024,11 +2024,8 @@ a.toolkitQueueOperation.toolkitPickups={[original]=bag}
 ISTimedActionQueue.add(d);frame(p)
 assert(api.cancelOperation(q,a));frame(p)
 returned=q.current
-assert(returned.Type=='ISInventoryTransferAction' and returned.item==replacement
-    and returned.destContainer==bag and #q.queue==2 and q.queue[2]==d,
-    'pickup-only stale reference must return the live replacement once before the independent tail')
-returned.action.done=true;frame(p)
-assert(q.current==d and replacement.container==bag and original.container==nil)
+assert(returned==d and #q.queue==1 and not b.action and replacement.container==p.inventory and original.container==nil,
+    'pickup-only stale reference must keep the replacement at its actual endpoint and preserve the independent tail')
 for _, mode in ipairs({'absent','consumed','nested'}) do
     p=player();a,b,d=book(p),book(p),book(p);bag=sourceContainer()
     original=borrowed(a.item,nil)
@@ -2059,6 +2056,7 @@ assert(api.cancelOperationReason(q,b)=='operation_shared_item', 'completed picku
 -- UI callback owners are dependency objects, not InventoryItems with native IDs.
 local previousCraft=PZSurvivorToolkit.ActionQueueCraft
 PZSurvivorToolkit.ActionQueueCraft={supports=function(action) return action.owner~=nil end,
+    futureResources=function() end,
     collectItems=function(action, items)
         if action.owner then items[action.owner]=true;return true,true end
         return false,false
@@ -2071,7 +2069,7 @@ assert(api.cancelOperationReason(q,b)=='operation_shared_item' and api.moveReaso
 d.owner={getID=owner.getID}
 assert(not api.cancelOperationReason(q,b) and not api.moveReason(q,b,d,true), 'different UI owners stay independent')
 PZSurvivorToolkit.ActionQueueCraft=previousCraft
-print('Stable item IDs: stale pickup replacement, deduplicated native returns, absent/consumed/nested items, same-ID dependencies and UI-owner identities passed.')
+print('Stable item IDs: cancelled pickup replacements stay carried, absent/consumed/nested items, same-ID dependencies and UI-owner identities passed.')
 
 -- Standard native actions use the same outcome gate as custom build synchronization.
 local realAcknowledgements = PZSurvivorToolkit.ActionQueueAcknowledgements
@@ -2079,11 +2077,9 @@ for _, outcome in ipairs({'canceled', 'completed', 'rejected'}) do
     p=player();a=book(p);b=leaf(p,'urgent-native-outcome');c=book(p)
     q=ISTimedActionQueue.add(a);ISTimedActionQueue.add(b);ISTimedActionQueue.add(c);frame(p)
     local receipt={state='started'}
-    PZSurvivorToolkit.ActionQueueAcknowledgements={
-        capture=function(action) if action==a then return receipt end end,
-        state=function(action, record) if action==a and record==receipt then return record.state end end,
-        reset=function() end,
-    }
+    PZSurvivorToolkit.ActionQueueAcknowledgements=withReceipt(realAcknowledgements,
+        function(action) if action==a then return receipt end end,
+        function(action, record) if action==a and record==receipt then return record.state end end)
     assert(api.move(q,b,a) and q.toolkitOutcomeWait.generic)
     frame(p)
     assert(q.current==a and q.toolkitCancelStopped and not p.actions[a.action],
@@ -2108,11 +2104,9 @@ do
         q=ISTimedActionQueue.add(a);ISTimedActionQueue.add(b);ISTimedActionQueue.add(c);frame(p)
         a.toolkitNativeTransaction,a.toolkitNativeKind=42,'ISFitnessAction'
         local receipt
-        PZSurvivorToolkit.ActionQueueAcknowledgements={
-            capture=function(action) if action==a then return receipt end end,
-            state=function(action,record) if action==a and record and record==receipt then return record.state end end,
-            reset=function()end,
-        }
+        PZSurvivorToolkit.ActionQueueAcknowledgements=withReceipt(originalAcknowledgements,
+            function(action) if action==a then return receipt end end,
+            function(action, record) if action==a and record and record==receipt then return record.state end end)
         q.toolkitCancel=a
         q.toolkitOutcomeWait={generic=true,deadline=acknowledgementClock+30000,pendingStart={
             native=a.action,transaction=42,kind='ISFitnessAction',generation=q.toolkitOperationGeneration or 0}}
@@ -2251,14 +2245,9 @@ do
             frame(character);reader.action.done=true;frame(character)
             assert(#queue.queue==0,'independent reading must finish after completed Fire effects and native returns')
         elseif scenario=='canceled' or scenario=='rejected' or scenario=='unsupported' then
-            assert(token.toolkitCancelled and not originalReturn.action and not reader.action)
-            while queue.current~=reader do
-                local cleanup=queue.current
-                assert(cleanup and cleanup.toolkitQueueReturn and cleanup.destContainer==source)
-                cleanup.action.done=true;frame(character)
-            end
-            assert(petrol.container==source and matches.container==source and fluid.amount==2,
-                'canceled/rejected effects retain exact borrowed cleanup before the independent reader')
+            assert(token.toolkitCancelled and not originalReturn.action and queue.current==reader and #queue.queue==1
+                and petrol.container==character.inventory and matches.container==character.inventory and fluid.amount==2,
+                'canceled/rejected effects must keep paid pickups carried without spending fuel or inventing returns')
         else assert(#queue.queue==0 and not queue.toolkitOutcomeWait,'stale/unsupported ownership must not replay work') end
         enabled=true
     end
@@ -2266,7 +2255,7 @@ do
     PZSurvivorToolkit.ActionQueueAcknowledgements=realAcknowledgements
     isClient,ZomboidGlobals,IsoObjectChange=previousClient,oldGlobals,oldChange
 end
-print('Native BBQ stop race: correlated completed/canceled/rejected outcomes, native removal, exact returns, independent reading and conservative abort guards passed.')
+print('Native BBQ stop race: correlated outcomes, native removal, completed-work returns, canceled pickup endpoints and independent reading passed.')
 
 -- Recovery remains reachable after a whole clear, without stale press/release IDs.
 do
@@ -2389,7 +2378,7 @@ do
 end
 print('Borrowed return child cancellation: real UI/Policy/Queue/earned ledger, continuing body and no later return recreation passed.')
 
--- An accepted edit owns its native stop/transaction and earned return even when
+-- An accepted edit owns its native stop/transaction even when
 -- the optional editor is switched off before those boundaries finish.
 do
     local previousClient, previousAcknowledgements = isClient, PZSurvivorToolkit.ActionQueueAcknowledgements
@@ -2438,17 +2427,13 @@ do
             item = body.item, itemId = body.item:getID(), source = source, originalReturn = originalReturn, token = token, receipt = receipt,
             fetched = fetched, receiptRecord = receiptRecord}
     end
-    local function returned(s, label)
+    local function settled(s, label)
         local value = s.queue.current
-        assert(ISTimedActionQueue.queues[s.actor] == s.queue and #s.queue.queue == 2
-            and value and value.Type == 'ISInventoryTransferAction' and value ~= s.originalReturn
-            and value.item == s.item and value.item:getID() == s.itemId
-            and value.srcContainer == s.actor.inventory and value.destContainer == s.source
-            and value.allowMissingItems and value.toolkitQueueOperation ~= s.token
-            and PZSurvivorToolkit.ActionQueueSettlement.isCleanup(value)
-            and s.queue.queue[2] == s.tail and not s.tail.action and not s.sibling.action
-            and not s.originalReturn.action and s.item:getContainer() == s.actor.inventory,
-            label .. ': admitted cancellation lost its exact earned return or independent tail')
+        assert(ISTimedActionQueue.queues[s.actor] == s.queue and #s.queue.queue == 1
+            and value == s.tail and s.item:getID() == s.itemId and not s.sibling.action
+            and not s.originalReturn.action and s.item:getContainer() == s.actor.inventory
+            and not s.queue.toolkitGroupCancel and not s.queue.toolkitCancel,
+            label .. ': admitted cancellation moved its paid pickup, started a return or lost its independent tail')
         return value
     end
     for _,boundary in ipairs({'stop', 'preparation', 'mp-terminal', 'mp-preparation'}) do
@@ -2491,16 +2476,19 @@ do
                 if s.fetched then s.fetched.action.done = true end
                 frame(s.actor)
             end
-            local cleanup = returned(s, label)
+            local ending = settled(s, label)
             if s.receipt then
                 local terminal = s.fetched and 'completed' or 'canceled'
-                assert(acknowledgements.observe(s.root, s.receiptRecord) == terminal
-                    and not acknowledgements.capture(s.root), 'settled original action reacquired current receipt rights')
+                -- Disabled-mode cancellation generation lasts only until this
+                -- accepted edit drains; no synthetic cleanup extends its life.
+                local observed = toggle == 'enabled' and terminal or nil
+                assert(s.receiptRecord.state == terminal and acknowledgements.observe(s.root, s.receiptRecord) == observed
+                    and not acknowledgements.capture(s.root), label .. ': settled action retained receipt authority outside its exact episode')
                 s.receipt(terminal); s.receipt(terminal == 'completed' and 'canceled' or 'completed')
-                assert(acknowledgements.observe(s.root, s.receiptRecord) == terminal
-                    and s.queue.current == cleanup and s.queue.queue[2] == s.tail and not s.tail.action
+                assert(s.receiptRecord.state == terminal and acknowledgements.observe(s.root, s.receiptRecord) == observed
+                    and s.queue.current == ending and #s.queue.queue == 1
                     and s.item:getContainer() == s.actor.inventory,
-                    label .. ': duplicate/conflicting terminal replayed effects or advanced required cleanup')
+                    label .. ': duplicate/conflicting terminal replayed work or moved the retained pickup')
             end
             if toggle ~= 'enabled' then
                 -- Existing optional producers lose their old generation even
@@ -2511,37 +2499,13 @@ do
                 assert(not resumed, label .. ': cancellation drain renewed an optional asynchronous producer')
                 enabled = toggle == 'reenabled'
                 s.queue:tick()
-                assert(s.queue.current == cleanup and not s.tail.action,
-                    label .. ': toggling during earned cleanup advanced the independent tail')
+                assert(s.queue.current == ending and #s.queue.queue == 1 and not s.originalReturn.action
+                    and s.item:getContainer() == s.actor.inventory,
+                    label .. ': toggling after cancellation recreated dropped work or moved its pickup')
             end
-            if s.receipt and toggle == 'reenabled' then
-                -- This cleanup started while enabled; a later disable must not
-                -- lose its native server completion or reuse another receipt.
-                serial=serial+1
-                cleanup.toolkitNativeTransaction,cleanup.toolkitNativeKind=serial,cleanup.Type
-                local args={protocol=1,player=100,transaction=serial,kind=cleanup.Type,
-                    token=string.format('00000000-0000-0000-0000-%012x',serial),state='started'}
-                receive('PZSurvivorToolkitActions','State',args)
-                for _,name in ipairs({'pressedCancelAction','isRunning','isSprinting','isAiming'}) do
-                    s.actor[name]=function()return false end
-                end
-                enabled=false;s.queue:tick()
-                local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
-                assert(lifecycle.allowNativeCompletionWait(cleanup,cleanup.action)
-                    and not lifecycle.allowNativeCompletion(cleanup,cleanup.action),
-                    label .. ': required cleanup lost its precise pending server result')
-                args.state='completed';receive('PZSurvivorToolkitActions','State',args)
-                assert(lifecycle.allowNativeCompletion(cleanup,cleanup.action),
-                    label .. ': disabling mid-cleanup revoked its native completed receipt')
-            end
-            cleanup.action.done = true
-            frame(s.actor)
-            assert(s.item:getContainer() == s.source and s.queue.current == s.tail and #s.queue.queue == 1
-                and not s.queue.toolkitGroupCancel and not s.queue.toolkitCancel,
-                label .. ': exact native return must finish once before starting the independent tail')
             if s.receipt then
                 s.receipt('completed'); s.receipt('canceled')
-                assert(s.queue.current == s.tail and #s.queue.queue == 1 and s.item:getContainer() == s.source
+                assert(s.queue.current == s.tail and #s.queue.queue == 1 and s.item:getContainer() == s.actor.inventory
                     and not acknowledgements.capture(s.root), label .. ': stale terminal revived a retired original action')
             end
             frame(s.actor); s.tail.action.done = true; frame(s.actor)
@@ -2579,10 +2543,10 @@ do
     PZSurvivorToolkit.ActionQueueAcknowledgements = previousAcknowledgements
     isClient = previousClient
 end
-print('Admitted cancellation draining: editor off/on, native stop/preparation, sealed MP outcome, exact earned returns, independent tails and revocation passed.')
+print('Admitted cancellation draining: editor off/on, native stop/preparation, sealed MP outcomes, retained pickup endpoints, independent tails and revocation passed.')
 
 -- The native character-screen producer may have already borrowed scissors while
--- its haircut is still unallocated. Cancel only that waiting body and its debt.
+-- its haircut is still unallocated. Cancel the waiting body without undoing that pickup.
 do
     local function text(path)
         if NativeReadText then return NativeReadText(path):gsub('\r','') end
@@ -2676,16 +2640,12 @@ do
         assert(accepted,'waiting native '..kind..' could not be cancelled after preparation: '..tostring(reason))
         if withTool then
             local pickup=queue.current;pickup.action.done=true;frame(actor)
-            local cleanup=queue.current
-            assert(cleanup and cleanup.Type=='ISInventoryTransferAction'and cleanup.item==scissors
-                and cleanup.destContainer==source and queue.queue[2]==ending and not cut.action,
-                'cancelled waiting haircut lost its exact borrowed-scissors return')
-            cleanup.action.done=true;frame(actor)
-            assert(queue.current==ending and scissors:getContainer()==source,'haircut return did not precede independent work')
+            assert(queue.current==ending and #queue.queue==1 and scissors:getContainer()==actor.inventory
+                and not cut.action,'cancelled waiting grooming must retain its paid tool pickup and start no return')
         else assert(queue.current==initial and queue.queue[2]==ending,'styling cancellation changed the independent queue')end
         assert(hairStarts==0,'cancelled haircut executed native work')
     end
     ISWorldObjectContextMenu,ISEquipWeaponAction,getDebug,ISInventoryPaneContextMenu=originalWorld,originalEquip,originalDebug,originalInventory
 end
-print('Waiting grooming cancellation: actual haircut/trim/dye producers, borrowed items and no-tool styling preserve exact cleanup and independent tail.')
+print('Waiting grooming cancellation: actual haircut/trim/dye producers retain paid tool pickups, no-tool styling and independent tail.')
 if TestCoverage then TestCoverage('source-contract','passed')end
