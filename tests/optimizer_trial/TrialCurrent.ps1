@@ -136,9 +136,9 @@ function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$P
 
 # Only a stopped, verified Control session can publish a template. Never pass its path to the game.
 function Get-TrialWorldHash([string]$Root) {
-    $files = Get-TrialTreeFiles $Root
+    $files = Get-TrialTreeFiles $Root -AsMap
     foreach ($required in @('players.db','vehicles.db','map_ver.bin')) {
-        if (-not $files.PSObject.Properties[$required]) { throw "Incomplete starter save: $required missing" }
+        if (-not $files.Contains($required)) { throw "Incomplete starter save: $required missing" }
     }
     return Get-TrialFilesDigest $files
 }
