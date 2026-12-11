@@ -59,16 +59,32 @@ function Assert-TrialCurrentModCompatibility($SourceMod) {
     }
 }
 
-function Get-TrialTreeFiles([string]$Root) {
+function Get-TrialTreeFiles([string]$Root, [switch]$AsMap) {
     Assert-NoReparsePoint $Root
-    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw "Missing packaged/private mod directory: $Root" }
+    $base = Get-FullPath $Root
+    if (-not [IO.Directory]::Exists($base)) { throw "Missing packaged/private mod directory: $Root" }
+    # Walk one directory at a time so a junction is rejected before descent.
+    # Avoid a PowerShell command pipeline and a crypto provider per Workshop file.
     $files = [ordered]@{}
-    foreach ($item in @(Get-ChildItem -LiteralPath $Root -Recurse -Force | Sort-Object FullName)) {
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Linked mod content: $($item.FullName)" }
-        if ($item.PSIsContainer) { continue }
-        $name = $item.FullName.Substring((Get-FullPath $Root).Length + 1).Replace('\', '/')
-        $files[$name] = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    }
+    $pending = New-Object 'Collections.Generic.Stack[IO.DirectoryInfo]'
+    $pending.Push([IO.DirectoryInfo]::new($base))
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        while ($pending.Count) {
+            foreach ($item in $pending.Pop().EnumerateFileSystemInfos()) {
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Linked mod content: $($item.FullName)" }
+                if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
+                $name = $item.FullName.Substring($base.Length + 1).Replace('\', '/')
+                if ($files.Contains($name)) { throw "Case collision in trial content: $name" }
+                $stream = $item.OpenRead()
+                try { $files[$name] = [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $stream.Dispose() }
+            }
+        }
+    } finally { $algorithm.Dispose() }
+    # Large Workshop trees need only a digest. Expanding one PowerShell property
+    # per file is useful for the private-mod receipt, but expensive for these.
+    if ($AsMap) { return $files }
     return [pscustomobject]$files
 }
 
@@ -85,25 +101,27 @@ function Get-TrialContentDigest($Records) {
 }
 
 function Get-TrialFilesDigest($files) {
-    [string[]]$names = @($files.PSObject.Properties.Name)
+    [string[]]$names = @($files.Keys)
     [Array]::Sort($names, [StringComparer]::Ordinal)
     $records = New-Object 'Collections.Generic.List[string]'
-    foreach ($name in $names) { $records.Add($name); $records.Add([string]$files.PSObject.Properties[$name].Value) }
+    foreach ($name in $names) { $records.Add($name); $records.Add([string]$files[$name]) }
     return Get-TrialContentDigest $records
 }
 
 function Get-TrialPackContent($Resolved, [string]$Cache) {
     $sources = @(); $combined = New-Object 'Collections.Generic.List[string]'
     foreach ($id in $Resolved.Ids) {
+        Write-Progress -Activity 'Verifying selected mod files' -Status $id -PercentComplete ([int](100 * $sources.Count / $Resolved.Ids.Count))
         $source = @($Resolved.Sources | Where-Object { $_.Id -ceq $id })
         if ($source.Count -ne 1) { throw "Missing/ambiguous content source: $id" }
         # The game reads private mods from the initialized profile, Workshop mods in place.
         $root = if ($source[0].Kind -eq 'Workshop') { $source[0].Root } else { Join-Path $Cache ('mods/' + $id) }
-        $files = Get-TrialTreeFiles $root
+        $files = Get-TrialTreeFiles $root -AsMap
         $hash = Get-TrialFilesDigest $files
-        $sources += [pscustomobject]@{Id=$id;Kind=$source[0].Kind;WorkshopId=$source[0].WorkshopId;sha256=$hash;files=@($files.PSObject.Properties).Count}
+        $sources += [pscustomobject]@{Id=$id;Kind=$source[0].Kind;WorkshopId=$source[0].WorkshopId;sha256=$hash;files=$files.Count}
         foreach ($value in @($id,$source[0].Kind,$source[0].WorkshopId,$hash)) { $combined.Add([string]$value) }
     }
+    Write-Progress -Activity 'Verifying selected mod files' -Completed
     return [pscustomobject]@{format=1;status='Complete';sha256=(Get-TrialContentDigest $combined);sources=@($sources)}
 }
 
@@ -250,7 +268,7 @@ function Initialize-TrialProfile([string]$Cache, [string]$Source, [string]$Packa
         if (Test-Path -LiteralPath (Join-Path $Cache $relative)) { throw "Existing trial content has no pack receipt; use a new folder: $Cache/$relative" }
     }
     # This copies settings and the starter, never the stale source selection/mods.
-    Initialize-Profile $Cache $Source 'Vanilla' $Package
+    Initialize-Profile $Cache $Source 'Vanilla' $Package -PendingTrialSelection
     foreach ($sourceMod in $Resolved.Sources) {
         if ($sourceMod.Kind -ne 'Workshop') { Copy-SafeTree $sourceMod.Root (Join-Path $Cache ('mods/' + $sourceMod.Id)) }
     }
