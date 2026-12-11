@@ -1,0 +1,55 @@
+"""A captured Host run requires movement, timing and actual accepted vehicle packets."""
+from pathlib import Path
+import csv
+import sys
+import tempfile
+import unittest
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from queue_checks.adapters import host_driving as adapter
+
+class HostDrivingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.selection = dict(cases=['driving-muldraugh'], kind='mp', mode='toolkit', clients=1,
+            languages=['EN'], mods=['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit'],
+            resources={'exclusive': True}, options={'mp_host': True})
+        for side in ('client', 'server'):
+            anchors = ''.join('[HOST_DRIVE] CLOCK side='+side+' event='+event+' before_ns=100 wall_ms=1000 after_ns=110 pid=42 thread=1\n'
+                for event in ('begin','phase-2','phase-3','phase-4','finish'))
+            if side == 'client':
+                anchors += ''.join('[HOST_DRIVE] SAMPLE t='+str(1000+i*100)+' phase=driving vehicle=7 driver=0 pos=10594,'+str(10650-i*50)+' speed=90\n' for i in range(11))
+                anchors += '[HOST_DRIVE] COMPLETE driving-muldraugh client1\n'
+            (self.root / ('client1-launch.log' if side=='client' else 'server-launch.log')).write_text(anchors)
+            path = self.root / 'client1' / ('host-drive-'+side+'.csv');path.parent.mkdir(exist_ok=True)
+            with path.open('w') as stream:
+                writer = csv.writer(stream)
+                writer.writerow('channel phase start_ns end_ns cpu_start_ns cpu_end_ns wall_ms x y speed_kmh'.split())
+                for channel in (('game','game_interval','world','swap','tick') if side=='client' else ('world','tick')):
+                    for i in range(15):writer.writerow([channel,2,i*1000,(i+1)*1000,0,500,1000,10594,10500,90])
+            path = self.root / 'client1/Logs/PZToolkitVehicleTrace' / side / 'vehicle-sync.log'
+            path.parent.mkdir(parents=True)
+            event = 'send' if side=='client' else 'receiveServer'
+            packets = ''.join('[VEHICLE_SYNC] t='+str(1000+i*100)+' side='+side+' event='+event+' vehicle=7 local=0 driver=0 owner=0 auth=Local pos=10594,'+str(10650-i*50)+',0 sample=10594,'+str(10650-i*50)+' allowed=true\n' for i in range(11))
+            path.write_text('[VEHICLE_SYNC] t=999 event=session state=active\n'+packets+'[VEHICLE_SYNC] t=2100 event=session state=off\n')
+    def verify(self): return adapter.verify(self.root,self.selection,{})
+    def test_real_capture_shape_passes(self):
+        adapter.validate(self.selection)
+        self.assertEqual(self.verify()['issues'],[])
+    def test_static_car_fails(self):
+        path=self.root/'client1-launch.log';path.write_text(path.read_text().replace('pos=10594,10150','pos=10594,10650'))
+        self.assertTrue(self.verify()['issues'])
+    def test_foreign_server_vehicle_fails(self):
+        path=self.root/'client1/Logs/PZToolkitVehicleTrace/server/vehicle-sync.log'
+        path.write_text(path.read_text().replace('vehicle=7','vehicle=8'))
+        self.assertTrue(self.verify()['issues'])
+    def test_server_ticks_cannot_replace_world_updates(self):
+        path=self.root/'client1/host-drive-server.csv'
+        path.write_text(path.read_text().replace('world,','tick,'))
+        self.assertTrue(self.verify()['issues'])
+    def test_exclusive_required(self):
+        with self.assertRaises(ValueError):adapter.validate(dict(self.selection,resources={}))
+
+if __name__ == '__main__':unittest.main()

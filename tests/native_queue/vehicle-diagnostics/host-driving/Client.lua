@@ -1,0 +1,138 @@
+if require('QueueTestSelection').cases[1]~='driving-muldraugh' then return end
+local Lane=require 'DrivingApproachLane'
+local samples={}
+local sceneAt
+local D=require 'PZSurvivorToolkit/VehicleDiagnosticsClient'
+local Window=require 'PZSurvivorToolkit/VehicleDiagnostics'
+local M='HostDrivingPilot'
+local phase,since='joining',getTimestampMs()
+local car,id,window,origin,started,stepAt,slowAt
+local function log(s) print('[HOST_DRIVE] '..s) end
+local function set(nextPhase) phase=nextPhase;since=getTimestampMs();log('STAGE '..phase) end
+local function send(cmd,args) sendClientCommand(M,cmd,args or {}) end
+local function click(control)
+ assert(control and control.enable and not control.disabledOptions[control.optionsIndex[1]],'Diagnostics checkbox unavailable')
+ control.mouseOverOption=1;control:onMouseDown(4,4);control:onMouseUp(4,4)
+end
+local function states(state)
+ window:refresh()
+ return D.localStatus()==state and D.server.status==state and not D.server.pending
+end
+local function choose(p)
+ local px,py=math.floor(p:getX()),math.floor(p:getY())
+ local function street(x,y)
+  local sq=getCell():getGridSquare(x,y,0)
+  if not sq or not sq:isOutside() or not sq:isFree(false) or sq:getVehicleContainer() then return end
+  local f=sq:getFloor();local s=f and f:getSprite();local n=s and s:getName()
+  return n and n:find('street',1,true) and sq
+ end
+ local function original()
+ for radius=2,32,2 do for dx=-radius,radius,2 do for dy=-radius,radius,2 do
+  if math.abs(dx)==radius or math.abs(dy)==radius then
+   local x,y=px+dx,py+dy;local clear=true
+   for ahead=-4,4 do for side=-2,2 do if not street(x+side,y+ahead) then clear=false end end end
+   if clear then return street(x,y),'N',180 end
+  end
+ end end end
+ error('No loaded Muldraugh street footprint')
+ end
+ local square=assert(Lane.choose(p,original,street,500),'No clear northbound approach')
+ return square:getX(),square:getY()
+end
+local function receive(cmd,args)
+ if cmd=='spawned' then
+  assert(phase=='spawn');id=args.id;getPlayer():teleportTo(args.x+3,args.y+3,0);set('locating')
+ elseif cmd=='drive' then assert(phase=='boarded');set('recording')
+ elseif cmd=='capturing' then assert(phase=='capture');set('stationary')
+ elseif cmd=='go' then assert(phase=='arm');hostDrivePhase(2);set('driving')
+ elseif cmd=='finished' then
+  assert(phase=='finishing');hostDriveFinish();started=false
+  for _,sample in ipairs(samples) do log(sample) end
+  set('done');log('COMPLETE driving-muldraugh client1')
+ else error('Unexpected server message '..tostring(cmd)) end
+end
+local function tick()
+ local p=getPlayer();local now=getTimestampMs()
+ assert(now-since<150000,'Client stage timed out '..phase)
+ if phase=='joining' then
+  assert(isClient() and isCoopHost() and p:getUsername()=='client1','One menu Host owner required')
+  if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:onClose() end
+  local ui=getPlayerData(p:getPlayerNum())
+  if ui and ui.characterInfo then ui.characterInfo:setVisible(false) end
+  local z=SandboxVars.ZombieConfig
+  assert(z and z.PopulationMultiplier==1.2 and z.PopulationStartMultiplier==1.5 and z.PopulationPeakMultiplier==2
+   and z.PopulationPeakDay==28 and z.RespawnHours==0 and z.RespawnUnseenHours==0 and z.RespawnMultiplier==0
+   and z.RedistributeHours==12 and SandboxVars.ZombieRespawn==4 and SandboxVars.ZombieMigrate==true,'Wrong native population')
+  log('POPULATION native extinction=1.2 start=1.5 peak=2 peak_day=28 respawn=off migration=true redistribute_hours=12')
+  assert(math.abs(p:getX()-10594)<3 and math.abs(p:getY()-10650)<3,'Wrong Muldraugh spawn')
+  local x,y=choose(p);set('spawn');send('spawn',{x=x,y=y})
+ elseif phase=='locating' then
+  car=getVehicleById(id);if not car or not car:getSquare() then return end
+  assert(car:getScript():getFullName()=='Base.SportsCar')
+  car:enter(0,p);car:setCharacterPosition(p,0,'inside');car:transmitCharacterPosition(0,'inside')
+  triggerEvent('OnEnterVehicle',p);assert(car:isDriver(p),'Native seat entry failed')
+  set('boarded');send('seated',{id=id})
+ elseif phase=='recording' and car:isEngineRunning() then
+  window=window or Window.show();if not states('off') then return end
+  click(window.record);click(window.serverRecord);set('activating')
+ elseif phase=='activating' then
+  if not states('active') then return end
+  log('TRACE client='..D.localPath()..' server='..D.server.path)
+  window:close();window=nil
+  hostDriveBegin(car,p);started=true;origin={x=car:getX(),y=car:getY()}
+  set('capture');send('capture',{id=id})
+ elseif phase=='stationary' and now-since>=8000 then
+  getCore():TakeFullScreenshot('host-drive-max-zoom.png')
+  set('arm');send('go',{id=id})
+ elseif phase=='driving' then
+  local progress=origin.y-car:getY();local lateral=car:getX()-origin.x;local speed=math.abs(car:getCurrentSpeedKmHour())
+  assert(math.abs(lateral)<3 and progress>=-1,'Left Muldraugh route')
+  local square=car:getSquare();local floor=square and square:getFloor();local sprite=floor and floor:getSprite()
+  assert(sprite and sprite:getName():find('street',1,true),'Left native loaded street')
+  if now-since>8000 and speed<15 then slowAt=slowAt or now else slowAt=nil end
+  assert(not slowAt or now-slowAt<5000,'Sustained low speed; moving workload invalid')
+  assert(now-since<90000,'Moving route timed out')
+  if progress>=500 then
+   assert(speed>=30,'Insufficient route-end speed');hostDrivePhase(3);send('brake',{id=id});set('braking')
+  end
+ elseif phase=='braking' and math.abs(car:getCurrentSpeedKmHour())<=.2 then
+  assert(origin.y-car:getY()>=500,'Missing actual northbound displacement')
+  window=Window.show();assert(states('active'),'Vehicle recording stopped while closed')
+  click(window.record);click(window.serverRecord);set('stopping')
+ elseif phase=='stopping' then
+  if not states('off') then return end
+  window:close();window=nil
+  hostDrivePhase(4);set('finishing');send('finish',{id=id})
+ end
+ if started then
+  hostDriveTick()
+  if not stepAt or now-stepAt>=250 then
+   stepAt=now
+   if not sceneAt or now-sceneAt>=1000 then
+    sceneAt=now
+    local climate=getClimateManager()
+    samples[#samples+1]='SCENE t='..now..' phase='..phase..' visible='..hostDriveVisible()
+     ..' fog='..climate:getFogIntensity()..' precipitation='..climate:getPrecipitationIntensity()
+   end
+   samples[#samples+1]='SAMPLE t='..now..' phase='..phase..' vehicle='..id..' driver='..p:getOnlineID()
+    ..' pos='..car:getX()..','..car:getY()..' speed='..car:getCurrentSpeedKmHour()
+    ..' zoom='..getCore():getZoom(0)..' zombies='..getCell():getZombieList():size()
+  end
+ end
+end
+local function guard(fn,...)
+ if phase=='done' or phase=='failed' then return end
+ local ok,err=pcall(fn,...)
+ if not ok then
+  if started then pcall(hostDrivePhase,3);pcall(hostDriveFinish) end
+  pcall(send,'failed',{reason=tostring(err)})
+  if D.localStatus()=='active' then pcall(D.setLocal,false) end
+  if not D.server.pending then pcall(D.setServer,false) end
+  for _,sample in ipairs(samples) do log(sample) end
+  phase='failed';log('FAIL client '..tostring(err))
+ end
+end
+Events.OnServerCommand.Add(function(module,cmd,args) if module==M then guard(receive,cmd,args) end end)
+require('QueuePreflight').onTick(Events,function()
+ if isIngameState() and getPlayer() and getPlayer():getSquare() then guard(tick) end
+end)
