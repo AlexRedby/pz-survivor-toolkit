@@ -31,9 +31,9 @@ internal object QueueBindingCompiler {
     }
 
     private const val COMPAT_SHA =
-        "22772989599a0cc2a6df816517e366aba4afc1549feb19ea58a0e828b16033bc"
+        "b2ef2d48fe89e6e07586619ec2558c48917861d9600f9bea82ad32c8b55a21db"
     private const val POLICY_SHA =
-        "90d88f85bdbdbe772b0b724ebd3959f03ef989d034fdfd8b2904fe6ea138cd1a"
+        "54125e0de78cb0aef7529027773eb4be2e2ff820bfe41801541ce694e959c984"
     private const val CARTS_SHA = "9d913340f5906372f610f10ce73c3bfb24fee1aa999fcf5392c559da5dc4f3ff"
     private const val PREFIX = "__PZ_PRIVATE_OWN_REFS_54d62c15_"
     private val platform = J2SEPlatform()
@@ -122,7 +122,8 @@ internal object QueueBindingCompiler {
     private val nativeLifecycleLoop =
         """for _, name in ipairs(lifecycle) do
         if action[name] ~= snapshot.methods[name] and not (name == "stop" and action.Type == "ISInventoryTransferAction"
-            and Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, snapshot.methods.stop)) then return false end
+            and (observedStop and action.stop == observedStop
+                or Toolkit.BulkActions and Toolkit.BulkActions.isGuardedTransfer(action, snapshot.methods.stop))) then return false end
     end"""
     private val compatSites =
         listOf(
@@ -194,24 +195,24 @@ internal object QueueBindingCompiler {
             ),
             Site(
                 "NativeHelpers",
-                "local function nativeMatches(action, snapshot, observingCleanup)\n",
-                "local toolkitPrivateOwnRefsNativeHelpers; local function nativeMatches(action, snapshot, observingCleanup)\n",
+                "local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)\n",
+                "local toolkitPrivateOwnRefsNativeHelpers; local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)\n",
                 nativeHelpersLoop,
                 "action, toolkitPrivateExpectedHelpers, toolkitPrivateHelperPairs",
                 setOf("helpers", "getNotFullFloorSquare", "isCleanupPickup"),
                 0,
-                3,
+                5,
                 3,
             ),
             Site(
                 "NativeLifecycle",
-                "local function nativeMatches(action, snapshot, observingCleanup)\n",
-                "local toolkitPrivateOwnRefsNativeLifecycle; local function nativeMatches(action, snapshot, observingCleanup)\n",
+                "local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)\n",
+                "local toolkitPrivateOwnRefsNativeLifecycle; local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)\n",
                 nativeLifecycleLoop,
                 "action, snapshot, lifecycle, toolkitPrivateLifecycleIpairs",
                 setOf("stop", "isGuardedTransfer", "methods"),
                 0,
-                3,
+                5,
                 5,
             ),
         )

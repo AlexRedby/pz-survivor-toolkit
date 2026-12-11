@@ -136,16 +136,25 @@ object QueueBindingCompilerChecks {
                 "    local function helpersUnchanged()\n        if TurnOffFridges ~= owner",
                 "\n    local replacement = transferMethods()",
             )
+        val compatLifecycle =
+            section(compat, "local lifecycle = {", "\nlocal projectCookActionSources")
         val classGuard =
             section(compat, "local function classUnchanged(class, methods)\n", "\n-- BulkActions")
         val compatFixture =
             "local helpers,staleVehicle,proximity,proximityMethods,owner,functions,constants,module,autoKey,priorGuard=...\n" +
-                "local containerHelpersUnchanged\n$bc\n$fridge\n$classGuard\nreturn containerHelpersUnchanged,helpersUnchanged"
+                "local containerHelpersUnchanged\n$bc\n$fridge\n$compatLifecycle\n$classGuard\nreturn containerHelpersUnchanged,helpersUnchanged,classUnchanged,lifecycle"
         val cartGuard =
             section(carts, "local function unchanged()\n", "\nlocal function transferUnchanged()")
         val cartFixture =
             "local trusted,trustFailure,Toolkit,Carts,involvesCart,isTransfer,capacitySafe,class,core,network,approvedPerform,compat,approvePerform,methods,coreMethods,sendToServer=...\n" +
                 "$cartGuard\nreturn unchanged"
+        val nativeGuard =
+            section(policy, "local lifecycle = {", "\n-- Reuse the installed native/approved-mod binding contract")
+        val radioGuard =
+            section(policy, "local function radioResources(", "\nlocal function dryItem(")
+        val policyFixture =
+            "local Toolkit,ISInventoryTransferAction,transferHelpersMatch,ordinaryTransfer,radioModes,radioMethods,resources=...\n" +
+                "$nativeGuard\n$radioGuard\nreturn nativeMatches,radioResources,lifecycle"
         val observations = Observations()
         fun fixture(text: String, path: String, enabled: Boolean): LuaClosure {
             val closure =
@@ -157,6 +166,8 @@ object QueueBindingCompilerChecks {
         }
         environment.rawset("BaseCompat", fixture(compatFixture, "ActionQueueCompat.lua", false))
         environment.rawset("OwnedCompat", fixture(compatFixture, "ActionQueueCompat.lua", true))
+        environment.rawset("BasePolicy", fixture(policyFixture, "ActionQueuePolicy.lua", false))
+        environment.rawset("OwnedPolicy", fixture(policyFixture, "ActionQueuePolicy.lua", true))
         environment.rawset("BaseCarts", fixture(cartFixture, "ActionQueueCarts.lua", false))
         environment.rawset("OwnedCarts", fixture(cartFixture, "ActionQueueCarts.lua", true))
         check(

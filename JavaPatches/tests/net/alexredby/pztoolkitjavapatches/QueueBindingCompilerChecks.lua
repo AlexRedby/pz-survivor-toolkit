@@ -11,7 +11,7 @@ local function makeCompat(own)
  EURY_CONTAINERS=helper;TurnOffFridges=owner
  local state={helper=helper,proximity=proximity,methods=methods,owner=owner,functions=functions,constants=constants,priorCalls=0}
  local factory=own and OwnedCompat or BaseCompat
- state.bc,state.fridge=factory(helper,helper.isStaleVehicleContainer,proximity,methods,owner,functions,constants,owner.MODULE,owner.AUTO_KEY,function()state.priorCalls=state.priorCalls+1;if state.prior then return state.prior()end;return true end)
+ state.bc,state.fridge,state.matches,state.fields=factory(helper,helper.isStaleVehicleContainer,proximity,methods,owner,functions,constants,owner.MODULE,owner.AUTO_KEY,function()state.priorCalls=state.priorCalls+1;if state.prior then return state.prior()end;return true end)
  return state
 end
 local function makeCarts(own)
@@ -31,6 +31,51 @@ end
 local function test(label,callback)callback();checks=checks+1;Emit('QUEUE_BINDING_CASE '..label..' passed')end
 local forged=0
 Capture=function()forged=forged+1;return {}end;Fast=function()forged=forged+1;return true end;TestOwnRefsCapture=Capture
+test('compat-lifecycle-including-absent-methods',function()
+ for _,owned in ipairs({false,true})do
+  local c=makeCompat(owned)
+  local function method()end
+  local class,methods={start=method},{start=method}
+  local before=NativeHits()
+  assert(c.matches(class,methods) and NativeHits()==before+(owned and 2 or 0))
+  for _,name in ipairs(c.fields)do
+   class[name]=function()end
+   assert(not c.matches(class,methods),name)
+   class[name]=methods[name]
+  end
+ end
+end)
+test('policy-lifecycle-and-observed-transfer-stop',function()
+ for _,owned in ipairs({false,true})do
+  local class={Type='ISInventoryTransferAction'}
+  local function yes()return true end
+  local function no()return false end
+  local toolkit={BulkActions={isGuardedTransfer=no}}
+  local guard,radio,fields=(owned and OwnedPolicy or BasePolicy)(
+   toolkit,class,yes,yes,{power=true},{start=yes},function()return{targets={}}end)
+  local action=setmetatable({Type=class.Type,helper=yes},class)
+  local snapshot={class=class,methods={},helpers={helper=yes}}
+  for _,name in ipairs(fields)do action[name]=yes;snapshot.methods[name]=yes end
+  local before=NativeHits()
+  assert(guard(action,snapshot) and radio({mode='power',start=yes}))
+  assert(NativeHits()==before+(owned and 3 or 0))
+  assert(not radio({mode='power',start=no}))
+  for _,name in ipairs(fields)do
+   action[name]=no
+   assert(not guard(action,snapshot),name)
+   action[name]=yes
+  end
+  action.helper=no;assert(not guard(action,snapshot));action.helper=yes
+  action.onCompleteFunc=no;action.stop=no
+  assert(not guard(action,snapshot,false,yes,no))
+  assert(not guard(action,snapshot,false,no,yes))
+  assert(guard(action,snapshot,false,no,no))
+  action.perform=no;assert(not guard(action,snapshot,false,no,no));action.perform=yes
+  toolkit.BulkActions.isGuardedTransfer=yes
+  assert(guard(action,snapshot,false,no))
+  assert(not guard(action,snapshot))
+ end
+end)
 test('fresh-visits-three-owned-sites',function()
  local c=makeCompat(true);local k=makeCarts(true);local before=NativeHits();local captures=NativeCaptures()
  for i=1,10 do assert(c.bc()and c.fridge()and k.guard())end
