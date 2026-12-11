@@ -168,6 +168,7 @@
         "PZSurvivorToolkit"
       ],
       "cases": [
+        {"id":"driving-muldraugh","producer":"fixture","capability":"capture","kinds":["mp"],"languages":["EN"],"modes":["toolkit"]},
         {
           "id": "controls",
           "producer": "fixture",
