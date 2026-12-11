@@ -4,7 +4,7 @@
 
 - [ ] Verify combined Toolkit and Java sources, exact current selection and diagnostic launcher after the rebase. Keep an independently checked comparison baseline.
 - [ ] Capture a one-client menu Host drive in the selected pack. Require a moving driver, linked client and server observations, and an identified route, zoom and workload. Separate client chunk and renderer work from server fill and tick latency before testing a change.
-- [ ] Compare controlled SP captures from a shared seed, bind external mod inputs and keep the high-volume scheduler trace opt-in. Reject mismatched comparisons while retaining a usable single run.
+- [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
 ## Driving performance on 42.22.2
