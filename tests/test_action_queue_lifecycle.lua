@@ -1,4 +1,10 @@
-require = function() end
+local Diagnostics
+require = function(module)
+    if module == 'PZSurvivorToolkit/CompatibilityDiagnostics' then
+        Diagnostics = Diagnostics or assert(loadfile((ProjectRoot or '.') .. '/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompatibilityDiagnostics.lua'))()
+        return Diagnostics
+    end
+end
 ISQueueActionsAction = {start = function(self) self.nativeStopped = true end}
 getFilenameOfClosure = function() return 'TimedActions/ISQueueActionsAction.lua' end
 local enabled, client = true, false
@@ -385,8 +391,9 @@ do
         if NativeReadText then return NativeReadText(path)end
         local file=assert(io.open(path));local text=file:read('*a');file:close();return text
     end
-    local cancelSource=assert(read(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueue.lua')
-        :match('(function Queue.cancelOperation%(queue, action, expected%).-\nend)'))
+    local controllerSource=read(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueue.lua')
+    local cancelSource=assert(controllerSource:match('(local neatStops = %b{})'))..'\n'
+        ..assert(controllerSource:match('(function Queue.cancelOperation%(queue, action, expected%).-\nend)'))
     local api=assert(loadstring('local Queue,Toolkit,Policy,Operations=...;local Batch;local Settlement={admitCancellation=function()return true end};local stoppable=Policy.stoppable\n'
         ..cancelSource..'\nreturn Queue','@PZSurvivorToolkit/ActionQueue.lua'))({},toolkit,policy,
             {invalidate=function(token)token.toolkitCancelled=true end})
@@ -465,7 +472,10 @@ print("Action queue lifecycle checks passed (SP effects, MP callback tail, seale
 
 -- A broken read-only integration cannot replay or abort the native callback.
 local calls, nativeEffects = 0, 0
-local callbacks = {begin = function() calls = calls + 1; error('observer failure') end}
+local hostileError = setmetatable({}, {__tostring=function()error('diagnostics must not format observer error objects')end})
+local callbacks = {begin = function() calls = calls + 1; error(hostileError) end}
+local healthyCalls = 0
+assert(Lifecycle.registerObserver('healthy-neighbor', {begin=function()healthyCalls=healthyCalls+1 end}))
 assert(Lifecycle.registerObserver('failure-isolation', callbacks))
 callbacks.begin = function() error('registration must snapshot callbacks') end
 assert(not Lifecycle.registerObserver('failure-isolation', {}))
@@ -479,6 +489,20 @@ Lifecycle.finish(action, 'complete', true)
 present[action.action] = nil
 assert(Lifecycle.flush(queue) == 'completed' and calls == 1 and nativeEffects == 1,
     'a failed observer is quarantined while native execution continues exactly once')
+
+local failureRows = Diagnostics.snapshot()
+local failureRow
+for _, row in ipairs(failureRows) do
+    if row.feature == 'failure-isolation' then assert(not failureRow);failureRow=row end
+    for _, value in pairs(row) do assert(type(value)=='string','diagnostics retained a game/error object') end
+end
+assert(failureRow and failureRow.phase=='observer-begin' and failureRow.reason=='observer-error')
+assert(healthyCalls==2,'failed observer disabled an unrelated integration')
+assert(not Diagnostics.failure('failure-isolation','observer-begin','later-reason'),'later failure replaced the first diagnostic')
+failureRow.reason='changed-copy'
+for _, row in ipairs(Diagnostics.snapshot()) do
+    if row.feature=='failure-isolation' then assert(row.reason=='observer-error','snapshot mutation rewrote retained diagnostics')end
+end
 
 -- Native callback pairing stays observable in queue-off controls. Accepting an
 -- observation never creates a pending completion owner or advances native work.

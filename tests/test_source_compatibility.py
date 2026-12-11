@@ -1,0 +1,297 @@
+"""Read-only production source-proof checks and external cart-repair behavior."""
+from contextlib import redirect_stdout
+import io
+import json
+import re
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from lupa.lua51 import LuaRuntime
+
+from tools import check_source_compatibility as compatibility
+from tools.mod_integrations import REVIEWED_INPUTS
+
+PROJECT = Path(__file__).resolve().parents[1]
+OPERATIONS = REVIEWED_INPUTS[0]
+CART_REPAIR = next(spec for spec in REVIEWED_INPUTS if spec.feature == 'cart-repair')
+PROOF = PROJECT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'
+
+
+def lua_checksum(lines, adler, limit=2000000):
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    proof = lua.execute(PROOF.read_text())
+    reader = lua.eval('function(lines) local i=0; return {readLine=function() i=i+1; return lines[i] end} end')(lua.table_from(lines))
+    return proof.checksum(reader, adler, limit)
+
+
+class SourceChecksum(unittest.TestCase):
+    def test_java_line_delimiters_and_eof(self):
+        cases = [('', []), ('A', ['A']), ('A\n', ['A']), ('A\r', ['A']), ('A\r\n', ['A']),
+                 ('A\rB\r\nC\n\n', ['A', 'B', 'C', '']), ('\r\n', ['']),
+                 ('A\u0085B\u2028C\u2029D\vE\f', ['A\u0085B\u2028C\u2029D\vE\f'])]
+        for text, lines in cases:
+            with self.subTest(text=text):
+                self.assertEqual(lines, compatibility.reader_lines(text))
+                for adler in (True, False):
+                    self.assertEqual(lua_checksum(lines, adler), compatibility.source_checksum(text, adler))
+
+    def test_utf16_and_limits_match_production(self):
+        for text, expected_djb, expected_adler in [('', 5381, 1), ('ASCII', 2776777944, 95289716),
+                                                  ('A洗😀é', 3486596461, 541533351)]:
+            for adler, expected in ((True, expected_adler), (False, expected_djb)):
+                self.assertEqual(expected, lua_checksum([text] if text else [], adler))
+                self.assertEqual(expected, compatibility.source_checksum(text, adler))
+        for text, units in [('A', 2), ('😀', 3), ('', 0), ('\n', 1), ('A\nB', 4)]:
+            lines = compatibility.reader_lines(text)
+            for limit in (0, units, max(0, units - 1)):
+                for adler in (True, False):
+                    self.assertEqual(lua_checksum(lines, adler, limit), compatibility.source_checksum(text, adler, limit))
+        self.assertIsNone(compatibility.source_checksum('A' * 2000000))
+
+
+class SourceCompatibility(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.consumer = self.write(OPERATIONS.consumer, (PROJECT / OPERATIONS.consumer).read_text())
+        self.input = self.write('PZSurvivorToolkit/42/' + OPERATIONS.path,
+                                (PROJECT / 'PZSurvivorToolkit/42' / OPERATIONS.path).read_text())
+
+    def write(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def approve(self, spec, text):
+        consumer = self.root / spec.consumer
+        source = consumer.read_text()
+        old = compatibility.approved(compatibility.without_comments(source), spec.approval)
+        consumer.write_text(source.replace(str(old), str(compatibility.source_checksum(text))))
+
+    def test_original_a5131da0_reports_grooming_mismatch(self):
+        # Read the original pair, never the parent's repaired current consumer.
+        for relative in (OPERATIONS.consumer, 'PZSurvivorToolkit/42/' + OPERATIONS.path):
+            result = subprocess.run(['git', 'show', 'a5131da0:' + relative], cwd=PROJECT, capture_output=True)
+            if result.returncode:
+                self.skipTest('Original a5131da0 sources are unavailable in this checkout')
+            self.write(relative, result.stdout.decode('utf-8'))
+        before = self.consumer.read_bytes()
+        row = compatibility.check_input(OPERATIONS, self.root)
+        self.assertEqual('changed', row['status'])
+        self.assertEqual(291891945, row['expected'])
+        self.assertEqual(1917338592, row['actual'])
+        self.assertEqual('grooming', row['feature'])
+        self.assertIn(OPERATIONS.consumer, row['consumers'])
+        self.assertEqual(list(OPERATIONS.tests), row['tests'])
+        self.assertTrue(all(item['status'] == 'matched' for item in row['callbacks']))
+        self.assertEqual(before, self.consumer.read_bytes(), 'checker must never update approved values')
+
+    def test_matching_changed_and_missing_are_distinct(self):
+        self.approve(OPERATIONS, self.input.read_text())
+        row = compatibility.check_input(OPERATIONS, self.root)
+        self.assertEqual('matched', row['status'])
+        self.assertEqual(lua_checksum(compatibility.reader_lines(self.input.read_text()), True), row['actual'])
+        self.input.write_text(self.input.read_text() + '-- changed\n')
+        self.assertEqual('changed', compatibility.check_input(OPERATIONS, self.root)['status'])
+        self.input.unlink()
+        row = compatibility.check_input(OPERATIONS, self.root)
+        self.assertEqual('missing', row['status'])
+        self.assertNotIn('actual', row)
+        self.assertEqual('grooming', row['feature'])
+
+    def test_callback_line_change_is_reported_even_with_new_approved_checksum(self):
+        text = '\n' + self.input.read_text()
+        self.input.write_text(text)
+        self.approve(OPERATIONS, text)
+        row = compatibility.check_input(OPERATIONS, self.root)
+        self.assertEqual(row['expected'], row['actual'])
+        self.assertEqual('changed', row['status'])
+        self.assertEqual([126, 393], [item['actual'] for item in row['callbacks']])
+        self.assertTrue(all(item['status'] == 'changed' for item in row['callbacks']))
+
+    def test_missing_or_ambiguous_callback_approval_cannot_pass(self):
+        source = self.consumer.read_text()
+        for changed in (source.replace('firstLine(run)~=125', 'firstLine(run)~=unknown'),
+                        source + '\nif firstLine(run)~=125 then return end\n'):
+            self.consumer.write_text(changed)
+            self.assertEqual('invalid-approval', compatibility.check_input(OPERATIONS, self.root)['status'])
+
+    def test_comments_do_not_become_production_approvals(self):
+        source = self.consumer.read_text()
+        approval = next(re.finditer(OPERATIONS.approval, source))[0]
+        self.consumer.write_text(source + '\n-- ' + approval + '\n--[=[\n' + approval + '\n]=]\n')
+        self.approve(OPERATIONS, self.input.read_text())
+        self.assertEqual('matched', compatibility.check_input(OPERATIONS, self.root)['status'])
+        self.consumer.write_text('--[=[\n' + approval + '\n]=]\n')
+        self.assertEqual('invalid-approval', compatibility.check_input(OPERATIONS, self.root)['status'])
+
+    def test_strings_cannot_supply_a_missing_production_approval(self):
+        source = self.consumer.read_text()
+        approval = next(re.finditer(OPERATIONS.approval, source))[0]
+        for fake in ('local fake="' + approval + '"\n', 'local fake=[=[' + approval + ']=]\n'):
+            self.consumer.write_text(fake)
+            self.assertEqual('invalid-approval', compatibility.check_input(OPERATIONS, self.root)['status'])
+
+    def test_changed_production_algorithm_cannot_match_an_old_table_pin(self):
+        spec = next(item for item in REVIEWED_INPUTS if item.mod == 'game')
+        self.consumer.write_text(self.consumer.read_text().replace('matches(entry[1],entry[2],nil,true)',
+                                                                  'matches(entry[1],entry[2],nil,false)'))
+        row = compatibility.check_input(spec, self.root)
+        self.assertEqual('invalid-approval', row['status'])
+        self.assertIn('algorithm', row['reason'])
+
+    def test_missing_consumer_and_bad_utf8_are_not_changes(self):
+        self.input.write_bytes(b'\xff')
+        self.assertEqual('unreadable', compatibility.check_input(OPERATIONS, self.root)['status'])
+        self.consumer.unlink()
+        self.assertEqual('missing', compatibility.check_input(OPERATIONS, self.root)['status'])
+
+    def test_external_cart_repair_uses_effective_layer_and_focused_checks(self):
+        consumer = self.write(CART_REPAIR.consumer, (PROJECT / CART_REPAIR.consumer).read_text())
+        root = self.root / 'Carts'
+        self.write('Carts/common/' + CART_REPAIR.path, 'approved common\n')
+        self.write('Carts/42.23/' + CART_REPAIR.path, 'future input\n')
+        current = self.write('Carts/42.22/' + CART_REPAIR.path, 'approved current\n')
+        self.approve(CART_REPAIR, current.read_text())
+        row = compatibility.check_input(CART_REPAIR, self.root, {'SaucedCarts': root})
+        self.assertEqual('matched', row['status'])
+        self.assertEqual('cart-repair', row['feature'])
+        self.assertEqual([CART_REPAIR.consumer], row['consumers'])
+        self.assertEqual(['tests.test_source_compatibility.CartRepairHook'], row['tests'])
+        self.assertEqual('missing', compatibility.check_input(CART_REPAIR, self.root)['status'])
+        current.unlink()
+        self.assertEqual('changed', compatibility.check_input(CART_REPAIR, self.root, {'SaucedCarts': root})['status'])
+        self.approve(CART_REPAIR, 'approved common\n')
+        self.assertEqual('matched', compatibility.check_input(CART_REPAIR, self.root, {'SaucedCarts': root})['status'])
+        self.assertTrue(consumer.is_file())
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = compatibility.main(['--project', str(self.root), '--json', *args])
+        return code, json.loads(output.getvalue())
+
+    def test_cli_selects_affected_consumers_and_suggests_focused_tests(self):
+        self.approve(OPERATIONS, self.input.read_text())
+        code, report = self.cli('--changed', 'PZSurvivorToolkit/42/' + OPERATIONS.path)
+        self.assertEqual(0, code)
+        self.assertEqual('passed', report['status'])
+        self.assertEqual([OPERATIONS.path], [row['input'] for row in report['inputs']])
+        self.assertIn('--test test_action_queue_razor_producer', report['commands'][0])
+        self.assertIn('--test test_action_queue_razor_restoration', report['commands'][0])
+        self.input.unlink()
+        code, report = self.cli('--input', OPERATIONS.mod + ':' + OPERATIONS.path)
+        self.assertEqual(1, code)
+        self.assertEqual('missing', report['inputs'][0]['status'])
+        code, report = self.cli('--feature', 'cart-repair', '--list')
+        self.assertEqual(0, code)
+        self.assertIn('tests.test_source_compatibility.CartRepairHook', report['commands'][0])
+
+    def test_changed_lifecycle_identifies_the_clothing_policy_dependency_chain(self):
+        chain = [spec for spec in REVIEWED_INPUTS if spec.feature == 'clothing-restoration']
+        for spec in chain:
+            for relative in ('PZSurvivorToolkit/42/' + spec.path, spec.consumer):
+                self.write(relative, (PROJECT / relative).read_text())
+        for spec in chain:
+            self.approve(spec, (self.root / 'PZSurvivorToolkit/42' / spec.path).read_text())
+        lifecycle = self.root / 'PZSurvivorToolkit/42' / chain[0].path
+        lifecycle.write_text(lifecycle.read_text() + '-- changed observer\n')
+        code, report = self.cli('--changed', 'PZSurvivorToolkit/42/' + chain[0].path)
+        self.assertEqual(1, code)
+        self.assertEqual([spec.path for spec in chain], [row['input'] for row in report['inputs']])
+        self.assertEqual(['changed', 'matched'], [row['status'] for row in report['inputs']])
+        self.assertEqual([spec.consumer for spec in chain], [row['consumers'][0] for row in report['inputs']])
+        self.assertIn('--test test_action_queue_lifecycle', report['commands'][0])
+        self.assertIn('--test test_action_queue_wring', report['commands'][0])
+
+    def test_cli_never_succeeds_for_unknown_or_unmapped_selection(self):
+        for args in (('--input', 'typo:path'), ('--changed', 'unmapped.lua')):
+            with self.subTest(args=args), redirect_stdout(io.StringIO()), patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as error:
+                compatibility.main(list(args))
+            self.assertEqual(2, error.exception.code)
+
+
+class CartRepairHook(unittest.TestCase):
+    """The actual production hook runs with a source-backed proof, no game UI."""
+    def test_nested_inventory_lookup_original_fallback_and_changed_source_refusal(self):
+        upstream = 'function ISCartRepairAction:findRepairItem() return self.cartMaterial end\n'
+        original = (PROJECT / CART_REPAIR.consumer).read_text()
+        # The synthetic reviewed upstream allows deterministic offline behavior;
+        # the checker independently reads the real external file when supplied.
+        pin = compatibility.approved(compatibility.without_comments(original), CART_REPAIR.approval)
+        hook = original.replace(str(pin), str(compatibility.source_checksum(upstream)))
+        for changed in (False, True):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.globals().proof = lua.execute(PROOF.read_text())
+            lua.globals().diagnostics = lua.execute((PROJECT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompatibilityDiagnostics.lua').read_text())
+            lua.globals().hook = hook
+            lua.globals().upstream = upstream
+            lua.globals().reviewed = upstream + ('-- changed\n' if changed else '')
+            lua.execute('''
+getActivatedMods=function()return {contains=function(_,id)return id=='SaucedCarts'end}end
+getFilenameOfClosure=function()return 'ISCartRepairAction.lua'end
+getModFileReader=function(mod,path,create)
+ assert(mod=='SaucedCarts' and create==false)
+ assert(path=='media/lua/shared/SaucedCarts/TimedActions/ISCartRepairAction.lua')
+ local at=1
+ return {close=function()end,readLine=function()
+  if at>#reviewed then return end
+  local last=reviewed:find('\\n',at,true)or #reviewed+1
+  local line=reviewed:sub(at,last-1);at=last+1;return line
+ end}
+end
+ISCartRepairAction={}
+assert(loadstring(upstream,'@ISCartRepairAction.lua'))()
+original=ISCartRepairAction.findRepairItem
+require=function(name)if name=='PZSurvivorToolkit/SourceProof'then return proof elseif name=='PZSurvivorToolkit/CompatibilityDiagnostics'then return diagnostics end end
+assert(loadstring(hook))()
+''')
+            if changed:
+                self.assertTrue(lua.eval('ISCartRepairAction.findRepairItem==original'))
+                lua.execute('''
+local rows=diagnostics.snapshot()
+assert(#rows==1 and rows[1].feature=='cart-repair' and rows[1].phase=='install' and rows[1].reason=='source-unverified')
+assert(loadstring(hook))()
+assert(#diagnostics.snapshot()==1 and ISCartRepairAction.findRepairItem==original)
+local cart={};assert(ISCartRepairAction.findRepairItem({cartMaterial=cart})==cart,'source rejection lost original native lookup')
+''')
+            else:
+                lua.execute('''
+assert(ISCartRepairAction.findRepairItem~=original)
+local nested,cart={},{}
+local inventory={getItemById=function(_,id)assert(id==17);return nested end}
+local action={repairItemId=17,character={getInventory=function()return inventory end},cartMaterial=cart}
+assert(ISCartRepairAction.findRepairItem(action)==nested)
+inventory.getItemById=function()return nil end
+assert(ISCartRepairAction.findRepairItem(action)==cart)
+action.character.getInventory=function()end
+assert(ISCartRepairAction.findRepairItem(action)==cart)
+''')
+
+
+class CompatibilityDiagnostics(unittest.TestCase):
+    def test_bounded_first_failure_scalar_snapshots_and_throwing_logger(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("print=function()error(setmetatable({},{__tostring=function()error('must not format')end}))end")
+        diagnostics = lua.execute((PROJECT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompatibilityDiagnostics.lua').read_text())
+        lua.globals().diagnostics = diagnostics
+        lua.execute('''
+local object=setmetatable({},{__tostring=function()error('must not format inputs')end})
+assert(not diagnostics.failure(object,'install','error'))
+assert(not diagnostics.failure('grooming',object,'error'))
+assert(not diagnostics.failure('grooming','install',object))
+assert(diagnostics.failure('grooming','bind','source-unverified'))
+assert(not diagnostics.failure('grooming','bind','changed-later'))
+assert(diagnostics.failure('grooming','producer','source-unverified'))
+for index=1,1000 do diagnostics.failure('feature-'..index,'install','source-unverified')end
+local rows=diagnostics.snapshot();assert(#rows==64,'diagnostic retention lost its bound')
+assert(rows[1].feature=='grooming'and rows[1].phase=='bind'and rows[1].reason=='source-unverified')
+for _,row in ipairs(rows)do for _,value in pairs(row)do assert(type(value)=='string')end end
+rows[1].reason='mutated';assert(diagnostics.snapshot()[1].reason=='source-unverified')
+assert(not diagnostics.failure('overflow','install','source-unverified'))
+''')

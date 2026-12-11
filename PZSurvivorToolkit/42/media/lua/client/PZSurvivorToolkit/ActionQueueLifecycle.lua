@@ -2,6 +2,8 @@ PZSurvivorToolkit = PZSurvivorToolkit or {}
 require "TimedActions/ISQueueActionsAction"
 require "PZSurvivorToolkit/ActionQueueOperations"
 local Toolkit = PZSurvivorToolkit
+local Diagnostics = require "PZSurvivorToolkit/CompatibilityDiagnostics"
+local diagnosticFailure = Diagnostics and Diagnostics.failure
 local Transfers = require "PZSurvivorToolkit/ActionQueueTransfers"
 local dispatchTransfers = Transfers and Transfers.dispatch
 local Lifecycle = {}
@@ -40,7 +42,7 @@ function Lifecycle.registerObserver(id, observer)
     for key, callback in pairs(observer) do
         if (key ~= "started" and key ~= "begin" and key ~= "finish" and key ~= "settled") or type(callback) ~= "function" then return false end
     end
-    local entry = {}
+    local entry = {feature = id == 'ordinary-clothing-capacity' and 'clothing-restoration' or id}
     for key, callback in pairs(observer) do entry[key] = callback end
     observers[#observers + 1], observerIds[id] = entry, true
     return true
@@ -50,7 +52,13 @@ local function observe(phase, ...)
     for _, observer in ipairs(observers) do
         if not observer.failed and observer[phase] then
             local ok, result = pcall(observer[phase], ...)
-            if not ok then observer.failed = true
+            if not ok then
+                observer.failed = true
+                -- Release the quarantined callbacks and their captured objects.
+                observer.started, observer.begin, observer.finish, observer.settled = nil, nil, nil, nil
+                if type(diagnosticFailure) == "function" then
+                    pcall(diagnosticFailure, observer.feature, "observer-" .. phase, "observer-error")
+                end
             elseif result == true then accepted = true end
         end
     end

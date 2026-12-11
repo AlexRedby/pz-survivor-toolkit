@@ -82,11 +82,13 @@ local function fixture(change)
  end
  getModFileReader=function(_,path)
   local source=read(ProjectRoot..'/PZSurvivorToolkit/42/'..path);local at=1
+  if change=='operation-source'then source=source..'-- modified\n'end
   return {close=function()end,readLine=function()
    if at>#source then return end
    local b=source:find('\n',at,true)or #source+1;local line=source:sub(at,b-1);at=b+1;return line
   end}
  end
+ local diagnostics=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompatibilityDiagnostics.lua'))()
  local operations={};PZSurvivorToolkit.ActionQueueOperations=operations
  local operationSource=read(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua')
  local fragments,at={},1
@@ -104,11 +106,14 @@ local function fixture(change)
  local baseRequire=require
  require=function(module)
   if module=='PZSurvivorToolkit/ActionQueueBeltTool' then return beltTools end
+  if module=='PZSurvivorToolkit/CompatibilityDiagnostics'then return diagnostics end
   return baseRequire(module)
  end
  local producer=f.project('ActionQueueRazorProducer')
  assert(producer.dispatch==nil and not producer.bind(function()end),'a public foreign runner acquired dispatch authority')
- local dispatcher=assert(producer.bind(run),'real private Operations runner did not bind')
+ local dispatcher=producer.bind(run)
+ if change=='operation-source'then assert(not dispatcher,'changed Operations source acquired dispatch')
+ else assert(dispatcher,'real private Operations runner did not bind')end
  assert(not producer.bind(run),'a second caller replaced the installed private runner')
  consumer.observe=function(episode,action)
   assert(producer.owns(episode));seen[#seen+1]=action
@@ -130,7 +135,10 @@ local function fixture(change)
  ISTimedActionQueue.add=function(action)
   action.toolkitQueueOperation=token;queued[#queued+1]=action;producer.observe(action)
  end
- local wrapper=function(...)return dispatcher(run,token,record,callback,...)end
+ local wrapper=function(...)
+  if dispatcher then return dispatcher(run,token,record,callback,...)end
+  return run(token,record,callback,...)
+ end
  record.wrapper=wrapper;ISCharacterScreen.onTrimBeard=wrapper
  if change=='metadata-throws'then getFirstLineOfClosure=function()error('metadata unavailable')end
  elseif change=='observer-throws'then consumer.observe=function()error('observer failed')end
@@ -143,6 +151,15 @@ local function fixture(change)
   ISTimedActionQueue.add=function(action)prior(action);if action.Type=='ISTrimBeard'then prior({Type='Unknown',character=actor})end end
  end
  wrapper(actor,'Moustache')
+ if change=='operation-source'then
+  local rows=diagnostics.snapshot();assert(#rows==1 and rows[1].feature=='grooming'and rows[1].phase=='bind'and rows[1].reason=='source-unverified')
+  assert(not producer.bind(run)and #diagnostics.snapshot()==1 and #queued==3 and #finished==0,'failed bind replayed native work or diagnostics')
+ end
+ if change=='source'then
+  local rows=diagnostics.snapshot();assert(#rows==1 and rows[1].feature=='grooming'and rows[1].phase=='producer'and rows[1].reason=='source-unverified')
+  wrapper(actor,'Moustache');assert(#diagnostics.snapshot()==1 and #finished==0,'failed grooming source retried an effect or duplicated diagnostics')
+  assert(#queued==6,'rejected source changed or replayed native grooming work')
+ end
  return producer,finished,seen,queued,function()ISWorldObjectContextMenu.equip=function()end end,beltTools
 end
 local producer,finished,seen,queued,revoke=fixture()
@@ -168,7 +185,7 @@ assert(not beltTools.current(actor,tool),'a stale slot model must not qualify as
 local _,heldUses,heldPreparations,heldNative=fixture('held')
 assert(#heldUses==1 and heldUses[1].sharedUse and heldUses[1].body==heldNative[1] and #heldPreparations==0,
  'using a held tool creates no new pickup or equipment observation')
-for _,case in ipairs({'disabled','root','helper','source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
+for _,case in ipairs({'disabled','root','helper','source','operation-source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
  local _,done,_,native=fixture(case)
  assert(#done==0,'unsupported producer earned finish: '..case)
  assert(#native>=1,'fallback lost native work: '..case)

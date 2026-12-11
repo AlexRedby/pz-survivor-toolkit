@@ -301,6 +301,65 @@ INTEGRATIONS = {
 }
 
 
+class CallbackLine(NamedTuple):
+    name: str
+    approval: str
+    first_statement: str
+
+
+class ReviewedInput(NamedTuple):
+    feature: str
+    mod: str
+    path: str
+    consumer: str
+    approval: str
+    tests: tuple[str, ...]
+    callbacks: tuple[CallbackLine, ...] = ()
+    guard: str = ''
+
+
+# These are source-proof dependencies, rather than test-loader inputs. Approved
+# values stay in their production consumers; the checker only reads them. Enrol
+# new consumers explicitly so every diagnostic names meaningful focused checks.
+_TOOLKIT_LUA = 'PZSurvivorToolkit/42/media/lua/'
+_RAZOR = _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueRazorProducer.lua'
+_GROOMING_TESTS = ('test_action_queue_razor_producer.lua', 'test_action_queue_razor_restoration.lua')
+REVIEWED_INPUTS = (
+    ReviewedInput('grooming', 'PZSurvivorToolkit',
+                  'media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua', _RAZOR,
+                  r"matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueOperations\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
+                  _GROOMING_TESTS, (
+                      CallbackLine('run', r'firstLine\(run\)\s*~=\s*(\d+)',
+                                   r'local function run\(token, producer, callback, \.\.\.\)\s*\n([ \t]*local previous, previousTitle, previousProducer = scope, titleScope, producerScope)'),
+                      CallbackLine('Operations.producer', r'firstLine\(operations\.producer\)\s*~=\s*(\d+)',
+                                   r'function Operations\.producer\(action\)\s*\n([ \t]*local producer = producerScope)'),
+                  )),
+    *(ReviewedInput('grooming', 'game', path, _RAZOR,
+                    r"\{\s*['\"]" + path.replace('.', r'\.') + r"['\"]\s*,\s*(\d+)\s*\}",
+                    _GROOMING_TESTS, guard=r'matches\(entry\[1\],entry\[2\],nil,true\)') for path in (
+        'media/lua/client/XpSystem/ISUI/ISCharacterScreen.lua',
+        'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',
+        'media/lua/shared/luautils.lua',
+        'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua',
+    )),
+    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
+                  'media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',
+                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueClothing.lua',
+                  r"Proof\.matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
+                  ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')),
+    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
+                  'media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua',
+                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueuePolicy.lua',
+                  r"clothingMatches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueClothing\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
+                  ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')),
+    ReviewedInput('cart-repair', 'SaucedCarts',
+                  'media/lua/shared/SaucedCarts/TimedActions/ISCartRepairAction.lua',
+                  _TOOLKIT_LUA + 'shared/000ToolkitCartRepairCompatibility.lua',
+                  r"Proof\.matches\(\s*['\"]media/lua/shared/SaucedCarts/TimedActions/ISCartRepairAction\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]SaucedCarts['\"]\s*,\s*true\s*\)",
+                  ('tests.test_source_compatibility.CartRepairHook',)),
+)
+
+
 def describe():
     return {id: {**spec, 'tests': {test: [source._asdict() for source in sources]
                                   for test, sources in spec['tests'].items()}}

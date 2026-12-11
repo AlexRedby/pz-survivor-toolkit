@@ -1,6 +1,11 @@
 -- Observe the actual synchronous native menu producer; never synthesize its work.
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Toolkit=PZSurvivorToolkit
+local Diagnostics=require 'PZSurvivorToolkit/CompatibilityDiagnostics'
+local diagnosticFailure=Diagnostics and Diagnostics.failure
+local function sourceFailure(phase)
+ if type(diagnosticFailure)=='function'then pcall(diagnosticFailure,'grooming',phase,'source-unverified')end
+end
 local Belt=require 'PZSurvivorToolkit/ActionQueueBeltTool'
 local Producer={}
 Toolkit.ActionQueueRazorProducer=Producer
@@ -80,7 +85,10 @@ local function prepare(producer,callback,actor,style,duration)
   {'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449},
   {'media/lua/shared/luautils.lua',937393183},
   {'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua',4121924183},
- })do if not matches(entry[1],entry[2],nil,true)or not watch()then return end end
+ })do
+  if not matches(entry[1],entry[2],nil,true)then sourceFailure('producer');return end
+  if not watch()then return end
+ end
  pinsQualified=true
  end
  local approachWatch
@@ -199,8 +207,8 @@ bind=function(run)
  local operations=Toolkit.ActionQueueOperations
  if type(operations)~='table'or type(firstLine)~='function'
   or not closure(run,'ActionQueueOperations.lua')or firstLine(run)~=125
-  or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=392
-  or not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',1917338592,'PZSurvivorToolkit',true)then return end
+  or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=392 then return end
+ if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',1917338592,'PZSurvivorToolkit',true)then sourceFailure('bind');return end
  boundRun,boundQuery,boundOperations=run,operations.producer,operations
  return function(_,token,producer,callback,...)return dispatch(token,producer,callback,...)end
 end

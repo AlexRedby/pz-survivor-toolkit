@@ -619,12 +619,12 @@ installObserver=function()
  for _,name in ipairs({'started','begin','finish','flush','reset'})do notifications[name]=lifecycle[name]end
  if kind(registerObserver)~='function'or kind(captureAck)~='function'or kind(observeAck)~='function'then bootstrapFailure=bootstrapFailure or 'bootstrap:api';return false end
  if kind(firstLine)~='function'or getFirstLineOfClosure~=firstLine then bootstrapFailure=bootstrapFailure or 'bootstrap:metadata';return false end
- local roles={{lifecycle.registerObserver,39,'ActionQueueLifecycle.lua','registerObserver'},
-  {lifecycle.started,60,'ActionQueueLifecycle.lua','started'},
-  {lifecycle.begin,390,'ActionQueueLifecycle.lua','begin'},
-  {lifecycle.finish,415,'ActionQueueLifecycle.lua','finish'},
-  {lifecycle.flush,476,'ActionQueueLifecycle.lua','flush'},
-  {lifecycle.reset,453,'ActionQueueLifecycle.lua','reset'},
+ local roles={{lifecycle.registerObserver,41,'ActionQueueLifecycle.lua','registerObserver'},
+  {lifecycle.started,68,'ActionQueueLifecycle.lua','started'},
+  {lifecycle.begin,398,'ActionQueueLifecycle.lua','begin'},
+  {lifecycle.finish,423,'ActionQueueLifecycle.lua','finish'},
+  {lifecycle.flush,484,'ActionQueueLifecycle.lua','flush'},
+  {lifecycle.reset,461,'ActionQueueLifecycle.lua','reset'},
   {acks.capture,353,'ActionQueueAcknowledgements.lua','ack-capture'},
   {acks.observe,395,'ActionQueueAcknowledgements.lua','ack-observe'},
   {acks.reset,339,'ActionQueueAcknowledgements.lua','ack-reset'}}
@@ -636,7 +636,7 @@ installObserver=function()
  if witnessSourceTrusted==nil then
   witnessSourceTrusted=Proof.closure(registerObserver,'ActionQueueLifecycle.lua')
    and Proof.closure(captureAck,'ActionQueueAcknowledgements.lua')and Proof.closure(observeAck,'ActionQueueAcknowledgements.lua')
-   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',1057665145,'PZSurvivorToolkit',true)
+   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',1063285088,'PZSurvivorToolkit',true)
    and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',3284420208,'PZSurvivorToolkit',true)
  end
  if not witnessSourceTrusted then bootstrapFailure=bootstrapFailure or 'bootstrap:source';return false end
