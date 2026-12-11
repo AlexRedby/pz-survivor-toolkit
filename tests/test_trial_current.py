@@ -52,6 +52,63 @@ class CurrentTrialTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout.strip())
 
+    def test_world_is_copied_after_exit_and_bound_to_modpack(self):
+        world = self.base / 'prepared' / 'Sandbox' / 'Starter'
+        (world / 'map').mkdir(parents=True)
+        for name in ('map_ver.bin', 'players.db', 'vehicles.db', 'map/001.bin'):
+            (world / name).write_bytes(name.encode())
+        body = "$root=" + ps(self.base) + "\n$world=" + ps(world) + r"""
+$seed=Join-Path $root 'starter'
+$plan=[pscustomobject]@{
+  CurrentRuntime=@{GameVersion='42.22.2'}; JavaExitCode=1; Activation='ControlVerified'
+  LogCapture=@{Status='Complete'}
+  Pack=@{ContentBefore=@{sha256='a'*64};ContentAfter=@{status='Complete';sha256='a'*64};ManifestSha256='b'*64}
+}
+function MustFail([scriptblock]$Block) {
+    try { & $Block } catch { return }
+    throw "Accepted an invalid starter: $Block"
+}
+MustFail { Save-TrialStarter $seed $world $plan }
+$plan.JavaExitCode=0
+Save-TrialStarter $seed $world $plan
+MustFail { Save-TrialStarter $seed $world $plan }
+$hash=Get-TrialStarter $seed $plan
+$source=Join-Path $seed 'World'
+$one=Join-Path $root 'Control/One'
+$two=Join-Path $root 'Optimized/Two'
+Copy-TrialWorld $source $one $hash
+[IO.File]::WriteAllText((Join-Path $one 'map/001.bin'),'changed by first game')
+MustFail { Copy-TrialWorld $source $one $hash }
+Copy-TrialWorld $source $two $hash
+$plan.Pack.ContentBefore.sha256='b'*64
+MustFail { Get-TrialStarter $seed $plan }
+$plan.Pack.ContentBefore.sha256='a'*64
+[IO.File]::WriteAllText((Join-Path $source 'map/001.bin'),'tampered')
+MustFail { Get-TrialStarter $seed $plan }
+MustFail { Copy-TrialWorld $source (Join-Path $root 'bad') $hash }
+@{hash=$hash;first=(Get-TrialWorldHash $one);second=(Get-TrialWorldHash $two);published=(Test-Path (Join-Path $root 'bad'))} | ConvertTo-Json
+"""
+        data = self.run_ps(body)
+        self.assertNotEqual(data['first'], data['hash'])
+        self.assertEqual(data['second'], data['hash'])
+        self.assertFalse(data['published'])
+
+    def test_shared_world_requires_actual_saved_car_and_requested_world(self):
+        result = self.run_ps(r"""
+$log = @'
+[OptimizerTrial] pack active revision=rev count=3
+[PZToolkitJavaPatches] Experimental B42.22.2 patch: ok
+[OptimizerTrial] current bridge ready mode=Control
+[OptimizerTrial] effective classes verified mode=Control
+[PZDrivingBench] READY driver=true engine=true x=1 y=2 world=PZDrivingBench-test reused=true
+'@
+function Ready($Text) {
+    return (Get-CurrentTrialReadiness $Text Control rev 3 SinglePlayer 'PZDrivingBench-test' -RequireRestored -PreviousFailure $false -Manifest @{}).Ready
+}
+@{match=(Ready $log);wrong=(Ready ($log.Replace('Bench-test','Bench-other')));newCar=(Ready ($log.Replace('reused=true','reused=false')))} | ConvertTo-Json
+""")
+        self.assertEqual(result, {'match': True, 'wrong': False, 'newCar': False})
+
     def test_pinned_manifest_selects_current_mod_layer(self):
         mod = self.base / 'mod'
         for layer in ('42', '42.21', '42.22', '42.23'):

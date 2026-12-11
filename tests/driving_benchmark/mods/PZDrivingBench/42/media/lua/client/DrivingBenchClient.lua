@@ -63,7 +63,7 @@ local function prepare(player)
         return
     end
     if #ISTimedActionQueue.getTimedActionQueue(player).queue>0 then return end
-    if not engineAt then
+    if not engineAt and not vehicle:isEngineRunning() then
         ISVehicleMenu.onStartEngine(player)
         engineAt=getTimestampMs()
         C.stage="starting-engine"
@@ -74,7 +74,11 @@ local function prepare(player)
         return
     end
     C.stage, C.ready, C.vehicle = "ready", true, vehicle
-    print("[PZDrivingBench] READY driver=true engine=true x="..vehicle:getX().." y="..vehicle:getY())
+    local provenance = ""
+    if not isClient() then
+        provenance = " world="..tostring(getWorld():getWorld()).." reused="..tostring(result.reused == true)
+    end
+    print("[PZDrivingBench] READY driver=true engine=true x="..vehicle:getX().." y="..vehicle:getY()..provenance)
     player:Say("Ready to drive. Use your normal vehicle controls.")
 end
 Events.OnTick.Add(function()

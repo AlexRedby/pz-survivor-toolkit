@@ -112,6 +112,86 @@ class TrialResultsTests(unittest.TestCase):
         (run / "session-console.txt").write_text(text)
         return run, text
 
+    def mod_content_fixture(self, mode, *, value="a", policy=True, after=None):
+        path=self.runs/(mode.lower()+"-run")/"launch.json"
+        receipt=json.loads(path.read_text())
+        snapshot={"format":1,"status":"Complete","sha256":value*64,
+                  "sources":[{"Id":"WorkshopMod","Kind":"Workshop","WorkshopId":"123","sha256":"e"*64,"files":1}]}
+        if policy:
+            receipt["modContentPolicy"]="BeforeAfterSha256V1"
+        receipt["Pack"]={"ManifestSha256":"c"*64,"ContentBefore":snapshot,
+                         "ContentAfter":dict(snapshot,sha256=(after or value)*64)}
+        path.write_text(json.dumps(receipt))
+
+    def test_comparison_rejects_unrelated_or_changed_sp_worlds(self):
+        def set_world(mode, kind, value):
+            path = self.runs / (mode + "-run") / "launch.json"
+            receipt = json.loads(path.read_text())
+            receipt["WorldInput"] = {"kind": kind, "sha256": value}
+            path.write_text(json.dumps(receipt))
+        set_world("control", "Clone", "a" * 64)
+        set_world("optimized", "Clone", "a" * 64)
+        self.assertTrue(self.collect()["Summary"]["worldComparison"]["equivalent"])
+        for kind, value in (("Clone", "b" * 64), ("Fresh", None)):
+            set_world("optimized", kind, value)
+            result = self.collect()["Summary"]
+            self.assertEqual(result["status"], "Incomplete")
+            self.assertEqual(result["worldComparison"]["status"], "Mismatch")
+            self.assertTrue(all(run["status"] == "Complete" for run in result["runs"]))
+
+    def test_contents_comparison_requires_matching_bound_per_run_fingerprints(self):
+        self.mod_content_fixture("Control")
+        self.mod_content_fixture("Optimized")
+        result=self.collect()["Summary"]
+        self.assertEqual(result["status"],"Complete")
+        self.assertTrue(result["modContentComparison"]["equivalent"])
+        self.mod_content_fixture("Optimized",value="b")
+        result=self.collect()["Summary"]
+        self.assertEqual(result["status"],"Incomplete")
+        self.assertEqual(result["modContentComparison"]["status"],"Mismatch")
+        self.assertFalse(result["modContentComparison"]["equivalent"])
+        self.assertTrue(all(run["status"]=="Complete" for run in result["runs"]))
+
+    def test_changed_during_run_missing_end_and_mixed_legacy_cannot_establish_equivalence(self):
+        self.mod_content_fixture("Control")
+        self.mod_content_fixture("Optimized",after="b")
+        result=self.collect()["Summary"]
+        self.assertEqual(result["runs"][1]["modContent"]["reason"],"ModContentsChangedDuringRun")
+        self.assertEqual(result["status"],"Incomplete")
+        path=self.runs/"optimized-run"/"launch.json"
+        receipt=json.loads(path.read_text());receipt["Pack"]["ContentAfter"]=None
+        path.write_text(json.dumps(receipt))
+        result=self.collect()["Summary"]
+        self.assertEqual(result["modContentComparison"]["status"],"Incomplete")
+        receipt.pop("modContentPolicy");path.write_text(json.dumps(receipt))
+        result=self.collect()["Summary"]
+        self.assertEqual(result["status"],"Complete")
+        self.assertEqual(result["modContentComparison"]["status"],"Unknown")
+        self.assertFalse(result["modContentComparison"]["equivalent"])
+        single=self.collect(mode="Control")["Summary"]
+        self.assertEqual(single["status"],"Complete")
+        self.assertEqual(single["modContentComparison"]["status"],"NotApplicable")
+
+    def test_lightweight_diagnostics_do_not_require_etl_and_requested_wpr_still_does(self):
+        for mode in ("Control","Optimized"):
+            self.extended_fixture(mode)
+            path=self.runs/(mode.lower()+"-run")/"diagnostics.json"
+            diagnostic=json.loads(path.read_text())
+            diagnostic.update(diagnosticsVersion=4,capturePolicy="JfrCapFrameXWithOptionalWprV1",
+                              wprRequested=False,wprStatus="NotRequested",extendedStatus="NotRequested")
+            path.write_text(json.dumps(diagnostic))
+            (path.parent/"wpr-capture.json").write_text(json.dumps({"format":1,"relativeDirectory":None,"receipt":{"status":"NotRequested","reason":"LightweightDefault"}}))
+        summary=self.collect()["Summary"]
+        self.assertEqual(summary["status"],"Complete")
+        self.assertTrue(all(run["wpr"]["status"]=="NotRequested" for run in summary["runs"]))
+        path=self.runs/"optimized-run"/"diagnostics.json"
+        diagnostic=json.loads(path.read_text());diagnostic["wprRequested"]=True
+        path.write_text(json.dumps(diagnostic))
+        summary=self.collect()["Summary"]
+        self.assertEqual(summary["status"],"Incomplete")
+        self.assertTrue(any("WPR diagnostics did not complete" in issue for issue in summary["runs"][1]["issues"]))
+        self.assertEqual(summary["capturePolicyComparison"]["status"],"Mismatch")
+
     def test_buffered_context_survives_end_only_flush_with_original_sample_times(self):
         self.buffered_context_fixture("Control")
         self.buffered_context_fixture("Optimized")
@@ -238,7 +318,8 @@ class TrialResultsTests(unittest.TestCase):
         result = self.collect()
         self.assertEqual(result["Summary"]["status"], "Complete")
         self.assertEqual(result["Summary"]["settingsComparison"]["status"], "Matches")
-        self.assertEqual(result["Summary"]["comparisonWarnings"], [])
+        self.assertEqual(result["Summary"]["modContentComparison"]["status"], "Unknown")
+        self.assertFalse(result["Summary"]["modContentComparison"]["equivalent"])
         run = result["Summary"]["runs"][0]
         self.assertTrue(run["wpr"]["verified"])
         self.assertEqual(run["capFrameX"]["sensorCoverageFile"], "Runs/Control/sensor-coverage.json")
@@ -809,7 +890,7 @@ function Copy-TrialResultFile([string]$Source, [string]$Destination) {
         self.assertEqual([run["mode"] for run in summary["runs"]], [mode])
         self.assertEqual(summary["settingsComparison"]["status"], "NotApplicable")
         self.assertTrue(summary["settingsComparison"]["reason"])
-        self.assertEqual(summary["collector"]["revision"], "3.6")
+        self.assertEqual(summary["collector"]["revision"], "3.7")
         self.assertEqual(summary["collector"]["scriptFile"], SCRIPT.name)
         self.assertEqual(summary["collector"]["sha256"], hashlib.sha256(script.read_bytes()).hexdigest())
 

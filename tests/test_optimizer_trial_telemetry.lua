@@ -32,6 +32,9 @@ local function setup(client, server)
             state.callbacks[event]=callback
         end}
     end
+    getClimateManager=function()
+        return {getFogIntensity=function() return 0.125 end, getPrecipitationIntensity=function() return 0.75 end}
+    end
     getWorld=function() state.worldReads=state.worldReads+1; return {getWorld=function() return state.worldId end} end
     getTimestampMs=function() state.clockReads=state.clockReads+1; return state.now end
     local zombies={size=function() state.countReads=state.countReads+1; return 23 end,
@@ -74,7 +77,7 @@ s.now=999999;s.callbacks.OnMainMenuEnter()
 assert(#s.logs==4 and s.logs[1]:find('flush begin format=2 world='..s.worldId..' samples=2 dropped=0 reason=MainMenu',1,true))
 assert(s.logs[2]:find('^%[OptimizerTrial%] drive sample tsMs=10000 '), 'retain observation timestamp, not flush time')
 for _, text in ipairs({'x=10620.500','y=10004.250','z=0.000','inVehicle=true','speedKmh=-42.125',
-    'vehicleScript="Base.SportsCar"','zoom=1.250','loadedZombieCount=23','paused=false'}) do
+    'vehicleScript="Base.SportsCar"','zoom=1.250','fog=0.125','precipitation=0.750','loadedZombieCount=23','paused=false'}) do
     assert(s.logs[2]:find(text,1,true), 'missing driving context: '..text)
 end
 assert(s.logs[3]:find('tsMs=11000',1,true) and s.logs[3]:find('inVehicle=false',1,true)
