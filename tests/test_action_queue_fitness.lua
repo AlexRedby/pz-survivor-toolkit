@@ -1008,7 +1008,7 @@ print('PASS discarded native constructed workout clears only its unstarted exerc
 -- Exercise the actual core cancellation/cleanup branches with deterministic final advancement.
 -- Native Java removal and the Host receipt gate are checked separately from this Lua branch.
 local coreSource=read(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueue.lua')
-local coreFrom=assert(coreSource:find('function Queue.cancelOperation',1,true))
+local coreFrom=assert(coreSource:find('local neatStops =',1,true))
 local coreTo=assert(coreSource:find('function Queue.move',coreFrom,true))
 -- The extracted branches reference a callback captured before coreFrom.
 -- Bind deterministic fixture advancement explicitly inside each loaded chunk.

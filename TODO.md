@@ -8,7 +8,7 @@
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
 
-- [ ] In the native inventory repair campaign, verify interruption after pickup, completed payment and independent work in SP and menu Host. Keep dynamic donor-type checks separate from exact donor identity and dose at dispatch.
+- [ ] Run `mod-tool-restoration` with `repair_pending_edits` on the full selected pack in SP and menu Host. Verify pending edits, payment and depletion, interruption after pickup, explicit transfer and independent follow-up work. Require matching inventory and authority evidence before closing the repair check.
 
 # Next queue deliveries
 
@@ -34,12 +34,6 @@ Implementation and migration are conditional on the performance gate in [the des
 # Queue edit and performance qualification
 
 - [ ] Reconcile the separate shelf-book decision benchmark on B42.22.2: with P4 absent, the real `world.move-volume` gesture succeeded but the synthetic 32-member panel sample reported `Toolkit32 intended edit denied`. Check the specific rejected decision and whether its fixture meets the current capacity contract before using that sample for timing. The book restoration profile verifies gameplay separately.
-
-- [ ] Reconcile `test_action_queue_resource_comparisons.lua` eager spatial-read scenarios with the native action-lookup contract. Replacing an action metatable with function `__index` is already rejected as unavailable on unchanged main before the intended callback/read-order checks; preserve that safety boundary and exercise the source comparisons through a valid fixture.
-
-- [ ] Reconcile the Fitness source fixture with native class-chain and cancellation contracts. The current full fixture rejects ordinary native unequip because its extra metatable differs from native ISBaseObject inheritance; a native-shaped fixture correction then reaches an existing get-up cancellation operation_dependent failure. Both reproduce on the original source baseline. Preserve the native ownership assertions and reconcile the models before using this fixture as complete positive coverage for equipment preparation/returns.
-
-- [ ] Repair the positive whole-group cancellation fixture in `test_action_queue_return_decision_scope`: it currently fails with `edit_unknown` before checking comparison-elision counters, including on a clean original-main source export. Keep the assertion; reconcile its explicit Settlement/Execution doubles with the current callback/admission contract before using this test as positive performance evidence.
 
 - [ ] Qualify broader native spatial admission/outcomes before extending common edit consumers: far or expanding item-using media/battery groups, larger histories/queues, stopped/failed children and conditional continuation beyond the reviewed adjacent world-device slice. Require fresh source/actor/target ownership, exact native expansion and authoritative outcomes. Preserve earned cleanup and independent work, then re-read resource facts and limits; never reuse a pre-route forecast or infer success from a missing action. Active/in-flight commands and unsupported histories retain native handling.
 - [ ] Extend device-item contracts only after their own native identity/outcome checks: inventory/vehicle devices, non-VHS media and battery cancellation-history reconstruction. Direct loose-floor battery inputs currently have no canonical container/debit in native decoding; require a proven native pickup/debit contract rather than manufacturing charge or silently substituting an item. Preserve the reviewed bag/furniture direct-container path and native quantized charge.

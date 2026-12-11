@@ -163,68 +163,81 @@ do
         'generator callback must precede the compared contract snapshot')
 end
 
--- A world extension may populate a source spatial field. Source expressions
--- are read eagerly after that callback, including a truthy moveProps read twice.
+-- An action whose metatable has a function __index is not a native lookup
+-- shape. Reject it before consulting any source getter or world extension.
+do
+    local queue,moving,crossed=scene();local trace={}
+    moving.toolkitWorldTarget=nil
+    local names={generator=true,charger=true,object=true,moveProps=true,toolkitWorldTarget=true,isoObject=true}
+    setmetatable(moving,{__index=function(_,key)
+        if names[key]then trace[#trace+1]=key end
+        return class[key]
+    end})
+    toolkit.ActionQueueWorld={sharesTarget=function()trace[#trace+1]='world'end}
+    local decision=result(queue,moving,crossed)
+    assert(not decision.allowed and decision.reason=='unavailable'and #trace==0,'foreign source metatable entered authoritative comparison')
+end
+
+-- Keep constructor-owned __index and native class ancestry. Ordinary own
+-- spatial fields have no read hooks; observe the legal moveProps.object getter
+-- and instanceof boundary instead of invoking a private comparator directly.
+-- The world callback populates the fields before their eager source snapshot.
 do
     local queue,moving,crossed=scene();local first={class='IsoObject'};local target={class='IsoObject'}
-    moving.toolkitWorldTarget=nil
-    local trace={};local spatial={generator=first,charger=false,toolkitWorldTarget=false}
+    local trace={}
     local props=setmetatable({}, {__index=function(_,key)
         assert(key=='object');trace[#trace+1]='moveProps.object'
     end})
-    spatial.moveProps=props
-    local names={generator=true,charger=true,object=true,moveProps=true,toolkitWorldTarget=true,isoObject=true}
-    setmetatable(moving,{__index=function(_,key)
-        if names[key]then trace[#trace+1]=key;return spatial[key]end
-        return class[key]
-    end})
     crossed.isoObject=target
     toolkit.ActionQueueWorld={sharesTarget=function(left,right)
-        assert(left==moving and right==crossed);trace[#trace+1]='world';spatial.isoObject=target
+        assert(left==moving and right==crossed);trace[#trace+1]='world'
+        moving.generator,moving.charger,moving.object=first,false,false
+        moving.moveProps,moving.toolkitWorldTarget,moving.isoObject=props,false,target
     end}
+    assert(getmetatable(moving)==class and class.__index==class and getmetatable(class)==ISBaseTimedAction,
+        'source comparison fixture lost native action lookup ancestry')
     local previousInstance=instanceof
     instanceof=function(value,kind)
         if value==first and kind=='IsoObject'then trace[#trace+1]='instanceof' end
         return previousInstance(value,kind)
     end
-    -- Public edit lookup rejects this deliberately foreign action metatable.
-    -- Keep the comparator's callback/eager-read contract independently covered
-    -- without granting that metatable native queue-edit authority.
-    local decision=result(queue,moving,crossed)
-    assert(decision.reason=='unavailable'and #trace==0,'foreign source metatable entered authoritative comparison')
-    local function upvalue(callback,name)
-        for index=1,80 do
-            local key,value=debug.getupvalue(callback,index)
-            if not key then break end
-            if key==name then return value end
-        end
-        error('missing comparator test boundary: '..name)
-    end
-    local spatial=upvalue(policy.moveReason,'spatialEdits')
-    local compare=upvalue(spatial.reasons.move,'moveConflict')
-    local ok,reason,resource=pcall(compare,queue,moving,crossed,2,false,{contracts={},items={}})
+    local ok,decision=pcall(result,queue,moving,crossed)
     instanceof=previousInstance
-    assert(ok,reason)
-    assert(reason=='move_dependent'and resource==true)
-    assert(table.concat(trace,',')=='world,generator,charger,object,moveProps,moveProps,moveProps.object,toolkitWorldTarget,isoObject,instanceof',
-        'world callback or eager source spatial read order changed: '..table.concat(trace,','))
+    assert(ok,decision)
+    assert(not decision.allowed and decision.reason=='move_dependent'and decision.resource==true,
+        'world-populated source fields did not participate in authoritative comparison')
+    assert(table.concat(trace,',')=='world,moveProps.object,instanceof',
+        'world callback, eager source snapshot or object classification order changed: '..table.concat(trace,','))
 end
 
--- instanceof may have observable effects. All source expressions belong to
--- the same eager snapshot taken before the first candidate is classified.
+-- instanceof may have observable effects. Every later source expression must
+-- already belong to the same snapshot when the first candidate is classified.
+-- Mutating each later slot catches a lazy read without changing action lookup.
 do
     local queue,moving,crossed=scene();local first={class='IsoObject'};local later={class='IsoObject'}
-    moving.generator=first;crossed.isoObject=later
+    local trace={}
+    moving.generator,moving.charger,moving.object=first,false,false
+    moving.moveProps=setmetatable({}, {__index=function(_,key)
+        assert(key=='object');trace[#trace+1]='moveProps.object';return false
+    end})
+    moving.toolkitWorldTarget,moving.isoObject=false,false
+    crossed.isoObject=later
     local calls=0;local previousInstance=instanceof
     instanceof=function(value,kind)
-        if value==first and kind=='IsoObject'then calls=calls+1;moving.isoObject=later end
+        if value==first and kind=='IsoObject'then
+            calls=calls+1;trace[#trace+1]='instanceof'
+            moving.charger,moving.object,moving.moveProps=later,later,{object=later}
+            moving.toolkitWorldTarget,moving.isoObject=later,later
+        end
         return previousInstance(value,kind)
     end
     local ok,decision=pcall(result,queue,moving,crossed)
     instanceof=previousInstance
     assert(ok,decision)
     assert(decision.allowed and calls==1 and moving.isoObject==later,
-        'later spatial reads must not observe an instanceof mutation within the same comparison')
+        'later spatial reads observed an instanceof mutation within the same comparison')
+    assert(table.concat(trace,',')=='moveProps.object,instanceof',
+        'source object getter must precede the first candidate classification: '..table.concat(trace,','))
 end
 -- Presence-only ancestry has the same observable walk as the full-chain
 -- planner: reject special containers before inventory/owner callbacks and stop

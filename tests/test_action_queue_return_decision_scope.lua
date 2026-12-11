@@ -19,7 +19,7 @@ Counters={};DecisionScopeNoTiming=true;DecisionScopeCandidate=true
 loadfile=function(path)
     if path:sub(-21)=='ActionQueuePolicy.lua' then
         local source=text(path)
-        source=instrument(source,'local function nativeMatches(action, snapshot, observingCleanup)','nativeMatches')
+        source=instrument(source,'local function nativeMatches(action, snapshot, observingCleanup, observedCompletion, observedStop)','nativeMatches')
         source=instrument(source,'    local result = {Definitions.inspect(action, context)}','contracts')
         source=instrument(source,'    while i <= #queue.queue do','tailVisits')
         source=instrument(source,'    if not targetCheckersUnchanged() then return false, "unsupported_target_checker" end','tailSweeps')
