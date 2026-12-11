@@ -2,7 +2,6 @@
 
 ## Start in parallel
 
-- [ ] **Grooming regression.** Review the `ActionQueueOperations.lua` merge change in `5cd2f895` against `ActionQueueRazorProducer.bind`. Reconcile the stale checksum with the source and callback observation fixture. Require both `test_action_queue_razor_producer` and `test_action_queue_razor_restoration` to pass with game sources and retain rejection of changed callbacks. Check the real menu in an isolated game if the offline checks cannot verify activation.
 - [ ] **Compatibility checks.** Extend the [integration catalog](tools/mod_integrations.py) to map reviewed inputs to consumers and focused tests. Reproduce the grooming mismatch on the original sources and cover the SaucedCarts repair hook as an external dependency. Compare against production checksum rules. A changed input must identify affected features and checks, a missing input must be reported separately, and a matching input must pass. Never rewrite approved values automatically.
 - [ ] **JVM test coverage.** Start with `CleanUIFoodAgeChecks` in [the Java runner](JavaPatches/build.py). Report each required check and its input or skip reason. Verify with and without `PZ_CLEANUI_SOURCE` that a final success marker cannot hide missing coverage. Preserve optional local runs and make incomplete coverage detectable by callers.
 

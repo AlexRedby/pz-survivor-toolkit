@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.128
+
+- Restore automatic equipment and borrowed tool returns after shaving and haircuts when automatic restoration is enabled.
+
 ### 0.2.127
 
 - Move a waiting single weapon-part installation ahead of independent reading or cancel it before it starts. On completion, the selected part fits its slot and the borrowed screwdriver returns to its bag.
