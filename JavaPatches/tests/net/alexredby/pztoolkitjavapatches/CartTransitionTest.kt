@@ -416,9 +416,7 @@ object CartTransitionTest {
             val statesField = CartTransition::class.java.getDeclaredField("states")
             statesField.setAccessible(true)
             var state = ((statesField.get(null) as MutableMap<*, *>)).get(player)
-            val rendered = required(state).javaClass.getDeclaredField("rendered")
-            rendered.setAccessible(true)
-            rendered.setBoolean(state, true)
+            value(state, "rendered", true)
             check(
                 CartTransition.hidden(cart),
                 "rendered held model must hide the exact ground item",
@@ -491,7 +489,7 @@ object CartTransitionTest {
             cart.world = null
             check(CartTransition.update(player, cart, false, 0.6), "setdown setup refused")
             state = ((statesField.get(null) as MutableMap<*, *>)).get(player)
-            rendered.setBoolean(state, true)
+            value(state, "rendered", true)
             check(
                 !CartTransition.hidden(cart),
                 "setdown without a native world item hid a static item",
@@ -639,16 +637,28 @@ object CartTransitionTest {
         return ((field.get(null) as MutableMap<*, *>)).get(player)
     }
 
+    private fun storage(state: Any?, name: String): Any {
+        val owner = required(state)
+        return if (owner.javaClass.declaredFields.any { it.name == name }) owner
+        else {
+            val render = owner.javaClass.getDeclaredField("render")
+            render.isAccessible = true
+            required(render.get(owner))
+        }
+    }
+
     private fun value(state: Any?, name: String): Any? {
-        var field = required(state).javaClass.getDeclaredField(name)
-        field.setAccessible(true)
-        return field.get(state)
+        val owner = storage(state, name)
+        val field = owner.javaClass.getDeclaredField(name)
+        field.isAccessible = true
+        return field.get(owner)
     }
 
     private fun value(state: Any?, name: String, value: Any?) {
-        var field = required(state).javaClass.getDeclaredField(name)
-        field.setAccessible(true)
-        field.set(state, value)
+        val owner = storage(state, name)
+        val field = owner.javaClass.getDeclaredField(name)
+        field.isAccessible = true
+        field.set(owner, value)
     }
 
     private fun cancelled(player: Player): Any? {
@@ -677,14 +687,8 @@ object CartTransitionTest {
         }
         check(CartTransition.update(player, cart, pickup, 0.55), "recovery setup refused")
         val current = state(player)
-        var field = required(current).javaClass.getDeclaredField("rendered")
-        field.setAccessible(true)
-        field.setBoolean(current, true)
-        for (name in arrayOf("nativeRotation", "referenceRotation")) {
-            field = required(current).javaClass.getDeclaredField(name)
-            field.setAccessible(true)
-            field.set(current, Quaternionf())
-        }
+        value(current, "rendered", true)
+        for (name in arrayOf("nativeRotation", "referenceRotation")) value(current, name, Quaternionf())
         return Recovery(player, cart, world, pickup)
     }
 
@@ -784,6 +788,62 @@ object CartTransitionTest {
                 CartTransition.tick(player, start + 900_000_000L)
                 CartTransition.end(player)
                 check(player.modelResets == 2, "repeated cleanup reset another owner's model")
+            } finally {
+                CartTransition.end(player)
+            }
+        }
+    }
+
+    private fun transitionLifetime() {
+        for (pickup in booleanArrayOf(true, false)) {
+            val fixture = recovery(pickup)
+            val player = fixture.player
+            try {
+                val original = state(player)
+                val pose = arrayOf<Matrix4f?>(Matrix4f())
+                value(original, "lastPose", pose)
+                check(
+                    CartTransition.update(player, fixture.cart, pickup, 0.65),
+                    "same transition update refused",
+                )
+                check(
+                    state(player) === original && value(original, "lastPose") === pose,
+                    "ordinary update replaced its active transition or render snapshot",
+                )
+                check(
+                    CartTransition.cancel(player, fixture.cart, pickup, null),
+                    "lifetime cancellation refused",
+                )
+                val start = value(original, "recoveryStart") as Long
+                CartTransition.tick(player, start + 200_000_000L)
+                check(
+                    state(player) === original && value(original, "lastPose") === pose,
+                    "recovery detached the active transition from its last rendered pose",
+                )
+                check(
+                    (value(original, "progress") as Float) < 0.65f,
+                    "recovery did not advance the same transition",
+                )
+                CartTransition.end(player)
+                check(
+                    CartTransition.update(player, fixture.cart, pickup, 0.2),
+                    "next transition refused",
+                )
+                val next = state(player)
+                check(
+                    next !== original && value(next, "lastPose") == null &&
+                        value(next, "rendered") == false && value(next, "recovering") == false,
+                    "new transition inherited the cancelled episode's render/recovery authority",
+                )
+                check(
+                    !CartTransition.cancel(player, fixture.cart, pickup, null),
+                    "old render observation authorized cancellation before the new episode rendered",
+                )
+                check(
+                    player.handWrites == 0 &&
+                        fixture.cart.world === (if (pickup) fixture.world else null),
+                    "transition replacement changed native cart ownership",
+                )
             } finally {
                 CartTransition.end(player)
             }
@@ -957,31 +1017,23 @@ object CartTransitionTest {
                 }
                 CartTransition.update(player, fixture.cart, pickup, 0.55)
                 val current = state(player)
-                val rendered = required(current).javaClass.getDeclaredField("rendered")
-                rendered.setAccessible(true)
-                rendered.setBoolean(current, true)
+                value(current, "rendered", true)
                 for (name in arrayOf("nativeRotation", "referenceRotation")) {
-                    var field = required(current).javaClass.getDeclaredField(name)
-                    field.setAccessible(true)
-                    field.set(current, Quaternionf())
+                    value(current, name, Quaternionf())
                 }
                 val pose = arrayOf(Matrix4f())
                 val cart = Matrix4f()
-                val poseField = required(current).javaClass.getDeclaredField("recoveryPose")
-                poseField.setAccessible(true)
-                val cartField = required(current).javaClass.getDeclaredField("recoveryCart")
-                cartField.setAccessible(true)
                 check(
                     !CartTransition.cancel(player, fixture.cart, pickup, null),
                     "authored recovery accepted a missing final pose and cart capture",
                 )
-                poseField.set(current, pose)
+                value(current, "recoveryPose", pose)
                 check(
                     !CartTransition.cancel(player, fixture.cart, pickup, null),
                     "authored recovery accepted a missing cart capture",
                 )
-                poseField.set(current, null)
-                cartField.set(current, cart)
+                value(current, "recoveryPose", null)
+                value(current, "recoveryCart", cart)
                 check(
                     !CartTransition.cancel(player, fixture.cart, pickup, null),
                     "authored recovery accepted a missing final body pose capture",
@@ -990,7 +1042,7 @@ object CartTransitionTest {
                     player.overridePrimaryHandModel == null && player.modelResets == 0,
                     "captureless cancellation acquired a visual model lease",
                 )
-                poseField.set(current, pose)
+                value(current, "recoveryPose", pose)
                 check(
                     CartTransition.cancel(player, fixture.cart, pickup, null),
                     "authored captured-pose recovery refused",
@@ -1780,9 +1832,7 @@ object CartTransitionTest {
             try {
                 when (failure) {
                     0 -> {
-                        var field = required(state(player)).javaClass.getDeclaredField("rendered")
-                        field.setAccessible(true)
-                        field.setBoolean(state(player), false)
+                        value(state(player), "rendered", false)
                     }
                     1 -> requested = allocate(Cart::class.java)
                     2 -> direction = !pickup
@@ -3471,6 +3521,8 @@ object CartTransitionTest {
                     "expired",
                     "unreceipted",
                     "receipt-repeat",
+                    "delayed-receipt",
+                    "expired-delayed-receipt",
                     "empty-updates",
                     "reset",
                     "prune",
@@ -3515,7 +3567,7 @@ object CartTransitionTest {
                     nativeHeld.testContainer = player.testInventory
                     player.secondary = nativeHeld
                     player.primary = player.secondary
-                    if (!gate.equals("unreceipted"))
+                    if (gate !in arrayOf("unreceipted", "delayed-receipt", "expired-delayed-receipt"))
                         CartTransition.pickupEquipped(player, connection)
                 } else {
                     item.world = null
@@ -3615,6 +3667,22 @@ object CartTransitionTest {
                             "repeated receipt extended completion deadline",
                         )
                     }
+                    "delayed-receipt", "expired-delayed-receipt" -> {
+                        if (remote) {
+                            check(
+                                !CartTransition.pickupHandoff(player) && handoffs[player] === token,
+                                "unconfirmed pickup lost its inert completion candidate",
+                            )
+                            if (gate == "expired-delayed-receipt")
+                                value(token, "deadline", System.nanoTime() - 1)
+                            CartTransition.pickupEquipped(player, connection)
+                            if (gate == "delayed-receipt")
+                                check(
+                                    handoffs[player] === token && value(token, "deadline") == deadline,
+                                    "delayed native receipt replaced its candidate or renewed deadline",
+                                )
+                        }
+                    }
                 }
                 val accepted: Boolean = CartTransition.pickupHandoff(player)
                 var expected: Boolean =
@@ -3622,6 +3690,8 @@ object CartTransitionTest {
                         gate.equals("receipt-repeat") ||
                         gate.equals("empty-updates") ||
                         gate.equals("render-249ms") ||
+                        gate.equals("delayed-receipt") ||
+                        !remote && gate.equals("expired-delayed-receipt") ||
                         !remote && gate.equals("unreceipted")
                 check(
                     accepted == expected,
@@ -3721,6 +3791,7 @@ object CartTransitionTest {
         metalDropGeometry()
         groundPasses()
         recoveryLifecycle()
+        transitionLifetime()
         authoredClipDefault()
         authoredClockAndRecovery()
         authoredRestartHandoff()

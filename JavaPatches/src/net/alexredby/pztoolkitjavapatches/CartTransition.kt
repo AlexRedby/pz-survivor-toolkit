@@ -55,29 +55,12 @@ internal object CartTransition {
     fun restartCartWeight(profile: CartWheelbarrow?, pickup: Boolean, bodyWeight: Float): Float =
         if (profile === CartWheelbarrow.METAL && !pickup) bodyWeight * bodyWeight else bodyWeight
 
-    private class State {
-        @JvmField var item: InventoryItem? = null
-        @JvmField var actionOwner: BaseAction? = null
-        @JvmField var connection: Any? = null
-        @JvmField var action = 0L
-        @JvmField var remote = false
-        @JvmField var remoteWaiting = false
-        @JvmField var pickup = false
-        @JvmField var ik = false
-        @JvmField var rendered = false
-        @JvmField var recovering = false
-        @JvmField var authored = false
-        @JvmField var clipRetired = false
-        @JvmField var handoffRemembered = false
-        @JvmField var cancelledProgress = 0f
-        @JvmField var nativeHeight = 0f
-        @JvmField var referenceHeight = 0f
-        @JvmField var movementProgress = 0f
+    /** Pose/geometry snapshots owned by one transition; no action identity, clocks or leases. */
+    private class RenderState {
         @JvmField var recoveryReach = 0f
         @JvmField var recoveryGrip = 0f
         @JvmField var recoveryPose: Array<Matrix4f?>? = null
         @JvmField var recoveryCart: Matrix4f? = null
-        @JvmField var movingRecovery = false
         @JvmField var lastPose: Array<Matrix4f?>? = null
         @JvmField var restartPose: Array<Matrix4f?>? = null
         @JvmField var lastPlacement: CartTransitionMath.Placement? = null
@@ -86,12 +69,35 @@ internal object CartTransition {
         @JvmField var lastGrip = 0f
         @JvmField var restartReach = 0f
         @JvmField var restartGrip = 0f
+    }
+
+    /** Action identity, leases, clocks and render eligibility outlive individual rendered frames. */
+    private class State {
+        @JvmField val render = RenderState()
+        @JvmField var ik = false
+        @JvmField var rendered = false
+        @JvmField var nativeHeight = 0f
+        @JvmField var referenceHeight = 0f
         @JvmField var lastRender = 0L
+        @JvmField var nativeRotation: Quaternionf? = null
+        @JvmField var referenceRotation: Quaternionf? = null
+        @JvmField var item: InventoryItem? = null
+        @JvmField var actionOwner: BaseAction? = null
+        @JvmField var connection: Any? = null
+        @JvmField var action = 0L
+        @JvmField var remote = false
+        @JvmField var remoteWaiting = false
+        @JvmField var pickup = false
+        @JvmField var recovering = false
+        @JvmField var authored = false
+        @JvmField var clipRetired = false
+        @JvmField var handoffRemembered = false
+        @JvmField var cancelledProgress = 0f
+        @JvmField var movementProgress = 0f
+        @JvmField var movingRecovery = false
         @JvmField var restartStart = 0L
         @JvmField var pendingStart = 0L
         @JvmField var remoteModelBindStart = 0L
-        @JvmField var nativeRotation: Quaternionf? = null
-        @JvmField var referenceRotation: Quaternionf? = null
         @JvmField var recoveryStart = 0L
         @JvmField var visualModel: String? = null
         @JvmField var progress = 0f
@@ -324,8 +330,8 @@ internal object CartTransition {
                     previous != null &&
                     previous.item === item &&
                     previous.pickup == pickup &&
-                    previous.lastPose != null &&
-                    previous.lastPlacement != null &&
+                    previous.render.lastPose != null &&
+                    previous.render.lastPlacement != null &&
                     System.nanoTime() - previous.lastRender <= 200_000_000L &&
                     !pendingExpired(previous, System.nanoTime()) &&
                     !protectedState(player) &&
@@ -343,10 +349,10 @@ internal object CartTransition {
                             player.getPrimaryHandItem() === item &&
                             player.getSecondaryHandItem() === item)
             ) {
-                state.restartPose = previous.lastPose
-                state.restartPlacement = previous.lastPlacement
-                state.restartReach = previous.lastReach
-                state.restartGrip = previous.lastGrip
+                state.render.restartPose = previous.render.lastPose
+                state.render.restartPlacement = previous.render.lastPlacement
+                state.render.restartReach = previous.render.lastReach
+                state.render.restartGrip = previous.render.lastGrip
                 state.restartStart = System.nanoTime()
                 state.rendered = previous.rendered
             }
@@ -1076,7 +1082,7 @@ internal object CartTransition {
                 state.recovering ||
                 !state.rendered ||
                 state.progress <= 0 ||
-                state.authored && (state.recoveryPose == null || state.recoveryCart == null) ||
+                state.authored && (state.render.recoveryPose == null || state.render.recoveryCart == null) ||
                 !CartGrip.validPosture(state.nativeHeight, state.nativeRotation) ||
                 !CartGrip.validPosture(state.referenceHeight, state.referenceRotation) ||
                 protectedState(player ?: throw NullPointerException()) ||
@@ -1112,8 +1118,8 @@ internal object CartTransition {
             retireAuthored(player, state)
             state.movingRecovery = true
             state.movementProgress = state.progress
-            state.restartPose = null
-            state.restartPlacement = null
+            state.render.restartPose = null
+            state.render.restartPlacement = null
             state.cancelSquare = if (state.world == null) null else state.ownedWorld.getSquare()
             cancelled[player] = state
         }
@@ -1292,7 +1298,7 @@ internal object CartTransition {
             state.recovering &&
                 !state.movingRecovery &&
                 player.isJustMoved() &&
-                state.recoveryPose != null
+                state.render.recoveryPose != null
         ) {
             state.movingRecovery = true
             state.movementProgress = state.progress
@@ -1386,7 +1392,7 @@ internal object CartTransition {
                     !blend(
                         state.item,
                         held,
-                        state.recoveryCart,
+                        state.render.recoveryCart,
                         model,
                         release.toDouble(),
                         transform,
@@ -1397,10 +1403,10 @@ internal object CartTransition {
             }
             val restartAge = (System.nanoTime() - state.restartStart).toDouble()
             val restart =
-                if (state.restartPose == null) 0f
+                if (state.render.restartPose == null) 0f
                 else 1 - CartTransitionMath.smooth(restartAge / RESTART_BLEND_NANOS).toFloat()
             var cartRestart = restartCartWeight(profile, state.pickup, restart)
-            if (profile != null && state.pickup && state.restartPose != null) {
+            if (profile != null && state.pickup && state.render.restartPose != null) {
                 // Let the hip clear the shafts before lowering the cart after an interrupted
                 // pickup.
                 val u = Math.max(0.0, Math.min(1.0, restartAge / 400_000_000.0))
@@ -1410,7 +1416,7 @@ internal object CartTransition {
                 val from = Matrix4f()
                 if (
                     !CartTransitionMath.worldToActor(
-                        state.restartPlacement,
+                        state.render.restartPlacement,
                         model,
                         dataSlot.x,
                         dataSlot.y,
@@ -1433,8 +1439,8 @@ internal object CartTransition {
                         .lerp(target.transformPosition(axle, Vector3f()), 1 - cartRestart)
                 transform.translateLocal(pivot.sub(transform.transformPosition(axle, Vector3f())))
             } else {
-                state.restartPose = null
-                state.restartPlacement = null
+                state.render.restartPose = null
+                state.render.restartPlacement = null
             }
             val reference =
                 CartGrip.referencePosture(instance.parent.animPlayer.getSkinningData(), phase)
@@ -1471,10 +1477,10 @@ internal object CartTransition {
             // A restarted pickup releases the old grip while its clip begins the approach again.
             val reach =
                 if (state.pickup) phase.reach.toFloat()
-                else phase.reach.toFloat() * (1 - restart) + state.restartReach * restart
+                else phase.reach.toFloat() * (1 - restart) + state.render.restartReach * restart
             val grip =
                 if (state.pickup) phase.grip.toFloat()
-                else phase.grip.toFloat() * (1 - restart) + state.restartGrip * restart
+                else phase.grip.toFloat() * (1 - restart) + state.render.restartGrip * restart
             val clearance =
                 if (profile != null && state.authored && state.movingRecovery && state.pickup)
                     CartTransitionMath.recoveryClearance(
@@ -1492,11 +1498,11 @@ internal object CartTransition {
                         delta,
                         transform,
                         held,
-                        state.recoveryPose,
+                        state.render.recoveryPose,
                         release,
                         !state.pickup,
-                        state.recoveryReach,
-                        state.recoveryGrip,
+                        state.render.recoveryReach,
+                        state.render.recoveryGrip,
                         clearance,
                         modelName,
                     )
@@ -1509,7 +1515,7 @@ internal object CartTransition {
                         transform,
                         reach,
                         grip,
-                        state.restartPose,
+                        state.render.restartPose,
                         restart,
                         modelName,
                     )
@@ -1539,20 +1545,20 @@ internal object CartTransition {
                 return false
             }
             if (state.ik && !state.movingRecovery) {
-                state.recoveryPose =
+                state.render.recoveryPose =
                     CartGrip.capture(
                         instance.parent.animPlayer.getSkinningData(),
-                        state.recoveryPose,
+                        state.render.recoveryPose,
                     )
-                if (state.recoveryCart == null) state.recoveryCart = Matrix4f()
-                (state.recoveryCart ?: throw NullPointerException()).set(transform)
-                state.recoveryReach = reach
-                state.recoveryGrip = grip
+                if (state.render.recoveryCart == null) state.render.recoveryCart = Matrix4f()
+                (state.render.recoveryCart ?: throw NullPointerException()).set(transform)
+                state.render.recoveryReach = reach
+                state.render.recoveryGrip = grip
             }
             if (state.ik && state.authored) {
-                state.lastPose =
-                    CartGrip.capture(instance.parent.animPlayer.getSkinningData(), state.lastPose)
-                state.lastPlacement =
+                state.render.lastPose =
+                    CartGrip.capture(instance.parent.animPlayer.getSkinningData(), state.render.lastPose)
+                state.render.lastPlacement =
                     CartTransitionMath.actorToWorldPlacement(
                         transform,
                         model,
@@ -1561,15 +1567,15 @@ internal object CartTransition {
                         dataSlot.z,
                         dataSlot.animPlayerAngle,
                     )
-                state.lastReach =
+                state.render.lastReach =
                     if (state.movingRecovery)
-                        (if (state.pickup) state.recoveryReach * release
-                        else 1 - release * (1 - state.recoveryReach))
+                        (if (state.pickup) state.render.recoveryReach * release
+                        else 1 - release * (1 - state.render.recoveryReach))
                     else reach
-                state.lastGrip =
+                state.render.lastGrip =
                     if (state.movingRecovery)
-                        (if (state.pickup) state.recoveryGrip * release
-                        else 1 - release * (1 - state.recoveryGrip))
+                        (if (state.pickup) state.render.recoveryGrip * release
+                        else 1 - release * (1 - state.render.recoveryGrip))
                     else grip
                 state.lastRender = System.nanoTime()
             }
