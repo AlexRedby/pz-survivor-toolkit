@@ -41,7 +41,7 @@ def evidence(case, mode='toolkit', kind='mp'):
     ids = dict(case=case, actor=7, placement=placement_record(case)['target'], items=items, pages=220, initial=219, baseline=copy.deepcopy(base))
     if not mask: ids.update(borrowedType='Base.BookFirstAid1', borrowedPages=220, borrowedInitial=219)
     final = copy.deepcopy(base); final['book'] = 220
-    if mask: final['food']['hunger'] = -.3
+    if mask: final['food']['hunger'] = -.36 if enabled else -.3
     else:
         final['borrowed'].update(pages=219 if enabled and not keep else 220, characterPages=219 if enabled and not keep else 220)
         if keep:
@@ -59,7 +59,8 @@ def evidence(case, mode='toolkit', kind='mp'):
         if performed: record['performedAt'] = performed
         records.append(record); return record
     prepare = add('prepare', types[0], 1, 1, 10)
-    body = add('body', types[1], 2, 15, 25 if mask or not enabled or keep else None, True)
+    body = add('body', types[1], 2, 15, 25 if not enabled or keep else None, True)
+    if mask and enabled: body.update(stopProgress=.4)
     if not mask: body.update(readStartProgress=.99546, readMaxProgress=.99547)
     cleanup = add('cleanup', types[2], 3, 26, 35)
     tail = add('tail', 'ISReadABook', 4, 40, 80)
@@ -76,9 +77,9 @@ def evidence(case, mode='toolkit', kind='mp'):
         else: cleanup = retired
     receipts = []
     if kind == 'mp':
-        for record in (prepare, cleanup):
+        for record in ((prepare, body, cleanup) if mask and enabled else (prepare, cleanup)):
             if record['type'] == 'ISInventoryTransferAction': continue
-            for state in ('started', 'completed'):
+            for state in ('started', 'canceled' if record is body else 'completed'):
                 value = dict(case=case, state=state, transaction=record['sequence'], kind=record['type'],
                              token='12345678-1234-1234-1234-123456789012', player=7, at=10,
                              actionRef=record['actionRef'], nativeRef=record['nativeRef'])
@@ -225,6 +226,12 @@ class CleanupCancelChecks(unittest.TestCase):
             'rejected receipt': lambda r: r['records'][0]['receipts'][-1].update(state='rejected'),
             'mask not restored before tail': lambda r: r['tailSnapshot'].update(maskWorn=False),
             'body skipped': lambda r: r['records'][1].update(started=False),
+            'no partial bite': lambda r: r['tailSnapshot']['food'].update(hunger=-.4),
+            'full portion on stop': lambda r: r['tailSnapshot']['food'].update(hunger=-.3),
+            'payment changed at idle': lambda r: r['idleEvidence']['snapshot']['food'].update(hunger=-.34),
+            'missing stop progress': lambda r: r['records'][1].pop('stopProgress'),
+            'meal completed after stop': lambda r: r['records'][1].update(performedAt=25),
+            'meal receipt completed': lambda r: r['records'][1]['receipts'][-1].update(state='completed'),
             'portion duplicated': lambda r: r['client']['food'].update(hunger=-.2),
             'tail incomplete': lambda r: r['client'].update(book=219),
             'mask lost authority': lambda r: r['server'].update(maskWorn=False),

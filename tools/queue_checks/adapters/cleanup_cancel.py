@@ -317,11 +317,11 @@ def check_case(row, case, selection, prepared, baseline, checkpoint, verified, r
             if record.get('nativeMethods') is not True or not valid_duration:
                 errors.append('Native constructor duration/lifecycle evidence invalid')
             callbacks = record.get('finishes', [])
-            cancelled_body = enabled and case == CASES[1] and record is body
+            cancelled_body = enabled and case in (CASES[0], CASES[1]) and record is body
             unstarted_return = (replaced_return or keep) and record is retired
             if cancelled_body or unstarted_return:
                 if callbacks or record.get('performedAt') is not None:
-                    errors.append('Cancelled native read/retired return reported a lifecycle effect')
+                    errors.append('Cancelled native body/retired return reported a lifecycle effect')
             else:
                 # Native client perform settles against server authority. Its
                 # complete callback is not required on the client (Lifecycle's
@@ -350,8 +350,18 @@ def check_case(row, case, selection, prepared, baseline, checkpoint, verified, r
             if not body.get('started') or not body.get('progress') or boundary['current'] != body['sequence']:
                 errors.append('Mask boundary did not cancel an actual active meal')
             expected = b['food']['hunger'] - b['food']['base'] * .25
-            if any(not _number(s['food'].get('hunger')) or abs(s['food']['hunger'] - expected) > .0001 for s in (actual, authority)):
-                errors.append('Mask food portion was omitted, duplicated or altered')
+            if enabled:
+                stop = body.get('stopProgress')
+                paid = row['tailSnapshot']['food']['hunger']
+                if (not _number(stop) or not .25 <= stop < .8 or not _number(paid)
+                        or not b['food']['hunger'] < paid < expected):
+                    errors.append('Active meal was not stopped with one partial native bite')
+                expected = paid
+            for sample in (actual, authority, row['idleEvidence']['snapshot']):
+                food = sample['food']
+                if (not _number(food.get('hunger')) or abs(food['hunger'] - expected) > .0001
+                        or food['base'] != b['food']['base'] or food['uses'] != actual['food']['uses']):
+                    errors.append('Mask food remainder changed after cleanup or differs on authority')
         else:
             before = boundary['before']['borrowed']
             if (boundary['current'] != body['sequence'] or not p.get('transactionDone') or p.get('transactionRejected') is not False
@@ -385,20 +395,22 @@ def check_case(row, case, selection, prepared, baseline, checkpoint, verified, r
                 or case != CASES[0] and idle_snapshot.get('borrowed') != actual.get('borrowed')):
             errors.append('Native/P4 idle failed exact late-return, equipment or independent-tail gate')
         if selection['kind'] == 'mp':
-            for record in (p, cleanup):
+            monitored = (p, body, cleanup) if enabled and case == CASES[0] else (p, cleanup)
+            for record in monitored:
                 if keep and record is retired: continue
                 if record['type'] == 'ISInventoryTransferAction':
                     if record.get('transactionDone') is not True or record.get('transactionRejected') is not False or not record.get('transaction'):
                         errors.append('Native transfer lacks an exact completed inventory transaction')
                     continue
                 states = record.get('receipts', [])
-                if (len(states) != 2 or [s.get('state') for s in states] != ['started', 'completed']
+                terminal = 'canceled' if record is body else 'completed'
+                if (len(states) != 2 or [s.get('state') for s in states] != ['started', terminal]
                         or states[0].get('token') != states[1].get('token') or states[0].get('transaction') != states[1].get('transaction')
                         or not isinstance(states[0].get('token'), str) or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', states[0]['token'])
                         or any(s.get('case') != case_id or type(s.get('player')) is not int or s['player'] != ids.get('actor')
                                or s.get('actionRef') != record['actionRef'] or not s.get('nativeRef')
                                or s.get('nativeRef') != record.get('nativeRef') or s.get('kind') != record['type'] or s not in receipts for s in states)):
-                    errors.append('Exact native equipment started/completed receipt missing')
+                    errors.append('Exact native started/terminal receipt missing')
     except (KeyError, TypeError, ValueError, IndexError) as error:
         errors.append('Malformed cleanup evidence: ' + str(error))
     return errors

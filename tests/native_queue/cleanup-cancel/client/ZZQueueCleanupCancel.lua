@@ -295,6 +295,14 @@ local function cancelAtBoundary()
  if cancelEvidence or not prep or not body or not preparationPaid()then return end
  local current=queue().current;local currentRow=byAction[current]
  if current~=body or not currentRow or not currentRow.progress then return end
+ if state.mask and not native then
+  -- Cancel inside the native eating interval, away from either endpoint.
+  local delta=body:getJobDelta()
+  if delta<.25 then return end
+  if isClient()and currentRow.receiptState~='started'then return end
+  assert(delta<.8 and body.percentage==.25,'missed the partial meal stop boundary')
+  currentRow.stopProgress=delta
+ end
  if state.borrowed then
   assert(state.borrowed:getAlreadyReadPages()==ids.borrowedInitial and state.player:getAlreadyReadPages(state.borrowed:getFullType())==ids.borrowedInitial,
    'borrowed native reader passed its first unpaid page before cancellation boundary')
@@ -330,6 +338,7 @@ local function cancelAtBoundary()
    cancelEvidence.allowed=decision.allowed;cancelEvidence.reason=decision.reason or false
    assert(decision.allowed,'completed native preparation cancellation denied '..tostring(decision.reason))
    assert(T.ActionQueue.cancelOperation(queue(),current),'public operation cancellation rejected')
+   assert(queue().toolkitCancel==body,'active meal did not request its reviewed native stop')
   end
   assert(queue():indexOf(tail)~=-1,'operation cancellation removed independent native tail')
   if case()=='p4-editor-off'or case()=='p4-editor-reenabled'then
@@ -347,8 +356,17 @@ local function finish()
  assert(tailSnapshot and cancelEvidence,'native causal boundary/tail evidence missing')
  if state.mask then
   local expected=baseline.food.hunger-baseline.food.base*.25
-  -- Active native Eat is finish-step: it may finish its sole paid portion before cleanup.
-  assert(math.abs(actual.food.hunger-expected)<.0001 and math.abs(final.food.hunger-expected)<.0001,'native mask meal duplicated, omitted or changed its portion')
+  if not native then
+   -- The selected pack stops this supported food. The game charges only the
+   -- part already eaten. Both roles must keep the same remainder through idle.
+   expected=tailSnapshot.food.hunger
+   assert(not byAction[body].performedAt and #byAction[body].finishes==0
+    and baseline.food.hunger<expected and expected<baseline.food.hunger-baseline.food.base*.25,
+    'native stop lost the partial bite or completed the meal')
+  end
+  for _,sample in ipairs({actual,final,idleEvidence.snapshot})do
+   assert(math.abs(sample.food.hunger-expected)<.0001,'native meal remainder changed after cleanup')
+  end
  else
   local expected=(native or state.keepReturn)and ids.borrowedPages or cancelEvidence.before.borrowed.pages
   assert(bodyTerminal and expected==((native or state.keepReturn)and ids.borrowedPages or ids.borrowedInitial),'borrowed native page boundary evidence missing')
