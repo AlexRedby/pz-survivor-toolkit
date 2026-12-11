@@ -2,6 +2,7 @@
 import contextlib
 import io
 import importlib.util
+import json
 import runpy
 import os
 import socket
@@ -16,6 +17,47 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from JavaPatches import build
+
+
+CLEANUI = 'net.alexredby.pztoolkitjavapatches.CleanUIFoodAgeChecks'
+
+
+def coverage_output(*, skipped=()):
+    return '\n'.join(build.COVERAGE_PREFIX + json.dumps(dict(
+        id=identifier, outcome='skipped' if identifier in skipped else 'passed',
+        input='generated fixture', reason='External fixture is unavailable' if identifier in skipped else '',
+    )) for identifier in build.COVERAGE_CONTRACTS[CLEANUI])
+
+
+class CoverageReceipts(unittest.TestCase):
+    def test_receipts_determine_coverage_independently_of_console_messages(self):
+        for prefix in ('SKIP ordinary diagnostic\n', 'CLEANUI_FOOD_AGE_CHECKS_PASS\n'):
+            report = build.check_coverage(CLEANUI, prefix + coverage_output(), completed=True)
+            self.assertEqual(report['status'], 'passed')
+            self.assertTrue(all(check['input'] and not check['reason'] for check in report['checks']))
+        report = build.check_coverage(CLEANUI, 'CLEANUI_FOOD_AGE_CHECKS_PASS', completed=True)
+        self.assertEqual(report['status'], 'failed')
+        self.assertTrue(all(check['outcome'] == 'missing' and check['reason'] for check in report['checks']))
+
+    def test_invalid_receipts_cannot_be_hidden_by_complete_receipts(self):
+        valid = dict(id='source-ownership', outcome='passed', input='fixture', reason='')
+        invalid = [
+            '{broken', [], dict(valid, id='unknown'), dict(valid, outcome='unknown'),
+            dict(valid, input=''), dict(valid, reason='unexpected'), dict(valid, input=None),
+            dict(valid, outcome='skipped', reason=' '), dict(valid, extra=True),
+            dict(valid, id=[]), valid,
+        ]
+        for receipt in invalid:
+            with self.subTest(receipt=receipt):
+                encoded = receipt if isinstance(receipt, str) else json.dumps(receipt)
+                report = build.check_coverage(CLEANUI, coverage_output() + '\n' + build.COVERAGE_PREFIX + encoded, completed=True)
+                self.assertEqual(report['status'], 'failed')
+                self.assertTrue(report['errors'])
+
+    def test_incomplete_process_cannot_pass_even_after_all_receipts(self):
+        report = build.check_coverage(CLEANUI, coverage_output(), completed=False)
+        self.assertEqual(report['status'], 'failed')
+        self.assertFalse(report['completed'])
 
 
 class BuildEntryPoint(unittest.TestCase):
@@ -64,6 +106,7 @@ class BuildChecks(unittest.TestCase):
         for name in ('projectzomboid.jar', 'ZombieBuddy.jar'):
             (self.game / name).touch()
         self.markers = '\n'.join(build.CHECKS.values())
+        self.markers += '\n' + coverage_output()
         self.markers += '\n[ZB] Transformed: zombie.core.skinnedmodel.ModelManager (retransformed)'
         self.sentinel = self.root / 'build/PZToolkitJavaPatches/previous.txt'
         self.sentinel.parent.mkdir(parents=True)
@@ -114,6 +157,86 @@ class BuildChecks(unittest.TestCase):
 
     def java_calls(self):
         return [call for call in self.run.call_args_list if Path(call.args[0][0]).name == 'java']
+
+    def test_optional_coverage_is_partial_and_strict_coverage_rejects_it(self):
+        skipped = ('reviewed-enhanced-renderer', 'reviewed-vanilla-renderer',
+                   'reviewed-vanilla-dispatch', 'unreviewed-renderer')
+        output = build.CHECKS[CLEANUI] + '\n' + coverage_output(skipped=skipped)
+        result = subprocess.CompletedProcess(['java'], 0, stdout=output)
+        self.run_build('--test', 'CleanUIFoodAgeChecks', java_result=result)
+        path = self.root / 'build/CleanUIFoodAgeChecks.coverage.json'
+        report = json.loads(path.read_text())
+        self.assertEqual(report['status'], 'partial')
+        self.assertTrue(report['completed'])
+        self.assertEqual([check['id'] for check in report['checks'] if check['outcome'] == 'skipped'], list(skipped))
+        self.assertIn('coverage: partial', self.output.getvalue())
+        self.assertIn('External fixture is unavailable', self.output.getvalue())
+        self.sentinel.write_text('previous Java mod')
+        with self.assertRaisesRegex(RuntimeError, 'incomplete required coverage'):
+            self.run_build('--test', 'CleanUIFoodAgeChecks', '--require-full-coverage', java_result=result)
+        self.assertEqual(json.loads(path.read_text())['status'], 'partial')
+        self.assertEqual(self.sentinel.read_text(), 'previous Java mod')
+        self.assertFalse(list((self.root / 'build').glob('.build-*')))
+
+    def test_malformed_receipt_prefix_cannot_be_hidden_by_complete_receipts(self):
+        output = build.CHECKS[CLEANUI] + '\n' + coverage_output() + '\nJVM_COVERAGE malformed'
+        with self.assertRaisesRegex(RuntimeError, 'malformed coverage receipt prefix'):
+            self.run_build('--test', 'CleanUIFoodAgeChecks', java_result=subprocess.CompletedProcess(['java'], 0, stdout=output))
+
+    def test_strict_coverage_requires_enrollment_and_accepts_complete_receipts(self):
+        with self.assertRaises(SystemExit) as error:
+            self.run_build('--test', 'MediaChecks', '--require-full-coverage')
+        self.assertEqual(error.exception.code, 2)
+        self.run.assert_not_called()
+        self.run_build('--test', 'CleanUIFoodAgeChecks', '--require-full-coverage')
+        report = json.loads((self.root / 'build/CleanUIFoodAgeChecks.coverage.json').read_text())
+        self.assertEqual(report['status'], 'passed')
+
+    def test_missing_receipts_fail_despite_success_marker_and_preserve_previous_mod(self):
+        with self.assertRaisesRegex(RuntimeError, 'missing contract receipt'):
+            self.run_build('--test', 'CleanUIFoodAgeChecks', java_result=subprocess.CompletedProcess(
+                ['java'], 0, stdout=build.CHECKS[CLEANUI]))
+        report = json.loads((self.root / 'build/CleanUIFoodAgeChecks.coverage.json').read_text())
+        self.assertEqual(report['status'], 'failed')
+        self.assertEqual(self.sentinel.read_text(), 'previous Java mod')
+        self.assertFalse(list((self.root / 'build').glob('.build-*')))
+
+    def test_failed_or_timed_out_process_retains_failed_coverage_report(self):
+        output = build.CHECKS[CLEANUI] + '\n' + coverage_output()
+        for result, exception in (
+                (subprocess.CompletedProcess(['java'], 1, stdout=output), subprocess.CalledProcessError),
+                (subprocess.CompletedProcess(['java'], 0, stdout=coverage_output()), RuntimeError),
+                (subprocess.CompletedProcess(['java'], 0, stdout=output + '\nERROR transforming fixture'), RuntimeError),
+                (subprocess.TimeoutExpired(['java'], 7, output=output), RuntimeError)):
+            with self.subTest(result=result), self.assertRaises(exception):
+                self.run_build('--test', 'CleanUIFoodAgeChecks', java_result=result)
+            report = json.loads((self.root / 'build/CleanUIFoodAgeChecks.coverage.json').read_text())
+            self.assertEqual(report['status'], 'failed')
+            self.assertFalse(report['completed'])
+            self.assertEqual(self.sentinel.read_text(), 'previous Java mod')
+
+    def test_launch_failure_replaces_previous_successful_coverage_report(self):
+        self.run_build('--test', 'CleanUIFoodAgeChecks')
+        report = self.root / 'build/CleanUIFoodAgeChecks.coverage.json'
+        self.assertEqual(json.loads(report.read_text())['status'], 'passed')
+        self.sentinel.write_text('previous Java mod')
+        with patch.object(build, 'run_check', side_effect=OSError('Cannot start JVM')), \
+                self.assertRaisesRegex(OSError, 'Cannot start JVM'):
+            self.run_build('--test', 'CleanUIFoodAgeChecks')
+        self.assertEqual(json.loads(report.read_text())['status'], 'failed')
+        self.assertFalse(json.loads(report.read_text())['completed'])
+        self.assertEqual(self.sentinel.read_text(), 'previous Java mod')
+
+    def test_coverage_report_rejects_symlink_before_build(self):
+        report = self.root / 'build/CleanUIFoodAgeChecks.coverage.json'
+        target = self.root / 'untouched.json'
+        target.write_text('untouched')
+        report.symlink_to(target)
+        with self.assertRaises(SystemExit) as error:
+            self.run_build('--test', 'CleanUIFoodAgeChecks')
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.java_calls())
+        self.assertEqual(target.read_text(), 'untouched')
 
     def test_relative_game_and_jdk_remain_valid_after_regression_changes_cwd(self):
         previous = Path.cwd()

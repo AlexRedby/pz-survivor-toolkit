@@ -35,6 +35,23 @@ public final class CleanUIFoodAgeChecks {
         if (!value) throw new AssertionError(message);
     }
 
+    private static String json(String value) {
+        StringBuilder result = new StringBuilder("\"");
+        for (char character : value.toCharArray()) {
+            if (character == '\\' || character == '"') result.append('\\').append(character);
+            else if (character < 32) result.append(String.format("\\u%04x", (int) character));
+            else result.append(character);
+        }
+        return result.append('"').toString();
+    }
+
+    private static void coverage(String id, String outcome, String input, String reason) {
+        System.out.println("JVM_COVERAGE\t{\"id\":" + json(id) + ",\"outcome\":" + json(outcome)
+            + ",\"input\":" + json(input) + ",\"reason\":" + json(reason) + "}");
+    }
+
+    private static void passed(String id, String input) { coverage(id, "passed", input, ""); }
+
     private static CompilerLoadScope.Scope scope() {
         return CleanUIFoodAge.LOADING.current();
     }
@@ -282,12 +299,14 @@ public final class CleanUIFoodAgeChecks {
             require(text(CleanUIFoodAge.compilerInput(new StringReader(unknown), "ISInventoryPane.lua", true)).equals(unknown), "unknown source lost its consumed prefix");
             require(CleanUIFoodAge.compilerInput(bomb, "ISInventoryPane.lua", true) == bomb, "same load claimed twice");
         } finally { CleanUIFoodAge.end(previous); }
+        passed("source-ownership", "generated CleanUI provider fixtures; native loader/compiler bytecode");
 
         String oversized = "x".repeat(1024 * 1024 + 13);
         previous = CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true);
         try {
             require(text(CleanUIFoodAge.compilerInput(new StringReader(oversized), "ISInventoryPane.lua", true)).equals(oversized), "oversized source lost prefix/tail");
         } finally { CleanUIFoodAge.end(previous); }
+        passed("unsupported-replay", "generated unknown/null and oversized source Readers");
         previous = CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true);
         IOException failure = new IOException("fixture read failure");
         try {
@@ -302,9 +321,11 @@ public final class CleanUIFoodAgeChecks {
                 throw new AssertionError("read failure swallowed after consuming replay");
             } catch (IOException observed) { require(observed == failure, "read failure replaced"); }
         } finally { CleanUIFoodAge.end(previous); }
+        passed("reader-failure", "generated failing Reader; exception identity and zero-length read");
 
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", CleanUIFoodAgeChecks.class.getClassLoader());
         readerErrorOrderChecks();
+        passed("reader-error-order", "woven native compiler; generated malformed/valid prefix with delayed IO failure");
         Path inner = version.resolve("media/lua/client/inner.lua");
         Files.writeString(inner, "return innerProbe()\n");
         files.activeFileMap.put("media/lua/client/inner.lua", inner.toString());
@@ -344,6 +365,7 @@ public final class CleanUIFoodAgeChecks {
             }
             files.activeFileMap.put(target.toLowerCase(Locale.ROOT), version.resolve(target).toString());
         }
+        passed("native-scope-cleanup", "woven RunLua and Reader fixtures; nested, throwing and cached loads");
 
         String external = System.getenv("PZ_CLEANUI_SOURCE");
         if (external != null && !external.isBlank()) {
@@ -382,10 +404,22 @@ public final class CleanUIFoodAgeChecks {
                 } finally { CleanUIFoodAge.end(previous); }
                 require(Arrays.equals(compiled(original, name), originalCode), "compiler transformed input outside native load scope");
                 require(Files.readString(externalPane).equals(original), "Workshop source changed");
-                if (target.equals(CleanUIFoodAge.VANILLA_TARGET)) dispatchChecks(original, fixed, enhancedDigest);
+                String input = "PZ_CLEANUI_SOURCE/" + target + "; sha256="
+                    + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(externalPane)));
+                passed(target.equals(CleanUIFoodAge.TARGET) ? "reviewed-enhanced-renderer" : "reviewed-vanilla-renderer", input);
+                if (target.equals(CleanUIFoodAge.VANILLA_TARGET)) {
+                    dispatchChecks(original, fixed, enhancedDigest);
+                    passed("reviewed-vanilla-dispatch", input);
+                }
             }
             System.out.println("CLEANUI_FOOD_AGE_REVIEWED_SOURCE_PASS (woven Reader prototype, unscoped unchanged, Workshop unchanged)");
-        } else System.out.println("CLEANUI_FOOD_AGE_REVIEWED_SOURCE_SKIP (set PZ_CLEANUI_SOURCE to the selected version directory for installed reviewed-source prototype check)");
+        } else {
+            String reason = "Set PZ_CLEANUI_SOURCE to the reviewed CleanUI version directory";
+            for (String id : new String[]{"reviewed-enhanced-renderer", "reviewed-vanilla-renderer", "reviewed-vanilla-dispatch"}) {
+                coverage(id, "skipped", "PZ_CLEANUI_SOURCE", reason);
+            }
+            System.out.println("CLEANUI_FOOD_AGE_REVIEWED_SOURCE_SKIP (" + reason + ")");
+        }
         String unreviewed = System.getenv("PZ_CLEANUI_UNREVIEWED_SOURCE");
         if (unreviewed != null && !unreviewed.isBlank()) {
             Path externalPane = Path.of(unreviewed).resolve("42.19").resolve(CleanUIFoodAge.TARGET);
@@ -403,7 +437,12 @@ public final class CleanUIFoodAgeChecks {
                 } finally { CleanUIFoodAge.end(previous); }
             }
             require(Arrays.equals(before, Files.readAllBytes(externalPane)), "unreviewed Workshop source changed");
+            passed("unreviewed-renderer", "PZ_CLEANUI_UNREVIEWED_SOURCE/42.19/" + CleanUIFoodAge.TARGET
+                + "; sha256=" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(before)));
             System.out.println("CLEANUI_FOOD_AGE_UNREVIEWED_SOURCE_PASS (native-label compiler fallback and Workshop bytes unchanged)");
+        } else {
+            coverage("unreviewed-renderer", "skipped", "PZ_CLEANUI_UNREVIEWED_SOURCE",
+                "Set PZ_CLEANUI_UNREVIEWED_SOURCE to the unreviewed CleanUI fixture root (containing 42.19)");
         }
         System.out.println("CLEANUI_FOOD_AGE_CHECKS_PASS (native RunLua and Reader hooks, nested/cached/throwing scope cleanup, unknown/oversized replay, read failure)");
     }

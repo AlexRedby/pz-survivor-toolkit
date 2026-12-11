@@ -328,6 +328,68 @@ def run_check(command, game, log, timeout, *, bank=None, wait=300):
         raise
 
 
+COVERAGE_PREFIX = 'JVM_COVERAGE\t'
+# This registry describes acceptance contracts, not exhaustive branch coverage.
+# Checks not enrolled here retain their existing completion-marker validation.
+COVERAGE_CONTRACTS = {
+    'net.alexredby.pztoolkitjavapatches.CleanUIFoodAgeChecks': (
+        'source-ownership', 'unsupported-replay', 'reader-failure',
+        'reader-error-order', 'native-scope-cleanup',
+        'reviewed-enhanced-renderer', 'reviewed-vanilla-renderer',
+        'reviewed-vanilla-dispatch', 'unreviewed-renderer',
+    ),
+}
+
+
+def check_coverage(name, output, *, completed):
+    """Validate structured receipts independently of human PASS/SKIP messages."""
+    expected = COVERAGE_CONTRACTS[name]
+    receipts, errors = {}, []
+    for line in output.splitlines():
+        if not line.startswith('JVM_COVERAGE'):
+            continue
+        try:
+            if not line.startswith(COVERAGE_PREFIX):
+                raise ValueError('malformed coverage receipt prefix')
+            receipt = json.loads(line[len(COVERAGE_PREFIX):])
+            if not isinstance(receipt, dict) or set(receipt) != {'id', 'outcome', 'input', 'reason'}:
+                raise ValueError('expected id, outcome, input and reason fields')
+            identifier = receipt['id']
+            if not isinstance(identifier, str) or identifier not in expected:
+                raise ValueError('unknown contract ID')
+            if identifier in receipts:
+                raise ValueError('duplicate contract ID: ' + identifier)
+            if receipt['outcome'] not in ('passed', 'skipped'):
+                raise ValueError('invalid contract outcome: ' + identifier)
+            if any(not isinstance(receipt[key], str) for key in ('input', 'reason')):
+                raise ValueError('input and reason must be strings: ' + identifier)
+            if receipt['outcome'] == 'passed' and (not receipt['input'].strip() or receipt['reason']):
+                raise ValueError('passed contract requires input and no skip reason: ' + identifier)
+            if receipt['outcome'] == 'skipped' and not receipt['reason'].strip():
+                raise ValueError('skipped contract requires a reason: ' + identifier)
+            receipts[identifier] = receipt
+        except (ValueError, TypeError) as error:
+            errors.append(str(error))
+    checks = []
+    for identifier in expected:
+        if identifier in receipts:
+            checks.append(receipts[identifier])
+        else:
+            checks.append(dict(id=identifier, outcome='missing', input='',
+                               reason='Required completion receipt was not emitted'))
+            errors.append('missing contract receipt: ' + identifier)
+    status = ('failed' if errors or not completed else
+              'partial' if any(check['outcome'] != 'passed' for check in checks) else 'passed')
+    return dict(schema_version=1, test=name, status=status, completed=completed,
+                scope='registered-acceptance-contracts', checks=checks, errors=errors)
+
+
+def write_check_coverage(name, log, output, *, completed):
+    report = check_coverage(name, output, completed=completed)
+    log.with_suffix('.coverage.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    return report
+
+
 def _without_comments(text, kotlin=False):
     """Mask comments as whitespace; retain literals and reflection references.
 
@@ -486,6 +548,7 @@ def main(argv=None):
     parser.add_argument('--check-video', action='store_true', help='Run headless video timeline/FFmpeg regression (PZ_TEST_FFMPEG selects executable)')
     parser.add_argument('--test', action='append', choices=TEST_NAMES, default=[], metavar='NAME', help='Run only selected regressions; repeat for multiple. Workshop checks such as WashWaterRuleChecks, QueueOwnershipChecks and AnimalMeatDelegateChecks accept PZ_TEST_WORKSHOP with the Workshop content root. Names: ' + ', '.join(TEST_NAMES))
     parser.add_argument('--test-timeout', type=positive_timeout, default=None, metavar='SECONDS', help='Override timeout for each Java regression invocation (default: 120 seconds; QueueOwnershipChecks: 240 seconds)')
+    parser.add_argument('--require-full-coverage', action='store_true', help='Fail if an enrolled check skips a required contract; per-contract reports are always saved as <check>.coverage.json (currently CleanUIFoodAgeChecks; other checks are not enrolled)')
     parser.add_argument('--measure', action='store_true', help='Opt into timing banks in selected checks; requires shared exclusive resource admission')
     parser.add_argument('--resource-wait', type=resource_wait, default=300, metavar='SECONDS', help='Maximum timing admission wait; excluded from each regression timeout')
     args = parser.parse_args(argv)
@@ -496,6 +559,8 @@ def main(argv=None):
                     and (args.check_video if name.endswith('.VideoChecks') else args.check)]
     if args.measure and not set(selected) & TIMING_CHECKS:
         parser.error('--measure requires a selected timing check: ' + ', '.join(sorted(name.rsplit('.', 1)[-1] for name in TIMING_CHECKS)))
+    if args.require_full_coverage and not set(selected) & COVERAGE_CONTRACTS.keys():
+        parser.error('--require-full-coverage requires an enrolled check: CleanUIFoodAgeChecks')
     if args.game is None:
         parser.error('Pass --game with the folder containing projectzomboid.jar and ZombieBuddy.jar')
     args.game = args.game.resolve()
@@ -539,6 +604,10 @@ def main(argv=None):
             log = log_path(name, trace)
             if log.is_symlink() or (log.exists() and not log.is_file()):
                 parser.error(f'Check log must be a regular file: {log}')
+            if name in COVERAGE_CONTRACTS:
+                coverage_log = log.with_suffix('.coverage.json')
+                if coverage_log.is_symlink() or coverage_log.exists() and not coverage_log.is_file():
+                    parser.error(f'Coverage evidence must be a regular file: {coverage_log}')
             if args.measure and name in TIMING_CHECKS:
                 timing_log = log.with_suffix('.timing.json')
                 if timing_log.is_symlink() or timing_log.exists() and not timing_log.is_file():
@@ -639,17 +708,35 @@ def main(argv=None):
                         testpath = [str(testclasses), classpath] if cold_fonts or cold_kotlin else [str(runtime_classes), str(jar), str(fontjar), classpath]
                         log = log_path(name, trace)
                         timeout = args.test_timeout if args.test_timeout is not None else CHECK_TIMEOUTS.get(name, 120)
+                        if name in COVERAGE_CONTRACTS:
+                            # A launch failure must not retain an earlier successful report.
+                            write_check_coverage(name, log, '', completed=False)
                         try:
                             result = run_check([str(args.jdk/'bin/java'), '-javaagent:' + str(args.game/'ZombieBuddy.jar') + '=config_dir=' + cache + ',policy=deny-new,verbosity=1' + (',patches_jar=' + str(fontjar) + ':net.alexredby.pztoolkitbootstrap' if cold_fonts else ''), '-Dpz.vehicle.trace=' + str(trace).lower(), '-Djava.awt.headless=true', '-Dpz.test.cache=' + cache, '-Dpz.test.project=' + str(ROOT.parent), '-Dpz.test.patch.jar=' + str(jar), '-Dzomboid.steam=0', '-Djava.library.path=.', '-cp', os.pathsep.join(testpath), name], args.game, log, timeout,
                                                bank=name if args.measure and name in TIMING_CHECKS else None, wait=args.resource_wait)
                         except subprocess.TimeoutExpired as error:
                             print(log.read_text(errors='replace'))
+                            if name in COVERAGE_CONTRACTS:
+                                write_check_coverage(name, log, log.read_text(errors='replace'), completed=False)
                             raise RuntimeError(f'{name} timed out after {timeout} seconds; output saved to {log}') from error
                     output = log.read_text(errors='replace')
                     print(output)
+                    if name in COVERAGE_CONTRACTS:
+                        report = write_check_coverage(name, log, output, completed=result.returncode == 0
+                                                      and marker in output and 'ERROR transforming' not in output)
+                        evidence = log.with_suffix('.coverage.json')
+                        print(f'{name.rsplit(".", 1)[-1]} coverage: {report["status"]}; {evidence}')
                     result.check_returncode()
                     if 'ERROR transforming' in output: raise RuntimeError(name + ' bytecode transformation failed')
                     if marker not in output: raise RuntimeError(name + ' regression did not complete')
+                    if name in COVERAGE_CONTRACTS:
+                        if report['errors']:
+                            raise RuntimeError(name + ' invalid coverage: ' + '; '.join(report['errors']))
+                        for contract in report['checks']:
+                            if contract['outcome'] != 'passed':
+                                print(f'  {contract["id"]}: {contract["reason"]}')
+                        if args.require_full_coverage and report['status'] != 'passed':
+                            raise RuntimeError(name + ' incomplete required coverage; see ' + str(evidence))
                     if name == 'net.alexredby.javapatchfixture.CartBootstrapCheck' and '[ZB] Transformed: zombie.core.skinnedmodel.ModelManager (retransformed)' not in output:
                         raise RuntimeError('cold bootstrap did not apply the model recovery patch')
         if destination.exists():
