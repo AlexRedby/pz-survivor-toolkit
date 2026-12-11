@@ -65,9 +65,7 @@ for _,input in ipairs({{name='native',source=NativeInventoryPaneSource},
  {name='cleanui',source=CleanUIInventoryPaneSource,clean=true}})do
  if input.source then
   selectors[#selectors+1]={name=input.name..' source',actual=sourceSelector(input.source,input.clean),
-   clean=input.clean,check=input.name..'-stack-consumers'}
- elseif TestCoverage then
-  TestCoverage(input.name..'-stack-consumers','skipped','Pass native/CleanUI inventory pane sources to check the upstream selector.')
+   clean=input.clean}
  end
 end
 local function assertActual(selector,selected,expected)
@@ -139,8 +137,11 @@ for _,headerless in ipairs({false,true})do
  for _,selected in pairs(pane.selected)do selectedCount=selectedCount+1;assert(selected.cat=='a')end
  assert(selectedCount==1,'ordinary UI header marker widened a previously split category row')
 end
-for _,selector in ipairs(selectors)do
- if selector.check and TestCoverage then TestCoverage(selector.check,'passed')end
+if TestCoverage then
+ if NativeInventoryPaneSource then TestCoverage('native-stack-consumers','passed')
+ else TestCoverage('native-stack-consumers','skipped','Pass the native inventory pane source.')end
+ if CleanUIInventoryPaneSource then TestCoverage('cleanui-stack-consumers','passed')
+ else TestCoverage('cleanui-stack-consumers','skipped','Pass the CleanUI inventory pane source.')end
 end
 print('InventoryCategoryGroups: native/headerless mixed categories, weights, whole/child selection, Shift anchors and bounded projection passed.')
 
