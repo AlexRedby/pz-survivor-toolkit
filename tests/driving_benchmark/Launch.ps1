@@ -72,7 +72,7 @@ function Get-ProfileLock([string]$Cache) {
     }
 }
 
-function Initialize-Profile([string]$Cache, [string]$Source, [string]$Mode, [string]$Package, [switch]$RefreshMods) {
+function Initialize-Profile([string]$Cache, [string]$Source, [string]$Mode, [string]$Package, [switch]$RefreshMods, [switch]$PendingTrialSelection) {
     Assert-SeparatePaths $Source $Cache
     Assert-NoReparsePoint $Source
     # Existing owned profiles may be edited by the user; refuse redirects before any writes.
@@ -146,7 +146,7 @@ function Initialize-Profile([string]$Cache, [string]$Source, [string]$Mode, [str
     }
     $selected = @([regex]::Matches($modsBlock.Match($content).Groups[1].Value, '(?m)^\s*mod\s*=\s*([^,\r\n]+),') |
         ForEach-Object { $_.Groups[1].Value.Trim() } | Where-Object { $_ -ne 'PZDrivingBench' })
-    Write-Host ("Selected source mods: {0} (+ driving starter)." -f $selected.Count)
+    if (-not $PendingTrialSelection) { Write-Host ("Selected source mods: {0} (+ driving starter)." -f $selected.Count) }
     if ($Mode -eq 'CurrentMods' -and $selected.Count -eq 0) {
         Write-Warning 'Only the driving starter is selected. This is effectively vanilla. Open with -Menu to enable your mods; a joined Host selection is not imported.'
     }

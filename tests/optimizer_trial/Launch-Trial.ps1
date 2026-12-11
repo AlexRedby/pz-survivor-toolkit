@@ -671,7 +671,7 @@ function Invoke-OptimizerTrial {
         $plan = if ($current) { New-CurrentTrialPlan $game $cache $Mode $config $candidate -SessionType $Session -Manifest $manifest -Package $package -Probe $probe } else { New-TrialPlan $game $cache $Mode $config $candidate -SessionType $Session }
         $plan.automaticCapFrameX = $record
         $plan | Add-Member -NotePropertyName modContentPolicy -NotePropertyValue 'BeforeAfterSha256V1'
-        Write-Host '[Mods] Fingerprinting selected mod contents before launch...'
+        Write-Host ("[Mods] Checking files for {0} selected mods including diagnostics. This can take a while..." -f $resolved.Ids.Count)
         $contentBefore = Get-TrialPackContent $resolved $cache
         $plan | Add-Member -NotePropertyName Pack -NotePropertyValue ([pscustomobject]@{ MainRevision = $resolved.Pack.main_revision; ManifestSha256 = $resolved.ManifestHash; ContentBefore = $contentBefore; ContentAfter = $null; ModIds = $resolved.Ids; Sources = @($resolved.Sources | Select-Object Id, Kind, Root, Info, Version, WorkshopId) })
         Write-Host ("Pinned candidate pack {0}: {1} active mods; session={2}." -f $resolved.Pack.main_revision, $resolved.Ids.Count, $Session)

@@ -205,6 +205,20 @@ $b=New-TrialPlan {ps(self.base / 'Game')} {ps(self.base / 'Trial Profile')} Cont
         text = self.readiness_text().replace('tileBatch=true', 'tileBatch=false')
         self.assertFalse(self.powershell(f"Get-TrialReadiness {ps(text)} | ConvertTo-Json -Depth 5")['Ready'])
 
+    def test_fingerprints_reject_linked_subdirectories(self):
+        tree = self.base / 'source-tree'
+        tree.mkdir()
+        (tree / 'mod.info').write_text('v1')
+        try:
+            (tree / 'link').symlink_to(self.base, target_is_directory=True)
+        except OSError:
+            self.skipTest('Creating directory symlinks requires OS support')
+        result = self.powershell(f"""
+try {{ Get-TrialTreeFiles {ps(tree)} -AsMap | Out-Null; throw 'Link admitted' }}
+catch {{ @{{rejected=($_.Exception.Message -like 'Linked mod content:*')}} | ConvertTo-Json }}
+""")
+        self.assertTrue(result['rejected'])
+
     def test_private_mod_fingerprint_follows_the_playable_copy(self):
         target = self.base / 'cache/mods/MyMod'
         target.mkdir(parents=True)
