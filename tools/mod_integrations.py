@@ -166,8 +166,13 @@ INTEGRATIONS = {
         # Native action-family contracts bind the selected CleanUI provider when
         # requested, without pulling their unrelated Workshop families into the inventory profile.
         'explicit_tests': ('test_action_queue_fire.lua', 'test_action_queue_generators.lua', 'test_action_queue_health.lua',
-                           'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua'),
+                           'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua',
+                           'test_action_queue_inventory_repair_pending.lua'),
         'tests': {
+            'test_action_queue_inventory_repair_pending.lua': (
+                Source('CleanUIRepairContextSource', 'ISUI/ISInventoryPaneContextMenu.lua'),
+                Source('CleanUIRepairActionSource', '../shared/TimedActions/ISFixAction.lua'),
+                Source('CleanUIRepairHelperSource', '../shared/CleanUI/CleanUI_FixingHelper.lua')),
             'test_action_queue_fire.lua': (CLEAN_CONTEXT,),
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
@@ -210,6 +215,7 @@ INTEGRATIONS = {
                                                                'CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua')),
         },
         'game_inputs': {
+            'test_action_queue_inventory_repair_pending.lua': ('native_action_root',),
             **{test: ('native_inventory_pane',) for test in ('test_inventory_tags.lua', 'test_inventory_filter.lua',
                                                            'test_inventory_layout.lua', 'test_inventory_interaction.lua',
                                                            'test_inventory_category_groups.lua')},
@@ -472,7 +478,8 @@ def configure(args, project, requested):
         for test in sorted(checks.intersection(spec['tests'])):
             resolved = args.integration_sources.setdefault(test, {})
             for source in spec['tests'][test]:
-                path = source_path(Path(locations[id]), str(Path(spec['root']) / source.path), source.optional, version=version)
+                relative = os.path.normpath(str(Path(spec['root']) / source.path))
+                path = source_path(Path(locations[id]), relative, source.optional, version=version)
                 previous = getattr(args, spec['option'], None)
                 if previous is not None:
                     manual = manual_source(spec, previous, source)

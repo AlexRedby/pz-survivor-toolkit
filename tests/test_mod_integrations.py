@@ -582,3 +582,24 @@ class ModIntegrations(unittest.TestCase):
         self.lock_sources()
         with self.assertRaisesRegex(ValueError, 'Missing upstream source: .*VisualUpdateQueue.lua'):
             self.configure(requested=[name])
+
+    def test_named_pending_inventory_repair_binds_shared_cleanui_files_from_common(self):
+        root = self.cleanui(full=True)
+        name = 'test_action_queue_inventory_repair_pending.lua'
+        sources = mod_integrations.INTEGRATIONS['CleanUI']['tests'][name]
+        for source in sources:
+            self.write(root / source.path, source.variable)
+        helper = root.parent / 'shared/CleanUI/CleanUI_FixingHelper.lua'
+        common = self.write(self.root / 'CleanUI/common/media/lua/shared/CleanUI/CleanUI_FixingHelper.lua',
+                            'reviewed common helper')
+        helper.unlink()
+        self.assertFalse((self.root / 'CleanUI/common/media/lua/client').exists())
+        self.lock_sources()
+        args, requested = self.configure(requested=[name])
+        self.assertEqual({name}, requested)
+        self.assertEqual(common, args.integration_sources[name]['CleanUIRepairHelperSource'])
+        self.assertEqual('reviewed common helper', self.bound(args, name)['CleanUIRepairHelperSource'])
+        self.assertEqual(self.game / 'media/lua', args.native_action_root)
+        self.assertTrue(mod_integrations.has_required_input(name, 'cleanui_inventory_pane', args))
+        del args.integration_sources[name]['CleanUIRepairActionSource']
+        self.assertFalse(mod_integrations.has_required_input(name, 'cleanui_inventory_pane', args))

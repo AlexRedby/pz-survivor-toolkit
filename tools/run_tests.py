@@ -29,6 +29,8 @@ NATIVE_TAG_TESTS = (
 # An explicit request must not silently skip its required source checks. Other
 # source-dependent tests retain their own optional-input SKIP/fallback behavior.
 REQUIRED_INPUTS = {
+    "test_action_queue_inventory_repair_pending.lua": (("native_action_root", "cleanui_inventory_pane"),
+                                                     "--game and --cleanui-inventory-pane (or a complete --pack-lock)"),
     "test_action_queue_smart_radial_alarm.lua": (("native_action_root", "smart_radial_source"),
                                                     "--game and --smart-radial-source (or a complete --pack-lock)"),
     "test_action_queue_preparation_cancel.lua": ("native_action_root", "--game or --native-action-root"),
@@ -108,7 +110,8 @@ DEFAULT_NATIVE_ONLY = {
 
 # Completion receipts are separate from input availability. A supplied source
 # cannot prove that its conditional assertions actually ran.
-SOURCE_CHECKS = {'test_action_queue_smart_radial_alarm.lua': ('radial-contract',),
+SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-contract',),
+ 'test_action_queue_smart_radial_alarm.lua': ('radial-contract',),
  'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
  'test_action_queue_consumable_restoration.lua': ('source-contract',),
  'test_action_queue_minihealth_restoration.lua': ('source-contract',),
@@ -306,7 +309,7 @@ def configure_test_sources(lua, name, args):
     """Give every isolated runtime the same paths; read only this test's inputs."""
     inputs = mod_integrations.bind_sources(lua, name, args)
     lua.globals().ProjectRoot = str(ROOT)
-    if name in ('test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
+    if name in ('test_action_queue_inventory_repair_pending.lua', 'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
                 'test_action_queue_razor_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
                 'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_vro_special.lua',
                 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
