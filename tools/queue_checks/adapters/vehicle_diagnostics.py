@@ -12,19 +12,27 @@ SHOTS = ['vehicle-diagnostics-active.png', 'vehicle-diagnostics-off.png']
 
 def definitions():
     return {'vehicle-diagnostics': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
-        'cases': [{'id': 'controls', 'producer': 'fixture', 'capability': 'effect',
+        'cases': [{'id': 'driving-muldraugh', 'producer': 'fixture', 'capability': 'capture',
+                   'kinds': ['mp'], 'languages': ['EN'], 'modes': ['toolkit']},
+                  {'id': 'controls', 'producer': 'fixture', 'capability': 'effect',
                    'kinds': ['mp'], 'languages': ['EN', 'RU'], 'modes': ['toolkit']},
                   {'id': 'driving-vva', 'clients': 2, 'producer': 'fixture', 'capability': 'capture',
                    'kinds': ['mp'], 'languages': ['EN', 'RU'], 'modes': ['toolkit']}]}}
 
 
 def environment(selection, role, cache):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.environment(selection, role, cache)
     if selection['cases'] == ['driving-vva'] and role in ('client1', 'client2'):
         return {'PZ_LIGHTS_TEST_CACHE': Path(cache)}
     return {}
 
 
 def validate(selection):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.validate(selection)
     if selection['cases'] == ['driving-vva']:
         required = set(MODS) | {'VanillaVehiclesAnimated', 'AnimatedVehiclePartsFix'}
         if (selection['kind'] != 'mp' or selection['mode'] != 'toolkit' or selection['clients'] != 2
@@ -42,6 +50,9 @@ def validate(selection):
 
 
 def sources(project, selection):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.sources(project, selection)
     base = Path(project) / 'tests/native_queue'
     inputs = sorted((base / 'vehicle-diagnostics').rglob('*.lua')) + sorted((base / 'startup').rglob('*.lua'))
     if selection['cases'] == ['driving-vva']:
@@ -53,6 +64,9 @@ def sources(project, selection):
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.stage(project, output, game, jdk, selection, locations, runtime)
     validate(selection)
     driving = selection['cases'] == ['driving-vva']
     fixtures = Path(project) / 'tests/native_queue'
@@ -81,6 +95,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def complete(selection, role, text):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.complete(selection, role, text)
     if selection['cases'] == ['driving-vva']:
         return text.count(MARKER + 'COMPLETE driving-vva ' + role) == 1
     return role == 'client1' and len(re.findall(re.escape(MARKER) + r'COMPLETE controls\s*$', text, re.M)) == 1
@@ -130,6 +147,9 @@ def _driving_report(root, selection):
 
 
 def verify(root, selection, catalog):
+    if selection['cases'] == ['driving-muldraugh']:
+        from . import host_driving
+        return host_driving.verify(root, selection, catalog)
     root = Path(root)
     if selection['cases'] == ['driving-vva']:
         return _driving_report(root, selection)
