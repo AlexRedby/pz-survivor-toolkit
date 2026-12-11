@@ -3,6 +3,7 @@
 ## Follow-up checks
 
 - [ ] In the [shared game campaign](#shared-in-game-verification-campaign), verify cart animations in SP with `interruption-matrix` and `repeat`. On menu Host, compare owner and observer recovery with `cart_actions` and `cart_timeline` enabled.
+- [ ] Fix the extra held wheelbarrow model after cancelling a setdown and retrying it (`male-full-drop-contact-cancel`). Check the settled actor model alongside the single world item and its cargo. Verify native retry, walking and Host controls before release.
 
 ## Queue migration
 

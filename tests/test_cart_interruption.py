@@ -74,6 +74,9 @@ def fixture(matrix=False, fast=False):
             if cancelled:
                 grip.append(dict(wallTimeMillis=start+elapsed,result=True,threw=False))
                 world.append(dict(wallTimeMillis=start+elapsed,itemId=index+1,renderStatus='Ready',alpha=1))
+        for elapsed in range(max(events), 20001, 100):
+            tail.append(dict(wallTimeMillis=start+elapsed, bones=bones, cartModelCount=0))
+            world.append(dict(wallTimeMillis=start+elapsed, itemId=index+1, renderStatus='Ready', alpha=1))
         for event,elapsed,identity in [('start',1000 if not owned else 5200,index*2+1),('stop',request+1,index*2+1),
                                       ('start',retry+25,index*2+2),('perform',end,index*2+2),('complete',end,index*2+2)]:
             life.append(dict(wallTimeMillis=start+elapsed,event=event,metaType=analyzer.TYPES[action],nativeActionId=identity,
@@ -107,6 +110,26 @@ def native_toe_off_frame():
 
 
 class CancellationChecks(unittest.TestCase):
+    def test_retry_requires_world_cart_without_a_stale_actor_model(self):
+        values = list(fixture())
+        target = 'drop-contact-cancel'
+        start = 100000 + analyzer.CASES.index(target) * 25000
+        world = values[4]
+        values[4] = [row for row in world if not start+11000 <= row['wallTimeMillis'] <= start+20000]
+        with self.assertRaisesRegex(AssertionError, 'Missing settled world draw'):
+            analyzer.analyze(*values)
+        values[4] = world
+        # The same item is on the ground, both hands are empty and the
+        # cancelled action has recovered. Only the actor render is stale.
+        values[6] = [dict(row, cartModelCount=1) if start+11000 <= row['wallTimeMillis'] < start+20000
+                     else row for row in values[6]]
+        report = analyzer.analyze(*values)
+        self.assertIn((target, 'cart model remained on actor after final setdown'), report['failures'])
+        self.assertFalse(report['functionalPass'])
+        values[6] = [row for row in values[6] if not start+11000 <= row['wallTimeMillis'] <= start+20000]
+        with self.assertRaisesRegex(AssertionError, 'Missing settled actor poses'):
+            analyzer.analyze(*values)
+
     def test_valid_fast_cancel_and_reset_bank(self):
         result=analyzer.analyze(*fixture(fast=True),fast=True)
         self.assertTrue(result['functionalPass'],result['failures'])

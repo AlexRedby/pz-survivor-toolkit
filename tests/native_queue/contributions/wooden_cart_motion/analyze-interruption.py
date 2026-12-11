@@ -247,6 +247,21 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
             if any(r.get('transitionHidden') is True for r in renders): failures.append((name,'world cart remained hidden after recovery'))
         dropped = lookup['dropped']
         assert dropped['worldCount']==1 and dropped['inventoryCount']==0 and rows[-1]['wall']-dropped['wall']>=1000, 'Missing successful retry/end state'
+        # The world item can be correct while a second model stays attached to
+        # the actor. Observe both render paths after the setdown blend ends.
+        settled_at = dropped['wall'] + shared['SETTLE_MS']
+        end = rows[-1]['wall']
+        poses = [r for r in pose_tail if settled_at <= r['wallTimeMillis'] <= end]
+        assert (len(poses) >= 2 and poses[0]['wallTimeMillis'] - settled_at <= 500
+                and end - poses[-1]['wallTimeMillis'] <= 500), 'Missing settled actor poses: ' + name
+        assert all(0 < b['wallTimeMillis'] - a['wallTimeMillis'] <= 500
+                   for a, b in zip(poses, poses[1:])), 'Settled actor pose gap: ' + name
+        if any(r['cartModelCount'] != 0 for r in poses):
+            failures.append((name, 'cart model remained on actor after final setdown'))
+        renders = [r for r in world if r['itemId'] == first['id'] and settled_at <= r['wallTimeMillis'] <= end]
+        assert renders, 'Missing settled world draw: ' + name
+        if any(r.get('renderStatus') != 'Ready' or r.get('transitionHidden') is True or r['alpha'] <= .01 for r in renders):
+            failures.append((name, 'world cart hidden after final setdown'))
         summaries.append(summary)
     return dict(functionalPass=not failures, recoveryVerified=not failures, wheelCoverageVerified=not failures, failures=failures, cases=summaries,
         limit=('SP pairwise Run/Sprint, early key release, pace changes and public presentation-reset coverage. Reset is injected directly and does not prove combat/fall/Host behavior. ' if fast else '') + 'SP ordinary cancellation through CancelAction and injected movement keys, before transfer. Bounded presentation/body/wheel checks accompany native stop and exact-item retry. Videos and full geometry require separate review; MP and exceptional interruptions remain separate.')
