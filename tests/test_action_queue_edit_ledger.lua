@@ -1,3 +1,4 @@
+local settlementModules = assert(loadfile(ProjectRoot .. '/tests/support/settlement_modules.lua'))()
 -- Observation-only ledger tests. Private-state seams model retained native
 -- outcomes; they do not establish transfer admission or authoritative receipts.
 local settlementPath=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueSettlement.lua'
@@ -10,17 +11,9 @@ local function fixture()
     ISTimedActionQueue={queues={[actor]=queue}}
     Events={}
     getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
-    local loaded={}
-    local oldRequire=require
-    require=function(name)
-        if loaded[name]then return loaded[name]end
-        local directory=({['PZSurvivorToolkit/SourceProof']='shared',
-            ['PZSurvivorToolkit/ActionQueueTransferOutcome']='shared',
-            ['PZSurvivorToolkit/ActionQueueTransferRequests']='client'})[name]
-        if not directory then return oldRequire(name)end
-        loaded[name]=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/'..directory..'/'..name..'.lua'))()
-        return loaded[name]
-    end
+    local modules = settlementModules()
+    local oldRequire = require
+    require = function(name) return modules(name) or oldRequire(name) end
     local settlement=assert(loadfile(settlementPath))()
     require=oldRequire
     local function action()
@@ -34,7 +27,7 @@ local function fixture()
         end
     end
     return {actor=actor,token=token,current=current,queue=queue,settlement=settlement,action=action,
-        record=record,proof=loaded['PZSurvivorToolkit/SourceProof']}
+        record=record,proof=modules('PZSurvivorToolkit/SourceProof')}
 end
 local function unknown(result,message)
     assert(result.status=='unhandled'and result.reason=='edit_obligation_unknown',message)

@@ -1,3 +1,4 @@
+local settlementModules = assert(loadfile(ProjectRoot .. '/tests/support/settlement_modules.lua'))()
 toolkitLuaMetatableMatches=assert(loadfile((ProjectRoot or '.')..'/tests/support/source_binding.lua'))()
 -- Shared settlement owns cancellation bookkeeping, never item/equipment effects.
 local function setup(client, outcomeOverride, delayedMetadata)
@@ -49,35 +50,30 @@ local function setup(client, outcomeOverride, delayedMetadata)
     createItemTransaction = function() error('settlement must never create an item transaction') end
     removeItemTransaction = function() error('settlement must never remove an item transaction') end
     instanceof = function(value, kind) return type(value) == 'table' and value.class == kind end
-    local loaded, actualOutcome = {}, nil
+    local modules = settlementModules()
+    local actualOutcome, outcome, acknowledgements
     local metadataAccessor = NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
     getFilenameOfClosure = metadataAccessor
     if delayedMetadata then getFilenameOfClosure = nil end
     require = function(name)
         if name == 'PZSurvivorToolkit/ActionQueueSettlement' then return PZSurvivorToolkit.ActionQueueSettlement end
-        if name == 'PZSurvivorToolkit/ActionQueueTransferRequests' then
-            return PZSurvivorToolkit.ActionQueueTransferRequests or assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua'))()
-        end
         if name == 'PZSurvivorToolkit/ActionQueueTransferOutcome' then
             if not actualOutcome then
-                actualOutcome = assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/' .. name .. '.lua'))()
-                loaded[name] = actualOutcome
-                if outcomeOverride then loaded[name] = outcomeOverride(actualOutcome) end
+                actualOutcome = modules(name)
+                outcome = actualOutcome
+                if outcomeOverride then outcome = outcomeOverride(actualOutcome) end
             end
-            return loaded[name]
-        end
-        if name == 'PZSurvivorToolkit/SourceProof' then
-            if not loaded[name]then loaded[name]=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'))()end
-            return loaded[name]
+            return outcome
         end
         if name == 'PZSurvivorToolkit/ActionQueueAcknowledgements' then
-            if not loaded[name] then
-                loaded[name] = assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua'))()
+            if not acknowledgements then
+                acknowledgements = assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua'))()
             end
-            return loaded[name]
+            return acknowledgements
         end
+        return modules(name)
     end
-    local acknowledgements = require('PZSurvivorToolkit/ActionQueueAcknowledgements')
+    require('PZSurvivorToolkit/ActionQueueAcknowledgements')
     local function receipt(action, state, receiptToken, transaction)
         receive('PZSurvivorToolkitActions', 'State', {protocol = 1, player = 101,
             transaction = transaction or action.toolkitNativeTransaction, kind = action.toolkitNativeKind,
@@ -102,7 +98,7 @@ local function setup(client, outcomeOverride, delayedMetadata)
     return {root = root, player = player, token = token, current = current, tail = tail, queue = queue,
         source = source, item = item, action = action, discard = discard, settlement = settlement,
         acknowledgements = acknowledgements, receipt = receipt, transaction = transaction, outcome = actualOutcome, metadataAccessor = metadataAccessor,
-        sourceProof = loaded['PZSurvivorToolkit/SourceProof'], requests = PZSurvivorToolkit.ActionQueueTransferRequests,
+        sourceProof = modules('PZSurvivorToolkit/SourceProof'), requests = PZSurvivorToolkit.ActionQueueTransferRequests,
         advance = function(ms) clock = clock + ms end,
         counts = function() return constructions, guards, #discards, releases end}
 end

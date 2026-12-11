@@ -19,8 +19,6 @@ Keep one owner for shared queue code and automatic restoration. Repair the affec
 
 # Build checks
 
-- [ ] **Queue fixtures.** Share the minimum module loader setup needed by `test_action_queue_edit_ledger` and related fixtures. Load the real `ActionQueueTransfers` and `ActionQueueSharedTool` modules. Verify that the ledger assertions run and that missing required modules still fail.
-
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
 
 - [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Then reconcile its fire cleanup expectation with the independent return path in `ActionQueueFire.skipUnavailableReturns`. Verify cancellation and editor toggles with game sources both with and without independent cleanup.
