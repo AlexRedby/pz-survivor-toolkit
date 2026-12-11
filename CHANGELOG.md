@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.128
 
+- Cancelling a meal batch puts the original mask back on if it is still available and the player has not selected a replacement.
+
+- Report the first source mismatch or queue observer failure for the affected integration in the game log.
+
 - Clear interrupted vehicle door animations on disconnect so a new session can start fresh.
 
 - Restore automatic equipment and borrowed tool returns after shaving and haircuts when automatic restoration is enabled.
@@ -2289,6 +2293,12 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.27
+
+- Restore native queue checks for the reviewed Toolkit sources. Other versions keep the Lua fallback.
+
+- Separate cart pose and placement snapshots from action ownership and network timing during pickup, cancellation and recovery.
 
 ### 0.2.26
 
