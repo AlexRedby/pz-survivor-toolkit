@@ -1,6 +1,6 @@
 -- Focused state-machine regression; native API existence is verified in-game separately.
 local source = arg[1] or "tests/driving_benchmark/mods/PZDrivingBench/42/media/lua/client/DrivingBenchClient.lua"
-local function check(reused, allowed)
+local function check(reused, allowed, running)
     local callbacks = {}
     Events = setmetatable({}, {__index=function(t,k)
         local event={Add=function(fn) callbacks[k]=fn end}; rawset(t,k,event); return event
@@ -20,7 +20,8 @@ local function check(reused, allowed)
         getPassengerPosition=function() return {getOffset=function() return {} end} end,
         getWorldPos=function() end,getSeat=function() return player.vehicle and 0 or -1 end,
         isEngineRunning=function() return engine end,getX=function() return 10818 end,getY=function() return 10118 end}
-    -- Current B42.21 API returns a Set; deliberately offer no indexed get().
+    if running then player.vehicle,hasKey,engine=vehicle,false,true end
+    -- Current B42.22 API returns a Set; deliberately offer no indexed get().
     getCell=function() return {getVehicles=function() return {iterator=function()
         local used=false
         return {hasNext=function() return not used end,next=function() used=true;return vehicle end}
@@ -43,6 +44,7 @@ local function check(reused, allowed)
     isIngameState=function() return true end
     isClient=function() return false end
     isGamePaused=function() return false end
+    getWorld=function() return {getWorld=function() return "PZDrivingBench-test" end} end
     getPlayer=function() return player end
     getGameTime=function() return {setTimeOfDay=function() end} end
     SurvivalGuide=nil
@@ -51,7 +53,8 @@ local function check(reused, allowed)
     for i=1,8 do now=i*250;callbacks.OnTick() end
     if allowed then
         assert(PZDrivingBenchClient.ready and PZDrivingBenchClient.vehicle==vehicle)
-        assert(prepared==1 and entered==1 and started==1,"reused/ignition state restarted setup")
+        local expected=running and 0 or 1
+        assert(prepared==1 and entered==expected and started==expected,"reused/ignition state restarted setup")
     else
         assert(not PZDrivingBenchClient.ready and prepared==0 and entered==0 and started==0,"foreign game was changed")
     end
@@ -59,5 +62,6 @@ local function check(reused, allowed)
 end
 check(false,true)
 check(true,true) -- a delayed SQL-ID retry can reuse a car before the first driver entry.
+check(true,true,true) -- already seated with the key in the ignition after restore.
 check(false,false)
 print("PASS driving client: Set lookup, delayed reuse, ignition key, single entry/start, isolation")

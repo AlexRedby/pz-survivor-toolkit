@@ -9,6 +9,8 @@ param(
     [string]$CapFrameXDir,
     [string]$OptimizerZip,
     [string]$SourceProfile = (Join-Path $env:USERPROFILE 'Zomboid'),
+    [switch]$PrepareWorld,
+    [switch]$EnableWpr,
     [switch]$SkipWpr,
     [switch]$Menu,
     [switch]$CheckOnly
@@ -645,7 +647,11 @@ function Invoke-OptimizerTrial {
     # Resolve every required mod before profile lock creation or initialization writes.
     $resolved = Resolve-TrialPack $package (Get-FullPath $SourceProfile) $workshop -SessionType $Session
     $jfrTools = $null; $frameClient = $null
-    if (-not $Menu) {
+    if ($PrepareWorld -and ($Menu -or -not $current -or $Session -ne 'SinglePlayer' -or $Mode -ne 'Control')) {
+        throw 'Use Start-control.cmd -PrepareWorld in the current single-player build.'
+    }
+    $record = -not ($Menu -or $PrepareWorld)
+    if ($record) {
         $jfrTools = Resolve-TrialJfrTools $package $game $JdkDir
         $frameClient = Get-TrialCapFrameX $CapFrameXPort -Directory $CapFrameXDir
     }
@@ -663,10 +669,23 @@ function Invoke-OptimizerTrial {
             $candidate = if ($current) { Get-CurrentTrialCandidate $package $manifest -SourceZip $OptimizerZip } else { Get-TrialCandidate $package $manifest -SourceZip $OptimizerZip }
         }
         $plan = if ($current) { New-CurrentTrialPlan $game $cache $Mode $config $candidate -SessionType $Session -Manifest $manifest -Package $package -Probe $probe } else { New-TrialPlan $game $cache $Mode $config $candidate -SessionType $Session }
-        $plan.automaticCapFrameX = -not $Menu
-        $plan | Add-Member -NotePropertyName Pack -NotePropertyValue ([pscustomobject]@{ MainRevision = $resolved.Pack.main_revision; ModIds = $resolved.Ids; Sources = @($resolved.Sources | Select-Object Id, Kind, Root, Info, Version, WorkshopId) })
+        $plan.automaticCapFrameX = $record
+        $plan | Add-Member -NotePropertyName modContentPolicy -NotePropertyValue 'BeforeAfterSha256V1'
+        Write-Host '[Mods] Fingerprinting selected mod contents before launch...'
+        $contentBefore = Get-TrialPackContent $resolved $cache
+        $plan | Add-Member -NotePropertyName Pack -NotePropertyValue ([pscustomobject]@{ MainRevision = $resolved.Pack.main_revision; ManifestSha256 = $resolved.ManifestHash; ContentBefore = $contentBefore; ContentAfter = $null; ModIds = $resolved.Ids; Sources = @($resolved.Sources | Select-Object Id, Kind, Root, Info, Version, WorkshopId) })
         Write-Host ("Pinned candidate pack {0}: {1} active mods; session={2}." -f $resolved.Pack.main_revision, $resolved.Ids.Count, $Session)
         foreach ($sourceMod in $resolved.Sources) { Write-Host ("  {0}: {1}, version={2}, Workshop={3}, source={4}" -f $sourceMod.Id, $sourceMod.Kind, $sourceMod.Version, $sourceMod.WorkshopId, $sourceMod.Root) }
+        $seed = Join-Path $cacheRoot 'Starter'
+        $seedHash = $null
+        if ($PrepareWorld) {
+            Assert-NoReparsePoint $seed
+            if (Test-Path -LiteralPath $seed) { throw 'Move aside Profiles/OptimizerTrial/Starter before preparing another world.' }
+        } elseif ($current -and $record -and $Session -eq 'SinglePlayer') {
+            $seedHash = Get-TrialStarter $seed $plan
+        }
+        $origin = if ($seedHash) { 'Clone' } elseif ($Session -eq 'Multiplayer') { 'Multiplayer' } else { 'Fresh' }
+        $plan | Add-Member -NotePropertyName WorldInput -NotePropertyValue ([pscustomobject]@{kind=$origin;sha256=$seedHash})
         # One bounded probe before the game starts, never during the recording loop.
         Write-Host '[Storage] Resolving game/mod storage (15-second worker timeout)...'
         $storagePaths=@(Get-TrialStoragePaths $game $workshop $cache $resolved.Sources)
@@ -676,22 +695,33 @@ function Invoke-OptimizerTrial {
         $log = Join-Path $cache ('launch-' + $Mode.ToLowerInvariant() + '.json')
         Save-TrialPlan $plan $log
         Write-Host "Checked $Mode trial. Profile and logs: $cache"
-        if (-not $Menu) { Write-Host 'CapFrameX remote control is ready. The capture will be bound to the launched game PID.' }
+        if ($PrepareWorld) { Write-Host 'Preparing one starter for both modes. Exit normally once READY, without driving.' }
+        elseif ($record) { Write-Host 'CapFrameX remote control is ready. The capture will be bound to the launched game PID.' }
         else { Write-Host 'MENU: launch without automatic recording; CapFrameX, recording JDK and WPR are not required.' }
         if ($CheckOnly) { Write-Host 'Setup checks only; game startup and activation have not been verified.'; return }
         if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Start Steam and sign in first.' }
         if ($Session -eq 'Multiplayer') { Write-Host 'MULTIPLAYER: open Host or Join from the game menu. No starter world, teleport or vehicle spawn. Restart the game before each connection/recording.' }
-        elseif (-not $Menu) { Write-Host 'SINGLE PLAYER: one game process; creating a fresh test world with a ready car. Run Control and Optimized sequentially, closing the game between runs.' }
+        elseif ($seedHash) { Write-Host "Restoring a fresh copy of the shared starter $seedHash" }
+        elseif ($record) { Write-Host 'SINGLE PLAYER: one game process; creating a fresh test world with a ready car. A single Optimized run can be collected. For a comparison, close the game between Control and Optimized.' }
         $lua = Join-Path $cache 'Lua'
         [IO.Directory]::CreateDirectory($lua) | Out-Null
         $run = ''
         if (-not $Menu -and $Session -eq 'SinglePlayer') { $run = New-TrialRunName }
+        $marker = $run
+        if ($run) {
+            $world = Join-Path $cache ('Saves/Sandbox/' + $run)
+            if ($seedHash) {
+                Copy-TrialWorld (Join-Path $seed 'World') $world $seedHash
+                $marker += "`nrestore"
+            }
+        }
         $contextId = $run
         if ($Session -eq 'Multiplayer') { $contextId = 'PZDrivingBench-OptimizerTrial-MP-' + [Guid]::NewGuid().ToString('N') }
         $plan.TrialWorld = $contextId
         [IO.File]::WriteAllText((Join-Path $lua 'OptimizerTrial-context-id.txt'), $contextId + "`n", $script:Utf8)
-        [IO.File]::WriteAllText((Join-Path $lua 'DrivingBench-run.txt'), $run + "`n", $script:Utf8)
-        $sessionLogs = New-TrialSessionLogs $cache -RunRoot $cacheRoot
+        [IO.File]::WriteAllText((Join-Path $lua 'DrivingBench-run.txt'), $marker + "`n", $script:Utf8)
+        $runRoot = if ($record) { $cacheRoot } else { Join-Path $cacheRoot 'Preparation' }
+        $sessionLogs = New-TrialSessionLogs $cache -RunRoot $runRoot
         $plan.Logs = $sessionLogs
         $plan.Activation = 'Pending'
         Save-TrialPlan $plan $log
@@ -726,7 +756,7 @@ function Invoke-OptimizerTrial {
                 # Stop reading full logs after READY so the launcher adds no polling I/O during capture.
                 if (-not $readyAnnounced -and -not $failureAnnounced) {
                     $sessionText = Read-TrialSessionText $sessionLogs
-                    $state = if ($current) { Get-CurrentTrialReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest } else { Get-TrialRunReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
+                    $state = if ($current) { Get-CurrentTrialReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) } else { Get-TrialRunReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
                     $plan.Readiness = $state
                     if ($state.Failed) {
                         $failureAnnounced = $true; $plan.Activation = 'Incomplete'
@@ -740,8 +770,9 @@ function Invoke-OptimizerTrial {
                             else { Write-Host "READY: full pack + bounded render/chunk profile + cache/preloads verified; $($state.HandedOff)/$($state.ActionGroups) action groups accounted for. Client and optimizer ready." }
                         }
                         else { Write-Host 'READY CONTROL: full pinned candidate modpack activation verified. Client ready.' }
-                        if (-not $Menu -and -not $exited) {
-                            $plan.Diagnostics = Invoke-TrialDiagnostics $process $plan $jfrTools -FrameClient $frameClient -SkipWpr:$SkipWpr
+                        if ($PrepareWorld) { Write-Host 'STARTER READY. Exit normally without driving. Wait for STARTER SAVED.' }
+                        if ($record -and -not $exited) {
+                            $plan.Diagnostics = Invoke-TrialDiagnostics $process $plan $jfrTools -FrameClient $frameClient -EnableWpr:$EnableWpr -SkipWpr:$SkipWpr
                             Save-TrialPlan $plan $log
                         }
                     }
@@ -758,7 +789,7 @@ function Invoke-OptimizerTrial {
             $process.Refresh()
             $plan.JavaExitCode = $process.ExitCode
             $finalText = Read-TrialSessionText $sessionLogs
-            $plan.Readiness = if ($current) { Get-CurrentTrialReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest } else { Get-TrialRunReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
+            $plan.Readiness = if ($current) { Get-CurrentTrialReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) } else { Get-TrialRunReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
             if ($Mode -eq 'Optimized') {
                 if (-not $plan.Readiness.Ready) {
                     $plan.Activation = 'Incomplete'; Save-TrialPlan $plan $log
@@ -798,6 +829,13 @@ function Invoke-OptimizerTrial {
                             $logsFinalized = $true
                             if ($plan.LogCapture.Status -ne 'Complete') { $plan.Activation = 'Incomplete' }
                         }
+                        Write-Host '[Mods] Checking selected mod contents after game exit...'
+                        try { $plan.Pack.ContentAfter = Get-TrialPackContent $resolved $cache }
+                        catch { $plan.Pack.ContentAfter = [pscustomobject]@{format=1;status='Incomplete';reason='ContentUnreadableAfterRun'} }
+                        if ($plan.Pack.ContentAfter.status -cne 'Complete' -or $plan.Pack.ContentAfter.sha256 -cne $plan.Pack.ContentBefore.sha256) {
+                            $plan.Activation = 'Incomplete'
+                            Write-Warning 'Selected mod contents changed or could not be read after the run. Preserve this run; it cannot establish a matching modpack.'
+                        }
                         $plan.FinishedUtc = [DateTime]::UtcNow.ToString('o')
                         $plan.JavaExitCode = $process.ExitCode
                         if (Test-Path -LiteralPath $sessionLogs.Console -PathType Leaf) {
@@ -809,6 +847,10 @@ function Invoke-OptimizerTrial {
                 } catch { Write-Warning ('Cannot finalize session logs: '+$_.Exception.Message) }
             }
             $env:PATH = $previousPath; $env:SteamAppId = $previousApp; $env:SteamGameId = $previousGame
+        }
+        if ($PrepareWorld) {
+            Save-TrialStarter $seed $world $plan
+            Write-Host 'STARTER SAVED. Both modes will now load separate copies of the same world.'
         }
     } finally { $lock.Dispose() }
 }

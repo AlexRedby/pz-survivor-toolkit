@@ -108,6 +108,36 @@ $result=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameCl
                 scope = json.loads((root / 'scope.json').read_text())
                 self.assertEqual(scope, {'Status': 'Complete', 'Preflight': session or 'SinglePlayer', 'FrameStart': session or 'SinglePlayer'})
 
+    def test_lightweight_default_and_skip_veto_do_not_prepare_or_start_wpr(self):
+        for flags, reason in (("", "LightweightDefault"), ("-EnableWpr -SkipWpr", "ExplicitlyDisabled")):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as t:
+                root=Path(t).resolve(); body=self.fixture(root)+r"""
+function Initialize-TrialWprCapture { throw 'must not initialize WPR' }
+function Start-TrialWprCapture { throw 'must not start WPR' }
+function Stop-TrialWprCapture { throw 'must not stop WPR' }
+function Get-TrialCaptureReadiness { return @{} }
+function Write-TrialCaptureReadiness {}
+function Start-Sleep {}
+function Start-JfrDrivingCapture {
+ param($Jcmd,$Id,$Directory,$Name,$Seconds,$Delay,$TargetProcess,$ExpectedExecutablePath,$ExpectedStartUtc)
+ [IO.Directory]::CreateDirectory($Directory)|Out-Null
+ $path=Join-Path $Directory 'drive.jfr';[IO.File]::WriteAllText($path,'fixture recording')
+ return [pscustomobject]@{File=$path;ExpectedEnd=[DateTime]::UtcNow.AddSeconds(-1);EarliestEnd=[DateTime]::UtcNow.AddSeconds(120)}
+}
+function Invoke-JfrTool { return [pscustomobject]@{Code=0;Output='fixture summary'} }
+"""
+                body+="$r=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1 "+flags+"\n"
+                output=self.invoke(root,body)
+                status=json.loads((root/'run/diagnostics.json').read_text())
+                self.assertEqual(status['status'],'Complete')
+                self.assertEqual(status['diagnosticsVersion'],4)
+                self.assertFalse(status['wprRequested'])
+                self.assertEqual(status['extendedStatus'],'NotRequested')
+                wrapper=json.loads((root/'run/wpr-capture.json').read_text())
+                self.assertEqual(wrapper['receipt']['reason'],reason)
+                self.assertNotIn('after both modes',output.stdout)
+                self.assertNotIn('WPR evidence is partial',output.stdout)
+
     def test_target_revalidated_after_last_sample(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t).resolve();body=self.fixture(root)+"""
@@ -185,7 +215,7 @@ function Start-TrialFrameCapture {
 }
 """
                 body+="$script:failFrames="+('$true' if fail else '$false')+"\n"
-                body+="$r=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1\n"
+                body+="$r=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1 -EnableWpr\n"
                 body+="[IO.File]::WriteAllText("+ps(root/'steps.json')+",($script:steps | ConvertTo-Json))\n"
                 self.invoke(root,body)
                 steps=json.loads((root/'steps.json').read_text())
@@ -248,7 +278,7 @@ $script:startFrames=${function:Start-TrialFrameCapture}
 function Start-TrialFrameCapture { $script:frameStarts++; return & $script:startFrames @args }
 """
                 body+="$script:fault="+ps(fault)+"\n"
-                body+="$r=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1\n"
+                body+="$r=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1 -EnableWpr\n"
                 body+="[IO.File]::WriteAllText("+ps(root/'observed.json')+",(@{result=$r;jfrStarts=$script:jfrStarts;frameStarts=$script:frameStarts;stopSignals=$script:stopSignals}|ConvertTo-Json -Depth 12))\n"
                 self.invoke(root,body)
                 observed=json.loads((root/'observed.json').read_text())

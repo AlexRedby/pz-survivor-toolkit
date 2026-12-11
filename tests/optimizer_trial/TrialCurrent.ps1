@@ -107,7 +107,7 @@ function New-CurrentTrialPlan([string]$Game, [string]$Cache, [string]$TrialMode,
 }
 
 function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$PackRevision,
-    [int]$ExpectedCount, [string]$SessionType, [string]$ContextId, [switch]$Menu,
+    [int]$ExpectedCount, [string]$SessionType, [string]$ContextId, [switch]$Menu, [switch]$RequireRestored,
     [bool]$PreviousFailure, $Manifest) {
     $missing = @()
     $packPattern = '(?m)^[^\r\n]*\[OptimizerTrial\] pack active revision=' + [regex]::Escape($PackRevision) + ' count=' + $ExpectedCount + '[ \t\r]*$'
@@ -121,8 +121,69 @@ function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$P
     if ($SessionType -eq 'Multiplayer') {
         $contextPattern = '(?m)^[^\r\n]*\[OptimizerTrial\] multiplayer context ready world=' + [regex]::Escape($ContextId) + '[ \t\r]*$'
         if (-not $ContextId -or $Text -notmatch $contextPattern) { $missing += 'connected multiplayer context observer' }
-    } elseif (-not $Menu -and -not (Test-TrialWorldReady $Text)) { $missing += 'single-player starter world and car readiness' }
+    } elseif (-not $Menu) {
+        if (-not (Test-TrialWorldReady $Text)) { $missing += 'single-player starter world and car readiness' }
+        if ($ContextId) {
+            $reuse = if ($RequireRestored) { 'true' } else { '(true|false)' }
+            $identity = '(?m)\[PZDrivingBench\] READY driver=true engine=true [^\r\n]* world=' + [regex]::Escape($ContextId) + ' reused=' + $reuse + '[ \t\r]*$'
+            if ($Text -notmatch $identity) { $missing += 'starter world identity and saved car' }
+        }
+    }
     $failurePattern = '\[PZDrivingBench\] FAIL |\[OptimizerTrial\] (?:PACK_MISMATCH|current bridge failed|effective classes failed|current runtime disabled:|drive telemetry disabled|telemetry flush failed)|(?im)^.*(?:PZDrivingOptimizerBridge|PZToolkitJavaPatches).*(?:blocked|denied)|^.*(?:blocked|denied).*(?:PZDrivingOptimizerBridge|PZToolkitJavaPatches)'
     return [pscustomobject]@{ Ready = ($missing.Count -eq 0 -and -not $PreviousFailure -and $Text -notmatch $failurePattern);
         Failed = ($PreviousFailure -or $Text -match $failurePattern); Missing = @($missing); ActionGroups = $null; HandedOff = $null }
+}
+
+# Only a stopped, verified Control session can publish a template. Never pass its path to the game.
+function Get-TrialWorldHash([string]$Root) {
+    $files = Get-TrialTreeFiles $Root
+    foreach ($required in @('players.db','vehicles.db','map_ver.bin')) {
+        if (-not $files.PSObject.Properties[$required]) { throw "Incomplete starter save: $required missing" }
+    }
+    return Get-TrialFilesDigest $files
+}
+
+function Copy-TrialWorld([string]$Source, [string]$Destination, [string]$Digest) {
+    Assert-NoReparsePoint $Destination
+    Assert-SeparatePaths $Source $Destination
+    if (Test-Path -LiteralPath $Destination) { throw 'Refusing to overwrite an existing trial world.' }
+    $stage = $Destination + '.partial-' + [Guid]::NewGuid().ToString('N')
+    [IO.Directory]::CreateDirectory($stage) | Out-Null
+    foreach ($entry in (Get-TrialTreeFiles $Source).PSObject.Properties) {
+        Assert-TrialEntryName $entry.Name
+        $target = Join-Path $stage $entry.Name
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        [IO.File]::Copy((Join-Path $Source $entry.Name), $target, $false)
+    }
+    if ((Get-TrialWorldHash $stage) -cne $Digest) { throw 'Trial world changed during copy.' }
+    [IO.Directory]::Move($stage, $Destination)
+}
+
+function Save-TrialStarter([string]$Seed, [string]$World, $Plan) {
+    if ($Plan.JavaExitCode -ne 0 -or $Plan.Activation -cne 'ControlVerified' -or
+        $Plan.LogCapture.Status -cne 'Complete' -or $Plan.Pack.ContentAfter.status -cne 'Complete' -or
+        $Plan.Pack.ContentBefore.sha256 -cne $Plan.Pack.ContentAfter.sha256) {
+        throw 'Cannot prepare starter from an incomplete or changed Control run.'
+    }
+    Assert-NoReparsePoint $Seed
+    if (Test-Path -LiteralPath $Seed) { throw 'A starter already exists. Move it aside before preparing another.' }
+    $stage = $Seed + '.partial-' + [Guid]::NewGuid().ToString('N')
+    $digest = Get-TrialWorldHash $World
+    Copy-TrialWorld $World (Join-Path $stage 'World') $digest
+    $identity = [ordered]@{format=1;sha256=$digest;game=$Plan.CurrentRuntime.GameVersion;manifest=$Plan.Pack.ManifestSha256;content=$Plan.Pack.ContentBefore.sha256}
+    [IO.File]::WriteAllText((Join-Path $stage 'starter.json'), ($identity | ConvertTo-Json), $script:Utf8)
+    [IO.Directory]::Move($stage, $Seed)
+}
+
+function Get-TrialStarter([string]$Seed, $Plan) {
+    $file = Join-Path $Seed 'starter.json'
+    Assert-NoReparsePoint $file
+    if (-not (Test-Path -LiteralPath $Seed)) { return }
+    $identity = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    if ($identity.format -ne 1 -or $identity.game -cne $Plan.CurrentRuntime.GameVersion -or
+        $identity.manifest -cne $Plan.Pack.ManifestSha256 -or $identity.content -cne $Plan.Pack.ContentBefore.sha256 -or
+        $identity.sha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-TrialWorldHash (Join-Path $Seed 'World')) -cne $identity.sha256) {
+        throw 'Starter or modpack changed. Move aside Profiles/OptimizerTrial/Starter and prepare a new world.'
+    }
+    return $identity.sha256
 }

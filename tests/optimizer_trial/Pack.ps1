@@ -72,6 +72,41 @@ function Get-TrialTreeFiles([string]$Root) {
     return [pscustomobject]$files
 }
 
+# Stable content identities contain no absolute paths or filesystem timestamps.
+# Hash outside the timed capture and repeat after exit to detect Steam updates.
+function Get-TrialContentDigest($Records) {
+    $stream = New-Object IO.MemoryStream
+    $writer = New-Object IO.BinaryWriter($stream, (New-Object Text.UTF8Encoding($false)))
+    try {
+        foreach ($record in $Records) { $writer.Write([string]$record) }
+        $writer.Flush(); $stream.Position = 0
+        return Get-TrialHash $stream
+    } finally { $writer.Dispose(); $stream.Dispose() }
+}
+
+function Get-TrialFilesDigest($files) {
+    [string[]]$names = @($files.PSObject.Properties.Name)
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    $records = New-Object 'Collections.Generic.List[string]'
+    foreach ($name in $names) { $records.Add($name); $records.Add([string]$files.PSObject.Properties[$name].Value) }
+    return Get-TrialContentDigest $records
+}
+
+function Get-TrialPackContent($Resolved, [string]$Cache) {
+    $sources = @(); $combined = New-Object 'Collections.Generic.List[string]'
+    foreach ($id in $Resolved.Ids) {
+        $source = @($Resolved.Sources | Where-Object { $_.Id -ceq $id })
+        if ($source.Count -ne 1) { throw "Missing/ambiguous content source: $id" }
+        # The game reads private mods from the initialized profile, Workshop mods in place.
+        $root = if ($source[0].Kind -eq 'Workshop') { $source[0].Root } else { Join-Path $Cache ('mods/' + $id) }
+        $files = Get-TrialTreeFiles $root
+        $hash = Get-TrialFilesDigest $files
+        $sources += [pscustomobject]@{Id=$id;Kind=$source[0].Kind;WorkshopId=$source[0].WorkshopId;sha256=$hash;files=@($files.PSObject.Properties).Count}
+        foreach ($value in @($id,$source[0].Kind,$source[0].WorkshopId,$hash)) { $combined.Add([string]$value) }
+    }
+    return [pscustomobject]@{format=1;status='Complete';sha256=(Get-TrialContentDigest $combined);sources=@($sources)}
+}
+
 function Assert-TrialTreeFiles([string]$Root, $Expected) {
     $actual = Get-TrialTreeFiles $Root
     $names = @($actual.PSObject.Properties.Name)
