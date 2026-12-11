@@ -223,7 +223,11 @@ def run(root, resource_wait=300):
             host_owner = hosted and role == 'client1'
             inherit_loader = host_owner and not selection.get('options', {}).get('host_client_only_loader', False)
             host_args = ['-Dtoolkit.test.hostCache=' + str(cache)] if host_owner else []
-            command = base + window_args + host_args + ([] if inherit_loader else loader) + arguments + ["-nosteam", "-novoip", "-cachedir=" + str(cache)]
+            road_jfr_args = []
+            if selection.get('options', {}).get('road_jfr', False) or runtime.get('fixture', {}).get('road_jfr'):
+                from .adapters import loot_demand_drive
+                road_jfr_args = loot_demand_drive.jfr_arguments(selection, role, cache, runtime)
+            command = base + road_jfr_args + window_args + host_args + ([] if inherit_loader else loader) + arguments + ["-nosteam", "-novoip", "-cachedir=" + str(cache)]
             if role != "server":
                 command = ["launchctl", "asuser", str(os.getuid())] + command
             stream = (root / (role + "-launch.log")).open("w")

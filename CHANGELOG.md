@@ -565,11 +565,6 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.13
 
-- Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
-- Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
-
-### 0.2.13
-
 - When the primary hand starts empty, opt-in grooming restoration puts away the borrowed tool, leaves the secondary hand as it was, and returns the tool to its bag after the unequip is confirmed.
 
 ### 0.2.12
@@ -2325,7 +2320,8 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.28
 
-- Prevent a second cart model from staying attached to the player after cancelling a setdown and trying again.
+- **Research:** Restored the driving and loot diagnostics. The historical Windows optimizer profile is pinned to its reviewed 42.21 resources. The additional map-lot and rendering experiments still require qualification on 42.22.2.
+- **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
 
 ### 0.2.27
 
