@@ -1,8 +1,30 @@
+# Toolkit maintenance plan
+
+## Start in parallel
+
+- [ ] **Grooming regression.** Review the `ActionQueueOperations.lua` merge change in `5cd2f895` against `ActionQueueRazorProducer.bind`. Reconcile the stale checksum with the source and callback observation fixture. Require both `test_action_queue_razor_producer` and `test_action_queue_razor_restoration` to pass with game sources and retain rejection of changed callbacks. Check the real menu in an isolated game if the offline checks cannot verify activation.
+- [ ] **Compatibility checks.** Extend the [integration catalog](tools/mod_integrations.py) to map reviewed inputs to consumers and focused tests. Reproduce the grooming mismatch on the original sources and cover the SaucedCarts repair hook as an external dependency. Compare against production checksum rules. A changed input must identify affected features and checks, a missing input must be reported separately, and a matching input must pass. Never rewrite approved values automatically.
+- [ ] **JVM test coverage.** Start with `CleanUIFoodAgeChecks` in [the Java runner](JavaPatches/build.py). Report each required check and its input or skip reason. Verify with and without `PZ_CLEANUI_SOURCE` that a final success marker cannot hide missing coverage. Preserve optional local runs and make incomplete coverage detectable by callers.
+
+## Follow-up checks
+
+- [ ] **Failure diagnostics.** Use the same feature names in the compatibility report and runtime diagnostics. Capture the first failure per feature and phase without retaining game objects. Test a changed source and a throwing observer. Preserve native results, disable only the affected integration and never retry an applied effect.
+- [ ] **Session state.** Exercise an interrupted vehicle door interaction followed by disconnect and reconnect. Verify that pending actor and vehicle references expire and that a fresh interaction still works. Use the existing session cleanup in `TagCustomizationClient` as a reference.
+- [ ] **Cart transitions.** Cover pickup, cancellation, delayed remote confirmation and recovery before isolating transition state from render data in `CartTransition.kt`. Preserve existing network and animation behavior. Check the affected JVM scenarios and use the selected-pack SP and Host scenarios for behavior that requires a live game.
+
+## Queue migration
+
+Keep one owner for shared queue code and automatic restoration. Repair the affected [queue fixtures](#build-checks) before extracting shared logic. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
+
+- [ ] **Queue boundaries.** Use a pending inventory repair as the first case. Trace resource checks in `ActionQueuePolicy`, preparation in `ActionQueueWorldScrap` and cleanup in `ActionQueueSettlement`. Identify any duplicated repair rules and consolidate them in the adapter. Keep outcome tracking shared and remove superseded branches when migrating callers. Verify move, cancellation, interrupted cleanup and independent follow-up work without granting new edit permissions.
+
 # Build checks
+
+- [ ] **Queue fixtures.** Share the minimum module loader setup needed by `test_action_queue_edit_ledger` and related fixtures. Load the real `ActionQueueTransfers` and `ActionQueueSharedTool` modules. Verify that the ledger assertions run and that missing required modules still fail.
 
 - [ ] Requalify the optional `QueueBindingCompiler` for the current Compat/Policy sources on B42.22.2. Their exact SHA inputs already differ from the approved compiler pins on unchanged HEAD, so the ordinary Lua fallback remains active; `QueueBindingCompilerChecks` also rejects an attempted current-source bind. Preserve that fallback and altered-source refusal until the native capture sites, complete lifecycle controls and serialization parity pass against the reviewed current code.
 
-- [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Run its queue-cancellation and editor-toggle checks with the installed game sources.
+- [ ] Repair the standalone `test_action_queue` controller fixture on B42.22.2. It reaches editor acknowledgement setup before initializing `isClient`. Then reconcile its fire cleanup expectation with the independent return path in `ActionQueueFire.skipUnavailableReturns`. Verify cancellation and editor toggles with game sources both with and without independent cleanup.
 
 - [ ] Diagnose the B42.22.2 installed-game Kahlua failure in `test_bulk_food`: cancelling an entirely waiting food batch behind a book is rejected by the controller on the pre-R08 baseline. Distinguish a changed fixture binding from a player-visible cancellation failure.
 
