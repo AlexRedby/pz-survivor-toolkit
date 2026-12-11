@@ -53,6 +53,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.128
 
+- Clear interrupted vehicle door animations on disconnect so a new session can start fresh.
+
 - Restore automatic equipment and borrowed tool returns after shaving and haircuts when automatic restoration is enabled.
 
 ### 0.2.127

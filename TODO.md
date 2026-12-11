@@ -8,7 +8,6 @@
 ## Follow-up checks
 
 - [ ] **Failure diagnostics.** Use the same feature names in the compatibility report and runtime diagnostics. Capture the first failure per feature and phase without retaining game objects. Test a changed source and a throwing observer. Preserve native results, disable only the affected integration and never retry an applied effect.
-- [ ] **Session state.** Exercise an interrupted vehicle door interaction followed by disconnect and reconnect. Verify that pending actor and vehicle references expire and that a fresh interaction still works. Use the existing session cleanup in `TagCustomizationClient` as a reference.
 - [ ] **Cart transitions.** Cover pickup, cancellation, delayed remote confirmation and recovery before isolating transition state from render data in `CartTransition.kt`. Preserve existing network and animation behavior. Check the affected JVM scenarios and use the selected-pack SP and Host scenarios for behavior that requires a live game.
 
 ## Queue migration

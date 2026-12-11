@@ -3,8 +3,10 @@ local function harness(path)
     local env=setmetatable({Events={OnClientCommand={Add=function(f)commands.client=f end},
         OnServerCommand={Add=function(f)commands.server=f end},OnTick={Add=function(f)ticks[#ticks+1]=f end}},
         PZSurvivorToolkit={}}, {__index=_G})
-    require=function()end
-    env.require=require
+    for _, name in ipairs({'OnDisconnect', 'OnMainMenuEnter', 'OnGameExit', 'OnGameStart'}) do
+        env.Events[name] = {Add = function(callback) commands[name] = callback end}
+    end
+    env.require=function()end
     return env,commands,ticks,function()local f=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/'..path));setfenv(f,env);return f()end
 end
 local now=1000
@@ -77,4 +79,24 @@ receive('stop',2);assert(#observed==2)
 receive('stop',1);receive('reach',1);assert(#observed==3,'stop exact episode and suppress replay after cleanup')
 receive('reach',2);now=13000;for _,tick in ipairs(cticks)do tick()end
 assert(#observed==5 and observed[5][3]=='stop','observer expiry clears presentation without server authority writes')
+-- A disconnect can prevent the local stop and leave the remote pose active.
+peer.localPlayer=true
+for _,event in ipairs({'OnDisconnect','OnMainMenuEnter','OnGameExit','OnGameStart'}) do
+    local before,seen=#sent,#observed
+    visual.stage(peer,car,'reach')
+    receive('reach',9)
+    assert(#sent==before+1 and #observed==seen+1)
+    assert(ccommands[event],event..' must release the current session')()
+    ccommands[event]()
+    visual.stage(peer,car,'opening')
+    receive('opening',9)
+    assert(#observed==seen+2 and observed[#observed][3]=='stop' and #sent==before+1,
+        'session cleanup must stop only the old remote pose, without sending to a new session')
+    visual.stage(peer,car,'reach')
+    assert(#sent==before+2 and sent[#sent].episode>sent[before+1].episode)
+    visual.stage(peer,car,'stop')
+    receive('reach',1)
+    assert(#observed==seen+3 and observed[#observed][3]=='reach','new peer episodes can restart at one')
+    receive('stop',1)
+end
 print('Vehicle door visual relay passed: sender identity, range, monotonic episodes, stage ownership, local exclusion and expiry.')

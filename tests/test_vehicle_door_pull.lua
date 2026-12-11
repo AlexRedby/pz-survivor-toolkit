@@ -28,6 +28,8 @@ ISEnterVehicle.waitToStart=function(self)
 end
 local starts,ticks={},{}
 Events={OnGameStart={Add=function(f)starts[#starts+1]=f end},OnTick={Add=function(f)ticks[#ticks+1]=f end}}
+local disconnect
+Events.OnDisconnect={Add=function(f) disconnect=f end}
 PZSurvivorToolkit={}
 ISTimedActionQueue={queues={}}
 function ISTimedActionQueue.getTimedActionQueue(actor)return ISTimedActionQueue.queues[actor]end
@@ -284,5 +286,15 @@ local a,c,d,e,close,q=exitFixture();e:start()
 assert(q.queue[2]==close and close.maxTime==0,'unrecognized native pair remains unchanged')
 print('Native post-exit close lifecycle passed: checked path insertion, facing, scoped skip, native paid effects and interruptions.')
 
+do
+    local a,car,door,open=fixture()
+    pending=true
+    assert(open:waitToStart() and active[a]==car)
+    local before=cancelCount
+    disconnect()
+    disconnect()
+    assert(not active[a] and cancelCount==before+1 and not door.open,
+        'disconnect must release the pull once without opening the door')
+end
 print('Vehicle door pull native lifecycle passed: exact pair ownership, native effects, transfer anchor, cancellation and split actors.')
 if TestCoverage then TestCoverage('source-contract','passed')end

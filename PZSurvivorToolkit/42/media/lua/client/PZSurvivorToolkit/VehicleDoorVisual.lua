@@ -28,6 +28,17 @@ local function stop(actor, state)
     incoming[actor] = nil
     observe(actor, state.vehicle, "stop")
 end
+-- A world can close without a final stop packet. Forget both directions
+-- before calling observers, retaining the local sequence across reconnects.
+local function resetSession()
+    local previous = incoming
+    outgoing, incoming, newest = {}, {}, {}
+    for actor, state in pairs(previous) do observe(actor, state.vehicle, "stop") end
+end
+if Events.OnDisconnect then Events.OnDisconnect.Add(resetSession) end
+if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(resetSession) end
+if Events.OnGameExit then Events.OnGameExit.Add(resetSession) end
+if Events.OnGameStart then Events.OnGameStart.Add(resetSession) end
 Events.OnServerCommand.Add(function(mod, command, args)
     if mod ~= module or command ~= "Stage" or type(args) ~= "table"
         or not integer(args.actor) or not integer(args.vehicle) or not integer(args.episode) then return end

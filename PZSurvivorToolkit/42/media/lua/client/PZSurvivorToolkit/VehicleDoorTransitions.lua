@@ -58,10 +58,10 @@ local function visualStage(state, stage)
     if visual then visual.stage(state.character, state.vehicle, stage) end
 end
 
-local function cancelPull(state)
+local function cancelPull(state, leavingWorld)
     if not state or pulls[state.character] ~= state then return end
     pulls[state.character] = nil
-    visualStage(state, "stop")
+    if not leavingWorld then visualStage(state, "stop") end
     if type(toolkitDoorPullCancel) == "function" then
         pcall(toolkitDoorPullCancel, state.character, state.vehicle)
     end
@@ -388,9 +388,16 @@ local function installExitClose()
     end
 end
 
-local function install()
+local function releaseSession()
     for _, state in pairs(exitCloses) do releaseExitClose(state) end
-    for _, state in pairs(pulls) do cancelPull(state) end
+    for _, state in pairs(pulls) do cancelPull(state, true) end
+end
+if Events.OnDisconnect then Events.OnDisconnect.Add(releaseSession) end
+if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(releaseSession) end
+if Events.OnGameExit then Events.OnGameExit.Add(releaseSession) end
+
+local function install()
+    releaseSession()
     installPull()
     installTransferWait(ISEnterVehicle, true)
     installTransferWait(ISExitVehicle, false)
