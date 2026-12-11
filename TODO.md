@@ -8,8 +8,6 @@
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
 
-- [ ] Run `mod-tool-restoration` with `repair_pending_edits` on the full selected pack in SP and menu Host. Verify pending edits, payment and depletion, interruption after pickup, explicit transfer and independent follow-up work. Require matching inventory and authority evidence before closing the repair check.
-
 # Next queue deliveries
 
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one non-depleting donor. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
