@@ -117,6 +117,33 @@ $explicit=& {{ . {ps(LAUNCHER)} -SourceProfile {ps(self.base / 'source')} -Sessi
         self.assertEqual(Path(by_key["Game", "physics"]), self.base / "game/PZBullet64.dll")
         self.assertEqual(Path(by_key["ProfileAndLogs", "cache"]), self.base / "cache")
 
+    def test_content_fingerprints_follow_bytes_and_paths_but_not_timestamps_or_roots(self):
+        first=self.base/'first'; second=self.base/'second'
+        for directory in (first,second):
+            (directory/'42/media/lua').mkdir(parents=True)
+            (directory/'42/mod.info').write_text('id=Selected\nversion=1\n')
+            (directory/'42/media/lua/mod.lua').write_text('same bytes')
+        result=self.powershell(f"""
+function Snapshot($Root) {{
+ $r=[pscustomobject]@{{Ids=@('Selected');Sources=@([pscustomobject]@{{Id='Selected';Kind='Workshop';WorkshopId='123';Root=$Root}})}}
+ Get-TrialPackContent $r
+}}
+$a=Snapshot {ps(first)}; $b=Snapshot {ps(second)}
+[IO.File]::WriteAllText({ps(second/'42/media/lua/mod.lua')},'changed bytes')
+$c=Snapshot {ps(second)}
+[IO.File]::Move({ps(second/'42/media/lua/mod.lua')},{ps(second/'42/media/lua/renamed.lua')})
+$d=Snapshot {ps(second)}
+@{{First=$a;Copied=$b;Changed=$c;Renamed=$d}} | ConvertTo-Json -Depth 9
+""")
+        self.assertEqual(result['First']['sha256'],result['Copied']['sha256'])
+        self.assertNotEqual(result['Copied']['sha256'],result['Changed']['sha256'])
+        self.assertNotEqual(result['Changed']['sha256'],result['Renamed']['sha256'])
+        self.assertNotIn(str(self.base),json.dumps(result))
+        source=LAUNCHER.read_text()
+        self.assertIn('$contentBefore = Get-TrialPackContent $resolved',source)
+        self.assertIn('$plan.Pack.ContentAfter = Get-TrialPackContent $resolved',source)
+        self.assertLess(source.index('$contentBefore = Get-TrialPackContent'),source.index('$capture = Start-TrialProcess'))
+
     def test_optimized_and_control_share_base_settings_and_profile(self):
         path = self.config()
         result = self.powershell(f"""
@@ -177,6 +204,19 @@ $b=New-TrialPlan {ps(self.base / 'Game')} {ps(self.base / 'Trial Profile')} Cont
     def test_windows_ready_requires_actual_tile_batch_gate(self):
         text = self.readiness_text().replace('tileBatch=true', 'tileBatch=false')
         self.assertFalse(self.powershell(f"Get-TrialReadiness {ps(text)} | ConvertTo-Json -Depth 5")['Ready'])
+
+    def test_private_mod_fingerprint_follows_the_playable_copy(self):
+        target = self.base / 'cache/mods/MyMod'
+        target.mkdir(parents=True)
+        (target / 'mod.info').write_text('v1')
+        result = self.powershell(f"""
+$r=[pscustomobject]@{{Ids=@('MyMod');Sources=@([pscustomobject]@{{Id='MyMod';Kind='Package';WorkshopId=$null;Root='absent'}})}}
+$a=Get-TrialPackContent $r {ps(self.base/'cache')}
+[IO.File]::WriteAllText({ps(target/'mod.info')},'v2')
+$b=Get-TrialPackContent $r {ps(self.base/'cache')}
+@{{Before=$a.sha256;After=$b.sha256}} | ConvertTo-Json
+""")
+        self.assertNotEqual(result['Before'], result['After'])
 
     def test_extracts_only_manifest_files_and_rejects_extra_overlay_content(self):
         archive, manifest = self.candidate({"pzopt/Uninstall.ps1": b"do not execute", "media/lua/foreign.lua": b"no"})

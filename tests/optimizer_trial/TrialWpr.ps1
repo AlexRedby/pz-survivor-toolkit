@@ -94,7 +94,7 @@ function Initialize-TrialWprOwnedCapture([string]$Directory,$Process,$Plan) {
         processStartUtc=$Plan.ProcessStartUtc;toolSelection=$null;tool=$null;status='Requested';reason=$null;requestedUtc=[DateTime]::UtcNow.ToString('o');
         startRequestedUtc=$null;startedUtc=$null;stopRequestedUtc=$null;stoppedUtc=$null;helperPid=$null;helperStartUtc=$null;
         profiles=@('PZTrial.light');loggingMode='File';traceFile='drive.etl';traceBytes=$null;traceSha256=$null;headerValidated=$false;
-        limitations='System-wide ETW with file-writing overhead. Sampled CPU/ReadyThread stacks only; no CSwitch/IO/graphics stacks or heap/allocation profile. Lower volume is a candidate, not a measured overhead claim. Lost-event evidence remains raw/localized; zero loss is not inferred.'}
+        limitations='System-wide ETW with file-writing overhead. Sampled CPU stacks only; ReadyThread events retain scheduling edges/waker IDs without wake-up stacks; no CSwitch/IO/graphics stacks or heap/allocation profile. Lower volume is a candidate, not a measured overhead claim. Lost-event evidence remains raw/localized; zero loss is not inferred.'}
     $context=[pscustomobject]@{Directory=$run;CaptureId=$captureId;InstanceName=$status.instanceName;TargetPid=$Process.Id;
         ProcessStartUtc=$Plan.ProcessStartUtc;ExpectedExecutable=$Plan.Java;TargetProcess=$Process;StatusPath=(Join-Path $run 'wpr-status.json');
         Status=$status;LocalFailure=$null;Worker=$null;WorkerStartUtc=$null;StartSent=$false;StopSent=$false}

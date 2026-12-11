@@ -3,7 +3,7 @@ param([string]$ControlCapture, [string]$OptimizedCapture, [string]$PackageRoot,
       [ValidateSet('Auto','Comparison','Control','Optimized')][string]$RunMode = 'Auto')
 
 $script:TrialCollectorPath = $PSCommandPath
-$script:TrialCollectorRevision = '3.6'
+$script:TrialCollectorRevision = '3.7'
 
 # This collector reads receipts only. It never starts or stops a game process.
 function Assert-TrialResultPath([string]$Path) {
@@ -31,6 +31,63 @@ function Read-TrialResultJson([string]$Path) {
 function Get-TrialResultProperty($Object, [string]$Name) {
     if ($null -ne $Object -and $Object.PSObject.Properties[$Name]) { return $Object.PSObject.Properties[$Name].Value }
     return $null
+}
+
+function Get-TrialRunModContent($Receipt) {
+    $result=[pscustomobject]@{status='Legacy';reason='ContentFingerprintsUnavailable';sha256=$null;manifestSha256=$null;sources=@()}
+    $policy=Get-TrialResultProperty $Receipt 'modContentPolicy'
+    if (-not $policy) { return $result }
+    $result.status='Incomplete'
+    try {
+        if ($policy -cne 'BeforeAfterSha256V1') { throw 'UnsupportedModContentPolicy' }
+        $pack=Get-TrialResultProperty $Receipt 'Pack'
+        $manifest=[string](Get-TrialResultProperty $pack 'ManifestSha256')
+        if ($manifest -cnotmatch '^[a-f0-9]{64}$') { throw 'MissingPackManifestFingerprint' }
+        $before=Get-TrialResultProperty $pack 'ContentBefore'
+        $after=Get-TrialResultProperty $pack 'ContentAfter'
+        foreach ($snapshot in @($before,$after)) {
+            if ((Get-TrialResultProperty $snapshot 'format') -ne 1 -or
+                (Get-TrialResultProperty $snapshot 'status') -cne 'Complete' -or
+                [string](Get-TrialResultProperty $snapshot 'sha256') -cnotmatch '^[a-f0-9]{64}$' -or
+                -not @(Get-TrialResultProperty $snapshot 'sources').Count) { throw 'MissingOrInvalidModContentSnapshot' }
+        }
+        if ($before.sha256 -cne $after.sha256) { throw 'ModContentsChangedDuringRun' }
+        $result.sha256=$before.sha256; $result.manifestSha256=$manifest; $result.sources=@($before.sources)
+        $result.status='Complete'; $result.reason=$null
+    } catch { $result.reason=$_.Exception.Message }
+    return $result
+}
+
+function Compare-TrialWorldInput($Runs) {
+    $result = [pscustomobject]@{status='Unknown';equivalent=$false;reason='Starting world is unverified.'}
+    if ($Runs.Count -ne 2) { $result.status='NotApplicable'; $result.reason='Only one run was collected.'; return $result }
+    $a = $Runs[0].worldInput
+    $b = $Runs[1].worldInput
+    if (-not $a -or -not $b) { return $result }
+    if ($a.kind -ceq 'Multiplayer' -and $b.kind -ceq 'Multiplayer') {
+        $result.reason='Server world state is outside the launcher.'
+    } elseif ($a.kind -cne 'Clone' -or $b.kind -cne 'Clone') {
+        $result.status='Mismatch'; $result.reason='No common starter. Use Start-control.cmd -PrepareWorld before a paired SP test.'
+    } elseif ($a.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $a.sha256 -cne $b.sha256) {
+        $result.status='Mismatch'; $result.reason='The starter fingerprints differ or are invalid.'
+    } else {
+        $result.status='Matches'; $result.equivalent=$true; $result.reason=$null
+    }
+    return $result
+}
+
+function Compare-TrialModContent($Runs) {
+    $result=[pscustomobject]@{status='Unknown';equivalent=$false;reason='Content fingerprints unavailable for a legacy run.'}
+    if ($Runs.Count -ne 2) { $result.status='NotApplicable'; $result.reason='Only one run was collected.'; return $result }
+    if (@($Runs | Where-Object { $_.modContent.status -eq 'Incomplete' }).Count) {
+        $result.status='Incomplete'; $result.reason='A run has missing, changed or invalid required mod content evidence.'
+    } elseif (@($Runs | Where-Object { $_.modContent.status -eq 'Legacy' }).Count) {
+        return $result
+    } elseif ($Runs[0].modContent.sha256 -cne $Runs[1].modContent.sha256 -or
+              $Runs[0].modContent.manifestSha256 -cne $Runs[1].modContent.manifestSha256) {
+        $result.status='Mismatch'; $result.reason='Control and Optimized used different selected mod contents or pack manifests.'
+    } else { $result.status='Matches'; $result.equivalent=$true; $result.reason=$null }
+    return $result
 }
 
 function ConvertTo-TrialResultUtc($Value) {
@@ -485,7 +542,7 @@ function New-TrialResultsBundle {
         [IO.Directory]::CreateDirectory($stage) | Out-Null
         for ($index = 0; $index -lt $selected.Count; $index++) {
             $mode = $selected[$index].Mode
-            Write-Progress -Activity 'Collecting driving diagnostics' -Status ($mode + ': validating and copying JFR, frames and WPR; large ETL files can take several minutes') -PercentComplete ([int](80 * $index / $selected.Count))
+            Write-Progress -Activity 'Collecting driving diagnostics' -Status ($mode + ': validating JFR, frames and optional WPR') -PercentComplete ([int](80 * $index / $selected.Count))
             $run = $selected[$index]; $receipt = $run.Receipt; $issues = @(); $included = @(); $diagnostic=$null
             $relativeFiles = @('launch.json', 'diagnostics.json', 'telemetry.jsonl', 'hardware.json', 'game-options.ini', 'session-console.txt', 'stdout.txt', 'stderr.txt')
             foreach ($relative in $relativeFiles) {
@@ -560,8 +617,23 @@ function New-TrialResultsBundle {
                     $comparisonWarnings += ($mode+' saved target settings are mismatched/unknown; inspect capture-readiness.json and the between-run settings comparison. No specific FPS limit is required. Live gameplay settings are not proven.')
                 }
             }
+            if ($diagnosticVersion -ge 4 -and ((Get-TrialResultProperty $diagnostic 'capturePolicy') -cne 'JfrCapFrameXWithOptionalWprV1' -or (Get-TrialResultProperty $diagnostic 'wprRequested') -isnot [bool])) { $issues += 'Invalid optional WPR capture policy' }
+            $wprRequested = $diagnosticVersion -lt 4 -or (Get-TrialResultProperty $diagnostic 'wprRequested') -eq $true
             $wprSummary=[pscustomobject]@{status='NotRequested'; receiptFile=$null; statusFile=$null; file=$null; sha256=$null; bytes=$null; verified=$false; verification='Header receipt, file bytes and SHA256 integrity only; captureCoverage is checked separately.'; captureCoverage='Unknown'; reason=$null; saveFailure=$null; cleanupState='Unknown'; profileState='Unknown'; profileSha256=$null; observedTempBytes=$null; temporaryFiles=@(); unverifiedFiles=@()}
-            if ($diagnosticVersion -ge 3 -or (Test-Path -LiteralPath (Join-Path $run.Directory 'wpr-capture.json') -PathType Leaf)) {
+            if ($diagnosticVersion -ge 4 -and -not $wprRequested) {
+                try {
+                    $disabledWpr=Read-TrialResultJson (Join-Path $run.Directory 'wpr-capture.json')
+                    $disabledReceipt=Get-TrialResultProperty $disabledWpr 'receipt'
+                    if ((Get-TrialResultProperty $diagnostic 'wprStatus') -cne 'NotRequested' -or
+                        (Get-TrialResultProperty $diagnostic 'extendedStatus') -cne 'NotRequested' -or
+                        (Get-TrialResultProperty $disabledWpr 'relativeDirectory') -or
+                        (Get-TrialResultProperty $disabledReceipt 'status') -cne 'NotRequested' -or
+                        (Get-TrialResultProperty $disabledReceipt 'reason') -cnotin @('LightweightDefault','ExplicitlyDisabled')) { throw 'Unexpected WPR evidence for lightweight capture' }
+                    $wprSummary.reason=$disabledReceipt.reason
+                    $wprSummary.receiptFile=$artifactReferences['wpr-capture.json']
+                } catch { $issues += 'Lightweight capture lacks a matching NotRequested WPR receipt' }
+            }
+            if ($wprRequested -and ($diagnosticVersion -ge 3 -or (Test-Path -LiteralPath (Join-Path $run.Directory 'wpr-capture.json') -PathType Leaf))) {
                 if ($diagnosticVersion -ge 3) {
                     if ((Get-TrialResultProperty $diagnostic 'extendedStatus') -cne 'Complete') { $issues += 'Extended diagnostics did not complete' }
                     if ((Get-TrialResultProperty $diagnostic 'wprStatus') -cne 'Complete') { $issues += 'WPR diagnostics did not complete' }
@@ -597,6 +669,8 @@ function New-TrialResultsBundle {
                 }
                 if (-not $wprSummary.verified -and -not $wpr.issues.Count) { $issues += 'WPR trace was not verified' }
             }
+            $modContent=Get-TrialRunModContent $receipt
+            if ($modContent.status -eq 'Incomplete') { $issues += ('Selected mod content evidence: '+$modContent.reason) }
             $exitCode = Get-TrialResultProperty $receipt 'JavaExitCode'
             if ($null -eq $exitCode -or $exitCode -ne 0) { $issues += 'Game exit was not successful' }
             if ((Get-TrialResultProperty $receipt 'Activation') -notin @('Verified', 'ControlVerified')) { $issues += 'Full-pack activation was not verified' }
@@ -649,7 +723,7 @@ function New-TrialResultsBundle {
                 Copy-TrialResultFile $capture.Path $captureDestination
                 if ((Get-FileHash -LiteralPath $captureDestination -Algorithm SHA256).Hash.ToLowerInvariant() -cne $capture.Sha256) { throw "$mode CapFrameX file changed during collection; close its editor and collect again." }
             } else { $issues += 'CapFrameX capture explicitly unavailable' }
-            $runSummaries += [pscustomobject]@{ mode = $mode; runId = $run.Name; processStartUtc = (Get-TrialResultProperty $receipt 'ProcessStartUtc'); status = $(if ($issues.Count) { 'Incomplete' } else { 'Complete' }); issues = @($issues); files = @($included); diagnosticArtifacts=[pscustomobject]$artifactReferences; wpr=$wprSummary; gameContext=$gameContext; capFrameX = [pscustomobject]@{ file = $captureRelative; originalBasename = $capture.OriginalBasename; sha256 = $capture.Sha256; csvFile = $csvRelative; csvSha256 = $capture.CsvSha256; assignment = $assignment; unverifiedFiles = @($unverifiedFiles); sensorCoverageFile=$artifactReferences['sensor-coverage.json'] } }
+            $runSummaries += [pscustomobject]@{ mode = $mode; runId = $run.Name; processStartUtc = (Get-TrialResultProperty $receipt 'ProcessStartUtc'); status = $(if ($issues.Count) { 'Incomplete' } else { 'Complete' }); issues = @($issues); files = @($included); diagnosticArtifacts=[pscustomobject]$artifactReferences; wpr=$wprSummary; wprRequested=$(if ($diagnosticVersion -ge 3) { [bool]$wprRequested } else { $null }); modContent=$modContent; worldInput=(Get-TrialResultProperty $receipt 'WorldInput'); gameContext=$gameContext; capFrameX = [pscustomobject]@{ file = $captureRelative; originalBasename = $capture.OriginalBasename; sha256 = $capture.Sha256; csvFile = $csvRelative; csvSha256 = $capture.CsvSha256; assignment = $assignment; unverifiedFiles = @($unverifiedFiles); sensorCoverageFile=$artifactReferences['sensor-coverage.json'] } }
         }
         $settingsComparison=[pscustomobject]@{status='Unknown'; differences=@(); reason='Saved capture readiness snapshots unavailable.'}
         if ($scope -eq 'SingleRun') {
@@ -664,6 +738,18 @@ function New-TrialResultsBundle {
             } catch { $settingsComparison.reason='Saved option comparison unavailable; preserve and inspect capture-readiness.json.' }
         }
         if ($scope -eq 'Comparison' -and $settingsComparison.status -ne 'Matches') { $comparisonWarnings += ('Control/Optimized saved game settings comparison: '+$settingsComparison.status+'. '+$settingsComparison.reason) }
+        $worldComparison=Compare-TrialWorldInput $runSummaries
+        if ($scope -eq 'Comparison' -and -not $worldComparison.equivalent -and $worldComparison.status -eq 'Mismatch') { $comparisonWarnings += $worldComparison.reason }
+        $modContentComparison=Compare-TrialModContent $runSummaries
+        if ($scope -eq 'Comparison' -and -not $modContentComparison.equivalent) { $comparisonWarnings += ('Control/Optimized selected mod contents are not established equivalent: '+$modContentComparison.reason) }
+        $capturePolicyComparison=[pscustomobject]@{status='Unknown';equivalent=$false;reason='Capture policy unavailable for a legacy run.'}
+        if ($scope -eq 'SingleRun') { $capturePolicyComparison.status='NotApplicable'; $capturePolicyComparison.reason='Only one run was collected.' }
+        elseif ($null -ne $runSummaries[0].wprRequested -and $null -ne $runSummaries[1].wprRequested) {
+            if ($runSummaries[0].wprRequested -ne $runSummaries[1].wprRequested) {
+                $capturePolicyComparison.status='Mismatch'; $capturePolicyComparison.reason='WPR was requested for only one run; recording overhead differs.'
+                $comparisonWarnings += $capturePolicyComparison.reason
+            } else { $capturePolicyComparison.status='Matches'; $capturePolicyComparison.equivalent=$true; $capturePolicyComparison.reason=$null }
+        }
         $manifestName = if (Test-Path -LiteralPath (Join-Path $root 'current-trial-manifest.json') -PathType Leaf) { 'current-trial-manifest.json' } else { 'candidate-manifest.json' }
         foreach ($name in @('pack-manifest.json', 'build-receipt.json', $manifestName, 'verification.txt')) {
             $source = Join-Path $root $name
@@ -674,13 +760,13 @@ function New-TrialResultsBundle {
         $profileSource=Join-Path $root 'PZTrial.wprp'
         if (Test-Path -LiteralPath $profileSource -PathType Leaf) { Copy-TrialResultFile $profileSource (Join-Path $stage 'PZTrial.wprp') }
         $status = 'Complete'
-        if ($missingPackage.Count -or @($runSummaries | Where-Object { $_.status -ne 'Complete' }).Count) { $status = 'Incomplete' }
+        if ($worldComparison.status -eq 'Mismatch' -or $capturePolicyComparison.status -eq 'Mismatch' -or $modContentComparison.status -in @('Mismatch','Incomplete') -or $missingPackage.Count -or @($runSummaries | Where-Object { $_.status -ne 'Complete' }).Count) { $status = 'Incomplete' }
         $collector = [pscustomobject]@{revision=$script:TrialCollectorRevision; scriptFile='Collect-TrialResults.ps1'; sha256=(Get-FileHash -LiteralPath (Assert-TrialResultPath $script:TrialCollectorPath) -Algorithm SHA256).Hash.ToLowerInvariant()}
-        $summary = [pscustomobject]@{ format = 1; scope=$scope; requestedMode=$RunMode; includedModes=@($includedModes); missingModes=@($missingModes); collector=$collector; createdUtc = [DateTime]::UtcNow.ToString('o'); status = $status; runs = $runSummaries; missingPackageFiles = @($missingPackage); settingsComparison=$settingsComparison; comparisonWarnings=@($comparisonWarnings); captureAlignment = 'CapFrameX assignments and saved options are recorded per run; live settings, capture timing and gameplay/route equivalence require analysis. WPR uses file mode with recording overhead; zero lost events are not inferred.' }
+        $summary = [pscustomobject]@{ format = 1; scope=$scope; requestedMode=$RunMode; includedModes=@($includedModes); missingModes=@($missingModes); collector=$collector; createdUtc = [DateTime]::UtcNow.ToString('o'); status = $status; runs = $runSummaries; missingPackageFiles = @($missingPackage); settingsComparison=$settingsComparison; worldComparison=$worldComparison; modContentComparison=$modContentComparison; capturePolicyComparison=$capturePolicyComparison; comparisonWarnings=@($comparisonWarnings); captureAlignment = 'CapFrameX assignments and saved options are recorded per run; live settings, capture timing and gameplay/route equivalence require analysis. When requested, WPR uses file mode with recording overhead; zero lost events are not inferred. Mod content equivalence requires matching per-run fingerprints; legacy runs remain Unknown.' }
         [IO.File]::WriteAllText((Join-Path $stage 'comparison.json'), ($summary | ConvertTo-Json -Depth 16), $utf8)
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         # CreateFromDirectory uses CreateNew: never replace an existing archive.
-        Write-Progress -Activity 'Collecting driving diagnostics' -Status 'Compressing the result ZIP, including drive.etl; please wait' -PercentComplete 85
+        Write-Progress -Activity 'Collecting driving diagnostics' -Status 'Compressing the result ZIP...' -PercentComplete 85
         [IO.Compression.ZipFile]::CreateFromDirectory($stage, $archive)
         return [pscustomobject]@{ Path = $archive; Summary = $summary }
     } finally {

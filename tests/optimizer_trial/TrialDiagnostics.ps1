@@ -148,14 +148,15 @@ function Send-TrialCaptureSignal([string]$Stage) {
 }
 
 function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds = 120, [int]$DelaySeconds = 1,
-                                 $FrameClient = $null, [int]$FrameSeconds = 90, [switch]$SkipWpr) {
+                                 $FrameClient = $null, [int]$FrameSeconds = 90, [switch]$EnableWpr, [switch]$SkipWpr) {
+    $useWpr = $EnableWpr -and -not $SkipWpr
     $root=$Plan.Logs.Directory
     $sessionType=[string](Get-TrialFrameProperty $Plan 'Session' 'SinglePlayer')
     $statusPath=Join-Path $root 'diagnostics.json'
     Assert-NoReparsePoint $root
     if (Test-Path -LiteralPath $statusPath) { throw 'This run already has diagnostics; do not overwrite an earlier capture.' }
     $identityUtc=[DateTime]::Parse($Plan.ProcessStartUtc).ToUniversalTime()
-    $status=[ordered]@{format=1; diagnosticsVersion=3; extendedStatus='Preparing'; mode=$Plan.Mode; targetPid=$Process.Id; processStartUtc=$Plan.ProcessStartUtc; status='Preparing'; jfrFile='JFR/drive.jfr'; durationSeconds=$DurationSeconds; delaySeconds=$DelaySeconds; capFrameXSeconds=$FrameSeconds; startedUtc=$null; finishedUtc=$null; samples=0; unavailableCounters=@{}; error=$null}
+    $status=[ordered]@{format=1; diagnosticsVersion=4;capturePolicy='JfrCapFrameXWithOptionalWprV1';wprRequested=[bool]$useWpr; extendedStatus='Preparing'; mode=$Plan.Mode; targetPid=$Process.Id; processStartUtc=$Plan.ProcessStartUtc; status='Preparing'; jfrFile='JFR/drive.jfr'; durationSeconds=$DurationSeconds; delaySeconds=$DelaySeconds; capFrameXSeconds=$FrameSeconds; startedUtc=$null; finishedUtc=$null; samples=0; unavailableCounters=@{}; error=$null}
     Write-TrialDiagnosticJson $statusPath $status
     $writer=$null; $wpr=$null
     $frameStatus=[ordered]@{format=1;status='Preparing';mode=$Plan.Mode;targetPid=$Process.Id;triggeredUtc=$null;request=$null;result=$null;error=$null}
@@ -165,14 +166,15 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         if (-not $FrameClient) { throw 'CapFrameX preflight is required before automatic capture.' }
         $status['capFrameXVersion']=$FrameClient.Version
         $null=Assert-JfrTargetProcess $Process $Plan.Java $identityUtc
-        Write-Host 'Preparing diagnostics: one-time hardware/JVM snapshot, then WPR helper. No capture has started.'
+        Write-Host 'Preparing diagnostics: one-time hardware/JVM snapshot. WPR requires -EnableWpr; no capture has started.'
         Write-TrialDiagnosticJson (Join-Path $root 'hardware.json') (Get-TrialHardware)
         Save-TrialJvmSnapshot $Tools $Process $Plan (Join-Path $root 'JVM')
         $nativeTelemetryIssue=Initialize-TrialNativeTelemetry
         $nvidiaTool=Get-TrialNvidiaTool
-        $status['telemetryPolicy']=[ordered]@{format=2;timedCimQueries=$false;nativeApiIssue=$nativeTelemetryIssue;nvidiaMinimumIntervalSeconds=5;disableAfterCostMs=250;perCoreAndGpuEngines='WPR and CapFrameX; no CIM polling'}
-        if ($SkipWpr) {
-            $wpr=[pscustomobject]@{Directory=$null;Status=[pscustomobject]@{status='Unavailable';reason='ExplicitlyDisabled'}}
+        $status['telemetryPolicy']=[ordered]@{format=2;timedCimQueries=$false;nativeApiIssue=$nativeTelemetryIssue;nvidiaMinimumIntervalSeconds=5;disableAfterCostMs=250;perCoreAndGpuEngines='CapFrameX and optional WPR; no CIM polling'}
+        if (-not $useWpr) {
+            $reason = if ($SkipWpr) { 'ExplicitlyDisabled' } else { 'LightweightDefault' }
+            $wpr=[pscustomobject]@{Directory=$null;Status=[pscustomobject]@{status='NotRequested';reason=$reason}}
         } else {
             $wpr=[pscustomobject]@{Directory=$null;IntegrationSynthetic=$true;Status=[pscustomobject]@{status='Unavailable';reason='PreparationFailed';targetPid=$Process.Id;processStartUtc=$Plan.ProcessStartUtc}}
             try {
@@ -187,7 +189,8 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
             }
         }
         Invoke-TrialOptionalWprOperation $wpr 'Receipt' $root
-        Write-Host ('WPR preparation: ' + $wpr.Status.status + '. Only the recorder helper requests elevation.')
+        if ($useWpr) { Write-Host ('WPR preparation: ' + $wpr.Status.status + '. Only the recorder helper requests elevation.') }
+        else { Write-Host 'Lightweight capture: JFR + CapFrameX. WPR is NotRequested; no recorder helper or elevation.' }
         $options=Join-Path $Plan.Cache 'options.ini'
         Assert-NoReparsePoint $options
         $readiness=Get-TrialCaptureReadiness $FrameClient $options
@@ -198,7 +201,8 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         Write-TrialDiagnosticJson $statusPath $status
         Write-Host ''
         Write-Host 'READY FOR CAPTURE. In the game, press Ctrl+Shift+F8 once when ready to drive.'
-        Write-Host 'JFR, CapFrameX and available WPR will start automatically. A high tone means START DRIVING.'
+        if ($useWpr) { Write-Host 'JFR, CapFrameX and available WPR will start automatically. A high tone means START DRIVING.' }
+        else { Write-Host 'JFR and CapFrameX will start automatically. A high tone means START DRIVING.' }
         $trigger=Wait-TrialCaptureHotkey $Process $Plan.Java $identityUtc
         $frameStatus.triggeredUtc=$trigger.Utc
         $status['triggeredUtc']=$trigger.Utc
@@ -210,7 +214,7 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         Write-TrialDiagnosticJson (Join-Path $root 'capture-readiness.json') $readiness
         Write-TrialCaptureReadiness $readiness
         $null=Assert-JfrTargetProcess $Process $Plan.Java $identityUtc
-        if (-not $SkipWpr) { Invoke-TrialOptionalWprOperation $wpr 'Start' $root }
+        if ($useWpr) { Invoke-TrialOptionalWprOperation $wpr 'Start' $root }
         Invoke-TrialOptionalWprOperation $wpr 'Receipt' $root
         $name='PZTrial_'+$Plan.Mode+'_'+[Guid]::NewGuid().ToString('N')
         $capture=Start-JfrDrivingCapture $Tools.Jcmd $Process.Id (Join-Path $root 'JFR') $name $DurationSeconds $DelaySeconds -TargetProcess $Process -ExpectedExecutablePath $Plan.Java -ExpectedStartUtc $identityUtc
@@ -284,12 +288,12 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
             $sensorCoverage=Get-TrialRecordedSensors $frameStatus.result.Json
             Write-TrialDiagnosticJson (Join-Path $root 'sensor-coverage.json') $sensorCoverage
         }
-        if (-not $SkipWpr) {
+        if ($useWpr) {
             Write-Host 'Frames and JFR saved. Finishing the owned WPR trace; keep this window open.'
             Invoke-TrialOptionalWprOperation $wpr 'Complete' $root
         }
         Invoke-TrialOptionalWprOperation $wpr 'Receipt' $root
-        $status.extendedStatus='Partial'
+        $status.extendedStatus=if ($useWpr) { 'Partial' } else { 'NotRequested' }
         if ($wpr.Status.status -eq 'Complete') { $status.extendedStatus='Complete' }
         $status['wprStatus']=$wpr.Status.status
         $status.status='Complete'; $status.finishedUtc=[DateTime]::UtcNow.ToString('o')
@@ -305,11 +309,11 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         if ($null -ne $writer) { $writer.Dispose() }
         if ($null -ne $wpr) {
             try {
-                if (-not $SkipWpr) { Invoke-TrialOptionalWprOperation $wpr 'Stop' $root }
+                if ($useWpr) { Invoke-TrialOptionalWprOperation $wpr 'Stop' $root }
                 Invoke-TrialOptionalWprOperation $wpr 'Receipt' $root
                 $status['wprStatus']=$wpr.Status.status
                 $status['wprIntegrationFailures']=@(Get-TrialWprIntegrationFailures $wpr)
-                if ($status.status -eq 'Complete' -and $wpr.Status.status -ne 'Complete') { $status.extendedStatus='Partial' }
+                if ($useWpr -and $status.status -eq 'Complete' -and $wpr.Status.status -ne 'Complete') { $status.extendedStatus='Partial' }
             } catch {
                 $status['wprStatus']='Incomplete'; $status['wprIntegrationFailures']=@('Finalization')
                 if ($status.status -eq 'Complete') { $status.extendedStatus='Partial' }
@@ -321,8 +325,8 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
     }
     if ($status.status -eq 'Complete') {
         Send-TrialCaptureSignal 'Complete'
-        Write-Host ('DIAGNOSTICS DONE. Frames/JFR saved; WPR: ' + $wpr.Status.status + '. Exit normally, then run Collect-results.cmd after both modes.')
-        if ($status.extendedStatus -ne 'Complete') { Write-Warning 'WPR evidence is partial/unavailable. Keep this run; do not repeat before analysis.' }
+        Write-Host ('DIAGNOSTICS DONE. Frames/JFR saved; WPR: ' + $wpr.Status.status + '. Exit normally, then run Collect-results.cmd. A single Optimized run can be collected.')
+        if ($useWpr -and $status.extendedStatus -ne 'Complete') { Write-Warning 'WPR evidence is partial/unavailable. Keep this run; do not repeat before analysis.' }
     }
     return [pscustomobject]$status
 }

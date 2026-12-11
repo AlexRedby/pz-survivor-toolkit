@@ -36,6 +36,11 @@ local function collectSample()
         "loadedZombieCount=" .. tostring(cell:getZombieList():size()),
         "paused=" .. tostring(isGamePaused()),
     }
+    local climate = getClimateManager and getClimateManager()
+    if climate then
+        fields[#fields + 1] = "fog=" .. string.format("%.3f", climate:getFogIntensity())
+        fields[#fields + 1] = "precipitation=" .. string.format("%.3f", climate:getPrecipitationIntensity())
+    end
     if vehicle then
         fields[#fields + 1] = "speedKmh=" .. string.format("%.3f", vehicle:getCurrentSpeedKmHour())
         local script = vehicle:getScriptName()
