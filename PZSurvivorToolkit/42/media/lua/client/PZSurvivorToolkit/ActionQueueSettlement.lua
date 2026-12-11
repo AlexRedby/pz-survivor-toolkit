@@ -412,8 +412,14 @@ function Settlement.cleanupAfter(action, prerequisites)
     return true
 end
 
-function Settlement.cleanup(action, prerequisite)
-    return Settlement.cleanupAfter(action, {prerequisite})
+function Settlement.cleanup(action, prerequisite, retainMask)
+    if not Settlement.cleanupAfter(action, {prerequisite}) then return false end
+    if retainMask and action.Type == "ISWearClothing" and executionProof
+        and executionProof.closure(retainMask, "BulkFood.lua") then
+        local record = operation(action.character, action.toolkitQueueOperation)
+        record.actions[action].retainMask = retainMask
+    end
+    return true
 end
 
 local function requiredCleanup(action, expanding)
@@ -4760,13 +4766,33 @@ function Settlement.finish(queue, request, discard)
     -- The current native step or its Host transaction has already settled.
     -- An explicit group cancellation retires only this group's waiting rows.
     -- Leave the paid pickups, equipment and outputs at their actual endpoints.
+    -- Only the meal's original mask may survive an admitted cancellation.
+    local drain, retained = cancellation(queue)
+    if drain and drain.request == request then
+        for i = 2, last do
+            local member = queue.queue[i]
+            local step = record.actions[member]
+            if step and step.retainMask then
+                local ok, keep = pcall(function()
+                    return step.retainMask(member, current, queue) and requiredCleanup(member)
+                end)
+                if ok and keep then retained = member end
+                break
+            end
+        end
+    end
     for i = last, 2, -1 do
-        local member = table.remove(queue.queue, i)
-        discard(member, false)
+        if queue.queue[i] ~= retained then
+            local member = table.remove(queue.queue, i)
+            discard(member, false)
+        end
     end
     discard(current, true)
     record.phase = "cleanup"
-    local drain = cancellation(queue)
+    if retained then
+        retained.toolkitQueueReturn = cleanupMarker
+        admitCleanup(queue, retained)
+    end
     if drain then drain.scheduled = true end
     return true
 end

@@ -256,6 +256,41 @@ function Bulk.maskFinish(action, phase, succeeded)
     pollMaskEffects()
 end
 
+-- Cancellation may keep only the wear action that the original meal queued.
+-- The removal receipt proves what happened, not that the slot is still free.
+local function retainMask(action, current, queue)
+    local entry = cleanup[action]
+    local record = entry and entry.maskEffect
+    if not record or record.queue ~= queue or action.toolkitQueueOperation ~= record.token
+        or not record.earned or not Settlement.earned(record.handle)
+        or current.toolkitQueueOperation ~= record.token or record.player:isDead()
+        or not Bulk.isCleanup(action) or not sameMask(action.item, record)
+        or action.action or action.started or action.onStartFunc or action.onCompleteFunc
+        or action.onCancelFunc or action.retriggerLastAction then return false end
+
+    local player, location = record.player, record.location
+    local inventory = player:getInventory()
+    local item = inventory:getItemById(record.maskId)
+    if not sameMask(item, record) or item:getContainer() ~= inventory
+        or not isClient() and (item ~= record.item or action.item ~= item)
+        or item:isBroken() or item:getBodyLocation() ~= location
+        or player:getWornItem(location) or ISInventoryPaneContextMenu.getEatingMask(player, false)
+        or sameMask(player:getPrimaryHandItem(), record) or sameMask(player:getSecondaryHandItem(), record)
+        or not Toolkit.ActionQueueClothing.clothingWornState(action, location) then return false end
+
+    -- A new choice can already be queued behind the interrupted meal.
+    local group = player:getBodyLocationGroup()
+    for _, pending in ipairs(queue.queue) do
+        if pending.toolkitQueueOperation ~= record.token and pending.Type == 'ISWearClothing' then
+            local other = pending.item
+            local slot = other and other:getBodyLocation()
+            if not slot or slot == location or not group:getLocation(slot)
+                or group:isExclusive(location, slot) ~= false then return false end
+        end
+    end
+    return true
+end
+
 local function installMaskObserver()
     Lifecycle = Lifecycle or Toolkit.ActionQueueLifecycle
     if Lifecycle and Lifecycle.registerObserver then
@@ -376,12 +411,12 @@ local function dispatch(player, entry)
                 local queue = ISTimedActionQueue.getTimedActionQueue(player)
                 local record = {action = action, class = ISUnequipAction, player = player, queue = queue,
                     generation = queue.toolkitOperationGeneration or 0, token = action.toolkitQueueOperation,
-                    maskId = entry.maskId, maskType = action.item:getFullType(), handle = handle}
+                    item = action.item, maskId = entry.maskId, maskType = action.item:getFullType(), handle = handle}
                 entry.maskEffect = record
                 maskEffects[action] = record
             end
         elseif cleanup[action] == entry and entry.maskEffect then
-            Settlement.cleanup(action, entry.maskEffect.handle)
+            Settlement.cleanup(action, entry.maskEffect.handle, retainMask)
         end
         return result
     end

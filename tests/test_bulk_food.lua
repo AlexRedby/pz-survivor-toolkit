@@ -1,5 +1,9 @@
 -- Exact food selection and native eating chains; Java animation/network state is represented explicitly.
+getFilenameOfClosure = NativeFilenameOfClosure or function(callback) return debug.getinfo(callback, 'S').source end
+local dependency = assert(loadfile(ProjectRoot .. '/tests/support/settlement_modules.lua'))()()
 require = function(name)
+    local module = dependency(name)
+    if module then return module end
     if name == "PZSurvivorToolkit/ActionQueueLifecycle" then
         return PZSurvivorToolkit.ActionQueueLifecycle
             or assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. name .. ".lua"))()
@@ -146,7 +150,13 @@ local player = {getInventory = function() return inventory end, getPlayerNum = f
     isEquippedClothing = function(_, item) return item == mask end, getPrimaryHandItem = function() end, getSecondaryHandItem = function() end,
     removeWornItem = function(_, item) if mask == item then mask = nil end end,
     setWornItem = function(_, _, item) mask = item end,
-    getWornItem = function() return mask end,
+    getWornItem = function(_, slot) if slot == ItemBodyLocation.MASK then return mask end end,
+    getBodyLocationGroup = function() return {
+        getLocation = function(_, location) return location end,
+        isMultiItem = function() return false end,
+        isExclusive = function(_, _, slot) return slot == ItemBodyLocation.MASK_FULL end,
+    } end,
+    getWornItems = function() return list({}) end,
     getHumanVisual = function() return {getHairModel = function() return {contains = function() return false end} end} end,
     isTimedActionInstant = function() return false end, getVehicle = function() end,
     getEmitter = function() return {isPlaying = function() return false end} end, setIsFarming = function() end,
@@ -183,6 +193,7 @@ local function food(options)
     function item:getEatTime() return 0 end
     function item:getCustomEatSound() return '' end
     function item:setJobDelta() end
+    function item:getUnequipSound() end
     function item:setJobType() end
     function item:getClothingItem() return {} end
     function item:getBodyLocation() return ItemBodyLocation.MASK end
@@ -497,6 +508,7 @@ if NativeActionRoot then
     -- Use the real policy/controller to verify cancellation owns the batch boundary.
     native('shared/TimedActions/ISReadABook.lua')
     player.isPlayerMoving, player.pressedMovement = function() return false end, function() return false end
+    project('ActionQueueClothing')
     local Definitions = project('ActionQueueDefinitions'); Definitions.taskTitle = function() return 'Food' end
     project('ActionQueueLabels')
     local Policy = project('ActionQueuePolicy'); Policy.installContracts()
@@ -676,6 +688,33 @@ if NativeActionRoot then
             and #eaten == (phase == 'eating' and 1 or 0), 'mask is restored once and only a started meal is consumed')
     end
 
+    for _, change in ipairs({'worn', 'queued', 'exclusive', 'broken', 'reused-ID', 'changed-wear'}) do
+        reset(); a = food(); mask = food({category = 'Clothing'})
+        local original = mask
+        Bulk.queue(player, {a}); executeCommand(q.current); finish()
+        local restore = q.queue[2]
+        assert(Bulk.isCleanup(restore) and not mask)
+        tail = book(); tail.item = food(); ISTimedActionQueue.add(tail)
+        assert(Controller.cancelOperation(q, q.current))
+        local other, choice = food({category = 'Clothing'})
+        if change == 'worn' then mask = other
+        elseif change == 'broken' then original.options.broken = true
+        elseif change == 'reused-ID' then
+            inventory.items[other.id] = nil
+            other.id = original.id
+            inventory.items[other.id] = other
+        elseif change == 'changed-wear' then restore.complete = function() error('foreign completion') end
+        else
+            if change == 'exclusive' then other.getBodyLocation = function() return ItemBodyLocation.MASK_FULL end end
+            choice = ISWearClothing:new(player, other, 50)
+            ISTimedActionQueue.add(choice)
+        end
+        finish()
+        assert(q.current == tail and q.queue[2] == choice and not restore.action
+            and mask == (change == 'worn' and other or nil) and #eaten == 1,
+            'do not override a new choice or play an invalid mask return after cancellation: ' .. change)
+    end
+
     for _, reason in ipairs({'clear', 'death', 'missing-queue'}) do
         reset(); a = food(); mask = food({category = 'Clothing'})
         Bulk.queue(player, {a}); local command = q.current; executeCommand(command)
@@ -794,6 +833,10 @@ if NativeActionRoot then
     function openingRecipe:isCanBeDoneFromFloor() return false end
     function openingRecipe:isAnySurfaceCraft() return false end
     function openingRecipe:getTime() return 1 end
+    local tags = {}
+    for tag in assert(body:match('Tags%s*=%s*([^,]+)')):gmatch('[^;%s]+') do tags[#tags+1] = tag end
+    function openingRecipe:getTags() return list(tags) end
+    function player:hasAwkwardHands() return false end
     local canInput, openerInput = {getResourceType = function() return ResourceType.Item end},
         {getResourceType = function() return ResourceType.Item end}
     function openingRecipe:getInputs() return list({openerInput, canInput}) end
@@ -1045,7 +1088,8 @@ if NativeActionRoot then
         while q.current ~= tail do finish() end
         Bulk.prune()
         assert(#eaten == 0 and mask == originalMask and q:indexOf(wait) == -1
-            and not Bulk.isOpeningWait(wait) and not q.toolkitGroupCancel and bag:contains(opener),
+            and not Bulk.isOpeningWait(wait) and not q.toolkitGroupCancel
+            and inventory:contains(opener) and not bag:contains(opener),
             'controller cancellation drops deferred meal, rejects late receipt and preserves native mask restoration')
     end
     local source, command, opening = prepare(1)
