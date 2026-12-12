@@ -8,13 +8,14 @@ import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.stdlib.BaseLib
+import se.krka.kahlua.stdlib.StringLib
 import se.krka.kahlua.stdlib.TableLib
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.LuaClosure
 import se.krka.kahlua.vm.Prototype
 
-/** Accelerate only exact source-owned metadata loops; uncertain reads remain ordinary Lua. */
+/** Accelerate only exact source-owned loops; uncertain reads remain ordinary Lua. */
 internal object QueueBindingCompiler {
     // Values are separately compiled original bytecode only: no native constants,
     // closures, environments, token/checker objects or references to weak keys.
@@ -35,6 +36,8 @@ internal object QueueBindingCompiler {
     private const val POLICY_SHA =
         "54125e0de78cb0aef7529027773eb4be2e2ff820bfe41801541ce694e959c984"
     private const val CARTS_SHA = "9d913340f5906372f610f10ce73c3bfb24fee1aa999fcf5392c559da5dc4f3ff"
+    private const val PROOF_SHA =
+        "6916c9fef2fe6399fd23f88878a626f371d346a31fc3ce047e1207a0b7819eaf"
     private const val PREFIX = "__PZ_PRIVATE_OWN_REFS_54d62c15_"
     private val platform = J2SEPlatform()
     private val canonicalTable =
@@ -559,6 +562,68 @@ internal object QueueBindingCompiler {
         return if (visit(modified, original, 0)) result else null
     }
 
+    // Only the arithmetic between two reader callbacks is pure. A callback can
+    // change the global library or byte function, so check both for every line.
+    private val canonicalByte by lazy {
+        if (!BytecodeSupport.supports(
+                "se/krka/kahlua/stdlib/StringLib.class",
+                "82de182706793fbc4cf845e5ab5d4d881949b2ebdacb27f20e41a9ddb214cb7f",
+            )) return@lazy null
+        val env = platform.newTable()
+        StringLib.register(platform, env)
+        (env.rawget("string") as KahluaTable).rawget("byte") as? StringLib
+    }
+
+    private fun adlerLine(env: KahluaTableImpl, owner: Prototype) = JavaFunction { frame, count ->
+        val caller = frame.coroutine.getParentNoAssert(1)?.closure
+        if (count != 5 || caller?.prototype !== owner || caller.env !== env || !trusted(env))
+            return@JavaFunction 0
+        val library = ordinary(env.delegate["string"]) ?: return@JavaFunction 0
+        if (library.metatable != null || library.delegate["byte"] !== canonicalByte)
+            return@JavaFunction 0
+        val line = frame.get(0) as? String ?: return@JavaFunction 0
+        val units = frame.get(1) as? Double ?: return@JavaFunction 0
+        val limit = frame.get(2) as? Double ?: return@JavaFunction 0
+        // Leave partial lines and any nonstandard state from an earlier Lua
+        // callback to the original loop, with no second read or extra byte call.
+        if (units + line.length + 1 > limit) return@JavaFunction 0
+        val value = frame.get(3) as? Double ?: return@JavaFunction 0
+        val sum = frame.get(4) as? Double ?: return@JavaFunction 0
+        var a = value.toInt()
+        var b = sum.toInt()
+        if (a.toDouble() != value || b.toDouble() != sum || a !in 0..65520 || b !in 0..65520)
+            return@JavaFunction 0
+        // Kahlua string.byte reads one UTF-16 code unit. The reader already
+        // decoded its input; each returned line contributes exactly one LF.
+        for (c in line) {
+            a = (a + c.code) % 65521
+            b = (b + a) % 65521
+        }
+        a = (a + 10) % 65521
+        b = (b + a) % 65521
+        frame.push(a.toDouble(), b.toDouble())
+    }
+
+    private fun bindChecksum(text: String, path: String, env: KahluaTableImpl): LuaClosure? {
+        if (canonicalByte == null) return null
+        val marker = "${PREFIX}AdlerLine"
+        val start = "local i, length = 1, #line"
+        val end = "            i = i + 1\n        end"
+        val guarded = start +
+            "; local a,b; if adler and not utf8Strings then a,b=(\"$marker\")(line,units,limit,value,sum) end" +
+            "; if a then value,sum,units=a,b,units+length+1 else"
+        val opened = replaceOnce(text, start, guarded) ?: return null
+        val transformed = replaceOnce(opened, end, "$end end") ?: return null
+        val compiled = LuaCompiler.loadstring(transformed, path, env)
+        val owner = walk(compiled.prototype).singleOrNull { marker in it.constants } ?: return null
+        if (owner.numParams != 3 || owner.isVararg || owner.prototypes.isNotEmpty() ||
+            !owner.constants.toSet().containsAll(setOf("readLine", "byte", "floor"))) return null
+        val original = LuaCompiler.loadstring(text, path, env).prototype
+        val originals = parallelOriginals(compiled.prototype, original) ?: return null
+        owner.constants[owner.constants.indexOf(marker)] = adlerLine(env, owner)
+        return publish(compiled, originals)
+    }
+
     private fun bind(
         text: String,
         path: String,
@@ -648,6 +713,13 @@ internal object QueueBindingCompiler {
                 1
             }
         }
+        return publish(compiled, originals)
+    }
+
+    private fun publish(
+        compiled: LuaClosure,
+        originals: List<Pair<Prototype, Prototype>>,
+    ): LuaClosure {
         synchronized(serializationOriginals) {
             for ((modified, baseline) in originals) serializationOriginals[modified] = baseline
         }
@@ -661,6 +733,11 @@ internal object QueueBindingCompiler {
         environment: KahluaTable,
         enabled: Boolean,
     ): LuaClosure {
+        if (enabled && filename(path) == "SourceProof.lua" &&
+            environment is KahluaTableImpl && sha(text) == PROOF_SHA
+        ) {
+            bindChecksum(text, path, environment)?.let { return it }
+        }
         val selected = sites(path)
         val expected =
             when (filename(path)) {

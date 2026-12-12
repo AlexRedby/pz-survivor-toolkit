@@ -13,13 +13,14 @@ internal object QueueBindingSource {
     const val MAX_SOURCE_CHARS = 1024 * 1024
     private const val MOD_ID = "PZSurvivorToolkit"
 
-    enum class Module(val compilerName: String) {
+    enum class Module(val compilerName: String, val directory: String = "client") {
         COMPAT("ActionQueueCompat.lua"),
         CARTS("ActionQueueCarts.lua"),
-        POLICY("ActionQueuePolicy.lua");
+        POLICY("ActionQueuePolicy.lua"),
+        PROOF("SourceProof.lua", "shared");
 
         val target: String
-            get() = "media/lua/client/PZSurvivorToolkit/$compilerName"
+            get() = "media/lua/$directory/PZSurvivorToolkit/$compilerName"
     }
 
     class Scope internal constructor(

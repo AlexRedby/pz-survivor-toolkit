@@ -115,7 +115,7 @@ object QueueBindingSourceChecks {
     private fun expectedFactoryCount(module: QueueBindingSource.Module): Int =
         when (module) {
             QueueBindingSource.Module.COMPAT -> 4
-            QueueBindingSource.Module.CARTS -> 1
+            QueueBindingSource.Module.CARTS, QueueBindingSource.Module.PROOF -> 1
             QueueBindingSource.Module.POLICY -> 3
         }
 
@@ -1027,7 +1027,7 @@ object QueueBindingSourceChecks {
         )
         wovenChecks(files, version, texts, platform, env)
         println(
-            "QUEUE_BINDING_SOURCE_CHECKS_PASS assertions=$assertions native_provider=true known_factories=8 unknown_unchanged=true reader_bound=${SOURCE_LIMIT} nested_cleanup=true native_close_owner=true weaving=true",
+            "QUEUE_BINDING_SOURCE_CHECKS_PASS assertions=$assertions native_provider=true known_factories=${QueueBindingSource.Module.entries.sumOf(::expectedFactoryCount)} unknown_unchanged=true reader_bound=${SOURCE_LIMIT} nested_cleanup=true native_close_owner=true weaving=true",
         )
         kotlin.system.exitProcess(0)
     }

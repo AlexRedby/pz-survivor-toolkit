@@ -21,6 +21,13 @@ import se.krka.kahlua.vm.KahluaThread
 object SourceProofChecks {
     @JvmStatic
     fun main(args: Array<String>) {
+        checkProof(false)
+        checkProof(true)
+        println("SOURCE_PROOF_CHECKS_PASS (Lua and accelerated checksums in native UTF16 Kahlua)")
+        kotlin.system.exitProcess(0)
+    }
+
+    private fun checkProof(accelerated: Boolean) {
         val root = Path.of(System.getProperty("pz.test.project"))
         val platform = J2SEPlatform()
         val environment = platform.newEnvironment()
@@ -69,13 +76,24 @@ object SourceProofChecks {
         check(callbacks == 0)
         environment.rawset("TestProtectedOwner", null)
         environment.rawset("TestVisibleParent", null)
+        var nativeLines = 0
         Files.newBufferedReader(
                 root.resolve(
                     "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua",
                 ),
             )
             .use { reader ->
-                val loader = LuaCompiler.loadis(reader, "SourceProof.lua", environment)
+                val loader = if (accelerated) {
+                    environment.rawset("pairs", (environment.rawget("table") as KahluaTable).rawget("pairs"))
+                    val bound = QueueBindingCompiler.compile(reader.readText(), "SourceProof.lua", environment, true)
+                    val owner = bound.prototype.prototypes.single { it.constants.any { c -> c is JavaFunction } }
+                    val index = owner.constants.indices.single { owner.constants[it] is JavaFunction }
+                    val helper = owner.constants[index] as JavaFunction
+                    owner.constants[index] = JavaFunction { frame, count ->
+                        helper.call(frame, count).also { if (it == 2) nativeLines++ }
+                    }
+                    bound
+                } else LuaCompiler.loadis(reader, "SourceProof.lua", environment)
                 environment.rawset("TestLoadSourceProof", loader)
                 environment.rawset("TestSourceProof", thread.call(loader, emptyArray<Any?>()))
             }
@@ -142,7 +160,29 @@ object SourceProofChecks {
                 }
             }
         }
-        println("SOURCE_PROOF_CHECKS_PASS (same Lua module and vectors in native UTF16 Kahlua)")
-        kotlin.system.exitProcess(0)
+        if (accelerated) {
+            val before = nativeLines
+            val exercise = LuaCompiler.loadstring(
+                """
+                local original, reads, calls = string.byte, 0, 0
+                local reader = { readLine = function()
+                    reads = reads + 1
+                    if reads == 2 then
+                        string.byte = function(s, i)
+                            calls = calls + 1
+                            return original(s, i) + 1
+                        end
+                    elseif reads == 3 then string.byte = original end
+                    if reads <= 3 then return 'A' end
+                end }
+                local result = TestSourceProof.checksum(reader, true)
+                assert(calls == 1 and reads == 4)
+                return result
+                """.trimIndent(),
+                "=(live byte replacement)", environment,
+            )
+            check(thread.call(exercise, emptyArray<Any?>()) == expected("A\nB\nA\n", true, 6.0))
+            check(nativeLines - before == 2) { "Expected native Adler only before and after the replacement" }
+        }
     }
 }

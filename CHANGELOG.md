@@ -2294,6 +2294,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.29
+
+- Reduce pauses on the first queue preview by calculating Adler checksums in Java. The verified Toolkit reader still uses Lua for custom byte functions and partial lines.
+
 ### 0.2.28
 
 - Prevent a second cart model from staying attached to the player after cancelling a setdown and trying again.
