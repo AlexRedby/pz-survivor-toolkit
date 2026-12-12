@@ -207,6 +207,9 @@ local square={getWorldObjects=function() return list({}) end}
 local size=options.cart_wall_exit and 63 or 31
 local origin={x=10.5,y=20.5,z=7,minX=0,minY=0,size=size,margin=2,
  elevated=true,vegetationFree=true,bankVersion=options.cart_wall_exit and 4 or 3}
+if not options.cart_fast_motion and not options.cart_wall_exit then
+ origin={x=10.5,y=20.5,z=0,minX=4,minY=14,size=13,margin=2,bankVersion=1}
+end
 local function player(user,id)
  return {getUsername=function() return user end,getCurrentSquare=function() return square end,
  getInventory=function() return inventory end,getPrimaryHandItem=function() return cart end,
@@ -226,10 +229,15 @@ function require(name)
 end
 function getTimestampMs() return now end
 function getCell() return {getGridSquare=function() return square end} end
-function sendServerCommand(_,module,command,args)
+function sendServerCommand(player,module,command,args)
  assert(not sampling,'Sampling/pending polling sent '..command)
  assert(module=='CartMP')
  assert(command=='Setup' or command=='Start' or command=='ActionPhase','Unexpected server command '..command)
+ if command=='Setup' then
+  local west=options.cart_timeline and not origin.elevated
+  local expectedX=player==owner and 10.5 or west and 4.5 or 12.5
+  assert(args.x==expectedX and args.y==(player==owner and 20.5 or 23.5) and args.z==origin.z,'Wrong staging position')
+ end
  if command=='Start' then assert(args.epoch==epoch) end
 end
 function sendAddItemToContainer() assert(not sampling) end
@@ -292,7 +300,8 @@ for _,elapsed in ipairs(ticks) do now=epoch+elapsed;handlers.OnTick() end
 
     def test_server_dense_window_respects_all_motion_durations(self):
         for options, duration in ((dict(cart_actions=True), 15000),
-                                  (dict(cart_actions=True, cart_fast_motion=True), 26000),
+                                  (dict(cart_actions=True, cart_timeline=True), 15000),
+                                  (dict(cart_actions=True, cart_timeline=True, cart_fast_motion=True), 26000),
                                   (dict(cart_actions=True, cart_wall_exit='front'), 18000),
                                   (dict(cart_actions=True, cart_wall_exit='left'), 29000)):
             with self.subTest(options=options):

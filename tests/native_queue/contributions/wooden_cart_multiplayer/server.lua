@@ -166,6 +166,11 @@ Events.OnClientCommand.Add(function(module,command,p,args)
     local state={x=origin.x+(user=='client2' and 2 or 0),y=origin.y+(user=='client2' and 3 or 0),z=origin.z,variant=variant,cartType=cartType,
      minX=origin.minX,minY=origin.minY,size=origin.size,margin=origin.margin,vegetationFree=origin.vegetationFree,bankVersion=origin.bankVersion,
      elevated=origin.elevated,floorSprite=origin.floorSprite}
+    -- Stage the observer on the checked west edge during setup so the Host
+    -- loads the turn approach before motion. Normal camera follow resumes at epoch.
+    if user=='client2' and not origin.elevated and config.options.cart_timeline then
+     state.x=origin.minX+.5
+    end
     if visual then state.returnX=origin.returnX;state.returnY=origin.returnY;state.returnZ=origin.returnZ end
     if wallSide then
      for _,key in ipairs({'wallSide','wallSprite','wallX','wallMinY','wallMaxY','ownedWalls','initialHeading'}) do state[key]=origin[key] end
