@@ -2,7 +2,8 @@
 
 ## Host driving diagnosis
 
-- [ ] For TOF_Light skip-empty, qualify delivery through the source mod or a private trial with verified client and Host source selection. Avoid duplicate Workshop loading. Check a restored equivalent world, long-frame impact and visible cooler state after a real unload before adoption.
+- [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
+- [ ] For first-use clothing hitches, check whether a client filesystem lookup blocks the main thread during relative-path map growth. Use a same-session monitor event and worker stack before testing capacity changes. Keep this separate from sustained frame pacing.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 

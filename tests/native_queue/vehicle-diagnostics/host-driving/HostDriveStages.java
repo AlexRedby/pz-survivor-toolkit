@@ -150,7 +150,8 @@ public final class HostDriveStages {
             level[index] = z;
             if (kind == 0) backlog[index] = IsoChunk.loadGridSquare.size();
         }
-        cpuNs[index] = kind == 2 || kind == 3 ? Main.cpu() : -1;
+        // Separate CPU from elapsed time for admission, fills, cell/bake and GameClient.update.
+        cpuNs[index] = kind <= 3 || kind == 10 ? Main.cpu() : -1;
         allocated[index] = -1;
         start[index] = System.nanoTime();
         return index + 1;

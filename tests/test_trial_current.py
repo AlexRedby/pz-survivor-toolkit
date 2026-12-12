@@ -100,6 +100,8 @@ $log = @'
 [PZToolkitJavaPatches] Experimental B42.22.2 patch: ok
 [OptimizerTrial] current bridge ready mode=Control
 [OptimizerTrial] effective classes verified mode=Control
+[TurnOffFridges/Light] loaded
+[FridgeTrial] verified arm=Control sha256=25c9d181b0fa17196aba08bd34c7bcd424630adaa60029d910359e636900cc21
 [PZDrivingBench] READY driver=true engine=true x=1 y=2 world=PZDrivingBench-test reused=true
 '@
 function Ready($Text) {
@@ -138,6 +140,11 @@ $b=New-CurrentTrialPlan {ps(self.base / 'Game')} (Get-CurrentTrialCache $root Co
 @{{Optimized=$a;Control=$b;Original=$c;JavaToolOptions=$env:JAVA_TOOL_OPTIONS}} | ConvertTo-Json -Depth 12
 """)
         a, b = result['Optimized'], result['Control']
+        for mode, plan in [('Optimized', a), ('Control', b)]:
+            self.assertIn('-Dpz.optimizerTrial.fridge=' + mode, plan['VmArgs'])
+            self.assertEqual(plan['CurrentRuntime']['FridgeArm'], mode)
+        self.assertEqual(b['CurrentRuntime']['FridgeSourceSha256'], b['CurrentRuntime']['FridgeCompilerSha256'])
+        self.assertNotEqual(a['CurrentRuntime']['FridgeCompilerSha256'], b['CurrentRuntime']['FridgeCompilerSha256'])
         self.assertNotEqual(a['Cache'], b['Cache'])
         self.assertEqual(Path(a['Cache']).parent.name, 'SinglePlayer')
         self.assertEqual(Path(b['Cache']).parent.name, 'Multiplayer')
@@ -176,13 +183,53 @@ $rejected | ConvertTo-Json
                          '[PZToolkitJavaPatches] Experimental B42.22.2 patch: zombie=true',
                          '[OptimizerTrial] current bridge ready mode=Optimized',
                          '[OptimizerTrial] effective classes verified mode=Optimized',
+                         '[TurnOffFridges/Light] loaded',
+                         '[FridgeTrial] verified arm=Optimized sha256=53b7080fc172be37a6320d588c21a6561d453613a30224e31bc01f7f223809c7',
                          '[pzopt] reviewed runtime ready', '[PZDrivingBench] READY driver=true engine=true'])
         body = f"$m=Read-CurrentTrialManifest {ps(self.path)}; $text={ps(log)}; "
-        result = self.run_ps(body + f"@{{Ready=(Get-CurrentTrialReadiness $text Optimized {'d' * 40} 4 SinglePlayer '' -PreviousFailure $false -Manifest $m); MissingProbe=(Get-CurrentTrialReadiness ($text.Replace('[OptimizerTrial] effective classes verified mode=Optimized','')) Optimized {'d' * 40} 4 SinglePlayer '' -PreviousFailure $false -Manifest $m); WrongMode=(Get-CurrentTrialReadiness $text Control {'d' * 40} 4 SinglePlayer '' -PreviousFailure $false -Manifest $m); HostPending=(Get-CurrentTrialReadiness $text Optimized {'d' * 40} 4 Multiplayer 'context' -PreviousFailure $false -Manifest $m); Failed=(Get-CurrentTrialReadiness ($text + '[OptimizerTrial] effective classes failed') Optimized {'d' * 40} 4 SinglePlayer '' -PreviousFailure $false -Manifest $m)}} | ConvertTo-Json -Depth 6")
+        result = self.run_ps(body + r"""
+function Check([string]$Log, [string]$Mode='Optimized', [string]$Session='SinglePlayer') {
+    Get-CurrentTrialReadiness $Log $Mode ('d' * 40) 4 $Session '' -PreviousFailure $false -Manifest $m
+}
+@{
+    Ready=Check $text
+    MissingProbe=Check ($text.Replace('[OptimizerTrial] effective classes verified mode=Optimized',''))
+    WrongMode=Check $text Control
+    HostPending=Check $text Optimized Multiplayer
+    Failed=Check ($text + '[OptimizerTrial] effective classes failed')
+    UnverifiedReload=Check ($text + [Environment]::NewLine + '[TurnOffFridges/Light] loaded')
+    MissingReceipt=Check ($text.Replace('[FridgeTrial]', '[Other]'))
+    MissingMod=Check ($text.Replace('[TurnOffFridges/Light] loaded',''))
+    WrongReceipt=Check ($text.Replace('verified arm=Optimized', 'verified arm=Control'))
+    BadReload=Check ($text + [Environment]::NewLine + '[FridgeTrial] rejected compiler input')
+    PendingReload=Check ($text + [Environment]::NewLine + '[FridgeTrial] verified arm=Opt')
+    SweepError=Check ($text + [Environment]::NewLine + '[TurnOffFridges/Light] sweep failed')
+} | ConvertTo-Json -Depth 6
+""")
         self.assertTrue(result['Ready']['Ready'])
-        for name in ('MissingProbe', 'WrongMode', 'HostPending', 'Failed'):
+        for name in result.keys() - {'Ready'}:
             self.assertFalse(result[name]['Ready'], name)
-        self.assertTrue(result['Failed']['Failed'])
+        for name in ('Failed', 'WrongReceipt', 'BadReload', 'SweepError'):
+            self.assertTrue(result[name]['Failed'], name)
+        self.assertFalse(result['PendingReload']['Failed'])
+        self.assertFalse(result['UnverifiedReload']['Failed'])
+
+    def test_fridge_provider_incomplete_ambiguous_or_drifted(self):
+        result = self.run_ps("$root=" + ps(self.base) + r'''
+$mod = @{ Id = 'NicksTurnOffFridges'; Root = $root }
+function Reject($Sources) {
+    try { Assert-CurrentFridgeSource $Sources } catch { return $true }
+    return $false
+}
+$missing = Reject @($mod)
+foreach ($file in 'client/TurnOffFridges/TOF_Light.lua', 'client/TurnOffFridges/TOF_Client.lua', 'shared/TurnOffFridges/TOF_Core.lua') {
+    $path = Join-Path $root ('common/media/lua/' + $file)
+    [void][IO.Directory]::CreateDirectory((Split-Path $path))
+    [IO.File]::WriteAllText($path,'other build')
+}
+@{Missing=$missing; Duplicate=Reject @($mod,$mod); Drift=Reject @($mod)} | ConvertTo-Json
+''')
+        self.assertEqual(result, dict(Missing=True, Duplicate=True, Drift=True))
 
     def test_mode_console_remains_isolated_and_receipts_share_collector_root(self):
         cache = self.base / 'Profiles/OptimizerTrial/Optimized'
