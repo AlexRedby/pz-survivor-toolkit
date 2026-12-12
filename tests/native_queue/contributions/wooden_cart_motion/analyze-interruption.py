@@ -163,7 +163,9 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
         recovery = [r for r in tail if r.get('recovering')]
         settled = [r for r in tail if r['wall'] >= stop+650]
         reset = fast and route == 'reset'
-        assert len(settled) >= 5, 'Missing settled cancellation tail: '+name
+        assert len(settled) >= 5, (
+            f'Missing settled cancellation tail: {name}, {len(settled)} of 5 required samples '
+            f'from 650ms after stop until retry at {retry["wall"]-stop}ms')
         if reset:
             assert not recovery, 'Forced reset retained recovery lease: '+name
         else:
@@ -185,7 +187,11 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
             first_render_delay = first_frame['wallTimeMillis']-stop
             if first_cart_step>.035: failures.append((name,'cart jumped on the first recovery frame'))
         frames = [r for r in pose_tail if stop-100 <= r['wallTimeMillis'] <= stop+700]
-        assert len(frames)>=10 and frames[0]['wallTimeMillis']<=stop and frames[-1]['wallTimeMillis']>=stop+650, 'Incomplete recovery body window'
+        if len(frames) < 10 or frames[0]['wallTimeMillis'] > stop or frames[-1]['wallTimeMillis'] < stop+650:
+            span = (f'{frames[0]["wallTimeMillis"]-stop}..{frames[-1]["wallTimeMillis"]-stop}ms'
+                    if frames else 'no frames')
+            raise AssertionError(f'Incomplete recovery body window: {name}, {len(frames)} poses ({span} relative to stop), '
+                                 'need at least 10 spanning 0..650ms within -100..700ms')
         shared['check_sample_gaps'](frames, 'wallTimeMillis', start, name, 'Recovery pose sampling gap', 100)
         if any(r['cartModelCount'] not in (0,1) for r in frames):
             failures.append((name,'duplicate cart visual model during recovery'))

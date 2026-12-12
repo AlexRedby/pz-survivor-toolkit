@@ -110,6 +110,13 @@ def native_toe_off_frame():
 
 
 class CancellationChecks(unittest.TestCase):
+    def test_incomplete_pose_tail_reports_offsets_from_native_stop(self):
+        values = list(fixture())
+        stop = next(row['wallTimeMillis'] for row in values[1] if row['event'] == 'stop')
+        values[6] = [row for row in values[6] if not stop+650 <= row['wallTimeMillis'] <= stop+700]
+        with self.assertRaisesRegex(AssertionError, 'Incomplete recovery body window: pickup-early-cancel, .*649ms relative to stop'):
+            analyzer.analyze(*values)
+
     def test_retry_requires_world_cart_without_a_stale_actor_model(self):
         values = list(fixture())
         target = 'drop-contact-cancel'
