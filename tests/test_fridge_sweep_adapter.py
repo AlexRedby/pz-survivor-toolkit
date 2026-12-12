@@ -4,9 +4,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import hashlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from queue_checks.adapters import fridge_sweep as adapter
+from queue_checks.adapters import fridge_sweep as adapter, fridge_trial
 
 
 def log(role, token='fixture'):
@@ -29,6 +31,31 @@ def log(role, token='fixture'):
 
 
 class FridgeSweepTests(unittest.TestCase):
+    def test_only_client_compiles_reviewed_trial_and_both_roles_keep_stock(self):
+        selection = dict(options=dict(fridge_trial='Optimized'),
+                         mods=['ZombieBuddy', 'NicksTurnOffFridges', 'PZToolkitJavaPatches'])
+        self.assertEqual(fridge_trial.environment(selection, 'server'), {})
+        arm = 'Optimized'
+        receipt = f"[FridgeTrial] verified arm={arm} sha256={fridge_trial.HASHES[arm]}"
+        logs = receipt + '\n[TurnOffFridges/Light] loaded'
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                fridge_trial.HASHES, Control=hashlib.sha256(b'stock').hexdigest()):
+            root = Path(tmp)
+            for role in ('client1', 'server'):
+                path = root / role / fridge_trial.TARGET
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b'stock')
+            self.assertEqual(fridge_trial.verify(root, selection, logs, '')['arm'], arm)
+            for wrong, server in (('', ''), (logs, receipt), (logs + '\n[FridgeTrial] rejected', ''),
+                                  (logs.replace(arm, 'Control'), ''), (logs + ' [TurnOffFridges/Light] sweep failed', '')):
+                with self.assertRaises(ValueError):
+                    fridge_trial.verify(root, selection, wrong, server)
+            path.write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                fridge_trial.verify(root, selection, logs, '')
+            with self.assertRaises(ValueError):
+                fridge_trial.verify(root, {}, logs, '')
+
     def test_bad_evidence(self):
         for role, before, after in (
             ('server', 'RECEIVED ', 'OTHER '),

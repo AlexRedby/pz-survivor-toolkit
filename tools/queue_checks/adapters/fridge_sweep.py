@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 from .. import receipts
+from . import fridge_trial
 
 SUITE = 'fridge-sweep'
 CASE = 'cooler'
@@ -17,7 +18,12 @@ def definitions():
                                'Tests container temperature, lamp and overlay state. No food ageing or visual parity claim.']}}
 
 
+def environment(selection, role, cache):
+    return fridge_trial.environment(selection, role)
+
+
 def validate(selection):
+    fridge_trial.environment(selection, 'client1')
     opts = selection['options']
     if (selection['cases'] != [CASE] or selection['kind'] != 'mp' or selection['mode'] != 'toolkit'
             or selection['clients'] != 1 or selection['languages'] != ['EN']
@@ -28,14 +34,15 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
+    return [Path(fridge_trial.__file__), *sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua']
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     root = Path(project) / 'tests/native_queue'
-    for role in runtime['roles'].values():
+    for name, role in runtime['roles'].items():
+        role.setdefault('env', {}).update(environment(selection, name, role['cache']))
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for path in ('startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua',
                      'health/shared/QueueHealthEvents.lua'):
@@ -99,8 +106,13 @@ def check(text, role):
 def verify(root, selection, catalog):
     issues, evidence = [], {}
     try:
-        for role, name in [('server', 'server-launch.log'), ('client', 'client1-launch.log')]:
-            evidence[role] = check((Path(root) / name).read_text(errors='replace'), role)
+        server = (Path(root) / 'server-launch.log').read_text(errors='replace')
+        client = (Path(root) / 'client1-launch.log').read_text(errors='replace')
+        trial = fridge_trial.verify(root, selection, client, server)
+        if trial:
+            evidence['fridge_trial'] = trial
+        evidence['server'] = check(server, 'server')
+        evidence['client'] = check(client, 'client')
         for a, b in zip(evidence['server'], evidence['client']):
             if any(a[k] != b[k] for k in ('token', 'index', 'kind', 'auto', 'temperature')):
                 raise ValueError('Client and authority disagree at ' + a['step'])

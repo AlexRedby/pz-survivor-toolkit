@@ -1,6 +1,9 @@
 """A captured Host run requires movement, timing and actual accepted vehicle packets."""
 from pathlib import Path
 import csv
+import sqlite3
+import copy
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -51,6 +54,94 @@ class HostDrivingTests(unittest.TestCase):
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
         self.assertEqual(self.verify()['issues'],[])
+    def seed_logs(self):
+        token='a'*32
+        witness='token='+token+' sql=42 x=10589 y=10648 z=0 angle=3.1415927410125732 state='+'b'*64
+        (self.root/'server-launch.log').write_text('[HOST_DRIVE] SEED '+witness+'\n')
+        (self.root/'client1-launch.log').write_text('[HOST_DRIVE] SEED_READY token='+token+'\n[HOST_DRIVE] COMPLETE driving-muldraugh client1 seed\n')
+        self.selection['options']['driving_seed']=True
+        mp = self.root / 'client1/Saves/Multiplayer'
+        self.database = mp / 'queue-smoke/players.db'
+        self.identity = mp / 'queue-smoke_player/serverid.dat'
+        self.identity.parent.mkdir(parents=True)
+        self.identity.write_bytes((123456).to_bytes(4, 'big'))
+        server = self.root / 'client1/Server'
+        server.mkdir(parents=True, exist_ok=True)
+        (server/'queue-smoke.ini').write_text('ResetID=123456\n')
+        self.database.parent.mkdir(parents=True)
+        db = sqlite3.connect(self.database)
+        try:
+            db.execute('CREATE TABLE networkPlayers(world,username,playerIndex,isDead,data)')
+            db.execute("INSERT INTO networkPlayers VALUES('queue-smoke','client1',0,0,?)",
+                       (b'HostDrivingSeedV1' + token.encode(),))
+            db.commit()
+        finally:
+            db.close()
+        return witness
+
+    def test_seed_refuses_dead_character_and_reset_client(self):
+        self.seed_logs()
+        db = sqlite3.connect(self.database)
+        try:
+            db.execute('UPDATE networkPlayers SET isDead=1')
+            db.commit()
+        finally:
+            db.close()
+        self.assertIn('living saved Host character', str(self.verify()['issues']))
+        self.identity.write_bytes(b'other')
+        self.assertIn('ResetID mismatch', str(self.verify()['issues']))
+
+    def test_seed_requires_own_completion_and_witness_without_capture(self):
+        self.seed_logs()
+        adapter.validate(self.selection)
+        result=self.verify()
+        self.assertEqual(result['issues'], [])
+        self.assertEqual(result['outcomes'][0]['status'], 'passed')
+        self.assertFalse(adapter.complete(dict(self.selection,options={'mp_host':True}), 'client1', (self.root/'client1-launch.log').read_text()))
+        path=self.root/'client1-launch.log'
+        path.write_text(path.read_text()+'[HOST_DRIVE] CLOCK side=client event=begin\n')
+        self.assertTrue(self.verify()['issues'])
+
+    def test_seed_rejects_missing_or_duplicate_authority_witness(self):
+        self.seed_logs()
+        path=self.root/'server-launch.log'
+        original=path.read_text()
+        for text in ('', original+original, original.replace('sql=42','sql=0')):
+            with self.subTest(text=text):
+                path.write_text(text)
+                self.assertTrue(self.verify()['issues'])
+
+    def test_seed_options_are_explicit_and_fresh(self):
+        for options in ({'driving_seed':'true'}, {'driving_seed':True,'world_template':'/tmp/world'},
+                        {'driving_seed':True,'lighting_probe':True}):
+            selection=copy.deepcopy(self.selection)
+            selection['options'].update(options)
+            with self.assertRaises(ValueError): adapter.validate(selection)
+
+    def test_restore_witness_matches_sealed_start_and_keeps_driving_gates(self):
+        witness='token='+'a'*32+' sql=42 x=10589 y=10648 z=0 angle=3.1415927410125732 state='+'b'*64
+        expected=adapter._start('[HOST_DRIVE] SEED '+witness,'SEED')
+        self.selection['options']['world_template']='/tmp/private-driving-world'
+        server=self.root/'server-launch.log'
+        client=self.root/'client1-launch.log'
+        server.write_text(server.read_text()+'[HOST_DRIVE] RESTORED '+witness+'\n')
+        client.write_text(client.read_text()+'[HOST_DRIVE] RESTORE_READY token='+'a'*32+'\n')
+        for path in (server,client):
+            path.write_text(path.read_text()+'[HOST_DRIVE] DRIVER_RELEASED token='+'a'*32+'\n')
+        with patch.object(adapter,'_seed',return_value=(self.root,expected,[])), patch.object(adapter, '_reset_id', return_value=123456):
+            self.assertEqual(self.verify()['issues'], [])
+            original=server.read_text()
+            for old,new in [('DRIVER_RELEASED','missing'),('sql=42','sql=43'),('x=10589','x=10590'),('state='+'b'*64,'state='+'c'*64)]:
+                server.write_text(original.replace(old,new))
+                self.assertTrue(self.verify()['issues'])
+            server.write_text(original)
+            client.write_text(client.read_text().replace('navigatorReady=true','navigatorReady=false'))
+            self.assertTrue(self.verify()['issues'])
+
+    def test_restore_requires_a_real_sealed_seed(self):
+        self.selection['options']['world_template']=str(self.root/'missing-template')
+        with self.assertRaises((ValueError, OSError)): adapter._seed(self.selection)
+
     def test_lighting_observer_is_opt_in(self):
         self.selection['options']['lighting_probe'] = 'false'
         with self.assertRaisesRegex(ValueError, 'boolean'):
@@ -139,5 +230,64 @@ class HostDrivingTests(unittest.TestCase):
         self.assertTrue(self.verify()['issues'])
     def test_exclusive_required(self):
         with self.assertRaises(ValueError):adapter.validate(dict(self.selection,resources={}))
+
+class HostDrivingWorldTests(unittest.TestCase):
+    def setUp(self):
+        from lupa import LuaRuntime
+        self.lua=LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute("""
+            config={token=string.rep('a',32)}
+            package.preload.HostDrivingConfig=function() return config end
+            store={}
+            ModData={getOrCreate=function() return store end}
+            vehicles={}
+            function getCell() return {getVehicles=function() return {iterator=function()
+                local i=0
+                return {hasNext=function() return i<#vehicles end,
+                        next=function() i=i+1;return vehicles[i] end}
+            end} end} end
+            function hostDriveVehicleState(v) return v.state end
+            function car(sql,tag)
+                local v={sql=sql,tag={HostDrivingSeedV1=tag},x=10589,y=10648,z=0,angle=3.1415927410125732,
+                         state=string.rep('b',64),speed=0,engine=false}
+                v.getSqlId=function() return v.sql end
+                v.getModData=function() return v.tag end
+                v.getX=function() return v.x end;v.getY=function() return v.y end;v.getZ=function() return v.z end
+                v.getAngleZ=function() return v.angle end
+                v.getScriptName=function() return 'Base.SportsCar' end
+                v.getCurrentSpeedKmHour=function() return v.speed end
+                v.isEngineRunning=function() return v.engine end
+                v.getSquare=function() return {} end
+                return v
+            end
+        """)
+        self.lua.globals().world=self.lua.execute((ROOT/'tests/native_queue/vehicle-diagnostics/host-driving/World.lua').read_text())
+        self.lua.execute("""
+            original=car(42)
+            record=world.seal(original)
+            config.expected={}
+            for k,v in pairs(record) do config.expected[k]=v end
+            vehicles={original}
+        """)
+
+    def test_restore_uses_persistent_sql_and_tag_after_network_identity_change(self):
+        self.lua.execute("""
+            replica=car(42,config.token)
+            replica.networkId=900
+            vehicles={replica}
+            local found,r=world.find()
+            assert(found==replica and r.sql==42)
+            vehicles={}
+            assert(world.find()==nil) -- Wait for native loading; never create a replacement.
+        """)
+
+    def test_restore_rejects_pose_state_identity_and_duplicate_changes(self):
+        for change in ("original.x=10590", "original.angle=0", "original.state=string.rep('c',64)",
+                       "original.sql=43", "original.tag.HostDrivingSeedV1='foreign'",
+                       "vehicles={original,car(42,config.token)}", "store.record.token='foreign'"):
+            with self.subTest(change=change):
+                self.setUp()
+                self.lua.execute(change)
+                self.assertFalse(self.lua.eval('function() return pcall(world.find) end')()[0])
 
 if __name__ == '__main__':unittest.main()

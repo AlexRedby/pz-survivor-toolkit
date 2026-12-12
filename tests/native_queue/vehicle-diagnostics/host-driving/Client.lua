@@ -1,5 +1,7 @@
 if require('QueueTestSelection').cases[1]~='driving-muldraugh' then return end
 local Lane=require 'DrivingApproachLane'
+local Config=require 'HostDrivingConfig'
+local World=require 'HostDrivingWorld'
 local samples={}
 local sceneAt,readySince,parked
 local D=require 'PZSurvivorToolkit/VehicleDiagnosticsClient'
@@ -62,10 +64,24 @@ end
 
 local function receive(cmd,args)
  if cmd=='spawned' then
-  assert(phase=='spawn');id=args.id;getPlayer():teleportTo(args.x+3,args.y+3,0);set('locating')
+  assert(phase=='spawn');id=args.id;
+  if Config.mode=='seed' then getPlayer():getModData()[World.store]=Config.token end
+  getPlayer():teleportTo(args.x+3,args.y+3,0);set('locating')
+ elseif cmd=='seed-ready' then
+  assert(Config.mode=='seed' and (phase=='seed-wait' or phase=='locating'));id=args.id;set('seed-parked')
+ elseif cmd=='seeded' then
+  assert(Config.mode=='seed' and phase=='sealing' and args.token==Config.token)
+  getPlayer():getModData()[World.store]=Config.token
+  log('SEED_READY token='..Config.token);set('done');log('COMPLETE driving-muldraugh client1 seed')
+ elseif cmd=='restored' then
+  assert(Config.mode=='restore' and phase=='restore' and args.token==Config.token)
+  id=args.id;log('RESTORE_READY token='..args.token);set('locating')
  elseif cmd=='drive' then assert(phase=='boarded');set('recording')
  elseif cmd=='capturing' then assert(phase=='capture');set('stationary')
- elseif cmd=='go' then assert(phase=='arm' and navigatorReady()==true,'Navigator unavailable at start');hostDrivePhase(2);set('driving')
+ elseif cmd=='go' then
+  assert(phase=='arm' and navigatorReady()==true,'Navigator unavailable at start')
+  World.release(getPlayer())
+  hostDrivePhase(2);set('driving')
  elseif cmd=='finished' then
   assert(phase=='finishing')
   set('done');log('COMPLETE driving-muldraugh client1')
@@ -75,6 +91,7 @@ local function tick()
  local p=getPlayer();local now=getTimestampMs()
  assert(now-since<(phase=='navigator' and 300000 or 150000),'Client stage timed out '..phase)
  if phase=='driving' then assert(navigatorReady()==true,'Navigator readiness lost during drive') end
+ World.whileParked(p)
  if phase=='joining' then
   assert(isClient() and isCoopHost() and p:getUsername()=='client1','One menu Host owner required')
   if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:onClose() end
@@ -85,17 +102,29 @@ local function tick()
    and z.PopulationPeakDay==28 and z.RespawnHours==0 and z.RespawnUnseenHours==0 and z.RespawnMultiplier==0
    and z.RedistributeHours==12 and SandboxVars.ZombieRespawn==4 and SandboxVars.ZombieMigrate==true,'Wrong native population')
   log('POPULATION native extinction=1.2 start=1.5 peak=2 peak_day=28 respawn=off migration=true redistribute_hours=12')
+  if Config.mode=='restore' then
+   assert(p:getModData()[World.store]==Config.token,'Saved character ownership missing; creation fallback refused')
+   assert(not p:getVehicle() and math.abs(p:getX()-Config.expected.x)<10 and math.abs(p:getY()-Config.expected.y)<10,'Saved actor left start')
+   set('restore');send('restore');return
+  end
   assert(math.abs(p:getX()-10594)<3 and math.abs(p:getY()-10650)<3,'Wrong Muldraugh spawn')
   local x,y=choose(p);set('spawn');send('spawn',{x=x,y=y})
  elseif phase=='locating' then
   car=getVehicleById(id);if not car or not car:getSquare() then return end
   assert(car:getScript():getFullName()=='Base.SportsCar')
+  if Config.mode=='seed' then set('seed-wait');return end
   car:enter(0,p);car:setCharacterPosition(p,0,'inside');car:transmitCharacterPosition(0,'inside')
   triggerEvent('OnEnterVehicle',p);assert(car:isDriver(p),'Native seat entry failed')
   -- Let the real client finish sync while parked, before ignition, trace
   -- activation and the stationary baseline. Never trigger a preload here.
   parked={x=car:getX(),y=car:getY(),peak=0}
   set('navigator')
+ elseif phase=='seed-parked' then
+  car=getVehicleById(id);if not car or not car:getSquare() then return end
+  assert(not p:getVehicle() and not car:isEngineRunning() and math.abs(car:getCurrentSpeedKmHour())<.2,'Seed not parked')
+  -- Only create the saved start here. Both actual drives wait for
+  -- Navigator after seating, with the engine off and before capture.
+  if now-since>=2000 then set('sealing');send('seal',{id=id}) end
  elseif phase=='navigator' then
   -- A newly spawned vehicle can settle during the first physics updates.
   -- Bound the actual position for the whole wait and require a stopped driver
@@ -124,6 +153,9 @@ local function tick()
   set('arm');send('go',{id=id})
  elseif phase=='driving' then
   assert(car:isDriver(p) and car:isEngineRunning(),'Driver or engine lost on route')
+  if Config.mode=='restore' then
+   assert(not p:isDead() and not p:isGhostMode() and not p:isGodMod(),'Driver state changed on route')
+  end
   local progress=origin.y-car:getY();local lateral=car:getX()-origin.x;local speed=math.abs(car:getCurrentSpeedKmHour())
   assert(math.abs(lateral)<3 and progress>=-1,'Left Muldraugh route')
   local square=car:getSquare();local floor=square and square:getFloor();local sprite=floor and floor:getSprite()

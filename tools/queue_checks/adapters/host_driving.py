@@ -3,30 +3,40 @@ from bisect import bisect_right
 from pathlib import Path
 import csv
 import math
+import uuid
 import os
 import re
 import shutil
+import sqlite3
 import zipfile
 from .. import preparation_process
+from . import fridge_trial
 
 MARKER = '[HOST_DRIVE] '
 CASE = 'driving-muldraugh'
 
 
 def validate(selection):
+    fridge_trial.environment(selection, "client1")
+    options = selection['options']
+    if type(options.get('driving_seed', False)) is not bool:
+        raise ValueError('driving_seed must be a boolean')
+    if options.get('driving_seed') and (options.get('world_template') or options.get('lighting_probe')):
+        raise ValueError('Driving seed must be fresh and cannot enable capture probes')
     if type(selection['options'].get('lighting_probe', False)) is not bool:
         raise ValueError('lighting_probe must be a boolean')
     if (selection['cases'] != [CASE] or selection['kind'] != 'mp' or selection['mode'] != 'toolkit'
             or selection['clients'] != 1 or selection['languages'] != ['EN']
             or not {'ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit', 'Navigator'} <= set(selection['mods'])
             or not selection.get('resources', {}).get('exclusive')
-            or selection['options'].get('mp_host') is not True or selection['options'].get('world_template')):
-        raise ValueError('Muldraugh pilot requires a fresh exclusive one-client EN menu Host with Toolkit Java patches and Navigator')
+            or selection['options'].get('mp_host') is not True):
+        raise ValueError('Muldraugh pilot requires an exclusive one-client EN menu Host with Toolkit Java patches and Navigator')
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [*sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
+    extra = _seed(selection)[2] if selection['options'].get('world_template') else []
+    return [Path(fridge_trial.__file__), *extra, *sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
             root / 'vehicle-lights/shared/VehicleLightsFixture.lua',
             root / 'optimizer-benchmark/java/ApproachClearance.java',
             root / 'optimizer-benchmark/ApproachLane.lua',
@@ -35,12 +45,17 @@ def sources(project, selection):
 
 
 def environment(selection, role, cache):
-    return {'PZ_HOST_DRIVE_CACHE': Path(cache)} if role in ('client1', 'server') else {}
+    env = {'PZ_HOST_DRIVE_CACHE': Path(cache)} if role in ('client1', 'server') else {}
+    return {**env, **fridge_trial.environment(selection, role)}
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     project, output, game, jdk = map(Path, (project, output, game, jdk))
+    from ..native import _lua
+    expected = _seed(selection)[1] if selection['options'].get('world_template') else None
+    config = dict(mode='restore' if expected else 'seed' if selection['options'].get('driving_seed') else 'fresh',
+                  token=expected['token'] if expected else uuid.uuid4().hex, expected=expected or False)
     fixture = project / 'tests/native_queue/vehicle-diagnostics/host-driving'
     approach = project / 'tests/native_queue/optimizer-benchmark'
     classes = output / 'host-drive-classes'; classes.mkdir()
@@ -53,6 +68,13 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     text = ini.read_text()
     if text.count('SpawnPoint=10835,10144,0') != 1:
         raise ValueError('Generic Host spawn boundary changed')
+    if expected:
+        # A fresh Host generates its own ResetID. Reuse that ID from the
+        # sealed client save so Host does not discard the restored cache.
+        cache = Path(selection['options']['world_template']) / 'state/client1'
+        if re.search(r'(?im)^\s*ResetID\s*=', text):
+            raise ValueError('Unexpected independent Host ResetID')
+        text = text.rstrip() + f"\nResetID={_reset_id(cache)}\n"
     ini.write_text(text.replace('SpawnPoint=10835,10144,0', 'SpawnPoint=10594,10650,0'))
     sandbox = server / 'queue-smoke_SandboxVars.lua'
     text = sandbox.read_text()
@@ -68,6 +90,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             shutil.copy2(project / 'tests/native_queue/startup' / side / bootstrap, lua / side / bootstrap)
         shutil.copy2(project / 'tests/native_queue/vehicle-lights/shared/VehicleLightsFixture.lua', lua / 'shared')
         shutil.copy2(approach / 'ApproachLane.lua', lua / 'client/DrivingApproachLane.lua')
+        (lua / 'shared/HostDrivingConfig.lua').write_text('return ' + _lua(config) + '\n')
+        shutil.copy2(fixture / 'World.lua', lua / 'shared/HostDrivingWorld.lua')
         (cache / 'host-drive-owned.txt').write_text(CASE + '\n')
         probe = role == 'client1' and selection['options'].get('lighting_probe', False)
         if probe:
@@ -93,8 +117,97 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def complete(selection, role, text):
-    return role == 'client1' and text.count(MARKER + 'COMPLETE ' + CASE + ' client1') == 1
+    suffix = ' seed' if selection['options'].get('driving_seed') else ''
+    return role == 'client1' and len(re.findall(re.escape(MARKER + 'COMPLETE ' + CASE + ' client1' + suffix) + r'\s*$', text, re.M)) == 1
 
+
+
+START = re.compile(re.escape(MARKER) + r'(SEED|RESTORED) token=([0-9a-f]{32}) sql=(\d+) x=(\S+) y=(\S+) z=(\S+) angle=(\S+) state=([0-9a-f]{64})')
+
+
+def _start(text, event):
+    rows = [r for r in START.findall(text) if r[0] == event]
+    if len(rows) != 1:
+        raise ValueError('Missing unique driving ' + event + ' witness')
+    _, token, sql, x, y, z, angle, state = rows[0]
+    result = dict(token=token, sql=int(sql), x=float(x), y=float(y), z=float(z), angle=float(angle), state=state)
+    if result['sql'] < 1 or any(not math.isfinite(result[k]) for k in ('x', 'y', 'z', 'angle')):
+        raise ValueError('Invalid driving start identity or pose')
+    return result
+
+
+def _reset_id(cache):
+    identity = cache / 'Saves/Multiplayer/queue-smoke_player/serverid.dat'
+    if identity.is_symlink() or identity.stat().st_size != 4:
+        raise ValueError('Saved Host ResetID mismatch')
+    result = int.from_bytes(identity.read_bytes(), 'big', signed=True)
+    if result < 0:
+        raise ValueError('Invalid Host ResetID')
+    return result
+
+
+def _check_saved_actor(cache, start):
+    mp = cache / 'Saves/Multiplayer'
+    ini = (cache / 'Server/queue-smoke.ini').read_text()
+    if re.findall(r'^ResetID=(\d+)$', ini, re.M) != [str(_reset_id(cache))]:
+        raise ValueError('Saved Host ResetID mismatch')
+    database = mp / 'queue-smoke/players.db'
+    if database.is_symlink() or not database.is_file():
+        raise ValueError('Missing saved Host character database')
+    connection = sqlite3.connect(database.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)
+    try:
+        rows = connection.execute(
+            "SELECT isDead, data FROM networkPlayers WHERE world='queue-smoke' "
+            "AND username='client1' AND playerIndex=0").fetchall()
+    finally:
+        connection.close()
+    if (len(rows) != 1 or rows[0][0] != 0 or not isinstance(rows[0][1], bytes)
+            or b'HostDrivingSeedV1' not in rows[0][1] or start['token'].encode() not in rows[0][1]):
+        raise ValueError('Missing living saved Host character with seed ownership')
+
+
+def _seed(selection):
+    from .. import report, worlds
+    template = Path(selection['options']['world_template'])
+    if not template.is_absolute() or template.is_symlink():
+        raise ValueError('Driving restore requires an absolute sealed private template')
+    world = report.read_json(template / 'world.json')
+    seed = worlds.completed_source_run(world)
+    if (world.get('source_suite') != 'vehicle-diagnostics' or world.get('source_cases') != [CASE]
+            or world.get('mp_host') is not True or world.get('roles') != ['server', 'client1']
+            or world.get('mods') != selection['mods'] or seed.is_symlink()):
+        raise ValueError('Driving restore requires its original one-client Host seed')
+    initial = report.read_json(seed / 'selection.json')
+    value = report.read_json(seed / 'report.json')
+    execution = report.read_json(seed / 'execution.json')
+    runtime = report.read_json(seed / 'runtime.json')
+    server = execution.get('processes', {}).get('server', {})
+    if (initial.get('suite') != 'vehicle-diagnostics' or initial.get('cases') != [CASE]
+            or initial.get('options', {}).get('driving_seed') is not True
+            or initial.get('options', {}).get('world_template') or initial.get('mods') != selection['mods']
+            or value.get('status') != 'passed' or value.get('functional', {}).get('status') != 'passed'
+            or not value.get('provenance', {}).get('verified')
+            or value.get('runtime', {}).get('status') not in ('clean', 'background-only')
+            or execution.get('status') != 'completed' or not server.get('pid')
+            or execution.get('host_save') != dict(pid=server['pid'], exit_code=0)
+            or execution.get('host_cleanup', {}).get('remaining_pids') != []
+            or runtime.get('host_cache') != str(seed / 'client1')
+            or report.verify_manifest(seed, 'snapshot-hashes.json')):
+        raise ValueError('Driving restore requires a completed clean verified private seed')
+    # The immutable staged snapshot is checked, not mutable original mod paths:
+    # candidate source bytes may deliberately differ from the seed build.
+    game_hash = world.get('game_sha256')
+    audit = report.audit_logs(seed, ('server', 'client1'), native_game_sha256=game_hash, hosted=True)
+    if any(not row['available'] or row['microphone'] or row['fatal_count'] or row['unclassified_count'] for row in audit.values()):
+        raise ValueError('Driving seed log audit is unsafe or stale')
+    result = verify(seed, initial, {})
+    if result['issues']:
+        raise ValueError('Driving seed assertions incomplete: ' + '; '.join(result['issues']))
+    expected = result['evidence']['start']
+    paths = [seed / name for name in ('selection.json', 'runtime.json', 'report.json', 'execution.json',
+        'source-manifest.json', 'snapshot-hashes.json', 'server-launch.log', 'client1-launch.log')]
+    paths += [template / 'world.json']
+    return seed, expected, paths
 
 def _capture_files(cache, side, log, rows, issues):
     """Check that the stages and flight recording survived the stop on this JVM."""
@@ -257,8 +370,42 @@ def verify(root, selection, catalog):
     text = (root / 'client1-launch.log').read_text(errors='replace')
     server_text = (root / 'server-launch.log').read_text(errors='replace')
     issues, evidence = [], {'timing': {}, 'motion': {}, 'trace': {}}
+    try:
+        trial = fridge_trial.verify(root, selection, text, server_text)
+        if trial:
+            evidence['fridge_trial'] = trial
+    except (ValueError, OSError) as exc:
+        issues.append(str(exc))
     if not complete(selection, 'client1', text) or MARKER + 'FAIL ' in text + server_text:
         issues.append('Missing successful owned Host driving completion')
+    if selection['options'].get('driving_seed'):
+        try:
+            evidence['start'] = _start(server_text, 'SEED')
+            _check_saved_actor(root / 'client1', evidence['start'])
+            if (MARKER + 'SEED_READY token=' + evidence['start']['token']) not in text:
+                raise ValueError('Missing client seed ownership acknowledgement')
+            if 'CLOCK side=' in text + server_text or MARKER + 'SAMPLE ' in text:
+                raise ValueError('Seed unexpectedly started a driving capture')
+        except (ValueError, KeyError, OSError, sqlite3.Error) as exc:
+            issues.append(str(exc))
+        return dict(issues=issues, evidence=evidence, outcomes=[dict(actor='client1', case=CASE,
+            status='failed' if issues else 'passed', reason='; '.join(issues))])
+    if selection['options'].get('world_template'):
+        try:
+            _, expected, _ = _seed(selection)
+            restored = _start(server_text, 'RESTORED')
+            template_cache = Path(selection['options']['world_template']) / 'state/client1'
+            if ('server was reset, deleting Multiplayer/' in text
+                    or _reset_id(root / 'client1') != _reset_id(template_cache)):
+                raise ValueError('Host discarded the restored client cache')
+            release = MARKER + 'DRIVER_RELEASED token=' + expected['token']
+            if any(log.count(release) != 1 for log in (text, server_text)):
+                raise ValueError('Missing confirmation that parked driver protection ended')
+            if restored != expected or MARKER + 'RESTORE_READY token=' + expected['token'] not in text:
+                raise ValueError('Restored driving identity/state differs from sealed seed')
+            evidence['start'] = restored
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            issues.append(str(exc))
     samples = re.findall(re.escape(MARKER) + r'SAMPLE t=(\d+) phase=driving vehicle=(-?\d+) driver=(-?\d+) pos=([-+\d.eE]+),([-+\d.eE]+) speed=([-+\d.eE]+)', text)
     if samples:
         points = [(float(r[3]), float(r[4]), abs(float(r[5]))) for r in samples]
