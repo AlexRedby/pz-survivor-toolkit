@@ -86,6 +86,55 @@ def complete(selection, role, text):
     return role == 'client1' and text.count(MARKER + 'COMPLETE ' + CASE + ' client1') == 1
 
 
+def _capture_files(cache, side, log, rows, issues):
+    """Check that the stages and flight recording survived the stop on this JVM."""
+    path = cache / f'host-drive-{side}.jfr'
+    # Structural check only. Attribution still requires reading the JFR events.
+    size = path.stat().st_size if not path.is_symlink() and path.is_file() else 0
+    offset = 0
+    if size:
+        with path.open('rb') as stream:
+            while offset < size:
+                header = stream.read(16)
+                length = int.from_bytes(header[8:16], 'big')
+                if header[:4] != b'FLR\0' or length <= 68 or length > size - offset:
+                    break
+                offset += length
+                stream.seek(offset)
+    observed = re.findall(re.escape(MARKER) + r'CALLBACKS observed=(\d+)', log)
+    if side == 'client' and (len(observed) != 1 or int(observed[0]) == 0):
+        issues.append('Missing client OnTick callback observations')
+    if not size or offset != size:
+        issues.append('Missing or truncated ' + side + ' Host JFR')
+    if re.findall(re.escape(MARKER) + rf'CSV side={side} .*? overflow=(\w+)', log) != ['false']:
+        issues.append('Missing or overflowed ' + side + ' Host timing buffer')
+
+    path = cache / f'host-stages-{side}.csv'
+    counts = {}
+    total = 0
+    ticks = [row for row in rows if row['channel'] == 'tick' and row['phase'] == '2']
+    if ticks and path.is_file() and not path.is_symlink():
+        start, end = int(ticks[0]['start_ns']), int(ticks[-1]['end_ns'])
+        try:
+            with path.open(newline='') as stream:
+                for row in csv.DictReader(stream):
+                    a, b = int(row['start_ns']), int(row['end_ns'])
+                    if b < a or not row['stage']:
+                        raise ValueError('Invalid stage')
+                    total += 1
+                    if a < end and b > start:
+                        key = row['stage']
+                        counts[key] = counts.get(key, 0) + 1
+        except (KeyError, TypeError, ValueError, csv.Error):
+            issues.append('Malformed ' + side + ' Host stage intervals')
+    written = re.findall(re.escape(MARKER) + r'STAGES rows=(\d+) .*?dropped=(\d+)', log)
+    # A road can have zero fills or zero expensive Lua calls.
+    required = {'logic', 'on_tick', 'render', 'cell', 'chunk'} if side == 'client' else {'chunk'}
+    if written != [(str(total), '0')] or not required.issubset(counts):
+        issues.append('Missing or incomplete ' + side + ' Host driving stages')
+    return dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+
+
 def verify(root, selection, catalog):
     root = Path(root)
     text = (root / 'client1-launch.log').read_text(errors='replace')
@@ -126,6 +175,7 @@ def verify(root, selection, catalog):
             if ordered:
                 stats[channel] = dict(p50_ms=ordered[len(ordered)//2], p99_ms=ordered[min(len(ordered)-1,int(len(ordered)*.99))], max_ms=max(ordered))
         evidence['timing'][side] = dict(path=str(path), channels=stats, clock_anchors=anchors)
+        evidence['timing'][side].update(_capture_files(path.parent, side, log, rows, issues))
         trace = root / 'client1/Logs/PZToolkitVehicleTrace' / side / 'vehicle-sync.log'
         content = trace.read_text(errors='replace') if trace.is_file() and not trace.is_symlink() else ''
         sessions = re.findall(r'event=session state=(active|off)', content)
