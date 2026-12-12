@@ -144,6 +144,40 @@ class HostDrivingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter._render_passes(rows, 12, 60)
 
+    def test_render_detail_requires_nested_frames_and_disjoint_tile_passes(self):
+        for opts in ({'render_detail': True}, {'render_detail': 1, 'render_probe': True}):
+            selection = copy.deepcopy(self.selection)
+            selection['options'].update(opts)
+            with self.assertRaises(ValueError):
+                adapter.validate(selection)
+
+        def span(stage, start, end, widget=''):
+            return dict(stage=stage, start_ns=start, end_ns=end, cpu_ns=end-start, widget=widget)
+        rows = [span('cell', 0, 25)]
+        rows += [span(name, i*3, i*3+2) for i, name in enumerate(adapter.TILE_PASSES)]
+        for i, label in enumerate(('ISInventoryPage/loot', 'ISVehicleDashboard')):
+            a = 30 + 20*i
+            rows += [span('ui_render' if i else 'ui_update', a-1, a+17),
+                     span('ui_lua', a, a+16, label), span('ui_frame', a+1, a+14, label),
+                     span('ui_frame', a+3, a+9, label)]
+            if not i:
+                rows.append(dict(span('ui_require', a+4, a+6), container='fixture/controls.lua'))
+            rows.append(span('ui_frame', a+10, a+13, label))
+        rows[-1]['cpu_ns'] = -1  # VM children use elapsed time and allocation only
+        result = adapter._render_detail(rows, 0, 70)
+        self.assertEqual(result['bc_options_costs']['controls.lua'], dict(cpu_ns=2, elapsed_ns=2, max_elapsed_ns=2))
+        self.assertEqual(result['bc_options_lookups'], {'controls.lua': 1})
+        self.assertEqual(result['lua_frames'], dict(ISInventoryPage=3, ISVehicleDashboard=3))
+        for bad in (rows[1:], rows[:-4], rows[:1]+rows[2:],
+                    [*rows[:2], span('lighting', 1, 4), *rows[2:]],
+                    [*rows[:-1], dict(rows[-1], start_ns=57)],
+                    [*rows[:-1], dict(rows[-1], cpu_ns=-2)],
+                    [*rows, span('ui_require', 68, 69)],
+                    [*rows[:-1], dict(rows[-1], end_ns=68)],
+                    [*rows[:-1], dict(rows[-1], widget='ISInventoryPage/loot')]):
+            with self.assertRaises(ValueError):
+                adapter._render_detail(bad, 0, 70)
+
     def test_seed_options_are_explicit_and_fresh(self):
         for options in ({'driving_seed':'true'}, {'driving_seed':True,'world_template':'/tmp/world'},
                         {'driving_seed':True,'lighting_probe':True}):

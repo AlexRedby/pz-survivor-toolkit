@@ -11,10 +11,12 @@ import zombie.iso.fboRenderChunk.FBORenderChunk;
 
 /** Bounded, owner-thread evidence for the disposable menu Host drive only. */
 public final class HostDriveStages {
-    private static final int CAPACITY = 200_000;
+    private static boolean detail;
     private static final StackWalker WALKER = StackWalker.getInstance();
     private static final String[] NAMES = {"chunk", "fill", "cell", "bake", "translucent", "floor", "fog",
-        "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback", "ui_lua", "cull_zombies"};
+        "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback", "ui_lua", "cull_zombies",
+        "ui_frame", "grid_stacks", "visibility_checks", "prepare_chunks", "occlusion", "lighting",
+        "draw_tiles", "exterior_walls", "cutaways", "ui_require"};
     private static volatile Thread owner;
     private static boolean renderProbe;
     private static int uiPhase, uiRandom, uiCall;
@@ -114,30 +116,32 @@ public final class HostDriveStages {
     static void begin(Path cache, boolean server) {
         if (owner != null) throw new IllegalStateException("Stage capture already active");
         file = cache.resolve(server ? "host-stages-server.csv" : "host-stages-client.csv");
-        start = new long[CAPACITY];
-        end = new long[CAPACITY];
-        cpuNs = new long[CAPACITY];
-        allocated = new long[CAPACITY];
-        minLevel = new int[CAPACITY];
-        maxLevel = new int[CAPACITY];
-        dirtyMask = new long[CAPACITY];
-        probeNs = new long[CAPACITY];
+        detail = !server && Files.isRegularFile(cache.resolve("host-render-detail.txt"));
+        int capacity = detail ? 450_000 : 200_000;
+        start = new long[capacity];
+        end = new long[capacity];
+        cpuNs = new long[capacity];
+        allocated = new long[capacity];
+        minLevel = new int[capacity];
+        maxLevel = new int[capacity];
+        dirtyMask = new long[capacity];
+        probeNs = new long[capacity];
         canMeasureAllocation = MEMORY != null && MEMORY.isThreadAllocatedMemorySupported()
             && MEMORY.isThreadAllocatedMemoryEnabled();
-        stage = new int[CAPACITY];
-        x = new int[CAPACITY];
-        y = new int[CAPACITY];
-        level = new int[CAPACITY];
-        backlog = new int[CAPACITY];
-        type = new String[CAPACITY];
-        caller = new String[CAPACITY];
+        stage = new int[capacity];
+        x = new int[capacity];
+        y = new int[capacity];
+        level = new int[capacity];
+        backlog = new int[capacity];
+        type = new String[capacity];
+        caller = new String[capacity];
         used = openBake = dropped = 0;
         cleanVisits = 0;
         inTick = inCallback = false;
         callbacks = brakingAt = 0;
         owner = Thread.currentThread();
         renderProbe = !server && Files.isRegularFile(cache.resolve("host-render-enabled.txt"));
-        widget = renderProbe ? new String[CAPACITY] : null;
+        widget = renderProbe ? new String[capacity] : null;
         uiRandom = 0x6459a2c3;
         uiPhase = uiCall = 0;
         HostDriveLighting.begin(cache, server);
@@ -145,7 +149,7 @@ public final class HostDriveStages {
 
     public static int enter(int kind, IsoChunk chunk, int z) {
         if (Thread.currentThread() != owner) return 0;
-        if (used == CAPACITY) {
+        if (used == start.length) {
             dropped++;
             return 0;
         }
@@ -162,11 +166,15 @@ public final class HostDriveStages {
         if (renderProbe && (kind == 9 || kind == 11)) {
             if (uiPhase != 0) dropped++;
             uiRandom = uiRandom * 1664525 + 1013904223;
-            uiPhase = (uiRandom >>> 28) == 0 ? index + 1 : -(index + 1);
+            // The dashboard alone can open over a thousand nested VM frames.
+            int shift = detail && kind == 9 ? 27 : 28;
+            uiPhase = (uiRandom >>> shift) == 0 ? index + 1 : -(index + 1);
             caller[index] = uiPhase > 0 ? "sample" : "reference";
         }
-        allocated[index] = kind == 14 && canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
-        cpuNs[index] = kind <= 5 || kind == 10 || kind == 14 || kind == 15 ||
+        allocated[index] = (kind == 14 || kind == 16) && canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
+        // Per-closure CPU queries can double sampled UI time. Bound CPU
+        // attribution to the outer dispatch, using elapsed and bytes inside it.
+        cpuNs[index] = kind <= 5 || kind == 10 || kind == 14 || kind == 15 || kind >= 17 ||
             (renderProbe && (kind == 9 || kind == 11)) ? Main.cpu() : -1;
         start[index] = System.nanoTime();
         return index + 1;
@@ -185,23 +193,74 @@ public final class HostDriveStages {
 
     // UIElement invokes prerender, render and update via pcallvoid(thread, fn, self).
     // Only charge the outer dispatch, including any nested Java/Lua work.
-    public static int uiBegin(Object function) {
+    public static int uiBegin(Object function, Object receiver) {
         if (Thread.currentThread() != owner || uiPhase <= 0 || uiCall != 0 ||
-                !(function instanceof se.krka.kahlua.vm.LuaClosure)) return 0;
-        return uiCall = enter(14, null, 0);
+                !(function instanceof se.krka.kahlua.vm.LuaClosure closure)) return 0;
+        uiCall = enter(14, null, 0);
+        if (uiCall != 0 && detail && receiver != null &&
+                receiver.getClass() == se.krka.kahlua.j2se.KahluaTableImpl.class) {
+            var table = (se.krka.kahlua.vm.KahluaTable)receiver;
+            Object label = table.rawget("Type");
+            if ("ISInventoryPage".equals(label) || "ISVehicleDashboard".equals(label)) {
+                Object character = table.rawget("onCharacter");
+                widget[uiCall - 1] = label + (character instanceof Boolean b ? (b ? "/player" : "/loot") : "");
+                HostDriveDetail.begin(closure);
+            }
+        }
+        return uiCall;
+    }
+
+    static void incomplete() { dropped++; }
+
+    // Observe all UI passes for this specific import, independent of Lua sampling.
+    static int optionsLookup(String module) {
+        if (Thread.currentThread() != owner || uiPhase == 0 || !"BetterContainers/_Options".equals(module))
+            return 0;
+        var thread = zombie.Lua.LuaManager.thread;
+        var coroutine = thread == null ? null : thread.currentCoroutine;
+        int token = enter(25, null, 0);
+        if (token != 0 && coroutine != null) {
+            for (int j = coroutine.getCallframeTop() - 1; j >= 0; j--) {
+                var frame = coroutine.getCallFrame(j);
+                if (frame == null || frame.closure == null) continue;
+                labelLua(token - 1, frame.closure);
+                break;
+            }
+        }
+        return token;
+    }
+
+    static int nested(se.krka.kahlua.vm.LuaClosure closure) {
+        int token = enter(16, null, 0);
+        if (token != 0) {
+            labelLua(token - 1, closure);
+            widget[token - 1] = widget[uiCall - 1];
+        }
+        return token;
+    }
+
+    private static void labelLua(int i, se.krka.kahlua.vm.LuaClosure closure) {
+        var p = closure.prototype;
+        type[i] = p.filename == null ? p.file : p.filename;
+        caller[i] = p.name;
+        level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
+    }
+
+    static void finishLua(int token) {
+        if (token == 0) return;
+        leave(token);
+        int i = token - 1;
+        if (allocated[i] >= 0) allocated[i] = MEMORY.getCurrentThreadAllocatedBytes() - allocated[i];
     }
 
     public static void uiEnd(int token, Object function, Object receiver) {
         if (token == 0 || Thread.currentThread() != owner) return;
-        leave(token);
+        if (detail) HostDriveDetail.end();
+        finishLua(token);
         int i = token - 1;
-        if (allocated[i] >= 0) allocated[i] = MEMORY.getCurrentThreadAllocatedBytes() - allocated[i];
-        var p = ((se.krka.kahlua.vm.LuaClosure)function).prototype;
-        type[i] = p.filename == null ? p.file : p.filename;
-        caller[i] = p.name;
-        level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
+        labelLua(i, (se.krka.kahlua.vm.LuaClosure)function);
         // Never invoke a Lua accessor or use the receiver's text as a label.
-        if (receiver != null && receiver.getClass() == se.krka.kahlua.j2se.KahluaTableImpl.class &&
+        if (widget[i] == null && receiver != null && receiver.getClass() == se.krka.kahlua.j2se.KahluaTableImpl.class &&
                 ((se.krka.kahlua.vm.KahluaTable)receiver).rawget("Type") instanceof String label)
             widget[i] = label;
         uiCall = 0;
@@ -211,7 +270,7 @@ public final class HostDriveStages {
     public static class UiCallback {
         @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
                 @Patch.Argument(1) Object function, @Patch.Argument(2) Object receiver, @Patch.Local("uiToken") int token) {
-            token = uiBegin(function);
+            token = uiBegin(function, receiver);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("uiToken") int token,
                 @Patch.Argument(1) Object function, @Patch.Argument(2) Object receiver) {
