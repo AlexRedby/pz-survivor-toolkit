@@ -11,8 +11,6 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## Selected mod set
 
-- Removed New Music (`NewMusic`, Workshop `3739256725`). Back up existing saves before changing the mod list. See the [migration steps](MOD_INSTALL.md#third-party-setup-and-troubleshooting).
-
 - Removed Nick's Turn Off Fridges from the B42.23 set. Use the built-in switch for fridges and freezers. Automatic unplugging of empty units is no longer included.
 
 - **Removed** P4 Tidy Up Meister from the selected pack. Toolkit handles automatic item returns. Disable P4 in existing worlds and Host profiles before starting the updated game.
@@ -55,107 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.245
-
-- Move or cancel a waiting CleanUI repair even when it uses up the selected roll of tape or bottle of glue. Toolkit rechecks the material before pickup and waits for the repair and removal of the spent item before returning the repaired part.
-
-### 0.2.244
-
-- Single-can vehicle refuelling and siphoning now reuse a queued can or hose. Siphoning keeps the hand you selected, including when Host replaces the can during pickup, and still respects an explicit Unequip.
-
-### 0.2.243
-
-- Retired the New Music conversion and disassembly hooks. Toolkit no longer requests the missing NMRuntimeConfig module at startup.
-
-### 0.2.242
-
-- Cleaning, tree chopping and mowing now respect equipment selected while the cursor is opening. They skip a duplicate pickup and keep the item you chose in hand, while returning tools and cleaners borrowed for the job.
-
-### 0.2.241
-
-- Fertilizing, shearing and butchering now keep supplies and tools that you just equipped from a bag. These jobs no longer interrupt later actions with a second pickup.
-
-### 0.2.240
-
-- Tire inflation now uses a pump you have just equipped without fetching it again or interrupting later actions. Direct plumbing and ground work requests also respect pending tool choices, including two-handed grips.
-
-### 0.2.239
-
-- Fishing and vehicle part jobs no longer interrupt the queue by fetching a tool you just equipped from a bag. If you put it back before the job starts, the character still fetches it and returns it afterwards.
-
-### 0.2.238
-
-- Fishing and tool jobs now check the actual grip after a queued manual equip. They skip a duplicate equip that could interrupt later actions on Host, and still equip the requested tool if your hands changed. Cancelling the queue no longer hides a new equip request made immediately afterwards.
-
-### 0.2.237
-
-- After tool work or fishing, restoring a free hand no longer puts away a newly held pistol, two-handed weapon or heavy item. Compatible pairs still return normally.
-
-### 0.2.236
-
-- Automatic equipment returns after tool work, fishing or grooming skip a queued action if its target hand, activation setting or hotbar binding changed before it started.
-
-### 0.2.235
-
-- After fishing or using a tool, automatic restoration leaves an item in the hand you moved it to. A rod or scythe held in both hands for the job can still return to its original one-handed grip.
-
-### 0.2.234
-
-- When you change what you are holding after tool work, fishing or a trim with belt scissors, a queued hand restoration rechecks your choice before it starts.
-
-### 0.2.233
-
-- After you take off a welding mask, restoring your previous helmet now respects caps and other incompatible headwear you chose. Toolkit rechecks the slot just before putting clothing back on.
-
-### 0.2.232
-
-- Generator Add All and pump Fill All skip a can if its original bag has been replaced. Cancelling the batch while a can is being selected no longer starts another fuel action.
-
-### 0.2.231
-
-- Vehicle work, generator refuelling and petrol ignition now share a check that borrowed tools and cans return only to the exact shelf or crate they came from.
-
-### 0.2.230
-
-- Borrowed tools stay in your inventory if the original shelf moves or its container is replaced while the game looks up the return destination.
-
-### 0.2.229
-
-- Tool pickups now recheck both containers after inventory checks. Fishing, cleaning, vehicle refuelling and other tool actions share checks for repeated pickup requests while keeping their own item selection rules.
-
-### 0.2.228
-
-- Fishing now uses the same bag pickup and grip checks as other tools. Fishing and compost collection share the check that a newly created lure or filled sack is the exact item reported by the game and is in the main inventory.
-
-### 0.2.227
-
-- Shaving and haircuts now share the checks for taking tools from carried bags and respecting later hand choices. The game still selects the razor or scissors.
-
-### 0.2.226
-
-- Hair and beard dyeing now use the same inventory checks as other equipment returns to verify the selected dye. Headwear still returns only after the dye is spent and the new color is visible.
-
-### 0.2.225
-
-- Grave filling, ground cover removal, raking dung and animal slaughter now share the tool and hand checks used before restoring equipment. Each action keeps its existing grip requirements.
-
-### 0.2.224
-
-- Generator refuelling and fuel pumps now use the same inventory checks to identify the selected can before restoring gear. Fuel amounts and return rules are unchanged.
-
-### 0.2.223
-
-- Waiting weapon attachment changes and CleanUI repairs now skip stale items or detached bags before fetching supplies. Later independent actions stay in the queue.
-- Weapon attachment changes recheck the selected items and command after the final attachment or removal check.
-
-### 0.2.222
-
-- Queue moves and cancellations now check all allowed resource states, including entries after a false value. Invalid edit declarations no longer cause an error or bypass dependency checks.
-- The internal cancellation check no longer counts a replacement item return when the original return is still queued.
-
 ### 0.2.221
 
-- If the next vehicle part now requires a different work area, the previous job no longer keeps a borrowed tool in hand for the outdated approach.
+- Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
+- Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
 
 ### 0.2.220
 
@@ -2781,7 +2682,9 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.64
 
-- Updated the exact Toolkit 0.2.238 source check to keep compiled queue checks active after the equipment change.
+- **Research:** The isolated driving trial can skip stretches of tiles already known to contain no refrigerators. It checks the client source and compiler input before applying the experiment. Workshop files and Host simulation stay unchanged.
+- **Research:** Restored the driving and loot diagnostics. The historical Windows optimizer profile is pinned to its reviewed 42.21 resources. The additional map-lot and rendering experiments still require qualification on 42.22.2.
+- **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
 
 ### 0.2.63
 
