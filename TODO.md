@@ -2,7 +2,8 @@
 
 ## Follow-up checks
 
-- [ ] Complete the full SP `interruption-matrix` and `repeat` cart animation checks in the [shared game campaign](#shared-in-game-verification-campaign). Require uninterrupted sampling at action transitions. On menu Host, verify the full motion windows including the server turn and compare owner/observer recovery with `cart_actions` and `cart_timeline` enabled.
+- [ ] In the [shared game campaign](#shared-in-game-verification-campaign), qualify uninterrupted sampling across the full SP cart `interruption-matrix` and `repeat` runs. Check the settled drop tail of `male-full-drop-contact-cancel` and initial pickup in `male-full-complete-chain`. Keep the original sampling limits and the full-run requirement.
+- [ ] Capture the complete menu Host motion windows, including both edges of the server turn, with `cart_actions` and `cart_timeline` enabled. Require matching owner, observer and server evidence in the same run with verified window isolation and shutdown.
 
 ## Queue migration
 
