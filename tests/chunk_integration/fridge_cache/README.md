@@ -4,11 +4,14 @@ Development-only source experiment for the selected `NicksTurnOffFridges` mod.
 It does not modify Workshop, shipped Toolkit, installed game files or profiles.
 
 The exact upstream `TOF_Light.lua` builds a string coordinate key for every square
-in each player's 31 x 31 sweep, including cached negative hits. This candidate
-replaces that one membership lookup/insertion with nested numeric `z`, `x`, `y`
-tables. It changes neither the sweep nor its callbacks, radius, 120-tick interval,
-LoadChunk nudge, fridge recognition, auto-unplug poll, light work or insertion rule.
-It deliberately preserves the upstream permanent negative cache, including its
+in each player's 31 x 31 sweep, including cached negative hits. The default
+`--candidate numeric` replaces that membership check with nested numeric
+`z`, `x`, `y` tables. With `--candidate skip-empty`, an entry at `y` instead
+stores the first coordinate beyond a contiguous run of known empty squares.
+Missing squares and fridges break the run. Only proven negatives are skipped.
+Both variants preserve the order of world lookups, radius, 120-tick interval,
+LoadChunk nudge, fridge recognition, auto-unplug poll, light work and insertion
+rule. Both preserve the upstream permanent negative cache, including its
 existing behavior when a fridge appears on a previously cached empty square.
 Native `math.floor` uses `BoxedStaticValues.toDouble`, which canonicalizes signed
 zero before membership. Its native bytecode is included in the input receipt.
@@ -18,7 +21,7 @@ numeric table membership is exact across the game's signed integer axes/elevatio
 
 ## Run
 
-Use the directory containing the external B42.21 `projectzomboid.jar`, JDK 25,
+Use the directory containing the external B42.22.2 `projectzomboid.jar`, JDK 25,
 a frozen upstream mod directory containing `common/media/lua`, and a new disposable
 output directory:
 
@@ -54,16 +57,19 @@ callback and the actual Core recognition/Client auto-poll functions. The semanti
 fixture checks first periodic sweep, repeated warm hits, unchanged stale negatives,
 separate signed elevations/axes and canonical signed zero, unloaded retries, load nudges on successive ticks,
 periodic counter reset, repeated fridge visits and overlapping split-screen players.
+The fixture also checks the exact lookup order as players reverse direction
+and previously unloaded squares become available.
 It does not launch a native world or simulate a real object-stream race.
 
-Measured cases each execute actual 961-coordinate sweeps through `OnTick`:
+Each case triggers `OnTick` for the same 31 x 31 window.
 
 - `warm`: stationary player, all loaded empty negatives already cached.
-- `cold`: 100 disjoint horizontal windows, all loaded empty; every visited coordinate new.
+- `cold` uses disjoint horizontal windows of newly loaded empty squares.
 - `mixed`: stationary 1/7 unloaded, sparse plugged fridges and ordinary objects;
   real Core/Client execute on the fridge double, with automatic policy disabled.
-- `moving`: advance one tile per sweep; overlap stays cached and one 31-square
-  frontier enters each time (first sweep is cold).
+- `moving` advances one tile east per sweep, exposing one new column.
+- `north` advances four tiles north per sweep, exposing four new rows.
+  Both moving cases start cold.
 
 Each measured round starts in a fresh environment, with case-specific priming
 outside its timing window. Consumed world lookup/object counts must match across
@@ -72,12 +78,12 @@ per sweep and retained per round/fork. Timed windows and JIT/GC/safepoint logs a
 retained; relevant Kahlua/harness compilation inside a measured window rejects
 qualification. GC/off-CPU noise remains visible in the per-fork differences.
 
-These are the Lua callback's synthetic workloads, not native `getSquare` world,
-object/light costs or event-dispatch/render costs. A warm-hit sweep's CPU/allocation
-change can be attributed to its unchanged 961 lookups plus the cache representation;
-real miss costs can differ. Do not turn this into an FPS or driving-stutter claim.
-The cold moving pattern intentionally has bounded sample size; it does not establish
-long-session retention. Numeric nested caches also retain plane/column tables.
+The synthetic world isolates Lua callback costs. Only the numeric variant
+performs all 961 cache lookups in a warm window. The skip-empty variant also
+changes traversal cost. Neither measurement establishes native world access,
+lighting, event dispatch, rendering costs or frame rate. The bounded moving
+cases cannot establish long-session retention. Both variants retain plane
+and column tables.
 
 ## Integration limit
 
@@ -89,7 +95,14 @@ follow-up is an upstream change, or an explicitly owned/vendored mod source with
 license/update handling and startup digest guards, followed by full-pack SP and
 menu-Host qualification. This fixture supplies no runtime patch or installation.
 
-## Current research verdict
+## Timing qualification
+
+The harness leaves a short pause between setup and the start of each measured
+round. It keeps the inclusive compilation check at both ends of every window.
+Check qualification independently for each candidate and build. A comparison
+between upstream and skip-empty includes the change to numeric keys.
+
+## Earlier numeric experiment
 
 The final macOS five-pair batch is **unqualified**. All ten measured JVMs and both
 initial correctness JVMs passed the semantic fixture (27 assertions per invocation)
@@ -115,5 +128,4 @@ useful cache-path evidence, but it does not qualify the complete five-pair batch
 establish native world cost, actual callback frequency, frame time or FPS benefit.
 The potential absolute saving and the private-handler integration limit do not
 justify an unsafe runtime rewrite. Keep this as an upstream/source-level candidate.
-Any future timing qualification should resolve the setup/measurement timestamp
-boundary explicitly while retaining the compilation gate.
+The later harness change does not retroactively qualify this batch.

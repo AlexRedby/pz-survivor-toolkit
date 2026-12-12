@@ -14,12 +14,14 @@ class HostDrivingTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.selection = dict(cases=['driving-muldraugh'], kind='mp', mode='toolkit', clients=1,
-            languages=['EN'], mods=['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit'],
+            languages=['EN'], mods=['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit','Navigator'],
             resources={'exclusive': True}, options={'mp_host': True})
         for side in ('client', 'server'):
             anchors = ''.join('[HOST_DRIVE] CLOCK side='+side+' event='+event+' before_ns=100 wall_ms=1000 after_ns=110 pid=42 thread=1\n'
                 for event in ('begin','phase-2','phase-3','phase-4','finish'))
             if side == 'client':
+                anchors += '[HOST_DRIVE] NAVIGATOR ready=true t=950 wait_ms=2500\n'
+                anchors += '[HOST_DRIVE] SCENE t=1100 phase=driving visible=20 navigatorReady=true\n'
                 anchors += ''.join('[HOST_DRIVE] SAMPLE t='+str(1000+i*100)+' phase=driving vehicle=7 driver=0 pos=10594,'+str(10650-i*50)+' speed=90\n' for i in range(11))
                 anchors += '[HOST_DRIVE] COMPLETE driving-muldraugh client1\n'
             stages = ['logic', 'on_tick', 'render', 'cell', 'chunk'] if side == 'client' else ['chunk']
@@ -68,6 +70,20 @@ class HostDrivingTests(unittest.TestCase):
         path = self.root / 'server-launch.log'
         path.write_text(path.read_text().replace('overflow=false', 'overflow=true'))
         self.assertIn('Missing or overflowed server Host timing buffer', self.verify()['issues'])
+
+    def test_missing_navigator_rejected_before_launch(self):
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(self.selection, mods=[m for m in self.selection['mods'] if m != 'Navigator']))
+
+    def test_route_requires_navigator_before_and_during_motion(self):
+        path = self.root / 'client1-launch.log'
+        original = path.read_text()
+        for old, new in [('t=950', 't=1500'), ('SCENE t=1100', 'SCENE t=900'),
+                         ('wall_ms=1000', 'wall_ms=940'), ('navigatorReady=true', ''),
+                         ('navigatorReady=true', 'navigatorReady=false'), ('wait_ms=2500', 'wait_ms=50')]:
+            with self.subTest(new=new):
+                path.write_text(original.replace(old, new))
+                self.assertIn('Missing sustained Navigator readiness before and during Host drive', self.verify()['issues'])
 
     def test_static_car_fails(self):
         path=self.root/'client1-launch.log';path.write_text(path.read_text().replace('pos=10594,10150','pos=10594,10650'))

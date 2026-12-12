@@ -15,10 +15,10 @@ CASE = 'driving-muldraugh'
 def validate(selection):
     if (selection['cases'] != [CASE] or selection['kind'] != 'mp' or selection['mode'] != 'toolkit'
             or selection['clients'] != 1 or selection['languages'] != ['EN']
-            or not {'ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit'} <= set(selection['mods'])
+            or not {'ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit', 'Navigator'} <= set(selection['mods'])
             or not selection.get('resources', {}).get('exclusive')
             or selection['options'].get('mp_host') is not True or selection['options'].get('world_template')):
-        raise ValueError('Muldraugh pilot requires a fresh exclusive one-client EN menu Host with Toolkit Java patches')
+        raise ValueError('Muldraugh pilot requires a fresh exclusive one-client EN menu Host with Toolkit Java patches and Navigator')
 
 
 def sources(project, selection):
@@ -154,6 +154,18 @@ def verify(root, selection, catalog):
             issues.append('Missing consistent sports-car moving workload')
     else:
         issues.append('Missing native driving samples')
+    ready = re.findall(re.escape(MARKER) + r'NAVIGATOR ready=true t=(\d+) wait_ms=(\d+)', text)
+    scenes = re.findall(re.escape(MARKER) + r'SCENE t=(\d+) phase=driving ([^\r\n]*)', text)
+    # Scene and driver sample are emitted from the same tick, using the same clock.
+    sample_times = {r[0] for r in samples}
+    begin = re.search(re.escape(MARKER) + r'CLOCK side=client event=begin before_ns=\d+ wall_ms=(\d+)', text)
+    if (len(ready) != 1 or not begin or not samples or not scenes
+            or not int(ready[0][0]) <= int(begin[1]) <= int(samples[0][0])
+            or int(ready[0][1]) < 2000
+            or any(t not in sample_times or 'navigatorReady=true' not in row.split() for t, row in scenes)):
+        issues.append('Missing sustained Navigator readiness before and during Host drive')
+    else:
+        evidence['navigator'] = dict(ready_ms=int(ready[0][0]), wait_ms=int(ready[0][1]), driving_scenes=len(scenes))
     packet_points = {}
     for side, log in [('client', text), ('server', server_text)]:
         anchors = re.findall(re.escape(MARKER) + r'CLOCK side=' + side

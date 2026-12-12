@@ -5,7 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import me.zed_0xff.zombie_buddy.Patch;
 import zombie.inventory.ItemContainer;
+import zombie.iso.IsoCamera;
 import zombie.iso.IsoChunk;
+import zombie.iso.fboRenderChunk.FBORenderChunk;
 
 /** Bounded, owner-thread evidence for the disposable menu Host drive only. */
 public final class HostDriveStages {
@@ -15,14 +17,20 @@ public final class HostDriveStages {
         "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback"};
     private static volatile Thread owner;
     private static Path file;
-    private static long[] start, end;
-    private static int[] stage, x, y, level, backlog;
+    private static long[] start, end, cpuNs, allocated;
+    private static final com.sun.management.ThreadMXBean MEMORY =
+        java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.ThreadMXBean.class);
+    private static boolean canMeasureAllocation;
+    private static boolean measuringFridge;
+    private static long callbackCpu, callbackBytes;
+    private static int[] stage, x, y, level, backlog, minLevel, maxLevel;
+    private static long[] dirtyMask, probeNs;
     private static String[] type, caller;
     private static int used, openBake, dropped;
     private static long cleanVisits;
 
     // Only the outer Lua call from an OnTick dispatch. The total OnTick span
-    // includes tiny callbacks too. Record individual calls >=100 us without
+    // includes tiny callbacks too. Record calls >=100 us and all TOF_Light ticks without
     // wrapping/replacing listeners or allocating a row on every invocation.
     private static boolean inTick, inCallback;
     private static long brakingAt, callbacks;
@@ -40,20 +48,36 @@ public final class HostDriveStages {
         inTick = false;
         leave(token);
     }
-    public static long callbackBegin() {
+    // Restrict allocation sampling to the selected fridge observer. Reading
+    // the management counters for every tiny Lua call would distort OnTick.
+    public static long callbackBegin(Object function) {
         if (Thread.currentThread() != owner || !inTick || inCallback) return 0;
         callbacks++;
         inCallback = true;
+        measuringFridge = false;
+        if (function instanceof se.krka.kahlua.vm.LuaClosure closure && closure.prototype != null) {
+            var p = closure.prototype;
+            String source = p.filename == null ? p.file : p.filename;
+            measuringFridge = source != null && source.endsWith("TOF_Light.lua");
+        }
+        if (measuringFridge) {
+            callbackBytes = canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
+            callbackCpu = Main.cpu();
+        }
         return System.nanoTime();
     }
     public static void callbackEnd(long began, Object function) {
         if (began == 0 || Thread.currentThread() != owner) return;
         long ended = System.nanoTime();
         inCallback = false;
-        if (ended - began < 100_000L) return;
+        if (!measuringFridge && ended - began < 100_000L) return;
+        long cost = measuringFridge && callbackCpu >= 0 ? Main.cpu() - callbackCpu : -1;
+        long bytes = measuringFridge && callbackBytes >= 0 ? MEMORY.getCurrentThreadAllocatedBytes() - callbackBytes : -1;
         int token = enter(13, null, 0);
         if (token == 0) return;
         int i = token - 1;
+        cpuNs[i] = cost;
+        allocated[i] = bytes;
         start[i] = began;
         end[i] = ended;
         if (function instanceof se.krka.kahlua.vm.LuaClosure closure && closure.prototype != null) {
@@ -76,7 +100,7 @@ public final class HostDriveStages {
         // accept Object here. Binding Object[] prevents class transformation.
         @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
                 @Patch.Argument(1) Object function, @Patch.Argument(2) Object args, @Patch.Local("began") long began) {
-            began = callbackBegin();
+            began = callbackBegin(function);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("began") long began,
                 @Patch.Argument(1) Object function) {
@@ -89,6 +113,14 @@ public final class HostDriveStages {
         file = cache.resolve(server ? "host-stages-server.csv" : "host-stages-client.csv");
         start = new long[CAPACITY];
         end = new long[CAPACITY];
+        cpuNs = new long[CAPACITY];
+        allocated = new long[CAPACITY];
+        minLevel = new int[CAPACITY];
+        maxLevel = new int[CAPACITY];
+        dirtyMask = new long[CAPACITY];
+        probeNs = new long[CAPACITY];
+        canMeasureAllocation = MEMORY != null && MEMORY.isThreadAllocatedMemorySupported()
+            && MEMORY.isThreadAllocatedMemoryEnabled();
         stage = new int[CAPACITY];
         x = new int[CAPACITY];
         y = new int[CAPACITY];
@@ -117,12 +149,17 @@ public final class HostDriveStages {
             level[index] = z;
             if (kind == 0) backlog[index] = IsoChunk.loadGridSquare.size();
         }
+        cpuNs[index] = kind == 2 || kind == 3 ? Main.cpu() : -1;
+        allocated[index] = -1;
         start[index] = System.nanoTime();
         return index + 1;
     }
 
     public static void leave(int token) {
-        if (token != 0 && Thread.currentThread() == owner) end[token - 1] = System.nanoTime();
+        if (token == 0 || Thread.currentThread() != owner) return;
+        int i = token - 1;
+        end[i] = System.nanoTime();
+        if (cpuNs[i] >= 0) cpuNs[i] = Main.cpu() - cpuNs[i];
     }
 
     public static void filled(int token, ItemContainer container) {
@@ -140,11 +177,34 @@ public final class HostDriveStages {
         }
     }
 
-    public static void beginLevel(IsoChunk chunk, int z, boolean dirty) {
+    public static void beginLevel(IsoChunk chunk, int z, float zoom, boolean dirty) {
         if (Thread.currentThread() != owner) return;
         if (openBake != 0) dropped++;
-        openBake = dirty ? enter(3, chunk, z) : 0;
-        if (!dirty) cleanVisits++;
+        openBake = 0;
+        if (!dirty) {
+            cleanVisits++;
+            return;
+        }
+        // The manager just selected this player's FBO. In 42.22.2 two levels
+        // can share a mask. Observe it before the top level clears the flags.
+        // isDirty reads an existing zoom entry without allocating or clearing it.
+        long before = System.nanoTime();
+        var levels = chunk.getRenderLevels(IsoCamera.frameState.playerIndex);
+        long mask = 0;
+        for (long bit = FBORenderChunk.DIRTY_BLOOD; bit <= FBORenderChunk.DIRTY_REDO_CUTAWAYS; bit <<= 1) {
+            if (levels.isDirty(z, bit, zoom)) mask |= bit;
+        }
+        // Retain known bits and tag any unclassified flags with the sign bit.
+        if (levels.isDirty(z, ~(2 * FBORenderChunk.DIRTY_REDO_CUTAWAYS - 1), zoom)) mask |= Long.MIN_VALUE;
+        int bottom = levels.getMinLevel(z), top = levels.getMaxLevel(z);
+        long elapsed = System.nanoTime() - before;
+        openBake = enter(3, chunk, z);
+        if (openBake == 0) return;
+        int i = openBake - 1;
+        minLevel[i] = bottom;
+        maxLevel[i] = top;
+        dirtyMask[i] = mask;
+        probeNs[i] = elapsed;
     }
 
     public static void endLevel(IsoChunk chunk, int z) {
@@ -166,7 +226,7 @@ public final class HostDriveStages {
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
-            out.write("stage,start_ns,end_ns,chunk_x,chunk_y,level,queued,container,caller\n");
+            out.write("stage,start_ns,end_ns,chunk_x,chunk_y,level,queued,container,caller,cpu_ns,allocated_bytes,fbo_bottom,fbo_top,dirty_mask,probe_ns\n");
             for (int i = 0; i < used; i++) {
                 // The final server reply can call finish() from inside the client
                 // network update. Never discard an incomplete span from driving.
@@ -181,7 +241,8 @@ public final class HostDriveStages {
                 }
                 out.write(NAMES[stage[i]] + "," + start[i] + "," + end[i] + "," +
                     x[i] + "," + y[i] + "," + level[i] + "," + backlog[i] + "," +
-                    field(type[i]) + "," + field(caller[i]) + "\n");
+                    field(type[i]) + "," + field(caller[i]) + "," + cpuNs[i] + "," + allocated[i] + "," +
+                    minLevel[i] + "," + maxLevel[i] + "," + dirtyMask[i] + "," + probeNs[i] + "\n");
             }
         }
         System.out.println("[HOST_DRIVE] STAGES rows=" + (used - trailing) + " afterBrakingOpen=" + trailing + " cleanVisits=" + cleanVisits + " dropped=" + dropped);
@@ -212,8 +273,8 @@ public final class HostDriveStages {
     @Patch(className="zombie.iso.fboRenderChunk.FBORenderChunkManager", methodName="beginRenderChunkLevel", strictMatch=true)
     public static class BeginLevel {
         @Patch.OnExit public static void exit(@Patch.Argument(0) IsoChunk chunk, @Patch.Argument(1) int z,
-                @Patch.Return boolean dirty) {
-            beginLevel(chunk, z, dirty);
+                @Patch.Argument(2) float zoom, @Patch.Return boolean dirty) {
+            beginLevel(chunk, z, zoom, dirty);
         }
     }
 
