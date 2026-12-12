@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.137
+
+- The queue now explains why feeding a carried animal is protected from edits. It checks the animal held in both hands and the selected food in the main inventory.
+
 ### 0.2.136
 
 - The queue now explains why feeding and shearing can be protected from edits. The game can hold the animal in place as soon as the approach is queued.

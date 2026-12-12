@@ -66,6 +66,7 @@ function F.seedTarget(p,ids)
     end
     local shear=shearing(ids.case)
     local kind,breed=shear and 'ewe' or 'cow',shear and 'suffolk' or 'holstein'
+    if ids.case=='animal-feed-carried' then kind,breed='hen','rhodeisland' end
     local def=assert(AnimalDefinitions.getDef(kind):getBreedByName(breed))
     local a=assert(addAnimal(getCell(),sq:getX()+.5,sq:getY()+.5,sq:getZ(),kind,def))
     a:setWild(false); a:addToWorld(); a:stopAllMovementNow()

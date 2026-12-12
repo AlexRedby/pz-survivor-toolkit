@@ -26,7 +26,7 @@ CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop']
-CASES += ['compost']
+CASES += ['compost', 'animal-feed-carried']
 PEER_CASE = 'animal-care-peers'
 
 def definitions():

@@ -206,12 +206,43 @@ local function waterBoundary(binding)
     end
     return function()class.start,class.update,class.forceStop,class.stop,class.perform=start,update,forceStop,stop,perform end
 end
+-- Inventory-menu feeding has no approach and does not equip the food.
+-- The actual target is the animal inside the item held in both hands.
+-- Capture only direct, solid food. No amount is reserved by the menu.
+local function carriedMeal(target)
+    local actor,animal,food=target.actor,target.object,target.input.item
+    local holder=actor:getPrimaryHandItem()
+    if not holder or holder~=actor:getSecondaryHandItem() or not instanceof(holder,'AnimalInventoryItem')
+        or holder:getContainer()~=target.inventory or target.inventory:getItemById(holder:getID())~=holder
+        or holder:getAnimal()~=animal
+        or not instanceof(animal,'IsoAnimal') or animal:isDead() or animal:isExistInTheWorld() or animal:getVehicle()
+        or not instanceof(food,'Food') or food:getContainer()~=target.inventory or food:getFluidContainer()
+        or root(target)~=food then return end
+    local amount=food:getHungerChange()
+    if not (amount<0) then return end
+    return holder,animal:getAnimalID(),amount
+end
+
+local function carriedCurrent(target)
+    local holder,id,amount=carriedMeal(target)
+    local saved=target.carrier
+    return holder and holder==saved.item and matches(holder,saved)
+        and id==saved.animalId and amount==saved.amount
+end
+
 local function dispatch(binding,actor,object,item,square,radius,...)
     local scrap=Toolkit.ActionQueueWorldScrap
     if not scrap or not scrap.animalCare or not actor or not object or not item or not binding.current()
         or not Toolkit.Settings.automaticRestoration(actor) then return binding.callback(...) end
     local target={actor=actor,inventory=actor:getInventory(),object=object,square=square,radius=radius,
         input=reference(item),effect=binding.effect,profile=binding.profile}
+    if binding.effect=='feed' and Toolkit.Settings.actionQueue() then
+        local holder,id,amount=carriedMeal(target)
+        if holder and id then
+            target.carrier=reference(holder)
+            target.carrier.animalId,target.carrier.amount=id,amount
+        end
+    end
     return scrap.animalCare(binding.callback,actor,target,binding,...)
 end
 local function bind(owner,key,source)
@@ -224,7 +255,7 @@ local function bind(owner,key,source)
         or not Proof.matches(path..profile.body..'.lua',profile.hash,nil,true) then return end
     for _,method in ipairs(profile.methods) do if not Proof.closure(class[method],profile.body..'.lua') then return end end
     local binding={callback=callback,class=class,body=profile.body,methods=profile.methods,profile=profile,effect=profile.effect,
-        inputField=profile.field,
+        inputField=profile.field,carriedCurrent=profile.effect=='feed' and carriedCurrent or nil,
         preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,normalStop=normalStop}
     local wrapper
     if key=='create' then

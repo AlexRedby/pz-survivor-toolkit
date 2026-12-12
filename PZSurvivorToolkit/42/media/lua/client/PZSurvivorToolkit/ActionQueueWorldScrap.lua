@@ -231,7 +231,8 @@ local function install()
         types={'ISFeedAnimalFromHand','ISShearAnimal'},
         matches=function(action)
             local use=rawget(action,bodyMarker)
-            return use and use.body==action and use.mode=='animalCare' and use.careWalk~=nil
+            return use and use.body==action and use.mode=='animalCare'
+                and (use.careWalk~=nil or use.target.carrier~=nil)
         end,
         inspect=inspectCare,
     })
@@ -833,6 +834,9 @@ local function observe(action)
             or action.square~=episode.target.square)) then episode.invalid=true;return end
         if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if episode.mode=='animalCare' and episode.target.carrier and not episode.careWalk then
+            episode.careToken=action.toolkitQueueOperation
+        end
         if episode.mode=='ground' then
             if not episode.groundTool then
                 local tool=actor:getPrimaryHandItem()
@@ -1414,15 +1418,25 @@ inspectCare=function(action)
     local use=rawget(action,bodyMarker)
     local walk,token=use.careWalk,use.careToken
     if not token or token.toolkitCancelled or use.invalid or use.stopped
-        or action.toolkitQueueOperation~=token or walk.toolkitQueueOperation~=token
-        or walk.character~=use.actor or walk.Type~='ISWalkToTimedActionF'
+        or action.toolkitQueueOperation~=token
         or action.character~=use.actor or action.animal~=use.target.object
         or action.onFailFunc or action.additionalTest or action.retriggerLastAction then return end
     local input=selectedInput(use,action)
     if not input or not live(use) or not native(action,use) then return end
-    return {knownInputs=false,unknownOutputs=true,cancelWaiting=false,cancelOperation=false,
+    local facts={knownInputs=false,unknownOutputs=true,cancelWaiting=false,cancelOperation=false,
         items={[input.id]=true},itemTypes={[input.kind]=true},targets={[action.animal]=true},
-        positions={[use.actor]=true},hands=use.actor,equipment=use.actor,animalMovement=true}
+        positions={[use.actor]=true},hands=use.actor,equipment=use.actor}
+    local carrier=use.target.carrier
+    if carrier then
+        if walk or action.food~=input.item or not use.target.binding.carriedCurrent(use.target) then return end
+        facts.items[carrier.id],facts.itemTypes[carrier.kind]=true,true
+        facts.carriedFeed=true
+    else
+        if not walk or walk.toolkitQueueOperation~=token or walk.character~=use.actor
+            or walk.Type~='ISWalkToTimedActionF' then return end
+        facts.animalMovement=true
+    end
+    return facts
 end
 local function notEquipped(episode,loan)
     -- The stock petrol producer already owns the starter's return.

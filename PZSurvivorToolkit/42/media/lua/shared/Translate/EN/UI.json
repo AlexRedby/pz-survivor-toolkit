@@ -227,6 +227,7 @@
   "UI_PZSurvivorToolkit_queue_edit_capacity": "The proposed queue would exceed the available container capacity.",
   "UI_PZSurvivorToolkit_queue_edit_unknown": "The effects of connected actions are not fully described yet. This edit remains protected.",
   "UI_PZSurvivorToolkit_queue_edit_in_flight": "A connected action is still applying effects or adding its next steps. Wait for it to finish before changing this dependency.",
+  "UI_PZSurvivorToolkit_queue_edit_carried_feed": "Wait for feeding to finish. Keep the animal in both hands and the food in your main inventory.",
   "UI_PZSurvivorToolkit_queue_edit_animal_care": "The animal may already be held in place. Wait for feeding or shearing to finish.",
   "UI_PZSurvivorToolkit_queue_edit_required_cleanup": "This is a required finishing step of an action that has already taken effect.",
   "UI_PZSurvivorToolkit_context_title": "Context menus",

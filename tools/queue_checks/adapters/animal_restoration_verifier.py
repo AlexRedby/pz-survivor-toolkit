@@ -17,6 +17,11 @@ PROFILES = {
 
 def seed_errors(ids):
     case, row = ids['case'], ids['baseline']
+    if case == 'animal-feed-carried':
+        if (row['case'] == case and row['tool'] == ids['toolId'] and row['food'] < 0
+                and row['carrier'] is False and row['animal'] is False and row['fed'] is False):
+            return []
+        return ['Invalid initial carried feed input']
     refs = [ids[k] for k in ('bagId', 'primaryId', 'secondaryId', 'tailId', 'toolId')]
     if (case not in PROFILES or row['case'] != case or not row['present'] or not row['worn']
             or any(type(i) is not int or i <= 0 for i in refs) or len(set(refs)) != len(refs)
@@ -96,6 +101,13 @@ def expects_tail(ids):
 
 
 def result_errors(ids, row, *, authority):
+    if ids['case'] == 'animal-feed-carried':
+        spent = (row['tool'] is False and row['food'] is False or row['tool'] == ids['toolId']
+                 and type(row['food']) in (int, float) and ids['baseline']['food'] < row['food'] < 0)
+        if (row['authority'] is authority and row['case'] == ids['case'] and row['fed'] is True
+                and type(row['carrier']) is int and row['animal'] == ids['targetId'] and spent):
+            return []
+        return ['Missing exact carried animal, hunger change or food debit']
     errors = settled(ids, row, authority=authority)
     if row['authority'] is not authority or expects_tail(ids) and not close(row['tailAmount'], 0):
         errors.append('Physical authority or independent drink completion differs')
@@ -104,6 +116,19 @@ def result_errors(ids, row, *, authority):
 
 def evidence_errors(row, ids, selection):
     case = ids['case']
+    if case == 'animal-feed-carried':
+        picked = row['picked']
+        editor = selection.get('options', {}).get('queue_editor_enabled', True)
+        if (row['producer'] == 'onFeedAnimalFood' and row['bodyType'] == 'ISFeedAnimalFromHand'
+                and row['before'] == ids['baseline'] and row['editor'] is editor
+                and row.get('denial') == ('edit_carried_feed' if editor else None)
+                and row['bodyProgress'] and row['bodyDuration'] > 1 and not row['diagnostics']['transfers']
+                and picked['carrier'] == row['after']['carrier'] and picked['fed'] is False
+                and picked['animal'] == row['usedAnimal'] == ids['targetId']
+                and picked['tool'] == row['usedTool'] == ids['toolId']
+                and picked['food'] == ids['baseline']['food']):
+            return []
+        return ['Carried feed pickup, pending protection, holder or selected input differs']
     if (row['producer'],row['bodyType']) != PROFILES[case][:2] or row['before'] != ids['baseline']:
         return ['Native producer or exact baseline differs']
     interrupted = case in ('animal-shear-stop', 'animal-shear-stress')

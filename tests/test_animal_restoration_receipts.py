@@ -46,6 +46,28 @@ def fixture(case='animal-shear'):
 
 
 class AnimalRestorationReceipts(unittest.TestCase):
+    def test_carried_feed_requires_both_exact_hands_animal_and_actual_food_debit(self):
+        case = 'animal-feed-carried'
+        before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.2)
+        ids = dict(case=case, baseline=before, toolId=7, targetId=27)
+        picked = dict(before, carrier=31, animal=27)
+        after = dict(picked, fed=True, food=-.1)
+        evidence = dict(case=case, before=before, picked=picked, after=after, producer='onFeedAnimalFood',
+                        bodyType='ISFeedAnimalFromHand', bodyProgress=True, bodyDuration=150,
+                        usedAnimal=27, usedTool=7, editor=True, denial='edit_carried_feed',
+                        diagnostics=dict(transfers=[]))
+        self.assertEqual([], animal.seed_errors(ids))
+        self.assertEqual([], animal.evidence_errors(evidence, ids, {}))
+        for result in (after, dict(after, tool=False, food=False)):
+            self.assertEqual([], animal.result_errors(ids, dict(result, authority=True), authority=True))
+        for change in (dict(fed=False), dict(animal=28), dict(carrier=False), dict(food=-.2),
+                       dict(food=False), dict(tool=8), dict(tool=False)):
+            result = dict(after, authority=True, **change)
+            self.assertTrue(animal.result_errors(ids, result, authority=True), change)
+        for change in (dict(usedAnimal=28), dict(usedTool=8), dict(denial='edit_animal_care'),
+                       dict(picked=dict(picked, carrier=32)), dict(picked=dict(picked, food=-.1))):
+            self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
+
     def test_require_menu_hold_untouched_by_preview_and_local_stop_release(self):
         for key in ('before', 'queued', 'afterPreview', 'active', 'settled'):
             ids, _, evidence = fixture('animal-shear-stop')

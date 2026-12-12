@@ -263,6 +263,71 @@ for _,client in ipairs({false,true})do
         end
     end
 end
+-- Feeding a carried animal appends only the feed body. The animal item is
+-- in both hands and the food must already be in the main inventory.
+local function carriedFixture(client,change)
+    local f=fixture('feed',client,{held=true})
+    local p,env=f.player,f.env
+    local held=f.toolFactory(3405,'Base.Animal',f.inventory)
+    held.class='AnimalInventoryItem'
+    local a=setmetatable({blocked=false,dead=false,id=77},{__index=f.animal})
+    a.getAnimalID=function(self)return self.id end
+    a.isDead=function(self)return self.dead end
+    a.isExistInTheWorld=function()return false end
+    a.getBehavior=function()return {setBlockMovement=function()error('carried menu stopped the animal')end}end
+    held.getAnimal=function(self)return self.animal end
+    held.animal=a
+    p.primary,p.secondary=held,held
+    if change then change(f,held,a) end
+    local n=#f.queue.queue
+    env.AnimalContextMenu.onFeedAnimalFood(p,a,f.tool)
+    local body=f.queue.queue[n+1]
+    assert(#f.queue.queue==n+1 and body.Type=='ISFeedAnimalFromHand' and not body.action)
+    return f,held,a,body
+end
+for _,client in ipairs({false,true})do
+    local f,held,a,body=carriedFixture(client)
+    local q,p=f.queue,f.player
+    local api,policy=f.env.PZSurvivorToolkit.ActionQueue,f.env.PZSurvivorToolkit.ActionQueuePolicy
+    local c,source=policy.inspect(body)
+    assert(source=='toolkit.animal-care' and c and c.carriedFeed and not c.animalMovement
+        and c.items[held:getID()] and c.items[f.tool:getID()] and c.targets[a] and c.hands==p
+        and c.knownInputs==false and c.unknownOutputs and not c.edit and c.cancelOperation==false,
+        'missing carried animal and food dependency')
+    local token=body.toolkitQueueOperation
+    for _,decision in ipairs({policy.previewCancel(q,body,false),policy.evaluateCancel(q,body,true),
+            policy.previewMove(q,body,f.body,false)})do
+        assert(not decision.allowed and decision.reason=='edit_carried_feed' and decision.blocker==body,
+            tostring(decision.reason))
+    end
+    assert(not api.cancel(q,body) and not api.cancelOperation(q,body) and not api.move(q,body,f.body,false))
+    assert(q.queue[#q.queue]==body and not token.toolkitCancelled and f.tool.food==-.2 and a.hunger==.4)
+    local function stale(object,key,value)
+        local old=object[key]
+        object[key]=value
+        assert(not policy.inspect(body) and not api.cancel(q,body),'accepted stale carried '..key)
+        object[key]=old
+    end
+    stale(p,'primary',nil);stale(p,'secondary',f.secondary)
+    stale(held,'container',f.source);stale(held,'animal',f.animal)
+    stale(a,'id',78);stale(a,'dead',true);stale(a,'getVehicle',function()return {}end)
+    stale(a,'isExistInTheWorld',function()return true end)
+    stale(body,'animal',f.animal);stale(body,'food',f.primary)
+    stale(body,'toolkitQueueOperation',{});stale(body,'onCompleteFunc',function()error('preview callback')end)
+    stale(f.tool,'food',-.1);stale(f.tool,'container',f.source)
+    assert(policy.inspect(body).carriedFeed)
+    -- Same animal and selected food can be referenced by a later operation.
+    f.env.AnimalContextMenu.onFeedAnimalFood(p,a,f.tool)
+    local later=q.queue[#q.queue]
+    assert(later~=body and policy.inspect(later).items[held:getID()] and not api.cancelOperation(q,body))
+    f.tool.food=-.1
+    assert(not policy.inspect(later) and not policy.inspect(body))
+    -- A later transfer cannot retroactively authenticate a bag selection.
+    local bag,_,_,pending=carriedFixture(client,function(b)b.tool.container=b.source end)
+    assert(not pending:isValid())
+    bag.tool.container=bag.inventory
+    assert(pending:isValid() and not bag.env.PZSurvivorToolkit.ActionQueuePolicy.inspect(pending))
+end
 -- Walk.stop resets the entire queue. An unstarted care body receives only
 -- forceCancel, so the stock menu's movement flag outlives even an empty queue.
 -- A later local interaction may have written the very same flag in between.

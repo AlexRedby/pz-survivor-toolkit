@@ -107,16 +107,23 @@ local function deny(context, gate, reason, blocker)
     context.denialGate, context.denialReason, context.denialBlocker = gate, reason, blocker
     return gate
 end
+local function careDenial(facts)
+    local contract = facts and facts[1]
+    if contract and contract.animalMovement then return "edit_animal_care" end
+    if contract and contract.carriedFeed then return "edit_carried_feed" end
+end
 local function unknownDenial(context, gate, action)
     local facts = context.contracts[action]
     if action._isAddingActions or (facts and facts.inFlight) then return deny(context, gate, "edit_in_flight", action) end
-    if facts and facts[1] and facts[1].animalMovement then return deny(context, gate, "edit_animal_care", action) end
+    local reason = careDenial(facts)
+    if reason then return deny(context, gate, reason, action) end
     return deny(context, gate, "edit_unknown", action)
 end
 local function protectedDenial(context, gate, action)
     local facts = context.contracts[action]
     if facts and facts.requiredCleanup then return deny(context, gate, "edit_required_cleanup", action) end
-    if facts and facts[1] and facts[1].animalMovement then return deny(context, gate, "edit_animal_care", action) end
+    local reason = careDenial(facts)
+    if reason then return deny(context, gate, reason, action) end
     return gate
 end
 local pendingReturnReason, pendingReturnGuard
