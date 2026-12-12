@@ -1,7 +1,7 @@
 if require('QueueTestSelection').cases[1]~='driving-muldraugh' then return end
 local Road=require 'VehicleLightsFixture'
 local M='HostDrivingPilot'
-local player,car,started
+local player,car,started,parking
 local phase,since='joining',getTimestampMs()
 local function log(s) print('[HOST_DRIVE] '..s) end
 local function set(p) phase=p;since=getTimestampMs();log('SERVER_STAGE '..phase) end
@@ -25,9 +25,9 @@ local function receive(cmd,p,args)
   elseif cmd=='go' then assert(phase=='stationary');hostDrivePhase(2);set('driving');send('go')
   elseif cmd=='brake' then assert(phase=='driving');hostDrivePhase(3);set('braking')
   elseif cmd=='finish' then
-   assert(phase=='braking' and car:isDriver(player) and math.abs(car:getCurrentSpeedKmHour())<=.5
-    and toolkitVehicleTraceStatus()=='off','Host did not stop with trace off')
-   hostDrivePhase(4);hostDriveFinish();started=false;set('done');send('finished')
+   assert(phase=='braking' and car:isDriver(player) and toolkitVehicleTraceStatus()=='off','Host ownership/trace mismatch')
+   parking={x=args.x,y=args.y}
+   set('settling')
   else error('Unknown Host pilot command '..tostring(cmd)) end
  end
 end
@@ -38,6 +38,20 @@ local function tick()
   car:tryStartEngine(true);set('engine')
  elseif phase=='engine' and car:isEngineRunning() then set('ready');send('drive') end
  if started then hostDriveTick() end
+ if phase=='settling' then
+  -- The replica can keep its last nonzero speed after the owner has braked.
+  -- Require the actual server position to agree and settle across updates.
+  local now,x,y=getTimestampMs(),car:getX(),car:getY()
+  assert(now-since<12000,'Server did not settle near the parked driver')
+  if (x-parking.x)^2+(y-parking.y)^2>.25 then parking.at=nil;return end
+  if not parking.at or (x-parking.px)^2+(y-parking.py)^2>.01 then
+   parking.at,parking.px,parking.py=now,x,y
+  elseif now-parking.at>=1250 then
+   assert(car:isDriver(player) and toolkitVehicleTraceStatus()=='off','Server lost owner or recording restarted')
+   log('PARKED x='..x..' y='..y..' owner_x='..parking.x..' owner_y='..parking.y)
+   hostDrivePhase(4);hostDriveFinish();started=false;set('done');send('finished')
+  end
+ end
 end
 local function guard(fn,...)
  if phase=='failed' or phase=='done' then return end
