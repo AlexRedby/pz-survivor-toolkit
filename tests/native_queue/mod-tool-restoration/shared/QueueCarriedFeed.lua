@@ -15,9 +15,10 @@ function F.snapshot(state)
     local p,ids=state.player,state.ids
     local holder,animal=F.holder(p,ids)
     local food=p:getInventory():getItemById(ids.toolId)
+    local fedThreshold=ids.initialHunger and .01 or .99
     return {case=ids.case,carrier=holder and holder:getID() or false,
         animal=animal and animal:getAnimalID() or false,
-        fed=animal and animal:getStats():get(CharacterStat.HUNGER)<.99 or false,
+        fed=animal and animal:getStats():get(CharacterStat.HUNGER)<fedThreshold or false,
         tool=food and food:getID() or false,food=food and food:getHungerChange() or false}
 end
 
@@ -26,9 +27,27 @@ function F.prepare(p,case,at,proof)
     local food=assert(p:getInventory():AddItem('Base.Carrots'))
     if isServer() then sendAddItemToContainer(p:getInventory(),food) end
     local ids={case=case,host=isServer(),placement=at,placementProof=proof,toolId=food:getID()}
+    if case=='animal-feed-carried-repeat' then
+        -- A fresh carrot provides .08 and the hen's hunger boost is 9.
+        -- Seed only before pickup. Never refill hunger between the two feeds.
+        ids.initialHunger=.36
+    end
     Animals.seedTarget(p,ids)
     local state={player=p,ids=ids}
     ids.baseline=F.snapshot(state)
+    if ids.initialHunger then
+        -- Observe the first debit independently on SP / Host authority.
+        -- The owner also snapshots it while the second action is pending.
+        state.observeDebit=function()
+            local current=F.snapshot(state)
+            if current.carrier and current.food and current.food>ids.baseline.food then
+                state.first=current
+                Events.OnTick.Remove(state.observeDebit)
+                state.observeDebit=nil
+            end
+        end
+        Events.OnTick.Add(state.observeDebit)
+    end
     return state
 end
 
@@ -42,6 +61,8 @@ end
 
 function F.verify(state)
     local row=F.snapshot(state)
+    if state.observeDebit then Events.OnTick.Remove(state.observeDebit);state.observeDebit=nil end
+    row.first=state.first
     row.authority=not isClient()
     return row
 end

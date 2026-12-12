@@ -66,7 +66,7 @@ function F.seedTarget(p,ids)
     end
     local shear=shearing(ids.case)
     local kind,breed=shear and 'ewe' or 'cow',shear and 'suffolk' or 'holstein'
-    if ids.case=='animal-feed-carried' then kind,breed='hen','rhodeisland' end
+    if ids.case=='animal-feed-carried' or ids.case=='animal-feed-carried-repeat' then kind,breed='hen','rhodeisland' end
     local def=assert(AnimalDefinitions.getDef(kind):getBreedByName(breed))
     local a=assert(addAnimal(getCell(),sq:getX()+.5,sq:getY()+.5,sq:getZ(),kind,def))
     a:setWild(false); a:addToWorld(); a:stopAllMovementNow()
@@ -94,7 +94,8 @@ function F.seedTarget(p,ids)
                 'fixture cannot guarantee native shearing interruption')
         end
     end
-    a:getStats():set(CharacterStat.THIRST,1); a:getStats():set(CharacterStat.HUNGER,1)
+    a:getStats():set(CharacterStat.THIRST,1)
+    a:getStats():set(CharacterStat.HUNGER,ids.initialHunger or 1)
     ids.targetId=a:getAnimalID();ids.online=a:getOnlineID()
     seededAnimals[ids.targetId]=a
 end

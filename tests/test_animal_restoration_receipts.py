@@ -68,6 +68,34 @@ class AnimalRestorationReceipts(unittest.TestCase):
                        dict(picked=dict(picked, carrier=32)), dict(picked=dict(picked, food=-.1))):
             self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
 
+    def test_two_feeds_require_one_partial_debit_and_two_ordered_completions(self):
+        before = dict(case=animal.REPEAT, carrier=False, animal=False, fed=False, tool=7, food=-.08)
+        ids = dict(case=animal.REPEAT, baseline=before, toolId=7, targetId=27, host=True, initialHunger=.36)
+        picked = dict(before, carrier=31, animal=27)
+        first = dict(picked, fed=True, food=-.04)
+        after = dict(first, first=first)
+        evidence = dict(producer='onFeedAnimalFood', bodyType='ISFeedAnimalFromHand', bodyDuration=150,
+                        before=before, picked=picked, after=after, second=first, bodyProgress=True,
+                        usedAnimal=27, usedTool=7, editor=True, diagnostics=dict(transfers=[]),
+                        denial='edit_carried_feed', nextDenial='edit_carried_feed', finished=[1, 2],
+                        terminals=['completed', 'completed'])
+        self.assertEqual([], animal.seed_errors(ids))
+        self.assertEqual([], animal.evidence_errors(evidence, ids, {}))
+        self.assertTrue(animal.seed_errors(dict(ids, initialHunger=1)))
+        for authority in (False, True):
+            result = dict(after, authority=authority)
+            self.assertEqual([], animal.result_errors(ids, result, authority=authority))
+            for change in (dict(first=None), dict(first=dict(first, carrier=32)), dict(first=dict(first, food=-.08)),
+                           dict(first=dict(first, tool=8)), dict(first=dict(first, fed=False)),
+                           dict(food=-.05), dict(food=-.02), dict(food=False, tool=False)):
+                self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
+        for change in (dict(second=dict(first, tool=8)), dict(nextDenial='edit_unknown'),
+                       dict(finished=[1, 1]), dict(finished=[2, 1]), dict(terminals=['completed', 'canceled'])):
+            self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
+        offline = dict(evidence, editor=False, denial=None, nextDenial=None, terminals=None)
+        self.assertEqual([], animal.evidence_errors(offline, dict(ids, host=False),
+                                                   dict(options=dict(queue_editor_enabled=False))))
+
     def test_require_menu_hold_untouched_by_preview_and_local_stop_release(self):
         for key in ('before', 'queued', 'afterPreview', 'active', 'settled'):
             ids, _, evidence = fixture('animal-shear-stop')

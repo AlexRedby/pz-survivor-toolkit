@@ -22,6 +22,41 @@ local function chooseFood(p,animal,food)
     choice.onSelect(choice.target,choice.param1,choice.param2)
 end
 
+local function queueFeed(state,q)
+    local p,holder,animal,food=state.player,state.holder,state.animal,state.food
+    local count=#q.queue
+    chooseFood(p,animal,food)
+    local body=q.queue[#q.queue]
+    assert(count>0 and #q.queue==count+1 and not body.action and body.Type=='ISFeedAnimalFromHand'
+        and body.food==food and body.animal==animal and F.holder(p,state.ids)==holder,'unexpected feed preparation')
+    if not PZSurvivorToolkit.Settings.actionQueue() then return body end
+    local policy=PZSurvivorToolkit.ActionQueuePolicy
+    local facts=policy.inspect(body)
+    -- The carried animal has no world AI state on Host.
+    assert(facts and facts.carriedFeed and not facts.animalMovement
+        and facts.items[holder:getID()] and facts.items[state.ids.toolId]
+        and facts.targets[animal] and facts.cancelOperation==false,'missing carried feed binding')
+    local decision=policy.previewCancel(q,body,false)
+    assert(not decision.allowed and decision.blocker==body and not PZSurvivorToolkit.ActionQueue.cancel(q,body))
+    return body,decision.reason
+end
+
+local function observeFeeds(state,evidence)
+    local function terminal(action,phase)
+        return (action==state.body or action==state.nextBody) and phase==(isClient() and 'perform' or 'complete')
+    end
+    evidence.finished={}
+    assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-carried-feeds',{
+        begin=terminal,
+        finish=function(action,phase,ok)
+            if terminal(action,phase) then
+                local index=action==state.body and 1 or 2
+                table.insert(evidence.finished,ok and index or -index)
+            end
+        end,
+    }))
+end
+
 function C.produce(state,evidence)
     local p,ids=state.player,state.ids
     local q=ISTimedActionQueue.getTimedActionQueue(p)
@@ -53,7 +88,8 @@ function C.produce(state,evidence)
     end
     if q.current==state.pickup and state.pickup:isStarted() then evidence.pickupStarted=true end
     local holder,animal=F.holder(p,ids)
-    if #q.queue>0 or p:hasTimedActions() or not holder or animal:getStats():get(CharacterStat.HUNGER)<.99 then
+    local hunger=animal and animal:getStats():get(CharacterStat.HUNGER)
+    if #q.queue>0 or p:hasTimedActions() or not holder or math.abs(hunger-(ids.initialHunger or 1))>.01 then
         if getTimestampMs()>state.deadline then
             local item=p:getPrimaryHandItem()
             local a=item and instanceof(item,'AnimalInventoryItem') and item:getAnimal()
@@ -74,34 +110,60 @@ function C.produce(state,evidence)
     local at=ids.placement
     -- A separate walk keeps the body pending during the preview.
     ISTimedActionQueue.add(ISWalkToTimedAction:new(p,getSquare(at.x-1,at.y,at.z)))
-    local count=#q.queue
-    chooseFood(p,animal,food)
-    local body=q.queue[#q.queue]
-    assert(count>0 and #q.queue==count+1 and not body.action and body.Type=='ISFeedAnimalFromHand'
-        and body.food==food and body.animal==animal and F.holder(p,ids)==holder,'unexpected feed preparation')
-    if evidence.editor then
-        local policy=PZSurvivorToolkit.ActionQueuePolicy
-        local facts=policy.inspect(body)
-        -- A carried Host animal has no world AI state. Its debug behavior
-        -- string dereferences that absent state, so check the queue's actual
-        -- movement dependency here and the menu setter in the Lua model.
-        assert(facts and facts.carriedFeed and not facts.animalMovement
-            and facts.items[holder:getID()] and facts.items[ids.toolId]
-            and facts.targets[animal] and facts.cancelOperation==false,'missing carried feed binding')
-        local decision=policy.previewCancel(q,body,false)
-        evidence.denial=decision.reason
-        assert(not decision.allowed and decision.blocker==body and not PZSurvivorToolkit.ActionQueue.cancel(q,body))
+    state.body,evidence.denial=queueFeed(state,q)
+    if ids.initialHunger then
+        -- Queue both requests before any debit. Observe the surviving item
+        -- during a real walk, before the next feed has a native action.
+        local walk=ISWalkToTimedAction:new(p,getSquare(at.x,at.y,at.z))
+        ISTimedActionQueue.add(walk)
+        state.between=walk
+        state.nextBody,evidence.nextDenial=queueFeed(state,q)
+        assert(not state.body.action and state.nextBody~=state.body)
+        observeFeeds(state,evidence)
     end
-    state.body=body
-    return {producer='onFeedAnimalFood',bodyType=body.Type,tailQueued=true}
+    return {producer='onFeedAnimalFood',bodyType=state.body.Type,tailQueued=true}
 end
 
 function C.tick(state,evidence,queue)
-    local body=state.body
-    if queue.current~=body or not body:isStarted() or body:getJobDelta()<=0 or evidence.usedTool then return end
+    local body=queue.current
+    if not body or not body:isStarted() then return end
+    if body==state.between and not state.first then
+        local current=F.snapshot(state)
+        if current.food and current.food>state.ids.baseline.food and current.fed then
+            local pending=state.nextBody
+            assert(not pending.action and queue:indexOf(pending)>0 and pending:isValid())
+            if evidence.editor then
+                assert(not PZSurvivorToolkit.ActionQueuePolicy.inspect(pending)
+                    and not PZSurvivorToolkit.ActionQueue.cancel(queue,pending),'stale portion retained an edit contract')
+            end
+            state.first=current
+        end
+        return
+    end
+    if body~=state.body and body~=state.nextBody or body:getJobDelta()<=0 then return end
     local holder,animal=F.holder(state.player,state.ids)
     assert(holder==state.holder and animal==state.animal and body.food==state.food and body.animal==animal)
-    evidence.usedTool=body.food:getID()
-    evidence.usedAnimal=animal:getAnimalID()
+    if body==state.body then
+        evidence.usedTool=body.food:getID()
+        evidence.usedAnimal=animal:getAnimalID()
+    elseif not evidence.second then
+        assert(state.first and evidence.usedTool,'no partial food debit observed before second feed')
+        evidence.second=F.snapshot(state)
+    end
+    if isClient() and state.nextBody then
+        state.receipts=state.receipts or {}
+        state.receipts[body]=state.receipts[body] or PZSurvivorToolkit.ActionQueueAcknowledgements.capture(body)
+    end
+end
+
+function C.done(state,evidence)
+    if not state.nextBody or not isClient() then return end
+    local ack=PZSurvivorToolkit.ActionQueueAcknowledgements
+    evidence.terminals={}
+    for i,body in ipairs({state.body,state.nextBody})do
+        local status=ack.observe(body,state.receipts and state.receipts[body])
+        if status=='started' then return false end
+        evidence.terminals[i]=status or false
+    end
 end
 return C

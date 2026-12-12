@@ -23,7 +23,7 @@ local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function animalCase()return ids and string.sub(ids.case,1,7)=='animal-'end
 local function clientModule()
-    if ids.case=='animal-feed-carried' then return require 'QueueCarriedFeedClient' end
+    if ids.case=='animal-feed-carried' or ids.case=='animal-feed-carried-repeat' then return require 'QueueCarriedFeedClient' end
     local case=ids.case
     if case=='compost'then return Compost end
     if case:match('^cut%-') then return require 'QueueVegetationStopClient' end

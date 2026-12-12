@@ -27,12 +27,14 @@ CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop']
 CASES += ['compost', 'animal-feed-carried']
+# Both carried cases end with the animal in hand and need a fresh loadout.
+REPEAT_CASE = 'animal-feed-carried-repeat'
 PEER_CASE = 'animal-care-peers'
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
-             producer='fixture', capability='effect') for case in CASES] + [
+             producer='fixture', capability='effect') for case in CASES + [REPEAT_CASE]] + [
         dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
              producer='fixture', capability='effect')])}
 
@@ -40,7 +42,8 @@ def definitions():
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
     peers = cases == [PEER_CASE]
-    if (type(cases) is not list or not cases or not peers and cases != [case for case in CASES if case in cases]
+    if (type(cases) is not list or not cases or (not peers and cases != [REPEAT_CASE]
+            and cases != [case for case in CASES if case in cases])
             or selection.get('kind') not in (('mp',) if peers else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
             or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int
             or selection.get('languages') != (['EN', 'RU'] if peers else ['EN']) or selection.get('mods') != MODS

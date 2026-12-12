@@ -15,9 +15,15 @@ PROFILES = {
 }
 
 
+REPEAT = 'animal-feed-carried-repeat'
+CARRIED = ('animal-feed-carried', REPEAT)
+
+
 def seed_errors(ids):
     case, row = ids['case'], ids['baseline']
-    if case == 'animal-feed-carried':
+    if case in CARRIED:
+        if case == REPEAT and (not close(ids.get('initialHunger'), .36) or not close(row['food'], -.08)):
+            return ['Expected fresh carrot and partial hen hunger']
         if (row['case'] == case and row['tool'] == ids['toolId'] and row['food'] < 0
                 and row['carrier'] is False and row['animal'] is False and row['fed'] is False):
             return []
@@ -100,13 +106,29 @@ def expects_tail(ids):
     return ids['case'] != 'animal-shear-stop' and (ids['case'] != 'animal-shear-stress' or ids['host'])
 
 
+def repeat_result_errors(ids, row):
+    first = row.get('first')
+    if (not isinstance(first, dict) or first.get('case') != REPEAT or first.get('fed') is not True
+            or first.get('carrier') != row['carrier'] or first.get('animal') != ids['targetId']
+            or first.get('tool') != ids['toolId'] or row['tool'] != ids['toolId']):
+        return ['Missing exact retained carrot or held hen after the first feed']
+    # Stock hen hungerBoost is 9. Natural hunger can tick while walking, so
+    # allow a small extra debit, never a refill or a second full portion.
+    expected = ids['baseline']['food'] + ids['initialHunger'] / 9
+    amount = first.get('food')
+    if (type(amount) not in (int, float) or not expected - .001 <= amount <= expected + .001
+            or type(row['food']) not in (int, float) or not amount <= row['food'] <= amount + .001):
+        return ['Unexpected first portion or repeat feed debit']
+    return []
+
+
 def result_errors(ids, row, *, authority):
-    if ids['case'] == 'animal-feed-carried':
+    if ids['case'] in CARRIED:
         spent = (row['tool'] is False and row['food'] is False or row['tool'] == ids['toolId']
                  and type(row['food']) in (int, float) and ids['baseline']['food'] < row['food'] < 0)
         if (row['authority'] is authority and row['case'] == ids['case'] and row['fed'] is True
                 and type(row['carrier']) is int and row['animal'] == ids['targetId'] and spent):
-            return []
+            return repeat_result_errors(ids, row) if ids['case'] == REPEAT else []
         return ['Missing exact carried animal, hunger change or food debit']
     errors = settled(ids, row, authority=authority)
     if row['authority'] is not authority or expects_tail(ids) and not close(row['tailAmount'], 0):
@@ -116,9 +138,16 @@ def result_errors(ids, row, *, authority):
 
 def evidence_errors(row, ids, selection):
     case = ids['case']
-    if case == 'animal-feed-carried':
+    if case in CARRIED:
         picked = row['picked']
         editor = selection.get('options', {}).get('queue_editor_enabled', True)
+        if case == REPEAT:
+            first = row['after'].get('first')
+            if (not isinstance(first, dict) or row.get('second') != first
+                    or row.get('nextDenial') != row.get('denial')
+                    or row.get('finished') != [1, 2]
+                    or ids['host'] and row.get('terminals') != ['completed', 'completed']):
+                return ['Repeat feed identity, protection or native completion differs']
         if (row['producer'] == 'onFeedAnimalFood' and row['bodyType'] == 'ISFeedAnimalFromHand'
                 and row['before'] == ids['baseline'] and row['editor'] is editor
                 and row.get('denial') == ('edit_carried_feed' if editor else None)
