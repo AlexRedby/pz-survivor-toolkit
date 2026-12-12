@@ -794,6 +794,32 @@ object CartTransitionTest {
         }
     }
 
+    private fun expiredSetdownModelBeforeTick() {
+        val fixture = recovery(false)
+        val player = fixture.player
+        try {
+            check(CartTransition.cancel(player, fixture.cart, false, null), "setdown recovery refused")
+            val current = state(player)
+            val lease = player.overridePrimaryHandModel
+            // A native model rebuild can arrive after the deadline, before tick releases the lease.
+            value(current, "recoveryStart", System.nanoTime() - 1_000_000_000L)
+            check(
+                CartTransition.suppressHeldModel(player) &&
+                    player.overridePrimaryHandModel === lease && player.modelResets == 1,
+                "expired setdown bound the held cart alongside its still-owned recovery model",
+            )
+            CartTransition.tick(player, System.nanoTime())
+            recovered(fixture)
+            check(
+                !CartTransition.suppressHeldModel(player) &&
+                    player.overridePrimaryHandModel == null && player.modelResets == 2,
+                "model rebuild extended recovery or suppressed the released cart",
+            )
+        } finally {
+            CartTransition.end(player)
+        }
+    }
+
     private fun transitionLifetime() {
         for (pickup in booleanArrayOf(true, false)) {
             val fixture = recovery(pickup)
@@ -3791,6 +3817,7 @@ object CartTransitionTest {
         metalDropGeometry()
         groundPasses()
         recoveryLifecycle()
+        expiredSetdownModelBeforeTick()
         transitionLifetime()
         authoredClipDefault()
         authoredClockAndRecovery()

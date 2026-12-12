@@ -1056,12 +1056,13 @@ internal object CartTransition {
     @Synchronized
     fun suppressHeldModel(character: zombie.characters.IsoGameCharacter?): Boolean {
         if (character !is IsoPlayer) return false
-        val state = states[character]
-        return state != null &&
-            state.recovering &&
-            !state.pickup &&
-            recoveryOwner(character, state) &&
-            recoveryActions(character, state, System.nanoTime())
+        val state = states[character] ?: return false
+        if (!state.recovering || state.pickup || !recoveryOwner(character, state)) return false
+        // A rebuild can run after the deadline but before tick releases our exact override.
+        // Binding the held item as well would orphan a second model on the actor.
+        if (!state.remote && character.getCharacterActions().isEmpty())
+            return !character.getVariableBoolean("IsPerformingAnAction")
+        return recoveryActions(character, state, System.nanoTime())
     }
 
     @JvmStatic

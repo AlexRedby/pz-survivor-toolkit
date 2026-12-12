@@ -2294,6 +2294,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.28
+
+- Prevent a second cart model from staying attached to the player after cancelling a setdown and trying again.
+
 ### 0.2.27
 
 - Restore native queue checks for the reviewed Toolkit sources. Other versions keep the Lua fallback.
