@@ -22,6 +22,17 @@ class HostDrivingTests(unittest.TestCase):
             if side == 'client':
                 anchors += ''.join('[HOST_DRIVE] SAMPLE t='+str(1000+i*100)+' phase=driving vehicle=7 driver=0 pos=10594,'+str(10650-i*50)+' speed=90\n' for i in range(11))
                 anchors += '[HOST_DRIVE] COMPLETE driving-muldraugh client1\n'
+            stages = ['logic', 'on_tick', 'render', 'cell', 'chunk'] if side == 'client' else ['chunk']
+            if side == 'client': anchors += '[HOST_DRIVE] CALLBACKS observed=123\n'
+            anchors += f'[HOST_DRIVE] CSV side={side} path=test overflow=false\n'
+            anchors += f'[HOST_DRIVE] STAGES rows={len(stages)} afterBrakingOpen=1 cleanVisits=0 dropped=0\n'
+            cache = self.root / 'client1'
+            cache.mkdir(exist_ok=True)
+            (cache / f'host-stages-{side}.csv').write_text('stage,start_ns,end_ns\n' +
+                ''.join(f'{name},1000,2000\n' for name in stages))
+            # Only the chunk framing is tested here.
+            chunk = b'FLR\0' + bytes(4) + (80).to_bytes(8, 'big') + bytes(64)
+            (cache / f'host-drive-{side}.jfr').write_bytes(chunk * 2)
             (self.root / ('client1-launch.log' if side=='client' else 'server-launch.log')).write_text(anchors)
             path = self.root / 'client1' / ('host-drive-'+side+'.csv');path.parent.mkdir(exist_ok=True)
             with path.open('w') as stream:
@@ -38,6 +49,26 @@ class HostDrivingTests(unittest.TestCase):
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
         self.assertEqual(self.verify()['issues'],[])
+    def test_inactive_callback_hook_fails(self):
+        path = self.root / 'client1-launch.log'
+        path.write_text(path.read_text().replace('observed=123', 'observed=0'))
+        self.assertIn('Missing client OnTick callback observations', self.verify()['issues'])
+
+    def test_truncated_server_recording_fails(self):
+        path = self.root / 'client1/host-drive-server.jfr'
+        path.write_bytes(path.read_bytes()[:-1])
+        self.assertIn('Missing or truncated server Host JFR', self.verify()['issues'])
+
+    def test_stages_outside_motion_do_not_count(self):
+        path = self.root / 'client1/host-stages-client.csv'
+        path.write_text(path.read_text().replace('render,1000,2000', 'render,15000,18000'))
+        self.assertIn('Missing or incomplete client Host driving stages', self.verify()['issues'])
+
+    def test_overflow_fails_even_with_enough_samples(self):
+        path = self.root / 'server-launch.log'
+        path.write_text(path.read_text().replace('overflow=false', 'overflow=true'))
+        self.assertIn('Missing or overflowed server Host timing buffer', self.verify()['issues'])
+
     def test_static_car_fails(self):
         path=self.root/'client1-launch.log';path.write_text(path.read_text().replace('pos=10594,10150','pos=10594,10650'))
         self.assertTrue(self.verify()['issues'])

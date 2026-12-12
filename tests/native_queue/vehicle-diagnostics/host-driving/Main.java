@@ -103,6 +103,7 @@ public final class Main {
     @LuaMethod(name="hostDrivePhase",global=true)
     public static void phase(int value) throws Exception {
         gate(); if (owned==null || Thread.currentThread()!=owner || value<1 || value>4) throw new IllegalStateException("Invalid owned phase");
+        if (value==3) HostDriveStages.braking();
         phase=value; anchor("phase-"+value);
     }
     @LuaMethod(name="hostDriveTick",global=true)
