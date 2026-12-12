@@ -143,14 +143,19 @@ public final class Main {
             }
             System.out.println("[HOST_DRIVE] CSV side="+side()+" path="+path+" overflow="+overflow);
         }
-        HostDriveStages.finish();
-        try (var capture = recording) {
-            capture.stop();
-            capture.dump(cache.resolve("host-drive-" + side() + ".jfr"));
-        }
-        if (originalZoom!=null) {
-            Core core=Core.getInstance(); core.offscreenBuffer.autoZoom[0]=originalAutoZoom;
-            core.offscreenBuffer.setZoomAndTargetZoom(0,originalZoom);
+        // An aborted drive can still be inside a measured tick. Keep its JFR
+        // for diagnosis even when finish rejects the incomplete stage data.
+        try {
+            try (var capture = recording) {
+                capture.stop();
+                capture.dump(cache.resolve("host-drive-" + side() + ".jfr"));
+            }
+            HostDriveStages.finish();
+        } finally {
+            if (originalZoom!=null) {
+                Core core=Core.getInstance(); core.offscreenBuffer.autoZoom[0]=originalAutoZoom;
+                core.offscreenBuffer.setZoomAndTargetZoom(0,originalZoom);
+            }
         }
     }
     public static void controls(CarController controller) {

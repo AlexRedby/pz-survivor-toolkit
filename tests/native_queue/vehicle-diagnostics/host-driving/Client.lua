@@ -50,6 +50,15 @@ local function receive(cmd,args)
   set('done');log('COMPLETE driving-muldraugh client1')
  else error('Unexpected server message '..tostring(cmd)) end
 end
+-- A ready file marks downloaded data. Only the public in-memory flag
+-- also covers decoding. Never load the mod or read server identity.
+local function navigatorSample()
+    local sync = rawget(_G, "NavigatorRouteDataClientSync")
+    if type(sync) ~= "table" or type(sync.IsReady) ~= "function" then return nil end
+    local ok, ready = pcall(sync.IsReady)
+    if ok and type(ready) == "boolean" then return "navigatorReady=" .. tostring(ready) end
+end
+
 local function tick()
  local p=getPlayer();local now=getTimestampMs()
  assert(now-since<150000,'Client stage timed out '..phase)
@@ -122,8 +131,10 @@ local function tick()
    if not sceneAt or now-sceneAt>=1000 then
     sceneAt=now
     local climate=getClimateManager()
+    local navigator=navigatorSample()
     samples[#samples+1]='SCENE t='..now..' phase='..phase..' visible='..hostDriveVisible()
      ..' fog='..climate:getFogIntensity()..' precipitation='..climate:getPrecipitationIntensity()
+     ..(navigator and (' '..navigator) or '')
    end
    samples[#samples+1]='SAMPLE t='..now..' phase='..phase..' vehicle='..id..' driver='..p:getOnlineID()
     ..' pos='..car:getX()..','..car:getY()..' speed='..car:getCurrentSpeedKmHour()
