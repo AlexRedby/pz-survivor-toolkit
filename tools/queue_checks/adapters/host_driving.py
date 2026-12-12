@@ -23,6 +23,9 @@ def validate(selection):
         raise ValueError('driving_seed must be a boolean')
     if type(options.get('render_probe', False)) is not bool:
         raise ValueError('render_probe must be a boolean')
+    if type(options.get('render_detail', False)) is not bool or (
+            options.get('render_detail') and not options.get('render_probe')):
+        raise ValueError('render_detail requires render_probe and boolean options')
     if options.get('driving_seed') and any(options.get(k) for k in ('world_template', 'lighting_probe', 'render_probe')):
         raise ValueError('Driving seed must be fresh and cannot enable capture probes')
     if type(selection['options'].get('lighting_probe', False)) is not bool:
@@ -97,6 +100,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         (cache / 'host-drive-owned.txt').write_text(CASE + '\n')
         probe = role == 'client1' and selection['options'].get('lighting_probe', False)
         render_probe = role == 'client1' and selection['options'].get('render_probe', False)
+        detail = render_probe and selection['options'].get('render_detail', False)
+        if detail:
+            (cache / 'host-render-detail.txt').write_text(CASE + '\n')
         if render_probe:
             (cache / 'host-render-enabled.txt').write_text(CASE + '\n')
         if probe:
@@ -107,6 +113,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             for source in sorted(classes.rglob('*.class')):
                 # Keep the no-op outer helper for the stage calls. Do not weave
                 # any per-object advice into a normal capture or the server.
+                if not detail and source.name.startswith('HostDriveDetail$'):
+                    continue
                 if not render_probe and source.stem in (
                         'HostDriveStages$UiCallback', 'HostDriveStages$CullZombies',
                         'HostDriveStages$Translucent', 'HostDriveStages$Floor', 'HostDriveStages$Fog'):
@@ -265,6 +273,71 @@ def _capture_files(cache, side, log, rows, issues):
     if written != [(str(total), '0')] or not required.issubset(counts):
         issues.append('Missing or incomplete ' + side + ' Host driving stages')
     return dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+
+
+TILE_PASSES = ('grid_stacks', 'visibility_checks', 'prepare_chunks', 'occlusion', 'lighting',
+               'draw_tiles', 'exterior_walls', 'cutaways')
+
+
+def _render_detail(rows, start, end):
+    """Check sibling tile passes and VM calls emitted in entry order inside sampled Lua spans."""
+    cell = outer = ui = None
+    stack = []
+    tile_totals = {name: [0, 0] for name in TILE_PASSES}
+    widgets = {}
+    imports = {}
+    lookup_costs = {}
+    last_tile_end = last_frame_start = -1
+    for row in rows:
+        kind = row['stage']
+        if kind not in TILE_PASSES and kind not in ('cell', 'ui_render', 'ui_update', 'ui_lua', 'ui_frame', 'ui_require'):
+            continue
+        a, b, cost = (int(row[key]) for key in ('start_ns', 'end_ns', 'cpu_ns'))
+        if b < a or (cost < 0 and (kind != 'ui_frame' or cost != -1)):
+            raise ValueError('Bad detailed timing')
+        if kind == 'cell':
+            cell = (a, b)
+            last_tile_end = a
+        elif kind in TILE_PASSES:
+            if not cell or a < last_tile_end or b > cell[1]:
+                raise ValueError('Overlapping or unpaired tile pass')
+            last_tile_end = b
+            if start <= cell[0] and cell[1] <= end:
+                tile_totals[kind][0] += 1
+                tile_totals[kind][1] += cost
+        elif kind in ('ui_update', 'ui_render'):
+            ui = (a, b)
+            outer = None
+        elif kind == 'ui_require':
+            if not ui or a < ui[0] or b > ui[1]:
+                raise ValueError('Options lookup outside a UI pass')
+            if start <= ui[0] and ui[1] <= end:
+                source = row['container'].replace('\\', '/').rsplit('/', 1)[-1] or 'unknown'
+                imports[source] = imports.get(source, 0) + 1
+                totals = lookup_costs.setdefault(source, dict(cpu_ns=0, elapsed_ns=0, max_elapsed_ns=0))
+                totals['cpu_ns'] += cost
+                totals['elapsed_ns'] += b - a
+                totals['max_elapsed_ns'] = max(totals['max_elapsed_ns'], b - a)
+        elif kind == 'ui_lua':
+            outer = (a, b, row['widget'])
+            stack.clear()
+            last_frame_start = a
+        else:
+            if not outer or row['widget'] != outer[2] or a < last_frame_start or b > outer[1]:
+                raise ValueError('Lua frame outside its dispatch')
+            last_frame_start = a
+            while stack and stack[-1] <= a:
+                stack.pop()
+            if stack and b > stack[-1]:
+                raise ValueError('Crossing Lua frames')
+            stack.append(b)
+            if start <= outer[0] and outer[1] <= end:
+                key = row['widget'].split('/')[0]
+                widgets[key] = widgets.get(key, 0) + 1
+    if not all(n for n, _ in tile_totals.values()) or not {'ISInventoryPage', 'ISVehicleDashboard'} <= widgets.keys():
+        raise ValueError('Missing detailed tile passes or nested inventory/dashboard calls')
+    return dict(lua_frames=widgets, bc_options_lookups=imports, bc_options_costs=lookup_costs, tile_passes={
+        name: dict(calls=n, mean_cpu_ms=round(ns / n / 1e6, 6)) for name, (n, ns) in tile_totals.items()})
 
 
 def _render_passes(stages, start, end):
@@ -520,14 +593,20 @@ def verify(root, selection, catalog):
         evidence['timing'][side] = dict(path=str(path), channels=stats, clock_anchors=anchors)
         evidence['timing'][side].update(_capture_files(path.parent, side, log, rows, issues))
         stages = evidence['timing'][side]['driving_stages']
+        detail = selection['options'].get('render_detail') and side == 'client'
+        if not detail and ({'ui_frame', 'ui_require', *TILE_PASSES} & stages.keys()):
+            issues.append('Unrequested render detail on ' + side)
         if selection['options'].get('render_probe') and side == 'client':
             try:
                 if not {'cull_zombies', 'translucent', 'floor'} <= stages.keys():
                     raise ValueError('Missing scene cull, translucent or floor passes')
                 motion = [r for r in rows if r['channel'] == 'game_interval' and r['phase'] == '2']
                 with (path.parent / 'host-stages-client.csv').open(newline='') as stream:
-                    evidence['ui_passes'] = _render_passes(csv.DictReader(stream),
-                        int(motion[0]['start_ns']), int(motion[-1]['end_ns']))
+                    start, end = int(motion[0]['start_ns']), int(motion[-1]['end_ns'])
+                    evidence['ui_passes'] = _render_passes(csv.DictReader(stream), start, end)
+                    if detail:
+                        stream.seek(0)
+                        evidence['render_detail'] = _render_detail(csv.DictReader(stream), start, end)
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, csv.Error) as exc:
                 issues.append('Invalid Host render probe: ' + str(exc))
         elif {'ui_lua', 'cull_zombies', 'translucent', 'floor', 'fog'} & stages.keys():
