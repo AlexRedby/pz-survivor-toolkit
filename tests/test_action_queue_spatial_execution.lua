@@ -93,7 +93,7 @@ ISInventoryPaneContextMenu.getContainers=function()return {contains=function()re
 f.project('ActionQueue')
 local settlement=PZSurvivorToolkit.ActionQueueSettlement
 local cleanup
-settlement.register('spatial-execution-fixture-cleanup',{retain=function(action)return action==cleanup end})
+
 local function leaf()
     local action=ISBaseTimedAction.new(ISBaseTimedAction,player);action.maxTime=1;return action
 end
@@ -124,7 +124,13 @@ local function pending(near,withCleanup)
     operations.run(function()
         assert(luautils.walkAdj(player,target,false))
         ISTimedActionQueue.add(body)
-        if withCleanup then cleanup=leaf();ISTimedActionQueue.add(cleanup)end
+        if withCleanup then
+            cleanup=leaf();ISTimedActionQueue.add(cleanup)
+            -- This cleanup depends on the body actually running. A failed
+            -- approach must not turn its pending prerequisite into an effect.
+            local prerequisite=assert(settlement.track(body,'body'))
+            assert(settlement.cleanup(cleanup,prerequisite) and not settlement.earned(prerequisite))
+        end
     end)
     operations.run(function()ISTimedActionQueue.add(tail)end)
     local command=queue.queue[2]
@@ -180,9 +186,9 @@ for _,stage in ipairs({'before-route','after-route','replaced-square','unreachab
         complete(walking)
     end
     rejected(queue,body,tail)
-    assert(contains(queue,cleanup)and queue.current==cleanup,'spatial failure lost registered required cleanup')
-    assert(cleanup.toolkitQueueOperation~=body.toolkitQueueOperation and settlement.requiredStep(cleanup),
-        'retained cleanup must acquire its independent required settlement ownership')
+    assert(queue.current==tail and #queue.queue==1 and not cleanup.action
+        and cleanup.toolkitQueueOperation==body.toolkitQueueOperation and not settlement.requiredStep(cleanup),
+        'failed approach must retire unearned cleanup without disturbing the independent tail')
 end
 -- The native ash menu passes only a square to walkAdj. A producer may bind
 -- its selected object to that route; changing piles on a still-loaded square

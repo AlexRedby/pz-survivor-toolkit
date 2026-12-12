@@ -712,19 +712,28 @@ local bandage=supply('Base.Bandage');bandage.getIsCraftingConsumed=function()ret
 queue,parent,book=queuedRequest(wound,'HApplyBandage','Base.Bandage');parent:perform();child=queue.current
 child.toolkitQueueOperation.toolkitPickups={[bandage]=bag}
 child.action={isStarted=function()return true end,finished=function()return false end,isForceComplete=function()return false end}
-PZSurvivorToolkit.BulkActions.guardTransfer=function()end
+-- Enqueue-time pickup hints cannot authorize a compensating transfer.
 child.action.forceStop=function()end
-ISInventoryTransferUtil={newInventoryTransferAction=function(character,item,source,destination)
-    return f.action(ISInventoryTransferAction,{item=item,srcContainer=source,destContainer=destination,maxTime=1})
-end}
 assert(PZSurvivorToolkit.ActionQueue.cancelOperation(queue,child),'active owned medical cancellation remains available')
 child:stop();queue:tick()
-assert(queue.current.Type=='ISInventoryTransferAction' and queue.current.item==bandage
-    and queue.current.destContainer==bag and queue.queue[2]==book,'cancellation schedules the exact borrowed item return before the original tail')
+assert(child.toolkitQueueOperation.toolkitCancelled and queue.current==book and #queue.queue==1
+    and inventory:getItemById(bandage:getID())==bandage and not wound.covered,
+    'medical cancellation must preserve the unused bandage and the original tail without creating a return')
 do
     local consumed=false
     local priorItems=inventory.items
+    -- Exercise the same native transfer constructor as the inventory producer.
+    CharacterTrait={DEXTROUS=1,ALL_THUMBS=2}
+    getTimestampMs=function()return 0 end
+    f.player.hasTrait=function()return false end
+    f.player.isWearingAwkwardGloves=function()return false end
+    for _,container in ipairs({inventory,bag}) do
+        container.isInCharacterInventory=function()return true end
+        container.isVehicleSeat=function()return false end
+    end
     local pendingBandage=supply('Base.Bandage')
+    pendingBandage.getActualWeight=function()return 0.1 end
+    pendingBandage.isFavorite=function()return false end
     pendingBandage.getContainer=function()return bag end
     pendingBandage.getIsCraftingConsumed=function()return consumed end
     local borrowed=supply('Base.Tweezers');borrowed.getIsCraftingConsumed=function()return false end
@@ -752,9 +761,10 @@ do
     preparation.srcContainer=bag
     preparation.action={isStarted=function()return false end}
     q:tick()
-    assert(token.toolkitCancelled and not body.covered and q.current.Type=='ISInventoryTransferAction'
-        and q.current.item==borrowed and q.current.destContainer==bag and q.queue[2]==tail,
-        'never-started native preparation rejection keeps borrowed returns and the unrelated tail')
+    assert(token.toolkitCancelled and not body.covered and q.current==tail and #q.queue==1
+        and inventory:getItemById(borrowed:getID())==borrowed
+        and not inventory:getItemById(pendingBandage:getID()) and pendingBandage:getContainer()==bag,
+        'rejected preparation must leave supplies in place and preserve the unrelated tail')
     inventory.items=priorItems
 end
 owner.getContainer=function()return {} end

@@ -348,33 +348,45 @@ assert(#packets==1 and packets[1].itemId==nail3:getID() and #packets[1].itemIds=
     and packets[1].cartId==cart1:getID() and inside1:contains(nail3) and not inv:contains(nail3)
     and q.current==waiting,'MP cart perform predicted server effects or lost native queue advancement')
 client=false
--- An SP cancelled borrowed-item operation creates a real cart return before the unrelated book.
+-- The native SP pickup is already paid. Cancelling just the reader keeps
+-- its queued cart return. Cancelling the group retires that same return.
 f.native('shared/TimedActions/ISInventoryTransferUtil.lua')
 PZSurvivorToolkit.ActionQueueLabels={label=function() return 'fixture' end}
 PZSurvivorToolkit.Settings.queueGroupCancel=function() return true end
 local api=f.project('ActionQueue')
-local borrowed=item('Base.BookFirstAid1',inside1)
-local token={};local borrow=transfer(borrowed,inside1,inv,token)
-local using=f.action(ISReadABook,{item=borrowed});using.toolkitQueueOperation=token
-local returnAction=transfer(borrowed,inv,inside1,token);returnAction:setAllowMissingItems(true)
--- Native completion advances one persistent player queue. Replacing it after
--- pickup invalidates the operation's queue-bound provenance by design.
-local tail=book();q=f.queue(borrow,using,returnAction,tail)
-ops.adopt(borrow,token);borrow:begin();borrow:perform()
-assert(token.toolkitPickups[borrowed]==inside1 and inv:contains(borrowed),'actual cart pickup did not record its original source')
-assert(q.current==using and q.queue[1]==using and using.action,
-    'native pickup completion did not start reading in the original queue')
-ISInventoryPaneContextMenu.getContainers=function() return {contains=function(_,value) return value==inside1 or value==inv end} end
-assert(carts.isReturn(returnAction) and not policy.cancelOperationReason(q,using),'verified SP cart return made borrowed operation uncancellable')
-assert(api.cancelOperation(q,using) and token.toolkitCancelled)
-ISBaseTimedAction.stop(using);q:tick()
-local returned=q.current
-assert(returned and returned.Type=='ISCartTransferAction' and returned.item==borrowed
-    and returned.destContainer==inside1 and returned.allowMissingItems and carts.isReturn(returned)
-    and returned.toolkitQueueOperation~=token and q.queue[2]==tail,'cancellation dropped the exact cart return or unrelated reading')
-returned:perform()
-assert(inside1:contains(borrowed) and not inv:contains(borrowed) and q.current==tail,
-    'native SP cart return did not restore the exact borrowed item before unrelated reading')
+for _,whole in ipairs({true,false}) do
+    local borrowed=item('Base.BookFirstAid1',inside1)
+    local token={};local borrow=transfer(borrowed,inside1,inv,token)
+    local using=f.action(ISReadABook,{item=borrowed});using.toolkitQueueOperation=token
+    local returnAction=transfer(borrowed,inv,inside1,token);returnAction:setAllowMissingItems(true)
+    -- Native completion advances one persistent player queue. Replacing it after
+    -- pickup invalidates the operation's queue-bound provenance by design.
+    local tail=book();q=f.queue(borrow,using,returnAction,tail)
+    ops.adopt(borrow,token);borrow:begin();borrow:perform()
+    assert(token.toolkitPickups[borrowed]==inside1 and inv:contains(borrowed),'actual cart pickup did not record its original source')
+    assert(q.current==using and q.queue[1]==using and using.action,
+        'native pickup completion did not start reading in the original queue')
+    ISInventoryPaneContextMenu.getContainers=function() return {contains=function(_,value) return value==inside1 or value==inv end} end
+    assert(carts.isReturn(returnAction) and not policy.cancelOperationReason(q,using),'verified SP cart return made borrowed operation uncancellable')
+    if whole then
+        assert(api.cancelOperation(q,using) and token.toolkitCancelled)
+    else
+        assert(api.cancel(q,using) and not token.toolkitCancelled)
+    end
+    ISBaseTimedAction.stop(using);q:tick()
+    if whole then
+        assert(q.current==tail and #q.queue==1 and not returnAction.action
+            and borrowed:getContainer()==inv and inv:contains(borrowed) and not inside1:contains(borrowed),
+            'group cancellation must keep the pickup and retire its unstarted cart return')
+    else
+        assert(q.current==returnAction and returnAction.toolkitQueueOperation==token and q.queue[2]==tail
+            and carts.isReturn(returnAction) and returnAction.item==borrowed and returnAction.destContainer==inside1,
+            'reader-only cancellation must preserve the exact pending cart return')
+        returnAction:perform()
+        assert(inside1:contains(borrowed) and not inv:contains(borrowed) and q.current==tail and #q.queue==1,
+            'native SP cart return did not restore the exact borrowed item before unrelated reading')
+    end
+end
 -- Shared interception may wait for OnGameStart; adopt it before the actual client hooks in SP and MP.
 local delayedHook=assert(interceptor:match('(local function installInterception%(%).-\nend)'))
 local scenarios={{client=false},{client=true}}
