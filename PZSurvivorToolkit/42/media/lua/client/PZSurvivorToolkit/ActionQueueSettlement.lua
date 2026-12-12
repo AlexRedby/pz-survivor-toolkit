@@ -5414,25 +5414,48 @@ local function nativePlanCandidate(record,token,group,candidate,capture,observed
     return {hasBorrowing=true,id=id,fullType=fullType,
         sourceOwner={id=api.raw(owner,'id'),fullType=api.raw(owner,'fullType')}}
 end
+-- Admission and cancellation must agree on exactly which actions a task owns.
+-- Use the private selection set, not the caller's mutable member list.
+-- task.items may include ancestor containers, which are not action claims.
+local function nativePlanOwnsMembers(task,seen,selected,size)
+    local api=nativePlanReads
+    if api.raw(task,'unknownInputs')then return false end
+    local count=0
+    for member,value in api.pairs(task.actions)do
+        if value~=true or not selected[member]or api.raw(seen,member)~=true then return false end
+        count=count+1
+    end
+    return count==size
+end
+local function nativePlanOverlaps(actions,selected)
+    for member in nativePlanReads.pairs(selected)do
+        if nativePlanReads.raw(actions,member)~=nil then return true end
+    end
+    return false
+end
 local function nativePlanClaim(tasks,equipment,seen,token,group,facts)
     local api=nativePlanReads
+    local owner=api.raw(tasks,token)
+    if not owner or not group.approach or not group.fetch or not group.body then return false end
+    local selected={[group.approach]=true,[group.fetch]=true,[group.body]=true}
+    if not nativePlanOwnsMembers(owner,seen,selected,3)then return false end
+    -- A prepared Equip triplet has one fetch and therefore one pickup claim.
+    local pickup=api.raw(owner.pickups,facts.id)
+    if not pickup or not nativePlanData(owner.pickups,nil,1)or api.raw(pickup,'ambiguous')
+        or api.raw(pickup,'fullType')~=facts.fullType or not api.equal(api.raw(pickup,'container'),group.source)then return false end
     local equipmentReaders={}
     for taskToken,task in api.pairs(tasks)do
-        local pickup=api.raw(task.pickups,facts.id)
-        if pickup and(api.raw(pickup,'ambiguous')or api.raw(pickup,'fullType')~=facts.fullType
-            or not api.equal(api.raw(pickup,'container'),group.source)or not api.equal(taskToken,token))then return false end
         if not api.equal(taskToken,token)then
-            if api.raw(task,'unknownInputs')or api.raw(task.items,facts.id)then return false end
+            if api.raw(task,'unknownInputs')or api.raw(task.items,facts.id)or api.raw(task.pickups,facts.id)
+                or nativePlanOverlaps(task.actions,selected)then return false end
             if api.raw(task,'readsEquipment')and api.raw(equipment,facts.id)then equipmentReaders[taskToken]=true end
         end
     end
-    local task=api.raw(tasks,token)
     -- Pending implicit hand use is reported, not exclusive cleanup ownership.
     -- The caller must qualify every reported token as an untouched Equip write
     -- in this same cohort. Direct item/unknown claims above remain a denial.
     facts.equipmentReaders=equipmentReaders
-    return task~=nil and api.raw(task.pickups,facts.id)~=nil and api.raw(seen,group.fetch)
-        and api.raw(task.actions,group.approach)and api.raw(task.actions,group.fetch)and api.raw(task.actions,group.body)
+    return true
 end
 local function nativePlanBorrowing(state,record,token,group,binding,capture)
     local api=nativePlanReads
@@ -5743,23 +5766,16 @@ function Settlement.discardUnstartedPickups(queue,token,members)
             local tasks,scopeSeen=api.raw(scope,'tasks'),api.raw(scope,'seen')
             if not nativePlanData(tasks,capture,32)or not nativePlanData(scopeSeen,capture)then return false end
             local task=api.raw(tasks,token)
-            if not nativePlanData(task,capture)or task.unknownInputs
+            if not nativePlanData(task,capture)
                 or not nativePlanOnly(task,{items=true,pickups=true,actions=true,unknownInputs=true,readsEquipment=true})
                 or not nativePlanData(task.items,capture)or not nativePlanData(task.pickups,capture)
                 or not nativePlanData(task.actions,capture,32)then return false end
-            local owned=0
-            for member,value in api.pairs(task.actions)do
-                if value~=true or not selected[member]or api.raw(scopeSeen,member)~=true then return false end
-                owned=owned+1
-            end
-            if owned~=#members then return false end
-            -- Another task cannot own an action being removed. Ancestor bag
-            -- IDs in task.items are legitimate input facts, not extra actions.
+            if not nativePlanOwnsMembers(task,scopeSeen,selected,#members)then return false end
             for otherToken,other in api.pairs(tasks)do
                 if not api.equal(otherToken,token)then
                     if api.equal(other,task)or not nativePlanData(other,capture)
-                        or not nativePlanData(other.actions,capture)then return false end
-                    for member in api.pairs(other.actions)do if selected[member]then return false end end
+                        or not nativePlanData(other.actions,capture)
+                        or nativePlanOverlaps(other.actions,selected)then return false end
                 end
             end
             local sourceSeal=api.raw(scope,borrowingMarker)

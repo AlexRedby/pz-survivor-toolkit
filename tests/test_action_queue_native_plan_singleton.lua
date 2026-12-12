@@ -816,7 +816,7 @@ local function addPreparedTail(s)
     if s.scope then assert(s.settlement.remember(s.scope,tail,{knownInputs=true,items={[91]=true}}))end
     return tail
 end
-for _,mode in ipairs({'step','callback','item','token','hint','candidate','candidate-owner','task','scope','ledger','dto','dto-owner','groups'})do
+for _,mode in ipairs({'step','callback','item','token','hint','candidate','candidate-owner','task','overlap','scope','ledger','dto','dto-owner','groups'})do
     local s=preparedFixture();addPreparedTail(s)
     local ledger=scopeLedger(s.scope)
     local fresh,facts=s.settlement.nativePlanCohort(s.queue,s.groups)
@@ -829,6 +829,7 @@ for _,mode in ipairs({'step','callback','item','token','hint','candidate','candi
     elseif mode=='candidate'then s.candidate.phase='active'
     elseif mode=='candidate-owner'then s.candidate.sourceOwner.id=43
     elseif mode=='task'then s.scope.tasks[s.front.toolkitQueueOperation].items[41]=true
+    elseif mode=='overlap'then s.scope.tasks[s.front.toolkitQueueOperation].actions[s.group.body]=true
     elseif mode=='scope'then s.scope.tasks={}
     elseif mode=='ledger'then ledger.executors[s.group.fetch][41]=nil
     elseif mode=='dto'then facts[s.action.toolkitQueueOperation].id=55

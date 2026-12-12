@@ -119,6 +119,28 @@ for _,host in ipairs({false,true})do
  assert(borrowed.phase=='waived'and borrowed.waiverReason=='cancelled-before-start',
   'public cancellation left a never-started borrowing open')
 end
+-- Cancellation releases the exact scope claim after removal. Refuse an edit
+-- before touching the queue if those actions cannot be released together.
+for _,host in ipairs({false,true})do
+ for _,fault in ipairs({'overlap','extra-action','nonboolean','missing-seen','unknown-inputs','extra-pickup'})do
+  local s,p,api,q,route,fetch,body,other,tail,source,item,bag,ledger,adapters,scope=fixture(host,true)
+  local token=body.toolkitQueueOperation
+  local task=scope.tasks[token]
+  local borrowed=recordOf(fetch).borrowings[1].candidate
+  if fault=='overlap'then scope.tasks[other.toolkitQueueOperation].actions[body]=true
+  elseif fault=='extra-action'then task.actions[other]=true
+  elseif fault=='nonboolean'then task.actions[route]=1
+  elseif fault=='missing-seen'then scope.seen[body]=nil
+  elseif fault=='unknown-inputs'then task.unknownInputs=true
+  else task.pickups[bag:getID()]={container=source,fullType=bag:getFullType()}end
+  local before={};for i,member in ipairs(q.queue)do before[i]=member end
+  assert(not api.cancel(q,fetch),fault..': cancelled a group with conflicting pickup ownership')
+  assert(not api.move(q,body,other,true),fault..': moved a group with conflicting pickup ownership')
+  assert(#q.queue==#before and not token.toolkitCancelled and borrowed.phase=='prepare'
+   and scope.tasks[token]==task and item:getContainer()==source and s.effects()==0,fault..': rejected edit changed ownership')
+  for i,member in ipairs(before)do assert(q.queue[i]==member,fault..': rejected edit changed queue order')end
+ end
+end
 -- Cancelling a never-started intent must release its live scope claims, so a
 -- replacement request can be edited while the original reader still runs.
 for _,host in ipairs({false,true})do

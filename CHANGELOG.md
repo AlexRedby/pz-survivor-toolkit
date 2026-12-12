@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.132
+
+- Block moving or cancelling a queued equipment request when its pickup records conflict. This prevents a cancelled request from leaving the item reserved and blocking a retry.
+
 ### 0.2.131
 
 - Restore automatic equipment returns with the current Vehicle Salvage Overhaul. The torch and mask stay with the player if the server refuses to remove the vehicle.
