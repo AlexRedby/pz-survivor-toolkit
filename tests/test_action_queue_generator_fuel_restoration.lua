@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(options)
     options=options or {}
-    local f=create(options.client,{p4=false,p4Selected=options.provider,carried=not options.world,anchored=options.world,queue=options.editor~=false,
+    local f=create(options.client,{carried=not options.world,anchored=options.world,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -27,6 +27,7 @@ local function fixture(options)
             end
         end})
     local e,p=f.env,f.player
+    if options.restoration==false then p:getModData().P4TidyUpMeister.doNotReequip=true end
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     e.Fluid={Petrol='Petrol'}
@@ -158,10 +159,17 @@ for _,client in ipairs({false,true})do
     drive(deferred)
     assert(deferred.object.fuel==30 and deferred.can.container==deferred.source
         and deferred.player.primary==deferred.primary,'deferred generator producer did not use shared restoration')
-    local provider=fixture({client=client,provider=true})
-    drive(provider)
-    assert(provider.object.fuel==30 and provider.can.container==provider.inventory and provider.player.primary==provider.can,
-        'selected restoration provider was overridden')
+    local disabled=fixture({client=client,restoration=false})
+    local body
+    for _,action in ipairs(disabled.queue.queue)do if action.Type=='ISAddFuel'then body=action end end
+    assert(body,'disabled restoration lost the native generator body')
+    drive(disabled)
+    local state=disabled.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(body)
+    assert(disabled.object.fuel==30 and disabled.fluid.amount==0 and disabled.canSync==1
+        and disabled.generatorSync==1 and disabled.fuelWrites==1 and #disabled.effects==1
+        and disabled.can.container==disabled.inventory and disabled.player.primary==disabled.can
+        and disabled.player.secondary==disabled.secondary and (not state or #state.borrowings==0),
+        'disabled personal restoration changed native fuel payment or acquired can cleanup')
     local changed=fixture({client=client})
     drive(changed,true);step(changed)
     changed.object.fuel=31

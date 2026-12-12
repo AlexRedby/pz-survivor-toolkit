@@ -88,8 +88,15 @@ assert(labels.title({Type = 'ISSplint', doIt = true}) ~= labels.title({Type = 'I
 assert(labels.title({Type = 'ISActivateGenerator', activate = true}) ~= labels.title({Type = 'ISActivateGenerator', activate = false}))
 assert(labels.title({Type = 'ISLightActions', mode = 'AddLightBulb'}) ~= labels.title({Type = 'ISLightActions', mode = 'RemoveLightBulb'}))
 assert(labels.preparation({Type = 'PJCK_SequenceWaitAction'}))
-assert(labels.preparation({Type = 'P4RestoreFloorAction'}))
-assert(definitions.inspect({Type = 'P4RestoreFloorAction'}) == nil)
+-- Current restoration keeps native transfers; presentation/Type alone grants
+-- neither preparation status nor cleanup/edit authority.
+assert(not labels.preparation({Type = 'ISInventoryTransferAction'}))
+assert(definitions.inspect({Type = 'ISInventoryTransferAction'}) == nil)
+for _, kind in ipairs({'P4RestoreAction', 'P4RestoreFloorAction'}) do
+    assert(not labels.preparation({Type = kind}), 'retired P4 type must not imply preparation')
+    assert(definitions.resolve({Type = kind}) == nil, 'retired P4 type must have no registered presentation')
+    assert(definitions.inspect({Type = kind}) == nil, 'retired P4 type must not grant behavior')
+end
 local token = {}
 local craft = {Type = 'ISHandcraftAction', toolkitQueueOperation = token}
 local transfer = {Type = 'ISInventoryTransferAction', toolkitQueueOperation = token}

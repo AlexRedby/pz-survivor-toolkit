@@ -7,7 +7,7 @@ end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local function fixture(kind,client,options)
     options=options or {}
-    local f=create(client,{p4=false,p4Selected=options.provider,carried=true,queue=options.editor~=false,
+    local f=create(client,{carried=true,queue=options.editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -31,6 +31,7 @@ local function fixture(kind,client,options)
             e.ISMoveableSpriteProps={}
         end})
     local e,p=f.env,f.player
+    if options.restoration==false then p:getModData().P4TidyUpMeister.doNotReequip=true end
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     local binding=e.require('PZSurvivorToolkit/ActionQueueConstruction')
@@ -192,8 +193,14 @@ for _,kind in ipairs({'plumb','plank','metal','bar','destroy'})do
 end
 end
 end
-local provider=fixture('plumb',false,{provider=true});drive(provider)
-assert(provider.tool.container==provider.inventory and provider.player.primary==provider.tool,'selected provider acquired owned cleanup')
+for _,client in ipairs({false,true})do
+    local disabled=fixture('plumb',client,{restoration=false});drive(disabled)
+    local state=disabled.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(disabled.body)
+    assert(disabled.object.external and disabled.plumbWrites==1 and #disabled.effects==1
+        and disabled.tool.container==disabled.inventory and disabled.player.primary==disabled.tool
+        and disabled.player.secondary==disabled.secondary and (not state or #state.borrowings==0),
+        'disabled personal restoration changed native plumbing or acquired tool cleanup')
+end
 local foreign=fixture('plumb',false,{foreign=true});drive(foreign)
 assert(foreign.tool.container==foreign.inventory,'foreign body acquired cleanup')
 local blocked=fixture('plank',false,{unreachable=true})

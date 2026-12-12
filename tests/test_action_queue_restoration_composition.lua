@@ -717,14 +717,11 @@ local function laterEquipment(client,mode,disabled)
         e.ISUIElement.__index=setmetatable({},e.ISBaseObject)
         assert(not t.ActionQueueTidyIntent.status()and foreignGetters==0,'ancestry proof invoked __eq')
         e.ISBaseObject.__eq=nil;e.ISUIElement.__index=e.ISUIElement
-    elseif mode=='cleanui-reentrant'then
-        f.setModProbe(function()
-            f.setModProbe(nil)
-            e.ISPanel.__index=function()foreignGetters=foreignGetters+1;error('reentrant UI lookup')end
-        end)
-        assert(not t.ActionQueueTidyIntent.status()and foreignGetters==0,
-            'mod metadata reentry invalidated ancestry after its last proof')
-        e.ISPanel.__index=e.ISPanel
+    elseif mode=='cleanui-no-mod-probe'then
+        f.setModProbe(function()error('installed own intent queried the selected mod list')end)
+        assert(t.ActionQueueTidyIntent.status(),
+            'installed own intent lost its captured source and ancestry proof')
+        f.setModProbe(nil)
     end
     if mode=='cleanui-parent-selector'or mode=='cleanui-parent-index'or mode=='cleanui-util-index'or mode=='cleanui-no-parent'then
         assert(not t.ActionQueueTidyIntent.status()and foreignGetters==0,
@@ -866,21 +863,30 @@ local function equipmentBeforeReborrow(mode)
         and #t.ActionQueueExecution.blockedReturns(f.player)==1,
         'old equipment receipt waived a later borrowing episode: '..mode)
 end
-local function ownInstallReentry()
-    local f=create(false,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
-        cleanUIContextSource=CleanUIInventoryContextMenuSource})
+local function ownInstallReentry(client,mode)
+    local armed,changed,foreignGetters=false,false,0
+    local f=create(client,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,
+        cleanUIContextSource=CleanUIInventoryContextMenuSource,
+        metadataHook=function(e,callback)
+            local intent=e.PZSurvivorToolkit.ActionQueueTidyIntent
+            if armed and intent and callback==intent.install then
+                armed=false;changed=true
+                if mode=='ancestry'then
+                    e.ISPanel.__index=function()foreignGetters=foreignGetters+1;error('reentrant UI lookup')end
+                else
+                    e.ISInventoryTransferUtil.newInventoryTransferAction=nil
+                    setmetatable(e.ISInventoryTransferUtil,{__index=function()
+                        foreignGetters=foreignGetters+1;error('reentrant transfer helper lookup')
+                    end})
+                end
+            end
+        end})
     local e,t=f.env,f.env.PZSurvivorToolkit
-    local adapters=t.ActionQueueItemEditAdapters
-    local register=adapters.registerSourceFactory
-    local calls=0
-    adapters.registerSourceFactory=function(...)
-        e.ISInventoryTransferUtil.newInventoryTransferAction=nil
-        setmetatable(e.ISInventoryTransferUtil,{__index=function()calls=calls+1;error('initial helper capture invoked foreign lookup')end})
-        return register(...)
-    end
-    e.ISInventoryPaneContextMenu.onWringClothing({f.garment(713,f.inventory)},0)
-    assert(not t.ActionQueueTidyIntent.status()and calls==0,
-        'own installation captured helpers after a source-registration reentry')
+    armed=true
+    e.ISInventoryPaneContextMenu.onWringClothing({f.garment(714,f.inventory)},0)
+    assert(changed,'own installation did not exercise the closure metadata lookup: '..mode)
+    assert(not t.ActionQueueTidyIntent.status()and foreignGetters==0,
+        'closure metadata reentry kept lookup authority or invoked a foreign getter: '..mode)
 end
 local function wringRefusal(client)
     wringCancellation(client,false)
@@ -903,9 +909,9 @@ local function wringRefusal(client)
     if CleanUIInventoryContextMenuSource then
         assert(CleanUIInventoryPaneSource,'selected CleanUI context needs its actual selector')
         for _,mode in ipairs({'cleanui-context','cleanui-helper-loss','cleanui-parent-selector','cleanui-parent-index',
-            'cleanui-util-index','cleanui-no-parent','cleanui-class-equality','cleanui-reentrant','cleanui-no-pane-scan'})do laterEquipment(client,mode)end
+            'cleanui-util-index','cleanui-no-parent','cleanui-class-equality','cleanui-no-mod-probe','cleanui-no-pane-scan'})do laterEquipment(client,mode)end
         if CleanUIInventoryPaneCompiledSource then laterEquipment(client,'cleanui-compiled')end
-        if not client then ownInstallReentry()end
+        for _,mode in ipairs({'ancestry','transfer-helper'})do ownInstallReentry(client,mode)end
     end
     if client then
         local f=create(true,{carried=true,canonicalBodyReplacement=true,guardLostAtReplacement=true})
