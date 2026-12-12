@@ -2320,8 +2320,7 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.28
 
-- **Research:** Restored the driving and loot diagnostics. The historical Windows optimizer profile is pinned to its reviewed 42.21 resources. The additional map-lot and rendering experiments still require qualification on 42.22.2.
-- **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
+- Prevent a second cart model from staying attached to the player after cancelling a setdown and trying again.
 
 ### 0.2.27
 
