@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.131
+
+- Restore automatic equipment returns with the current Vehicle Salvage Overhaul. The torch and mask stay with the player if the server refuses to remove the vehicle.
+
 ### 0.2.130
 
 - Restore reordering of pending grooming actions with the current Better Containers text resolver. Unknown translation wrappers still block edits.

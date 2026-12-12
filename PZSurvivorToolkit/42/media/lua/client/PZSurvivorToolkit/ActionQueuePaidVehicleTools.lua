@@ -172,6 +172,6 @@ function Paid.installHeater()
 end
 function Paid.installSalvage()
     install('vehicleSalvage',ISVehicleMenu,'onVehicleSalvage',ISVehicleSalvage,'VehicleSalvageOverhaulB42',
-        'VRO Vehicle Salvage.lua',127,2282896360,3081257077,'VRO_SalvageCommands.lua',3924307176)
+        'VRO Vehicle Salvage.lua',122,2219176643,3081257077,'VRO_SalvageCommands.lua',1103731769)
 end
 return Paid

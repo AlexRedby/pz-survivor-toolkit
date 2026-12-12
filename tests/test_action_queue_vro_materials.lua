@@ -207,12 +207,14 @@ if VROFixingSource then
   env.instanceof=function(it,kind)return kind=='DrainableComboItem'and it.uses~=nil end
   env.isClient=function()return false end
   local closureReads=0
+  local adapters={fixedStorage=function()return false end,worldContainer=function()return false end}
   local proof={own=function(owner,key)return owner[key]end,matches=function()return true end,
    closure=function(fn,name)
     closureReads=closureReads+1
     return name=='zzz_VRO_Fixing.lua'and metadata[fn]~=nil
      or name=='VRO_DoFixAction.lua'and type(fn)=='function'
      or name=='ActionQueueWorldScrap.lua'and fn~=nil
+     or name=='ActionQueueItemEditAdapters.lua'and (fn==adapters.fixedStorage or fn==adapters.worldContainer)
    end,captureBindings=function()return function()return true end end}
   local scrap={vroRepair=function(native,who,value,binding,...)
    assert(who==actor);target,bind=value,binding
@@ -224,6 +226,8 @@ if VROFixingSource then
    if name=='VRO_NearbyInventory'then return near end
   end
   local repair=execute(adapterSource,'ActionQueueVRORepair.lua')
+  assert(not repair.install(),'generic repair accepted missing storage boundary proof')
+  env.PZSurvivorToolkit.ActionQueueItemEditAdapters=adapters
   assert(repair.install())
   local untouched={options={{target=actor,onSelect=callback,subOption=17}},getSubMenu=function()end}
   local reads=closureReads

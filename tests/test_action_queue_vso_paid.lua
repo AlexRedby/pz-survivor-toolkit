@@ -22,6 +22,10 @@ local function fixture(editor,location)
  local mask=f.mask(1104,f.source)
  local vehicle=part('Engine'):getVehicle();local removed=false
  vehicle.getSquare=function()return f.origin end
+ vehicle.getX=function()return f.origin:getX()end
+ vehicle.getY=function()return f.origin:getY()end
+ vehicle.getMaxPassengers=function()return 1 end
+ vehicle.getCharacter=function()end
  vehicle.isRemovedFromWorld=function()return removed end
  vehicle.permanentlyRemove=function()assert(not removed);removed=true end
  e.ZombRand=function()return 1 end
@@ -46,6 +50,11 @@ end
 for _,editor in ipairs({true,false})do
  for _,location in ipairs({'bag','root','held'})do
   local f,item,commands,drain,idle,torch,mask,vehicle,decoy,secondary,pay,queue=fixture(editor,location)
+  if location=='bag'then
+   local details={}
+   f.env.AVCS={checkPermission=function(actor,target)assert(actor==f.player and target==vehicle);return details end,
+    getSimpleBooleanPermission=function(value)assert(value==details);return true end}
+  end
   local body=queue();drain(body);f.start(body)
   assert(f.player.primary==torch and body.item==torch and torch.uses==20 and f.player:isEquippedClothing(mask),
    'VSO used a different torch or missed its selected borrowed mask')
@@ -75,7 +84,7 @@ for _,editor in ipairs({true,false})do
    or choice=='both'and f.player.primary==torch and f.player.secondary==torch,
    'VSO cleanup changed later requested hands')
  end
- for _,failure in ipairs({'stop','pending-stop','missing-result','unpaid-result'})do
+ for _,failure in ipairs({'stop','pending-stop','missing-result','unpaid-result','claim-refusal','occupied','distant'})do
   local f,item,commands,drain,idle,torch,mask,vehicle,decoy,secondary,pay,queue=fixture(editor,'bag')
   local body=queue();drain(body);f.start(body)
   if failure=='stop'then
@@ -90,6 +99,16 @@ for _,editor in ipairs({true,false})do
    elseif failure=='missing-result'then
     pay(true);f.advance(30001);drain();idle()
     assert(not vehicle:isRemovedFromWorld(),'missing-result test unexpectedly removed its target')
+   elseif failure=='claim-refusal'or failure=='occupied'or failure=='distant'then
+    if failure=='claim-refusal'then
+     local details={}
+     f.env.AVCS={checkPermission=function(actor,target)assert(actor==f.player and target==vehicle);return details end,
+      getSimpleBooleanPermission=function(value)assert(value==details);return false end}
+    elseif failure=='occupied'then vehicle.getCharacter=function()return f.player end
+    else vehicle.getX=function()return f.player:getX()+11 end end
+    pay();f.advance(30001);drain();idle()
+    assert(not vehicle:isRemovedFromWorld()and torch.uses==10,
+     'VSO server refusal was bypassed or its paid equipment returned early')
    else
     -- Vehicle removal alone cannot substitute for a paid exact physical torch.
     torch.uses=20;pay();f.advance(30001);drain();idle()
