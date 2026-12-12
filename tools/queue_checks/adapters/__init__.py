@@ -16,6 +16,7 @@ MODULES = {'loot-demand-drive': 'loot_demand_drive', 'loot-demand': 'loot_demand
            'animal-terminal': 'animal_terminal', 'grooming-cancel': 'grooming_cancel', 'grooming-recovery': 'grooming_recovery', 'cleanup-cancel': 'cleanup_cancel', 'book-controls': 'book_controls', 'approach-queue': 'approach_queue', 'queue-recovery': 'queue_recovery', 'tv-controls': 'tv_controls', 'shelf-book-tv': 'shelf_book_tv', 'bulk-reading': 'bulk_reading', 'radio-settings': 'radio_settings'}
 
 
+MODULES['fridge-sweep'] = 'fridge_sweep'
 MODULES['loot-demand-peers'] = 'loot_demand_peers'
 MODULES['fire-peers'] = 'fire_peers'
 MODULES['clothing-transform'] = 'clothing_transform'
