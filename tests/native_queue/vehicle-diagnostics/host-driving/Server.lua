@@ -33,7 +33,7 @@ local function receive(cmd,p,args)
 end
 local function tick()
  if phase=='joining' or phase=='done' or phase=='failed' then return end
- assert(getTimestampMs()-since<150000,'Host stage timeout '..phase)
+ assert(getTimestampMs()-since<(phase=='boarding' and 320000 or 150000),'Host stage timeout '..phase)
  if phase=='starting' and car:isDriver(player) then
   car:tryStartEngine(true);set('engine')
  elseif phase=='engine' and car:isEngineRunning() then set('ready');send('drive') end

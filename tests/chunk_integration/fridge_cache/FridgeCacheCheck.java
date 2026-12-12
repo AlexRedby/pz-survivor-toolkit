@@ -37,16 +37,20 @@ public final class FridgeCacheCheck {
         var bean=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
         bean.setThreadAllocatedMemoryEnabled(true); bean.setThreadCpuTimeEnabled(true);
         long tid=Thread.currentThread().threadId();
+        String[] patterns={"warm","cold","mixed","moving","north"};
         // Exercise all runtime branches before the first timed case, including the mixed path.
-        for (String label : new String[]{"warm","cold","mixed","moving"}) {
+        for (String label : patterns) {
             for (int r=0;r<warmup;r++) {
                 VM vm=load(source); vm.call("fixturePrepare",label);
                 vm.call("fixtureLoop",label,Double.valueOf(count));
             }
         }
-        for (String label : new String[]{"warm","cold","mixed","moving"}) {
+        for (String label : patterns) {
             for (int r=-warmup;r<rounds;r++) {
                 VM vm=load(source); vm.call("fixturePrepare",label);
+                // Setup may synchronously compile a method in this same
+                // rounded millisecond. Leave the inclusive JIT audit intact.
+                if (r >= 0) Thread.sleep(5);
                 long cpu=bean.getCurrentThreadCpuTime(), allocated=bean.getThreadAllocatedBytes(tid);
                 long begin=ManagementFactory.getRuntimeMXBean().getUptime(), wall=System.nanoTime();
                 Object result=vm.call("fixtureLoop",label,Double.valueOf(count));
