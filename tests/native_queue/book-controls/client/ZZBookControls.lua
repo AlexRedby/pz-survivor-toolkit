@@ -20,7 +20,7 @@ local preciseTiming=config.options and config.options.precise_timing==true
 local activeEditEnabled=config.options and config.options.active_edit_observation==true
 local editObservation=activeEditEnabled and require 'QueueBookEditObservation'or nil
 local activeEditReceipt
-local performanceClock,performanceClockInfo
+local performanceClock,performanceClockInfo,coldGesture
 local function now()return getTimestampMs()end
 local function timingNow()
  if not preciseTiming then return now()end
@@ -366,6 +366,7 @@ local function queueEvidence()
  return rows
 end
 local function enqueue()
+ if config.options.cold_gesture then coldGesture=require('QueueBookColdGesture').start(T,timingNow)end
  tracks,records,starts={},{},{};boundary,resume,quiet,failure,draining,tailSnapshot,volumeSnapshot,equipSnapshot=nil,nil,nil,nil,nil,nil,nil,nil
  capacityReceipt,capacityRequestedAt,blockedEvidence,failureUI,nativeDebtAbsent=nil,nil,nil,nil,nil
  performance,tickSpacing,lastTick,transferEpisode,replicaGaps=nil,{},now(),nil,{}
@@ -410,12 +411,15 @@ end
 local function timedHandler(list,name,x,y)
  local callback=list[name]
  if not preciseTiming then callback(list,x,y);return end
+ if coldGesture then coldGesture.handler=name end
  local started=timingNow();callback(list,x,y);local finished=timingNow();local elapsed=finished-started
+ if coldGesture then coldGesture.handler=nil end
  assert(elapsed>=0,'monotonic handler clock moved backwards')
  return elapsed,started,finished
 end
 local function realGesture(preview)
  local panel=T.ActionQueuePanel:new(80,80,460,640);panel.queue,panel.playerNum=queue(),state.player:getPlayerNum();panel:initialise();panel:addToUIManager();panel:update()
+ if coldGesture then assert(not panel.recoveryVisible and not panel.returnVisible,'unexpected recovery or blocked return')end
  local list=panel.list;list:setYScroll(0);assert(not list:isVScrollBarVisible(),'owned real queue panel must fit all rows')
  local function rowFor(action,header)
   for _,row in ipairs(list.items)do if row.item==action and(row.header==true)==header then return row end end
@@ -442,9 +446,12 @@ local function realGesture(preview)
  end
  assert(target,'real reader/header/return/TV-operation target missing')
  local whole=target.header==true;local moving=control()=='move-volume'or control()=='move-equip'or demote;local movingAction=demote and front or control()=='move-equip'and equip or volume
- local decision=moving and T.ActionQueuePolicy.evaluateMove(queue(),movingAction,demote and volume or front,demote)or T.ActionQueuePolicy.evaluateCancel(queue(),target.item,whole)
+ local decision
+ if not coldGesture then
+  decision=moving and T.ActionQueuePolicy.evaluateMove(queue(),movingAction,demote and volume or front,demote)or T.ActionQueuePolicy.evaluateCancel(queue(),target.item,whole)
+ end
  local ui={source='ActionQueuePanel.List',input=moving and'programmatic-drag'or'programmatic-press-release',header=whole,singleton=not grouped,
-  target=ref(target.item),operation=tokenID(target.operation),hitTested=true,decision=diagnostic(decision,moving and movingAction or target.item),at=now()}
+  target=ref(target.item),operation=tokenID(target.operation),hitTested=true,decision=decision and diagnostic(decision,moving and movingAction or target.item),at=now()}
  if deviceOnly()then ui.commonActiveEdit=decision.commonActiveEdit==true;ui.commonActiveEditRoute=decision.commonActiveEditRoute or false;ui.dropAfter=demote;ui.targetAction=ref(targetAction) end
  if keep then
   ui.waiverIdentity={schema=1,case=case(),actor=state.player:getOnlineID(),source=ids.source,
@@ -494,7 +501,12 @@ local function realGesture(preview)
    pressMs=pressMs,releaseMs=releaseMs,handlerWorkMs=pressMs+releaseMs,
    pressStartedMs=pressStartedMs,pressFinishedMs=pressFinishedMs,releaseStartedMs=releaseStartedMs,releaseFinishedMs=releaseFinishedMs,replayed=false,
    includesHumanPause=false,includesRender=false,includesAsyncSettlement=false,
-   warmState='after-readonly-bank-and-diagnostic-decision',completeEditQualified=false,timerOverhead='included-not-subtracted'}
+   warmState=coldGesture and'first-gesture-since-enqueue'or'after-readonly-bank-and-diagnostic-decision',completeEditQualified=false,timerOverhead='included-not-subtracted'}
+ end
+ if coldGesture then
+  ui.coldGesture=coldGesture.finish();coldGesture=nil
+  local committed=assert(ui.coldGesture.decisions[#ui.coldGesture.decisions],'real decision missing')
+  ui.decision={source=ids.source,reason=committed.reason,allowed=committed.allowed}
  end
  ui.feedback=list.cancelFeedback and list.cancelFeedback.text or false;ui.gestureCleared=not list.pressedOperation and not list.pressedCancel and not list.dragAction
  if keep then
@@ -685,7 +697,7 @@ local function atBoundary()
    or activeEditReceipt.failure=='native-alias-facts-unavailable',
    'active edit native return-effect observation failed: '..tostring(activeEditReceipt.failure))
  end
- performanceAtBoundary()
+ if not coldGesture then performanceAtBoundary()end
  if preview then assert(F.returnPreviewUnchanged(preview.action,preview.native),'read-only performance/preview changed native return item/group')end
  restorationSample('boundary')
  -- A paid native page leaves one unread page: a precise stop/resume checkpoint.
@@ -877,6 +889,7 @@ require('QueuePreflight').onTick(Events,function()
   elseif phase=='verify'and authorityFinal then finish()end
  end)
  if not ok then
+  if coldGesture then coldGesture.restore();coldGesture=nil end
   if placementSetup.frames then pcall(placementSetup.frames,true);placementSetup.frames=nil end
   emit({event='fatal',id=case(),status='failed',reason=tostring(problem),phase=phase,ids=ids or false,records=records or{}})
   print('[QUEUE_TEST] FAIL book-controls setup/identity '..tostring(problem));done=true

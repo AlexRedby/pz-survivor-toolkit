@@ -42,7 +42,36 @@ def clock_errors(value):
     return []
 
 
-def handler_timing_errors(ui, precise, enabled):
+def cold_gesture_errors(ui, case):
+    proof = ui.get('coldGesture')
+    timing = ui.get('handlerTiming')
+    if (not isinstance(proof, dict) or not isinstance(timing, dict)
+            or not _exact({k: v for k, v in proof.items() if k != 'decisions'},
+                          {'from': 'before-enqueue', 'priorCalls': 0, 'previews': 0, 'restored': True})
+            or not _exact(ui.get('decision'), dict(source='world', reason=False, allowed=True))):
+        return ['First gesture already warmed, unobserved, denied or not restored']
+    decisions = proof.get('decisions')
+    moving = case == 'world.move-volume'
+    if not isinstance(decisions, list) or len(decisions) < 3:
+        return ['First gesture needs a press decision and fresh release checks']
+    previous = 0
+    for index, value in enumerate(decisions):
+        phase = 'release' if index else 'press'
+        handler = 'onMouseUp' if index else 'onMouseDown'
+        method = ('evaluateMove' if index else 'moveReason') if moving else 'evaluateCancel'
+        if (not isinstance(value, dict) or value.get('method') != method or value.get('handler') != handler
+                or value.get('allowed') is not True or value.get('reason') is not False
+                or not _number(value.get('startedMs')) or not _number(value.get('finishedMs'))
+                or not timing[phase+'StartedMs'] <= value['startedMs'] <= value['finishedMs'] <= timing[phase+'FinishedMs']
+                or value['startedMs'] < previous):
+            return ['First gesture decision denied, out of order or outside its handler']
+        previous = value['finishedMs']
+    return []
+
+
+def handler_timing_errors(ui, precise, enabled, cold_case=None):
+    if not cold_case and isinstance(ui, dict) and 'coldGesture' in ui:
+        return ['Unexpected first gesture evidence']
     value = ui.get('handlerTiming') if isinstance(ui, dict) else None
     if not precise:
         return ['Unexpected unbound handler timing'] if value is not None else []
@@ -50,7 +79,7 @@ def handler_timing_errors(ui, precise, enabled):
         return ['Queue-off control claimed an editor handler'] if value is not None else []
     fixed = dict(timer='System.nanoTime', units='ms', scope='actual-list-handler-work', samples=1, replayed=False,
                  includesHumanPause=False, includesRender=False, includesAsyncSettlement=False,
-                 warmState='after-readonly-bank-and-diagnostic-decision', completeEditQualified=False, timerOverhead='included-not-subtracted')
+                 warmState='first-gesture-since-enqueue' if cold_case else 'after-readonly-bank-and-diagnostic-decision', completeEditQualified=False, timerOverhead='included-not-subtracted')
     times = ('pressMs', 'releaseMs', 'handlerWorkMs', 'pressStartedMs', 'pressFinishedMs', 'releaseStartedMs', 'releaseFinishedMs')
     fields = set(fixed) | set(times)
     if (not isinstance(value, dict) or set(value) != fields or type(value.get('samples')) is not int
@@ -64,7 +93,7 @@ def handler_timing_errors(ui, precise, enabled):
         return ['Handler durations differ from their monotonic time intervals']
     if not math.isclose(value['handlerWorkMs'], value['pressMs'] + value['releaseMs'], rel_tol=1e-12, abs_tol=1e-9):
         return ['Handler work total differs from the single press/release observations']
-    return []
+    return cold_gesture_errors(ui, cold_case) if cold_case else []
 
 
 def _action_identity(value):
@@ -639,12 +668,13 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
         errors.extend(native_transfer_stop_errors(row, case, selection, ids))
         errors.extend(restoration_errors(row, case, selection, admissions))
         restoration_profile = selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
-        if restoration_profile:
+        cold = selection.get('options', {}).get('cold_gesture', False)
+        if restoration_profile or cold:
             if row.get('performance') is not False:
-                errors.append('Restoration profile must not claim the separate synthetic performance bank')
+                errors.append('This profile must not claim the separate synthetic performance bank')
         else:
             errors.extend(performance_errors(row.get('performance'), case, enabled, precise=selection.get('options', {}).get('precise_timing') is True))
-        errors.extend(handler_timing_errors(boundary.get('ui'), selection.get('options', {}).get('precise_timing') is True, enabled))
+        errors.extend(handler_timing_errors(boundary.get('ui'), selection.get('options', {}).get('precise_timing') is True, enabled, case if cold else None))
         if isinstance(row.get('performance'), dict) and row['performance'].get('queueCount') != len(boundary.get('queue', [])):
             errors.append('Timing queue shape differs from the real edit boundary')
         spacing = row.get('tickSpacingMs')
@@ -924,6 +954,10 @@ def performance_observations(rows):
     for row in rows:
         if not isinstance(row, dict):
             continue
+        boundary = row.get('boundary')
+        ui = boundary.get('ui') if isinstance(boundary, dict) else None
+        if isinstance(ui, dict) and isinstance(ui.get('handlerTiming'), dict):
+            handlers.append(dict(case=row.get('id'), measurement=ui['handlerTiming']))
         outer = row.get('performance')
         if not isinstance(outer, dict):
             continue
@@ -952,10 +986,6 @@ def performance_observations(rows):
                     for key in ('firstUseMs', 'p95Ms', 'p99Ms'):
                         if _number(metric.get(key)): entry[key] = metric[key]
                 observations.append(entry)
-        boundary = row.get('boundary')
-        ui = boundary.get('ui') if isinstance(boundary, dict) else None
-        if isinstance(ui, dict) and isinstance(ui.get('handlerTiming'), dict):
-            handlers.append(dict(case=row.get('id'), measurement=ui['handlerTiming']))
     return dict(ASSESSMENT_POLICY, observations=observations, handlers=handlers,
                 runtimeImpact='not-established', historicalThresholds='not-an-acceptance-criterion')
 
@@ -1593,6 +1623,7 @@ def verify(root, selection, catalog):
         expected_stops = [case for case in cases if base_control(case.split('.', 1)[1]) != 'return-child-cancel'] if selection['mode'] == 'toolkit' else []
         if [r.get('case') for r in stop_rows] != expected_stops:
             issues.append('Native stop return receipts missing, duplicated or reordered')
+        skip_bank = restoration or selection.get('options', {}).get('cold_gesture', False)
         timing_rows = raw(text, 'PERFORMANCE')
         if selection.get('options', {}).get('panel_frames'):
             try:
@@ -1601,7 +1632,7 @@ def verify(root, selection, catalog):
                 issues.append('Panel frames: ' + str(error))
         elif raw(text, 'PANEL_FRAMES'):
             issues.append('Unrequested panel frame evidence')
-        if [r.get('case') for r in timing_rows] != ([] if restoration else cases): issues.append('Timing evidence missing, duplicated or reordered')
+        if [r.get('case') for r in timing_rows] != ([] if skip_bank else cases): issues.append('Timing evidence missing, duplicated or reordered')
         debts, failure_uis = raw(text, 'BLOCKED_RETURN'), raw(text, 'FAILURE_UI')
         expected_failures = [case for case in cases if not (native_returns(selection) and base_control(case.split('.', 1)[1]) == 'header-cancel') and (case in CAPACITY_CASES or selection['kind'] == 'sp' and case in FAVORITE_CASES)] if selection['mode'] == 'toolkit' else []
         if [r.get('case') for r in debts] != expected_failures or [r.get('case') for r in failure_uis] != expected_failures:
@@ -1640,7 +1671,7 @@ def verify(root, selection, catalog):
             expected_open = [dict({k:v for k,v in gap.items() if k not in ('resolved', 'resolvedAt')}, emitted=True) for gap in expected_gaps]
             if gap_rows != expected_open or converged != expected_gaps:
                 errors.append('Raw exact replica gap/convergence receipts differ from final observed episodes')
-            if [r for r in timing_rows if r.get('case') == case] != ([] if restoration else [row.get('performance')]):
+            if [r for r in timing_rows if r.get('case') == case] != ([] if skip_bank else [row.get('performance')]):
                 errors.append('Raw performance evidence differs from the qualified case')
             if case in expected_failures:
                 debt_rows = [r for r in debts if r.get('case') == case]
@@ -1662,7 +1693,7 @@ def verify(root, selection, catalog):
         'activeEditObservation': [r['activeEditObservation'] for r in rows if isinstance(r.get('activeEditObservation'), dict)], 'limits': [
         'Programmatic real widget hit tests and handlers with an injected drag-threshold state; no physical pointer or rendering claim.',
         'Policy timings cover isolated calls; panelUpdate excludes hover rebuilds. Durations and 20-sample quantiles are diagnostic observations, not design acceptance criteria or complete input/frame cost.',
-        'Optional monotonic handler timings observe one actual press/release pair after the diagnostic call bank, without replay; they exclude human pause, rendering and asynchronous settlement.',
+        'Optional monotonic handler timings observe one actual press/release pair. First-gesture runs monitor queue calls from before enqueue and include probe overhead. Timings exclude human pause, rendering and asynchronous settlement.',
         'Performance remains not-assessed until correctness, useful-work cost, complexity, scaling and actual runtime impact are reviewed; a functional pass is not performance approval.',
         'Root singleton cross has no fabricated header; bag/world exercise actual operation/reader/optional-return controls. The P4-free native-returns profile keeps the book without a return debt on group cancellation, and preserves its exact pending native return on reader-child cancellation. The selected profile retains its original restoration protocol. Capacity failures on retained returns require an exact visible obligation and explicit Keep. Queue-off controls retain native rejected-return/tail-reset behavior.',
         'World normal/capacity books are nonfavorite to isolate eligible return; separate favorite-world SP no-effect/Host native-success probes preserve native protection. No magazine/comic or older-build claim.']})

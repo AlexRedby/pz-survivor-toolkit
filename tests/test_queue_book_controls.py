@@ -923,6 +923,109 @@ os.exit(0)
         fixture = ROOT / 'tests/native_queue/book-controls/client/QueueBookPanelFrames.lua'
         subprocess.run([lua, '-e', source, '--', 'unused', str(fixture)], check=True)
 
+    def test_isolated_first_gesture_requires_live_ordered_decisions_without_warmups(self):
+        for case in ('world.header-cancel', 'world.move-volume'):
+            cancel = case == 'world.header-cancel'
+            selection, client, _ = self.log_bank(kind='sp', cases=[case], precise=True, restoration=cancel)
+            selection['options']['cold_gesture'] = True
+            adapter.validate(selection)
+            for key, value in (('cold_gesture', 1), ('panel_frames', True), ('precise_timing', False),
+                               ('active_edit_observation', True), ('profileCounts', True),
+                               ('book_restoration_provider', 'selected' if cancel else 'native-returns')):
+                changed = copy.deepcopy(selection)
+                changed['options'][key] = value
+                with self.assertRaises(ValueError):
+                    adapter.validate(changed)
+            for change in (dict(mode='native'), dict(cases=['world.move-volume', 'world.header-cancel'])):
+                with self.assertRaises(ValueError):
+                    adapter.validate({**selection, **change})
+
+            moving = case == 'world.move-volume'
+            def decision(press, time):
+                method = ('moveReason' if press else 'evaluateMove') if moving else 'evaluateCancel'
+                return dict(handler='onMouseDown' if press else 'onMouseUp', method=method,
+                            startedMs=time, finishedMs=time+.05, allowed=True, reason=False)
+
+            lines = []
+            bank = adapter.PREFIX + 'PERFORMANCE ' + json.dumps(dict(case=case))
+            for line in client.splitlines():
+                if line.startswith(adapter.PREFIX + 'PERFORMANCE '):
+                    bank = line
+                    continue
+                prefix, data = line.split('{', 1)
+                entry = json.loads('{' + data)
+                if entry.get('event') == 'case':
+                    entry['performance'] = False
+                    ui = entry['boundary']['ui']
+                elif prefix == adapter.PREFIX + 'BOUNDARY ':
+                    ui = entry['ui']
+                else:
+                    lines.append(line)
+                    continue
+                ui['handlerTiming']['warmState'] = 'first-gesture-since-enqueue'
+                ui['decision'] = dict(source='world', reason=False, allowed=True)
+                ui['coldGesture'] = {'from': 'before-enqueue', 'priorCalls': 0, 'previews': 0, 'restored': True,
+                                     'decisions': [decision(True, 10), decision(False, 10.6), decision(False, 11)]}
+                lines.append(prefix + json.dumps(entry))
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log = root / 'client1-launch.log'
+                log.write_text(client)
+                self.assertTrue(a.verify(root, selection, {})['issues'])
+                log.write_text('\n'.join(lines))
+                result = a.verify(root, selection, {})
+                self.assertEqual(result['issues'], [])
+                performance = result['evidence']['performance']
+                self.assertEqual(performance['observations'], [])
+                self.assertEqual(performance['handlers'], [dict(case=case, measurement=ui['handlerTiming'])])
+                log.write_text('\n'.join(lines + [bank]))
+                self.assertTrue(a.verify(root, selection, {})['issues'])
+            for mutate in (lambda p: p.update(priorCalls=1), lambda p: p.update(previews=1),
+                           lambda p: p.update(restored=False), lambda p: p['decisions'].pop(),
+                           lambda p: p['decisions'][1].update(handler='onMouseDown'),
+                           lambda p: p['decisions'][1].update(allowed=False),
+                           lambda p: p['decisions'][0].update(method='previewCancel'),
+                           lambda p: p['decisions'][0].update(finishedMs=10.4),
+                           lambda p: p['decisions'].reverse()):
+                changed = copy.deepcopy(ui)
+                mutate(changed['coldGesture'])
+                self.assertTrue(a.handler_timing_errors(changed, True, True, case))
+            self.assertTrue(a.handler_timing_errors(ui, True, True))
+
+    def test_first_gesture_observer_preserves_results_and_restores_after_incidental_hover(self):
+        lua = shutil.which('luajit')
+        if not lua:
+            self.skipTest('LuaJIT not installed')
+        source = """
+local cold=assert(loadfile(arg[1]))()
+local calls=0
+local function original() calls=calls+1;return {allowed=true} end
+local function drag() return nil,42,nil end
+local policy={previewCancel=original,previewMove=original,evaluateCancel=original,evaluateMove=original}
+local toolkit={ActionQueuePolicy=policy,ActionQueue={moveReason=drag}}
+local function start() return cold.start(toolkit,function()return calls end) end
+for _,name in ipairs({'previewCancel','previewMove','evaluateCancel','evaluateMove'})do
+ local probe=start()
+ assert(policy[name]().allowed)
+ assert(not pcall(probe.finish) and policy[name]==original and toolkit.ActionQueue.moveReason==drag)
+end
+local observer=start()
+observer.handler='onMouseDown'
+local function check(...) assert(select('#',...)==3 and select(2,...)==42) end
+check(toolkit.ActionQueue.moveReason())
+observer.handler='onMouseUp'
+assert(policy.evaluateMove().allowed and policy.evaluateMove().allowed)
+local result=observer.finish()
+assert(calls==6 and result.restored and result.decisions[1].method=='moveReason')
+local replaced=start()
+local foreign=function()end
+policy.previewMove=foreign
+assert(not pcall(replaced.finish) and policy.previewMove==foreign and policy.evaluateCancel==original)
+os.exit(0)
+"""
+        subprocess.run([lua, '-e', source, '--', 'unused',
+                        str(ROOT/'tests/native_queue/book-controls/client/QueueBookColdGesture.lua')], check=True)
+
     def test_panel_frames_require_an_isolated_positive_case(self):
         selection = self.selection('sp')
         selection.update(cases=['world.move-volume'])
@@ -2177,6 +2280,7 @@ os.exit(0)
 local file=assert(io.open(arg[1]));local text=file:read('*a');file:close()
 local first=assert(text:find('local function enqueue()',1,true))
 local last=assert(text:find('\nlocal function diagnostic(',first,true))
+config={options={}}
 local enqueue=assert(loadstring(text:sub(first,last-1)..'\nreturn enqueue'))()
 local fixture=assert(loadfile(arg[2]))()
 for _,source in ipairs({'root','worn-bag','world'})do

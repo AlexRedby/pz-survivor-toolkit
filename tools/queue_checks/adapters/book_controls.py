@@ -84,6 +84,12 @@ def validate(selection):
             provider != 'selected' or selection.get('mode') != 'toolkit' or cases != ['world.move-volume']
             or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts') or active):
         raise ValueError('panel_frames requires precise_timing and the selected Toolkit world.move-volume case alone')
+    cold = selection.get('options', {}).get('cold_gesture', False)
+    if type(cold) is not bool or cold and (
+            selection.get('mode') != 'toolkit' or frames or active
+            or (cases, provider) not in ((['world.move-volume'], 'selected'), (['world.header-cancel'], 'native-returns'))
+            or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts')):
+        raise ValueError('cold_gesture requires precise_timing, Toolkit and one isolated case (selected world.move-volume or native-returns world.header-cancel)')
     if provider == 'native-returns' and any(case not in RESTORATION_CASES for case in cases):
         raise ValueError('native-returns requires the ordered carried/shelf-book restoration cases')
     mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
