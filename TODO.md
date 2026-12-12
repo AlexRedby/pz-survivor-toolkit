@@ -2,7 +2,7 @@
 
 ## Host driving diagnosis
 
-- [ ] Qualify the TOF_Light skip-empty source candidate on identical inputs with a disposable copy of the exact selected mod. Check retained memory over a long drive, new and unloaded squares, repeated fridge visits, light overlays, cooling and Host synchronization. Resolve packaging before any runtime adoption.
+- [ ] For TOF_Light skip-empty, qualify delivery through the source mod or a private trial with verified client and Host source selection. Avoid duplicate Workshop loading. Check a restored equivalent world, long-frame impact and visible cooler state after a real unload before adoption.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
@@ -30,7 +30,7 @@
 
 ## Driving chunk integration hitches
 
-- [ ] On lighting-only FBO redraws, compare floor preparation and object classification with the previous draw of the same visible group. Measure unchanged work and validation cost before attempting reuse. Preserve dynamic colors, camera range, visibility, cutaways, lighting, objects and Host behavior. Compare equivalent scenes and check visual parity.
+- [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
 - [ ] Complete extended-profile `lot-streaming` SP/menu Host/reload comparisons with the full selected pack before claiming fresh-zone/parser equality for that profile. The combined awake full-pack Host now passes startup, early IsoLot activation, native child isolation and rendering resources; this is not the same fixture as lot-streaming. Retain the two earlier extended controls with GLFW 1600x900 versus Display/Core 3200x1800, and preserve source/viewport/desktop guards. Reuse the valid owned-window inputs; do not request another user drive for this qualification.

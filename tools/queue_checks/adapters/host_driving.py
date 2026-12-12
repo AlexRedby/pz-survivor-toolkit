@@ -1,4 +1,5 @@
 """One owned, populated menu-Host sports-car capture on the Muldraugh route."""
+from bisect import bisect_right
 from pathlib import Path
 import csv
 import math
@@ -13,6 +14,8 @@ CASE = 'driving-muldraugh'
 
 
 def validate(selection):
+    if type(selection['options'].get('lighting_probe', False)) is not bool:
+        raise ValueError('lighting_probe must be a boolean')
     if (selection['cases'] != [CASE] or selection['kind'] != 'mp' or selection['mode'] != 'toolkit'
             or selection['clients'] != 1 or selection['languages'] != ['EN']
             or not {'ZombieBuddy', 'PZToolkitJavaPatches', 'PZSurvivorToolkit', 'Navigator'} <= set(selection['mods'])
@@ -66,10 +69,17 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         shutil.copy2(project / 'tests/native_queue/vehicle-lights/shared/VehicleLightsFixture.lua', lua / 'shared')
         shutil.copy2(approach / 'ApproachLane.lua', lua / 'client/DrivingApproachLane.lua')
         (cache / 'host-drive-owned.txt').write_text(CASE + '\n')
+        probe = role == 'client1' and selection['options'].get('lighting_probe', False)
+        if probe:
+            (cache / 'host-lighting-enabled.txt').write_text(CASE + '\n')
         mod = cache / 'mods/HostDrivingFixture/42'
         jar = mod / 'media/java/HostDrivingFixture.jar'; jar.parent.mkdir(parents=True)
         with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
             for source in sorted(classes.rglob('*.class')):
+                # Keep the no-op outer helper for the stage calls. Do not weave
+                # any per-object advice into a normal capture or the server.
+                if source.name.startswith('HostDriveLighting$') and not probe:
+                    continue
                 archive.write(source, source.relative_to(classes).as_posix())
         (mod / 'mod.info').write_text('name=Disposable Host driving capture\nid=HostDrivingFixture\n'
             'versionMin=42.22\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.hostdrivefixture\n'
@@ -135,6 +145,113 @@ def _capture_files(cache, side, log, rows, issues):
     return dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
 
 
+def _compare_lighting(bakes, probes, intervals):
+    """Compare successive complete groups. Never bridge other causes or a reload."""
+    ends = [int(r['end_ns']) for r in intervals]
+    if ends != sorted(ends) or any(int(r['start_ns']) >= int(r['end_ns']) for r in intervals):
+        raise ValueError('Invalid game intervals')
+    fast = {i for i, r in enumerate(intervals) if r['phase'] == '2' and float(r['speed_kmh']) >= 60}
+    groups = {}
+    for token, stage in bakes.items():
+        key = tuple(int(stage[k]) for k in ('chunk_x', 'chunk_y', 'fbo_bottom', 'fbo_top'))
+        start, end = int(stage['start_ns']), int(stage['end_ns'])
+        i = bisect_right(ends, start)
+        group = groups.setdefault((i, key), {})
+        z = int(stage['level'])
+        if (i not in fast or start < int(intervals[i]['start_ns']) or end > ends[i] or end < start
+                or z in group or token not in probes):
+            group[None] = None  # Invalidate this entire group and break its history.
+        else:
+            group[z] = (probes[token], int(stage['cpu_ns']))
+
+    history = {}
+    result = dict(fast_intervals=len(fast), pairs=0, matched=0, visibility_changes=0,
+                  classification_changes_on_same_inputs=0, matched_bake_cpu_ns=0)
+    streams = ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile')
+    for (_, key), group in groups.items():
+        previous = history.pop(key, None)
+        lo, hi = key[-2:]
+        if None in group or hi - lo not in (0, 1) or set(group) != set(range(lo, hi + 1)):
+            continue
+        levels = [group[z][0] for z in sorted(group)]
+        identity = {tuple(r[k] for k in ('player', 'zoom_bits', 'chunk_identity', 'loaded_frame')) for r in levels}
+        if len(identity) != 1 or len({r['frame'] for r in levels}) != 1:
+            raise ValueError('Inconsistent levels of lighting group')
+        signatures = {s: tuple((r[s + '_count'], r[s + '_a'], r[s + '_b']) for r in levels) for s in streams}
+        history[key] = (identity, signatures)
+        if previous is None or previous[0] != identity:
+            continue
+        before = previous[1]
+        result['pairs'] += 1
+        if before['visible'] != signatures['visible']:
+            result['visibility_changes'] += 1
+        elif before['class_objects'] == signatures['class_objects'] and before['class_result'] != signatures['class_result']:
+            result['classification_changes_on_same_inputs'] += 1
+        if before == signatures:
+            result['matched'] += 1
+            if any(cpu < 0 for _, cpu in group.values()):
+                raise ValueError('Missing matched bake CPU time')
+            result['matched_bake_cpu_ns'] += sum(cpu for _, cpu in group.values())
+    if not result['pairs']:
+        raise ValueError('No comparable high-speed lighting groups')
+    return result
+
+
+def _lighting(cache, log):
+    """Reject missing hooks, truncated output and mismatched stage references."""
+    headers = [line.partition(MARKER + 'LIGHTING ')[2] for line in log.splitlines() if MARKER + 'LIGHTING ' in line]
+    if len(headers) != 1:
+        raise ValueError('Missing unique observer summary')
+    stats = {k: int(v) for k, v in (part.split('=', 1) for part in headers[0].split())}
+    if any(stats[k] for k in ('limitedRows', 'errors', 'orphaned')) or not 0 < stats['rows'] == stats['eligible'] <= 50000:
+        raise ValueError('Incomplete observer coverage')
+    path = cache / 'host-lighting-client.csv'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Missing observer CSV')
+    with (cache / 'host-stages-client.csv').open(newline='') as stream:
+        bakes = {i: row for i, row in enumerate(csv.DictReader(stream), 1) if row['stage'] == 'bake'}
+    targets = {i: row for i, row in bakes.items() if int(row['dirty_mask']) == 32}
+    probes = {}
+    counters = {'visible': 'visibleHooks', 'class_result': 'classHooks', 'floor_call': 'floorHooks', 'floor_tile': 'drawHooks'}
+    totals = dict.fromkeys(counters, 0)
+    elapsed = rows = 0
+    with path.open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            rows += 1
+            for key in ('frame', 'player', 'zoom_bits', 'chunk_identity', 'loaded_frame'):
+                int(row[key])
+            token = int(row['bake_token'])
+            stage = targets.pop(token)
+            probes[token] = row
+            if (int(row['flags']) != 1 or int(row['observer_ns']) < 0
+                    or any(row[k] != stage[k] for k in ('chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'))):
+                raise ValueError('Invalid lighting observation')
+            elapsed += int(row['observer_ns'])
+            for name in (*counters, 'class_objects'):
+                for suffix in ('_a', '_b'):
+                    int(row[name + suffix])
+                count = int(row[name + '_count'])
+                if count < 0:
+                    raise ValueError('Negative observer count')
+                if name in counters:
+                    totals[name] += count
+            if sum(int(row[k + '_count']) for k in counters) > 16384:
+                raise ValueError('Lighting event limit exceeded')
+            if row['class_objects_count'] != row['class_result_count']:
+                raise ValueError('Unpaired classification results')
+    if (targets or rows != stats['rows'] or not 0 < elapsed == stats['observer_ns'] <= 2_000_000_000
+            or not sum(totals.values()) == stats['events'] <= 8_000_000
+            or any(totals[k] != stats[v] or totals[k] <= 0 for k, v in counters.items())):
+        raise ValueError('Unmatched stages or missing lighting hooks')
+    drive = cache / 'host-drive-client.csv'
+    if drive.is_symlink() or not drive.is_file():
+        raise ValueError('Missing game intervals')
+    with drive.open(newline='') as stream:
+        intervals = [r for r in csv.DictReader(stream) if r['channel'] == 'game_interval']
+    stats['comparison'] = _compare_lighting(bakes, probes, intervals)
+    return stats
+
+
 def verify(root, selection, catalog):
     root = Path(root)
     text = (root / 'client1-launch.log').read_text(errors='replace')
@@ -166,6 +283,11 @@ def verify(root, selection, catalog):
         issues.append('Missing sustained Navigator readiness before and during Host drive')
     else:
         evidence['navigator'] = dict(ready_ms=int(ready[0][0]), wait_ms=int(ready[0][1]), driving_scenes=len(scenes))
+    if selection['options'].get('lighting_probe'):
+        try:
+            evidence['lighting'] = _lighting(root / 'client1', text)
+        except (OSError, KeyError, TypeError, ValueError, csv.Error) as exc:
+            issues.append('Invalid Host lighting probe: ' + str(exc))
     packet_points = {}
     for side, log in [('client', text), ('server', server_text)]:
         anchors = re.findall(re.escape(MARKER) + r'CLOCK side=' + side

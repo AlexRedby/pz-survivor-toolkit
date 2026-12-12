@@ -133,6 +133,7 @@ public final class HostDriveStages {
         inTick = inCallback = false;
         callbacks = brakingAt = 0;
         owner = Thread.currentThread();
+        HostDriveLighting.begin(cache, server);
     }
 
     public static int enter(int kind, IsoChunk chunk, int z) {
@@ -205,12 +206,14 @@ public final class HostDriveStages {
         maxLevel[i] = top;
         dirtyMask[i] = mask;
         probeNs[i] = elapsed;
+        HostDriveLighting.beginLevel(openBake, chunk, z, zoom, bottom, top, mask);
     }
 
     public static void endLevel(IsoChunk chunk, int z) {
         if (Thread.currentThread() != owner || openBake == 0) return;
         int index = openBake - 1;
         leave(openBake);
+        HostDriveLighting.endLevel(openBake);
         if (x[index] != chunk.wx || y[index] != chunk.wy || level[index] != z) dropped++;
         openBake = 0;
     }
@@ -223,6 +226,7 @@ public final class HostDriveStages {
     static void finish() throws IOException {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Unexpected stage owner");
         owner = null;
+        HostDriveLighting.finish();
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
