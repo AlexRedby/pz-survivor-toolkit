@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.130
+
+- Restore reordering of pending grooming actions with the current Better Containers text resolver. Unknown translation wrappers still block edits.
+
 ### 0.2.129
 
 - Share dependency checks across queue cancellations, group analysis and recovery after failed actions. Moves keep their existing priority for reporting conflicts.

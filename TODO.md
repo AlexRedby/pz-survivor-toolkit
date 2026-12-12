@@ -2,7 +2,7 @@
 
 ## Follow-up checks
 
-- [ ] Diagnose the Neat Crafting, text binding and VRO/VSO integration failures against the locked mod sources. Trace unexpected device metadata reads during generic preparation. Require the complete action-queue suite with Workshop inputs before closing these checks.
+- [ ] Diagnose the Neat Crafting and VRO/VSO integration failures against the locked mod sources. Trace unexpected device metadata reads during generic preparation. Require the complete action-queue suite with Workshop inputs before closing these checks.
 
 - [ ] Align selected book-controls expectations with the active restoration provider. Without P4 the selected world.header-cancel case still requires a shelf return after cancelling the whole group. Verify native retirement and the retained carried book with exact loan evidence. Preserve separate checks for child cancellation and actual P4 configurations.
 
