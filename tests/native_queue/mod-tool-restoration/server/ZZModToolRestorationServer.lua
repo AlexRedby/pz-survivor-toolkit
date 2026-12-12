@@ -3,6 +3,7 @@ local F=require 'QueueModToolRestoration'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
+if config.cases[1]=='animal-care-peers' then require 'QueueAnimalPeerServer';return end
 local Compost=require 'QueueCompostAcceptanceServer'
 local index,state,previous,pending=1,nil,nil,nil
 local statDelay

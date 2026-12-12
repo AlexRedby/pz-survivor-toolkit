@@ -33,6 +33,37 @@ def medical(case='medical-stitch'):
     return ids,result
 
 class ModToolRestorationChecks(unittest.TestCase):
+    def test_animal_peers_require_separate_host_and_matching_actor_receipts(self):
+        chosen = dict(selection(), cases=[a.PEER_CASE], clients=2, languages=['EN', 'RU'])
+        a.validate(chosen)
+        for override in (dict(kind='sp'), dict(clients=1), dict(cases=['animal-feed', a.PEER_CASE]),
+                         dict(options={'mp_host': True, 'queue_editor_enabled': False})):
+            with self.assertRaises(ValueError):
+                a.validate(dict(chosen, **override))
+        authority = dict(targetId=101, owner=1, peer=2, foodId=5, shearId=6, heldDuringPeer=True,
+                         released=True, woolBefore=5, woolAfter=5)
+        owner = dict(targetId=101, actor=1, item=6, body='ISShearAnimal', denial='edit_animal_care',
+                     queued=True, afterStop=False)
+        peer = dict(owner, actor=2, item=5, body='ISFeedAnimalFromHand', walk='ISWalkToTimedAction',
+                    afterStop=True, afterOwner=True)
+        with tempfile.TemporaryDirectory() as directory:
+            def write(role, key, row):
+                log = a.PREFIX + key + ' ' + json.dumps(row) + '\n'
+                if role != 'server':
+                    log += a.PREFIX + 'COMPLETE ' + json.dumps(dict(cases=chosen['cases']))
+                (Path(directory) / (role + '-launch.log')).write_text(log)
+
+            write('server', 'PEER_AUTHORITY', authority)
+            write('client1', 'PEER_CLIENT', owner)
+            write('client2', 'PEER_CLIENT', peer)
+            self.assertEqual([], v.verify(directory, chosen, {})['issues'])
+            for change in (dict(actor=1), dict(item=6), dict(targetId=102), dict(afterOwner=False)):
+                write('client2', 'PEER_CLIENT', dict(peer, **change))
+                self.assertTrue(v.verify(directory, chosen, {})['issues'])
+            write('client2', 'PEER_CLIENT', peer)
+            write('server', 'PEER_AUTHORITY', dict(authority, heldDuringPeer=False))
+            self.assertTrue(v.verify(directory, chosen, {})['issues'])
+
     def test_selection_rejects_p4_seed_non_host_and_false_editor_type(self):
         a.validate(selection())
         for mutate in (lambda s:s['mods'].append('P4TidyUpMeister'),lambda s:s['options'].update(mp_host=False),

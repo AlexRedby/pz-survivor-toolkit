@@ -263,6 +263,71 @@ for _,client in ipairs({false,true})do
         end
     end
 end
+-- Walk.stop resets the entire queue. An unstarted care body receives only
+-- forceCancel, so the stock menu's movement flag outlives even an empty queue.
+-- A later local interaction may have written the very same flag in between.
+for _,client in ipairs({false,true})do
+    for _,kind in ipairs({'feed','shear'})do
+        for _,competing in ipairs({false,true})do
+            local f=fixture(kind,client,{held=true})
+            local q,a=f.queue,f.animal
+            local walk=q.current
+            assert(walk.Type=='ISWalkToTimedActionF' and a.blocked and not f.body.action)
+            walk.action.setAllowedWhileDraggingCorpses=function()end
+            f.start(walk)
+            local writes=0
+            a.getBehavior=function()return {setBlockMovement=function(_,flag)
+                writes=writes+1;a.blocked=flag
+            end}end
+            local peerQueue,peerBody
+            if competing then
+                -- A second local actor has its own queue and inventory.
+                local peer=fixture(kind,client,{held=true})
+                peer.player.getOnlineID=function()return 2 end
+                peer.player.getPlayerNum=function()return 1 end
+                f.env.getSpecificPlayer=function(index)return index==1 and peer.player or f.player end
+                local menu=f.env.AnimalContextMenu
+                if kind=='feed' then menu.onFeedAnimalFood(peer.player,a,peer.tool)
+                else menu.onShearAnimal(a,peer.player,peer.tool)end
+                peerQueue=f.env.ISTimedActionQueue.queues[peer.player]
+                peerBody=peerQueue.queue[#peerQueue.queue]
+                assert(peerQueue~=q and peerBody.animal==a and peerBody.character==peer.player
+                    and peerBody.Type==f.body.Type and writes==1 and a.blocked)
+            end
+            local before=writes
+            assert(not f.env.PZSurvivorToolkit.ActionQueue.cancel(q,f.body))
+            walk:forceStop();f.stop(walk,true)
+            if competing then assert(peerQueue.queue[#peerQueue.queue]==peerBody) end
+            assert(not q.current and #q.queue==0 and a.blocked and writes==before
+                and not f.feedings and not f.woolOutputs,'approach stop changed the shared hold or paid work')
+        end
+    end
+end
+-- Exercise the installed server callbacks on two transactions sharing one
+-- authoritative animal. No network scheduler or actual peer admission is
+-- assumed here. A stop from the first actor clears even the newer hold.
+do
+    local f=fixture('shear',true,{held=true})
+    local e=f.env
+    local other=setmetatable({getOnlineID=function()return 2 end},{__index=f.player})
+    local shared=setmetatable({blocked=false},{__index=f.animal})
+    shared.getBehavior=function(self)return {setBlockMovement=function(_,value)self.blocked=value end}end
+    e.isServer=function()return true end
+    e.isClient=function()return false end
+    local scheduled={}
+    e.emulateAnimEvent=function(net,_,event)assert(event=='update');scheduled[net]=true end
+    local function start(actor,tool)
+        local body=e.ISShearAnimal:new(actor,shared,tool)
+        body.netAction={}
+        body:serverStart()
+        assert(scheduled[body.netAction] and shared.blocked)
+        return body
+    end
+    local first=start(f.player,f.tool)
+    local second=start(other,f.toolFactory(3404,'Base.SheepShears',f.inventory))
+    first:serverStop()
+    assert(not shared.blocked and scheduled[second.netAction] and not f.woolOutputs)
+end
 -- After the pickup the next menu sees food already in hand. It queues
 -- no second transfer. Native isValid needs the remaining food in root.
 for _,client in ipairs({false,true})do

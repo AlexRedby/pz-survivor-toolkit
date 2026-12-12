@@ -11,6 +11,18 @@ local tools={
     ['animal-water']='Base.Bucket',
 }
 local function shearing(case) return tools[case]=='Base.SheepShears' end
+function F.checkMovement(case)
+    return shearing(case) or case=='animal-feed'
+end
+
+-- Build 42.22.2 has no Lua getter. Only the disposable fixture reads the
+-- game's own debug line for BaseAnimalBehavior.blockMovement. Calibrate on
+-- the seeded hold and its release so a changed format cannot pass as false.
+function F.blocked(animal)
+    local text=animal:getData():getDebugBehaviorString()
+    return string.find(text,'Animal is currently blocked from moving.',1,true)~=nil
+end
+
 local meat={'Base.ChickenWhole','Base.ChickenFoot','Base.Chicken_Hen_Brown_Head'}
 local function square(ids)
     local pos=ids.placement
@@ -43,7 +55,7 @@ function F.target(ids)
     end
 end
 
-local function seedTarget(p,ids)
+function F.seedTarget(p,ids)
     local sq=assert(square(ids))
     assert(sq:isFree(false) and p:getSquare():canReachTo(sq),'animal fixture square unavailable')
     if ids.case=='animal-butcher' then
@@ -58,6 +70,14 @@ local function seedTarget(p,ids)
     local a=assert(addAnimal(getCell(),sq:getX()+.5,sq:getY()+.5,sq:getZ(),kind,def))
     a:setWild(false); a:addToWorld(); a:stopAllMovementNow()
     a:setDebugAcceptance(p,90); a:getBehavior():setBlockMovement(true)
+    if F.checkMovement(ids.case) then
+        assert(F.blocked(a),'animal movement observation unavailable')
+        a:getBehavior():setBlockMovement(false)
+        assert(not F.blocked(a),'fixture hold did not clear')
+        -- Keep the test animal still until placement completes. The SP
+        -- producer clears this hold immediately before the menu call.
+        a:getBehavior():setBlockMovement(true)
+    end
     if shear then
         local interrupted=ids.case~='animal-shear'
         -- Native shearing debits wool only once the ewe reaches 200 days.
@@ -125,7 +145,7 @@ function F.prepare(p,case,at,proof)
         local fluid=item:getFluidContainer();fluid:Empty();fluid:addFluid(Fluid.Water,.2)
     end
     local ids=Loadout.prepare(p,case,at,proof,assert(tools[case]),'Base.Screwdriver',case=='animal-water' and fill or nil)
-    seedTarget(p,ids)
+    F.seedTarget(p,ids)
     local state={player=p,ids=ids}
     ids.baseline=assert(F.snapshot(state))
     assert(ids.baseline.present and ids.baseline.source=='bag','authority failed to seed animal and exact tool')
@@ -147,6 +167,10 @@ end
 function F.verify(state)
     local row=F.snapshot(state)
     if not row then return end
+    if not isClient() and F.checkMovement(state.ids.case) then
+        local a=F.target(state.ids)
+        assert(a and not F.blocked(a),'authority still holds animal after care')
+    end
     row.authority=not isClient(); state.final=row
     return row
 end

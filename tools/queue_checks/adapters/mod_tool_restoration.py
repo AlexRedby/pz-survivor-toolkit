@@ -27,19 +27,24 @@ CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop']
 CASES += ['compost']
+PEER_CASE = 'animal-care-peers'
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
-             producer='fixture', capability='effect') for case in CASES])}
+             producer='fixture', capability='effect') for case in CASES] + [
+        dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
+             producer='fixture', capability='effect')])}
 
 
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
-    if (type(cases) is not list or not cases or cases != [case for case in CASES if case in cases]
-            or selection.get('kind') not in ('sp', 'mp') or selection.get('mode') != 'toolkit'
-            or selection.get('clients') != 1 or type(selection.get('clients')) is not int
-            or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
+    peers = cases == [PEER_CASE]
+    if (type(cases) is not list or not cases or not peers and cases != [case for case in CASES if case in cases]
+            or selection.get('kind') not in (('mp',) if peers else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
+            or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int
+            or selection.get('languages') != (['EN', 'RU'] if peers else ['EN']) or selection.get('mods') != MODS
+            or peers and (not options.get('queue_editor_enabled', True) or options.get('legacy_force_reequip'))
             or type(options.get('queue_editor_enabled', True)) is not bool
             or type(options.get('upgrade_remove_pending', False)) is not bool
             or options.get('upgrade_remove_pending') and 'upgrade-remove' not in cases
@@ -118,7 +123,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 def complete(selection, role, text):
     try:
-        return role == 'client1' and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
+        roles = ('client1', 'client2') if selection['cases'] == [PEER_CASE] else ('client1',)
+        return role in roles and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
     except (ValueError, TypeError):
         return False
 

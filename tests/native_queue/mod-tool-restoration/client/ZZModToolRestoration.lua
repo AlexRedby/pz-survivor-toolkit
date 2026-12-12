@@ -11,6 +11,7 @@ local Firearms=require 'QueueFirearmRestorationClient'
 local P=require 'QueueEnergyPlacement'
 local J=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
+if config.cases[1]=='animal-care-peers' then require 'QueueAnimalPeerClient';return end
 local T=PZSurvivorToolkit
 local Operations=require 'PZSurvivorToolkit/ActionQueueOperations'
 local index,phase,started,ready,done=1,'prepare',false,false,false

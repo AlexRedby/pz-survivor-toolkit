@@ -113,6 +113,16 @@ def evidence_errors(row, ids, selection):
             or expects_tail(ids) and not row.get('beforeTail')):
         return ['Native body, original target, held input or independent following action did not progress']
     terminal_errors = []
+    if case == 'animal-feed' or case.startswith('animal-shear'):
+        movement = row.get('movement')
+        # Host shear perform does not clear the client flag. The authority
+        # checks its own release in F.verify before returning a receipt.
+        client_shear = ids.get('host') and case in ('animal-shear', 'animal-shear-stress')
+        if (not isinstance(movement, dict) or movement.get('before') is not False
+                or any(movement.get(k) is not True for k in ('queued', 'afterPreview', 'active'))
+                or type(movement.get('settled')) is not bool
+                or not client_shear and movement['settled']):
+            terminal_errors.append('Animal movement hold differs at dispatch, preview, start or settlement')
     if ids.get('host') and case in ('animal-shear', 'animal-shear-stress', 'animal-shear-stop'):
         terminal = 'canceled' if case == 'animal-shear-stop' else 'completed'
         outcome = False if case == 'animal-shear-stop' else 'unfinished' if interrupted else 'completed'
@@ -141,3 +151,46 @@ def evidence_errors(row, ids, selection):
     else:
         errors.extend(loan_transfer_errors(row, ids, [ids['toolId']]))
     return errors
+
+
+def verify_peers(root):
+    """Match both local actions to the one animal observed across the server barrier."""
+    from pathlib import Path
+    from .. import receipts
+
+    prefix = '[MOD_TOOL_RESTORATION] '
+    case = 'animal-care-peers'
+    roles = ('client1', 'client2')
+    errors = []
+
+    def observation(role, key):
+        log = (Path(root) / (role + '-launch.log')).read_text(errors='replace')
+        if role in roles and receipts.records(log, prefix, 'COMPLETE') != [dict(cases=[case])]:
+            errors.append(role + ' missing or duplicate peer completion')
+        row, = receipts.records(log, prefix, key)
+        return row
+
+    try:
+        authority = observation('server', 'PEER_AUTHORITY')
+        owner, peer = [observation(role, 'PEER_CLIENT') for role in roles]
+        for name in ('owner', 'peer', 'foodId', 'shearId', 'targetId'):
+            if type(authority[name]) is not int or authority[name] < 0:
+                errors.append('Invalid host identity ' + name)
+        if (authority['owner'] == authority['peer'] or authority['foodId'] == authority['shearId']
+                or authority['heldDuringPeer'] is not True or authority['released'] is not True
+                or not 0 < authority['woolAfter'] <= authority['woolBefore'] == 5):
+            errors.append('Missing overlapping actor holds or unexpected shear completion')
+        for row, actor, item, kind in ((owner, 'owner', 'shearId', 'ISShearAnimal'),
+                                       (peer, 'peer', 'foodId', 'ISFeedAnimalFromHand')):
+            if (row['targetId'] != authority['targetId'] or row['actor'] != authority[actor]
+                    or any(type(row[key]) is not int for key in ('actor', 'targetId', 'item'))
+                    or row['item'] != authority[item] or row['body'] != kind
+                    or row['denial'] != 'edit_animal_care' or row['queued'] is not True):
+                errors.append('Unrelated or unprotected peer action for ' + actor)
+        if (owner['afterStop'] is not False or peer['walk'] not in ('ISWalkToTimedAction', 'ISWalkToTimedActionF')
+                or type(peer['afterStop']) is not bool or peer['afterStop'] is not peer['afterOwner']):
+            errors.append('Missing approach interruption or local release observation')
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        errors.append('Invalid animal peer evidence ' + str(error))
+    return dict(issues=errors, outcomes=[dict(actor=role, case=case, status='failed' if errors else 'passed',
+                                             reason='; '.join(errors)) for role in roles])

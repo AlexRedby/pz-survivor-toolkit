@@ -34,6 +34,8 @@ def fixture(case='animal-shear'):
     evidence = dict(case=case, producer='onShearAnimal', bodyType='ISShearAnimal', bodyDuration=200,
                     before=before, after=after, beforeTail=before_tail, authority=result,
                     editor=True, bodyProgress=True, tailProgress=animal.expects_tail(ids),
+                    movement=dict(before=False, queued=True, afterPreview=True, active=True,
+                                  settled=case != 'animal-shear-stop'),
                     usedTarget=True, usedTool=5, stoppedByPlayer=case == 'animal-shear-stop',
                     shearTerminal='canceled' if case == 'animal-shear-stop' else 'completed',
                     shearOutcome=False if case == 'animal-shear-stop' else 'unfinished' if interrupted else 'completed',
@@ -44,6 +46,15 @@ def fixture(case='animal-shear'):
 
 
 class AnimalRestorationReceipts(unittest.TestCase):
+    def test_require_menu_hold_untouched_by_preview_and_local_stop_release(self):
+        for key in ('before', 'queued', 'afterPreview', 'active', 'settled'):
+            ids, _, evidence = fixture('animal-shear-stop')
+            evidence['movement'][key] = not evidence['movement'][key]
+            self.assertTrue(animal.evidence_errors(evidence, ids, {}), key)
+        ids, _, evidence = fixture()
+        del evidence['movement']['settled']
+        self.assertTrue(animal.evidence_errors(evidence, ids, {}))
+
     def test_only_host_visual_wool_is_reconciled_without_mutating_raw_evidence(self):
         for case in ('animal-shear', 'animal-shear-stress', 'animal-shear-stop'):
             ids, authority, evidence = fixture(case)

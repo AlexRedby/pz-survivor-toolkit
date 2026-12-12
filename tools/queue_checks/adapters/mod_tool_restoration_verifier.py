@@ -550,6 +550,9 @@ def evidence_errors(row, ids, selection):
     except (KeyError, TypeError, ValueError): return ['Invalid medical/music producer evidence']
 
 def verify(root, selection, catalog):
+    if selection['cases'] == ['animal-care-peers']:
+        from .animal_restoration_verifier import verify_peers
+        return verify_peers(root)
     errors = []
     per_case = {case: [] for case in selection['cases']}
     try:

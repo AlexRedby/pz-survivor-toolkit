@@ -20,13 +20,19 @@ function C.produce(state)
     local a=assert(F.target(ids),'selected animal is absent')
     local tool=assert(p:getInventory():getItemById(ids.toolId))
     local profile=profiles[ids.case] or profiles['animal-shear']
+    local movement
+    if F.checkMovement(ids.case) then
+        if not isClient() then a:getBehavior():setBlockMovement(false) end
+        movement={before=F.blocked(a)}
+    end
     observed=isClient() and profile[2]=='ISShearAnimal' and {player=p} or nil
     if profile[1]=='onButcherAnimal' or profile[1]=='onShearAnimal' then
         AnimalContextMenu[profile[1]](a,p,tool)
     else
         AnimalContextMenu[profile[1]](p,a,tool)
     end
-    if PZSurvivorToolkit.Settings.actionQueue() and (ids.case=='animal-feed' or profile[2]=='ISShearAnimal') then
+    if movement then movement.queued=F.blocked(a) end
+    if movement and PZSurvivorToolkit.Settings.actionQueue() then
         local queue=ISTimedActionQueue.queues[p]
         local policy=PZSurvivorToolkit.ActionQueuePolicy
         local body
@@ -41,7 +47,8 @@ function C.produce(state)
         assert(not decision.allowed and decision.reason=='edit_animal_care' and decision.blocker==body,
             'unexpected care cancellation preview '..tostring(decision.reason))
     end
-    return {producer=profile[1],bodyType=profile[2]}
+    if movement then movement.afterPreview=F.blocked(a) end
+    return {producer=profile[1],bodyType=profile[2],movement=movement}
 end
 function C.tick(state,evidence,queue)
     local action=queue.current
@@ -53,6 +60,7 @@ function C.tick(state,evidence,queue)
         evidence.usedTool=tool and tool:getID() or false
         local t=F.target(state.ids)
         evidence.usedTarget=t~=nil and (action.animal==t or action.body==t)
+        if evidence.movement then evidence.movement.active=F.blocked(t) end
         if state.ids.case=='animal-shear-stop' then
             evidence.stoppedByPlayer=true
             action:forceStop()
@@ -62,6 +70,7 @@ function C.tick(state,evidence,queue)
     end
 end
 function C.done(state,evidence,bodyAction,bodyReceipt)
+    if evidence.movement then evidence.movement.settled=F.blocked(F.target(state.ids)) end
     if not isClient() or evidence.bodyType~='ISShearAnimal' then return end
     local ack=PZSurvivorToolkit.ActionQueueAcknowledgements
     local terminal=bodyAction and bodyReceipt and ack.observe(bodyAction,bodyReceipt)
