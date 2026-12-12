@@ -31,7 +31,7 @@ def integer(row, key, minimum=0):
 
 
 def body(row):
-    """Validate captured B42.21 layout without reserializing/normalizing float bits."""
+    """Validate captured B42.22.2 layout without reserializing/normalizing float bits."""
     size = integer(row, 'packetBytes')
     text = row.get('packetBodyHex')
     digest = row.get('packetSha256')
@@ -41,7 +41,7 @@ def body(row):
         if row['event'] != 'player-source-set' or text or digest != '':
             raise ValueError('Missing native body')
         return None
-    if not 32 <= size <= 256:
+    if not 34 <= size <= 256:
         raise ValueError('Unbounded/short native body')
     raw = bytes.fromhex(text)
     if digest != hashlib.sha256(raw).hexdigest():
@@ -53,16 +53,18 @@ def body(row):
     owner = struct.unpack_from(endian+'h', raw)[0]
     if owner != integer(row, 'ownerID', -32768) or owner > 32767:
         raise ValueError('Native body actor differs from resolved owner')
-    path = raw[3] == 2
-    count_at = 28 + (8 if path else 0)
+    # Player.write emits only a short ID. Prediction.write follows with a
+    # type byte, six floats (including Z), distance and optional path XY.
+    path = raw[2] == 2
+    count_at = 30 + (8 if path else 0)  # includes the two-byte boolean bitfield
     if count_at >= size:
         raise ValueError('Truncated native prediction')
     count = raw[count_at]
-    if count > 2 or size != 32 + 5*count + (8 if path else 0):
+    if count > 2 or size != count_at + 1 + 5*count + 3:
         raise ValueError('Native variable count/body span mismatch')
-    floats = [4, 8, 13, 17, 21]
+    floats = [3, 7, 11, 15, 19, 23]
     if path:
-        floats += [26, 30]
+        floats += [28, 32]
     floats += [count_at+2+5*i for i in range(count)]
     if any(not math.isfinite(struct.unpack_from(endian+'f', raw, offset)[0]) for offset in floats):
         raise ValueError('Nonfinite native prediction/variable')

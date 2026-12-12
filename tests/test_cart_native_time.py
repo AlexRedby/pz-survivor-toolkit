@@ -16,10 +16,10 @@ CONNECTIONS = dict(client1=12, server=22, client2=32)
 MS = 1_000_000
 
 
-def wire(*, owner=7, index=0, kind=1, x=100.25, order='>', variables=((0, .7),)):
-    # B42 PlayerPacket: owner/index, prediction including optional path,
+def wire(*, owner=7, kind=1, x=100.25, z=0.0, order='>', variables=((0, .7),)):
+    # B42.22.2 PlayerPacket: owner ID, prediction including optional path,
     # boolean bitfield, variable byte count and enum/float pairs, disconnect/vehicle.
-    raw = struct.pack(order+'hBBffBfffB', owner, index, kind, x, 200.5, 0, .4, .5, 1.2, 0)
+    raw = struct.pack(order+'hBffffffB', owner, kind, x, 200.5, z, .4, .5, 1.2, 0)
     if kind == 2:
         raw += struct.pack(order+'ff', 101.5, 202.75)
     raw += struct.pack(order+'hB', 5, len(variables))
@@ -105,31 +105,37 @@ class ExactNativeBodyChecks(unittest.TestCase):
                 for order, name in (('>', 'BIG_ENDIAN'), ('<', 'LITTLE_ENDIAN')):
                     with self.subTest(kind=kind, count=count, order=order):
                         raw = wire(kind=kind, order=order, variables=((0, .6), (1, .8))[:count])
-                        self.assertEqual(len(raw), 32+5*count+(8 if kind == 2 else 0))
+                        self.assertEqual(len(raw), 34+5*count+(8 if kind == 2 else 0))
                         row = packet('client1', 'player-write', 1, raw, packetByteOrder=name)
                         self.assertEqual(NATIVE.body(row)[-1], raw)
+
+    def test_captured_host_player_update(self):
+        # A B42.22.2 menu Host write, independent of the synthetic encoder.
+        raw = bytes.fromhex('00000046294e00461e8200000000003f490fdc000000000000000000400001003c23d70a00ffff')
+        row = packet('client1', 'player-write', 1, raw, ownerID=0)
+        self.assertEqual(NATIVE.body(row)[-1], raw)
 
     def test_signed_short_actor_and_exact_negative_zero_are_preserved(self):
         raw = wire(owner=-7, x=-0.0)
         row = packet('client1', 'player-write', 1, raw, ownerID=-7)
         positive = packet('client1', 'player-write', 1, wire(owner=-7, x=0.0), ownerID=-7)
         self.assertNotEqual(NATIVE.body(row), NATIVE.body(positive))
-        self.assertEqual(bytes.fromhex(row['packetBodyHex'])[4:8], b'\x80\x00\x00\x00')
+        self.assertEqual(bytes.fromhex(row['packetBodyHex'])[3:7], b'\x80\x00\x00\x00')
 
     def test_rejects_malformed_truncated_nonfinite_and_bad_hash(self):
         base = packet('client1', 'player-write', 1)
-        cases = [dict(packetBodyHex=base['packetBodyHex'].upper()), dict(packetBytes=36),
+        cases = [dict(packetBodyHex=base['packetBodyHex'].upper()), dict(packetBytes=base['packetBytes']-1),
                  dict(packetSha256='0'*64), dict(packetByteOrder='native'), dict(ownerID=8),
-                 dict(packetBytes=True), dict(packetBodyHex=base['packetBodyHex']+'00', packetBytes=38)]
+                 dict(packetBytes=True), dict(packetBodyHex=base['packetBodyHex']+'00', packetBytes=base['packetBytes']+1)]
         for mutation in cases:
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 NATIVE.body(dict(base, **mutation))
-        invalid = [wire()[:-1], wire()+b'\x00', wire(x=float('nan')),
+        invalid = [wire()[:-1], wire()+b'\x00', wire(x=float('nan')), wire(z=float('inf')),
                    wire(kind=2, variables=((0, float('inf')),))]
         for raw in invalid:
             with self.subTest(raw=raw.hex()), self.assertRaises(ValueError):
                 NATIVE.body(packet('client1', 'player-write', 1, raw))
-        raw = bytearray(wire()); raw[28] = 3
+        raw = bytearray(wire()); raw[30] = 3
         with self.assertRaisesRegex(ValueError, 'span'):
             NATIVE.body(packet('client1', 'player-write', 1, raw))
         raw = bytearray(wire()); raw[-3] = 2
@@ -138,7 +144,7 @@ class ExactNativeBodyChecks(unittest.TestCase):
 
     def test_byte_order_remains_part_of_exact_identity(self):
         # Symmetric bytes remain byte-for-byte equal and finite in both orders.
-        raw = bytes(32)
+        raw = bytes(34)
         big = packet('client1', 'player-write', 1, raw, ownerID=0)
         little = dict(big, packetByteOrder='LITTLE_ENDIAN')
         self.assertNotEqual(NATIVE.body(big), NATIVE.body(little))
