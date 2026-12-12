@@ -87,8 +87,17 @@ assert(loadstring(assert(read('client/RadioCom/RadioWindowModules/RWMPanel.lua')
  '@'..NativeActionRoot..'/client/RadioCom/RadioWindowModules/RWMPanel.lua'))()
 assert(loadstring(assert(read('client/RadioCom/RadioWindowModules/RWMVolume.lua'):match('(function RWMVolume:onVolumeChange%(.-\nend)')),
  '@'..NativeActionRoot..'/client/RadioCom/RadioWindowModules/RWMVolume.lua'))()
-local data={canPlayerRemoteInteract=function()return false end}
-local tv={class='IsoTelevision',getDeviceData=function()return data end,getSquare=function()return{}end}
+local function poweredTV()
+  local device={class='IsoTelevision',getObjectIndex=function()return 0 end,getSquare=function()return{}end}
+  local data={class='DeviceData',getParent=function()return device end,isIsoDevice=function()return true end,
+   isVehicleDevice=function()return false end,getIsTurnedOn=function()return true end,getPower=function()return 1 end,
+   getDeviceVolume=function()return .5 end,getChannel=function()return 100 end,getMicIsMuted=function()return false end}
+  device.getDeviceData=function()return data end
+  return device
+end
+local tv=poweredTV()
+local data=tv:getDeviceData()
+data.canPlayerRemoteInteract=function()return false end
 local widget={player=player,device=tv,deviceData=data,deviceType='IsoObject',
  volumeBar={getVolumeSteps=function()return 4 end},doWalkTo=RWMPanel.doWalkTo}
 PZSurvivorToolkit.ActionQueueOperations.run(function()RWMVolume.onVolumeChange(widget,1)end)
@@ -106,15 +115,10 @@ PZSurvivorToolkit.ActionQueueExecution={
   Counters.support=(Counters.support or 0)+1
   return descriptor.supported and policy.returnFailureIndependent(queue,action)
  end}
-local function sized(count)
+local function sized(count,sharedTV)
  for i=#queue.queue,7,-1 do queue.queue[i]=nil end
  for i=7,count do
-  local device={class='IsoTelevision',getObjectIndex=function()return 0 end,getSquare=function()return{}end}
-  local data={class='DeviceData',getParent=function()return device end,isIsoDevice=function()return true end,
-   isVehicleDevice=function()return false end,getIsTurnedOn=function()return true end,getPower=function()return 1 end,
-   getDeviceVolume=function()return .5 end,getChannel=function()return 100 end,getMicIsMuted=function()return false end}
-  device.getDeviceData=function()return data end
-  queue.queue[i]=ISRadioAction:new('SetVolume',player,device,.25);queue.queue[i].toolkitQueueOperation={}
+  queue.queue[i]=ISRadioAction:new('SetVolume',player,sharedTV or poweredTV(),.25);queue.queue[i].toolkitQueueOperation={}
  end
 end
 local function measure(count)
@@ -123,6 +127,17 @@ local function measure(count)
  assert(decision.allowed and decision.mode=='audited-resume',decision.reason)
  return {members=count,counters=Counters}
 end
+-- The book-controls probe constructs the entire suffix against the very
+-- same TV as the pending volume gesture. Each setter owns a separate token.
+sized(32,tv)
+local volume=queue.queue[5]
+local move=policy.evaluateMove(queue,volume,reader,false)
+local cancel=policy.evaluateCancel(queue,reader,true)
+assert(move.allowed and move.mode=='audited-resume',move.reason)
+assert(cancel.allowed,cancel.reason)
+queue.queue[32].item=book
+assert(not policy.evaluateCancel(queue,reader,true).allowed,'same-TV suffix hid a shared book')
+
 local ProfileResults={}
 for _,size in ipairs({6,8,16,32})do ProfileResults[#ProfileResults+1]=measure(size)end
 -- Fresh next decision must see changed binding and changed sharing facts.

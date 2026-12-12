@@ -842,6 +842,12 @@ os.exit(0)
                 self.assertEqual(cost['performanceAssessment'],'not-assessed')
                 self.assertEqual(cost['runtimeImpact'],'not-established')
                 self.assertEqual(len(cost['observations']),len(adapter.CASES)*10)
+                for observation in cost['observations']:
+                    if observation['metric'] == 'panelUpdate':
+                        self.assertEqual(observation['decisionClass'], 'not-decision')
+                    else:
+                        self.assertEqual(observation['decisionClass'], 'allowed' if mode == 'toolkit' else 'denied')
+                        self.assertEqual(observation['reason'], False if mode == 'toolkit' else 'unavailable')
                 self.assertTrue(all(r['p95Ms']==50 and r['maxMs']==50 for r in cost['observations']))
                 changed=client.replace('"p95Ms": 50','"p95Ms": 0',1)
                 (root/'client1-launch.log').write_text(changed)
@@ -854,6 +860,32 @@ os.exit(0)
         row=self.current_measurements(self.evidence())[0]
         row['performance']['metrics'][0]['rawMs']=list(range(20))
         self.assertEqual(a.performance_observations([row])['observations'][0]['medianMs'],9.5)
+
+    def test_timing_summary_separates_successful_move_from_denied_cancel(self):
+        row = self.precise_evidence('world.move-volume')[0]
+        bank = row['performance']['probe32']
+        cancel = bank['metrics'][1]
+        denied = dict(allowed=False, reason='container_capacity', mode='active')
+        cancel.update(firstDecision=denied, lastDecision=denied.copy(), decisionClass='denied')
+        bank['authorityAllowed'] = False
+
+        def summary():
+            observations = a.performance_observations([row])['observations']
+            return {(o['scope'], o['metric']): o for o in observations}
+
+        errors = a.performance_errors(row['performance'], row['id'], True, precise=True)
+        self.assertTrue(any('evaluateCancel:container_capacity' in e for e in errors))
+        observed = summary()
+        self.assertEqual(observed['natural', 'evaluateCancel']['decisionClass'], 'allowed')
+        self.assertEqual(observed['probe32', 'evaluateMove']['decisionClass'], 'allowed')
+        self.assertEqual(observed['probe32', 'panelUpdate']['decisionClass'], 'not-decision')
+        result = observed['probe32', 'evaluateCancel']
+        self.assertEqual((result['decisionClass'], result['reason'], result['mode']),
+                         ('denied', 'container_capacity', 'active'))
+        cancel['decisionStable'] = False
+        self.assertEqual(summary()['probe32', 'evaluateCancel']['decisionClass'], 'unstable')
+        cancel.update(decisionStable=True, decisionClass='allowed')
+        self.assertEqual(summary()['probe32', 'evaluateCancel']['decisionClass'], 'invalid')
 
     def test_precise_scope_and_clock_do_not_qualify_complete_input_latency(self):
         for mode in ('toolkit','native'):
@@ -1270,17 +1302,30 @@ os.exit(0)
             selection = self.restoration_selection(); selection['options']['book_restoration_provider'] = value
             with self.subTest(provider=value), self.assertRaises(ValueError): adapter.validate(selection)
         for field, value in (
-                ('mods', list(adapter.MODS)),
+                ('mods', self.restoration_selection()['mods'] + ['P4TidyUpMeister']),
                 ('mods', self.restoration_selection()['mods'][:-1]),
                 ('mods', list(reversed(self.restoration_selection()['mods']))),
                 ('cases', list(reversed(adapter.RESTORATION_CASES))),
                 ('cases', ['root.move-volume']), ('cases', ['worn-bag.move-equip']), ('cases', [])):
             selection = self.restoration_selection(); selection[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError): adapter.validate(selection)
-        selection = self.selection(); selection['options']['book_restoration_provider'] = 'selected'
-        adapter.validate(selection)
-        selection['mods'] = self.restoration_selection()['mods']
-        with self.assertRaises(ValueError): adapter.validate(selection)
+
+    def test_book_profiles_only_differ_in_mods_when_the_pack_contains_p4(self):
+        base = ['FirstMod', 'LastMod']
+        with_p4 = ['FirstMod', 'P4TidyUpMeister', 'LastMod']
+        for pack in (base, with_p4):
+            with self.subTest(pack=pack), mock.patch.object(adapter, 'MODS', pack):
+                selected = self.selection()
+                selected['options']['book_restoration_provider'] = 'selected'
+                restoration = self.restoration_selection()
+                self.assertEqual(restoration['mods'], base)
+                adapter.validate(selected)
+                adapter.validate(restoration)
+                restoration['mods'] = with_p4
+                selected['mods'] = base if pack == with_p4 else with_p4
+                for invalid in (selected, restoration):
+                    with self.assertRaises(ValueError):
+                        adapter.validate(invalid)
 
     def test_restoration_scalar_state_schema_and_exact_native_action_ownership(self):
         for kind in ('sp', 'mp'):

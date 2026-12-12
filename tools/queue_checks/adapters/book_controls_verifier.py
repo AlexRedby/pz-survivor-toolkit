@@ -419,6 +419,30 @@ def _record_errors(record, kind, case, actor, acks, capacity_lost=False):
     return errors
 
 
+def _timing_decision(metric):
+    # A stable scalar verdict can be reported even for a rejected benchmark.
+    # Never infer a successful call from its duration or the bank's aggregate.
+    first, last = metric.get('firstDecision'), metric.get('lastDecision')
+    if (metric.get('decisionSamples') != 24 or metric.get('decisionStable') is not True
+            or first != last):
+        return None
+    for observation in (first, last):
+        if not isinstance(observation, dict) or set(observation) != {'allowed', 'reason', 'mode'}:
+            return None
+        allowed, reason, mode = observation['allowed'], observation['reason'], observation['mode']
+        valid_reason = reason is False if allowed else isinstance(reason, str) and bool(reason)
+        if (type(allowed) is not bool or not valid_reason or not (mode is False or isinstance(mode, str))
+                or metric.get('decisionClass') != ('allowed' if allowed else 'denied')):
+            return None
+    return first
+
+
+def _panel_observation(metric):
+    return (metric.get('decisionSamples') == 0 and metric.get('decisionStable') is True
+            and metric.get('firstDecision') is False and metric.get('lastDecision') is False
+            and metric.get('decisionClass') == 'not-decision')
+
+
 def performance_errors(value, case, enabled, probe=False, precise=False):
     errors = []
     timer, coarse = ('System.nanoTime', False) if precise else ('getTimestampMs', True)
@@ -446,7 +470,7 @@ def performance_errors(value, case, enabled, probe=False, precise=False):
         errors.append('Isolated call bank claimed complete edit qualification')
     metrics = value.get('metrics', [])
     expected_names = ['evaluateMove', 'evaluateCancel', 'previewMove', 'previewCancel', 'panelUpdate']
-    if not isinstance(metrics, list) or [m.get('name') for m in metrics if isinstance(m, dict)] != expected_names:
+    if not isinstance(metrics, list) or [m.get('name') if isinstance(m, dict) else None for m in metrics] != expected_names:
         return ['Missing/duplicate actual Policy/Panel timing entrypoints']
     for index, metric in enumerate(metrics):
         kind = 'authoritative' if index < 2 else 'advisory'
@@ -466,19 +490,13 @@ def performance_errors(value, case, enabled, probe=False, precise=False):
         elif (any(not _number(metric.get(k)) for k in ('p95BudgetMs', 'p99BudgetMs'))
                 or (metric.get('p95BudgetMs'), metric.get('p99BudgetMs')) != legacy_reference):
             errors.append('Malformed historical reference fields: ' + expected_names[index])
-        first, last = metric.get('firstDecision'), metric.get('lastDecision')
+        decision = _timing_decision(metric)
         if index < 4:
-            valid_observations = all(isinstance(observation, dict) and set(observation) == {'allowed', 'reason', 'mode'}
-                and type(observation.get('allowed')) is bool
-                and (observation.get('reason') is False if observation.get('allowed') else isinstance(observation.get('reason'), str) and bool(observation['reason']))
-                and (observation.get('mode') is False or isinstance(observation.get('mode'), str)) for observation in (first, last))
-            if (not valid_observations or metric.get('decisionSamples') != 24 or metric.get('decisionStable') is not True
-                    or first != last or metric.get('decisionClass') != ('allowed' if valid_observations and first['allowed'] else 'denied')):
+            if decision is None:
                 errors.append('Missing/unstable scalar decision observations: ' + expected_names[index])
-            if not enabled and valid_observations and (first['allowed'] is not False or first['reason'] != 'unavailable'):
+            elif not enabled and decision['reason'] != 'unavailable':
                 errors.append('Queue-off decision is not its explicit unavailable denial baseline: ' + expected_names[index])
-        elif (metric.get('decisionSamples') != 0 or metric.get('decisionStable') is not True
-                or first is not False or last is not False or metric.get('decisionClass') != 'not-decision'):
+        elif not _panel_observation(metric):
             errors.append('Panel update incorrectly claims an edit decision')
         ordered = sorted(raw); p95, p99 = ordered[18], ordered[19]
         if metric.get('p95Ms') != p95 or metric.get('p99Ms') != p99:
@@ -486,8 +504,7 @@ def performance_errors(value, case, enabled, probe=False, precise=False):
         # Preserve the integrity of old data without retaining its acceptance policy.
         if not modern and metric.get('passed') is not (p95 <= legacy_reference[0] and p99 <= legacy_reference[1]):
             errors.append('Historical numerical comparison differs from raw samples: ' + expected_names[index])
-    actual_allowed = all(isinstance(metric.get('firstDecision'), dict) and metric['firstDecision'].get('allowed') is True
-        and metric.get('decisionStable') is True and metric.get('decisionClass') == 'allowed' for metric in metrics[:2])
+    actual_allowed = all(decision and decision['allowed'] for decision in map(_timing_decision, metrics[:2]))
     historical_numerical_match = all(metric.get('passed') is True and metric.get('decisionStable') is True for metric in metrics)
     expected_claim = False if modern else enabled and actual_allowed and historical_numerical_match
     if (value.get('pathClass') != ('toolkit-observed-decisions' if enabled else 'nativeoff-denial-baseline')
@@ -918,7 +935,16 @@ def performance_observations(rows):
                 raw = metric.get('rawMs')
                 valid = isinstance(raw, list) and bool(raw) and all(_number(v) and v >= 0 for v in raw)
                 entry = dict(case=row.get('id'), scope=scope, metric=metric.get('name'), queueCount=bank.get('queueCount'),
-                             timer=bank.get('timer'), validSamples=valid)
+                             timer=bank.get('timer'), validSamples=valid, decisionClass='invalid')
+                if metric.get('name') == 'panelUpdate':
+                    if _panel_observation(metric):
+                        entry['decisionClass'] = 'not-decision'
+                elif metric.get('decisionStable') is False:
+                    entry['decisionClass'] = 'unstable'
+                else:
+                    decision = _timing_decision(metric)
+                    if decision is not None:
+                        entry.update(decisionClass=metric['decisionClass'], reason=decision['reason'], mode=decision['mode'])
                 if valid:
                     ordered = sorted(raw)
                     entry.update(samples=len(raw), minMs=ordered[0], medianMs=ordered[(len(raw)-1)//2]/2 + ordered[len(raw)//2]/2, maxMs=ordered[-1])
