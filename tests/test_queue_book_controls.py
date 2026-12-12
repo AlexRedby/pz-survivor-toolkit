@@ -1314,8 +1314,24 @@ now=function()return 100 end;case=function()return state.ids.case end;updateTran
 raw=function(marker)assert(marker=='REPLICA_GAP')end
 queue=function()error('native queue or phase inspected during gap')end
 assert(loadstring(source))();assert(observe()==false and state.replicaGap)
+local function missedStart()
+ local ok,problem=pcall(observe)
+ assert(not ok and tostring(problem):find('native start crossed replica gap',1,true),'missed native timing fabricated')
+end
+-- Instant commands can finish between ticks, before the transfer even starts.
+ref=tostring
+tracks[action].started=true;tracks[action].startedAt=90
+local command={action={}}
+local done={role='preparation',type='ISQueueActionsAction',duration=-1,started=false,nativeRef=ref(command.action),
+ allocatedAt=12,performedAt=15,finishes={{phase='perform',succeeded=true,at=15}}}
+tracks[command]=done
+assert(observe()==false and not done.started and not done.startedAt,'old command fabricated a start')
+done.performedAt=90;missedStart();done.performedAt=15
+done.finishes[1].succeeded=false;missedStart();done.finishes[1].succeeded=true
+command.action={};missedStart()
+tracks[command]=nil
 tracks[{}]={role='equip',started=false,performedAt=100}
-local ok,problem=pcall(observe);assert(not ok and tostring(problem):find('native start crossed replica gap',1,true),'missed native timing fabricated')
+missedStart()
 os.exit(0)
 """
         subprocess.run([lua,'-e',OFFLINE_FIXTURE_EVENTS + source,'--','unused',str(ROOT/'tests/native_queue/book-controls/shared/QueueBookControls.lua'),str(ROOT/'tests/native_queue/book-controls/client/ZZBookControls.lua')],check=True)

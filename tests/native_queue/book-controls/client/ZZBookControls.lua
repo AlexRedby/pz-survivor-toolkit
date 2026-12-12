@@ -262,7 +262,20 @@ local function observe()
  local status,gap=F.replicaBarrier(state,refreshed and nil or diagnostic,transferEpisode,now())
  if not status then raw('IDENTITY_FAILURE',{case=case(),diagnostic=diagnostic or false,reason=gap});error(gap)end
  if status=='wait'then
-  for action,row in pairs(tracks)do if row.role~='pickup'and row.role~='return'and not row.started and(action.action or row.performedAt)then error('native start crossed replica gap without observed timing')end end
+  -- An instant command can finish between ticks. Its successful perform
+  -- predating this exact transfer cannot be a new start inside the gap.
+  local transfer=tracks[transferEpisode.action]
+  for action,row in pairs(tracks)do
+   if row.role~='pickup'and row.role~='return'and not row.started and(action.action or row.performedAt)then
+    local finish=row.finishes and row.finishes[1]
+    local earlierCommand=row.role=='preparation'and row.type=='ISQueueActionsAction'and row.duration==-1
+     and row.nativeRef and(not action.action or ref(action.action)==row.nativeRef)
+     and finish and #row.finishes==1 and finish.phase=='perform'and finish.succeeded==true
+     and row.allocatedAt and finish.at and row.performedAt and row.allocatedAt<=finish.at and finish.at<=row.performedAt
+     and transfer and transfer.started and transfer.startedAt and row.performedAt<transfer.startedAt
+    if not earlierCommand then error('native start crossed replica gap without observed timing')end
+   end
+  end
   if not gap.emitted then gap.emitted=true;raw('REPLICA_GAP',gap)end;return false end
  if status=='resolved'then gap.emitted=nil;replicaGaps[#replicaGaps+1]=gap;raw('REPLICA_CONVERGED',gap)end
  for _,action in ipairs(queue().queue)do register(action)end
