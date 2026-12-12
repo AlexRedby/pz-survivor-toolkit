@@ -113,9 +113,12 @@ def coverage(rows, key, epoch, window, label):
     require(len(selected) >= 5, label + ': fewer than five samples')
     times = sorted({r[key] for r in selected})
     require(len(times) >= 5, label + ': fewer than five distinct timestamps')
-    require(times[0] <= a + 350 and times[-1] >= b - 350, label + ': missing window edges')
+    require(times[0] <= a + 350 and times[-1] >= b - 350,
+            f'{label}: missing window edges, observed {times[0]-epoch}..{times[-1]-epoch}ms '
+            f'in {a-epoch}..{b-epoch}ms (350ms edge tolerance)')
     require(times[-1] - times[0] >= .55 * (b - a), label + ': insufficient time span')
-    require(max(y - x for x, y in zip(times, times[1:])) <= 600, label + ': sampling gap exceeds 600ms')
+    gap, left, right = max((y-x, x, y) for x, y in zip(times, times[1:]))
+    require(gap <= 600, f'{label}: sampling gap exceeds 600ms at {left-epoch}..{right-epoch}ms ({gap}ms)')
     return selected
 
 

@@ -20,6 +20,16 @@ ENTRY_STEP = .045
 ARM_BONES = tuple('Bip01_'+side+'_'+part for side in 'LR' for part in ('UpperArm', 'Forearm', 'Hand'))
 
 
+def check_sample_gaps(rows, key, start, name, label, limit, *, allow_equal=False):
+    """Report the first broken interval in scene time, preserving capture order."""
+    for previous, current in zip(rows, rows[1:]):
+        left, right = previous[key], current[key]
+        gap = right - left
+        assert (0 <= gap if allow_equal else 0 < gap) and gap <= limit, (
+            f'{label}: {name} at {left-start}..{right-start}ms '
+            f'({gap}ms, expected {"0 <=" if allow_equal else "0 <"} gap <= {limit}ms)')
+
+
 def entryMotion(text, tail, life):
     """Bound sampled pickup entry motion, independently of the final held-cart probes."""
     assert '[WOOD_BANK] RUN_STARTED' in text, 'Missing interaction run boundary'

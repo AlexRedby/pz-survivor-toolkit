@@ -239,8 +239,8 @@ class RepeatChecks(unittest.TestCase):
 
     def test_cancelled_retry_requires_seam_coverage(self):
         values=list(self.values)
-        values[6]=[f for f in values[6] if not 127800<=f['wallTimeMillis']<=127900]
-        self.assert_rejected(values,'sampling gap|presentation window')
+        values[6]=[f for f in values[6] if not 127800<f['wallTimeMillis']<127875]
+        self.assert_rejected(values, r'presentation sampling gap: male-empty-pickup-restart at 2800\.\.2875ms .*75ms, .*<= 50ms')
 
     def test_cancelled_retry_brackets_33ms_phase_after_old_window(self):
         values=list(copy.deepcopy(self.values));fresh=127850

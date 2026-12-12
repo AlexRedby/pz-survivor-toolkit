@@ -67,7 +67,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
         rows = [r for r in samples if r['case'] == name and r['start'] == start]
         receipts = [r for r in events if r['case'] == name and r['start'] == start]
         assert len(rows) >= 100 and rows[0]['elapsed'] < 500 and rows[-1]['elapsed'] >= 19500, 'Missing sample window: ' + name
-        assert all(0 < b['wall']-a['wall'] <= 500 for a,b in zip(rows,rows[1:])), 'Cancellation sampling gap: ' + name
+        shared['check_sample_gaps'](rows, 'wall', start, name, 'Cancellation sampling gap', 500)
         action, phase, route = name.rsplit('-', 3)[-3:]
         expected = ['prepared', 'pickupQueued']
         if action == 'drop': expected += ['pickedUp', 'dropQueued']
@@ -186,7 +186,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
             if first_cart_step>.035: failures.append((name,'cart jumped on the first recovery frame'))
         frames = [r for r in pose_tail if stop-100 <= r['wallTimeMillis'] <= stop+700]
         assert len(frames)>=10 and frames[0]['wallTimeMillis']<=stop and frames[-1]['wallTimeMillis']>=stop+650, 'Incomplete recovery body window'
-        assert all(0 < b['wallTimeMillis']-a['wallTimeMillis'] <= 100 for a,b in zip(frames,frames[1:])), 'Recovery pose sampling gap'
+        shared['check_sample_gaps'](frames, 'wallTimeMillis', start, name, 'Recovery pose sampling gap', 100)
         if any(r['cartModelCount'] not in (0,1) for r in frames):
             failures.append((name,'duplicate cart visual model during recovery'))
         motion, normalized_motion = {}, {}
@@ -216,7 +216,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
         assert len(wheel_rows)>=10 and wheel_rows[0]['wall']<=stop and wheel_rows[-1]['wall']>=stop+650, 'Incomplete actual wheel draw window'
         if fast:
             assert retry['wall']-wheel_rows[-1]['wall'] <= 100, 'Wheel draw tail missing before retry: '+name
-            assert all(0 <= b['wall']-a['wall'] <= 100 for a,b in zip(wheel_rows,wheel_rows[1:])), 'Wheel draw sampling gap: '+name
+            shared['check_sample_gaps'](wheel_rows, 'wall', start, name, 'Wheel draw sampling gap', 100, allow_equal=True)
         assert all(r['source']!='world' or r['itemId']==first['id'] for r in wheel_rows), 'Foreign cart wheel draw'
         wheel=rolling(wheel_rows)
         if wheel['maxResidual']>.004: failures.append((name,'wheel phase did not follow cancelled cart movement/pitch'))
@@ -254,8 +254,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, matrix=False, 
         poses = [r for r in pose_tail if settled_at <= r['wallTimeMillis'] <= end]
         assert (len(poses) >= 2 and poses[0]['wallTimeMillis'] - settled_at <= 500
                 and end - poses[-1]['wallTimeMillis'] <= 500), 'Missing settled actor poses: ' + name
-        assert all(0 < b['wallTimeMillis'] - a['wallTimeMillis'] <= 500
-                   for a, b in zip(poses, poses[1:])), 'Settled actor pose gap: ' + name
+        shared['check_sample_gaps'](poses, 'wallTimeMillis', start, name, 'Settled actor pose gap', 500)
         if any(r['cartModelCount'] != 0 for r in poses):
             failures.append((name, 'cart model remained on actor after final setdown'))
         renders = [r for r in world if r['itemId'] == first['id'] and settled_at <= r['wallTimeMillis'] <= end]

@@ -64,7 +64,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, *, hotkey=Fals
         rows = [r for r in samples if r['case'] == name and r['start'] == start]
         receipts = [r for r in events if r['case'] == name and r['start'] == start]
         assert len(rows) >= 100 and rows[0]['elapsed'] <= 100 and rows[-1]['elapsed'] >= 19500, 'Incomplete repeat sample window'
-        assert all(0 < b['wall']-a['wall'] <= 100 for a,b in zip(rows,rows[1:])), 'Repeat sampling gap'
+        shared['check_sample_gaps'](rows, 'wall', start, name, 'Repeat sampling gap', 100)
         sex, load, spec = name.split('-', 2)
         plan = [('pickup',False),('drop',False),('pickup',False),('drop',False)] if spec == 'complete-chain' else \
                [('pickup',True),('pickup',True),('pickup',False),('drop',False)] if spec == 'pickup-restart' else \
@@ -100,7 +100,7 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, *, hotkey=Fals
                 and row['PerformingAction'] == '', 'Incomplete final native/Lua/presentation cleanup'
         frames = [r for r in pose_tail if start <= r['wallTimeMillis'] <= start+20000]
         assert len(frames) >= 100 and frames[0]['wallTimeMillis'] <= start+100 and frames[-1]['wallTimeMillis'] >= start+19500, 'Incomplete repeat track/body window'
-        assert all(0 < b['wallTimeMillis']-a['wallTimeMillis'] <= 100 for a,b in zip(frames,frames[1:])), 'Repeat track/body sampling gap'
+        shared['check_sample_gaps'](frames, 'wallTimeMillis', start, name, 'Repeat track/body sampling gap', 100)
         for frame in frames:
             assert frame['cartModelCount'] in (0,1), 'Duplicate repeat cart model'
             tracks(frame, cart_type)
@@ -176,11 +176,11 @@ def analyze(text, lifecycle, body, grip, world, draws, pose_tail, *, hotkey=Fals
             if plan[index][1]:
                 seam = [f for f in frames if retired-50 <= f['wallTimeMillis'] <= fresh+150]
                 assert len(seam) >= 3 and seam[0]['wallTimeMillis'] <= retired and seam[-1]['wallTimeMillis'] >= fresh+100, 'Missing cancelled-retry cart presentation window: '+name
-                assert all(0 < b['wallTimeMillis']-a['wallTimeMillis'] <= 50 for a,b in zip(seam,seam[1:])), 'Cancelled-retry presentation sampling gap: '+name
+                shared['check_sample_gaps'](seam, 'wallTimeMillis', start, name, 'Cancelled-retry presentation sampling gap', 50)
                 assert all(f['cartModelCount'] == 1 for f in seam), 'Cancelled-retry cart presentation disappeared: '+name
                 seam_draws = [r for r in draws if retired-50 <= r['wall'] <= fresh+150]
                 assert len(seam_draws) >= 3 and seam_draws[0]['wall'] <= retired and seam_draws[-1]['wall'] >= fresh+100, 'Missing cancelled-retry actual held draws: '+name
-                assert all(0 <= b['wall']-a['wall'] <= 50 for a,b in zip(seam_draws,seam_draws[1:])), 'Cancelled-retry actual draw sampling gap: '+name
+                shared['check_sample_gaps'](seam_draws, 'wall', start, name, 'Cancelled-retry actual draw sampling gap', 50, allow_equal=True)
                 assert all(r['source'] == 'held' for r in seam_draws), 'Cancelled-retry exposed actual world cart draw: '+name
                 seam_samples = len(seam)
             before = [r for r in frames if retired-100 <= r['wallTimeMillis'] < retired]

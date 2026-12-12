@@ -161,7 +161,7 @@ for _,elapsed in ipairs(ticks) do now=epoch+elapsed;handlers.OnTick() end
         rows, _ = self.run_client(COARSE_TICKS)
         self.assertEqual(self.owner_times(rows), COARSE_TICKS)
         self.assertFalse(any(EPOCH + 7150 <= row['wall'] <= EPOCH + 7500 for row in rows))
-        with self.assertRaisesRegex(ValueError, 'missing window edges'):
+        with self.assertRaisesRegex(ValueError, r'missing window edges, observed 5509\.\.7115ms in 5500\.\.7500ms'):
             self.turn_coverage(rows)
 
     def test_dense_sampling_is_bounded_and_action_probe_keeps_25ms_cadence(self):
