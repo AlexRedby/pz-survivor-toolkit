@@ -111,6 +111,39 @@ class HostDrivingTests(unittest.TestCase):
                 path.write_text(text)
                 self.assertTrue(self.verify()['issues'])
 
+    def test_render_probe_requires_observed_and_reference_passes(self):
+        for opts in ({'render_probe': 'false'}, {'render_probe': True, 'driving_seed': True}):
+            selection = copy.deepcopy(self.selection)
+            selection['options'].update(opts)
+            with self.assertRaises(ValueError):
+                adapter.validate(selection)
+        self.selection['options']['render_probe'] = True
+        adapter.validate(self.selection)
+        self.assertIn('Invalid Host render probe', str(self.verify()['issues']))
+
+    def test_render_probe_rejects_misattributed_lua_work(self):
+        def span(stage, start, end, caller=''):
+            return dict(stage=stage, start_ns=start, end_ns=end, cpu_ns=end-start, caller=caller,
+                        container=r'fixture\mods\Example\client\Inventory.lua', level='12', widget='ISInventoryPage')
+        rows = [span('ui_render', 10, 20, 'sample'), span('ui_lua', 11, 13),
+                span('ui_lua', 14, 16), span('ui_render', 21, 30, 'reference'),
+                span('ui_update', 30, 40, 'reference'), span('ui_update', 41, 50, 'sample'),
+                span('ui_lua', 42, 48)]
+        result = adapter._render_passes(rows + [span('ui_render', 51, 56, 'sample')], 0, 60)['ui_render']
+        self.assertEqual((result['sample'], result['reference'], result['calls']), (2, 1, 2))
+        self.assertAlmostEqual(result['mean_cpu_ms']['reference'], 0.000009)
+        self.assertEqual(result['top_inclusive_callbacks'], [
+            dict(mod='Example', source='Inventory.lua', first_line=12, function='', widget='ISInventoryPage',
+                 calls=2, cpu_ms_per_sampled_pass=0.000002)])
+        for bad in (rows[1:], rows[:-1], [*rows, span('ui_lua', 51, 53)],
+                    rows[:4] + [span('ui_lua', 22, 23)] + rows[4:],
+                    rows[:2] + [span('ui_lua', 12, 14)] + rows[2:],
+                    [dict(rows[0], cpu_ns=-1), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                adapter._render_passes(bad, 0, 60)
+        with self.assertRaises(ValueError):
+            adapter._render_passes(rows, 12, 60)
+
     def test_seed_options_are_explicit_and_fresh(self):
         for options in ({'driving_seed':'true'}, {'driving_seed':True,'world_template':'/tmp/world'},
                         {'driving_seed':True,'lighting_probe':True}):
@@ -236,7 +269,7 @@ class HostDrivingWorldTests(unittest.TestCase):
         from lupa import LuaRuntime
         self.lua=LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute("""
-            config={token=string.rep('a',32)}
+            config={token=string.rep('a',32),mode='restore'}
             package.preload.HostDrivingConfig=function() return config end
             store={}
             ModData={getOrCreate=function() return store end}
@@ -268,6 +301,32 @@ class HostDrivingWorldTests(unittest.TestCase):
             config.expected={}
             for k,v in pairs(record) do config.expected[k]=v end
             vehicles={original}
+        """)
+
+    def test_parking_guard_only_clears_damage_before_go_when_role_declines_cheats(self):
+        self.lua.execute("""
+            local body={hp=90,injured=false,heals=0}
+            function body:getOverallBodyHealth() return self.hp end
+            function body:HasInjury() return self.injured end
+            function body:RestoreToFullHealth()
+                self.hp=100;self.injured=false;self.heals=self.heals+1
+            end
+            local player={getBodyDamage=function() return body end,
+                isDead=function() return body.hp<=0 end,
+                isGodMod=function() return false end, setGodMod=function() end,
+                isGhostMode=function() return false end, setGhostMode=function() end}
+            world.whileParked(player)
+            world.whileParked(player)
+            assert(body.hp==100 and body.heals==1)
+            body.hp=0
+            assert(not pcall(world.whileParked,player) and body.hp==0)
+            body.hp=100;body.injured=true
+            world.release(player)
+            assert(not body.injured and body.heals==2)
+            body.hp=90;body.injured=true
+            world.whileParked(player)
+            assert(not pcall(world.release,player))
+            assert(body.hp==90 and body.injured and body.heals==2)
         """)
 
     def test_restore_uses_persistent_sql_and_tag_after_network_identity_change(self):

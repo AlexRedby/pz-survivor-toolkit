@@ -3,7 +3,8 @@
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
-- [ ] For first-use clothing hitches, check whether a client filesystem lookup blocks the main thread during relative-path map growth. Use a same-session monitor event and worker stack before testing capacity changes. Keep this separate from sustained frame pacing.
+- [ ] For repeatable driving cost, separate the inventory refresh and dashboard wrapper chains from their nested vanilla calls before editing either. Time the individual grid-stack, visibility and lighting passes inside renderTilesInternal on the same fast cycles, excluding sampled UI passes from timing comparisons.
+- [ ] Only revisit relative-path capacity with a direct resize witness and comparable memory conditions. Test an initial capacity at creation, not repeated inserts, and measure both loading and motion, including acceleration. Keep rare monitor waits separate from sustained frame pacing.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 

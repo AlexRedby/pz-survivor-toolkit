@@ -4,15 +4,23 @@ local C=require 'HostDrivingConfig'
 -- Only in the disposable seed/restore fixture. Attacks while stationary
 -- during route sync can kill the driver later, invalidating a timed drive.
 local parked=C.mode=='seed' or C.mode=='restore'
+-- A normal Host role can decline the cheat toggles. Clear any injury
+-- incurred during synchronization, including the last tick before "go".
+local function clearParkedDamage(player)
+ local body=player:getBodyDamage()
+ if body:getOverallBodyHealth()<100 or body:HasInjury() then body:RestoreToFullHealth() end
+end
 function W.whileParked(player)
  if not parked then return end
  assert(not player:isDead(),'Parked driver died')
  if not player:isGodMod() then player:setGodMod(true) end
  if not player:isGhostMode() then player:setGhostMode(true) end
+ clearParkedDamage(player)
 end
 function W.release(player)
  if C.mode~='restore' then return end
  assert(parked and not player:isDead(),'Invalid start of restored drive')
+ clearParkedDamage(player)
  parked=false
  player:setGhostMode(false);player:setGodMod(false)
  assert(not player:isGodMod() and not player:isGhostMode(),'Unexpected driver protection')
