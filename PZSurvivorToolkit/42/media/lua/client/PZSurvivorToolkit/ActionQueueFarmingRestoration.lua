@@ -3,6 +3,9 @@
 -- and verifies its native effect and exact resource debit.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference, matches = Preparation.reference, Preparation.matches
+local root, classify = Preparation.root, Preparation.classify
 local Farming = {}
 Toolkit.ActionQueueFarmingRestoration = Farming
 
@@ -44,36 +47,22 @@ local function cropAt(square, authority)
     return class and class.instance and class.instance:getLuaObjectAt(square:getX(), square:getY(), square:getZ())
 end
 
-local function ref(item)
-    return {item=item, id=item:getID(), fullType=item:getFullType()}
-end
-
-local function isItem(item, saved)
-    return item and item:getID()==saved.id and item:getFullType()==saved.fullType
-        and (isClient() or item==saved.item)
-end
-
+-- Water and plot cursors can supply the item up front. Other menus may
+-- first reveal it in a transfer, an equip, or the body itself.
 local function choose(target, item)
     if not item or not instanceof(item,'InventoryItem') then return false end
-    if target.input then return isItem(item,target.input) end
-    target.input=ref(item)
+    if target.input then return matches(item,target.input) end
+    target.input=reference(item)
     return true
 end
 
+local function farmingGrip(action, target)
+    return action.primary and (action.twoHands==true)==(target.effect=='dig' and action.item:isTwoHandWeapon())
+end
+
 local function preparation(action, target)
-    local kind = action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
-    if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' then return end
-    if not choose(target,action.item) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy = Toolkit.ActionQueuePolicy
-        if not policy.isOrdinaryTransfer(action) or action.destContainer~=target.inventory
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif not action.primary or action.fromHotbar or action.alwaysTurnOn
-        or (action.twoHands==true)~=(target.effect=='dig' and action.item:isTwoHandWeapon()) then
-        return
-    end
-    return 'gear'
+    if action.Type=='ISWalkToTimedActionF' then return end
+    return classify(action,target,farmingGrip,choose)
 end
 
 local function matchesBody(action, target)
@@ -106,9 +95,8 @@ local function watchFinalUse(actor, snapshot)
 end
 
 local function observeStarted(action, target)
-    local item = target.inventory:getItemById(target.input.id)
-    if not isItem(item,target.input) or item:getContainer()~=target.inventory
-        or target.actor:getPrimaryHandItem()~=item then return end
+    local item = root(target)
+    if not item or target.actor:getPrimaryHandItem()~=item then return end
     local field = target.effect
     if field=='fill-composter' then
         local composter=target.object
@@ -159,9 +147,7 @@ local function paid(action, target, snapshot)
     else
         plant=cropAt(target.square,not isClient())
         if field=='dig' then
-            local tool=target.inventory:getItemById(target.input.id)
-            return plant and plant~=snapshot.plant and plant.state=='plow'
-                and isItem(tool,target.input) and tool:getContainer()==target.inventory
+            return plant and plant~=snapshot.plant and plant.state=='plow' and root(target)~=nil
         end
         if field=='remove' then return plant==nil end
         if plant~=snapshot.plant then return false end
@@ -183,13 +169,11 @@ local function paid(action, target, snapshot)
         remainder=math.max(0,snapshot.available-unit*doses)
     end
     if plant and worldValue(plant,field)~=expected then return false end
-    local item = target.inventory:getItemById(target.input.id)
-    if snapshot.fluid then
-        local fluid = isItem(item,target.input) and item:getContainer()==target.inventory and item:getFluidContainer()
-        return fluid and math.abs(fluid:getAmount()-remainder)<0.00001
-    end
-    if remainder==0 then
-        if item or target.inventory:getItemWithIDRecursiv(target.input.id) then return false end
+    if not snapshot.fluid and remainder==0 then
+        -- A failed root match does not prove consumption. Look for the ID
+        -- even if its type changed or the item moved into another bag.
+        local id=target.input.id
+        if target.inventory:getItemById(id) or target.inventory:getItemWithIDRecursiv(id) then return false end
         if snapshot.ticket then
             local output=toolkitFarmSupplyOutput(snapshot.ticket)
             if not output then return false end
@@ -198,8 +182,13 @@ local function paid(action, target, snapshot)
         end
         return snapshot.input:getContainer()==nil
     end
-    return isItem(item,target.input) and item:getContainer()==target.inventory
-        and item:getCurrentUses()==remainder
+    local item = root(target)
+    if not item then return false end
+    if snapshot.fluid then
+        local fluid = item:getFluidContainer()
+        return fluid and math.abs(fluid:getAmount()-remainder)<0.00001
+    end
+    return item:getCurrentUses()==remainder
 end
 
 local function dispatch(binding, actor, square, selected, object, ...)

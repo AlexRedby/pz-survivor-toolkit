@@ -1,5 +1,5 @@
--- Animal producers select one input before queuing work. WorldScrap owns
--- the loan and each native body still proves its own paid result.
+-- WorldScrap owns the loan. Producers identify the input and grip while
+-- each native body still proves its own paid result.
 local Preparation={}
 
 function Preparation.reference(item)
@@ -24,23 +24,29 @@ function Preparation.root(target)
 end
 
 local function oneHand(action)
-    return not action.twoHands
+    return action.primary==true and not action.twoHands
 end
 
-function Preparation.classify(action,target,grip)
+local function selected(target,item)
+    return matches(item,target.input)
+end
+
+-- Some menus only choose an input while queuing the first gear step.
+-- Never let a walk or an unrelated action make that choice.
+function Preparation.classify(action,target,grip,choose)
     local kind=action.Type
     if kind=='ISWalkToTimedAction' or kind=='ISWalkToTimedActionF'
         or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
     if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' then return end
-    if not matches(action.item,target.input) then return end
+    local accept=choose or selected
+    if not accept(target,action.item) then return end
     if kind=='ISInventoryTransferAction' then
         local policy=PZSurvivorToolkit.ActionQueuePolicy
         if action.destContainer~=target.inventory or not policy.isOrdinaryTransfer(action)
             or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
     else
         local validGrip=grip or oneHand
-        if action.primary~=true or not validGrip(action,target)
-            or action.fromHotbar or action.alwaysTurnOn then return end
+        if action.fromHotbar or action.alwaysTurnOn or not validGrip(action,target) then return end
     end
     return 'gear'
 end

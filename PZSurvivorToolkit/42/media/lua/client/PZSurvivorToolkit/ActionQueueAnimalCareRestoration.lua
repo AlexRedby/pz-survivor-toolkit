@@ -2,7 +2,7 @@
 -- yield and stress response. Only earned tool/container preparation is returned.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
-local Preparation=require 'PZSurvivorToolkit/ActionQueueAnimalPreparation'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local reference,root=Preparation.reference,Preparation.root
 local classify,matches=Preparation.classify,Preparation.matches
 local Care={}
@@ -22,7 +22,7 @@ local profiles={
         methods={'new','isValid','update','start','stop','perform','complete','getDuration','pickUpDung'}},
 }
 local function careGrip(action,target)
-    return (action.twoHands==true)==(target.effect=='dung')
+    return action.primary==true and (action.twoHands==true)==(target.effect=='dung')
 end
 local function preparation(action,target)
     return classify(action,target,careGrip)

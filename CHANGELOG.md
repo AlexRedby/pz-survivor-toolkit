@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.134
+
+- Farming and animal care now share the checks for picking up and equipping tools. Farming still tracks the exact item selected by the game and checks the remaining supply before returning it.
+
 ### 0.2.133
 
 - Animal care, hutch cleaning, luring and butchering now share the checks that identify the selected item and its queued pickup and equip steps. Each action keeps its existing rules for earning a return.

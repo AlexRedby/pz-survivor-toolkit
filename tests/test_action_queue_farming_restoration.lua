@@ -1,11 +1,11 @@
--- Stock watering menu/body with the real queue, settlement and canceled-receipt
--- consumer. Java fluid storage and server water transport are explicit bounds.
+-- Stock farming menus and bodies with the real queue and settlement.
+-- Java item storage, plant effects and Host transport are doubles.
 if not NativeActionRoot then
     if TestCoverage then TestCoverage('source-contract','skipped','Farming requires installed game Lua.') end
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function fixture(client,force)
+local function setup(client,force)
     local f=create(client,{p4=false,carried=true,queue=true,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
@@ -17,6 +17,7 @@ local function fixture(client,force)
             end
             native('client/Farming/ISUI/ISFarmingMenu.lua')
             native('shared/Farming/TimedActions/ISWaterPlantAction.lua')
+            native('shared/Farming/TimedActions/ISFertilizeAction.lua')
             e.ISMoveableSpriteProps={}
             e.JoypadState={players={}}
             e.ComponentType={FluidContainer='FluidContainer'}
@@ -57,14 +58,21 @@ local function fixture(client,force)
     local original=e.ISFarmingMenu.onWater
     farm.install()
     assert(e.ISFarmingMenu.onWater~=original,'native watering producer did not bind')
-    e.ISFarmingMenu.onWater({},3,water,p,crop,sq)
-    local body
-    for _,row in ipairs(f.queue.queue)do if row.Type=='ISWaterPlantAction'then body=row end end
-    assert(body,'native selected watering menu queued no body')
     local function step()
         local row=assert(f.queue.current)
+        if row.Type=='ISQueueActionsAction' and row:waitToStart() then
+            assert(not row:waitToStart(),'farming cleanup did not observe the completed action')
+        end
         f.start(row)
-        if row.Type=='ISEquipWeaponAction'and client then
+        if row.Type=='ISInventoryTransferAction' then f.deliver(row) end
+        if row.Type=='ISFertilizeAction' then
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+            if client then
+                row.toolkitNativeTransaction,row.toolkitNativeKind=61,row.Type
+                f.acknowledge(row,'started')
+            end
+        end
+        if client and (row.Type=='ISEquipWeaponAction' or row.Type=='ISFertilizeAction') then
             assert(row:complete())
             if f.clearSecondaryAfterPrimary and row.item==primary and row.primary then p.secondary=nil end
             f.acknowledge(row,'completed')
@@ -72,8 +80,20 @@ local function fixture(client,force)
         if row.Type=='ISQueueActionsAction'then row:update()end
         f.dispatch(row,'perform')
     end
-    for _=1,20 do if f.queue.current==body then break end;step()end
-    assert(f.queue.current==body and p.primary==water and p.secondary==secondary)
+    f.crop,f.water,f.primary,f.secondary=crop,water,primary,secondary
+    f.sq,f.step,f.amount=sq,step,function()return amount end
+    return f
+end
+
+local function fixture(client,force)
+    local f=setup(client,force)
+    local e,p,water,crop,sq=f.env,f.player,f.water,f.crop,f.sq
+    e.ISFarmingMenu.onWater({},3,water,p,crop,sq)
+    local body
+    for _,row in ipairs(f.queue.queue)do if row.Type=='ISWaterPlantAction'then body=row end end
+    assert(body,'native selected watering menu queued no body')
+    for _=1,20 do if f.queue.current==body then break end;f.step()end
+    assert(f.queue.current==body and p.primary==water and p.secondary==f.secondary)
     f.start(body)
     e.PZSurvivorToolkit.ActionQueueLifecycle.started(body)
     if client then body.toolkitNativeTransaction,body.toolkitNativeKind=61,body.Type;f.acknowledge(body,'started')end
@@ -81,10 +101,44 @@ local function fixture(client,force)
     -- dispatching perform/complete. No recovery callback may pay the remainder.
     body.action.getJobDelta=function()return body.deltaPerUse end
     body:update()
-    assert(body.usesUsed==1 and body.uses==2 and crop.waterLvl==50 and math.abs(amount-.8)<.00001)
-    f.body,f.crop,f.water,f.primary,f.secondary=body,crop,water,primary,secondary
-    f.step=step;f.amount=function()return amount end
+    assert(body.usesUsed==1 and body.uses==2 and crop.waterLvl==50 and math.abs(f.amount()-.8)<.00001)
+    f.body=body
     return f
+end
+
+-- Fertilizer is chosen by the stock menu after dispatch. The first transfer
+-- must bind that exact package through payment and the reverse transfer.
+for _,client in ipairs({false,true})do
+    local f=setup(client,false)
+    local e,p,crop=f.env,f.player,f.crop
+    local _,other=f.createCarriedBag(9002)
+    local decoy=f.tool(2210,'Base.Fertilizer',other)
+    local supply=f.tool(2211,'Base.Fertilizer',f.source)
+    local uses=3
+    supply.getCurrentUses=function()return uses end
+    supply.IsDrainable=function()return true end
+    supply.UseAndSync=function()uses=uses-1 end
+    supply.getPourType=function()return 'Bucket'end
+    f.inventory.containsTypeRecurse=function(_,kind)return kind=='Fertilizer'end
+    f.inventory.getFirstTypeEvalRecurse=function(_,kind)if kind=='Fertilizer'then return supply end end
+    f.inventory.Find=function()end
+    e.Perks={Farming='Farming'}
+    crop.x,crop.y,crop.z=f.sq:getX(),f.sq:getY(),f.sq:getZ()
+    crop.fertilizer=0
+    crop.fertilize=function(self)self.fertilizer=self.fertilizer+1 end
+    e.ISFarmingMenu.onFertilize({},nil,crop,f.sq,p)
+    for _=1,24 do
+        local row=f.queue.current
+        if not row then break end
+        if row.Type=='ISFertilizeAction' then
+            assert(row.item==supply and p.primary==supply and supply.container==f.inventory)
+        end
+        f.step()
+    end
+    for _,effect in ipairs(f.effects)do assert(effect.item~=decoy,'a second package was moved')end
+    assert(not f.queue.current and uses==2 and crop.fertilizer==1,'fertilization did not pay exactly once')
+    assert(supply.container==f.source and decoy.container==other and p.primary==f.primary
+        and p.secondary==f.secondary,'fertilization lost the selected package or prior hands')
 end
 
 for _,client in ipairs({false,true})do
@@ -131,5 +185,5 @@ for _,scenario in ipairs({'ordinary','force','later-manual','missing-baseline','
         and p.readItem~=tail and body.usesUsed==1,'stopped watering repaid water, replayed work or returned its bottle')
 end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock watering incremental payment and native Stop, SP/Host matching canceled receipt, unchanged grips despite ForceReequip, later explicit intent, missing baseline and late opt-out.')end
-print('Farming restoration: native paid watering cancellation and explicit hand intent passed.')
+if TestCoverage then TestCoverage('source-contract','passed','Stock fertilizer selection and exact return, watering incremental payment and native Stop, SP/Host matching canceled receipt, unchanged grips despite ForceReequip, later explicit intent, missing baseline and late opt-out.')end
+print('Farming restoration: fertilizer return, paid watering cancellation and explicit hand intent passed.')
