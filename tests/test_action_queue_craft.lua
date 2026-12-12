@@ -1,5 +1,6 @@
 if not NativeActionRoot then
     if TestCoverage then TestCoverage('source-contract','skipped','Craft/repair native-contract checks skipped (pass --native-action-root media/lua).')end
+    if TestCoverage then TestCoverage('neat-callbacks','skipped','Requires native crafting actions.')end
     return
 end
 require = function() end
@@ -195,9 +196,7 @@ assert(resets == 2 and active.onCancelTarget.craftTimes == nil and target.delta 
 assert(fix:complete() and repairs == 1, 'native completion alone performs repair')
 assert(craft.supports(active) and craft.supports(fix), 'native methods stay unchanged')
 
-if NativeNeatCraftingSource or NativeWishlistWorkshopRoot then
-    local source = NativeNeatCraftingSource or read(NativeWishlistWorkshopRoot
-        .. '/3502080466/mods/Neat_Crafting/common/media/lua/client/Neat_Crafting/NC_CraftActionPanel.lua')
+if NativeNeatCraftPanelSource then
     NC_CraftActionPanel = ISPanel:derive('NC_CraftActionPanel')
     NC_CraftActionPanel.onHandcraftActionStart = function() error('unverified start') end
     NC_CraftActionPanel.onHandcraftActionComplete = function() error('unverified complete') end
@@ -205,15 +204,16 @@ if NativeNeatCraftingSource or NativeWishlistWorkshopRoot then
     assert(not craft.supports(withOwner(handcraft(), owner(NC_CraftActionPanel))),
         'initial unknown mod-owner callbacks must not become a trusted first snapshot')
     NC_CraftActionPanel = nil
-    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))()(source)
+    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))()
     local refreshes = 0
     local neat = owner(NC_CraftActionPanel)
     neat.HandCraftPanel = {updateContainers = function() refreshes = refreshes + 1 end}
     neat.queuedCraftActions = {}
     local first, second = withOwner(handcraft(), neat), withOwner(handcraft(), neat)
     first.toolkitQueueOperation = {}; second.toolkitQueueOperation = first.toolkitQueueOperation
-    assert(craft.supports(first) and craft.cancelWaiting(first) and craft.cancelWaiting(second))
-    assert(refreshes == 1 and neat.craftTimes == nil and neat.queuedCraftActions == nil)
+    assert(not craft.supports(first) and not craft.cancelWaiting(first) and not craft.cancelWaiting(second))
+    assert(refreshes == 0 and neat.craftTimes == 2 and neat.queuedCraftActions,
+        'stock callbacks alone must not grant the generic editor Neat cancellation rights')
     neat.refreshAfterCraftBatch = function() error('unknown owner helper') end
     assert(not craft.supports(withOwner(handcraft(), neat)), 'instance helper replacement also closes permission')
     neat.refreshAfterCraftBatch = nil
@@ -221,6 +221,9 @@ if NativeNeatCraftingSource or NativeWishlistWorkshopRoot then
     NC_CraftActionPanel.onHandcraftActionCancelled = function() end
     assert(not craft.supports(withOwner(handcraft(), neat)))
     NC_CraftActionPanel.onHandcraftActionCancelled = old
+    if TestCoverage then TestCoverage('neat-callbacks','passed')end
+elseif TestCoverage then
+    TestCoverage('neat-callbacks','skipped','Requires Neat Crafting sources.')
 end
 
 -- Missing manual inputs are pure ID checks over native containers, never recipe predicates.
@@ -374,9 +377,13 @@ do
         local action=manual();action.manualInputs[0]=list(...)
         return withOwner(action,setmetatable({player=actor,logic=ownerLogic,craftTimes=1},class))
     end
-    local ownerClasses={ISWidgetHandCraftControl}
-    if NC_CraftActionPanel then ownerClasses[#ownerClasses+1]=NC_CraftActionPanel end
-    for _,class in ipairs(ownerClasses) do
+    if NC_CraftActionPanel then
+        root.items[101],root.items[102]=nil,nil
+        assert(not craft.canSkip(pooled(NC_CraftActionPanel,material,second)),
+            'missing pooled inputs cannot authorize generic skipping for a stock Neat action')
+    end
+    do
+        local class=ISWidgetHandCraftControl
         root.items[101],root.items[102],root.items[103]=material,second,third
         local pool=pooled(class,material,second);local selected=pool.manualInputs[0]
         assert(not craft.canSkip(pool),'a verified UI pool with enough items must run normally')

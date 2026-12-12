@@ -2604,7 +2604,7 @@ function stockSmartStoreFallback(source,unavailable)
   'stock fallback lost or transferred a native output or pre-existing item')
 end
 
-function adapterRoutedCraftStop(source,nativeSource,lifecycleSource,mode,outcome)
+function adapterRoutedCraftStop(source,nativeSource,lifecycleSource,diagnosticsSource,mode,outcome)
  neatFixtureClient=true
  assert(loadstring(nativeSource,'@ISHandcraftAction.lua'))()
  NC_OutputDestination.beginCraft=function(panel,action)
@@ -2655,6 +2655,9 @@ function adapterRoutedCraftStop(source,nativeSource,lifecycleSource,mode,outcome
  local requireOriginal=require
  require=function(name)
   if name=='TimedActions/ISQueueActionsAction' or name=='PZSurvivorToolkit/ActionQueueOperations'then return end
+  if name=='PZSurvivorToolkit/CompatibilityDiagnostics'then
+   return assert(loadstring(diagnosticsSource,'@CompatibilityDiagnostics.lua'))()
+  end
   if name=='PZSurvivorToolkit/ActionQueueTransfers'then return toolkit.ActionQueueTransfers end
   return requireOriginal(name)
  end

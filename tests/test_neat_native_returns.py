@@ -376,6 +376,7 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         client = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit'
         adapter = (client / 'ActionQueueNeatCraft.lua').read_text()
         lifecycle = (client / 'ActionQueueLifecycle.lua').read_text()
+        diagnostics = (client.parents[1] / 'shared/PZSurvivorToolkit/CompatibilityDiagnostics.lua').read_text()
         native = (Path(os.environ['PZ_GAME']) / 'media/lua' / HANDCRAFT_SOURCE).read_bytes()
         self.assertEqual(hashlib.sha256(native).hexdigest(), HANDCRAFT_SHA256)
         for mode, outcome in (('external', 'completed'), ('ground', 'native-completed'),
@@ -383,7 +384,7 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
             with self.subTest(mode=mode, outcome=outcome):
                 self.setUp()
                 self.lua.globals().adapterRoutedCraftStop(
-                    adapter, native.decode('utf-8-sig'), lifecycle, mode, outcome,
+                    adapter, native.decode('utf-8-sig'), lifecycle, diagnostics, mode, outcome,
                 )
 
     def active_craft(self, client):

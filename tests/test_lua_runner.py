@@ -482,6 +482,27 @@ class LuaRunner(unittest.TestCase):
         self.assertEqual(set(self.output.getvalue().splitlines()), self.names)
         self.assertEqual(self.executions, [])
 
+    def test_neat_callbacks_use_effective_workshop_files_and_require_all_dependencies(self):
+        game = self.root / 'game'
+        game.mkdir()
+        write_game_jar(game)
+        folder = self.root / '3502080466/mods/Neat_Crafting'
+        for layer, name in [('common', 'NC_CraftActionPanel'), ('common', 'NC_VanillaInputTransfer'),
+                            ('common', 'NC_OutputDestination'), ('42', 'NC_VanillaInputTransfer')]:
+            path = folder / layer / 'media/lua/client/Neat_Crafting' / (name + '.lua')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(layer + '/' + name)
+        args = ('--test', 'test_action_queue_batches', '--game', str(game),
+                '--wishlist-workshop-root', str(self.root), '--require-complete')
+        with self.assertRaises(SystemExit):
+            self.invoke(*args)
+        self.assertEqual(self.executions, [])
+        (folder / 'common/media/lua/client/Neat_Crafting/NC_BatchGameSpeed.lua').write_text('speed')
+        self.invoke(*args)
+        variables = self.executions[0][1]
+        self.assertEqual(variables['NativeNeatTransferSource'], '42/NC_VanillaInputTransfer')
+        self.assertEqual(variables['NativeNeatCraftPanelSource'], 'common/NC_CraftActionPanel')
+
     def test_fire_variants_are_isolated_and_keep_the_same_source_paths(self):
         self.invoke("--test", "test_action_queue_fire", "--native-action-root", "/native",
                     "--wishlist-workshop-root", "/workshop", "--saucedcarts-source", "/carts")

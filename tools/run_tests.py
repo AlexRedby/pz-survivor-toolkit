@@ -152,15 +152,15 @@ SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-cont
  'test_action_queue_animal_stops.lua': ('source-contract',),
  'test_action_queue_animals.lua': ('source-contract',),
  'test_action_queue_appliances.lua': ('source-contract',),
- 'test_action_queue_batch_controller.lua': ('source-contract',),
- 'test_action_queue_batches.lua': ('source-contract',),
+ 'test_action_queue_batch_controller.lua': ('source-contract', 'neat-callbacks'),
+ 'test_action_queue_batches.lua': ('source-contract', 'neat-callbacks'),
  'test_action_queue_book_controls.lua': ('source-contract',),
  'test_action_queue_carts.lua': ('source-contract',),
  'test_action_queue_compat.lua': ('source-contract',),
  'test_project_cook_balance.lua': ('source-contract',),
  'test_project_cook_evolved.lua': ('source-contract',),
  'test_action_queue_current_craft_providers.lua': ('refusal-boundary',),
- 'test_action_queue_craft.lua': ('source-contract',),
+ 'test_action_queue_craft.lua': ('source-contract', 'neat-callbacks'),
  'test_action_queue_denial_details.lua': ('source-contract',),
  'test_action_queue_dismantle.lua': ('source-contract',),
  'test_action_queue_dispatch.lua': ('native-contracts', 'project-cook-callback'),
@@ -631,7 +631,8 @@ def main() -> None:
         validate_selection()
     try:
         configure_game_sources(args)
-    except ValueError as error:
+        mod_integrations.configure_neat_workshop(args, requested or available)
+    except (OSError, ValueError) as error:
         parser.error(str(error))
     for name in sorted(requested):
         if name in REQUIRED_INPUTS:

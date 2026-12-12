@@ -346,6 +346,12 @@ require = function(module)
     if module == 'PZSurvivorToolkit/ActionQueueClothing' then return PZSurvivorToolkit.ActionQueueClothing or dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..module..'.lua')end
     if module == 'PZSurvivorToolkit/SourceProof' then return assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'))() end
     if loaded[module] then return loaded[module] end
+    if module == 'TimedActions/ISDropWorldItemAction' then
+        local path = 'shared/' .. module .. '.lua'
+        assert(loadstring(read(NativeActionRoot .. '/' .. path), '@' .. path))()
+        loaded[module] = ISDropWorldItemAction
+        return ISDropWorldItemAction
+    end
     if module == 'NeatEquipment/NEQ_Outfit' then return Outfit end
     if module == 'NeatEquipment/NEQ_Gather' then return Gather end
     if module == 'NeatEquipment/NEQ_Categories' then return {SLOTS = {}} end
@@ -354,8 +360,11 @@ require = function(module)
     if module=='BetterContainers/_IO/IniWriter' then return {makeFeature=function() return {get=function() return {} end} end} end
     local id, branch
     if module:match('^NeatEquipment/') then id, branch = 'NeatUI_Equipment', 'client/'
-    elseif module:match('^Neat_Crafting/NC_CraftActionPanel') then id, branch = 'Neat_Crafting', 'client/'
-    elseif module == 'Project_Cook/PJCK_Config' or module:match('^Project_Cook/HandCraftPanel/PJCK_CraftActionPanel') or module:match('^Project_Cook/EvolvedRecipePanel/') then id, branch = 'Project_Cook', 'client/'
+    elseif module == 'Neat_Crafting/NC_ReturnPlacedItemAction' then id, branch = 'Neat_Crafting', 'shared/'
+    elseif module == 'Neat_Crafting/NC_CraftActionPanel' or module == 'Neat_Crafting/NC_VanillaInputTransfer'
+        or module == 'Neat_Crafting/NC_ReturnToPlace' then id, branch = 'Neat_Crafting', 'client/'
+    elseif module == 'Project_Cook/PJCK_CookingEligibility' or module == 'Project_Cook/Compatibility/PJCK_Compat'
+        or module == 'Project_Cook/PJCK_Config' or module:match('^Project_Cook/HandCraftPanel/PJCK_CraftActionPanel') or module:match('^Project_Cook/EvolvedRecipePanel/') then id, branch = 'Project_Cook', 'client/'
     elseif module == 'Project_Cook/PJCK_FrozenCooking' or module == 'Project_Cook/PJCK_EvolvedSpiceGuard' then id, branch = 'Project_Cook', 'shared/'
     elseif module:match('^ISUI/WMI_') and module ~= 'ISUI/WMI_Compat_TABAS' then id, branch = 'WashFix', 'client/'
     elseif module == 'TimedActions/WMI_PatchWashClothing' then id, branch = 'WashFix', 'shared/'
@@ -374,8 +383,8 @@ require = function(module)
     if module == 'ISUI/WMI_WashingSubmenus' then
         source = source .. '\nWS.WMI_TestOriginalWashCallback=onWashClothing3\nWS.WMI_TestAggregateWashCallback=WMI_OnWashAll\nWS.WMI_TestBodyWashCallback=_onWashYourselfAndClose\n'
     end
-    local result = assert(loadstring(source, (module == 'Project_Cook/PJCK_Config' or module:match('^Project_Cook/EvolvedRecipePanel/')
-        or module:match('^Project_Cook/HandCraftPanel/') or module == 'ISUI/WMI_WashingSubmenus') and '@'..module..'.lua' or module))()
+    local result = assert(loadstring(source, (id == 'Neat_Crafting' or id == 'Project_Cook'
+        or module == 'ISUI/WMI_WashingSubmenus') and '@'..module..'.lua' or module))()
     if module == 'Project_Cook/EvolvedRecipePanel/PJCK_InputPanel' then projectCookUiOriginal.canAddItem=PJCK_InputPanel.canAddItem end
     loaded[module] = result or true; return result
 end
@@ -428,7 +437,11 @@ for name, available in pairs({WS=WS~=nil, NEQ_Dresser=NEQ_Dresser~=nil,
     PJCK_EvoPanel=PJCK_EvoPanel~=nil, NC_CraftActionPanel=NC_CraftActionPanel~=nil, PJCK_CraftActionPanel=PJCK_CraftActionPanel~=nil}) do
     assert(available, 'selected source not installed: '..name)
 end
-for id in pairs(paths) do assert(compat.isInstalled(id), 'source-pinned adapter installed: ' .. id) end
+for id in pairs(paths) do
+    local adapter = id == 'Neat_Crafting' and 'Neat_Crafting_Progressive' or id
+    assert(compat.isInstalled(adapter), 'source-pinned adapter installed: ' .. adapter)
+end
+assert(not compat.isInstalled('Neat_Crafting'), 'progressive crafting must not enable legacy handcraft edits')
 assert(returnAdoptions == 2, 'both verified transfer patches must update native return recognition')
 operations.adoptReturnMethods = adoptReturns
 local readFixture={}; ISReadABook.animEvent(readFixture,'ReadAPage',nil)
@@ -1192,32 +1205,43 @@ assert(dress:waitToStart() and not dress:waitToStart()); dress:start()
 assert(queue.queue[2].Type == 'ISWearClothing' and queue.queue[3] == unrelated, 'real wardrobe expansion stays before unrelated tail')
 reset(); dirty = item(bag, 9); NEQ_Dresser.wear(player,0,{worn={Torso={item=dirty}}}); dress=queue.queue[2]; unrelated=tail()
 operations.invalidate(dress.toolkitQueueOperation); dress:begin(); dress:start(); assert(#queue.queue == 3 and queue.queue[3] == unrelated)
-local owner = setmetatable({}, PJCK_CraftActionPanel)
-local callbackAction = {onStartFunc=owner.onHandcraftActionStart,onCompleteFunc=owner.onHandcraftActionComplete,onCancelFunc=owner.onHandcraftActionCancelled}
-assert(compat.isCraftOwner('PJCK_CraftActionPanel',owner,callbackAction))
-owner.startHandcraft=function() end; assert(not compat.isCraftOwner('PJCK_CraftActionPanel',owner,callbackAction),'unknown owner instance helpers fail closed')
+assert(compat.isInstalled('Project_Cook_Balance'), 'independent Project Cook balance repair missing')
+
+-- Exercise the progressive adapter with an exact carried return. The current
+-- provider owns this job independently of the legacy handcraft callback path.
+local function neatReturnVisible(control)
+    local tool,pack=item(inventory,501),item(inventory,502)
+    local contents={getContainingItem=function()return pack end}
+    pack.getItemContainer=function()return contents end
+    tool.getIsCraftingConsumed=function()return false end
+    tool.getModData=function()return {}end
+    local previous=inventory.values
+    inventory.values={tool,pack}
+    control.player=player
+    control.ncReturnEntries={{itemId=tool.id,originalContainer=contents}}
+    control.ncReturnEntryItems={[tool.id]=true}
+    local jobs=NC_VanillaInputTransfer.activeReturnJobs
+    assert(not jobs[player])
+    jobs[player]={panel=control,entries=control.ncReturnEntries,index=1}
+    local rows=PZSurvivorToolkit.ActionQueueNeatCraft.pendingPutBack(player)
+    jobs[player],inventory.values=nil,previous
+    if not rows then return false end
+    assert(#rows==1 and rows[1].item==tool and rows[1].destination==contents)
+    return true
+end
 do
     local control=setmetatable({},NC_CraftActionPanel)
     ISXuiSkin.RegisterXuiSkinFunctions(control,false)
     local callbacks={onStartFunc=control.onHandcraftActionStart,onCompleteFunc=control.onHandcraftActionComplete,
         onCancelFunc=control.onHandcraftActionCancelled}
-    assert(compat.isCraftOwner('NC_CraftActionPanel',control,callbacks),
-        'actual native Xui instance functions do not replace verified Neat callbacks')
-    for _,name in ipairs({'xuiRecalculateLayout','xuiRootElement'})do
-        local original=rawget(control,name)
-        assert(type(original)=='function'and original==ISXuiSkinFunctions[name],
-            'native RegisterXuiSkinFunctions must attach each exact instance method')
-        local foreign=function()error('foreign Xui helper must not run')end
-        control[name]=foreign
-        assert(not compat.isCraftOwner('NC_CraftActionPanel',control,callbacks),'unknown Xui instance pointer remains protected: '..name)
-        ISXuiSkinFunctions[name]=foreign
-        assert(not compat.isCraftOwner('NC_CraftActionPanel',control,callbacks),'late Xui registry changes cannot establish a baseline: '..name)
-        ISXuiSkinFunctions[name],control[name]=original,original
+    assert(not compat.isCraftOwner('NC_CraftActionPanel',control,callbacks) and neatReturnVisible(control),
+        'native Xui methods must retain only the progressive adapter')
+    for _,name in ipairs({'onHandcraftActionComplete','refreshAfterCraftBatch'})do
+        control[name]=function()error('foreign callback must not run')end
+        assert(not neatReturnVisible(control),'unknown instance method retained return authority: '..name)
+        control[name]=nil
+        assert(neatReturnVisible(control),'original method did not restore the return proof')
     end
-    control.unknownNativeUIHelper=function()error('unknown instance function must not run')end
-    assert(not compat.isCraftOwner('NC_CraftActionPanel',control,callbacks),'extra arbitrary instance functions remain protected')
-    control.unknownNativeUIHelper=nil
-    assert(compat.isCraftOwner('NC_CraftActionPanel',control,callbacks),'restoring native instance pointers restores the verified owner')
 end
 -- Java HandcraftLogic counts each start and decrements one reference per ordinary stop.
 local function projectCookOwner(craftTimes)
@@ -1236,7 +1260,7 @@ local function projectCookOwner(craftTimes)
     control.HandCraftPanel={updateContainers=function()control.refreshes=control.refreshes+1 end}
     local callbacks={onStartFunc=control.onHandcraftActionStart,onCompleteFunc=control.onHandcraftActionComplete,
         onCancelFunc=control.onHandcraftActionCancelled}
-    assert(compat.isCraftOwner('PJCK_CraftActionPanel',control,callbacks),'actual verified Project Cook callbacks own the fixture')
+    assert(not compat.isCraftOwner('PJCK_CraftActionPanel',control,callbacks),'balance repair acquired handcraft edit authority')
     return control,logic
 end
 local previousEnabled=enabled
@@ -1977,64 +2001,44 @@ do
     round=function(value)return value end
     player.getOnlineID=function()return 101 end
     inventory.getVehiclePart=function()end
-    for _,mode in ipairs({'wash-foreign'})do
-        local first,second
-        if mode=='wash-foreign'then
-            reset();first=item(bag,27001)
-            local pickup=wash(first);pickup:perform()
-            local washing=queue.queue[1];washing:perform();washing:complete()
-            local returning=queue.queue[1]
-            assert(returning.Type=='ISInventoryTransferAction'and not returning.onCompleteFunc
-                and compat.fixtureRegistries[1][returning].id=='WashFix',
-                'actual Wash callback must enqueue its own merge-compatible native return')
-            second=item(inventory,27002)
-            local native=ISInventoryTransferAction:new(player,second,inventory,bag)
-            native:setAllowMissingItems(true);ISTimedActionQueue.add(native)
-        end
-        local action,child=queue.queue[1],queue.queue[2]
-        assert(action and child and action.item==first and child.item==second,'fixture must queue both native returns')
-        local childItem=child.item
-        local token,childToken=action.toolkitQueueOperation,child.toolkitQueueOperation
-        assert((token==childToken)==(mode=='same-owner'),'fixture must preserve the requested native operation owners: '..mode)
-        for _,value in ipairs({first,second})do
-            value.getWeight=function()return 0.05 end
-            value.getUnequippedWeight=value.getWeight
-            value.setJobDelta=function()end
-            value.getIsCraftingConsumed=function()return false end
-        end
+    for _,retired in ipairs({false,true})do
+        reset()
+        local first,second=item(bag,27001),item(inventory,27002)
+        local pickup=wash(first);pickup:perform()
+        local washing=queue.queue[1];washing:perform();washing:complete()
+        local action=queue.queue[1]
+        assert(action.Type=='ISInventoryTransferAction' and not action.onCompleteFunc
+            and compat.fixtureRegistries[1][action].id=='WashFix',
+            'actual Wash callback must enqueue its own merge-compatible native return')
+        local child=ISInventoryTransferAction:new(player,second,inventory,bag)
+        child:setAllowMissingItems(true);ISTimedActionQueue.add(child)
+        local token,destination=action.toolkitQueueOperation,child.destContainer
+        assert(queue.queue[2]==child and action.item==first and child.item==second and token~=child.toolkitQueueOperation)
         for _,value in ipairs({action,child})do
+            value.item.getWeight=function()return 0.05 end
+            value.item.getUnequippedWeight=value.item.getWeight
+            value.item.getIsCraftingConsumed=function()return false end
             value.queueList={{items={value.item},time=10,type=value.item:getFullType()}}
             value.maxTime,value.fixtureNativeGroup=10,true
         end
-        local destination,callback=child.destContainer,child.onCompleteFunc
-        if mode=='endpoint'then child.destContainer=inventory
-        elseif mode=='callback'then child.onCompleteFunc=function()end end
+        assert(not action:canMergeAction(child),'enabled queue allowed merging different operations')
         enabled=false
-        if mode=='same-owner'then
-            -- Native checkQueueList is a no-op for an action outside its queue.
-            -- The observer must stay installed for the following real merges.
-            local rows=queue.queue;queue.queue={};action:checkQueueList();queue.queue=rows
-        end
-        if mode=='foreign-retired'or mode=='wash-foreign'then
+        if retired then
             PZSurvivorToolkit.ActionQueue.updateOperationState(queue);compat.prune()
-            assert(token.toolkitCancelled,
-                'disabled queue retirement must precede the mixed native merge')
+            assert(token.toolkitCancelled,'disabled queue must retire the original operation')
         end
-        local wipe=table.wipe
-        if mode=='removed-not-wiped'then table.wipe=function()end end
         action:checkQueueList()
-        table.wipe=wipe
-        local merged=mode~='endpoint'and mode~='callback'
-        assert((queue:indexOf(child)==-1)==merged,'native merge must respect the '..mode..' barrier')
-        if merged then
-            assert(action.queueList[1].items[2]==childItem and action.toolkitQueueOperation==token,
-                'native merge must retain the exact foreign member and original executor token')
-            assert((next(child)==nil)==(mode~='removed-not-wiped'),'native child wipe proof changed')
-        else child.destContainer,child.onCompleteFunc=destination,callback end
+        if retired then
+            assert(queue.queue[2]==child and child.item==second and #action.queueList[1].items==1,
+                'a cancelled transfer absorbed independent work while draining')
+        else
+            assert(queue:indexOf(child)==-1 and next(child)==nil and action.queueList[1].items[2]==second
+                and action.toolkitQueueOperation==token,'native merge lost the foreign member or executor token')
+        end
         enabled=true
-        local contract,id=definitions.inspect(action)
-        local mixed=mode=='foreign'or mode=='foreign-retired'or mode=='wash-foreign'
-        assert((contract==nil)==mixed,'source mixed-owner edit rights survived '..mode..' native merge')
+        if not retired then
+            assert(not definitions.inspect(action),'mixed-owner Wash return retained its original edit contract')
+        end
         local oldPolicy=PZSurvivorToolkit.ActionQueuePolicy
         local oldBulk=PZSurvivorToolkit.BulkActions
         PZSurvivorToolkit.BulkActions={isGuardedTransfer=function()return false end}
@@ -2059,7 +2063,7 @@ do
             for key in pairs(definitions.behaviorTypes)do definitions.behaviorTypes[key]=types[key] end
         else PZSurvivorToolkit.ActionQueuePolicy=actualPolicy end
         action:begin();queue.current=action
-        if mixed then
+        if not retired then
             assert(actualPolicy.cancelReason(queue,action) and actualPolicy.cancelOperationReason(queue,action),
                 'actual Policy must deny cancellation through an old owner of a merged source return')
         end
@@ -2205,10 +2209,10 @@ getModFileReader=function(id,path,...)
 end
 NC_CraftActionPanel=nil
 local refused=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'))()
-assert(not refused.isInstalled('Neat_Crafting') and NC_CraftActionPanel==nil,'unknown source version stays native')
+assert(not refused.isInstalled('Neat_Crafting_Progressive') and not refused.isInstalled('Neat_Crafting') and NC_CraftActionPanel==nil,'unknown source version stays native')
 getModFileReader=oldReader; NC_CraftActionPanel=oldClass
 refused=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'))()
-assert(not refused.isInstalled('Neat_Crafting'),'preloaded owner is never adopted by first capture')
+assert(not refused.isInstalled('Neat_Crafting_Progressive') and not refused.isInstalled('Neat_Crafting'),'preloaded owner is never adopted by first capture')
 PZSurvivorToolkit.ActionQueueOperations,PZSurvivorToolkit.ActionQueueDefinitions,PZSurvivorToolkit.ActionQueueCompat=oldOperations,oldDefinitions,oldCompat
 ISTimedActionQueue.add,getActivatedMods,getModFileReader=oldAdd,oldMods,oldReader
 if NativeQuartermasterLuaRoot then
@@ -2218,7 +2222,7 @@ if NativeQuartermasterLuaRoot then
     local previousRequire,previousEvents,previousOrigin=require,Events,getFilenameOfClosure
     local previousGetter=ISInventoryPaneContextMenu.getContainers
     local previousDebug,previousLootSorter=isDebugEnabled,LootSorter
-    local previousNeat=NC_CraftActionPanel
+    local previousNeat,previousAdapter=NC_CraftActionPanel,PZSurvivorToolkit.ActionQueueNeatCraft
     local function quartermasterNeat(change)
         local starts={}
         Events={OnTick={Add=function() end},OnGameStart={Add=function(callback)starts[#starts+1]=callback end}}
@@ -2259,12 +2263,11 @@ if NativeQuartermasterLuaRoot then
         ISXuiSkin.RegisterXuiSkinFunctions(target,false)
         local action={onStartFunc=target.onHandcraftActionStart,onCompleteFunc=target.onHandcraftActionComplete,
             onCancelFunc=target.onHandcraftActionCancelled}
-        assert(selected.isCraftOwner('NC_CraftActionPanel',target,action)==(change==nil),
-            'Quartermaster Neat hook adoption must retain early source/callback/helper/provenance guards: '..tostring(change))
-        if not change then
-            target.onCraftButtonClick=function()end
-            assert(not selected.isCraftOwner('NC_CraftActionPanel',target,action),'unknown Neat instance UI wrapper remains protected')
-        end
+        assert(not selected.isCraftOwner('NC_CraftActionPanel',target,action),
+            'Quartermaster must not grant generic handcraft edits')
+        assert(selected.isInstalled('Neat_Crafting_Progressive')==(change~='preloaded'))
+        assert(neatReturnVisible(target)==(change==nil),
+            'Quartermaster Neat hooks must retain source/callback/helper guards: '..tostring(change))
     end
     quartermasterNeat()
     for _,change in ipairs({'early-callback','early-helper','late-callback','late-helper','preloaded'})do
@@ -2272,6 +2275,7 @@ if NativeQuartermasterLuaRoot then
     end
     require,Events,getFilenameOfClosure=previousRequire,previousEvents,previousOrigin
     isDebugEnabled,LootSorter,NC_CraftActionPanel=previousDebug,previousLootSorter,previousNeat
+    PZSurvivorToolkit.ActionQueueNeatCraft=previousAdapter
     ISInventoryPaneContextMenu.getContainers=previousGetter
     PZSurvivorToolkit.ActionQueueOperations,PZSurvivorToolkit.ActionQueueDefinitions,PZSurvivorToolkit.ActionQueueCompat=oldOperations,oldDefinitions,oldCompat
     ISTimedActionQueue.add,getActivatedMods,getModFileReader=oldAdd,oldMods,oldReader
@@ -2372,7 +2376,8 @@ do
  PZSurvivorToolkit.ActionQueueOperations={registerProducer=function()end}
  PZSurvivorToolkit.ActionQueueDefinitions={registerBehavior=function()end}
  local selected=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'))()
- assert(selected.isInstalled('Project_Cook')and injected,'early source integration unexpectedly unavailable')
+ assert(injected and not selected.isInstalled('Project_Cook') and selected.isInstalled('Project_Cook_Balance'),
+  'unverified evolved callback must block that producer without disabling handcraft balance')
  for name,callback in pairs(expected)do assert(PJCK_EvoPanel[name]==callback,
   'unknown early '..changed..' obtained canonicalizer at '..name)end
  require,getActivatedMods=saved.require,saved.mods

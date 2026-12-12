@@ -1,4 +1,8 @@
-if not NativeActionRoot then if TestCoverage then TestCoverage('source-contract','skipped','Batch controller native-contract checks skipped.')end; return end
+if not NativeActionRoot then
+    if TestCoverage then TestCoverage('source-contract','skipped','Batch controller native-contract checks skipped.')end
+    if TestCoverage then TestCoverage('neat-callbacks','skipped','Requires native crafting actions.')end
+    return
+end
 require = function() end
 getText = function(key) return key end
 local function derive(self, name)
@@ -135,17 +139,17 @@ cancelled.onCompleteFunc(unpack(cancelled.onCompleteArgs))
 assert(#q.queue == 2 and cancelled.toolkitQueueOperation.toolkitCancelled,
     'controller cancellation rejects a delayed native Craft All callback')
 
-if NativeWishlistWorkshopRoot or NativeNeatCraftingSource then
-    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))()(NativeNeatCraftingSource or read(NativeWishlistWorkshopRoot
-        .. '/3502080466/mods/Neat_Crafting/common/media/lua/client/Neat_Crafting/NC_CraftActionPanel.lua'))
+if NativeNeatCraftPanelSource and NativeNeatTransferSource and NativeNeatOutputSource and NativeNeatSpeedSource then
+    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))(true)
     reset()
     local stops = 0
     local logic = {class = 'HandcraftLogic', getPlayer = function() return player end,
         stopCraftAction = function() stops = stops + 1 end}
     local neat = setmetatable({player = player, logic = logic, craftTimes = 1,
-        returnToContainer = {material}, queuedCraftActions = {}}, NC_CraftActionPanel)
+        ncReturnEntries = {{itemId = 71, originalContainer = cupboard}}, queuedCraftActions = {}}, NC_CraftActionPanel)
     local handcraft = ISHandcraftAction:new(player,
         {class = 'CraftRecipe', getTimedActionScript = function() end, isCanWalk = function() return true end,
+            getTags = function() return {contains = function() return false end} end,
             getTime = function() return 10 end}, {})
     handcraft:setOnStart(neat.onHandcraftActionStart, neat)
     handcraft:setOnComplete(neat.onHandcraftActionComplete, neat)
@@ -153,9 +157,13 @@ if NativeWishlistWorkshopRoot or NativeNeatCraftingSource then
     Operations.run(function() ISTimedActionQueue.add(handcraft) end)
     unrelated = book(); ISTimedActionQueue.add(unrelated)
     handcraft:perform()
-    assert(stops == 1 and #q.queue == 2 and q.queue[1].Type == 'ISInventoryTransferAction' and q.queue[2] == unrelated
-        and started[#started] == q.queue[1] and Batch.progress(q, q.queue[1]).completed == 1,
-        'actual Neat MP callback returns are inserted before native advancement can start an unrelated tail')
+    local job = assert(NC_VanillaInputTransfer.activeReturnJobs[player])
+    assert(stops == 1 and #q.queue == 1 and q.queue[1] == unrelated and started[#started] == unrelated
+        and job.panel == neat and job.entries == neat.ncReturnEntries and job.index == 1 and not job.pending,
+        'Neat must defer PutBack without displacing the independent native MP tail')
+    if TestCoverage then TestCoverage('neat-callbacks','passed')end
+elseif TestCoverage then
+    TestCoverage('neat-callbacks','skipped','Requires Neat Crafting sources.')
 end
 
 -- A failed callback propagates and never releases a deferred completion into an unrelated task.
@@ -410,7 +418,7 @@ end, {})
 Operations.run(function() ISTimedActionQueue.add(a) end)
 unrelated = book(); ISTimedActionQueue.add(unrelated)
 a:perform(); assert(unknownCalled == 1)
-print('Batch controller: native continuation/return ordering, cancellation, actual Neat late MP returns and callback errors passed.')
+print('Batch controller: native continuation/return ordering, cancellation, native callback errors passed.')
 
 -- Native bulk actions mutate ammo during animation events; cancellation lets the current action finish.
 player.isPlayerMoving, player.pressedMovement = function() return false end, function() return false end

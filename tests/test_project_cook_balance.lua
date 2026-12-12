@@ -50,6 +50,8 @@ local function setup(change,withNeat,evolved)
     getActivatedMods=function()return {contains=function(_,id)return id=='Project_Cook'or withNeat and id=='Neat_Crafting'end}end
     getModFileReader=function(id,path)
         assert(id=='Project_Cook'or withNeat and id=='Neat_Crafting')
+        -- The refusal fixture provides only the panel, even with a full Workshop root.
+        if id=='Neat_Crafting' and path~='media/lua/client/Neat_Crafting/NC_CraftActionPanel.lua' then return end
         local text=read(assert(sourcePath(id,path:gsub('^media/lua/',''))))
         if change and path:find(change,1,true)or not evolved and path:find('PJCK_EvoPanel.lua',1,true)then text=text..'-- unreviewed source\n'end
         local position=1

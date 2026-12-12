@@ -54,6 +54,18 @@ COOK_EVOLVED_SOURCES = COOK_BALANCE_SOURCES + (
     Source('NativeCookSpiceSource', 'shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua'),
 )
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
+NEAT_BATCH_SOURCES = (
+    NEAT_CRAFT_PANEL,
+    Source('NativeNeatTransferSource', 'client/Neat_Crafting/NC_VanillaInputTransfer.lua'),
+    Source('NativeNeatOutputSource', 'client/Neat_Crafting/NC_OutputDestination.lua'),
+    Source('NativeNeatSpeedSource', 'client/Neat_Crafting/NC_BatchGameSpeed.lua'),
+)
+NEAT_TESTS = {
+    'test_action_queue_current_craft_providers.lua': (NEAT_CRAFT_PANEL,),
+    'test_action_queue_craft.lua': (NEAT_CRAFT_PANEL,),
+    'test_action_queue_batches.lua': NEAT_BATCH_SOURCES,
+    'test_action_queue_batch_controller.lua': NEAT_BATCH_SOURCES,
+}
 INTEGRATIONS = {
     'SmartRadialMenu': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueRadialAlarm.lua'],
@@ -96,8 +108,8 @@ INTEGRATIONS = {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua'],
         'option': 'neat_crafting_source', 'root': 'media/lua',
         'path_inputs': (NEAT_CRAFT_PANEL.variable,),
-        'tests': {'test_action_queue_current_craft_providers.lua': (NEAT_CRAFT_PANEL,)},
-        'game_inputs': {'test_action_queue_current_craft_providers.lua': ('native_action_root',)},
+        'tests': NEAT_TESTS,
+        'game_inputs': {test: ('native_action_root',) for test in NEAT_TESTS},
     },
     'VehicleRepairOverhaul': {
         'owners': ['shared/PZSurvivorToolkit/VehicleGlass.lua',
@@ -372,9 +384,13 @@ def describe():
             for id, spec in INTEGRATIONS.items()}
 
 
+def _effective_file(layers, relative):
+    return next((layer / relative for layer in reversed(layers) if (layer / relative).is_file()), None)
+
+
 def source_path(root, relative, optional=False, *, version):
-    """Resolve one effective file; a version file overrides common independently."""
-    path = next((layer / relative for layer in reversed(mod_layers(root, version)) if (layer / relative).is_file()), None)
+    """Resolve one effective file. A version file overrides common independently."""
+    path = _effective_file(mod_layers(root, version), relative)
     if path is None and not optional:
         raise ValueError('Missing upstream source: ' + str(root / relative))
     return path
@@ -393,6 +409,25 @@ def manual_source(spec, value, source):
         return value
     relative = os.path.relpath(source.path, str(Path(argument).parent))
     return Path(os.path.normpath(value.parent / relative))
+
+
+def configure_neat_workshop(args, selected):
+    """Keep the existing Workshop-root path for stock crafting callbacks."""
+    tests = NEAT_TESTS.keys() & set(selected)
+    if not tests or args.pack_lock or args.neat_crafting_source or not args.wishlist_workshop_root:
+        return
+    folder = args.wishlist_workshop_root / '3502080466/mods/Neat_Crafting'
+    if not folder.is_dir():
+        return
+    # Native-root-only checks historically use common. With a game build,
+    # use the same per-file overrides as a locked selection.
+    layers = mod_layers(folder, game_version(args.game)) if args.game else [folder / 'common']
+    args.integration_sources = {}
+    for test in tests:
+        args.integration_sources[test] = {
+            source.variable: _effective_file(layers, Path('media/lua') / source.path)
+            for source in NEAT_TESTS[test]
+        }
 
 
 def has_required_input(name, option, args):

@@ -1,4 +1,8 @@
-if not NativeActionRoot then if TestCoverage then TestCoverage('source-contract','skipped','Batch native-contract checks skipped.')end; return end
+if not NativeActionRoot then
+    if TestCoverage then TestCoverage('source-contract','skipped','Batch native-contract checks skipped.')end
+    if TestCoverage then TestCoverage('neat-callbacks','skipped','Requires native crafting actions.')end
+    return
+end
 require = function() end
 PZSurvivorToolkit = {}
 local function derive(self, name)
@@ -168,16 +172,14 @@ assert(first:complete() and products == 1)
 Batch.completed(first)
 assert(Batch.progress(queue, first).completed == 1, 'an already completed cancelled iteration retains its result')
 
-if NativeWishlistWorkshopRoot or NativeNeatCraftingSource then
+if NativeNeatCraftPanelSource and NativeNeatTransferSource and NativeNeatOutputSource and NativeNeatSpeedSource then
     ISPanel = {derive = derive}
-    local neatSource = NativeNeatCraftingSource or read(NativeWishlistWorkshopRoot
-        .. '/3502080466/mods/Neat_Crafting/common/media/lua/client/Neat_Crafting/NC_CraftActionPanel.lua')
-    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))()(neatSource)
+    assert(loadfile(ProjectRoot .. '/tests/support/action_queue_craft_owner.lua'))(true)
     local stops, refreshes = 0, 0
     local logic = {class = 'HandcraftLogic', getPlayer = function() return player end,
         stopCraftAction = function() stops = stops + 1 end}
     local neat = setmetatable({player = player, logic = logic, craftTimes = 1,
-        returnToContainer = {selected}, queuedCraftActions = {},
+        ncReturnEntries = {{itemId = 71, originalContainer = cupboard}}, queuedCraftActions = {},
         HandCraftPanel = {updateContainers = function() refreshes = refreshes + 1 end}}, NC_CraftActionPanel)
     local function owned()
         local a = ISHandcraftAction:new(player, generated.craftRecipe, {})
@@ -186,23 +188,30 @@ if NativeWishlistWorkshopRoot or NativeNeatCraftingSource then
         a:setOnCancel(neat.onHandcraftActionCancelled, neat)
         a.toolkitQueueOperation = {}; Batch.attach(a); return a
     end
-    local a = owned(); assert(Craft.supports(a))
+    local a = owned()
+    assert(not Craft.supports(a) and not a.toolkitBatchUnit, 'stock Neat action became a generic batch')
     token, queue = a.toolkitQueueOperation, {}
     ISBaseTimedAction.perform = function(action) Batch.completed(action) end
     a:perform()
-    assert(stops == 1 and refreshes == 1 and neat.craftTimes == nil and #queue == 1
-        and queue[1].toolkitQueueOperation == token and Batch.progress(queue, queue[1]).completed == 1,
-        'actual Neat final callback returns share the batch after native MP onCompleted')
+    local jobs = NC_VanillaInputTransfer.activeReturnJobs
+    local job = assert(jobs[player])
+    assert(stops == 1 and refreshes == 1 and not neat.craftTimes and #queue == 0
+        and job.panel == neat and job.entries == neat.ncReturnEntries and job.entries[1].originalContainer == cupboard,
+        'only the stock PutBack job may own the completed return')
+    a.onCompleteFunc(a.onCompleteTarget)
+    assert(jobs[player] == job and refreshes == 1 and #queue == 0, 'late completion replaced the pending return')
+    jobs[player] = nil
     neat.craftTimes = 2
-    local cancelled, tail = owned(), owned()
-    tail.toolkitQueueOperation = cancelled.toolkitQueueOperation
-    Batch.attach(tail)
-    Batch.cancel(cancelled); queue = {}
-    assert(Craft.cancelWaiting(cancelled) and Craft.cancelWaiting(tail))
+    local cancelled = owned()
+    assert(not Craft.cancelWaiting(cancelled) and neat.craftTimes == 2, 'generic cancellation ran Neat cleanup')
+    cancelled.onCancelFunc(cancelled.onCancelTarget)
     cancelled.onCompleteFunc(cancelled.onCompleteTarget)
-    assert(neat.craftTimes == nil and #queue == 0 and stops == 3,
-        'cancel cleans a known owner once; delayed complete does not revive crafts or returns')
+    assert(not neat.craftTimes and #neat.ncReturnEntries == 0 and not jobs[player] and #queue == 0 and refreshes == 2,
+        'late completion after native cancellation revived Neat returns')
     ISBaseTimedAction.perform = nativePerform
+    if TestCoverage then TestCoverage('neat-callbacks','passed')end
+elseif TestCoverage then
+    TestCoverage('neat-callbacks','skipped','Requires Neat Crafting sources.')
 end
-print('Batch contracts: legacy native selection/continuation, cancel, bounded/unknown counts, plan expansion and late MP returns passed.')
+print('Batch contracts: legacy native selection/continuation, cancel, bounded/unknown counts, plan expansion and native completion passed.')
 if TestCoverage then TestCoverage('source-contract','passed')end
