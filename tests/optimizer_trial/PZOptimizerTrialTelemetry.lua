@@ -15,6 +15,15 @@ local function disable(problem)
     return tostring(problem):gsub("[\r\n]", " "):sub(1, 256)
 end
 
+-- A ready file marks downloaded data. Only the public in-memory flag
+-- also covers decoding. Never load the mod or read server identity.
+local function navigatorSample()
+    local sync = rawget(_G, "NavigatorRouteDataClientSync")
+    if type(sync) ~= "table" or type(sync.IsReady) ~= "function" then return nil end
+    local ok, ready = pcall(sync.IsReady)
+    if ok and type(ready) == "boolean" then return "navigatorReady=" .. tostring(ready) end
+end
+
 local function collectSample()
     local now = getTimestampMs()
     -- Only the clock is read every tick, including while the game is paused.
@@ -36,6 +45,10 @@ local function collectSample()
         "loadedZombieCount=" .. tostring(cell:getZombieList():size()),
         "paused=" .. tostring(isGamePaused()),
     }
+    if multiplayer then
+        local navigator = navigatorSample()
+        if navigator then fields[#fields + 1] = navigator end
+    end
     local climate = getClimateManager and getClimateManager()
     if climate then
         fields[#fields + 1] = "fog=" .. string.format("%.3f", climate:getFogIntensity())
