@@ -87,7 +87,6 @@ ISMoveablesAction = {new = function(_, character, square, mode, origSpriteName, 
     a.isValidObject = function(self) return self.square.exists ~= false end
     return a
 end}
-ISLightActions = {new = function() return action('ISLightActions') end}
 local torch = {getType = function() return 'BlowTorch' end}
 local mask = {class = 'Clothing'}
 predicateBlowTorch = function(item) return item == torch end
