@@ -1,5 +1,7 @@
 package net.alexredby.pztoolkitjavapatches
 
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.LinkedHashMap
@@ -604,6 +606,70 @@ internal object QueueBindingCompiler {
         frame.push(a.toDouble(), b.toDouble())
     }
 
+    // The original pcall owns lookup, overlay resolution and errors. Only change
+    // the stream handed to this one private hash, never the global reader API.
+    private object GameInput {
+        private val base = platform.newTable().also { BaseLib.register(it) }
+        private val native = if (BytecodeSupport.supports(
+                "zombie/Lua/LuaManager\$GlobalObject.class",
+                "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
+            )) {
+            try {
+                val type = zombie.Lua.LuaManager.GlobalObject::class.java
+                val stream = type.getDeclaredField("inStream").apply { isAccessible = true }
+                stream to type.getMethod("getGameFilesInput", String::class.java)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+        private val readLine = DataInputStream::class.java.getMethod("readLine")
+        private val close = DataInputStream::class.java.getMethod("close")
+
+        private fun standard(env: KahluaTableImpl, input: Any?): Boolean {
+            val open = native?.second ?: return false
+            if (!trusted(env) || input !== env.delegate["getGameFilesInput"] ||
+                env.delegate["pcall"] !== base.rawget("pcall") ||
+                env.delegate["type"] !== base.rawget("type") ||
+                !LuaFactApi.canonical(input, open)) return false
+            val strings = LuaFactApi.plain(env.delegate["string"]) ?: return false
+            return strings.delegate["byte"] === canonicalByte
+        }
+
+        private fun readerMethods(env: KahluaTableImpl): Boolean {
+            val classes = ordinary(env.delegate["__classmetatables"]) ?: return false
+            val meta = ordinary(classes.delegate[DataInputStream::class.java]) ?: return false
+            val methods = ordinary(meta.delegate["__index"]) ?: return false
+            return LuaFactApi.canonical(tableGetPure(methods, "readLine"), readLine) &&
+                LuaFactApi.canonical(tableGetPure(methods, "close"), close)
+        }
+
+        fun prepare(env: KahluaTableImpl, owner: Prototype) = JavaFunction { frame, count ->
+            val caller = frame.coroutine.getParentNoAssert(1)?.closure
+            val stream = native?.first ?: return@JavaFunction frame.pushNil()
+            if (count != 3 || caller?.prototype !== owner || caller.env !== env ||
+                frame.get(1) !is String || frame.get(2) !is Double) return@JavaFunction frame.pushNil()
+            val input = frame.get(0)
+            if (!standard(env, input)) return@JavaFunction frame.pushNil()
+            // On an open error the game can reuse the previous static inStream.
+            // That stream is not ours to read ahead on.
+            val previous = stream.get(null)
+            val wrap = JavaFunction { result, n ->
+                val reader = result.get(0)
+                val current = stream.get(null)
+                if (n == 1 && result.coroutine.getParentNoAssert(1)?.closure === caller &&
+                    current !== previous && current?.javaClass == java.io.FileInputStream::class.java &&
+                    reader?.javaClass == DataInputStream::class.java && standard(env, input) &&
+                    readerMethods(env)
+                ) {
+                    // Preserve DataInputStream.readLine byte mapping, CR/LF and
+                    // the original close chain. Do not decode a second time.
+                    result.push(DataInputStream(BufferedInputStream(reader as DataInputStream)))
+                } else result.push(reader)
+            }
+            frame.push(wrap)
+        }
+    }
+
     private fun bindChecksum(text: String, path: String, env: KahluaTableImpl): LuaClosure? {
         if (canonicalByte == null) return null
         val marker = "${PREFIX}AdlerLine"
@@ -613,14 +679,24 @@ internal object QueueBindingCompiler {
             "; local a,b; if adler and not utf8Strings then a,b=(\"$marker\")(line,units,limit,value,sum) end" +
             "; if a then value,sum,units=a,b,units+length+1 else"
         val opened = replaceOnce(text, start, guarded) ?: return null
-        val transformed = replaceOnce(opened, end, "$end end") ?: return null
+        val loop = replaceOnce(opened, end, "$end end") ?: return null
+        val inputMarker = "${PREFIX}GameInput"
+        val open = "opened, reader = pcall(input, path)"
+        val wrapped = "local wrap=(\"$inputMarker\")(input,path,limit or 2000000); $open; " +
+            "if opened and reader and wrap then reader=wrap(reader) end"
+        val transformed = replaceOnce(loop, open, wrapped) ?: return null
         val compiled = LuaCompiler.loadstring(transformed, path, env)
-        val owner = walk(compiled.prototype).singleOrNull { marker in it.constants } ?: return null
+        val nodes = walk(compiled.prototype)
+        val owner = nodes.singleOrNull { marker in it.constants } ?: return null
+        val matches = nodes.singleOrNull { inputMarker in it.constants } ?: return null
+        if (matches.numParams != 5 || matches.isVararg || matches.prototypes.size != 1 ||
+            !matches.constants.toSet().containsAll(setOf("getGameFilesInput", "getModFileReader", "pcall"))) return null
         if (owner.numParams != 3 || owner.isVararg || owner.prototypes.isNotEmpty() ||
             !owner.constants.toSet().containsAll(setOf("readLine", "byte", "floor"))) return null
         val original = LuaCompiler.loadstring(text, path, env).prototype
         val originals = parallelOriginals(compiled.prototype, original) ?: return null
         owner.constants[owner.constants.indexOf(marker)] = adlerLine(env, owner)
+        matches.constants[matches.constants.indexOf(inputMarker)] = GameInput.prepare(env, matches)
         return publish(compiled, originals)
     }
 

@@ -77,6 +77,7 @@ object SourceProofChecks {
         environment.rawset("TestProtectedOwner", null)
         environment.rawset("TestVisibleParent", null)
         var nativeLines = 0
+        var buffered = 0
         Files.newBufferedReader(
                 root.resolve(
                     "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua",
@@ -86,7 +87,23 @@ object SourceProofChecks {
                 val loader = if (accelerated) {
                     environment.rawset("pairs", (environment.rawget("table") as KahluaTable).rawget("pairs"))
                     val bound = QueueBindingCompiler.compile(reader.readText(), "SourceProof.lua", environment, true)
-                    val owner = bound.prototype.prototypes.single { it.constants.any { c -> c is JavaFunction } }
+                    val bindings = bound.prototype.prototypes.filter { it.constants.any { c -> c is JavaFunction } }
+                    val matchesOwner = bindings.single { it.numParams == 5 }
+                    val slot = matchesOwner.constants.indices.single { matchesOwner.constants[it] is JavaFunction }
+                    val prepare = matchesOwner.constants[slot] as JavaFunction
+                    matchesOwner.constants[slot] = JavaFunction { frame, n ->
+                        val returned = prepare.call(frame, n)
+                        val wrap = frame.get(frame.top - 1) as? JavaFunction
+                        if (wrap != null) frame.set(frame.top - 1, JavaFunction { result, size ->
+                            val input = result.get(0)
+                            wrap.call(result, size).also {
+                                val output = result.get(result.top - 1)
+                                if (output is DataInputStream && output !== input) buffered++
+                            }
+                        })
+                        returned
+                    }
+                    val owner = bindings.single { it.numParams == 3 }
                     val index = owner.constants.indices.single { owner.constants[it] is JavaFunction }
                     val helper = owner.constants[index] as JavaFunction
                     owner.constants[index] = JavaFunction { frame, count ->
@@ -149,6 +166,66 @@ object SourceProofChecks {
                 b += (text.length - index).toLong() * char.code
             }
             return ((b % 65521) * 65536 + a % 65521).toDouble()
+        }
+        if (accelerated) {
+            val files = zombie.ZomboidFileSystem.instance
+            zombie.core.random.RandStandard.INSTANCE.init()
+            zombie.core.random.RandLua.INSTANCE.init()
+            val work = Path.of(System.getProperty("pz.test.cache"))
+            files.setCacheDir(work.resolve("cache").toString())
+            files.init()
+            val path = "media/lua/shared/timedactions/isbasetimedaction.lua"
+            val overlay = work.resolve("overlay.lua")
+            val old = files.activeFileMap.put(path, overlay.toString())
+            val method = zombie.Lua.LuaManager.GlobalObject::class.java.getMethod("getGameFilesInput", String::class.java)
+            environment.rawset("getGameFilesInput", null)
+            exposer.exposeGlobalClassFunction(environment, method.declaringClass, method, "getGameFilesInput")
+            val proof = environment.rawget("TestSourceProof") as KahluaTable
+            val matchesFile = proof.rawget("matches")
+            val contents = "A洗\r\n\u0000B\r\n" + "line\n".repeat(2000)
+            Files.writeString(overlay, contents)
+            val units = normalized(contents, 2)
+            val digest = expected(units, true, Double.POSITIVE_INFINITY)!!
+            fun verifyFile(hit: Boolean, success: Boolean = true, limit: Int = units.length) {
+                val before = buffered
+                val result = thread.call(matchesFile, arrayOf<Any?>(path, digest, null, true, limit.toDouble()))
+                check(result == success) { "Overlay match=$result, expected $success" }
+                check(buffered == before + if (hit) 1 else 0) { "Unexpected native buffering count $buffered, before $before, hit=$hit" }
+                val input = method.declaringClass.getDeclaredField("inStream").apply { isAccessible = true }
+                check(!(input.get(null) as java.io.FileInputStream).fd.valid()) { "Native reader escaped close" }
+            }
+            try {
+                verifyFile(true)
+                verifyFile(true, false, units.length - 1)
+                val opener = environment.rawget("getGameFilesInput")
+                environment.rawset("getGameFilesInput", JavaFunction { frame, _ ->
+                    frame.push(zombie.Lua.LuaManager.GlobalObject.getGameFilesInput(frame.get(0) as String))
+                })
+                verifyFile(false)
+                environment.rawset("getGameFilesInput", opener)
+                fun substitute(table: KahluaTable, key: String, run: () -> Unit) {
+                    val original = table.rawget(key) as JavaFunction
+                    table.rawset(key, JavaFunction { frame, n -> original.call(frame, n) })
+                    try { run() } finally { table.rawset(key, original) }
+                }
+                substitute(environment, "pcall") { verifyFile(false) }
+                substitute(environment, "type") { verifyFile(false) }
+                substitute(environment.rawget("string") as KahluaTable, "byte") { verifyFile(false) }
+                val classes = environment.rawget("__classmetatables") as KahluaTable
+                val meta = classes.rawget(DataInputStream::class.java) as KahluaTable
+                val methods = meta.rawget("__index") as KahluaTable
+                for (key in listOf("readLine", "close")) substitute(methods, key) { verifyFile(false) }
+                // A directory exists but cannot be opened as a file. B42's
+                // opener logs that failure and can reuse the last (closed)
+                // stream. It must take the ordinary path and reject the pin.
+                files.activeFileMap[path] = work.toString()
+                verifyFile(false, false)
+                files.activeFileMap[path] = overlay.toString()
+                Files.writeString(overlay, "changed")
+                verifyFile(true, false)
+            } finally {
+                if (old == null) files.activeFileMap.remove(path) else files.activeFileMap[path] = old
+            }
         }
         for (text in texts) for (mode in 0..2) {
             val units = normalized(text, mode)

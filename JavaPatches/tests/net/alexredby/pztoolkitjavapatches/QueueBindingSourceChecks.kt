@@ -115,7 +115,8 @@ object QueueBindingSourceChecks {
     private fun expectedFactoryCount(module: QueueBindingSource.Module): Int =
         when (module) {
             QueueBindingSource.Module.COMPAT -> 4
-            QueueBindingSource.Module.CARTS, QueueBindingSource.Module.PROOF -> 1
+            QueueBindingSource.Module.CARTS -> 1
+            QueueBindingSource.Module.PROOF -> 2
             QueueBindingSource.Module.POLICY -> 3
         }
 
