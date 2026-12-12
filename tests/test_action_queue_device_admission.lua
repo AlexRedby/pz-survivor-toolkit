@@ -246,11 +246,37 @@ check(function()
  assert(not f.module.owns(body,{})and f.counts()==0)
 end)
 check(function()
- local f=fresh();local queue,hold=f.external();local beforeCapture,beforeRead,_,beforeFactory,beforeMetadata=f.counts()
- for index=1,24 do f.preparation({},{});f.enqueue(f.f.action(ISReadABook,{toolkitQueueOperation={}}),{})end
- local capture,read,_,factory,metadata=f.counts()
- assert(capture==beforeCapture and read==beforeRead and factory==beforeFactory and metadata==beforeMetadata,
-  'generic queued preparation/tail paid device source or metadata cost')
+ local f=fresh();local queue,hold=f.external()
+ local function observeDeviceEnqueue(action)
+  local beforeCapture,beforeRead,_,beforeFactory,beforeMetadata=f.counts()
+  f.module.enqueued(action)
+  local capture,read,_,factory,metadata=f.counts()
+  return capture-beforeCapture,read-beforeRead,factory-beforeFactory,metadata-beforeMetadata
+ end
+ local initialCapture,initialRead,_,initialFactory=f.counts()
+ for index=1,24 do
+  local square={};local prep=f.ops.command(f.actor,function()end,{square=square})
+  f.known[prep]={square=square,valid=true}
+  for _,action in ipairs({prep,f.f.action(ISReadABook,{})})do
+   -- Measure the first device call before adopt/add read generic ledger seals.
+   action.toolkitQueueOperation={}
+   local capture,read,factory,metadata=observeDeviceEnqueue(action)
+   assert(capture==0 and read==0 and factory==0 and metadata==0,
+    'generic queued preparation/tail paid device source or metadata cost')
+   f.enqueue(action,action.toolkitQueueOperation)
+  end
+ end
+ local finalCapture,finalRead,_,finalFactory=f.counts()
+ assert(finalCapture==initialCapture and finalRead==initialRead and finalFactory==initialFactory,
+  'generic operation bookkeeping triggered device admission')
+ -- The same observation must detect actual device admission and preparation.
+ -- Use a fresh queue within the bounded pending-link scan.
+ queue.queue={hold}
+ local device=f.object();local token={};f.preparation(device.square,token)
+ local body=f.body(device);body.toolkitQueueOperation=token
+ local capture,read,factory,metadata=observeDeviceEnqueue(body)
+ assert(capture>0 and read>0 and factory>0 and metadata>0,
+  'device admission cost observation missed its positive control')
 end)
 check(function()
  local f=fresh();local queue,hold=f.external();local device=f.object();local body=f.enqueue(f.body(device),{})
