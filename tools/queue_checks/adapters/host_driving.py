@@ -21,7 +21,9 @@ def validate(selection):
     options = selection['options']
     if type(options.get('driving_seed', False)) is not bool:
         raise ValueError('driving_seed must be a boolean')
-    if options.get('driving_seed') and (options.get('world_template') or options.get('lighting_probe')):
+    if type(options.get('render_probe', False)) is not bool:
+        raise ValueError('render_probe must be a boolean')
+    if options.get('driving_seed') and any(options.get(k) for k in ('world_template', 'lighting_probe', 'render_probe')):
         raise ValueError('Driving seed must be fresh and cannot enable capture probes')
     if type(selection['options'].get('lighting_probe', False)) is not bool:
         raise ValueError('lighting_probe must be a boolean')
@@ -94,6 +96,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         shutil.copy2(fixture / 'World.lua', lua / 'shared/HostDrivingWorld.lua')
         (cache / 'host-drive-owned.txt').write_text(CASE + '\n')
         probe = role == 'client1' and selection['options'].get('lighting_probe', False)
+        render_probe = role == 'client1' and selection['options'].get('render_probe', False)
+        if render_probe:
+            (cache / 'host-render-enabled.txt').write_text(CASE + '\n')
         if probe:
             (cache / 'host-lighting-enabled.txt').write_text(CASE + '\n')
         mod = cache / 'mods/HostDrivingFixture/42'
@@ -102,6 +107,10 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             for source in sorted(classes.rglob('*.class')):
                 # Keep the no-op outer helper for the stage calls. Do not weave
                 # any per-object advice into a normal capture or the server.
+                if not render_probe and source.stem in (
+                        'HostDriveStages$UiCallback', 'HostDriveStages$CullZombies',
+                        'HostDriveStages$Translucent', 'HostDriveStages$Floor', 'HostDriveStages$Fog'):
+                    continue
                 if source.name.startswith('HostDriveLighting$') and not probe:
                     continue
                 archive.write(source, source.relative_to(classes).as_posix())
@@ -256,6 +265,59 @@ def _capture_files(cache, side, log, rows, issues):
     if written != [(str(total), '0')] or not required.issubset(counts):
         issues.append('Missing or incomplete ' + side + ' Host driving stages')
     return dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+
+
+def _render_passes(stages, start, end):
+    """Only outer Lua dispatches, within a single complete UI pass during movement."""
+    passes = {name: dict(sample=0, reference=0, calls=0) for name in ('ui_render', 'ui_update')}
+    cpu = {kind: dict(sample=0, reference=0) for kind in passes}
+    callbacks = {kind: {} for kind in passes}
+    parent = None
+    last_end = None
+    for row in stages:
+        kind = row['stage']
+        if kind not in passes and kind != 'ui_lua':
+            continue
+        a, b = int(row['start_ns']), int(row['end_ns'])
+        cost = int(row['cpu_ns'])
+        if b < a or cost < 0:
+            raise ValueError('Missing UI CPU or reversed interval')
+        if kind in passes:
+            arm = row['caller']
+            if arm not in ('sample', 'reference') or (parent and a < parent[1]):
+                raise ValueError('Bad UI pass sampling or overlap')
+            included = start <= a and b <= end
+            parent = (a, b, kind, arm, included)
+            last_end = a
+            if included:
+                passes[kind][arm] += 1
+                cpu[kind][arm] += cost
+        else:
+            if not parent or parent[3] != 'sample' or a < last_end or b > parent[1]:
+                raise ValueError('Unpaired or overlapping UI Lua callback')
+            last_end = b
+            if parent[4]:
+                phase = parent[2]
+                passes[phase]['calls'] += 1
+                source = row['container'].replace('\\', '/')
+                # Keep the originating mod when known, never the machine-specific prefix.
+                mod = source.rpartition('/mods/')[2].partition('/')[0] if '/mods/' in source else ''
+                key = (mod, source.rsplit('/', 1)[-1], int(row['level']), row['caller'], row['widget'])
+                totals = callbacks[phase].setdefault(key, [0, 0])
+                totals[0] += cost
+                totals[1] += 1
+    if not all(all(info.values()) for info in passes.values()):
+        raise ValueError('Missing moving UI reference, sample or Lua callbacks')
+    # Times for outer calls include previous wrappers and nested mod/vanilla work.
+    # Average over all sampled passes, including those with no Lua calls.
+    for phase, info in passes.items():
+        info['mean_cpu_ms'] = {arm: round(ns / info[arm] / 1e6, 6) for arm, ns in cpu[phase].items()}
+        ranked = sorted(callbacks[phase].items(), key=lambda entry: -entry[1][0])
+        info['top_inclusive_callbacks'] = [
+            dict(mod=mod, source=source, first_line=line, function=fn, widget=widget,
+                 calls=count, cpu_ms_per_sampled_pass=round(ns / info['sample'] / 1e6, 6))
+            for (mod, source, line, fn, widget), (ns, count) in ranked[:10]]
+    return passes
 
 
 def _compare_lighting(bakes, probes, intervals):
@@ -457,6 +519,19 @@ def verify(root, selection, catalog):
                 stats[channel] = dict(p50_ms=ordered[len(ordered)//2], p99_ms=ordered[min(len(ordered)-1,int(len(ordered)*.99))], max_ms=max(ordered))
         evidence['timing'][side] = dict(path=str(path), channels=stats, clock_anchors=anchors)
         evidence['timing'][side].update(_capture_files(path.parent, side, log, rows, issues))
+        stages = evidence['timing'][side]['driving_stages']
+        if selection['options'].get('render_probe') and side == 'client':
+            try:
+                if not {'cull_zombies', 'translucent', 'floor'} <= stages.keys():
+                    raise ValueError('Missing scene cull, translucent or floor passes')
+                motion = [r for r in rows if r['channel'] == 'game_interval' and r['phase'] == '2']
+                with (path.parent / 'host-stages-client.csv').open(newline='') as stream:
+                    evidence['ui_passes'] = _render_passes(csv.DictReader(stream),
+                        int(motion[0]['start_ns']), int(motion[-1]['end_ns']))
+            except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, csv.Error) as exc:
+                issues.append('Invalid Host render probe: ' + str(exc))
+        elif {'ui_lua', 'cull_zombies', 'translucent', 'floor', 'fog'} & stages.keys():
+            issues.append('Unrequested render probe on ' + side)
         trace = root / 'client1/Logs/PZToolkitVehicleTrace' / side / 'vehicle-sync.log'
         content = trace.read_text(errors='replace') if trace.is_file() and not trace.is_symlink() else ''
         sessions = re.findall(r'event=session state=(active|off)', content)

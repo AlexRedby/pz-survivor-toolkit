@@ -14,8 +14,11 @@ public final class HostDriveStages {
     private static final int CAPACITY = 200_000;
     private static final StackWalker WALKER = StackWalker.getInstance();
     private static final String[] NAMES = {"chunk", "fill", "cell", "bake", "translucent", "floor", "fog",
-        "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback"};
+        "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback", "ui_lua", "cull_zombies"};
     private static volatile Thread owner;
+    private static boolean renderProbe;
+    private static int uiPhase, uiRandom, uiCall;
+    private static String[] widget;
     private static Path file;
     private static long[] start, end, cpuNs, allocated;
     private static final com.sun.management.ThreadMXBean MEMORY =
@@ -133,6 +136,10 @@ public final class HostDriveStages {
         inTick = inCallback = false;
         callbacks = brakingAt = 0;
         owner = Thread.currentThread();
+        renderProbe = !server && Files.isRegularFile(cache.resolve("host-render-enabled.txt"));
+        widget = renderProbe ? new String[CAPACITY] : null;
+        uiRandom = 0x6459a2c3;
+        uiPhase = uiCall = 0;
         HostDriveLighting.begin(cache, server);
     }
 
@@ -150,9 +157,17 @@ public final class HostDriveStages {
             level[index] = z;
             if (kind == 0) backlog[index] = IsoChunk.loadGridSquare.size();
         }
-        // Separate CPU from elapsed time for admission, fills, cell/bake and GameClient.update.
-        cpuNs[index] = kind <= 3 || kind == 10 ? Main.cpu() : -1;
-        allocated[index] = -1;
+        // Select entire UI passes with a private PRNG. A fixed stride can
+        // alias UIManager's update cadence. Keep the unobserved passes too.
+        if (renderProbe && (kind == 9 || kind == 11)) {
+            if (uiPhase != 0) dropped++;
+            uiRandom = uiRandom * 1664525 + 1013904223;
+            uiPhase = (uiRandom >>> 28) == 0 ? index + 1 : -(index + 1);
+            caller[index] = uiPhase > 0 ? "sample" : "reference";
+        }
+        allocated[index] = kind == 14 && canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
+        cpuNs[index] = kind <= 5 || kind == 10 || kind == 14 || kind == 15 ||
+            (renderProbe && (kind == 9 || kind == 11)) ? Main.cpu() : -1;
         start[index] = System.nanoTime();
         return index + 1;
     }
@@ -162,6 +177,46 @@ public final class HostDriveStages {
         int i = token - 1;
         end[i] = System.nanoTime();
         if (cpuNs[i] >= 0) cpuNs[i] = Main.cpu() - cpuNs[i];
+        if (renderProbe && (stage[i] == 9 || stage[i] == 11)) {
+            if (Math.abs(uiPhase) != token || uiCall != 0) dropped++;
+            uiPhase = 0;
+        }
+    }
+
+    // UIElement invokes prerender, render and update via pcallvoid(thread, fn, self).
+    // Only charge the outer dispatch, including any nested Java/Lua work.
+    public static int uiBegin(Object function) {
+        if (Thread.currentThread() != owner || uiPhase <= 0 || uiCall != 0 ||
+                !(function instanceof se.krka.kahlua.vm.LuaClosure)) return 0;
+        return uiCall = enter(14, null, 0);
+    }
+
+    public static void uiEnd(int token, Object function, Object receiver) {
+        if (token == 0 || Thread.currentThread() != owner) return;
+        leave(token);
+        int i = token - 1;
+        if (allocated[i] >= 0) allocated[i] = MEMORY.getCurrentThreadAllocatedBytes() - allocated[i];
+        var p = ((se.krka.kahlua.vm.LuaClosure)function).prototype;
+        type[i] = p.filename == null ? p.file : p.filename;
+        caller[i] = p.name;
+        level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
+        // Never invoke a Lua accessor or use the receiver's text as a label.
+        if (receiver != null && receiver.getClass() == se.krka.kahlua.j2se.KahluaTableImpl.class &&
+                ((se.krka.kahlua.vm.KahluaTable)receiver).rawget("Type") instanceof String label)
+            widget[i] = label;
+        uiCall = 0;
+    }
+
+    @Patch(className="se.krka.kahlua.integration.LuaCaller", methodName="pcallvoid", strictMatch=true)
+    public static class UiCallback {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
+                @Patch.Argument(1) Object function, @Patch.Argument(2) Object receiver, @Patch.Local("uiToken") int token) {
+            token = uiBegin(function);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("uiToken") int token,
+                @Patch.Argument(1) Object function, @Patch.Argument(2) Object receiver) {
+            uiEnd(token, function, receiver);
+        }
     }
 
     public static void filled(int token, ItemContainer container) {
@@ -231,7 +286,7 @@ public final class HostDriveStages {
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
-            out.write("stage,start_ns,end_ns,chunk_x,chunk_y,level,queued,container,caller,cpu_ns,allocated_bytes,fbo_bottom,fbo_top,dirty_mask,probe_ns\n");
+            out.write("stage,start_ns,end_ns,chunk_x,chunk_y,level,queued,container,caller,cpu_ns,allocated_bytes,fbo_bottom,fbo_top,dirty_mask,probe_ns" + (renderProbe ? ",widget" : "") + "\n");
             for (int i = 0; i < used; i++) {
                 // The final server reply can call finish() from inside the client
                 // network update. Never discard an incomplete span from driving.
@@ -247,7 +302,7 @@ public final class HostDriveStages {
                 out.write(NAMES[stage[i]] + "," + start[i] + "," + end[i] + "," +
                     x[i] + "," + y[i] + "," + level[i] + "," + backlog[i] + "," +
                     field(type[i]) + "," + field(caller[i]) + "," + cpuNs[i] + "," + allocated[i] + "," +
-                    minLevel[i] + "," + maxLevel[i] + "," + dirtyMask[i] + "," + probeNs[i] + "\n");
+                    minLevel[i] + "," + maxLevel[i] + "," + dirtyMask[i] + "," + probeNs[i] + (renderProbe ? "," + field(widget[i]) : "") + "\n");
             }
         }
         System.out.println("[HOST_DRIVE] STAGES rows=" + (used - trailing) + " afterBrakingOpen=" + trailing + " cleanVisits=" + cleanVisits + " dropped=" + dropped);
@@ -350,9 +405,22 @@ public final class HostDriveStages {
         }
     }
 
+    @Patch(className="zombie.iso.IsoWorld", methodName="sceneCullZombies", strictMatch=true)
+    public static class CullZombies {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(15, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
+        }
+    }
+
+    // The strict matcher needs all arguments even if only timings are read.
     @Patch(className="zombie.iso.fboRenderChunk.FBORenderCell", methodName="renderTranslucentObjects", strictMatch=true)
     public static class Translucent {
-        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int player, @Patch.Argument(1) int z,
+                @Patch.Argument(2) zombie.core.opengl.Shader shader, @Patch.Argument(3) zombie.core.opengl.Shader other,
+                @Patch.Argument(4) long flags, @Patch.Local("token") int token) {
             token = HostDriveStages.enter(4, null, 0);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
@@ -362,7 +430,9 @@ public final class HostDriveStages {
 
     @Patch(className="zombie.iso.fboRenderChunk.FBORenderCell", methodName="renderTranslucentFloorObjects", strictMatch=true)
     public static class Floor {
-        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int player, @Patch.Argument(1) int z,
+                @Patch.Argument(2) zombie.core.opengl.Shader shader, @Patch.Argument(3) zombie.core.opengl.Shader other,
+                @Patch.Argument(4) long flags, @Patch.Local("token") int token) {
             token = HostDriveStages.enter(5, null, 0);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
@@ -372,7 +442,7 @@ public final class HostDriveStages {
 
     @Patch(className="zombie.iso.fboRenderChunk.FBORenderCell", methodName="renderFog", strictMatch=true)
     public static class Fog {
-        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int level, @Patch.Local("token") int token) {
             token = HostDriveStages.enter(6, null, 0);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
