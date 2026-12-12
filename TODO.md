@@ -4,8 +4,6 @@
 
 - [ ] Diagnose the Neat Crafting and VRO/VSO integration failures against the locked mod sources. Trace unexpected device metadata reads during generic preparation. Require the complete action-queue suite with Workshop inputs before closing these checks.
 
-- [ ] Align selected book-controls expectations with the active restoration provider. Without P4 the selected world.header-cancel case still requires a shelf return after cancelling the whole group. Verify native retirement and the retained carried book with exact loan evidence. Preserve separate checks for child cancellation and actual P4 configurations.
-
 - [ ] In the [shared game campaign](#shared-in-game-verification-campaign), qualify uninterrupted sampling across the full SP cart `interruption-matrix` and `repeat` runs. Check the settled drop tail of `male-full-drop-contact-cancel` and initial pickup in `male-full-complete-chain`. Keep the original sampling limits and the full-run requirement.
 - [ ] Capture the complete menu Host motion windows, including both edges of the server turn, with `cart_actions` and `cart_timeline` enabled. Require matching owner, observer and server evidence in the same run with verified window isolation and shutdown.
 

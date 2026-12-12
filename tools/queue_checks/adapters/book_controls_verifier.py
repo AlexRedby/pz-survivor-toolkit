@@ -130,7 +130,15 @@ def favorite_case(control):
 
 
 def native_returns(selection):
-    return selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
+    return 'P4TidyUpMeister' not in selection['mods']
+
+
+def requires_loan_evidence(selection, case):
+    if selection.get('options', {}).get('book_restoration_provider') == 'native-returns':
+        return True
+    source, control = case.split('.', 1)
+    return (native_returns(selection) and selection['mode'] == 'toolkit' and source != 'root'
+            and base_control(control) in ('header-cancel', 'reader-child-cancel'))
 
 
 def expected(ids, enabled, boundary, kind='mp', restoration=False):
@@ -612,7 +620,7 @@ def waiver_identity_errors(value, ids, boundary, retired):
 def restoration_errors(row, case, selection, admissions):
     """Qualify passive scalar loan observations without granting a capability."""
     receipt = row.get('restoration', False)
-    if selection.get('options', {}).get('book_restoration_provider', 'selected') != 'native-returns':
+    if not requires_loan_evidence(selection, case):
         return [] if receipt is False else ['Unrequested native-return restoration receipt']
     errors = []
     enabled = selection['mode'] == 'toolkit'
@@ -1578,12 +1586,11 @@ def verify(root, selection, catalog):
             issues.append('Missing complete ordered book-controls qualification bank or functional denials remain')
         restoration = selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
         restoration_samples = []
-        if restoration:
-            for row in rows:
-                receipt = row.get('restoration')
-                samples = receipt.get('samples') if isinstance(receipt, dict) else None
-                if isinstance(samples, list):
-                    restoration_samples.extend(samples)
+        for row in rows:
+            receipt = row.get('restoration')
+            samples = receipt.get('samples') if isinstance(receipt, dict) else None
+            if isinstance(samples, list):
+                restoration_samples.extend(samples)
         if not _exact(raw(text, 'RESTORATION'), restoration_samples):
             issues.append('Raw restoration receipts missing, duplicated, foreign, reordered or different from exact case samples')
         active = selection.get('options', {}).get('active_edit_observation', False)
@@ -1695,5 +1702,5 @@ def verify(root, selection, catalog):
         'Policy timings cover isolated calls; panelUpdate excludes hover rebuilds. Durations and 20-sample quantiles are diagnostic observations, not design acceptance criteria or complete input/frame cost.',
         'Optional monotonic handler timings observe one actual press/release pair. First-gesture runs monitor queue calls from before enqueue and include probe overhead. Timings exclude human pause, rendering and asynchronous settlement.',
         'Performance remains not-assessed until correctness, useful-work cost, complexity, scaling and actual runtime impact are reviewed; a functional pass is not performance approval.',
-        'Root singleton cross has no fabricated header; bag/world exercise actual operation/reader/optional-return controls. The P4-free native-returns profile keeps the book without a return debt on group cancellation, and preserves its exact pending native return on reader-child cancellation. The selected profile retains its original restoration protocol. Capacity failures on retained returns require an exact visible obligation and explicit Keep. Queue-off controls retain native rejected-return/tail-reset behavior.',
+        'Root singleton cross has no fabricated header; bag/world exercise actual operation/reader/optional-return controls. Without P4, group cancellation keeps the book without a return debt. Reader-child cancellation preserves its exact pending native return. Capacity failures on retained returns require an exact visible obligation and explicit Keep. Queue-off controls retain native rejected-return/tail-reset behavior.',
         'World normal/capacity books are nonfavorite to isolate eligible return; separate favorite-world SP no-effect/Host native-success probes preserve native protection. No magazine/comic or older-build claim.']})

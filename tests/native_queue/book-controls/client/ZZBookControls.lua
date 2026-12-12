@@ -4,6 +4,10 @@ require 'TimedActions/ISReadABook'
 local F=require 'QueueBookControls';local JSON=require 'QueueHealthEvents';local config=require 'QueueTestSelection'
 local T=PZSurvivorToolkit;local Proof=require 'PZSurvivorToolkit/SourceProof';local native=config.mode=='native'
 local restorationProfile=config.options and config.options.book_restoration_provider=='native-returns'
+-- The selected pack may itself be P4-free. Keep the requested performance
+-- profile separate from the provider that owns this book.
+local nativeReturns=true
+for _,id in ipairs(config.mods)do if id=='P4TidyUpMeister'then nativeReturns=false end end
 local restorationEvidence,loanModule,loanReader
 local phase,index,since='prepare',1,0;local entered,ready,done=false,false,false
 local state,previous,ids,authorityBaseline,authorityFinal,baseline,tracks,records,starts,boundary,front,tail,volume,equip,window
@@ -36,7 +40,7 @@ local function deviceOnly()if not ids then return false end;local _,_,_,value=F.
 local function capacityLost()if not ids then return false end;local _,lost=F.parseControl(ids.control);return lost end
 local function favoriteWorld()if not ids then return false end;local _,_,favorite=F.parseControl(ids.control);return favorite end
 local function favoriteUnmoved()return favoriteWorld()and not isClient()end
-local function returnRetired()return restorationProfile and not native and ids.source~='root'and control()=='header-cancel'end
+local function returnRetired()return nativeReturns and not native and ids.source~='root'and control()=='header-cancel'end
 local function failedReturnExpected()return not returnRetired()and(capacityLost()or favoriteUnmoved())end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()and getPlayer():getCharacterActions():isEmpty()end
@@ -125,7 +129,7 @@ local function restorationProvider()
  return loaded,selected
 end
 local function restorationSample(point)
- if not restorationProfile then return end
+ if not restorationEvidence then return end
  assert(T.ActionQueueSettlement==loanModule and loanModule.operationState==loanReader,
   'native restoration ledger diagnostic binding changed')
  local loaded,selected=restorationProvider()
@@ -148,7 +152,7 @@ local function restorationSample(point)
  restorationEvidence.samples[#restorationEvidence.samples+1]=sample;raw('RESTORATION',sample)
 end
 local function intact()
- if restorationProfile then restorationProvider()end
+ if restorationEvidence then restorationProvider()end
  assert(ISInventoryPaneContextMenu.onLiteratureItems==producer and ISInventoryPaneContextMenu.readItem==readProducer and RWMVolume.onVolumeChange==volumeProducer and(deviceOnly()or ISInventoryPaneContextMenu.equipWeapon==equipProducer),'native producer callback changed after setup')
  assert(Proof.closure(producer,'ISInventoryPaneContextMenu.lua')and Proof.closure(readProducer,'ActionQueueOperations.lua')and(deviceOnly()or Proof.closure(equipProducer,'ISInventoryPaneContextMenu.lua')),'native literature/equip producer source changed')
  assert(Proof.closure(ISReadABook.new,'ISReadABook.lua')and Proof.closure(ISReadABook.getDuration,'ISReadABook.lua')and Proof.closure(ISRadioAction.new,'ISRadioAction.lua'),'native constructors/timers replaced')
@@ -384,8 +388,9 @@ local function enqueue()
  capacityReceipt,capacityRequestedAt,blockedEvidence,failureUI,nativeDebtAbsent=nil,nil,nil,nil,nil
  performance,tickSpacing,lastTick,transferEpisode,replicaGaps=nil,{},now(),nil,{}
  activeEditReceipt=nil
- restorationEvidence=restorationProfile and{provider='native-returns',samples={}}or false
- if restorationProfile then
+ local cancellation=not native and ids.source~='root'and(control()=='header-cancel'or control()=='reader-child-cancel')
+ restorationEvidence=(restorationProfile or nativeReturns and cancellation)and{provider='native-returns',samples={}}or false
+ if restorationEvidence then
   loanModule=T.ActionQueueSettlement;loanReader=assert(loanModule.operationState)
   assert(Proof.closure(loanReader,'ActionQueueSettlement.lua'),'native restoration ledger source unavailable')
   restorationProvider()
@@ -737,7 +742,7 @@ local function keepBlocked()
  for _,value in ipairs(entries)do if value.itemId==ids.front.id and value.itemType==ids.front.type then assert(not entry,'duplicate exact failed return');entry=value end end
  if not entry then return false end
  blockedEvidence=entry
- if restorationProfile then restorationSample('blocked')end
+ restorationSample('blocked')
  if favoriteUnmoved()then assert(entry.reason=='unmoved','favorite refusal must be actual native no-effect, not an unrelated admission failure')end
  assert(entry.state=='blocked'and(entry.reason=='admission'or entry.reason=='server'or entry.reason=='unmoved'),'failed return has no live blocked state')
  T.ActionQueuePanel.refresh()
@@ -780,7 +785,7 @@ local function finish()
    if not metric.decisionStable then failure='unstable read-only decision: '..result.queueCount..'/'..metric.name;break end end end
  end
  if not failure then
-  local expected=F.expected(state,boundary,native,restorationProfile)
+  local expected=F.expected(state,boundary,native,nativeReturns)
   if not F.same(actual,expected)or not F.same(authorityFinal,expected)then failure='native final effect/inventory/Pen intent differs from exact requested result' end
  end
  if not failure and not native and performance and not performance.probe32.authorityAllowed then failure='Toolkit32 intended edit denied'end

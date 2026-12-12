@@ -19,6 +19,9 @@ from queue_checks.adapters import book_controls as adapter, book_controls_verifi
 from queue_checks import adapters, native
 import check_action_queue as cli
 
+P4_FREE_MODS = [mod for mod in adapter.MODS if mod != 'P4TidyUpMeister']
+WITH_P4_MODS = [*P4_FREE_MODS, 'P4TidyUpMeister']
+
 def placement_proof(mode, target):
     actual = dict(target, square=dict(target), currentSquare=dict(target))
     if mode == 'local':
@@ -126,7 +129,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         device = a.device_only(original_control)
         demote = control == 'demote-reader'
         enabled = mode == 'toolkit'; moving = enabled and (control.startswith('move-') or demote); keep = enabled and control == 'return-child-cancel'
-        retired = restoration and enabled and source != 'root' and control == 'header-cancel'
+        p4_free = restoration or 'P4TidyUpMeister' not in adapter.MODS
+        retired = p4_free and enabled and source != 'root' and control == 'header-cancel'
         spec = dict(case=case, source=source, control=original_control, actor=0, targetVolume=.25, initialVolume=.5,
                     front=dict(id=101, type='Base.BookCarpentry1', total=220, initial=218),
                     tail=dict(id=102, type='Base.BookCooking1', total=220, initial=219), pen=dict(id=103, type='Base.Pen'),
@@ -215,7 +219,7 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
             b['ui']['waiverIdentity'] = dict(schema=1, case=case, actor=0, source=source,
                 actionRef=returned['actionRef'], token=returned['token'], beforeAt=9, previewCheckedAt=10, afterAt=10, groupUnchangedAfterCommit=True,
                 before=copy.deepcopy(identity), after=copy.deepcopy(identity), previewUnchanged=True, actualReplicaReplacement=False)
-        final = a.expected(spec, enabled, b, kind, restoration=restoration)
+        final = a.expected(spec, enabled, b, kind, restoration=p4_free)
         row = dict(event='case', suite='book-controls', kind=kind, mode=mode, actor='client1', id=case, status='passed', reason=False, ids=spec, clientPlacement=placement_proof('local',spec['origin']),
                    baseline=copy.deepcopy(seed), authorityBaseline=copy.deepcopy(seed), boundary=b, records=records, starts=starts,
                    resume=resume, tailSnapshot=copy.deepcopy(final), volumeSnapshot=copy.deepcopy(before), equipSnapshot=False if device else copy.deepcopy(before),
@@ -253,7 +257,10 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
                         equipProducer=False if device else 'ISInventoryPaneContextMenu.equipWeapon', sourceBound=True, queue=admission)
         raw_b = copy.deepcopy(b); raw_b['drained'] = False; raw_b.pop('drainedAt')
         drain = dict(case=case, reader=b['reader'], native=b['native'], at=b['drainedAt'], oldNativeAbsent=True)
-        return row, spec, copy.deepcopy(seed), copy.deepcopy(final), [admitted], [raw_b], [drain], acks
+        evidence = row, spec, copy.deepcopy(seed), copy.deepcopy(final), [admitted], [raw_b], [drain], acks
+        if not restoration and p4_free and enabled and source != 'root' and control in ('header-cancel', 'reader-child-cancel'):
+            self.add_restoration(evidence, mode, keep_timing=True)
+        return evidence
 
     def check(self, evidence, kind='mp', mode='toolkit', restoration=False):
         row, spec, baseline, final, admissions, boundaries, drains, acks = evidence
@@ -394,7 +401,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         self.assertTrue(any('Fixture case failed: frozen timing' in e for e in errors))
         self.assertFalse(any('Exact source, seeded IDs' in e for e in errors))
 
-    def test_header_scope_stays_profile_specific_for_effects_requests_and_raw_banks(self):
+    @mock.patch.object(adapter, 'MODS', P4_FREE_MODS)
+    def test_selected_and_restoration_profiles_agree_on_p4_free_cancellation(self):
         cases = ['worn-bag.header-cancel', 'worn-bag.reader-child-cancel',
                  'world.header-cancel', 'world.reader-child-cancel']
         for kind in ('sp', 'mp'):
@@ -409,13 +417,40 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
                         self.assertEqual(a.verify(root, selection, {})['issues'], [], (kind, mode, restoration))
                     row = self.request_evidence('world.header-cancel', kind, mode, restoration=restoration)[0]
                     self.assertEqual(row['client']['books']['front']['container'],
-                                     'root' if restoration and mode == 'toolkit' else 'world')
+                                     'root' if mode == 'toolkit' else 'world')
                     request = next(r for r in row['records'] if r['role'] == 'return')
                     submitted = any(v['observation'] is not False for v in request['requestStates'])
-                    self.assertIs(submitted, kind == 'mp' and mode == 'toolkit' and not restoration)
+                    self.assertFalse(submitted)
 
-    def test_selected_header_keeps_historical_original_and_fresh_return_distinction(self):
+    @mock.patch.object(adapter, 'MODS', P4_FREE_MODS)
+    def test_selected_cancellation_requires_loan_evidence_alongside_timing(self):
+        for case in ('world.header-cancel', 'world.header-cancel-capacity-lost', 'worn-bag.reader-child-cancel'):
+            evidence = self.evidence(case)
+            row = evidence[0]
+            self.assertEqual(self.check(evidence), [])
+            self.assertIsInstance(row['performance'], dict)
+            self.assertIs(row['blockedReturn'], False)
+            for change in (lambda r: r.pop('restoration'),
+                           lambda r: r['restoration']['samples'][0].update(selected=True),
+                           lambda r: r['restoration']['samples'][1].update(itemId=-1),
+                           lambda r: r['restoration']['samples'][-1].update(state='waived')):
+                changed = copy.deepcopy(evidence)
+                change(changed[0])
+                self.assertTrue(self.check(changed), case)
+        selection, client, server = self.log_bank(cases=['world.header-cancel'])
+        sample = next(line for line in client.splitlines() if adapter.PREFIX + 'RESTORATION ' in line)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'server-launch.log').write_text(server)
+            (root / 'client1-launch.log').write_text(client.replace(sample, '', 1))
+            self.assertTrue(any('Raw restoration receipts' in issue for issue in a.verify(root, selection, {})['issues']))
+
+    @mock.patch.object(adapter, 'MODS', WITH_P4_MODS)
+    def test_p4_header_keeps_historical_original_and_fresh_return_distinction(self):
         for kind in ('sp', 'mp'):
+            request = self.request_evidence('worn-bag.header-cancel', kind)[0]
+            returned = next(r for r in request['records'] if r['role'] == 'return')
+            self.assertIs(any(v['observation'] is not False for v in returned['requestStates']), kind == 'mp')
             evidence = self.evidence('worn-bag.header-cancel', kind)
             row = evidence[0]
             original = next(r for r in row['records'] if r['role'] == 'return')
@@ -457,8 +492,8 @@ os.exit(0)
         subprocess.run([lua, '-e', OFFLINE_FIXTURE_EVENTS + source, '--', 'unused',
                         str(ROOT / 'tests/native_queue/book-controls/shared/QueueBookControls.lua')], check=True)
         client = (ROOT / 'tests/native_queue/book-controls/client/ZZBookControls.lua').read_text()
-        self.assertIn('F.expected(state,boundary,native,restorationProfile)', client)
-        self.assertIn('return restorationProfile and not native', client)
+        self.assertIn('F.expected(state,boundary,native,nativeReturns)', client)
+        self.assertIn('return nativeReturns and not native', client)
 
     def test_header_and_reader_child_cancel_preserve_distinct_native_return_scope(self):
         for kind in ('sp', 'mp'):
@@ -524,6 +559,7 @@ os.exit(0)
                     evidence = self.evidence(case); mutate(evidence[0]); self.assertTrue(self.check(evidence))
         self.assertNotIn('root.return-child-cancel', adapter.CASES)
 
+    @mock.patch.object(adapter, 'MODS', WITH_P4_MODS)
     def test_capacity_loss_requires_exact_retained_debt_and_real_idle_keep(self):
         mutations = {
             'capacity not lost': lambda r: r['capacity'].update(after=40),
@@ -1226,12 +1262,13 @@ os.exit(0)
                     self.assertEqual(self.check(evidence, kind, mode), [])
                     self.assertIs(evidence[1]['baseline']['books']['front']['favorite'], a.favorite_case(case))
                     if case in adapter.FAVORITE_CASES:
-                        self.assertEqual(evidence[0]['client']['books']['front']['container'], 'root' if kind == 'sp' else 'world')
-                        self.assertIsInstance(evidence[0]['blockedReturn'], dict if kind == 'sp' and mode == 'toolkit' else bool)
+                        retired = mode == 'toolkit' and case == 'world.header-cancel-favorite' and 'P4TidyUpMeister' not in adapter.MODS
+                        self.assertEqual(evidence[0]['client']['books']['front']['container'], 'root' if kind == 'sp' or retired else 'world')
+                        self.assertIsInstance(evidence[0]['blockedReturn'], dict if kind == 'sp' and mode == 'toolkit' and not retired else bool)
         for case in ('world.header-cancel', 'world.header-cancel-capacity-lost'):
             evidence=self.evidence(case);evidence[1]['baseline']['books']['front']['favorite']=True
             self.assertTrue(self.check(evidence))
-        evidence=self.evidence('world.header-cancel-favorite','sp');evidence[0]['blockedReturn']['reason']='admission'
+        evidence=self.evidence('world.move-volume-favorite','sp');evidence[0]['blockedReturn']['reason']='admission'
         self.assertTrue(self.check(evidence,'sp'))
         evidence=self.evidence('world.move-volume-favorite','sp')
         for record in evidence[0]['records']:
@@ -1448,6 +1485,7 @@ os.exit(0)
             for field in ('duration','durationAfter','effectiveDuration'):changed['records'][0][field]={'__queueNonfiniteNumber':token}
             self.assertEqual(a._nonfinite_case_errors(changed,ids,True),[])
 
+    @mock.patch.object(adapter, 'MODS', WITH_P4_MODS)
     def test_tagged_duration_never_qualifies_started_transfer_or_performance(self):
         evidence=self.evidence('worn-bag.header-cancel-capacity-lost','sp')
         row=evidence[0];returned=copy.deepcopy(next(record for record in row['records']if record['role']=='return'))
@@ -1472,7 +1510,7 @@ os.exit(0)
         selection = self.selection(); selection['options']['world_template'] = 'fixture'
         with self.assertRaises(ValueError): adapter.validate(selection)
 
-    def add_restoration(self, evidence, mode='toolkit'):
+    def add_restoration(self, evidence, mode='toolkit', keep_timing=False):
         row, ids, _, _, admissions = evidence[:5]
         enabled = mode == 'toolkit'
         points = [('admission', 'prepare'), ('boundary', 'active')]
@@ -1481,7 +1519,7 @@ os.exit(0)
         if enabled and lost and not retired: points.append(('blocked', 'active'))
         kept = lost or a.base_control(ids['control']) == 'return-child-cancel'
         points.append(('final', 'active' if retired else 'waived' if kept else 'completed'))
-        row['performance'] = False
+        if not keep_timing: row['performance'] = False
         row['restoration'] = dict(provider='native-returns', samples=[
             dict(case=row['id'], point=point, loaded=False, selected=False, itemId=ids['front']['id'],
                  itemType=ids['front']['type'], state=state if enabled else False,
@@ -1765,7 +1803,8 @@ os.exit(0)
         evidence = self.evidence(case, kind, mode, restoration=restoration)
         row, ids = evidence[:2]
         source, name = case.split('.', 1)
-        negative = mode == 'native' or kind != 'mp' or source == 'root' or a.base_control(name) == 'return-child-cancel' or restoration and a.base_control(name) == 'header-cancel' or a.capacity_case(name)
+        retired = (restoration or 'P4TidyUpMeister' not in adapter.MODS) and mode == 'toolkit' and a.base_control(name) == 'header-cancel'
+        negative = mode == 'native' or kind != 'mp' or source == 'root' or a.base_control(name) == 'return-child-cancel' or retired or a.capacity_case(name)
         targets = [r for r in row['records'] if r['role'] == ('front' if source == 'root' else 'return')]
         for record in targets:
             def sample(point, at, observation=False, current=False, transaction=0, allocated=False):
@@ -1782,7 +1821,7 @@ os.exit(0)
                 state['paired']=True
                 record['requestStates'].append(sample('perform-finish',4,state,False,0,True))
             record['requestStates'].append(sample('terminal',5))
-        if kind=='mp' and a.capacity_case(name) and not (restoration and mode=='toolkit' and a.base_control(name)=='header-cancel'):
+        if kind=='mp' and a.capacity_case(name) and not retired:
             record=next(r for r in row['records'] if r['role']=='return')
             if mode=='native':
                 record.update(started=True,startedAt=17,allocatedAt=16,nativeRef='java:7',transaction=7,transactionDone=False,transactionRejected=True)
@@ -1809,7 +1848,7 @@ os.exit(0)
         with self.assertRaises(ValueError):adapter.validate(selection)
 
     def test_native_request_pairing_can_describe_a_rejected_stop_without_success(self):
-        evidence=self.request_evidence('worn-bag.header-cancel-capacity-lost');row,ids=evidence[:2]
+        evidence=self.request_evidence('worn-bag.move-volume-capacity-lost');row,ids=evidence[:2]
         record=next(r for r in row['records']if r['role']=='return'and r['started'])
         state=dict(phase='submitted',boundary='start',sourceExact=True,ambiguous=False,paired=False,
             nativeHandle=True,currentHandle=True,wireAmbiguous=False,transaction=record['transaction'],id=ids['front']['id'],fullType=ids['front']['type'])
@@ -1826,6 +1865,7 @@ os.exit(0)
             changed=copy.deepcopy(row);mutate(changed)
             self.assertTrue(a.native_request_errors(changed,changed['id'],selection,ids))
 
+    @mock.patch.object(adapter, 'MODS', WITH_P4_MODS)
     def test_native_transfer_rejection_requires_live_paired_stop_evidence(self):
         for mode in ('toolkit','native'):
             selection=self.selection(mode=mode);selection['options']['require_native_requests']=True
@@ -1859,6 +1899,7 @@ os.exit(0)
         row,ids=self.request_evidence(adapter.CAPACITY_CASES[0],kind='sp')[:2]
         self.assertEqual(a.native_transfer_stop_errors(row,row['id'],selection,ids),[])
 
+    @mock.patch.object(adapter, 'MODS', WITH_P4_MODS)
     def test_native_transfer_rejection_stays_strict_without_request_diagnostics(self):
         for mode in ('native', 'toolkit'):
             selection = self.selection(mode=mode)
@@ -2309,7 +2350,7 @@ for _,source in ipairs({'root','worn-bag','world'})do
   ids={baseline={},pen={id=3},front={id=1},source=source,targetVolume=.25}
   state.front.getID=function()return 1 end
   local q={queue={}};queue=function()return q end
-  deviceOnly=function()return device end
+  deviceOnly=function()return device end;control=function()return 'move-volume' end
   F={snapshot=function()return{}end,same=function()return true end};authorityBaseline={};now=function()return 1 end
   CharacterTrait={DISORGANIZED={},ILLITERATE={}}
   local reads,equips,volumes=0,0,0
@@ -2933,6 +2974,7 @@ os.exit(0)
             row, spec, baseline, final, admissions, boundaries, drains, acks = evidence
             if restoration:
                 self.add_restoration(evidence, mode)
+            if row.get('restoration'):
                 client.extend(raw('RESTORATION', sample) for sample in row['restoration']['samples'])
             authority = server if kind == 'mp' else client
             client.append(raw('CLIENT_PLACEMENT',dict(case=case,proof=row['clientPlacement'])))
