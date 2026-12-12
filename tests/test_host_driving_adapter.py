@@ -51,6 +51,47 @@ class HostDrivingTests(unittest.TestCase):
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
         self.assertEqual(self.verify()['issues'],[])
+    def test_lighting_observer_is_opt_in(self):
+        self.selection['options']['lighting_probe'] = 'false'
+        with self.assertRaisesRegex(ValueError, 'boolean'):
+            adapter.validate(self.selection)
+        self.selection['options']['lighting_probe'] = True
+        self.assertTrue(any('lighting probe' in i for i in self.verify()['issues']))
+
+    def test_lighting_requires_complete_paired_observations(self):
+        log = ('[HOST_DRIVE] LIGHTING rows=2 eligible=2 events=8 observer_ns=14 limitedRows=0 '
+               'errors=0 orphaned=0 visibleHooks=2 classHooks=2 floorHooks=2 drawHooks=2\n')
+        cache = self.root / 'client1'
+        (cache / 'host-stages-client.csv').write_text(
+            'stage,dirty_mask,chunk_x,chunk_y,level,fbo_bottom,fbo_top,start_ns,end_ns,cpu_ns\n'
+            'bake,33,1,2,0,0,0,100,200,40\nbake,32,1,2,0,0,0,1100,1200,40\n'
+            'bake,32,1,2,0,0,0,2100,2200,42\n')
+        row = dict(frame=22, player=0, zoom_bits=1075838976, chunk_identity=45, loaded_frame=0,
+                   bake_token=2, flags=1, observer_ns=7, chunk_x=1, chunk_y=2,
+                   level=0, fbo_bottom=0, fbo_top=0)
+        for key in ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile'):
+            row.update({key + suffix: 1 for suffix in ('_count', '_a', '_b')})
+
+        def observe(**changes):
+            with (cache / 'host-lighting-client.csv').open('w', newline='') as stream:
+                writer = csv.DictWriter(stream, row.keys())
+                writer.writeheader()
+                writer.writerow(row)
+                writer.writerow({**row, 'bake_token': 3, 'frame': 23, **changes})
+            return adapter._lighting(cache, log)
+
+        comparison = observe()['comparison']
+        self.assertEqual((comparison['pairs'], comparison['matched'], comparison['matched_bake_cpu_ns']), (1, 1, 42))
+        self.assertEqual(observe(visible_a=2)['comparison']['visibility_changes'], 1)
+        self.assertEqual(observe(class_result_b=2)['comparison']['classification_changes_on_same_inputs'], 1)
+        for change in (dict(loaded_frame=12), dict(chunk_identity=46), dict(zoom_bits=1)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'No comparable'):
+                observe(**change)
+        for change in (dict(bake_token=1), dict(flags=5), dict(observer_ns=6), dict(chunk_identity=''),
+                       dict(class_objects_count=2), dict(floor_tile_count=0), dict(level=1)):
+            with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
+                observe(**change)
+
     def test_inactive_callback_hook_fails(self):
         path = self.root / 'client1-launch.log'
         path.write_text(path.read_text().replace('observed=123', 'observed=0'))

@@ -31,7 +31,39 @@ python3 tests/chunk_integration/fridge_cache/run.py \
   --output "$PZ_FRIDGE_RESULTS"
 ```
 
-Add `--measure` to run five alternating baseline/candidate JVM pairs. The timing
+For a long out-and-back memory check, first run the command above with
+`--candidate skip-empty`, then use the two generated source directories.
+
+```sh
+python3 tests/chunk_integration/fridge_cache/retained.py \
+  --game "$PZ_GAME" --jdk "$JAVA_HOME" --stock "$PZ_FRIDGE_RESULTS/stock" \
+  --candidate "$PZ_FRIDGE_RESULTS/candidate" --output "$PZ_FRIDGE_MEMORY"
+```
+
+This separate headless JVM experiment checks visit order and known-empty
+membership on the return trips, including newly available squares. The agent
+measures the graph reachable from the cache. Some leaves may have other owners.
+Do not interpret the graph as exclusive retained heap or per-sweep allocation.
+
+To reproduce the menu Host experiment from a validated native queue pack
+lock, use the same game and stock source as the headless check.
+
+```sh
+python3 tests/chunk_integration/fridge_cache/stage_pack.py \
+  --game "$PZ_GAME" --lock "$PZ_PACK_LOCK" --check "$PZ_FRIDGE_RESULTS" \
+  --output "$PZ_FRIDGE_PACK"
+```
+
+Use the original lock and then `$PZ_FRIDGE_PACK/locked.json` with the native
+queue's one-client menu Host, `--suite fridge-sweep --cases cooler`. The new
+lock is published only after verifying that exactly the pinned client sweep
+changed in a private mod copy. The fixture checks the automatic poll, lamp,
+overlay, container temperature and synchronized toggles on an empty cooler
+outside the initial scan radius. It uses controlled repositioning and overlay
+loss. It does not measure food ageing or pixels. Use the independent
+`vehicle-diagnostics` case `driving-muldraugh` for actual moving workloads.
+
+Add `--measure` to `run.py` to run five alternating baseline/candidate JVM pairs. The timing
 phase acquires the existing exclusive resource admission slot, with bounded wait;
 on macOS run outside the sandbox for ordinary host inspection. Each JVM has a
 256 MiB heap, runs one measurement thread, and opens no window. Defaults are
