@@ -2,8 +2,6 @@
 import copy
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import unittest
 
@@ -110,11 +108,12 @@ class HutchRestorationReceipts(unittest.TestCase):
         self.assertTrue(hutch.seed_errors(ids))
 
     def test_scoped_sp_endpoint_proof_and_manual_cancellation(self):
-        lua = shutil.which('luajit') or shutil.which('lua')
-        if not lua:
-            self.skipTest('Lua interpreter unavailable')
+        from lupa.lua51 import LuaRuntime
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().clientRoot = str(ROOT / 'PZSurvivorToolkit/42/media/lua/client')
         code = r'''
-local file=arg[1]
+package.path=clientRoot..'/?.lua;'..package.path
+local file=clientRoot..'/PZSurvivorToolkit/ActionQueueHutchRestoration.lua'
 local function scenario(kind,manual,host)
  local captured,target,action,earned
  local waterAmount=kind=='short'and .01 or .1
@@ -174,6 +173,32 @@ local function scenario(kind,manual,host)
  local module=dofile(file);module.install()
  ISHutchUI.onCleanFloor(setmetatable({chr=p,hutch=hutch},ISHutchUI))
  assert(captured and action,'binding absent')
+ if kind=='identity' then
+  local bag,policy={},PZSurvivorToolkit.ActionQueuePolicy
+  policy.isOrdinaryTransfer=function(a)return not a.custom end
+  policy.isCarriedContainer=function(src,actor)return src==bag and actor==p end
+  local fetch={Type='ISInventoryTransferAction',item=mop,srcContainer=bag,destContainer=inv}
+  local function accepts()return captured.preparation(fetch,target)=='gear'end
+  assert(accepts())
+  fetch.srcContainer={};assert(not accepts(),'foreign source admitted');fetch.srcContainer=bag
+  fetch.destContainer=bag;assert(not accepts(),'non-root destination admitted');fetch.destContainer=inv
+  fetch.custom=true;assert(not accepts(),'custom transfer admitted');fetch.custom=nil
+  local equip={Type='ISEquipWeaponAction',item=mop,primary=true}
+  assert(captured.preparation(equip,target)=='gear')
+  for _,flag in ipairs({'twoHands','fromHotbar','alwaysTurnOn'})do
+   equip[flag]=true;assert(not captured.preparation(equip,target),flag);equip[flag]=nil
+  end
+  -- Inventory, hand and action now agree on another instance of the same item.
+  mop=setmetatable({},{__index=mop})
+  fetch.item,action.mop=mop,mop
+  assert(accepts()==host and (captured.observeStarted(action,target)~=nil)==host,'replica identity')
+  mop.getContainer=function()return bag end
+  assert(not captured.observeStarted(action,target),'nested item treated as root')
+  mop.getContainer=nil
+  mop.getFullType=function()return 'Base.Other'end
+  assert(not accepts() and not captured.observeStarted(action,target),'same ID with different type admitted')
+  return
+ end
  action.snapshot=captured.observeStarted(action,target)
  local native={getTable=function()return action end,isStarted=function()return true end};action.action=native;action:start()
  if host then
@@ -189,11 +214,10 @@ local function scenario(kind,manual,host)
  if manual=='after'then action:forceStop();assert(not earned,'manual final-boundary stop earned');return end
  action:stop();assert(earned,'native last-debit invalid stop did not earn')
 end
+scenario('identity',nil,false);scenario('identity',nil,true)
 scenario('normal');scenario('cleaner');scenario('short');scenario('normal','early');scenario('normal','after');scenario('normal',nil,true)
 '''
-        result = subprocess.run([lua, '-', str(ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueHutchRestoration.lua')],
-                                input=code, text=True, capture_output=True)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        lua.execute(code)
 
 
 @unittest.skipUnless(os.environ.get('PZ_GAME'), 'Set PZ_GAME for the installed-source queue regression')

@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.133
+
+- Animal care, hutch cleaning, luring and butchering now share the checks that identify the selected item and its queued pickup and equip steps. Each action keeps its existing rules for earning a return.
+
 ### 0.2.132
 
 - Block moving or cancelling a queued equipment request when its pickup records conflict. This prevents a cancelled request from leaving the item reserved and blocking a retry.

@@ -1,33 +1,19 @@
 -- The stock UI selects supplies; the native body owns dirt and fluid debits.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueAnimalPreparation'
+local reference,root=Preparation.reference,Preparation.root
+local classify,matches=Preparation.classify,Preparation.matches
 local Hutch={}
 local installed
 local running,stops={},{}
 local methods={'new','isValid','waitToStart','clean','update','start','stop','perform','complete','animEvent','serverStart','getDuration'}
 local function usableMop(item) return not item:isBroken() end
-local function same(item,saved)
-    return item and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (isClient() or item==saved.item)
-end
-local function root(target)
-    local item=target.inventory:getItemById(target.input.id)
-    if same(item,target.input) and item:getContainer()==target.inventory then return item end
-end
 local function matchesBody(action,target)
-    return action.character==target.actor and action.hutch==target.object and same(action.mop,target.input)
+    return action.character==target.actor and action.hutch==target.object and matches(action.mop,target.input)
 end
 local function preparation(action,target)
-    local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISWalkToTimedActionF'
-        or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
-    if not same(action.item,target.input) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer==target.inventory and policy.isOrdinaryTransfer(action)
-            and policy.isCarriedContainer(action.srcContainer,target.actor) then return 'gear' end
-    elseif kind=='ISEquipWeaponAction' and action.primary==true and not action.twoHands
-        and not action.fromHotbar and not action.alwaysTurnOn then return 'gear' end
+    return classify(action,target)
 end
 local function observeStarted(action,target)
     local item=root(target)
@@ -177,7 +163,7 @@ function Hutch.install()
         local mop=inventory:getFirstTagEvalRecurse(ItemTag.CLEAN_STAINS,usableMop)
         if not mop then return callback(ui,...)end
         local target={actor=actor,inventory=inventory,object=ui.hutch,effect='hutch',
-            input={item=mop,id=mop:getID(),kind=mop:getFullType()}}
+            input=reference(mop)}
         return scrap.animalCare(callback,actor,target,binding,ui,...)
     end
     -- Only SP uses a Lua stop witness. Host success comes from its exact

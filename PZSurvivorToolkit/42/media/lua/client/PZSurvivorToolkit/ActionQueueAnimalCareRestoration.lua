@@ -2,6 +2,9 @@
 -- yield and stress response. Only earned tool/container preparation is returned.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueAnimalPreparation'
+local reference,root=Preparation.reference,Preparation.root
+local classify,matches=Preparation.classify,Preparation.matches
 local Care={}
 Toolkit.ActionQueueAnimalCareRestoration=Care
 local bindings={}
@@ -18,33 +21,15 @@ local profiles={
     create={body='ISPickupDung',field='item',effect='dung',hash=4224934822,
         methods={'new','isValid','update','start','stop','perform','complete','getDuration','pickUpDung'}},
 }
-local function same(item,saved)
-    return item and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (isClient() or item==saved.item)
-end
-local function choose(target,item)
-    return same(item,target.input)
-end
-local function root(target)
-    local item=target.inventory:getItemById(target.input.id)
-    if same(item,target.input) and item:getContainer()==target.inventory then return item end
+local function careGrip(action,target)
+    return (action.twoHands==true)==(target.effect=='dung')
 end
 local function preparation(action,target)
-    local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISWalkToTimedActionF'
-        or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
-    if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' or not choose(target,action.item) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer~=target.inventory or not policy.isOrdinaryTransfer(action)
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif action.primary~=true or (action.twoHands==true)~=(target.effect=='dung')
-        or action.fromHotbar or action.alwaysTurnOn then return end
-    return 'gear'
+    return classify(action,target,careGrip)
 end
 local function matchesBody(action,target)
     local profile=target.profile
-    if action.character~=target.actor or not choose(target,action[profile.field]) then return false end
+    if action.character~=target.actor or not matches(action[profile.field],target.input) then return false end
     if target.effect=='dung' then return action.sq==target.square and action.radius==target.radius end
     return action.animal==target.object
 end
@@ -226,7 +211,7 @@ local function dispatch(binding,actor,object,item,square,radius,...)
     if not scrap or not scrap.animalCare or not actor or not object or not item or not binding.current()
         or not Toolkit.Settings.automaticRestoration(actor) then return binding.callback(...) end
     local target={actor=actor,inventory=actor:getInventory(),object=object,square=square,radius=radius,
-        input={item=item,id=item:getID(),kind=item:getFullType()},effect=binding.effect,profile=binding.profile}
+        input=reference(item),effect=binding.effect,profile=binding.profile}
     return scrap.animalCare(binding.callback,actor,target,binding,...)
 end
 local function bind(owner,key,source)

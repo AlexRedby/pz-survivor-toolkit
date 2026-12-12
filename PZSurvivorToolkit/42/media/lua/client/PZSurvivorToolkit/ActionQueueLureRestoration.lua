@@ -2,34 +2,20 @@
 -- earned by its natural successful end; interrupted bait stays where it is.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueAnimalPreparation'
+local reference,root=Preparation.reference,Preparation.root
+local classify,matches=Preparation.classify,Preparation.matches
 local Lure={}
 Toolkit.ActionQueueLureRestoration=Lure
 local installed
 local running,stops={},{}
 local methods={'new','isValid','waitToStart','update','luredAnimal','start','stopSound','stop',
     'perform','serverStop','complete','animEvent','serverStart','getDuration','forceStop'}
-local function same(item,input)
-    return item and item:getID()==input.id and item:getFullType()==input.kind
-        and (isClient() or item==input.item)
-end
-local function root(target)
-    local item=target.inventory:getItemById(target.input.id)
-    if same(item,target.input) and item:getContainer()==target.inventory then return item end
-end
 local function matchesBody(action,target)
-    return action.character==target.actor and action.animal==target.object and same(action.item,target.input)
+    return action.character==target.actor and action.animal==target.object and matches(action.item,target.input)
 end
 local function preparation(action,target)
-    local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISWalkToTimedActionF'
-        or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
-    if not same(action.item,target.input) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer==target.inventory and policy.isOrdinaryTransfer(action)
-            and policy.isCarriedContainer(action.srcContainer,target.actor) then return 'gear' end
-    elseif kind=='ISEquipWeaponAction' and action.primary==true and not action.twoHands
-        and not action.fromHotbar and not action.alwaysTurnOn then return 'gear' end
+    return classify(action,target)
 end
 local function resource(item)
     local fluid=item:getFluidContainer()
@@ -199,7 +185,7 @@ function Lure.install()
         if not actor or not animal or not item or not scrap or not scrap.animalCare
             or not binding.current() or not Toolkit.Settings.automaticRestoration(actor) then return callback(animal,actor,item,...)end
         local target={actor=actor,inventory=actor:getInventory(),object=animal,effect='lure',
-            input={item=item,id=item:getID(),kind=item:getFullType()}}
+            input=reference(item)}
         return scrap.animalCare(callback,actor,target,binding,animal,actor,item,...)
     end
     local undo=not isClient() and not isServer() and boundary(binding)

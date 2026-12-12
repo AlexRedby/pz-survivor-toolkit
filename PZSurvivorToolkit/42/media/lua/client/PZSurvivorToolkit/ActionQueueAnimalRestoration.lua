@@ -2,6 +2,9 @@
 -- their yields, duration and cancellation; Settlement owns earned restoration.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueAnimalPreparation'
+local reference,root=Preparation.reference,Preparation.root
+local classify,inRoot=Preparation.classify,Preparation.inRoot
 local Animal={}
 Toolkit.ActionQueueAnimalRestoration=Animal
 local bindings={}
@@ -14,34 +17,17 @@ local profiles={
     onBleedAnimal={'ISCutAnimalOnHook',2667481974,'bleed'},
     onSelectBucketForBlood={'ISGatherBloodFromAnimal',2837740087,'gather'},
 }
-local function same(item,saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (isClient() or item==saved.item)
-end
-local function root(target)
-    local saved=target.input
-    local item=target.inventory:getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==target.inventory then return item end
-end
 local function selectedVessel(target)
-    local saved=target.vessel
-    local item=saved and target.inventory:getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==target.inventory then return item end
+    return inRoot(target.inventory,target.vessel)
 end
 local function preparation(action,target)
     local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
+    if kind=='ISWalkToTimedActionF' then return end
     if target.effect=='gather' and kind=='ISCutAnimalOnHook' and action.character==target.actor
         and action.body==target.object and action.hook==target.hook and action.luaHook==target.ui
         and action.bucket==selectedVessel(target) and action.bucket and getmetatable(action)==ISCutAnimalOnHook
         and not action.onStartFunc and not action.onCancelFunc and not action.onCompleteFunc then return 'ignore' end
-    if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' or not same(action.item,target.input) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer~=target.inventory or not policy.isOrdinaryTransfer(action)
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif action.primary~=true or action.twoHands or action.fromHotbar or action.alwaysTurnOn then return end
-    return 'gear'
+    return classify(action,target)
 end
 local function matchesBody(action,target)
     return action.character==target.actor and action.body==target.object
@@ -121,12 +107,12 @@ local function invoke(binding,actor,body,knife,ui,...)
     local square=ui and ui.hook and ui.hook:getSquare() or body:getSquare()
     if not square then return binding.callback(...) end
     local target={actor=actor,inventory=actor:getInventory(),object=body,square=square,
-        input={item=knife,id=knife:getID(),kind=knife:getFullType()},effect=binding.effect,
+        input=reference(knife),effect=binding.effect,
         ui=ui,hook=ui and ui.hook}
     if binding.effect=='gather' then
         local _,vessel=...
         if not vessel or vessel:getContainer()~=target.inventory then return binding.callback(...) end
-        target.vessel={item=vessel,id=vessel:getID(),kind=vessel:getFullType()}
+        target.vessel=reference(vessel)
     end
     return scrap.animal(binding.callback,actor,target,binding,...)
 end
