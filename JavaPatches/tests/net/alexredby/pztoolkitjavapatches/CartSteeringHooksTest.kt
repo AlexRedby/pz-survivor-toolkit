@@ -2961,11 +2961,43 @@ object CartSteeringHooksTest {
             CartSteeringHooks.wheelPhase(continuityPlayer, wheelSlot, wheelPose) == followed,
             "repeated render spun wheel twice",
         )
+        // A simulation step can cover two sequential render slots after setdown cancellation.
+        val steering = states[continuityPlayer]
+        field(steering, "wheelPhase").setDouble(steering, -.06 / CartWheelSpin.WORLD_RADIUS)
+        val accepted = CartSteeringHooks.wheelPhase(continuityPlayer)
+        for (y in floatArrayOf(-.05f, -.05f, -.08f)) {
+            wheelSlot.y = y
+            val drawn = CartSteeringHooks.wheelPhase(continuityPlayer, wheelSlot, wheelPose)
+            check(
+                Math.abs(drawn - (.8 + y / CartWheelSpin.WORLD_RADIUS)) < 1e-6,
+                "wheel must follow each rendered axle position without jumping ahead or freezing",
+            )
+            check(
+                CartSteeringHooks.wheelPhase(continuityPlayer) == accepted,
+                "rendering changed accepted steering travel",
+            )
+        }
+        check(
+            Math.abs(CartWheelSpin.itemPhase(continuityCart) - accepted) < 1e-6,
+            "rendered phase did not catch up for the next handoff",
+        )
         CartSteeringHooks.reset(continuityPlayer)
         CartSteeringHooks.heading(continuityPlayer)
         check(
-            Math.abs(CartSteeringHooks.wheelPhase(continuityPlayer) - expected) < 1e-6,
+            Math.abs(CartSteeringHooks.wheelPhase(continuityPlayer) - accepted) < 1e-6,
             "state reset discarded rendered item phase",
+        )
+        // A newly equipped cart can be drawn before its first steering update.
+        val nextCart = unsafe.allocateInstance(InventoryContainer::class.java) as InventoryContainer
+        type(nextCart, "SaucedWheelbarrow.WheelbarrowWood")
+        nextCart.setContainer(continuityPlayer.inventory)
+        continuityPlayer.primary = nextCart
+        continuityPlayer.secondary = nextCart
+        wheelSlot.y = -.12f
+        check(
+            CartSteeringHooks.wheelPhase(continuityPlayer, wheelSlot, wheelPose).isNaN() &&
+                Math.abs(CartWheelSpin.itemPhase(continuityCart) - accepted) < 1e-6,
+            "a replacement cart advanced the previous item's wheel",
         )
         CartSteeringHooks.reset(continuityPlayer)
         type(cart, "SaucedWheelbarrow.WheelbarrowWood")

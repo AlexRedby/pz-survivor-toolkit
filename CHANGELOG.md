@@ -2306,6 +2306,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.32
+
+- Keep wheelbarrow wheels rolling with the visible cart when movement and rendering fall out of step, including after cancelling a setdown while walking.
+
 ### 0.2.31
 
 - Refresh the verified queue policy fingerprint for Toolkit 0.2.129 so the Java binding checks remain available.

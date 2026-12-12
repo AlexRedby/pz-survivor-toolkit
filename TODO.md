@@ -1,9 +1,5 @@
 # Toolkit maintenance plan
 
-## Follow-up checks
-
-- [ ] In the [shared game campaign](#shared-in-game-verification-campaign), qualify uninterrupted sampling across the full SP cart `interruption-matrix` run. Check the settled drop tail of `male-full-drop-contact-cancel`. Keep the original sampling limits and the full-run requirement.
-
 ## Queue migration
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.

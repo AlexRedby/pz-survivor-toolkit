@@ -420,25 +420,19 @@ internal object CartSteeringHooks {
         slot: zombie.core.skinnedmodel.model.ModelSlotRenderData?,
         cart: org.joml.Matrix4f?,
     ): Double {
-        val state = states[player]
-        if (state != null && state.path && enabled(player)) {
-            val frame = slot ?: throw NullPointerException()
-            return CartWheelSpin.follow(state.cart, frame.x, frame.y, frame.animPlayerAngle, cart)
-        }
-        var phase = wheelPhase(player)
-        if (state == null || !phase.isFinite()) return phase
-        if (!state.wheelRendered) {
-            val frame = slot ?: throw NullPointerException()
-            val followed =
-                CartWheelSpin.follow(state.cart, frame.x, frame.y, frame.animPlayerAngle, cart)
-            if (!followed.isFinite()) return Double.NaN
+        val state = states[player] ?: return Double.NaN
+        if (!enabled(player) || state.cart !== player?.getPrimaryHandItem()) return Double.NaN
+        val frame = slot ?: throw NullPointerException()
+        // Steering can already be a step ahead of this render slot. Roll the visible wheel
+        // from the actual axle pose, retaining the simulation offset from the first handoff.
+        val followed = CartWheelSpin.follow(state.cart, frame.x, frame.y, frame.animPlayerAngle, cart)
+        if (!state.path && !state.wheelRendered && followed.isFinite()) {
+            val phase = wheelPhase(player)
+            if (!phase.isFinite()) return Double.NaN
             state.wheelOrigin += Math.IEEEremainder(followed - phase, Math.PI * 2)
             state.wheelRendered = true
-            phase = followed
         }
-        val frame = slot ?: throw NullPointerException()
-        CartWheelSpin.record(state.cart, frame.x, frame.y, frame.animPlayerAngle, cart, phase)
-        return phase
+        return followed
     }
 
     @JvmStatic
