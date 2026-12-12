@@ -79,6 +79,11 @@ def validate(selection):
     if type(active) is not bool:
         raise ValueError('active_edit_observation must be boolean')
     cases = selected_cases(selection)
+    frames = selection.get('options', {}).get('panel_frames', False)
+    if type(frames) is not bool or frames and (
+            provider != 'selected' or selection.get('mode') != 'toolkit' or cases != ['world.move-volume']
+            or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts') or active):
+        raise ValueError('panel_frames requires precise_timing and the selected Toolkit world.move-volume case alone')
     if provider == 'native-returns' and any(case not in RESTORATION_CASES for case in cases):
         raise ValueError('native-returns requires the ordered carried/shelf-book restoration cases')
     mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
@@ -106,12 +111,16 @@ def sources(project, selection):
             code / 'shared/PZSurvivorToolkit/SourceProof.lua']
 
 
-def _stop_probe(project, output, game, jdk):
+def _stop_probe(project, output, game, jdk, *, frames=False):
+    source = Path(project) / 'tests/native_queue/book-controls/java'
+    inputs = [source / 'Main.java']
+    if frames:
+        inputs.append(source / 'FrameProbe.java')
     classes = Path(output) / 'book-stop-probe/classes'
     classes.mkdir(parents=True)
     classpath = os.pathsep.join(str(Path(game) / name) for name in ('projectzomboid.jar', 'ZombieBuddy.jar'))
     preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp', classpath, '-d', str(classes),
-                    str(Path(project) / 'tests/native_queue/book-controls/java/Main.java')],
+                    *map(str, inputs)],
                    check=True, capture_output=True, text=True, timeout=60)
     compiled = sorted(classes.rglob('*.class'))
     if not compiled:
@@ -126,7 +135,8 @@ def _stop_probe(project, output, game, jdk):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     root = Path(project) / 'tests/native_queue'
-    probe = _stop_probe(project, output, game, jdk)
+    frames = selection['options'].get('panel_frames', False)
+    probe = _stop_probe(project, output, game, jdk, frames=frames)
     runtime.setdefault('fixture', {}).setdefault('mods', []).append('BookControlsStopProbe')
     for role in runtime['roles'].values():
         layer = Path(role['cache']) / 'mods/BookControlsStopProbe/42'
@@ -146,7 +156,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
-        failure_markers=['[QUEUE_TEST] FAIL book-controls'], sandbox={'Zombies': 6, 'MinutesPerPage': 2.0})
+        failure_markers=['[QUEUE_TEST] FAIL book-controls'], sandbox={'Zombies': 6, 'MinutesPerPage': 6.0 if frames else 2.0})
 
 
 def raw(text, marker):

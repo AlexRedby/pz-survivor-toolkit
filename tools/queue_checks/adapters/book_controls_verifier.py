@@ -4,11 +4,12 @@ import json
 import math
 from pathlib import Path
 import re
+from statistics import median
 
 from .. import report
 from ..placement import validate as validate_placement
 from .book_controls import (
-    ACTIVE_EDIT_CASES, CAPACITY_CASES, DEVICE_ONLY_CASES, FAVORITE_CASES, complete, raw, selected_cases, validate,
+    PREFIX, ACTIVE_EDIT_CASES, CAPACITY_CASES, DEVICE_ONLY_CASES, FAVORITE_CASES, complete, raw, selected_cases, validate,
 )
 from .tv_controls import _number as _base_number
 
@@ -1468,8 +1469,70 @@ def active_edit_errors(value, row, case, selection):
     return errors
 
 
+def panel_frames(text, timing_rows):
+    """Report only frames which actually drew this list, including cache hits."""
+    receipts = raw(text, 'PANEL_FRAMES')
+    if len(receipts) != 1 or len(timing_rows) != 1 or not isinstance(receipts[0], dict):
+        raise ValueError('Missing or duplicate panel frame evidence')
+    receipt = receipts[0]
+    header = dict(case='world.move-volume', source='GameWindow.frameStep', input='fixture-list-coordinates',
+                  timer='System.nanoTime', beforeTimingBank=True, restored=True, queueCount=timing_rows[0]['queueCount'])
+    markers = [text.find(PREFIX + name + ' ') for name in ('ADMISSION', 'PANEL_FRAMES', 'PERFORMANCE', 'BOUNDARY')]
+    if (not _exact({k: v for k, v in receipt.items() if k != 'samples'}, header)
+            or markers[0] < 0 or markers != sorted(markers)):
+        raise ValueError('Panel frame scope, order or queue differs')
+    phases = ('idle', 'cancel', 'drag', 'changing', 'drag', 'cancel', 'idle')
+    samples = receipt.get('samples')
+    if not isinstance(samples, list) or len(samples) != 16 * len(phases):
+        raise ValueError('Incomplete panel frame sequence')
+    previous, hints = 0, {}
+    for i, row in enumerate(samples):
+        phase = phases[i // 16]
+        target = 'equip' if phase == 'changing' and i % 2 == 0 else 'reader' if phase != 'idle' else False
+        if (not isinstance(row, dict) or type(row.get('frame')) is not int or row['frame'] <= previous
+                or row.get('phase') != phase or not _exact(row.get('target'), target)
+                or not all(_number(row.get(k)) and row[k] >= 0 for k in ('previewMs', 'inputMs', 'drawMs', 'frameMs', 'intervalMs'))
+                or not 0 < row['drawMs'] <= row['frameMs'] <= row['intervalMs']
+                or row['inputMs'] + row['drawMs'] > row['frameMs'] + 1e-6 or row['previewMs'] > row['drawMs']):
+            raise ValueError(f'Invalid panel frame or timing at draw {i+1}')
+        previous = row['frame']
+        method = 'cancel' if phase == 'cancel' else 'move'
+        calls = row.get('calls')
+        if (type(calls) is not int or calls not in (0, 1) or not _exact(row.get('method'), method if calls else False)
+                or calls == 0 and (row['previewMs'] != 0 or row.get('reason') is not False)
+                or calls == 1 and (not target or row['previewMs'] <= 0)):
+            raise ValueError(f'Invalid panel preview call at draw {i+1}')
+        if not target:
+            if 'hint' in row:
+                raise ValueError('Idle draw claimed a hint')
+            continue
+        key = method, target
+        if calls:
+            reason = row.get('reason')
+            if reason is not False and (not isinstance(reason, str) or not reason):
+                raise ValueError('Malformed panel preview reason')
+            hints[key] = reason
+        if key not in hints or not _exact(row.get('hint'), hints[key]):
+            raise ValueError('Panel hint has no matching preview')
+
+    summary = {}
+    for phase in dict.fromkeys(phases):
+        draws = [s for s in samples if s['phase'] == phase]
+        calls = [s for s in draws if s['calls']]
+        summary[phase] = dict(draws=len(draws), previewCalls=len(calls),
+                              deniedCalls=sum(s['reason'] is not False for s in calls),
+                              medianPreviewMs=median(s['previewMs'] for s in calls) if calls else None,
+                              medianDrawMs=median(s['drawMs'] for s in draws),
+                              medianFrameMs=median(s['frameMs'] for s in draws),
+                              medianIntervalMs=median(s['intervalMs'] for s in draws))
+    return dict(summary=summary, framesWithoutListDraw=previous - samples[0]['frame'] + 1 - len(samples),
+                scope='main-thread frames drawing the fixture list, including observer overhead',
+                displayLatencyMeasured=False, assessment='not-assessed', receipt=receipt)
+
+
 def verify(root, selection, catalog):
     root = Path(root); issues, outcomes, rows = [], [], []
+    panel = {}
     try:
         validate(selection)
         cases = selected_cases(selection)
@@ -1531,6 +1594,13 @@ def verify(root, selection, catalog):
         if [r.get('case') for r in stop_rows] != expected_stops:
             issues.append('Native stop return receipts missing, duplicated or reordered')
         timing_rows = raw(text, 'PERFORMANCE')
+        if selection.get('options', {}).get('panel_frames'):
+            try:
+                panel['panelFrames'] = panel_frames(text, timing_rows)
+            except (ValueError, KeyError, TypeError) as error:
+                issues.append('Panel frames: ' + str(error))
+        elif raw(text, 'PANEL_FRAMES'):
+            issues.append('Unrequested panel frame evidence')
         if [r.get('case') for r in timing_rows] != ([] if restoration else cases): issues.append('Timing evidence missing, duplicated or reordered')
         debts, failure_uis = raw(text, 'BLOCKED_RETURN'), raw(text, 'FAILURE_UI')
         expected_failures = [case for case in cases if not (native_returns(selection) and base_control(case.split('.', 1)[1]) == 'header-cancel') and (case in CAPACITY_CASES or selection['kind'] == 'sp' and case in FAVORITE_CASES)] if selection['mode'] == 'toolkit' else []
@@ -1587,7 +1657,7 @@ def verify(root, selection, catalog):
         if not complete(selection, 'client1', text): issues.append('Missing unique diagnostic-bank completion')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         issues.append('Book controls verifier ' + type(error).__name__ + ': ' + str(error))
-    return dict(issues=issues, outcomes=outcomes, evidence={'performance': performance_observations(rows),
+    return dict(issues=issues, outcomes=outcomes, evidence={**panel, 'performance': performance_observations(rows),
         'restoration': [r['restoration'] for r in rows if isinstance(r.get('restoration'), dict)],
         'activeEditObservation': [r['activeEditObservation'] for r in rows if isinstance(r.get('activeEditObservation'), dict)], 'limits': [
         'Programmatic real widget hit tests and handlers with an injected drag-threshold state; no physical pointer or rendering claim.',

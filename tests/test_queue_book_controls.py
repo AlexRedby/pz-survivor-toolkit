@@ -887,6 +887,114 @@ os.exit(0)
         cancel.update(decisionStable=True, decisionClass='allowed')
         self.assertEqual(summary()['probe32', 'evaluateCancel']['decisionClass'], 'invalid')
 
+    def test_panel_draw_failure_releases_preview_callbacks_before_reporting(self):
+        lua = shutil.which('luajit')
+        if not lua:
+            self.skipTest('LuaJIT not installed')
+        source = """
+local probe = dofile(arg[1])
+local function noop() end
+local reader = {action={}}
+local queue = {current=reader,queue={reader}}
+local policy = {previewMove=noop,previewCancel=noop}
+local list = {items={{item=reader}}, setYScroll=noop, isVScrollBarVisible=noop, doDrawItem=noop,
+    onMouseMoveOutside=noop, clearGesture=function(self) self.cleared=true end}
+local panel = {list=list, initialise=noop, addToUIManager=noop, update=noop,
+    removeFromUIManager=function(self) self.removed=true end}
+local toolkit = {ActionQueuePanel={new=function() return panel end,drawRow=noop},ActionQueuePolicy=policy}
+bookControlsMarkFrame=function() return 1,0,0,0 end
+local function failedDraw()
+    assert(policy.previewMove~=noop and policy.previewCancel~=noop)
+    error('interrupted draw')
+end
+list.prerender=failedDraw
+local poll=probe.start(toolkit,queue,{getPlayerNum=noop},reader,nil,nil,function() return 1 end)
+list:prerender()
+assert(policy.previewMove==noop and policy.previewCancel==noop)
+local ok,reason=pcall(poll)
+assert(not ok and reason:find('interrupted draw',1,true))
+assert(list.prerender==failedDraw and list.cleared and panel.removed)
+panel.removed=false
+panel.update=function() error('initial projection failed') end
+local started,problem=pcall(probe.start,toolkit,queue,{getPlayerNum=noop},reader)
+assert(not started and problem:find('initial projection failed',1,true) and panel.removed)
+os.exit(0)
+"""
+        fixture = ROOT / 'tests/native_queue/book-controls/client/QueueBookPanelFrames.lua'
+        subprocess.run([lua, '-e', source, '--', 'unused', str(fixture)], check=True)
+
+    def test_panel_frames_require_an_isolated_positive_case(self):
+        selection = self.selection('sp')
+        selection.update(cases=['world.move-volume'])
+        selection['options'].update(precise_timing=True, panel_frames=True)
+        adapter.validate(selection)
+        for key, value in (('panel_frames', 1), ('precise_timing', False), ('profileCounts', True),
+                           ('book_restoration_provider', 'native-returns')):
+            changed = copy.deepcopy(selection)
+            changed['options'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                adapter.validate(changed)
+        for change in (dict(mode='native'), dict(cases=['root.move-volume'])):
+            with self.assertRaises(ValueError):
+                adapter.validate({**selection, **change})
+
+    def test_panel_draws_preserve_frame_gaps_denials_and_cache_hits(self):
+        selection, client, _ = self.log_bank(kind='sp', precise=True, cases=['world.move-volume'])
+        selection['options']['panel_frames'] = True
+        bank, = adapter.raw(client, 'PERFORMANCE')
+        # Reproduce the live boundary order, prior to the warmed real gesture.
+        lines = client.splitlines()
+        timing, = [line for line in lines if line.startswith(adapter.PREFIX + 'PERFORMANCE ')]
+        lines.remove(timing)
+        boundary = next(i for i, line in enumerate(lines) if line.startswith(adapter.PREFIX + 'BOUNDARY '))
+        lines.insert(boundary, timing)
+        client = '\n'.join(lines)
+        frames = dict(case=bank['case'], queueCount=bank['queueCount'], beforeTimingBank=True, restored=True,
+                      source='GameWindow.frameStep', input='fixture-list-coordinates', timer='System.nanoTime', samples=[])
+        for phase in ('idle', 'cancel', 'drag', 'changing', 'drag', 'cancel', 'idle'):
+            for i in range(16):
+                target = 'equip' if phase == 'changing' and i % 2 == 0 else 'reader' if phase != 'idle' else False
+                call = bool(target) and (i == 0 or phase == 'changing')
+                method = 'cancel' if phase == 'cancel' else 'move'
+                sample = dict(frame=len(frames['samples'])*2+1, phase=phase, target=target, calls=int(call),
+                              method=method if call else False, previewMs=2 if call else 0,
+                              reason='protected' if target == 'equip' else False,
+                              inputMs=.25, drawMs=3, frameMs=5, intervalMs=10)
+                if target:
+                    sample['hint'] = sample['reason']
+                frames['samples'].append(sample)
+
+        def insert(value):
+            marker = adapter.PREFIX + 'PERFORMANCE '
+            line = adapter.PREFIX + 'PANEL_FRAMES ' + json.dumps(value)
+            return client.replace(marker, line + '\n' + marker)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'client1-launch.log'
+            log.write_text(insert(frames))
+            result = a.verify(directory, selection, {})
+            self.assertEqual(result['issues'], [])
+            evidence = result['evidence']['panelFrames']
+            self.assertEqual(evidence['framesWithoutListDraw'], len(frames['samples']) - 1)
+            self.assertEqual(evidence['summary']['cancel']['previewCalls'], 2)
+            self.assertEqual(evidence['summary']['changing']['deniedCalls'], 8)
+            self.assertEqual(evidence['summary']['drag']['medianPreviewMs'], 2)
+            self.assertFalse(evidence['displayLatencyMeasured'])
+            selection['options']['panel_frames'] = False
+            self.assertTrue(a.verify(directory, selection, {})['issues'])
+            selection['options']['panel_frames'] = True
+            log.write_text(client)
+            self.assertTrue(a.verify(directory, selection, {})['issues'])
+
+        for change in (lambda r: r.update(restored=False), lambda r: r['samples'].pop(),
+                       lambda r: r['samples'][1].update(frame=1), lambda r: r['samples'][0].update(frameMs=True),
+                       lambda r: r['samples'][16].update(calls=0), lambda r: r['samples'][17].update(hint='wrong'),
+                       lambda r: r['samples'][32].update(previewMs=4), lambda r: r['samples'][48].update(target='reader')):
+            changed = copy.deepcopy(frames)
+            change(changed)
+            with self.assertRaises(ValueError):
+                a.panel_frames(insert(changed), [bank])
+
     def test_precise_scope_and_clock_do_not_qualify_complete_input_latency(self):
         for mode in ('toolkit','native'):
             row=self.precise_evidence(mode=mode)[0]

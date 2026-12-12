@@ -651,9 +651,21 @@ local function performanceAtBoundary()
 end
 local function atBoundary()
  local record=tracks[front]
+ if placementSetup.frames then
+  local receipt=placementSetup.frames()
+  if not receipt then return end
+  placementSetup.frames=nil
+  receipt.case=case()
+  raw('PANEL_FRAMES',receipt)
+  placementSetup.sampled=true
+ end
  if queue().current~=front or not record.started or not record.progress then return end
  local actual=F.snapshot(state)
  if actual.books.front.pages<=ids.front.initial or actual.books.front.pages>=ids.front.total then return end
+ if config.options.panel_frames and not placementSetup.sampled then
+  placementSetup.frames=require('QueueBookPanelFrames').start(T,queue(),state.player,front,volume,equip,timingNow)
+  return
+ end
  local preview
  if not native and control()=='return-child-cancel'then
   local target
@@ -824,6 +836,7 @@ require('QueuePreflight').onTick(Events,function()
     activeEditObserved=activeEditEnabled or nil})
   end
   local elapsed=now()-since
+  if placementSetup.frames then assert(elapsed<120000,'panel sample timed out')end
   if elapsed>180000 and(phase=='boundary'or phase=='drain')then resetFailure('native functional timeout '..phase);since=now()
   else assert(elapsed<200000,'book controls setup/identity/drain timeout '..tostring(case())..' '..phase)end
   if state and tracks then
@@ -864,6 +877,7 @@ require('QueuePreflight').onTick(Events,function()
   elseif phase=='verify'and authorityFinal then finish()end
  end)
  if not ok then
+  if placementSetup.frames then pcall(placementSetup.frames,true);placementSetup.frames=nil end
   emit({event='fatal',id=case(),status='failed',reason=tostring(problem),phase=phase,ids=ids or false,records=records or{}})
   print('[QUEUE_TEST] FAIL book-controls setup/identity '..tostring(problem));done=true
  end
