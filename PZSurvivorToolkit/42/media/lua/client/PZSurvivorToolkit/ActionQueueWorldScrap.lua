@@ -1376,6 +1376,19 @@ local function restoreMember(episode,member,parent)
     if effect and member.wornSlot then restoreWorn(episode,member,parent,effect) end
     return effect
 end
+-- A menu can reuse an already held input without another pickup or equip.
+-- Only the original observed body can name an input outside the usual item
+-- field. This dependency can withhold a return, never authorize an edit.
+local function needsSelectedInput(episode,pending,loan)
+    local use=type(pending)=='table' and rawget(pending,bodyMarker)
+    if not use or use.body~=pending or use.queue~=episode.queue or use.actor~=episode.actor
+        or pending.character~=episode.actor or use.invalid or use.stopped then return end
+    local binding,selected=use.target.binding,use.target.input
+    if not binding or not binding.inputField or pending.Type~=binding.body
+        or not selected or selected.id~=loan.id or selected.kind~=loan.kind then return false end
+    local item=rawget(pending,binding.inputField)
+    return item and (item==selected.item or isClient()) and instanceof(item,'InventoryItem') and same(item,selected)
+end
 local function notEquipped(episode,loan)
     -- The stock petrol producer already owns the starter's return.
     if episode.mode=='petrol' and loan.item.id~=episode.target.can.id then return false end
@@ -1387,6 +1400,9 @@ local function notEquipped(episode,loan)
     if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
         for index=2,#episode.queue.queue do
             local pending=episode.queue.queue[index]
+            if needsSelectedInput(episode,pending,loan.item) then return false end
+            -- Preserve other explicit item dependencies, including rows
+            -- outside a reviewed producer or with a changed selection.
             local item=pending.item or vroTarget and pending.Type=='VRO_DoFixAction' and pending.brokenItem
             if item and instanceof(item,'InventoryItem') and same(item,loan.item) then return false end
             if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,loan.item.kind) then return false end

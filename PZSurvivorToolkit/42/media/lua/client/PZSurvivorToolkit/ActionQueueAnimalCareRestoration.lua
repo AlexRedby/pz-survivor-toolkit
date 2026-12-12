@@ -224,6 +224,7 @@ local function bind(owner,key,source)
         or not Proof.matches(path..profile.body..'.lua',profile.hash,nil,true) then return end
     for _,method in ipairs(profile.methods) do if not Proof.closure(class[method],profile.body..'.lua') then return end end
     local binding={callback=callback,class=class,body=profile.body,methods=profile.methods,profile=profile,effect=profile.effect,
+        inputField=profile.field,
         preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,normalStop=normalStop}
     local wrapper
     if key=='create' then

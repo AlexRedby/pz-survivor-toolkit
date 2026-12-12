@@ -160,6 +160,7 @@ local function fixture(kind,client,options)
         end
         f.dispatch(row,'perform')
     end
+    f.toolFactory=f.tool
     f.step=step;f.body=body;f.tool=tool;f.primary=primary;f.secondary=secondary;f.animal=animal;f.kind=kind
     return f
 end
@@ -167,23 +168,26 @@ local function drain(f,untilAction)
     for _=1,60 do if not f.queue.current or f.queue.current==untilAction then return end;f.step()end
     error('native care chain failed to settle')
 end
+local function startCare(f,client)
+    f.start(f.body)
+    f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
+    f.prestarted=true
+    if f.kind=='shear' then
+        -- The actual native update pays incrementally; Java creates
+        -- floor wool and applies wear outside this Lua harness.
+        for _=1,3 do
+            if client then f.animal:shearAnimal(f.player,f.tool)
+            else f.body.timer=f.body.timer+f.body.timePerLiter;f.body:update()end
+        end
+    end
+end
 for _,client in ipairs({false,true})do
     for _,kind in ipairs({'feed','shear','dung'})do
         for _,editor in ipairs({false,true})do
             local f=fixture(kind,client,{editor=editor})
             drain(f,f.body)
             assert(f.player.primary==f.tool and f.tool.container==f.inventory,'care preparation lost the exact borrowed input')
-            f.start(f.body)
-            f.env.PZSurvivorToolkit.ActionQueueLifecycle.started(f.body)
-            f.prestarted=true
-            if kind=='shear' then
-                -- The actual native update pays incrementally; Java creates
-                -- floor wool and applies wear outside this Lua harness.
-                for _=1,3 do
-                    if client then f.animal:shearAnimal(f.player,f.tool)
-                    else f.body.timer=f.body.timer+f.body.timePerLiter;f.body:update()end
-                end
-            end
+            startCare(f,client)
             drain(f)
             assert(f.player.primary==f.primary and f.player.secondary==f.secondary and f.tool.container==f.source,
                 'care completion failed to restore hands and return the exact surviving input: '..kind)
@@ -199,6 +203,61 @@ for _,client in ipairs({false,true})do
             ..' feeding='..tostring(f.feedings)..' container='..tostring(f.tool.container)
             ..' primary='..tostring(f.player.primary and f.player.primary:getFullType())
             ..' secondary='..tostring(f.player.secondary and f.player.secondary:getFullType()))
+end
+-- After the pickup the next menu sees food already in hand. It queues
+-- no second transfer. Native isValid needs the remaining food in root.
+for _,client in ipairs({false,true})do
+    for _,editor in ipairs({false,true})do
+        for _,replace in ipairs({false,true})do
+            local f=fixture('feed',client,{editor=editor})
+            drain(f,f.body)
+            local p,tool=f.player,f.tool
+            local other=setmetatable({},{__index=f.animal})
+            local paid=0
+            other.feedFromHand=function(_,actor,item)
+                assert(actor==p and item==tool and item.food==-.1)
+                paid=paid+1
+            end
+            f.env.AnimalContextMenu.onFeedAnimalFood(p,other,tool)
+            local nextFeed
+            for _,row in ipairs(f.queue.queue)do
+                if row.Type=='ISFeedAnimalFromHand' and row.animal==other then nextFeed=row end
+            end
+            assert(nextFeed and nextFeed.food==tool)
+            if editor then
+                local policy=f.env.PZSurvivorToolkit.ActionQueuePolicy
+                assert(policy.cancelReason(f.queue,nextFeed) and policy.moveReason(f.queue,nextFeed,f.body,false),
+                    'a pending input dependency granted queue edits')
+            end
+            if replace then nextFeed.food=f.toolFactory(3404,tool:getFullType(),f.inventory) end
+            drain(f,nextFeed)
+            assert(f.queue.current==nextFeed and f.feedings==1 and paid==0)
+            assert(p.primary==f.primary and p.secondary==f.secondary,'later feed changed hand restoration')
+            if replace then
+                assert(tool.container==f.source,'another food instance kept the original pickup')
+            else
+                assert(nextFeed:isValid(),'early return invalidated the pending feed')
+                drain(f)
+                assert(paid==1 and f.feedings==1,'repeated feed was lost or replayed')
+            end
+        end
+    end
+end
+-- Shearing has the same root requirement but stores its input in shear.
+for _,client in ipairs({false,true})do
+    local f=fixture('shear',client)
+    drain(f,f.body)
+    local other=setmetatable({},{__index=f.animal})
+    f.env.AnimalContextMenu.onShearAnimal(other,f.player,f.tool)
+    local nextShear
+    for _,row in ipairs(f.queue.queue)do
+        if row.Type=='ISShearAnimal' and row.animal==other then nextShear=row end
+    end
+    assert(nextShear and nextShear.shear==f.tool)
+    startCare(f,client)
+    drain(f,nextShear)
+    f.player:getSquare().DistTo=function()return 1 end
+    assert(f.queue.current==nextShear and nextShear:isValid(),'early return invalidated the pending shear')
 end
 -- Interruption keeps the actual native grip and location, including when the
 -- legacy ForceReequip option is enabled. No stopped work is paid or replayed.

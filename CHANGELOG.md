@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.135
+
+- Keep leftover food and shears in the main inventory when another queued animal care action needs the same item. Returning it to a bag too early could cancel the next action.
+
 ### 0.2.134
 
 - Farming and animal care now share the checks for picking up and equipping tools. Farming still tracks the exact item selected by the game and checks the remaining supply before returning it.

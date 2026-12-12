@@ -214,6 +214,7 @@ local function bind(owner, method, profile, source, selector)
         if not Proof.closure(class[key],file) then return end
     end
     local binding = {class=class, body=profile[1], effect=profile[2], callback=callback, methods=methods,
+        inputField='item',
         preparation=preparation, matchesBody=matchesBody, observeStarted=observeStarted, paid=paid}
     local wrapper=function(...)
         local actor,square,item,object=selector(profile,...)
