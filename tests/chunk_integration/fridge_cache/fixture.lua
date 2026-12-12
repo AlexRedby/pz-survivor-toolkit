@@ -25,8 +25,15 @@ local fridgeObjects = {size=function() return 1 end,get=function() objects=objec
 local emptySquare = {getObjects=function() return emptyObjects end}
 local ordinarySquare = {getObjects=function() return ordinaryObjects end}
 local fridgeSquare = {getObjects=function() return fridgeObjects end}
+local order
 function getSquare(x,y,z)
     calls = calls + 1
+    if mask == 'order' then
+        order[#order+1]=x..','..y
+        if revision==0 and (x+y)%7==0 then return nil end
+        if x%5==0 and y%9==0 then return fridgeSquare end
+        return ordinarySquare
+    end
     if mask == 'unloaded' then return nil end
     if mask == 'late' then if revision == 0 then return nil end; return emptySquare end
     if mask == 'ordinary' then return ordinarySquare end
@@ -71,7 +78,37 @@ function fixtureCheck()
     px,py,pz=20000,20000,0
     players={player,{getX=function() return px+1 end,getY=function() return py end,getZ=function() return pz end}}
     resetCounts(); c(); t(); assert(calls==992, 'split screen cache overlap')
-    return 'cadence,load-race,negative-membership,unloaded,fridge,stale-negative,axes,split-screen:PASS'
+    -- Compare the exact ordered sequence of live world lookups across moving
+    -- windows. Fridges split runs and must be visited again. Previously
+    -- unavailable gaps become empty, then the original negatives remain valid.
+    local negative = {}
+    local function expectScan()
+        local expected = {}
+        for _,p in ipairs(players) do
+            local x0,y0 = math.floor(p:getX()),math.floor(p:getY())
+            for x=x0-15,x0+15 do
+                for y=y0-15,y0+15 do
+                    local key=x..','..y
+                    if not negative[key] then
+                        expected[#expected+1]=key
+                        if not ((revision==0 and (x+y)%7==0) or (x%5==0 and y%9==0)) then
+                            negative[key]=true
+                        end
+                    end
+                end
+            end
+        end
+        order={};c();t()
+        assert(#order==#expected,'world lookup count changed')
+        for i,key in ipairs(expected) do assert(order[i]==key,'world lookup order changed') end
+        order=nil
+    end
+    mask='order';pz=6
+    for _,step in ipairs({{0,0,0},{0,0,0},{1,-1,0},{4,-9,0},{3,-3,1},{0,0,1},{0,9,1},{-5,-18,1},{0,0,1}}) do
+        px,py,revision=step[1],step[2],step[3]
+        expectScan()
+    end
+    return 'ordered-windows,cadence,load-race,negative-membership,unloaded,fridge,stale-negative,axes,split-screen:PASS'
 end
 function fixturePrepare(label)
     mask = label=='mixed' and 'mixed' or 'empty'
@@ -83,6 +120,7 @@ function fixtureLoop(label, count)
     for i=1,count do
         if label=='cold' then px=px+31 end
         if label=='moving' then px=px+1 end
+        if label=='north' then py=py-4 end
         Events.LoadChunk.callback()
         Events.OnTick.callback()
     end

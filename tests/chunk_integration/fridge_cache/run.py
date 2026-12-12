@@ -27,6 +27,43 @@ NUMERIC_INSERT = '''    if not found then
         column[y] = true
     end'''
 
+# Alternative experimental traversal, only for the digest checked below.
+SWEEP = '''            for x = px - RADIUS, px + RADIUS do
+                for y = py - RADIUS, py + RADIUS do
+                    sweepSquare(x, y, pz)
+                end
+            end'''
+SKIP_EMPTY = '''            local plane = noFridge[pz]
+            for x = px - RADIUS, px + RADIUS do
+                local column = plane and plane[x]
+                local y, first = py - RADIUS, nil
+                while y <= py + RADIUS do
+                    -- column[y] = n only if every cell in [y,n) was already
+                    -- classified empty. Missing squares and fridges break a run.
+                    local nextY = column and column[y]
+                    if not nextY and sweepSquare(x, y, pz) then
+                        if not plane then
+                            plane = noFridge[pz] or {}
+                            noFridge[pz] = plane
+                        end
+                        if not column then
+                            column = plane[x] or {}
+                            plane[x] = column
+                        end
+                        nextY = column[y + 1] or y + 1
+                        column[y] = nextY
+                    end
+                    if nextY then
+                        -- Compress only a traversed contiguous prefix.
+                        if not first then first = y else column[first] = nextY end
+                        y = nextY
+                    else
+                        first = nil
+                        y = y + 1
+                    end
+                end
+            end'''
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -42,6 +79,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for key in ('game','jdk','upstream','output'):
         parser.add_argument('--'+key,type=Path,required=True)
+    parser.add_argument('--candidate', choices=('numeric', 'skip-empty'), default='numeric')
     parser.add_argument('--measure',action='store_true')
     parser.add_argument('--forks',type=int,default=5)
     parser.add_argument('--sweeps',type=int,default=100)
@@ -62,7 +100,12 @@ def main():
     light=inputs['TOF_Light.lua'].decode()
     if sha(inputs['TOF_Light.lua'])!=LIGHT_HASH or light.count(LOOKUP)!=1 or light.count(INSERT)!=1:
         parser.error('unsupported upstream light source')
-    candidate=light.replace(LOOKUP,NUMERIC).replace(INSERT,NUMERIC_INSERT).encode()
+    if args.candidate == 'skip-empty':
+        if light.count(SWEEP) != 1:
+            parser.error('unrecognized upstream sweep')
+        candidate=light.replace(LOOKUP,'').replace(INSERT,'    return not found').replace(SWEEP,SKIP_EMPTY).encode()
+    else:
+        candidate=light.replace(LOOKUP,NUMERIC).replace(INSERT,NUMERIC_INSERT).encode()
     out.mkdir(parents=True)
     for name in ('work','classes','stock','candidate','client1','home'):
         (out/name).mkdir()
@@ -85,7 +128,7 @@ def main():
                  game_jar_sha256=sha(native.read_bytes()),
                  fixtures={n:sha((HERE/n).read_bytes()) for n in ('run.py','fixture.lua','FridgeCacheCheck.java')},
                  java_version=run([jdk/'bin/java','-version'],out/'work',out/'java-version.log').strip(),
-                 parameters={k:getattr(args,k) for k in ('measure','forks','sweeps','rounds','warmup')})
+                 parameters={k:getattr(args,k) for k in ('candidate','measure','forks','sweeps','rounds','warmup')})
     (out/'input-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     rows=[]; vectors=None; consumed=None; overlap=[]
     def invoke(mode,fork,measure):
