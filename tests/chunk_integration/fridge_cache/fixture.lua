@@ -126,3 +126,34 @@ function fixtureLoop(label, count)
     end
     return calls .. ':' .. objects .. ':' .. auto
 end
+
+-- A long contiguous traversal, exact revisits, then previously unloaded
+-- squares become available. No oracle cache is kept in the measured VM.
+local retainedDigest = 0
+local function retainedSquare(x,y,z)
+    calls = calls + 1
+    retainedDigest = (retainedDigest * 65599 + x * 31 + y * 17 + z) % 2147483647
+    if revision==0 and (x+y)%7==0 then return nil end
+    if x%5==0 and y%9==0 then return fridgeSquare end
+    return ordinarySquare
+end
+function fixtureRetainedPrepare()
+    getSquare = retainedSquare
+    mask, revision = 'retained', 0
+    px, py, pz = 20000, 30000, 6
+    players = {player}
+    retainedDigest = 0
+    resetCounts()
+end
+function fixtureRetainedSegment(phase, steps)
+    revision = phase >= 2 and 1 or 0
+    resetCounts()
+    retainedDigest = 0
+    for i=0,steps-1 do
+        local position = phase%2==0 and i or steps-1-i
+        py = 30000 - 4*position
+        Events.LoadChunk.callback()
+        Events.OnTick.callback()
+    end
+    return calls .. ':' .. objects .. ':' .. auto .. ':' .. retainedDigest
+end
