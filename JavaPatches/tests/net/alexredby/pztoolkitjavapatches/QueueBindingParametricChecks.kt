@@ -187,13 +187,13 @@ object QueueBindingParametricChecks {
         val callbacks =
             section(
                 policy,
-                "local function callbacksSafe(action)\n",
+                "local function callbacksSafe(",
                 "\nlocal function nativeMatches(",
             )
         val matches =
             section(
                 policy,
-                "local function nativeMatches(action, snapshot, observingCleanup)\n",
+                "local function nativeMatches(",
                 "\n-- Reuse the installed",
             )
         val radio =
