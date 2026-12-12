@@ -18,6 +18,14 @@ public final class ContainerPermissionsCheck {
         J2SEPlatform platform = J2SEPlatform.getInstance();
         env = platform.newTable(); platform.setupEnvironment(env);
         thread = new KahluaThread(platform, env); thread.debugOwnerThread = Thread.currentThread();
+        if (args[0].equals("--refresh")) {
+            env.rawset("Permissions", execute(Files.readString(Path.of(args[1])), "Permissions.lua"));
+            env.rawset("StockControls", Files.readString(Path.of(args[2])));
+            env.rawset("CandidateControls", Files.readString(Path.of(args[3])));
+            execute(Files.readString(Path.of(args[4])), "refresh.lua");
+            System.out.println("CONTAINER_REFRESH_CHECK_PASS");
+            return;
+        }
         env.rawset("StockPermissions", execute(Files.readString(Path.of(args[0])), "stock-Permissions.lua"));
         env.rawset("Permissions", execute(Files.readString(Path.of(args[1])), "Permissions.lua"));
         env.rawset("InventoryPageSource", Files.readString(Path.of(args[3])));

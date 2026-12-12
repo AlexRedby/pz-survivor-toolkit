@@ -3,7 +3,8 @@
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
-- [ ] For repeatable driving cost, separate the inventory refresh and dashboard wrapper chains from their nested vanilla calls before editing either. Time the individual grid-stack, visibility and lighting passes inside renderTilesInternal on the same fast cycles, excluding sampled UI passes from timing comparisons.
+- [ ] Correlate long client intervals with OS scheduling and wait states on the game thread using the Host clock anchors. Include speed dips and compare against light instrumentation before attributing elapsed gaps to Lua or rendering.
+- [ ] Separate first-time layer rendering from repeated dirty layers and translucent objects on slow cycles. Check whether identical visibility, lighting and cutaway inputs actually cause duplicate work before changing draw decisions.
 - [ ] Only revisit relative-path capacity with a direct resize witness and comparable memory conditions. Test an initial capacity at creation, not repeated inserts, and measure both loading and motion, including acceleration. Keep rare monitor waits separate from sustained frame pacing.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
