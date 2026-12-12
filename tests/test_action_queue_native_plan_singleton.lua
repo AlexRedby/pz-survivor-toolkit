@@ -30,7 +30,9 @@ local function fixture(track,proofObserver)
         if name=='TimedActions/ISQueueActionsAction'then return ISQueueActionsAction end
         if name=='PZSurvivorToolkit/ActionQueueOperations'then return PZSurvivorToolkit.ActionQueueOperations end
         if not modules[name]then
-            local side=(name=='PZSurvivorToolkit/SourceProof'or name=='PZSurvivorToolkit/ActionQueueTransferOutcome')and'shared'or'client'
+            local shared=name=='PZSurvivorToolkit/SourceProof' or name=='PZSurvivorToolkit/ActionQueueTransferOutcome'
+                or name=='PZSurvivorToolkit/CompatibilityDiagnostics'
+            local side=shared and 'shared' or 'client'
             modules[name]=assert(loadfile(root..'/PZSurvivorToolkit/42/media/lua/'..side..'/'..name..'.lua'))()
         end
         return modules[name]
