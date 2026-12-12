@@ -2,8 +2,7 @@
 
 ## Host driving diagnosis
 
-- [ ] Separate first-join Navigator decoding from sustained Host driving. Match route, speed and loaded traffic after navigatorReady=true. Keep the cold window separate, retain both recordings and check actual completion before attributing stalls.
-- [ ] Capture a one-client menu Host drive in the selected pack. Require a moving driver, linked client and server observations, and an identified route, zoom and workload. Separate client chunk and renderer work from server fill and tick latency before testing a change.
+- [ ] Qualify the TOF_Light skip-empty source candidate on identical inputs with a disposable copy of the exact selected mod. Check retained memory over a long drive, new and unloaded squares, repeated fridge visits, light overlays, cooling and Host synchronization. Resolve packaging before any runtime adoption.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
@@ -31,7 +30,7 @@
 
 ## Driving chunk integration hitches
 
-- [ ] Isolate work inside the world-cell renderer on the current full-pack driving route, starting with tile preparation and rendering. Use dirty/updated chunk-level counts and same-frame main-thread time to distinguish necessary first draws from repeat work. Preserve camera range, visibility, cutaways, lighting and Host behavior; compare any candidate on equivalent input.
+- [ ] On lighting-only FBO redraws, compare floor preparation and object classification with the previous draw of the same visible group. Measure unchanged work and validation cost before attempting reuse. Preserve dynamic colors, camera range, visibility, cutaways, lighting, objects and Host behavior. Compare equivalent scenes and check visual parity.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
 - [ ] Complete extended-profile `lot-streaming` SP/menu Host/reload comparisons with the full selected pack before claiming fresh-zone/parser equality for that profile. The combined awake full-pack Host now passes startup, early IsoLot activation, native child isolation and rendering resources; this is not the same fixture as lot-streaming. Retain the two earlier extended controls with GLFW 1600x900 versus Display/Core 3200x1800, and preserve source/viewport/desktop guards. Reuse the valid owned-window inputs; do not request another user drive for this qualification.

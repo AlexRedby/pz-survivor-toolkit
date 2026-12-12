@@ -1,7 +1,7 @@
 if require('QueueTestSelection').cases[1]~='driving-muldraugh' then return end
 local Lane=require 'DrivingApproachLane'
 local samples={}
-local sceneAt
+local sceneAt,readySince,parked
 local D=require 'PZSurvivorToolkit/VehicleDiagnosticsClient'
 local Window=require 'PZSurvivorToolkit/VehicleDiagnostics'
 local M='HostDrivingPilot'
@@ -26,12 +26,24 @@ local function choose(p)
   local f=sq:getFloor();local s=f and f:getSprite();local n=s and s:getName()
   return n and n:find('street',1,true) and sq
  end
+ local function footprint(x,y)
+  for ahead=-4,4 do for side=-2,2 do
+   if not street(x+side,y+ahead) then return false end
+  end end
+  return true
+ end
  local function original()
+ -- The road centre frequently contains crash scenes beyond the loaded prefix.
+ -- Prefer a through lane, with the original footprint and approach checks.
+ for _,x in ipairs({10589,10590}) do
+  for y=10648,10644,-2 do
+   if footprint(x,y) then return street(x,y),'N',180 end
+  end
+ end
  for radius=2,32,2 do for dx=-radius,radius,2 do for dy=-radius,radius,2 do
   if math.abs(dx)==radius or math.abs(dy)==radius then
-   local x,y=px+dx,py+dy;local clear=true
-   for ahead=-4,4 do for side=-2,2 do if not street(x+side,y+ahead) then clear=false end end end
-   if clear then return street(x,y),'N',180 end
+   local x,y=px+dx,py+dy
+   if footprint(x,y) then return street(x,y),'N',180 end
   end
  end end end
  error('No loaded Muldraugh street footprint')
@@ -39,29 +51,30 @@ local function choose(p)
  local square=assert(Lane.choose(p,original,street,500),'No clear northbound approach')
  return square:getX(),square:getY()
 end
+-- A ready file marks downloaded data. Only the public in-memory flag
+-- also covers decoding. Never load the mod or read server identity.
+local function navigatorReady()
+    local sync = rawget(_G, "NavigatorRouteDataClientSync")
+    if type(sync) ~= "table" or type(sync.IsReady) ~= "function" then return nil end
+    local ok, ready = pcall(sync.IsReady)
+    if ok and type(ready) == "boolean" then return ready end
+end
+
 local function receive(cmd,args)
  if cmd=='spawned' then
   assert(phase=='spawn');id=args.id;getPlayer():teleportTo(args.x+3,args.y+3,0);set('locating')
  elseif cmd=='drive' then assert(phase=='boarded');set('recording')
  elseif cmd=='capturing' then assert(phase=='capture');set('stationary')
- elseif cmd=='go' then assert(phase=='arm');hostDrivePhase(2);set('driving')
+ elseif cmd=='go' then assert(phase=='arm' and navigatorReady()==true,'Navigator unavailable at start');hostDrivePhase(2);set('driving')
  elseif cmd=='finished' then
   assert(phase=='finishing')
   set('done');log('COMPLETE driving-muldraugh client1')
  else error('Unexpected server message '..tostring(cmd)) end
 end
--- A ready file marks downloaded data. Only the public in-memory flag
--- also covers decoding. Never load the mod or read server identity.
-local function navigatorSample()
-    local sync = rawget(_G, "NavigatorRouteDataClientSync")
-    if type(sync) ~= "table" or type(sync.IsReady) ~= "function" then return nil end
-    local ok, ready = pcall(sync.IsReady)
-    if ok and type(ready) == "boolean" then return "navigatorReady=" .. tostring(ready) end
-end
-
 local function tick()
  local p=getPlayer();local now=getTimestampMs()
- assert(now-since<150000,'Client stage timed out '..phase)
+ assert(now-since<(phase=='navigator' and 300000 or 150000),'Client stage timed out '..phase)
+ if phase=='driving' then assert(navigatorReady()==true,'Navigator readiness lost during drive') end
  if phase=='joining' then
   assert(isClient() and isCoopHost() and p:getUsername()=='client1','One menu Host owner required')
   if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:onClose() end
@@ -79,6 +92,23 @@ local function tick()
   assert(car:getScript():getFullName()=='Base.SportsCar')
   car:enter(0,p);car:setCharacterPosition(p,0,'inside');car:transmitCharacterPosition(0,'inside')
   triggerEvent('OnEnterVehicle',p);assert(car:isDriver(p),'Native seat entry failed')
+  -- Let the real client finish sync while parked, before ignition, trace
+  -- activation and the stationary baseline. Never trigger a preload here.
+  parked={x=car:getX(),y=car:getY(),peak=0}
+  set('navigator')
+ elseif phase=='navigator' then
+  -- A newly spawned vehicle can settle during the first physics updates.
+  -- Bound the actual position for the whole wait and require a stopped driver
+  -- continuously for the final readiness interval, before sending 'seated'.
+  local dx,dy=car:getX()-parked.x,car:getY()-parked.y
+  local speed=math.abs(car:getCurrentSpeedKmHour())
+  parked.peak=math.max(parked.peak,speed)
+  assert(dx*dx+dy*dy<=.25,'Vehicle left the start while waiting for Navigator')
+  if not car:isDriver(p) or speed>=.5 or navigatorReady()~=true then readySince=nil;return end
+  readySince=readySince or now
+  if now-readySince<2000 then return end
+  log('NAVIGATOR ready=true t='..now..' wait_ms='..(now-since)..' settled_ms='..(now-readySince)
+   ..' peak_kmh='..parked.peak..' speed='..speed..' dx='..dx..' dy='..dy)
   set('boarded');send('seated',{id=id})
  elseif phase=='recording' and car:isEngineRunning() then
   window=window or Window.show();if not states('off') then return end
@@ -93,6 +123,7 @@ local function tick()
   getCore():TakeFullScreenshot('host-drive-max-zoom.png')
   set('arm');send('go',{id=id})
  elseif phase=='driving' then
+  assert(car:isDriver(p) and car:isEngineRunning(),'Driver or engine lost on route')
   local progress=origin.y-car:getY();local lateral=car:getX()-origin.x;local speed=math.abs(car:getCurrentSpeedKmHour())
   assert(math.abs(lateral)<3 and progress>=-1,'Left Muldraugh route')
   local square=car:getSquare();local floor=square and square:getFloor();local sprite=floor and floor:getSprite()
@@ -131,10 +162,10 @@ local function tick()
    if not sceneAt or now-sceneAt>=1000 then
     sceneAt=now
     local climate=getClimateManager()
-    local navigator=navigatorSample()
+    local navigator=navigatorReady()
     samples[#samples+1]='SCENE t='..now..' phase='..phase..' visible='..hostDriveVisible()
      ..' fog='..climate:getFogIntensity()..' precipitation='..climate:getPrecipitationIntensity()
-     ..(navigator and (' '..navigator) or '')
+     ..' navigatorReady='..tostring(navigator)
    end
    samples[#samples+1]='SAMPLE t='..now..' phase='..phase..' vehicle='..id..' driver='..p:getOnlineID()
     ..' pos='..car:getX()..','..car:getY()..' speed='..car:getCurrentSpeedKmHour()
