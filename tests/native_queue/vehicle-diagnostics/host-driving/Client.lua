@@ -46,8 +46,7 @@ local function receive(cmd,args)
  elseif cmd=='capturing' then assert(phase=='capture');set('stationary')
  elseif cmd=='go' then assert(phase=='arm');hostDrivePhase(2);set('driving')
  elseif cmd=='finished' then
-  assert(phase=='finishing');hostDriveFinish();started=false
-  for _,sample in ipairs(samples) do log(sample) end
+  assert(phase=='finishing')
   set('done');log('COMPLETE driving-muldraugh client1')
  else error('Unexpected server message '..tostring(cmd)) end
 end
@@ -97,12 +96,24 @@ local function tick()
   end
  elseif phase=='braking' and math.abs(car:getCurrentSpeedKmHour())<=.2 then
   assert(origin.y-car:getY()>=500,'Missing actual northbound displacement')
-  window=Window.show();assert(states('active'),'Vehicle recording stopped while closed')
+  window=Window.show();set('check-traces')
+ elseif phase=='check-traces' then
+  -- Refresh requests a new asynchronous status when the window was closed for >2s.
+  local active=states('active')
+  if D.server.pending then
+   assert(now-since<6000,'Host did not acknowledge the reopened trace window')
+   return
+  end
+  assert(active,'Vehicle recording stopped while closed')
   click(window.record);click(window.serverRecord);set('stopping')
  elseif phase=='stopping' then
   if not states('off') then return end
   window:close();window=nil
-  hostDrivePhase(4);set('finishing');send('finish',{id=id})
+  assert(car:isDriver(p) and math.abs(car:getCurrentSpeedKmHour())<=.2,'Driver moved while stopping')
+  hostDrivePhase(4);hostDriveFinish();started=false
+  for _,sample in ipairs(samples) do log(sample) end
+  samples={}
+  set('finishing');send('finish',{id=id,x=car:getX(),y=car:getY()})
  end
  if started then
   hostDriveTick()

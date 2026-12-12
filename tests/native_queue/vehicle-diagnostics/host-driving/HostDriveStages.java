@@ -11,7 +11,8 @@ import zombie.iso.IsoChunk;
 public final class HostDriveStages {
     private static final int CAPACITY = 200_000;
     private static final StackWalker WALKER = StackWalker.getInstance();
-    private static final String[] NAMES = {"chunk", "fill", "cell", "bake", "translucent", "floor", "fog"};
+    private static final String[] NAMES = {"chunk", "fill", "cell", "bake", "translucent", "floor", "fog",
+        "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback"};
     private static volatile Thread owner;
     private static Path file;
     private static long[] start, end;
@@ -19,6 +20,69 @@ public final class HostDriveStages {
     private static String[] type, caller;
     private static int used, openBake, dropped;
     private static long cleanVisits;
+
+    // Only the outer Lua call from an OnTick dispatch. The total OnTick span
+    // includes tiny callbacks too. Record individual calls >=100 us without
+    // wrapping/replacing listeners or allocating a row on every invocation.
+    private static boolean inTick, inCallback;
+    private static long brakingAt, callbacks;
+    static void braking() {
+        if (Thread.currentThread() == owner && brakingAt == 0) brakingAt = System.nanoTime();
+    }
+    public static int tickBegin() {
+        if (Thread.currentThread() != owner || inTick) return 0;
+        int token = enter(12, null, 0);
+        inTick = token != 0;
+        return token;
+    }
+    public static void tickEnd(int token) {
+        if (token == 0 || Thread.currentThread() != owner) return;
+        inTick = false;
+        leave(token);
+    }
+    public static long callbackBegin() {
+        if (Thread.currentThread() != owner || !inTick || inCallback) return 0;
+        callbacks++;
+        inCallback = true;
+        return System.nanoTime();
+    }
+    public static void callbackEnd(long began, Object function) {
+        if (began == 0 || Thread.currentThread() != owner) return;
+        long ended = System.nanoTime();
+        inCallback = false;
+        if (ended - began < 100_000L) return;
+        int token = enter(13, null, 0);
+        if (token == 0) return;
+        int i = token - 1;
+        start[i] = began;
+        end[i] = ended;
+        if (function instanceof se.krka.kahlua.vm.LuaClosure closure && closure.prototype != null) {
+            var p = closure.prototype;
+            type[i] = p.filename == null ? p.file : p.filename;
+            caller[i] = p.name;
+            level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
+        }
+    }
+
+    @Patch(className="zombie.gameStates.IngameState", methodName="onTick", strictMatch=true)
+    public static class Tick {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) { token = tickBegin(); }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) { tickEnd(token); }
+    }
+
+    @Patch(className="se.krka.kahlua.integration.LuaCaller", methodName="protectedCallVoid", strictMatch=true)
+    public static class TickCallback {
+        // ZombieBuddy also matches the three-argument scalar overload. Both
+        // accept Object here. Binding Object[] prevents class transformation.
+        @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
+                @Patch.Argument(1) Object function, @Patch.Argument(2) Object args, @Patch.Local("began") long began) {
+            began = callbackBegin();
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("began") long began,
+                @Patch.Argument(1) Object function) {
+            callbackEnd(began, function);
+        }
+    }
 
     static void begin(Path cache, boolean server) {
         if (owner != null) throw new IllegalStateException("Stage capture already active");
@@ -34,6 +98,8 @@ public final class HostDriveStages {
         caller = new String[CAPACITY];
         used = openBake = dropped = 0;
         cleanVisits = 0;
+        inTick = inCallback = false;
+        callbacks = brakingAt = 0;
         owner = Thread.currentThread();
     }
 
@@ -97,9 +163,18 @@ public final class HostDriveStages {
     static void finish() throws IOException {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Unexpected stage owner");
         owner = null;
+        System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
+        int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
             out.write("stage,start_ns,end_ns,chunk_x,chunk_y,level,queued,container,caller\n");
             for (int i = 0; i < used; i++) {
+                // The final server reply can call finish() from inside the client
+                // network update. Never discard an incomplete span from driving.
+                if (end[i] == 0 && brakingAt > 0 && start[i] >= brakingAt &&
+                        (stage[i] == 7 || stage[i] == 10 || stage[i] == 12)) {
+                    trailing++;
+                    continue;
+                }
                 if (end[i] < start[i]) {
                     dropped++;
                     continue;
@@ -109,7 +184,7 @@ public final class HostDriveStages {
                     field(type[i]) + "," + field(caller[i]) + "\n");
             }
         }
-        System.out.println("[HOST_DRIVE] STAGES rows=" + used + " cleanVisits=" + cleanVisits + " dropped=" + dropped);
+        System.out.println("[HOST_DRIVE] STAGES rows=" + (used - trailing) + " afterBrakingOpen=" + trailing + " cleanVisits=" + cleanVisits + " dropped=" + dropped);
         if (dropped != 0) throw new IllegalStateException("Incomplete Host stage capture");
     }
 
@@ -146,6 +221,56 @@ public final class HostDriveStages {
     public static class EndLevel {
         @Patch.OnEnter public static void before(@Patch.Argument(0) IsoChunk chunk, @Patch.Argument(1) int z) {
             endLevel(chunk, z);
+        }
+    }
+
+    @Patch(className="zombie.GameWindow", methodName="logic", strictMatch=true)
+    public static class Logic {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(7, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
+        }
+    }
+
+    @Patch(className="zombie.GameWindow", methodName="renderInternal", strictMatch=true)
+    public static class Render {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(8, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
+        }
+    }
+
+    @Patch(className="zombie.ui.UIManager", methodName="render", strictMatch=true)
+    public static class RenderUI {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(9, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
+        }
+    }
+
+    @Patch(className="zombie.network.GameClient", methodName="update", strictMatch=true)
+    public static class Network {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(10, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
+        }
+    }
+
+    @Patch(className="zombie.ui.UIManager", methodName="update", strictMatch=true)
+    public static class UpdateUI {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.enter(11, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            leave(token);
         }
     }
 
