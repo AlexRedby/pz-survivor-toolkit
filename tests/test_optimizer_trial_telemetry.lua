@@ -126,6 +126,29 @@ s.callbacks.OnPostSave()
 assert(#s.logs==3 and s.logs[2]:find('drive telemetry disabled error=',1,true)
     and not s.logs[2]:find('\n',1,true) and s.logs[3]:find('status=Incomplete',1,true))
 
+-- Sample only the optional public readiness boolean. The status object
+-- contains server identity. Failure must not break the rest of the capture.
+local reads=0
+NavigatorRouteDataClientSync={
+    IsReady=function() reads=reads+1;return reads>1 end,
+    GetStatus=function() error('private status') end,
+}
+s=setup();s.callbacks.OnGameStart();s.callbacks.OnTickEvenPaused();s.callbacks.OnPostSave()
+assert(reads==0 and not s.logs[2]:find('navigatorReady=',1,true))
+s=setup(true,false);s.callbacks.OnGameStart()
+s.callbacks.OnTickEvenPaused();s.callbacks.OnTickEvenPaused()
+s.now=11000;s.callbacks.OnTickEvenPaused()
+assert(reads==2 and #s.logs==1)
+NavigatorRouteDataClientSync.IsReady=function() error('private error') end
+s.now=12000;s.callbacks.OnTickEvenPaused()
+NavigatorRouteDataClientSync.IsReady=function() return 'private path' end
+s.now=13000;s.callbacks.OnTickEvenPaused()
+PZOptimizerTrialTelemetryFlush('WorldExit')
+assert(s.logs[3]:find('navigatorReady=false',1,true) and s.logs[4]:find('navigatorReady=true',1,true))
+assert(not s.logs[5]:find('navigatorReady=',1,true) and not s.logs[6]:find('navigatorReady=',1,true))
+assert(s.logs[7]:find('status=Complete',1,true) and not table.concat(s.logs):find('private',1,true))
+NavigatorRouteDataClientSync=nil
+
 -- Joining and menu Host clients both read only the launcher-owned opaque id.
 for _, startsAsClient in ipairs({true,false}) do
     s=setup(startsAsClient,false)
