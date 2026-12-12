@@ -204,6 +204,65 @@ for _,client in ipairs({false,true})do
             ..' primary='..tostring(f.player.primary and f.player.primary:getFullType())
             ..' secondary='..tostring(f.player.secondary and f.player.secondary:getFullType()))
 end
+-- The menu already stops the next animal before a single step in its
+-- operation runs. Even an untouched tail is not an effect-free deletion.
+for _,client in ipairs({false,true})do
+    for _,kind in ipairs({'feed','shear'})do
+        local f=fixture(kind,client,{held=true})
+        local env,q,p=f.env,f.queue,f.player
+        local api,policy=env.PZSurvivorToolkit.ActionQueue,env.PZSurvivorToolkit.ActionQueuePolicy
+        local other=setmetatable({blocked=false},{__index=f.animal})
+        local changes=0
+        other.getBehavior=function()return {setBlockMovement=function(_,blocked)
+            other.blocked=blocked;changes=changes+1
+        end}end
+        if kind=='feed' then env.AnimalContextMenu.onFeedAnimalFood(p,other,f.tool)
+        else env.AnimalContextMenu.onShearAnimal(other,p,f.tool)end
+        local walk,body=q.queue[#q.queue-1],q.queue[#q.queue]
+        local token=body.toolkitQueueOperation
+        assert(other.blocked and changes==1 and not token.toolkitStarted and not walk.action
+            and not body.action and walk.toolkitQueueOperation==token and body.animal==other)
+        local contract,source=policy.inspect(body)
+        assert(source=='toolkit.animal-care' and contract.targets[other] and contract.items[f.tool:getID()]
+            and contract.positions[p] and contract.hands==p and contract.equipment==p)
+        assert(contract.knownInputs==false and contract.unknownOutputs and not contract.edit
+            and not contract.cancelWaiting and contract.cancelOperation==false)
+        for _,decision in ipairs({policy.previewCancel(q,body,false),policy.evaluateCancel(q,walk,true),
+                policy.previewMove(q,body,f.body,false),policy.evaluateMove(q,walk,f.body,false)})do
+            assert(decision.reason=='edit_animal_care' and decision.blocker==body and not decision.allowed,
+                kind..' missing animal protection: '..tostring(decision.reason))
+        end
+        assert(not api.cancel(q,body) and not api.cancelOperation(q,walk) and not api.move(q,body,f.body,false))
+        assert(q.queue[#q.queue]==body and q.queue[#q.queue-1]==walk and not token.toolkitCancelled
+            and other.blocked and changes==1 and not f.feedings and not f.woolOutputs)
+        -- An old descriptor, a copied marker or a changed callback cannot
+        -- authenticate another target or make native work editable.
+        contract.cancelOperation=true;contract.cancelWaiting=true
+        local copy=setmetatable({},getmetatable(body))
+        for key,value in pairs(body)do copy[key]=value end
+        assert(not policy.inspect(copy))
+        local field=kind=='feed' and 'food' or 'shear'
+        for key,value in pairs({animal=f.animal,[field]=f.primary,toolkitQueueOperation={},
+                onCompleteFunc=function()error('preview executed a callback')end})do
+            local before=body[key];body[key]=value
+            assert(not policy.inspect(body) and not api.cancel(q,body),kind..' stale binding: '..key)
+            body[key]=before
+        end
+        walk.toolkitQueueOperation={}
+        assert(not policy.inspect(body) and not api.cancel(q,body))
+        walk.toolkitQueueOperation=token
+        assert(policy.inspect(body).cancelOperation==false and other.blocked and changes==1)
+        if kind=='feed' then
+            -- A carried animal uses the same body without a movement block.
+            local carried=setmetatable({isExistInTheWorld=function()return false end,
+                getVehicle=function()return nil end},{__index=other})
+            env.AnimalContextMenu.onFeedAnimalFood(p,carried,f.tool)
+            local feed=q.queue[#q.queue]
+            assert(feed.animal==carried and changes==1 and not policy.inspect(feed))
+            assert(policy.previewCancel(q,feed,false).reason~='edit_animal_care' and not api.cancel(q,feed))
+        end
+    end
+end
 -- After the pickup the next menu sees food already in hand. It queues
 -- no second transfer. Native isValid needs the remaining food in root.
 for _,client in ipairs({false,true})do

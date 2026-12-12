@@ -227,6 +227,7 @@
   "UI_PZSurvivorToolkit_queue_edit_capacity": "В новом порядке не хватит места в контейнере.",
   "UI_PZSurvivorToolkit_queue_edit_unknown": "Эффекты связанных действий пока описаны не полностью. Это изменение остаётся защищённым.",
   "UI_PZSurvivorToolkit_queue_edit_in_flight": "Связанное действие ещё применяет результат или добавляет следующие шаги. Дождитесь его завершения перед изменением этой зависимости.",
+  "UI_PZSurvivorToolkit_queue_edit_animal_care": "Игра может удерживать животное на месте. Дождитесь окончания кормления или стрижки.",
   "UI_PZSurvivorToolkit_queue_edit_required_cleanup": "Это обязательный завершающий шаг уже выполненного действия.",
   "UI_PZSurvivorToolkit_context_title": "Контекстные меню",
   "UI_PZSurvivorToolkit_context_enabled": "Группировать действия контекстных меню",

@@ -26,6 +26,21 @@ function C.produce(state)
     else
         AnimalContextMenu[profile[1]](p,a,tool)
     end
+    if PZSurvivorToolkit.Settings.actionQueue() and (ids.case=='animal-feed' or profile[2]=='ISShearAnimal') then
+        local queue=ISTimedActionQueue.queues[p]
+        local policy=PZSurvivorToolkit.ActionQueuePolicy
+        local body
+        for _,action in ipairs(queue.queue)do
+            if action.Type==profile[2] and action.animal==a then body=action end
+        end
+        assert(body,'missing queued care action')
+        local contract,source=policy.inspect(body)
+        assert(source=='toolkit.animal-care' and contract and contract.targets[a] and contract.items[tool:getID()]
+            and contract.knownInputs==false and contract.cancelOperation==false,'missing protected care inputs')
+        local decision=policy.previewCancel(queue,body,false)
+        assert(not decision.allowed and decision.reason=='edit_animal_care' and decision.blocker==body,
+            'unexpected care cancellation preview '..tostring(decision.reason))
+    end
     return {producer=profile[1],bodyType=profile[2]}
 end
 function C.tick(state,evidence,queue)

@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.136
+
+- The queue now explains why feeding and shearing can be protected from edits. The game can hold the animal in place as soon as the approach is queued.
+
 ### 0.2.135
 
 - Keep leftover food and shears in the main inventory when another queued animal care action needs the same item. Returning it to a bag too early could cancel the next action.

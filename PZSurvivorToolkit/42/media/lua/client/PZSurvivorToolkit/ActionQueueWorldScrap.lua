@@ -218,6 +218,7 @@ end
 local function usedSelectedAxe(episode,body)
     return episode.axe and body.tree==episode.target.object and same(body.axe,episode.axe)
 end
+local inspectCare
 local function install()
     if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
     local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
@@ -226,6 +227,14 @@ local function install()
         or not Toolkit.ActionQueueTidyIntent.secondaryRequestRevision then return false end
     local clothing=Toolkit.ActionQueueClothing
     if not clothing or not Proof.closure(clothing.matchesWearBinding,'ActionQueueClothing.lua') or not installWear() then return false end
+    definitions.registerBehavior('toolkit.animal-care',{
+        types={'ISFeedAnimalFromHand','ISShearAnimal'},
+        matches=function(action)
+            local use=rawget(action,bodyMarker)
+            return use and use.body==action and use.mode=='animalCare' and use.careWalk~=nil
+        end,
+        inspect=inspectCare,
+    })
     definitions.registerBehavior('toolkit.world-scrap-wear',{
         types={'ISWearClothing'},
         matches=function(action)
@@ -653,6 +662,10 @@ local function observe(action)
             return
         end
         if disposition=='ignore' then
+            if episode.mode=='animalCare' and kind=='ISWalkToTimedActionF'
+                and (episode.target.effect=='feed' or episode.target.effect=='shear') then
+                episode.careWalk,episode.careToken=action,action.toolkitQueueOperation
+            end
             if episode.mode=='vehiclePart' and kind=='ISCloseVehicleDoor' and episode.body then episode.trailingClose=action end
             return
         end
@@ -1379,15 +1392,37 @@ end
 -- A menu can reuse an already held input without another pickup or equip.
 -- Only the original observed body can name an input outside the usual item
 -- field. This dependency can withhold a return, never authorize an edit.
+local function selectedInput(use,pending,loan)
+    local binding,selected=use.target.binding,use.target.input
+    if not binding or not binding.inputField or pending.Type~=binding.body or not selected
+        or loan and (selected.id~=loan.id or selected.kind~=loan.kind) then return end
+    local item=rawget(pending,binding.inputField)
+    if item and (item==selected.item or isClient()) and instanceof(item,'InventoryItem') and same(item,selected) then
+        return selected
+    end
+end
 local function needsSelectedInput(episode,pending,loan)
     local use=type(pending)=='table' and rawget(pending,bodyMarker)
-    if not use or use.body~=pending or use.queue~=episode.queue or use.actor~=episode.actor
-        or pending.character~=episode.actor or use.invalid or use.stopped then return end
-    local binding,selected=use.target.binding,use.target.input
-    if not binding or not binding.inputField or pending.Type~=binding.body
-        or not selected or selected.id~=loan.id or selected.kind~=loan.kind then return false end
-    local item=rawget(pending,binding.inputField)
-    return item and (item==selected.item or isClient()) and instanceof(item,'InventoryItem') and same(item,selected)
+    return use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
+        and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,loan)
+end
+
+-- The stock world menus block animal movement before queuing the approach.
+-- Empty native forceCancel cannot release that effect. Neither the approach
+-- nor the body proves exclusive ownership of the animal's movement flag.
+inspectCare=function(action)
+    local use=rawget(action,bodyMarker)
+    local walk,token=use.careWalk,use.careToken
+    if not token or token.toolkitCancelled or use.invalid or use.stopped
+        or action.toolkitQueueOperation~=token or walk.toolkitQueueOperation~=token
+        or walk.character~=use.actor or walk.Type~='ISWalkToTimedActionF'
+        or action.character~=use.actor or action.animal~=use.target.object
+        or action.onFailFunc or action.additionalTest or action.retriggerLastAction then return end
+    local input=selectedInput(use,action)
+    if not input or not live(use) or not native(action,use) then return end
+    return {knownInputs=false,unknownOutputs=true,cancelWaiting=false,cancelOperation=false,
+        items={[input.id]=true},itemTypes={[input.kind]=true},targets={[action.animal]=true},
+        positions={[use.actor]=true},hands=use.actor,equipment=use.actor,animalMovement=true}
 end
 local function notEquipped(episode,loan)
     -- The stock petrol producer already owns the starter's return.
