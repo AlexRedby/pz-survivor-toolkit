@@ -51,6 +51,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.129
+
+- Share dependency checks across queue cancellations, group analysis and recovery after failed actions. Moves keep their existing priority for reporting conflicts.
+
 ### 0.2.128
 
 - Cancelling a meal batch puts the original mask back on if it is still available and the player has not selected a replacement.
@@ -2293,6 +2297,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.31
+
+- Refresh the verified queue policy fingerprint for Toolkit 0.2.129 so the Java binding checks remain available.
 
 ### 0.2.30
 

@@ -53,6 +53,31 @@ for _,mode in ipairs({'absent','false','empty'})do
     assert(result(queue,moving,crossed).allowed,mode..' resource maps must remain independent')
 end
 
+-- The same pair can conflict in more than one way. A move reports the
+-- selector first. Cancelling the earlier action checks the world target first
+-- and must still find a selector declared only by the surviving action.
+do
+    local queue,moving,crossed=scene()
+    local target={}
+    moving.resourceContract.dynamicInputs={['Base.Nails']=true}
+    crossed.resourceContract.itemTypes={['Base.Nails']=true}
+    moving.resourceContract.targets={[target]=true}
+    crossed.resourceContract.targets={[target]=true}
+    local move=result(queue,moving,crossed)
+    assert(not move.allowed and move.reason=='move_craft_inputs' and move.blocker==crossed
+        and move.resource=='Base.Nails','move must prefer the selector to the world target')
+    local function cancellation(reason,resource)
+        local decision=policy.evaluateCancel(queue,crossed,true)
+        assert(not decision.allowed and decision.reason==reason and decision.blocker==moving
+            and decision.resource==resource,'wrong cancellation dependency: '..tostring(decision.reason)..' / '..tostring(decision.resource))
+    end
+    cancellation('operation_dependent',target)
+    crossed.resourceContract.targets=nil
+    cancellation('operation_dependent','Base.Nails')
+    crossed.resourceContract.containerOwners={[moving.item:getID()]=true}
+    cancellation('operation_shared_item',moving.item:getID())
+end
+
 denied('shared direct item',function(moving,crossed)
     moving.item=crossed.item;return moving.item:getID()
 end,'move_shared_item')

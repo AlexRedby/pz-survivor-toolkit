@@ -314,7 +314,7 @@ local function freshOutput(contract, kind)
         and type(outputs) == "table" and getmetatable(outputs) == nil and outputs[kind] == true
 end
 
-local function dynamicConflict(a, b, context)
+local function directionalDynamicConflict(a, b, context)
     local left, right = inspect(a, context), inspect(b, context)
     if not left or not right then return false end
     local dynamic = left.dynamicInputsByType
@@ -344,6 +344,10 @@ local function dynamicConflict(a, b, context)
         end
     end
     return false
+end
+
+local function dynamicConflict(a, b, context)
+    return directionalDynamicConflict(a, b, context) or directionalDynamicConflict(b, a, context)
 end
 
 -- The retained-return and no-effect failure consumers still qualify setters
@@ -388,6 +392,15 @@ local function sharedWorldTarget(a, b, context)
             or object == b.object or (b.moveProps and object == b.moveProps.object)
             or object == b.toolkitWorldTarget or object == b.isoObject) then return true end
     end
+end
+
+-- Cancellation, component discovery and failure cleanup share this order.
+-- Moves check dynamic inputs and repair constraints before world targets.
+local function pairConflict(a, b, context)
+    local item = sharedItem(a, b, context)
+    if item then return "operation_shared_item", item end
+    local resource = sharedWorldTarget(a, b, context) or dynamicConflict(a, b, context)
+    if resource then return "operation_dependent", resource end
 end
 
 local groupPreparation = {
@@ -1841,8 +1854,7 @@ local function editComponent(queue, members, component, context)
             if not component[member] and mayConnect(index, footprints[member]) then
                 for related in pairs(component) do
                     if sharedEditResource(contracts[member], contracts[related])
-                        or sharedItem(member, related, context) or sharedWorldTarget(member, related, context)
-                        or dynamicConflict(member, related, context) or dynamicConflict(related, member, context) then
+                        or pairConflict(member, related, context) then
                         component[member], changed = true, true
                         if index then
                             if footprints[member] then addConnectivity(index, footprints[member])
@@ -2372,11 +2384,8 @@ pendingReturnReason = function(queue, action, context)
         local comparison = cancellationComparison(other, comparisons)
         local known, contract = knownCraftInputs(other, comparison)
         if not known then return "operation_dependent", nil, nil, other end
-        local shared = sharedItem(action, other, comparison)
-        if shared then return "operation_shared_item", nil, nil, other, shared end
-        local conflict = sharedWorldTarget(action, other, comparison)
-            or dynamicConflict(action, other, comparison) or dynamicConflict(other, action, comparison)
-        if conflict then return "operation_dependent", nil, nil, other, conflict end
+        local reason, resource = pairConflict(action, other, comparison)
+        if reason then return reason, nil, nil, other, resource end
         -- An independent earned sibling return can check its own destination
         -- at native admission and isolate a refusal. No future space is credited.
         local capability, execution
@@ -2509,11 +2518,8 @@ function Policy.cancelOperationReason(queue, action, context)
             end
             if mayShareGroupResource(groupItems, other, comparison) then
                 for j = first, last do
-                    local item = sharedItem(queue.queue[j], other, comparison)
-                    if item then return "operation_shared_item", nil, nil, other, item end
-                    local conflict = sharedWorldTarget(queue.queue[j], other, comparison) or dynamicConflict(queue.queue[j], other, comparison)
-                        or dynamicConflict(other, queue.queue[j], comparison)
-                    if conflict then return "operation_dependent", nil, nil, other, conflict end
+                    local reason, resource = pairConflict(queue.queue[j], other, comparison)
+                    if reason then return reason, nil, nil, other, resource end
                     local capacity = transferCapacityConflict(queue, queue.queue[j], other, #queue.queue, capacityCheck, context, comparison)
                     if capacity then return "container_capacity", nil, nil, other, capacity end
                 end
@@ -2536,7 +2542,7 @@ end
 local function moveConflict(queue, member, crossed, crossedLast, capacityCheck, context)
     local item = sharedItem(member, crossed, context)
     if item then return "move_shared_item", item end
-    local dynamic = dynamicConflict(member, crossed, context) or dynamicConflict(crossed, member, context)
+    local dynamic = dynamicConflict(member, crossed, context)
     if dynamic then return "move_craft_inputs", dynamic end
     if not repairCanCross(member, crossed, context) or not repairCanCross(crossed, member, context) then
         return "move_craft_inputs"
@@ -3074,8 +3080,7 @@ local function returnFailureIndependent(queue, action, scope, movedFirst, movedL
                 return false, "unsupported_tail_binding"
             end
             if not contract or contract.knownInputs == false or contract.unknownOutputs
-                or sharedItem(action, other, context) or sharedWorldTarget(action, other, context)
-                or dynamicConflict(action, other, context) or dynamicConflict(other, action, context) then return false end
+                or pairConflict(action, other, context) then return false end
             if sibling and not returnFailureSuffix.batchSibling(queue, action, other) then return false end
             i = i + 1
         end
@@ -3389,10 +3394,7 @@ function Policy.rejectedPickupPlan(queue, action)
             -- Transfers require reachability but do not establish a position
             -- effect. Removing their unearned return cannot invalidate a walk.
             context.failurePositionPrerequisite = removed.Type == "ISInventoryTransferAction" and removed or action
-            if sharedItem(removed, other, context) or sharedWorldTarget(removed, other, context)
-                or dynamicConflict(removed, other, context) or dynamicConflict(other, removed, context) then
-                return nil, "dependent_tail"
-            end
+            if pairConflict(removed, other, context) then return nil, "dependent_tail" end
         end
         retained[#retained + 1] = other
     end

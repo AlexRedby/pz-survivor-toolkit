@@ -2,6 +2,10 @@
 
 ## Follow-up checks
 
+- [ ] Reconcile the offline cancellation tests for carts, medical supplies and failed approaches with the active cleanup owner. Exercise real loan records and distinguish required cleanup from optional returns and pickup hints. Preserve unrelated work and verify the same outcomes through the ownership tests.
+- [ ] Replace stale P4 assumptions in the construction, generator fuel, grab and label fixtures. Check the current provider and any supported alternate provider separately. Recheck CleanUI reentry against the current metadata lookup.
+- [ ] Diagnose the Neat Crafting, text binding and VRO/VSO integration failures against the locked mod sources. Trace unexpected device metadata reads during generic preparation. Require the complete action-queue suite with Workshop inputs before closing these checks.
+
 - [ ] Align selected book-controls expectations with the active restoration provider. Without P4 the selected world.header-cancel case still requires a shelf return after cancelling the whole group. Verify native retirement and the retained carried book with exact loan evidence. Preserve separate checks for child cancellation and actual P4 configurations.
 
 - [ ] In the [shared game campaign](#shared-in-game-verification-campaign), qualify uninterrupted sampling across the full SP cart `interruption-matrix` and `repeat` runs. Check the settled drop tail of `male-full-drop-contact-cancel` and initial pickup in `male-full-complete-chain`. Keep the original sampling limits and the full-run requirement.
