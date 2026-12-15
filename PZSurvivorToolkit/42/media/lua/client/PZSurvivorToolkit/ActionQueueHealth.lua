@@ -531,15 +531,10 @@ local function observeSupply(episode, pickup, fetch, reusable)
         loanEnrollment, enrollingPickup = nil, nil
         if not ok or not opened then return end
     end
-    local handle = settlement.observePreparation(pickup, {
-        guard = function(row)
-            return row == pickup and actor:getInventory() == episode.root and restoreSupplies(actor)
-                and policy.isCarriedContainer(fetch.source, actor) and preparationMatches(row, fetch)
-                and policy.isOrdinaryTransfer(row)
-        end,
-        capture = function() return {source=fetch.source} end,
-        observed = function() return false end,
-    })
+    local handle = settlement.observePickup(pickup, fetch.source, episode.root, function(row)
+        return actor:getInventory() == episode.root and restoreSupplies(actor)
+            and policy.isCarriedContainer(fetch.source, actor) and preparationMatches(row, fetch)
+    end)
     if handle then
         return {root=episode.root, source=fetch.source, item=item, id=item:getID(), kind=item:getFullType(),
             handle=handle, reusable=reusable}

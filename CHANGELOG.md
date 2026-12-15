@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.156
+
+- Fishing, grooming, first aid, radial alarms and world actions now share the same pickup checks. If the source or destination changes during validation, the queue skips automatic return for that pickup.
+
 ### 0.2.155
 
 - Fishing and world actions now share the check for items needed later in the queue. If another action selects fishing gear while the game looks up its bag, that gear stays in your inventory. Other items can still go back.

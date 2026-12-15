@@ -2639,9 +2639,7 @@ for _, client in ipairs({false, true}) do
             local reader = {character = s.player, toolkitQueueOperation = {}}
             assert(s.settlement.remember(s.scope, reader, {knownInputs = true, items = {[181] = true}}))
         end
-        local handle = s.settlement.observePreparation(s.pickup, {guard = s.guard,
-            capture = function() return {source = s.source} end,
-            observed = function() return s.members[1].container == s.root end})
+        local handle = s.settlement.observePickup(s.pickup, s.source, s.root, s.guard)
         assert(handle and #s.settlement.operationState(s.pickup).borrowings == 1,
             'family observation duplicated the P4 native pickup episode')
         s.settlement.started(s.pickup); observer.started(s.pickup)
@@ -2676,6 +2674,27 @@ for _, client in ipairs({false, true}) do
                 'the shared pickup and return did not close one exact borrowing episode')
         end
     end
+end
+
+-- Inspecting a container can reenter a producer. Restoring the original
+-- endpoint afterwards must not revive a pickup that changed during start.
+for _,field in ipairs({'srcContainer','destContainer'}) do
+    local s = pickupFixture(false)
+    local observer
+    PZSurvivorToolkit.ActionQueueLifecycle = {registerObserver = function(_, value) observer = value; return true end}
+    PZSurvivorToolkit.ActionQueueTransfers = {observeTransfers = function() end}
+    PZSurvivorToolkit.ActionQueuePolicy.isOrdinaryTransfer = function() return true end
+    local original, first = s.pickup[field], true
+    local handle = assert(s.settlement.observePickup(s.pickup, s.source, s.root, function(row)
+        if first then first = false; row[field] = {} end
+        return true
+    end))
+    s.settlement.started(s.pickup)
+    observer.started(s.pickup)
+    assert(s.pickup[field] ~= original)
+    s.pickup[field] = original
+    assert(s.settlement.completionState(s.queue, s.pickup) == 'failed' and not s.settlement.earned(handle),
+        field .. ': a pickup changed during its guard retained restoration authority')
 end
 
 -- A stale or changed pre-enqueue binding cannot be replaced with a fresh claim.

@@ -411,7 +411,7 @@ local function prepare(actor,target,callback,mode)
         {owner=world,keys={'equip','transferIfNeeded'}},{owner=menu,keys={'wearItem','transferIfNeeded'}},
         {owner=util,keys={'newInventoryTransferAction'}},
         {owner=policy,keys={'matchesNative','isOrdinaryTransfer','isCarriedContainer'}},
-        {owner=settlement,keys={'observePreparation','rememberPreparation','beginIndependentRestoration','earned',
+        {owner=settlement,keys={'observePreparation','observePickup','rememberPreparation','beginIndependentRestoration','earned',
             'cleanupAfter','inheritCleanup','observeCleanupEffect','enqueueBorrowedReturn','enqueueEarnedBorrowedReturns'}},
     })
     if not watch then return end
@@ -928,13 +928,9 @@ local function observe(action)
         if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
             canReturn=function() return not pendingInput(episode,saved,worldParent) end
         end
-        local handle=settlement.observePreparation(action,{
-            canReturn=canReturn,
-            guard=function(value) return value==action and live(episode) and native(value,episode)
-                and value.srcContainer==source and value.destContainer==episode.root and policy.isOrdinaryTransfer(value)
-                and sameSource() end,
-            capture=function() return {source=source} end,observed=function() return false end,
-        })
+        local handle=settlement.observePickup(action,source,episode.root,function(value)
+            return live(episode) and native(value,episode) and sameSource()
+        end,canReturn)
         if handle then
             if episode.mode=='weaponUpgrade' or episode.clientTool and episode.clientTool.workTool then action[memberMarker]=episode end
             episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,worldParent=worldParent,worldSquare=worldSquare}

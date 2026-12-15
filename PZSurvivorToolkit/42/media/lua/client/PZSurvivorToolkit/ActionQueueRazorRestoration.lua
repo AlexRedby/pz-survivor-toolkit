@@ -85,15 +85,9 @@ function Razor.observe(episode, action)
         if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
         local source, root = action.srcContainer, actor:getInventory()
         episode.itemId, episode.itemType = tool:getID(), itemType
-        episode.loan = settlement.observePreparation(action, {
-            guard = function(value)
-                return value == action and value.character == actor and value.srcContainer == source
-                    and value.destContainer == root and episode.source() and policy.matchesNative(value)
-                    and policy.isOrdinaryTransfer(value)
-            end,
-            capture = function() return {source=source} end,
-            observed = function() return false end, -- Settlement verifies the native transfer itself.
-        })
+        episode.loan = settlement.observePickup(action, source, root, function(value)
+            return value.character == actor and episode.source() and policy.matchesNative(value)
+        end)
     elseif (episode.loan or episode.belt) and action == episode.equip then
         settlement.rememberPreparation(action, Toolkit.ActionQueueDefinitions.inspect)
         local function guard(value)

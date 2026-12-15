@@ -230,12 +230,10 @@ local function observe(a)
         if a.destContainer~=e.inventory or not policy.isCarriedContainer(a.srcContainer,e.actor)
             or not policy.isOrdinaryTransfer(a)or a.item:getContainer()~=a.srcContainer then return end
         local source,item=a.srcContainer,ref(a.item)
-        local handle=settlement.observePreparation(a,{
-            -- Resolving the destination can change the next menu selection.
-            canReturn=function()return live(e)and available(e,item)end,
-            guard=function(row)return guard(row)and row.srcContainer==source
-                and row.destContainer==e.inventory and policy.isOrdinaryTransfer(row)end,
-            capture=function()return {source=source}end,observed=function()return false end})
+        -- Resolving the destination can change the next menu selection.
+        local handle=settlement.observePickup(a,source,e.inventory,guard,function()
+            return live(e)and available(e,item)
+        end)
         if handle then e.loans[#e.loans+1]={handle=handle,item=item,source=source};e.handles[#e.handles+1]=handle end
     else
         if body then

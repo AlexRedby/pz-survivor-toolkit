@@ -158,15 +158,10 @@ function Alarm.observe(action)
         enrolling = nil
         if not ok or not accepted then return end
     end
-    episode.handle = settlement.observePreparation(action, {
-        guard=function(row)
-            return row == action and row.item == episode.item and row.srcContainer == episode.source
-                and row.destContainer == episode.root and row.onCompleteFunc == episode.callback
-                and policy.matchesTransferCompletionBinding(row, episode.callback) and policy.isOrdinaryTransfer(row) and enabled(actor)
-        end,
-        capture=function() return {source=episode.source} end,
-        observed=function() return false end,
-    })
+    episode.handle = settlement.observePickup(action, episode.source, episode.root, function(row)
+        return row.item == episode.item and row.onCompleteFunc == episode.callback
+            and policy.matchesTransferCompletionBinding(row, episode.callback) and enabled(actor)
+    end)
     if episode.handle then action[marker] = episode end
 end
 

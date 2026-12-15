@@ -2118,6 +2118,28 @@ function Settlement.observePreparation(action, specification)
     return step.handle
 end
 
+-- Ordinary pickups share endpoint checks and the native transfer observer.
+-- Producers still verify their own callbacks and any restrictions on reuse.
+function Settlement.observePickup(action, source, destination, guard, canReturn)
+    if not action or not source or not destination or type(guard) ~= "function" then return end
+    local policy = Toolkit.ActionQueuePolicy
+    local function bound(row)
+        return row == action and row.Type == "ISInventoryTransferAction"
+            and row.srcContainer == source and row.destContainer == destination
+    end
+    if not bound(action) then return end
+    return Settlement.observePreparation(action, {
+        guard = function(row)
+            -- Producer and container checks can reenter before capture.
+            return bound(row) and guard(row) == true and policy.isOrdinaryTransfer(row) and bound(row)
+        end,
+        capture = function() return {source=source} end,
+        -- Only a verified transfer attempt can earn this pickup.
+        observed = function() return false end,
+        canReturn = canReturn,
+    })
+end
+
 -- Required cleanup uses the same native observation/ACK gate as preparation,
 -- but must retain its existing private cleanup role and earned prerequisites.
 -- Calling observePreparation here would retag a pending cleanup as preparation.
