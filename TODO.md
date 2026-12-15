@@ -1,9 +1,5 @@
 # Toolkit maintenance plan
 
-## Build 42.23 driving integration
-
-- [ ] Validate the full selected Host drive and packaged build against B42.23.0. Publish the checked research branch after rechecking upstream heads.
-
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
