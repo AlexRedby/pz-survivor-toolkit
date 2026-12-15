@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.155
+
+- Fishing and world actions now share the check for items needed later in the queue. If another action selects fishing gear while the game looks up its bag, that gear stays in your inventory. Other items can still go back.
+
 ### 0.2.154
 
 - Fishing now rechecks your choice before restoring each hand. Choosing another item while the first hand is being restored no longer puts the old item back in the second hand. Fishing and world actions also skip automatic re-equipping when they cannot verify your choice.

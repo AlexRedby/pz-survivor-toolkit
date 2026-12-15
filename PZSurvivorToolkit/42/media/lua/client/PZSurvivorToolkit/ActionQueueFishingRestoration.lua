@@ -129,15 +129,12 @@ local function command(e,callback,ready)
     a[commandMarker]=function(row)return row==a and row.addActionsFunction==callback end
     return a
 end
-local function pendingItem(e,item)
-    for i=2,#e.queue.queue do
-        local a=e.queue.queue[i]
-        for _,field in ipairs({'item','rod','lure'})do
-            local value=a[field]
-            if value and instanceof(value,'InventoryItem')and same(value,ref(item))then return true end
-        end
-    end
-    return false
+local function fishingInput(_,pending,saved)
+    return Preparation.referencesItem(pending.rod,saved) or Preparation.referencesItem(pending.lure,saved)
+end
+local function available(e,saved)
+    local item=root(e,saved)
+    return item and not e.actor:isEquipped(item)and not Preparation.pendingInput(e,saved,fishingInput)
 end
 local function restore(e,parent)
     if not paid(e)or not e.before then return end
@@ -148,8 +145,7 @@ local function restore(e,parent)
     local function returns()
         if not paid(e)then return end
         for _,loan in ipairs(e.loans)do
-            local item=root(e,loan.item)
-            if item and not p:isEquipped(item)and not pendingItem(e,item)then settlement.enqueueBorrowedReturn(loan.handle)end
+            if available(e,loan.item)then settlement.enqueueBorrowedReturn(loan.handle)end
         end
     end
     local function step(owner,isPrimary)
@@ -234,8 +230,11 @@ local function observe(a)
         if a.destContainer~=e.inventory or not policy.isCarriedContainer(a.srcContainer,e.actor)
             or not policy.isOrdinaryTransfer(a)or a.item:getContainer()~=a.srcContainer then return end
         local source,item=a.srcContainer,ref(a.item)
-        local handle=settlement.observePreparation(a,{guard=function(row)return guard(row)and row.srcContainer==source
-            and row.destContainer==e.inventory and policy.isOrdinaryTransfer(row)end,
+        local handle=settlement.observePreparation(a,{
+            -- Resolving the destination can change the next menu selection.
+            canReturn=function()return live(e)and available(e,item)end,
+            guard=function(row)return guard(row)and row.srcContainer==source
+                and row.destContainer==e.inventory and policy.isOrdinaryTransfer(row)end,
             capture=function()return {source=source}end,observed=function()return false end})
         if handle then e.loans[#e.loans+1]={handle=handle,item=item,source=source};e.handles[#e.handles+1]=handle end
     else

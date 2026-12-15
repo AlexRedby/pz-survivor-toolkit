@@ -372,6 +372,38 @@ for _,choice in ipairs({'rod','line'})do
 end
 end
 
+-- The bag lookup may reenter after the first dependency check. Change only
+-- the selected instance on an existing row, without changing queue length.
+for _,editor in ipairs({true,false})do
+    local f=fixture(editor,'changeLine',{})
+    local p=f.player
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then body=a end end
+    drive(f,assert(body))
+    local other=f.tool(2123,f.item:getFullType(),f.inventory)
+    f.env.ISInventoryPaneContextMenu.OnSecondWeapon({other},0)
+    local manual=f.queue.queue[#f.queue.queue]
+    assert(manual.Type=='ISEquipWeaponAction'and manual.item==other)
+    local equipped,exists=p.isEquipped,f.source.isExistYet
+    p.isEquipped=function(self,item)
+        if item==f.item and self.primary==f.primary then
+            self.isEquipped=equipped
+            f.source.isExistYet=function(source)
+                source.isExistYet=exists
+                manual.item=f.item
+                return exists(source)
+            end
+        end
+        return equipped(self,item)
+    end
+    drive(f,manual)
+    assert(f.queue.current==manual and manual.item==f.item,'missing reselection during line return')
+    assert(f.item.container==f.inventory,'returned a line selected during bag lookup')
+    assert(f.rod.container==f.source and p.primary==f.primary,'line dependency blocked independent cleanup')
+    drive(f)
+    assert(p.secondary==f.item,'lost the later line equip')
+end
+
 local function startLineCleanup(editor)
     local f=fixture(editor,'changeLine',{})
     local body

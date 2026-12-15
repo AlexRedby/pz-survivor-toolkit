@@ -44,6 +44,26 @@ local function sameSelection(item,saved)
 end
 Preparation.sameSelection=sameSelection
 
+-- A possible dependency can withhold a return, never authorize an equip.
+local function referencesItem(value,saved)
+    return value and instanceof(value,'InventoryItem') and sameSelection(value,saved)
+end
+Preparation.referencesItem=referencesItem
+
+-- Check the current selection even if the same row is still queued. A
+-- callback that changes the queue during inspection invalidates this pass.
+function Preparation.pendingInput(episode,saved,uses,context)
+    local queue=episode.queue
+    local list=queue.queue
+    local owner,count=list[1],#list
+    for index=2,count do
+        local pending=list[index]
+        if not pending or referencesItem(pending.item,saved)
+            or uses(episode,pending,saved,context) or list[index]~=pending then return true end
+    end
+    return queue.queue~=list or list[1]~=owner or #list~=count
+end
+
 -- Only a Host client can receive a new object for the same inventory item.
 local function matches(item,saved)
     return item and sameSelection(item,saved) and (isClient() or item==saved.item)

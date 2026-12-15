@@ -1432,10 +1432,18 @@ local function selectedInput(use,pending,loan)
         return selected
     end
 end
-local function needsSelectedInput(episode,pending,loan)
+local function worldInput(episode,pending,saved,worldParent)
     local use=type(pending)=='table' and rawget(pending,bodyMarker)
-    return use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
-        and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,loan)
+    if use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
+        and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,saved) then return true end
+    if episode.mode=='vroRepair' and worldParent and pending.Type=='VRO_DoFixAction' and not pending.item then
+        return Preparation.referencesItem(pending.brokenItem,saved)
+    end
+    return episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,saved.kind)
+end
+
+pendingInput=function(episode,saved,worldParent)
+    return Preparation.pendingInput(episode,saved,worldInput,worldParent)
 end
 
 -- The stock world menus block animal movement before queuing the approach.
@@ -1464,23 +1472,6 @@ inspectCare=function(action)
         facts.animalMovement=true
     end
     return facts
-end
--- A later menu may reuse an input without a new pickup. Check the current
--- fields, not just queue identity: native callbacks can replace a selection.
-pendingInput=function(episode,saved,worldParent)
-    local list=episode.queue.queue
-    local count=#list
-    for index=2,count do
-        local pending=list[index]
-        if not pending or needsSelectedInput(episode,pending,saved) then return true end
-        -- Keep explicit dependencies even outside an observed menu operation.
-        local item=pending.item or episode.mode=='vroRepair' and worldParent
-            and pending.Type=='VRO_DoFixAction' and pending.brokenItem
-        if item and instanceof(item,'InventoryItem') and same(item,saved) then return true end
-        if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,saved.kind) then return true end
-        if list[index]~=pending then return true end
-    end
-    return episode.queue.queue~=list or #list~=count
 end
 
 local function notEquipped(episode,loan)
