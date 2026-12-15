@@ -27,7 +27,9 @@ CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop']
 CASES += ['compost', 'animal-feed-carried']
-# Both carried cases end with the animal in hand and need a fresh loadout.
+# Carried scenarios leave the animal in hand and run separately.
+SEED = 'animal-feed-carried-seed'
+RELOAD = 'animal-feed-carried-reload'
 REPEAT_CASE = 'animal-feed-carried-repeat'
 PEER_CASE = 'animal-care-peers'
 
@@ -35,6 +37,8 @@ def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in CASES + [REPEAT_CASE]] + [
+        dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],
+             producer='fixture', capability='effect') for case in (SEED, RELOAD)] + [
         dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
              producer='fixture', capability='effect')])}
 
@@ -42,9 +46,10 @@ def definitions():
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
     peers = cases == [PEER_CASE]
-    if (type(cases) is not list or not cases or (not peers and cases != [REPEAT_CASE]
+    persistence = cases in ([SEED], [RELOAD])
+    if (type(cases) is not list or not cases or (not peers and not persistence and cases != [REPEAT_CASE]
             and cases != [case for case in CASES if case in cases])
-            or selection.get('kind') not in (('mp',) if peers else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
+            or selection.get('kind') not in (('mp',) if peers or persistence else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
             or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int
             or selection.get('languages') != (['EN', 'RU'] if peers else ['EN']) or selection.get('mods') != MODS
             or peers and (not options.get('queue_editor_enabled', True) or options.get('legacy_force_reequip'))
@@ -58,14 +63,48 @@ def validate(selection):
             or type(options.get('legacy_force_reequip', False)) is not bool
             or type(options.get('compost_confirmation_delay', False)) is not bool
             or options.get('compost_confirmation_delay') and (selection['kind'] != 'mp' or 'compost' not in cases)
-            or options.get('world_template') or options.get('seed_run')
+            or bool(options.get('world_template')) != (cases == [RELOAD]) or options.get('seed_run')
             or selection['kind'] == 'mp' and options.get('mp_host') is not True):
-        raise ValueError('Mod tool restoration requires ordered fresh SP/menu Host cases, selected pack without P4 and a boolean editor setting')
+        raise ValueError('Mod tool restoration requires ordered SP/menu Host cases with a saved world only for carried reload, selected pack without P4 and a boolean editor setting')
+
+
+def carried_seed(selection):
+    from .. import report, worlds
+    source = selection['options']['world_template']
+    if not isinstance(source, (str, Path)):
+        raise ValueError('Expected a Host template path')
+    template = Path(source)
+    if not template.is_absolute() or template.is_symlink() or (template / 'world.json').is_symlink():
+        raise ValueError('Carried feed reload requires an absolute sealed Host world template')
+    world = report.read_json(template / 'world.json')
+    seed = worlds.completed_source_run(world)
+    if (world.get('source_suite') != SUITE or world.get('source_cases') != [SEED]
+            or world.get('kind') != 'mp' or world.get('mp_host') is not True
+            or world.get('roles') != ['server', 'client1'] or seed.is_symlink()):
+        raise ValueError('Expected the original carried pickup Host seed')
+    initial = report.read_json(seed / 'selection.json')
+    value = report.read_json(seed / 'report.json')
+    execution = report.read_json(seed / 'execution.json')
+    if (initial.get('suite') != SUITE or initial.get('cases') != [SEED]
+            or initial.get('kind') != 'mp' or initial.get('options', {}).get('mp_host') is not True
+            or value.get('status') != 'passed' or not value.get('provenance', {}).get('verified')
+            or value.get('functional', {}).get('status') != 'passed'
+            or execution.get('status') != 'completed' or (execution.get('host_save') or {}).get('exit_code') != 0
+            or report.verify_manifest(seed, 'source-manifest.json', True)
+            or report.verify_manifest(seed, 'snapshot-hashes.json') or verify(seed, initial, {})['issues']):
+        raise ValueError('Expected a verified carried pickup with a clean Host save')
+    log = (seed / 'server-launch.log').read_text(errors='replace')
+    return seed, receipts.records(log, PREFIX, 'AUTHORITY')[0]
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
+    seed_files = []
+    if selection['cases'] == [RELOAD]:
+        seed, _ = carried_seed(selection)
+        seed_files = [seed / name for name in ('selection.json', 'report.json', 'execution.json',
+                      'source-manifest.json', 'snapshot-hashes.json', 'server-launch.log', 'client1-launch.log')]
+    return [*seed_files, *sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'animal-fixes/shared/QueueAnimalFixSetup.lua',
             root / 'support/QueueEnergyPlacement.lua',
             root / 'support/QueuePreflight.lua', root / 'consumable-restoration/shared/QueueConsumableRestoration.lua', *([root / SUITE / 'java/Main.java'] if _towel_cases(selection) else []),
@@ -113,8 +152,14 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     if _towel_cases(selection):
         _stage_towel_probe(project, output, game, jdk, runtime)
     root = Path(project) / 'tests/native_queue'
+    saved = carried_seed(selection)[1] if selection['cases'] == [RELOAD] else None
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
+        if saved:
+            # CoopServer reads the owner's cache. Stage identical server
+            # code in both trees, with no executable text from the seed.
+            (lua / 'server/QueueCarriedSeed.lua').write_text(
+                'return {carrier=%d,animal=%d,tool=%d}\n' % (saved['carrier'], saved['animal'], saved['tool']))
         for relative in ['startup/client/ZZStartup.lua', 'startup/server/ZZStartupServer.lua',
                          'health/shared/QueueHealthEvents.lua','animal-fixes/shared/QueueAnimalFixSetup.lua',
                          'consumable-restoration/shared/QueueConsumableRestoration.lua']:
@@ -142,6 +187,7 @@ def verifier_sources(project, selection):
             Path(__file__).with_name('worksite_restoration_verifier.py'),
             Path(__file__).with_name('worksite_build_verifier.py'),
             Path(__file__).with_name('animal_restoration_verifier.py'),
+            Path(project) / 'tests/test_animal_restoration_receipts.py',
             Path(__file__).with_name('hook_restoration_verifier.py'),
             Path(__file__).with_name('rake_restoration_verifier.py'),
             Path(__file__).with_name('trough_restoration_verifier.py'),

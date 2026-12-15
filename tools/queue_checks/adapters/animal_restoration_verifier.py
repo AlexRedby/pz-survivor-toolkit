@@ -2,6 +2,7 @@
 from collections import Counter
 import math
 
+from .mod_tool_restoration import SEED, RELOAD
 from .mod_tool_restoration_verifier import close, loan_transfer_errors, transfer_seen
 
 
@@ -16,12 +17,28 @@ PROFILES = {
 
 
 REPEAT = 'animal-feed-carried-repeat'
-CARRIED = ('animal-feed-carried', REPEAT)
+CARRIED = ('animal-feed-carried', REPEAT, SEED, RELOAD)
+
+
+def held_input(ids, row):
+    return (ids.get('host') is True and row['case'] == ids['case']
+            and type(row['carrier']) is int and row['carrier'] > 0
+            and type(row['animal']) is int and row['animal'] == ids['targetId'] and row['animal'] >= 0
+            and type(row['tool']) is int and row['tool'] == ids['toolId'] and row['tool'] > 0
+            and row['tool'] != row['carrier']
+            and type(row['online']) is int and row['online'] >= 0 and row['registered'] is True
+            and row['carrot'] is True and row['fed'] is False and close(row['food'], -.08))
 
 
 def seed_errors(ids):
     case, row = ids['case'], ids['baseline']
     if case in CARRIED:
+        if case == RELOAD:
+            if held_input(ids, row) and row['carrier'] == ids['carrierId']:
+                return []
+            return ['Restored Host animal route, grip, hunger or carrot differs']
+        if case == SEED and (not row['carrot'] or not close(row['food'], -.08)):
+            return ['Missing direct seed carrot']
         if case == REPEAT and (not close(ids.get('initialHunger'), .36) or not close(row['food'], -.08)):
             return ['Expected fresh carrot and partial hen hunger']
         if (row['case'] == case and row['tool'] == ids['toolId'] and row['food'] < 0
@@ -124,6 +141,15 @@ def repeat_result_errors(ids, row):
 
 def result_errors(ids, row, *, authority):
     if ids['case'] in CARRIED:
+        if ids['case'] == SEED:
+            if row['authority'] is authority and held_input(ids, row) and row['food'] == ids['baseline']['food']:
+                return []
+            return ['The Host seed needs the picked-up hen and untouched carrot']
+        if ids['case'] == RELOAD:
+            if (row['carrier'] != ids['carrierId'] or row['online'] != ids['baseline']['online']
+                    or row['registered'] is not True or row['carrot'] is not False
+                    or row['tool'] is not False or row['food'] is not False):
+                return ['Reload must consume the whole carrot with the same registered hen']
         spent = (row['tool'] is False and row['food'] is False or row['tool'] == ids['toolId']
                  and type(row['food']) in (int, float) and ids['baseline']['food'] < row['food'] < 0)
         if (row['authority'] is authority and row['case'] == ids['case'] and row['fed'] is True
@@ -139,7 +165,17 @@ def result_errors(ids, row, *, authority):
 def evidence_errors(row, ids, selection):
     case = ids['case']
     if case in CARRIED:
+        if case == SEED:
+            if (row['editor'] is selection.get('options', {}).get('queue_editor_enabled', True)
+                    and row['producer'] == 'onPickupAnimal' and row['bodyType'] == 'ISPickupAnimal'
+                    and row['before'] == ids['baseline'] and row.get('pickupStarted') is True
+                    and row['bodyProgress'] is True and row['bodyDuration'] > 1 and not row['diagnostics']['transfers']):
+                return []
+            return ['No native pickup witnessed before saving']
         picked = row['picked']
+        if case == RELOAD and (picked != ids['baseline'] or row.get('pickupStarted')
+                               or row.get('terminals') != ['completed']):
+            return ['Expected a native feed on the restored animal without a new pickup']
         editor = selection.get('options', {}).get('queue_editor_enabled', True)
         if case == REPEAT:
             first = row['after'].get('first')

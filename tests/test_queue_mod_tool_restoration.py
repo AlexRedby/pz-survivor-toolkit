@@ -73,6 +73,76 @@ class ModToolRestorationChecks(unittest.TestCase):
             with self.assertRaises(ValueError):a.validate(s)
         s=selection();s['options']['queue_editor_enabled']=False;a.validate(s)
 
+    def test_carried_reload_is_a_separate_host_only_template_run(self):
+        seed = dict(selection(), cases=[a.SEED])
+        reload = dict(selection(), cases=[a.RELOAD], options=dict(mp_host=True, world_template='/template'))
+        a.validate(seed)
+        a.validate(reload)
+        for invalid in (dict(seed, kind='sp'), dict(reload, kind='sp'), dict(seed, options=reload['options']),
+                        dict(reload, options=seed['options']), dict(seed, cases=[a.SEED, a.RELOAD])):
+            with self.assertRaises(ValueError):
+                a.validate(invalid)
+
+    def test_reload_binds_both_host_caches_and_receipts_to_the_saved_pickup(self):
+        def log(path, **records):
+            path.write_text(''.join(v.PREFIX + name + ' ' + json.dumps(row) + '\n'
+                                    for name, row in records.items()))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seed, template = root / 'seed', root / 'template'
+            seed.mkdir()
+            template.mkdir()
+            initial = dict(selection(), cases=[a.SEED])
+            reload = dict(selection(), cases=[a.RELOAD],
+                          options=dict(mp_host=True, world_template=str(template)))
+            world = dict(source_run=str(seed), source_suite=a.SUITE, source_cases=[a.SEED],
+                         kind='mp', mp_host=True, roles=['server', 'client1'])
+            (template / 'world.json').write_text(json.dumps(world))
+            (seed / 'selection.json').write_text(json.dumps(initial))
+            (seed / 'report.json').write_text(json.dumps(dict(status='passed', provenance=dict(verified=True),
+                                                              functional=dict(status='passed'))))
+            (seed / 'execution.json').write_text(json.dumps(dict(status='completed', host_save=dict(exit_code=0))))
+            before = dict(case=a.SEED, tool=7, food=-.08, carrot=True, fed=False, carrier=False,
+                          animal=False, online=False, registered=False)
+            held = dict(before, carrier=31, animal=27, online=4, registered=True)
+            ids = dict(case=a.SEED, toolId=7, targetId=27, baseline=before, host=True)
+            picked = dict(case=a.SEED, producer='onPickupAnimal', bodyType='ISPickupAnimal', pickupStarted=True,
+                          before=before, after=held, authority=dict(held, authority=True), editor=True,
+                          bodyProgress=True, bodyDuration=50, diagnostics=dict(transfers=[]))
+            log(seed / 'server-launch.log', PREPARED=ids, AUTHORITY=picked['authority'])
+            log(seed / 'client1-launch.log', EVIDENCE=picked, COMPLETE=dict(cases=[a.SEED]))
+            roles = {role: dict(cache=root / role) for role in world['roles']}
+            lua = Path('mods/ActionQueueTest/42/media/lua')
+            for role in roles:
+                for layer in ('shared', 'server', 'client'):
+                    (root / role / lua / layer).mkdir(parents=True)
+            with patch('queue_checks.report.verify_manifest', return_value=[]), patch.object(a, 'audit_bridge'):
+                a.stage(Path(__file__).resolve().parents[1], root, None, None, reload, {}, dict(roles=roles))
+                for role in roles:
+                    self.assertEqual('return {carrier=31,animal=27,tool=7}',
+                                     (root / role / lua / 'server/QueueCarriedSeed.lua').read_text().strip())
+                # A new network ID is valid. Matching client/server receipts
+                # from a different carried item must still fail.
+                for carrier in (31, 32):
+                    restored = dict(held, case=a.RELOAD, online=19, carrier=carrier)
+                    loaded = dict(ids, case=a.RELOAD, baseline=restored, carrierId=carrier)
+                    after = dict(restored, tool=False, food=False, carrot=False, fed=True)
+                    row = dict(case=a.RELOAD, producer='onFeedAnimalFood', bodyType='ISFeedAnimalFromHand',
+                               before=restored, picked=restored, after=after, authority=dict(after, authority=True),
+                               editor=True, denial='edit_carried_feed', usedTool=7, usedAnimal=27,
+                               bodyProgress=True, bodyDuration=150, diagnostics=dict(transfers=[]), terminals=['completed'])
+                    log(root / 'server-launch.log', PREPARED=loaded, AUTHORITY=row['authority'])
+                    log(root / 'client1-launch.log', LOADED=restored, EVIDENCE=row, COMPLETE=dict(cases=[a.RELOAD]))
+                    issues = a.verify(root, reload, {})['issues']
+                    self.assertEqual(bool(issues), carrier != 31, issues)
+                (seed / 'execution.json').write_text(json.dumps(dict(status='completed')))
+                with self.assertRaises(ValueError):
+                    a.carried_seed(reload)
+                (template / 'world.json').write_text(json.dumps(dict(world, origin='imported')))
+                with self.assertRaises(ValueError):
+                    a.carried_seed(reload)
+
     def test_stitch_rejects_wrong_bag_unpaid_thread_and_changed_decoy(self):
         ids,result=medical();self.assertEqual([],v.seed_errors(ids));self.assertEqual([],v.result_errors(ids,result,authority=True))
         for mutate in (lambda r:r['items'][0].update(container='root'),lambda r:r['items'][2].update(container='bag'),

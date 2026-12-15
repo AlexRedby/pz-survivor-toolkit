@@ -1,6 +1,6 @@
 -- Use the game's pickup so Host registers the embedded animal before feeding.
 local Animals=require 'QueueAnimalRestoration'
-local F={}
+local F={seed='animal-feed-carried-seed',reload='animal-feed-carried-reload'}
 
 function F.holder(player,ids)
     local holder=player:getPrimaryHandItem()
@@ -16,13 +16,29 @@ function F.snapshot(state)
     local holder,animal=F.holder(p,ids)
     local food=p:getInventory():getItemById(ids.toolId)
     local fedThreshold=ids.initialHunger and .01 or .99
-    return {case=ids.case,carrier=holder and holder:getID() or false,
+    local row={case=ids.case,carrier=holder and holder:getID() or false,
         animal=animal and animal:getAnimalID() or false,
         fed=animal and animal:getStats():get(CharacterStat.HUNGER)<fedThreshold or false,
         tool=food and food:getID() or false,food=food and food:getHungerChange() or false}
+    if ids.case==F.seed or ids.case==F.reload then
+        row.online=animal and animal:getOnlineID() or false
+        row.registered=animal and getAnimal(row.online)==animal or false
+        row.carrot=food and food:getContainer()==p:getInventory() and food:getFullType()=='Base.Carrots' or false
+    end
+    return row
 end
 
 function F.prepare(p,case,at,proof)
+    if case==F.reload then
+        -- Only identifiers cross the save boundary. Never recreate the
+        -- loadout, repeat pickup, change hunger or repair the registry.
+        local seed=require 'QueueCarriedSeed'
+        local ids={case=case,host=true,placement=at,placementProof=proof,
+            targetId=seed.animal,toolId=seed.tool,carrierId=seed.carrier}
+        local state={player=p,ids=ids}
+        ids.baseline=F.snapshot(state)
+        return state
+    end
     assert(not p:getPrimaryHandItem() and not p:getSecondaryHandItem())
     local food=assert(p:getInventory():AddItem('Base.Carrots'))
     if isServer() then sendAddItemToContainer(p:getInventory(),food) end
@@ -52,6 +68,7 @@ function F.prepare(p,case,at,proof)
 end
 
 function F.resolve(p,ids)
+    if ids.case==F.reload then return {player=p,ids=ids} end
     local animal=Animals.target(ids)
     if animal and animal:isExistInTheWorld() and animal:getSquare() and animal:getAttachmentWorldPos('head')
         and p:getInventory():getItemById(ids.toolId) then

@@ -60,7 +60,16 @@ end
 function C.produce(state,evidence)
     local p,ids=state.player,state.ids
     local q=ISTimedActionQueue.getTimedActionQueue(p)
-    if not state.pickup then
+    if ids.case==F.reload then
+        local before,server=evidence.before,ids.baseline
+        print('[MOD_TOOL_RESTORATION] LOADED '..require('QueueHealthEvents').encode(before))
+        assert(server.registered and server.online==before.online and server.online>=0
+            and server.carrier==ids.carrierId and before.carrier==server.carrier
+            and before.animal==ids.targetId and server.animal==ids.targetId
+            and before.carrot and server.carrot and math.abs(before.food-server.food)<.0001
+            and math.abs(before.food+.08)<.0001
+            and not before.fed and not server.fed,'restored Host holder, animal route or carrot differs')
+    elseif not state.pickup then
         -- A newly streamed Host animal can appear before its registry and
         -- tile settle. Dispatch only once, after a stable, reachable target.
         local target=Animals.target(ids)
@@ -83,13 +92,17 @@ function C.produce(state,evidence)
             if action.Type=='ISPickupAnimal' then state.pickup=action end
         end
         assert(state.pickup and state.pickup.animal:getAnimalID()==ids.targetId,'no stock pickup queued')
+        if ids.case==F.seed then
+            return {producer='onPickupAnimal',bodyType='ISPickupAnimal',tailQueued=true}
+        end
         state.deadline=getTimestampMs()+15000
         return false
     end
-    if q.current==state.pickup and state.pickup:isStarted() then evidence.pickupStarted=true end
+    if state.pickup and q.current==state.pickup and state.pickup:isStarted() then evidence.pickupStarted=true end
     local holder,animal=F.holder(p,ids)
     local hunger=animal and animal:getStats():get(CharacterStat.HUNGER)
     if #q.queue>0 or p:hasTimedActions() or not holder or math.abs(hunger-(ids.initialHunger or 1))>.01 then
+        assert(ids.case~=F.reload,'restored pickup is not ready for native feeding')
         if getTimestampMs()>state.deadline then
             local item=p:getPrimaryHandItem()
             local a=item and instanceof(item,'AnimalInventoryItem') and item:getAnimal()
@@ -103,7 +116,7 @@ function C.produce(state,evidence)
         end
         return false
     end
-    assert(evidence.pickupStarted,'animal appeared in hands without a running pickup')
+    assert(ids.case==F.reload or evidence.pickupStarted,'animal appeared in hands without a running pickup')
     local food=assert(p:getInventory():getItemById(ids.toolId))
     state.holder,state.animal,state.food=holder,animal,food
     evidence.picked=F.snapshot(state)
@@ -127,6 +140,10 @@ end
 function C.tick(state,evidence,queue)
     local body=queue.current
     if not body or not body:isStarted() then return end
+    if state.ids.case==F.seed then
+        if body==state.pickup then evidence.pickupStarted=true end
+        return
+    end
     if body==state.between and not state.first then
         local current=F.snapshot(state)
         if current.food and current.food>state.ids.baseline.food and current.fed then
@@ -150,14 +167,14 @@ function C.tick(state,evidence,queue)
         assert(state.first and evidence.usedTool,'no partial food debit observed before second feed')
         evidence.second=F.snapshot(state)
     end
-    if isClient() and state.nextBody then
+    if isClient() and (state.nextBody or state.ids.case==F.reload) then
         state.receipts=state.receipts or {}
         state.receipts[body]=state.receipts[body] or PZSurvivorToolkit.ActionQueueAcknowledgements.capture(body)
     end
 end
 
 function C.done(state,evidence)
-    if not state.nextBody or not isClient() then return end
+    if not isClient() or (not state.nextBody and state.ids.case~=F.reload) then return end
     local ack=PZSurvivorToolkit.ActionQueueAcknowledgements
     evidence.terminals={}
     for i,body in ipairs({state.body,state.nextBody})do

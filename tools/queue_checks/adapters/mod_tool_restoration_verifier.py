@@ -565,6 +565,12 @@ def verify(root, selection, catalog):
         seeds = receipts.records(server, PREFIX, 'PREPARED'); results = receipts.records(server, PREFIX, 'AUTHORITY'); evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
         for rows in (seeds, results, evidence):
             if [row.get('case') for row in rows] != selection['cases']: errors.append('Native bank cases missing, duplicated or reordered')
+        if selection['cases'] == ['animal-feed-carried-reload']:
+            from .mod_tool_restoration import carried_seed
+            _, saved = carried_seed(selection)
+            if (not seeds or not evidence or receipts.records(owner, PREFIX, 'LOADED') != [evidence[0]['before']]
+                    or any(seeds[0]['baseline'][key] != saved[key] for key in ('carrier', 'animal', 'tool', 'food'))):
+                errors.append('Restored holder, hen or carrot differs from the original Host save')
         held = receipts.records(server, PREFIX, 'STAT_HELD'); released = receipts.records(server, PREFIX, 'STAT_RELEASED')
         if selection['kind'] == 'mp' and 'medical-disinfect' in selection['cases']:
             if len(held) != 1 or len(released) != 1: errors.append('Native authority stat hold/release missing or duplicated')

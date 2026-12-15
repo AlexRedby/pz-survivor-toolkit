@@ -68,6 +68,29 @@ class AnimalRestorationReceipts(unittest.TestCase):
                        dict(picked=dict(picked, carrier=32)), dict(picked=dict(picked, food=-.1))):
             self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
 
+    def test_saved_grip_and_native_feed_must_survive_host_reload(self):
+        before = dict(case=animal.SEED, carrier=False, animal=False, online=False, registered=False,
+                      tool=7, food=-.08, carrot=True, fed=False)
+        ids = dict(case=animal.SEED, host=True, baseline=before, toolId=7, targetId=27)
+        held = dict(before, carrier=31, animal=27, online=4, registered=True)
+        self.assertEqual([], animal.seed_errors(ids))
+        self.assertEqual([], animal.result_errors(ids, dict(held, authority=True), authority=True))
+        restored = dict(held, case=animal.RELOAD, online=11)
+        ids.update(case=animal.RELOAD, carrierId=31, baseline=restored)
+        after = dict(restored, tool=False, food=False, carrot=False, fed=True)
+        row = dict(before=restored, picked=restored, after=after, producer='onFeedAnimalFood',
+                   bodyType='ISFeedAnimalFromHand', bodyDuration=150, bodyProgress=True,
+                   usedTool=7, usedAnimal=27, denial='edit_carried_feed', editor=True,
+                   diagnostics=dict(transfers=[]), terminals=['completed'])
+        self.assertEqual([], animal.seed_errors(ids))
+        self.assertEqual([], animal.evidence_errors(row, ids, {}))
+        self.assertEqual([], animal.result_errors(ids, dict(after, authority=True), authority=True))
+        for change in (dict(registered=False), dict(carrier=32), dict(animal=28), dict(tool=8), dict(food=-.04)):
+            self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(restored, **change))))
+            self.assertTrue(animal.result_errors(ids, dict(after, authority=False, **change), authority=False))
+        for change in (dict(pickupStarted=True), dict(terminals=['started']), dict(picked=held)):
+            self.assertTrue(animal.evidence_errors(dict(row, **change), ids, {}))
+
     def test_two_feeds_require_one_partial_debit_and_two_ordered_completions(self):
         before = dict(case=animal.REPEAT, carrier=False, animal=False, fed=False, tool=7, food=-.08)
         ids = dict(case=animal.REPEAT, baseline=before, toolId=7, targetId=27, host=True, initialHunger=.36)
