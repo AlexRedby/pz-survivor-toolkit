@@ -140,7 +140,16 @@ Events.OnTick.Add(function()
    p:setGodMod(true);p:setGhostMode(true);p:setAutoDrink(false);getCore():setOptionAutoDrink(false);getCore():setOptionPauseOnFocusloss(false)
    if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end;assert(empty())
    if isClient()then phase='layout-wait';request('Layout')else request('Layout');if layout then phase='placement'end end
-  elseif phase=='layout-wait'and layout then phase='placement'
+  elseif phase=='layout-wait'and layout then
+   -- Removal of the previous items can clear both hands after replacements
+   -- arrive. Wait for the replica to finish cleanup before requesting them.
+   if previous then
+    if p:getPrimaryHandItem()or p:getSecondaryHandItem()or F.find(p,previous.ids.bagId)then return end
+    for _,id in ipairs(previous.ids.itemIds)do if F.find(p,id)then return end end
+    raw('CLEARED',{case=previous.ids.case,nextCase=layout.case})
+    previous=nil
+   end
+   phase='placement'
   elseif phase=='placement'then
    if isClient()and not getVehicleById(layout.vehicleId)then return end
    placing=placing or P.beginCentered(p,layout.placement);proof=P.poll(placing);if not proof then return end
@@ -210,7 +219,7 @@ Events.OnTick.Add(function()
    if not isClient()and not receipt then request('Verify')end;if not receipt then return end;local final=F.verify(state);if not final then return end
    local copy={};for k,v in pairs(receipt)do if k~='authority'then copy[k]=v end end;final.authority=nil
    if not F.same(final,copy)then assert(getTimestampMs()-since<5000,'authority/client fuel snapshot differs');return end
-   evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);if not isClient()then previous=authority end
+   evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence);previous=isClient()and state or authority
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
    layout,ids,state,authority,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;seen={};bodies,bodySlots={},{};lastCurrent,lastFit=nil,nil;owners,ownerCount={},0;phase='layout';since=getTimestampMs()
   end

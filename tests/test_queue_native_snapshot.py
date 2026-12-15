@@ -308,6 +308,19 @@ class NativeSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed before launch'):
             runner._verify_initial_settings(root, selected, runtime)
 
+    def test_prepared_per_mod_store_is_pinned_but_new_game_files_are_allowed(self):
+        slot = "client1/mod_storage/pzsurvivortoolkit/PZSTQuartermasterPresets_a.txt"
+
+        def seed(project, output, *args):
+            self.write(output / slot, "prepared")
+
+        with patch.object(native.health_visual_trace, "stage", side_effect=seed):
+            output = self.prepare()
+        self.write((output / slot).with_name("generated.txt"), "new")
+        self.assertEqual(report.verify_manifest(output, "snapshot-hashes.json"), [])
+        self.write(output / slot, "replaced")
+        self.assertIn("Changed input: " + str(output / slot), report.verify_manifest(output, "snapshot-hashes.json"))
+
     def test_mode_mod_options_are_checked_at_launch_and_can_be_saved_by_the_game(self):
         from queue_checks.adapters import wring_clothing
         seed = wring_clothing.mode_mod_options({'mode': 'native', 'options': {'wring_restoration_provider': 'native-returns'}})

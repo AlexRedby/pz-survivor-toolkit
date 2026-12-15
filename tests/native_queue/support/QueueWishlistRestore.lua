@@ -1,4 +1,7 @@
 local Identity = require "PZSurvivorWishlist/StorageIdentity"
+-- The calling Lua file owns storage on B42.23. Use the same Toolkit I/O
+-- functions as Service so a successful readback cannot belong to WishlistTest.
+local TextFile = require "PZSurvivorToolkit/TextFile"
 local function checksum(hash, line)
     for index = 1, #line do hash = (hash * 33 + string.byte(line, index)) % 2147483647 end
     return (hash * 33 + 10) % 2147483647
@@ -52,22 +55,22 @@ return function(world, slots, source)
     -- Refuse either preexisting slot before opening any writer.
     for _, slot in ipairs({'a', 'b'}) do
         local path = prefix .. slot .. '.txt'
-        assert(not cacheFileExists(path), 'Wishlist restore target is not fresh')
+        assert(not TextFile.withReader(path, false, function() return true end), 'Wishlist restore target is not fresh')
     end
     for slot, text in pairs(prepared) do
         local path = prefix .. slot .. '.txt'
-        local writer = assert(getFileWriter(path, true, false), 'Wishlist restore writer unavailable')
-        writer:write(text); writer:close()
-        local reader = assert(getFileReader(path, false), 'Wishlist restore readback unavailable')
-        local lines = {}
-        while true do
-            local line = reader:readLine()
-            if not line then break end
-            lines[#lines + 1] = line
-        end
-        reader:close()
+        TextFile.write(path, text, false)
+        local contents = TextFile.withReader(path, false, function(reader)
+            local lines = {}
+            while true do
+                local line = reader:readLine()
+                if not line then break end
+                lines[#lines + 1] = line
+            end
+            return table.concat(lines, '\n')
+        end)
         -- BufferedReader discards the final line terminator; retain original bytes in the writer.
-        assert(table.concat(lines, '\n') == text:gsub('\n$', ''), 'Wishlist restore readback differs')
+        assert(contents == text:gsub('\n$', ''), 'Wishlist restore readback differs')
         print('[WISHLIST_TEST] RESTORE slot=' .. slot .. ' chars=' .. #text)
     end
     print('[WISHLIST_TEST] RESTORE_COMPLETE slots=' .. count)

@@ -339,6 +339,47 @@ class QuartermasterPresets(unittest.TestCase):
                 for path in (self.cache / 'Lua').iterdir():
                     path.unlink()
 
+    def test_reload_preserves_per_mod_and_shadowed_lua_slots(self):
+        seed = self.seed / 'client1'
+        modern = Path('mod_storage/pzsurvivortoolkit')
+        (seed / modern).mkdir(parents=True)
+        for name in adapter.STORES:
+            (seed / 'Lua' / name).rename(seed / modern / name)
+        unrelated = seed / modern / 'other.txt'
+        unrelated.write_text('unrelated user data')
+        sources = adapter.sources(ROOT, self.selection)
+        self.assertIn(seed / modern / adapter.STORES[0], sources)
+        self.assertNotIn(unrelated, sources)
+
+        old = Path('Lua') / adapter.STORES[0]
+        (seed / old).write_bytes(b'older snapshot\r\n')
+        self.assertIn(seed / old, adapter.sources(ROOT, self.selection))
+        self.stage()
+        self.assertFalse((self.cache / modern / unrelated.name).exists())
+        (self.output / 'client1-launch.log').write_text(self.text + '[QM_PRESET] COMPLETE case=reload\n')
+        result = adapter.verify(self.output, self.selection, {})
+        self.assertEqual(result['issues'], [])
+        self.assertCountEqual(result['evidence']['stores'],
+                              [old.as_posix(), *((modern / name).as_posix() for name in adapter.STORES)])
+        for relative in (old, modern / old.name):
+            with self.subTest(relative=relative):
+                copy = self.cache / relative
+                self.assertEqual(copy.read_bytes(), (seed / relative).read_bytes())
+                copy.write_bytes(b'changed\n')
+                self.assertIn('changed the persisted', adapter.verify(self.output, self.selection, {})['issues'][0])
+                copy.write_bytes((seed / relative).read_bytes())
+
+    def test_reload_refuses_linked_storage_directories_in_seed_and_destination(self):
+        for cache in (self.seed / 'client1', self.cache):
+            for directory in ('mod_storage', 'mod_storage/pzsurvivortoolkit'):
+                with self.subTest(cache=cache, directory=directory):
+                    link = cache / directory
+                    link.parent.mkdir(exist_ok=True)
+                    link.symlink_to(self.root, target_is_directory=True)
+                    with self.assertRaisesRegex(ValueError, 'regular global store'):
+                        self.stage()
+                    link.unlink()
+
     def test_reload_refuses_legacy_only_seed(self):
         for name in adapter.STORES:
             (self.seed / 'client1/Lua' / name).unlink()

@@ -776,13 +776,15 @@ print('PASS grouped Wishlist generated Lua and single bootstrap')
     def test_native_restore_roundtrip_and_fail_closed_guards(self):
         lua = shutil.which("luajit") or shutil.which("lua5.1") or shutil.which("lua")
         self.assertIsNotNone(lua, "Lua interpreter required for the retained native restore helper")
-        code = r'''require=function(name) if name=='QueuePreflight' then return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end,removeTick=function(events,fn)events.OnTick.Remove(fn)end}end; return dofile(arg[2]) end
-local restore = dofile(arg[1])
+        code = r'''package.path = arg[2] .. '/?.lua;' .. package.path
+-- B42.23 isolates the test mod's files from those opened inside Toolkit.
+local helper = setmetatable({getFileReader=false, getFileWriter=false, cacheFileExists=false}, {__index=_G})
+local chunk = setfenv and setfenv(assert(loadfile(arg[1])), helper) or assert(loadfile(arg[1], 't', helper))
+local restore = chunk()
 local files, current, server, client = {}, '/fixture/world', true, false
 isServer=function() return server end
 isClient=function() return client end
 getCurrentSaveName=function() return current end
-cacheFileExists=function(path) return files[path]~=nil end
 getFileWriter=function(path)
   return {write=function(_, text) files[path]=text end, close=function() end}
 end
@@ -799,6 +801,9 @@ local text='PZSW\t1\t19\nEND\tfixture\n'
 restore(current,{a=text,b=text})
 local n=0; for path,value in pairs(files) do n=n+1; assert(value==text) end; assert(n==2)
 assert(not pcall(restore,current,{a=text}))
+local prefix = require('PZSurvivorWishlist/StorageIdentity').legacyPrefix(current)
+files = {[prefix .. 'b.txt']=''}
+assert(not pcall(restore,current,{a=text}) and files[prefix .. 'a.txt']==nil)
 files={}; assert(not pcall(restore,'other',{a=text}))
 assert(not pcall(restore,current,{}))
 assert(not pcall(restore,current,{foreign=text}))
@@ -809,21 +814,20 @@ assert(not pcall(restore,current,{a=text}))
 print('PASS native restore roundtrip and guards')
 '''
         result = subprocess.run([lua, "-", str(ROOT / "tests/native_queue/support/QueueWishlistRestore.lua"),
-                                 str(ROOT / "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorWishlist/StorageIdentity.lua")],
+                                 str(ROOT / "PZSurvivorToolkit/42/media/lua/shared")],
                                 input=OFFLINE_FIXTURE_EVENTS + code, text=True, capture_output=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_native_restore_rebinds_v3_and_preserves_a_corrupt_peer(self):
         lua = shutil.which("luajit") or shutil.which("lua5.1") or shutil.which("lua")
         self.assertIsNotNone(lua)
-        code = r'''require=function(name) if name=='QueuePreflight' then return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end,removeTick=function(events,fn)events.OnTick.Remove(fn)end}end; return dofile(arg[2]) end
+        code = r'''package.path = arg[2] .. '/?.lua;' .. package.path
 local Identity=require('PZSurvivorWishlist/StorageIdentity')
 local restore=dofile(arg[1])
 local source,world='/fixture/old','/fixture/new'
 local files={}
 isServer=function()return true end;isClient=function()return false end
 getCurrentSaveName=function()return world end
-cacheFileExists=function(path)return files[path]~=nil end
 getFileWriter=function(path)return{write=function(_,value)files[path]=value end,close=function()end}end
 getFileReader=function(path)
  local value,pos=files[path],1;if value==nil then return end
@@ -873,7 +877,7 @@ for _ in pairs(files)do error('failed validation wrote a file')end
 print('PASS exact v3 restore rebind, checksum and corrupt peer')
 '''
         result = subprocess.run([lua, "-", str(ROOT / "tests/native_queue/support/QueueWishlistRestore.lua"),
-                                 str(ROOT / "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorWishlist/StorageIdentity.lua")],
+                                 str(ROOT / "PZSurvivorToolkit/42/media/lua/shared")],
                                 input=OFFLINE_FIXTURE_EVENTS + code, text=True, capture_output=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
@@ -902,9 +906,31 @@ print('PASS exact v3 restore rebind, checksum and corrupt peer')
             (legacy / "a.txt").write_text("legacy data")
             for slot in ("a", "b"):
                 (modern / (slot + ".txt")).write_text("")
-            self.assertEqual(legacy, adapter._seed_store_prefix(cache, "queue-smoke"))
+            self.assertEqual([legacy / "a.txt"], adapter._seed_slots(cache, "queue-smoke"))
             (modern / "b.txt").write_text("corrupt new data")
-            self.assertEqual(modern, adapter._seed_store_prefix(cache, "queue-smoke"))
+            self.assertEqual([modern / "a.txt", modern / "b.txt"], adapter._seed_slots(cache, "queue-smoke"))
+
+    def test_seed_resolves_scoped_slots_independently_and_rejects_redirects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            modern = adapter._store_prefix(cache, "queue-smoke")
+            scoped = cache / "mod_storage/pzsurvivortoolkit" / modern.relative_to(cache / "Lua")
+            legacy = adapter._legacy_store_prefix(cache, "queue-smoke")
+            for path in (modern, scoped, legacy):
+                path.mkdir(parents=True)
+            (legacy / "a.txt").write_text("pre-v3")
+            (modern / "a.txt").write_text("shadowed journal")
+            (scoped / "a.txt").write_text("")
+            self.assertEqual([legacy / "a.txt"], adapter._seed_slots(cache, "queue-smoke"))
+            (modern / "b.txt").write_text("other slot")
+            self.assertEqual([scoped / "a.txt", modern / "b.txt"], adapter._seed_slots(cache, "queue-smoke"))
+            (scoped / "b.txt").symlink_to(modern / "b.txt")
+            with self.assertRaisesRegex(ValueError, "regular slot"):
+                adapter._seed_slots(cache, "queue-smoke")
+            scoped.rename(scoped.with_name("moved"))
+            scoped.symlink_to(modern, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlinks"):
+                adapter._seed_slots(cache, "queue-smoke")
 
     def test_generated_restore_preserves_unicode_world_and_slot_as_utf8_bytes(self):
         lua = shutil.which("luajit") or shutil.which("lua5.1") or shutil.which("lua")
@@ -912,7 +938,9 @@ print('PASS exact v3 restore rebind, checksum and corrupt peer')
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory).resolve()
             seed, output = base / "seed", base / "мир-😀"
-            prefix = adapter._legacy_store_prefix(seed / "server", "queue-smoke")
+            cache = seed / "server"
+            relative = adapter._legacy_store_prefix(cache, "queue-smoke").relative_to(cache / "Lua")
+            prefix = cache / "mod_storage/pzsurvivortoolkit" / relative
             prefix.mkdir(parents=True)
             slot = prefix / "a.txt"
             text = 'PZSW\t1\t19\nL\tигрок-😀\t14\t\nE\tBase.Hammer\t7\t0\nEND\t19\t123\n'

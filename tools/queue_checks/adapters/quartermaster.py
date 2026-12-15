@@ -38,15 +38,22 @@ def validate(selection):
         raise ValueError('Quartermaster reload requires seed_run; both cases create a fresh world')
 
 
-def _stores(cache):
-    lua = Path(cache) / 'Lua'
-    paths = [lua / name for name in STORES + LEGACY_STORES]
-    if (any(path.is_symlink() for path in (Path(cache), lua, *paths))
+def _stores(cache, *, fresh=False):
+    # B42.23 prefers per-mod files, falling back to Lua independently for each name.
+    # Keep both copies so reload exercises the game's own lookup order.
+    roots = (cache / 'Lua', cache / 'mod_storage' / MODS[0].lower())
+    paths = [root / name for root in roots for name in STORES + LEGACY_STORES]
+    if (any(path.is_symlink() or (path.exists() and not path.is_dir())
+            for path in (cache, cache / 'mod_storage', *roots))
+            or any(path.is_symlink() for path in paths)
             or any(path.exists() and not path.is_file() for path in paths)):
         raise ValueError('Quartermaster stores must be regular global store files')
-    if not any((lua / name).is_file() for name in STORES):
+    stores = {path.relative_to(cache): path for path in paths if path.is_file()}
+    if fresh and stores:
+        raise ValueError('Quartermaster reload requires a fresh cache')
+    if not fresh and not any(path.name in STORES for path in stores):
         raise ValueError('Quartermaster seed must contain at least one snapshot store')
-    return [path for path in paths if path.is_file()]
+    return stores
 
 
 def _seed(selection):
@@ -91,7 +98,8 @@ def sources(project, selection):
                   Path(project) / 'tests/test_queue_quartermaster_placement.lua']
     if selection['cases'] == ['reload']:
         seed, stores = _seed(selection)
-        paths += stores + [seed / name for name in ('selection.json', 'runtime.json', 'execution.json', 'manifest.json',
+        paths.extend(stores.values())
+        paths += [seed / name for name in ('selection.json', 'runtime.json', 'execution.json', 'manifest.json',
                             'source-manifest.json', 'snapshot-hashes.json', 'client1-launch.log')]
     return paths
 
@@ -114,8 +122,12 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         before = mod_inputs.manifest_files(report.read_json(seed / 'manifest.json'))
         if before != {identifier: mod_inputs.hashes(Path(path)) for identifier, path in locations.items()}:
             raise ValueError('Quartermaster seed uses different mod contents')
-        for source in stores:
-            shutil.copyfile(source, cache / 'Lua' / source.name)
+        _stores(cache, fresh=True)
+        for relative, source in stores.items():
+            target = cache / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source.open('rb') as reader, target.open('xb') as writer:
+                shutil.copyfileobj(reader, writer)
 
 
 def complete(selection, role, text):
@@ -149,16 +161,15 @@ def verify(root, selection, catalog):
             previous = (seed / 'client1-launch.log').read_text(errors='replace')
             if re.findall(pattern, previous) != matches:
                 raise ValueError('Reload changed preset generations, revisions or creators')
-            if ([path.name for path in previous_stores] != [path.name for path in stores]
-                    or any(source.read_bytes() != (root / 'client1/Lua' / source.name).read_bytes()
-                           for source in previous_stores)):
+            if (previous_stores.keys() != stores.keys()
+                    or any(source.read_bytes() != stores[path].read_bytes() for path, source in previous_stores.items())):
                 raise ValueError('Reload changed the persisted global store files')
     except (OSError, ValueError, KeyError) as error:
         issues.append(str(error))
     return {'issues': issues, 'outcomes': [{'actor': 'client1', 'case': selection['cases'][0],
             'status': 'failed' if issues else 'passed', 'reason': '; '.join(issues)}],
             'evidence': {'generations': generations, 'revisions': revisions, 'creators': creators,
-                         'stores': [path.name for path in stores],
+                         'stores': [path.as_posix() for path in stores],
                          'limits': ['SP global stores in a fresh world; no Host or physical UI input coverage.']}}
 
 

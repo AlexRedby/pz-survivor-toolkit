@@ -139,11 +139,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         name = json.loads((seed / "runtime.json").read_text())["server_name"]
         if runtime["server_name"] != name:
             raise ValueError("Wishlist reload must preserve the seed server name")
-        prefix = _seed_store_prefix(seed / "server", name)
+        stores = (seed / "server/Lua", seed / "server/mod_storage")
         slots = {}
         for source in state:
             if source.is_file():
-                if source.parent == prefix:
+                if any(source.is_relative_to(directory) for directory in stores):
                     text = source.read_text(encoding="utf-8")
                     if any(ord(char) < 32 and char not in "\t\r\n" for char in text):
                         raise ValueError("Invalid control character in wishlist seed store")
@@ -403,14 +403,30 @@ def _legacy_store_prefix(cache, name):
     return cache / "Lua/PZSurvivorWishlist" / Path(*[encoded[i:i + 80] for i in range(0, len(encoded), 80)])
 
 
-def _seed_store_prefix(cache, name):
-    modern = _store_prefix(cache, name)
-    # A nonempty modern namespace cannot silently fall back to a stale legacy journal.
-    for slot in ("a", "b"):
-        path = modern / (slot + ".txt")
-        if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_size > 0)):
-            return modern
-    return _legacy_store_prefix(cache, name)
+def _seed_slots(cache, name):
+    def files(prefix):
+        # B42.23 resolves each slot independently. Even an empty per-mod file
+        # shadows its namesake in Lua/, without hiding the other slot.
+        scoped = cache / "mod_storage/pzsurvivortoolkit" / prefix.relative_to(cache / "Lua")
+        for directory in (scoped, prefix):
+            for parent in (directory, *directory.parents):
+                if not parent.is_relative_to(cache):
+                    break
+                if parent.is_symlink() or parent.exists() and not parent.is_dir():
+                    raise ValueError("Wishlist seed store requires real directories without symlinks")
+        for slot in ("a.txt", "b.txt"):
+            for path in (scoped / slot, prefix / slot):
+                if path.is_symlink() or path.exists() and not path.is_file():
+                    raise ValueError("Wishlist seed store must contain regular slot files")
+                if path.is_file():
+                    yield path
+                    break
+
+    modern = list(files(_store_prefix(cache, name)))
+    # An interrupted v3 journal still takes precedence over pre-v3 data.
+    if any(path.stat().st_size for path in modern):
+        return modern
+    return list(files(_legacy_store_prefix(cache, name)))
 
 
 def _seed_path(selection):
@@ -484,16 +500,7 @@ def _seed(selection):
     if not any(path.is_relative_to(root / "server/Saves") for path in state):
         raise ValueError("Wishlist seed has no persisted server world")
     cache = root / "server"
-    prefix = _seed_store_prefix(cache, runtime.get("server_name"))
-    if any(path.is_symlink() for path in (prefix, *prefix.parents) if path.is_relative_to(cache)):
-        raise ValueError("Wishlist seed store cannot contain symlinks")
-    slots = []
-    for name in ("a", "b"):
-        path = prefix / (name + ".txt")
-        if path.is_symlink() or path.exists() and not path.is_file():
-            raise ValueError("Wishlist seed store must contain regular slot files")
-        if path.is_file():
-            slots.append(path)
+    slots = _seed_slots(cache, runtime.get("server_name"))
     if not slots:
         raise ValueError("Wishlist seed has no persisted product store for its owned world")
     state += slots

@@ -611,7 +611,7 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     if sys.platform == 'darwin':
         frozen.update({'native/' + relative: digest for relative, digest in hashes(output / 'native').items()})
     for role in roles:
-        for directory in ("mods", "classes", "Lua"):
+        for directory in ("mods", "classes", "Lua", "mod_storage"):
             frozen.update({role + "/" + directory + "/" + relative: digest
                            for relative, digest in hashes(output / role / directory).items()
                            if role + "/" + directory + "/" + relative not in mode_settings})

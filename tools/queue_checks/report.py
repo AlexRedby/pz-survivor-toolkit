@@ -127,7 +127,7 @@ def verify_manifest(root, filename, absolute=False):
         try:
             selection = read_json(root / "selection.json")
             roles = adapters.roles(selection)
-            # Lua/ is writable user data: pin prepared inputs, permit native-generated layouts/options.
+            # Pin prepared Lua/ and mod_storage/ inputs but allow new files created by the game.
             actual = {path.relative_to(root).as_posix() for role in roles for sub in ("mods", "classes")
                       for path in (root / role / sub).rglob("*") if path.is_file()}
             declared = {name for name in manifest if any(name.startswith(role + "/" + sub + "/")

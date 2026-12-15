@@ -2,7 +2,7 @@
 
 ## Build 42.23 compatibility
 
-- [ ] Investigate the Host setup timeout in `vehicle-fuel-restoration`. After `siphon-context-bag` and `siphon-context-bag-editor-off`, compare the server's `PREPARED` and client's `BASELINE_WAIT` for `take-all-bag`. Check whether disposing the previous items and equipping replacements in the same tick leaves the client with empty hands. Require both grips before starting the producer.
+- [ ] Trace `sendItemsToContainer: invalid vehicle id` at Host startup in `vehicle-fuel-restoration`. With the selected mods it occurs before the first `LAYOUT`, while `ContainerID.findObject` cannot resolve a vehicle. Compare the packet's vehicle ID and arrival with registration of the car spawned by `QueueVehicleServiceLayout`. Require a clean run of `siphon-context-bag`, `siphon-context-bag-editor-off` and `take-all-bag` together.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 
