@@ -53,7 +53,7 @@ public final class Profile {
             if (count==MAX_LABELS) throw new IllegalStateException("Prototype registration bound exceeded");
             int id=count++; labels.put(p,id); names[id]=name;
             publicRoots[id]=publicRoot;var values=new ArrayList<String>();values.add(name);aliases.add(values);
-            sources[id]=p.filename!=null?p.filename:p.file!=null?p.file:"<unknown>";
+            sources[id]=p.origin.filename()!=null?p.origin.filename():p.origin.file()!=null?p.origin.file():"<unknown>";
             lines[id]=p.lines!=null&&p.lines.length>0?p.lines[0]:0;
         }
         // Returned table methods and per-call local helpers have no live

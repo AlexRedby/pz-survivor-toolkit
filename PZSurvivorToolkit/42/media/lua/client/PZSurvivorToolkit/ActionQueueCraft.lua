@@ -1,5 +1,5 @@
 require "TimedActions/ISFixAction"
-require "TimedActions/ISFixVehiclePartAction"
+require "Vehicles/TimedActions/ISFixVehiclePartAction"
 require "TimedActions/ISCraftAction"
 require "Entity/TimedActions/ISHandcraftAction"
 require "Entity/ISUI/CraftRecipe/ISWidgetHandCraftControl"

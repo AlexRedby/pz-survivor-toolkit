@@ -9,10 +9,10 @@ import se.krka.kahlua.converter.KahluaConverterManager
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
-import se.krka.kahlua.vm.Prototype
 import zombie.Lua.KahluaNumberConverter
 import zombie.Lua.LuaManager
 
@@ -20,7 +20,6 @@ import zombie.Lua.LuaManager
  * World effects below are explicit doubles, not SP/Host qualification.
  */
 object AnimalMeatDelegateChecks {
-    private fun filename(p: Prototype, name: String) { p.filename=name;p.prototypes.forEach { filename(it,name) } }
     @JvmStatic fun main(args: Array<String>) {
         val selected = System.getenv("PZ_TEST_ANIMAL_RECOVERY_SOURCE")?.let(Path::of)
             ?: System.getenv("PZ_TEST_WORKSHOP")?.let {
@@ -38,10 +37,10 @@ object AnimalMeatDelegateChecks {
         val thread=KahluaThread(LuaManager.platform,env).apply { debugOwnerThread=Thread.currentThread() };LuaManager.thread=thread
         val noArgs=emptyArray<Any?>()
         fun run(text: String,name: String="delegate-test"): Any? {
-            val c=LuaCompiler.loadstring(text,name,env);filename(c.prototype,name)
+            val c=LuaCompiler.loadstring(text,name,env,ChunkOrigin(name,name,null))
             return thread.call(c,noArgs)
         }
-        env.rawset("getFilenameOfClosure",JavaFunction { frame,_ -> frame.push((frame.get(0) as? LuaClosure)?.prototype?.filename);1 })
+        env.rawset("getFilenameOfClosure",JavaFunction { frame,_ -> frame.push((frame.get(0) as? LuaClosure)?.prototype?.origin?.filename());1 })
         env.rawset("toolkitLuaMetatableMatches",JavaFunction { frame,count -> frame.push(QueueLeafTransferFacts.luaMetatableMatches(frame.get(0),if(count>1)frame.get(1)else null));1 })
         val project=Path.of(System.getProperty("pz.test.project"))
         env.rawset("Proof",run(Files.readString(project.resolve("PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua")),"SourceProof.lua"))

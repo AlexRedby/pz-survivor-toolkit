@@ -1196,8 +1196,6 @@ object CartGroundingTest {
             if (!advance.isFinite() || advance < 0 || advance > .0081f)
                 throw AssertionError("bounded Blender curve")
         }
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         remoteFillModel()
         nativeExportPose()
         rigidPose()

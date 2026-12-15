@@ -450,8 +450,6 @@ object CartMotionSyncTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val pose =
             CartMotionSync.Pose(123, 1, 7, .25f, -.8f, 1.25f, .7f, .85f, -.12f, .14f, -.085f, 1f)
         check(pose == CartMotionSync.parse(pose.encode()), "snapshot roundtrip lost visual state")

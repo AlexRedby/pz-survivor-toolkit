@@ -229,7 +229,7 @@ object BasementHallKeyChecks {
             merge()
         }
 
-    private fun legacy249Continuity() {
+    private fun legacyContinuity(version: Int) {
         // Captured from native42.21 IsoMetaGrid.savePart: hall runtime ID107 had
         // the assigned persistent SPLIT key; access kept ORIGINAL. The stored
         // explored/lighting/spawn/roof flags must follow those keys after ID106.
@@ -239,11 +239,12 @@ object BasementHallKeyChecks {
         )
         val fixture = merged(true)
         require(fixture.original.id == RoomID.makeID(CX, CY, HALL_INDEX), "current runtime hall index differs")
-        fixture.load(ByteBuffer.wrap(legacy))
+        // B42.22 (251) uses the same room records as B42.21 (249).
+        fixture.load(ByteBuffer.wrap(legacy).putInt(4, version))
         require(flags(fixture.original) == 1 && flags(fixture.access) == 14,
-            "native42.21 assigned hall/access keys lost flags at current runtime indexes")
+            "schema $version assigned hall/access keys lost flags at current runtime indexes")
         val saved = fixture.save()
-        require(saved.getInt(4) == 251, "current native save schema differs")
+        require(saved.getInt(4) == 253, "current native save schema differs")
         val restored = merged(true)
         restored.load(saved)
         require(flags(restored.original) == 1 && flags(restored.access) == 14,
@@ -252,7 +253,7 @@ object BasementHallKeyChecks {
 
     private fun nativeHeader() {
         val header = Path.of(ZomboidFileSystem.instance.getString(HEADER)).toAbsolutePath()
-        val grid = IsoMetaGrid().apply { minX = CX; maxX = CX; minY = CY; maxY = CY }
+        val grid = IsoWorld.instance.metaGrid.apply { minX = CX; maxX = CX; minY = CY; maxY = CY }
         field(grid, "width", 1)
         field(grid, "height", 1)
         field(grid, "grid", arrayOf(arrayOfNulls<IsoMetaCell>(1)))
@@ -272,6 +273,14 @@ object BasementHallKeyChecks {
             "native stock header hall geometry/key differs")
         require(hall.building === cell.buildings[16] && hall in cell.buildings[16].rooms,
             "native stock hall building ownership differs")
+        val incoming = BuildingDef()
+        val access = room(0, "hall", 10707, 9484)
+        access.building = incoming
+        incoming.rooms.add(access)
+        incoming.CalculateBounds(ArrayList())
+        require(BasementHallKey.beforeMerge(incoming, hall.building, true)
+            && cell.roomByMetaId.get(SPLIT) === hall,
+            "stock header did not admit the original hall for key separation")
     }
 
     private fun roundTrips() {
@@ -407,11 +416,11 @@ object BasementHallKeyChecks {
         rejected("occupied null entry") { it.cell.roomByMetaId.put(SPLIT, null) }
         rejected("occupied list") { it.cell.roomList[0].metaId = SPLIT }
         rejected("duplicate native key") { it.cell.roomList[0].metaId = ORIGINAL }
-        Core.gameMap = "Muldraugh, KY;Custom"
+        Core.gameMap("Muldraugh, KY;Custom")
         try {
             rejected("additional map") {}
         } finally {
-            Core.gameMap = "Muldraugh, KY"
+            Core.gameMap("Muldraugh, KY")
         }
         for (asset in listOf(HEADER, ACCESS)) {
             changedAsset(asset, false)
@@ -499,9 +508,9 @@ object BasementHallKeyChecks {
         for (role in 0 until 3) {
             zombie.network.GameServer.server = role == 1
             zombie.network.GameClient.client = role == 2
-            Core.gameMap = "Muldraugh, KY"
-            zombie.network.GameClient.gameMap = Core.gameMap
-            zombie.network.GameServer.gameMap = Core.gameMap
+            Core.gameMap("Muldraugh, KY")
+            zombie.network.GameClient.gameMap = Core.gameMap()
+            zombie.network.GameServer.gameMap = Core.gameMap()
             var fixture = merged(false)
             require(
                 fixture.original.metaId == SPLIT &&
@@ -590,16 +599,16 @@ object BasementHallKeyChecks {
     fun main(args: Array<String>) {
         System.getProperty("pz.test.cache")?.let { ZomboidFileSystem.instance.setCacheDir(it) }
         ZomboidFileSystem.instance.base.set(Path.of(".").toFile())
-        Core.gameMap = "Muldraugh, KY"
-        zombie.core.random.RandStandard.INSTANCE.init()
+        Core.gameMap("Muldraugh, KY")
         nativeHeader()
-        legacy249Continuity()
+        legacyContinuity(249)
+        legacyContinuity(251)
         roundTrips()
         guards()
         woven()
         println(
             "BASEMENT_HALL_KEY_CHECKS_PASS (all256 legacy flag pairs,512 reconstructed split-save roundtrips," +
-                " native249-to251 saved-key continuity,current native header, downgrade dependency,IDs/layout/owner/caches/spawn receipts,source/map/custom/collision guards," +
+                " native 249/251 to 253 saved-key continuity,current native header, downgrade dependency,IDs/layout/owner/caches/spawn receipts,source/map/custom/collision guards," +
                 " woven SP/server/client,registered identity retention,explicit collision refusal,edited BRE re-add/WorldRegion reindex; no UI/render coverage)",
         )
     }

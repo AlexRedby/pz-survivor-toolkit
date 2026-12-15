@@ -91,8 +91,6 @@ object CartSpeedParityTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         me.zed_0xff.zombie_buddy.PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",
             CartSpeedParityTest::class.java.classLoader,

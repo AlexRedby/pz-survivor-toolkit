@@ -50,7 +50,6 @@ public final class RecipeItemPropertiesChecks {
 
     public static void main(String[] args) throws Exception {
         Core.debug = false;
-        zombie.core.random.RandStandard.INSTANCE.init();
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", RecipeItemPropertiesChecks.class.getClassLoader());
         var bridge = Exposer.getClassesWithGlobalLuaMethod().stream()
             .filter(type -> type.getName().equals("net.alexredby.pztoolkitjavapatches.RecipeItemProperties"))

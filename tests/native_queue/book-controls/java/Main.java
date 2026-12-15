@@ -75,7 +75,7 @@ public final class Main {
         return value instanceof KahluaTableImpl table ? table.delegate.get(key) : null;
     }
     private static String source(LuaClosure closure) {
-        String name = closure.prototype.filename;
+        String name = closure.prototype.origin.filename();
         if (name == null) return "";
         name = name.replace('\\', '/');
         return name.substring(name.lastIndexOf('/') + 1).replaceFirst("^@", "");

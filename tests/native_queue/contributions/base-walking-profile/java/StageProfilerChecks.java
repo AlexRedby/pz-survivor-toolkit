@@ -60,7 +60,7 @@ public final class StageProfilerChecks {
         check(t.error!=null,"nonmonotonic time rejected");
     }
     private static Prototype prototype(String name) {
-        Prototype p=new Prototype(); p.filename=name; p.name="callback"; p.lines=new int[]{42}; return p;
+        Prototype p=new Prototype(); p.origin=new ChunkOrigin(name,name,null); p.name="callback"; p.lines=new int[]{42}; return p;
     }
     private static void callbackChecks(Path cache) throws Exception {
         StageProfiler.CallbackTimer t=new StageProfiler.CallbackTimer();
@@ -92,11 +92,13 @@ public final class StageProfilerChecks {
         var platform=new J2SEPlatform();var env=platform.newTable();var thread=new KahluaThread(platform,env);
         thread.debugOwnerThread=Thread.currentThread();
         env.rawset("work",(JavaFunction)(frame,n)->{long until=System.nanoTime()+2_000_000;while(System.nanoTime()<until)Thread.onSpinWait();return 0;});
-        var child=LuaCompiler.loadstring("work(); return 9","native-child.lua",env);child.prototype.filename="native-child.lua";
+        var child=LuaCompiler.loadstring("work(); return 9","native-child.lua",env,
+            new ChunkOrigin("native-child.lua","native-child.lua",null));
         env.rawset("bridge",(JavaFunction)(frame,n)->{thread.call(child,new Object[]{});return 0;});
         env.rawset("finishCapture",(JavaFunction)(frame,n)->{try{StageProfiler.finish();}catch(Exception e){throw new RuntimeException(e);}return 0;});
-        var parent=LuaCompiler.loadstring(finishInside?"bridge(); finishCapture()":"bridge(); return 7","native-parent.lua",env);
-        parent.prototype.filename=finishInside?"native-omitted.lua":"native-parent.lua";
+        String parentFile=finishInside?"native-omitted.lua":"native-parent.lua";
+        var parent=LuaCompiler.loadstring(finishInside?"bridge(); finishCapture()":"bridge(); return 7","native-parent.lua",env,
+            new ChunkOrigin(parentFile,parentFile,null));
         thread.call(parent,new Object[]{});
     }
     private static void recordingChecks(Path cache, boolean woven) throws Exception {

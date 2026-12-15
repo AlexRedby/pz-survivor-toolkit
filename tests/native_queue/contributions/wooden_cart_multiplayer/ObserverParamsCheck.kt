@@ -282,8 +282,6 @@ object ObserverParamsCheck {
     @JvmStatic
     fun main(args: Array<String>) {
         var args = args
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         if (args.size >= 2 && args[0].equals("late-load")) {
             val loader = Class.forName("me.zed_0xff.zombie_buddy.Loader")
             val phase = Class.forName("me.zed_0xff.zombie_buddy.Loader\$Phase")

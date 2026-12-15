@@ -41,8 +41,6 @@ object VehicleOwnershipChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val field = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
         unsafe = field.get(null) as Unsafe
         check(Main.VEHICLE_OWNERSHIP_SUPPORTED) { "unsupported ownership baseline" }

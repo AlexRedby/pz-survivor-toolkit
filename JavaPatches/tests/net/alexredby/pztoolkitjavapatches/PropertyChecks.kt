@@ -59,20 +59,10 @@ object PropertyChecks {
                 "canonical typed string changed",
             )
         }
-        for (name in STRINGS) {
-            val fresh = String(name.toCharArray())
-            if (name != "WindowShape") continue
-            require(
-                IsoPropertyType.lookupOrDefaultStr(fresh) === fresh,
-                "native string identity changed",
-            )
-        }
     }
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val log = ByteArrayOutputStream()
         val logger = DebugLog.getInstance()
         DebugType.WorldGen.setLogSeverity(LogSeverity.Error)
@@ -81,29 +71,17 @@ object PropertyChecks {
         try {
             val baseline = generate()
             val originalLog = log.toString()
-            require(
-                originalLog.lineSequence().count {
-                    "IsoPropertyType\$IsoPropertyTypeNotFoundException:" in it
-                } == 1,
-                "native baseline did not isolate the remaining WindowShape exception: $originalLog",
-            )
+            require("IsoPropertyTypeNotFoundException" !in originalLog, "native property missing: $originalLog")
             for (name in STRINGS) {
-                if (name != "WindowShape") {
-                    require("Property Name not found: $name" !in originalLog, "native ladder type rejected")
-                    require(IsoPropertyType.lookup(name).getName() == name, "native ladder type absent")
-                    require(!TilePropertyNames.accepts(name, true), "native ladder type intercepted")
-                    continue
-                }
-                require(
-                    "Property Name not found: $name" in originalLog,
-                    "native startup failure not reproduced: $name: $originalLog",
-                )
+                require("Property Name not found: $name" !in originalLog, "native property rejected")
+                require(IsoPropertyType.lookup(name).getName() == name, "native property absent")
+                require(!TilePropertyNames.accepts(name, true), "native property intercepted")
             }
             PatchEngine.applyPatches(
                 "net.alexredby.pztoolkitjavapatches",
                 PropertyChecks::class.java.classLoader,
             )
-            require(TilePropertyNames.SUPPORTED, "unsupported property bytecode")
+            require(!TilePropertyNames.SUPPORTED, "obsolete WindowShape workaround enabled on B42.23")
             require(
                 !BytecodeSupport.supports(
                     "zombie/core/properties/IsoPropertyType.class",
@@ -124,10 +102,8 @@ object PropertyChecks {
                     "Property Name not found" !in log.toString(),
                 "woven property rejection remains",
             )
-            try {
-                IsoPropertyType.lookup("WindowShape")
-                throw AssertionError("strict lookup accepted unknown enum")
-            } catch (_: IsoPropertyType.IsoPropertyTypeNotFoundException) {}
+            require(IsoPropertyType.lookup("WindowShape") === IsoPropertyType.WINDOW_SHAPE,
+                "strict lookup lost the native WindowShape type")
             for (name in arrayOf("toolkit_unknown_property", "windowshape", "", null)) {
                 log.reset()
                 require(
@@ -153,14 +129,14 @@ object PropertyChecks {
                     "mod typed alias bypassed",
                 )
             } finally {
-                types.remove("WindowShape")
+                types["WindowShape"] = IsoPropertyType.WINDOW_SHAPE
             }
         } finally {
             logger.setStdOut(System.out)
             logger.setStdErr(System.err)
         }
         println(
-            "PROPERTY_CHECKS_PASS (native ladder types, original WindowShape exception, woven fallback, unchanged IDs/values/storage, strict lookup, unrelated diagnostics, typed aliases, unsupported guard)",
+            "PROPERTY_CHECKS_PASS (native ladder types, native WindowShape identity, unchanged IDs/values/storage, strict lookup, unrelated diagnostics, typed aliases, unsupported guard)",
         )
     }
 }

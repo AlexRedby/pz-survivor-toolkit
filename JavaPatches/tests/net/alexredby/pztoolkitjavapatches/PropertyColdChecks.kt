@@ -25,8 +25,6 @@ object PropertyColdChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         PropertyChecks.require(!loaded(), "cold check started with property enum loaded")
         Main.main(emptyArray())
         PropertyChecks.require(loaded(), "mod entry point did not preload property enum")

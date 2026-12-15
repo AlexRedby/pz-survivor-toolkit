@@ -295,7 +295,6 @@ public final class FoodAgeChecks {
         unsafe = (Unsafe) field.get(null);
         lastFrozenUpdate = Food.class.getDeclaredField("lastFrozenUpdate"); lastFrozenUpdate.setAccessible(true);
         zombie.ZomboidFileSystem.instance.setCacheDir(args[2]);
-        zombie.core.random.RandStandard.INSTANCE.init(); zombie.core.random.RandLua.INSTANCE.init();
         GameTime.setInstance(new GameTime()); clock(100);
         LuaManager.platform = new J2SEPlatform(); LuaManager.env = LuaManager.platform.newEnvironment();
         KahluaConverterManager converters = new KahluaConverterManager(); KahluaNumberConverter.install(converters);

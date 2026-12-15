@@ -101,7 +101,6 @@ public class NativeChecks {
   System.out.println("NATIVE_CASES_PASS phase="+phase+" bytes="+wire.length+" count="+wire[2]+" sha256="+digest(wire)+" mismatchConsumed=3 equalConsumed="+wire.length+" swappedIdentity=Base.Trace7<-Base.Trace0");
  }
  public static void main(String[] args)throws Exception{
-  zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init();
   boolean unsupported=args.length>0&&args[0].equals("unsupported");
   require(net.alexredby.visualtrace.Main.SUPPORTED!=unsupported,"trace hash guard mismatch");
   ByteBuffer probe=ByteBuffer.wrap(new byte[]{9,0,1,0,8,2});probe.position(1);

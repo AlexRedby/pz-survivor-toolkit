@@ -59,10 +59,11 @@ public final class FontColdChecks {
                 .anyMatch(type -> type.getName().equals("net.alexredby.pztoolkitjavapatches.VideoRecording")),
                 "ordinary mod load lost Lua exports");
             String property = new String("WindowShape");
-            FontColdSupport.require(zombie.core.properties.IsoPropertyType.lookupOrDefaultStr(property) == property,
-                "ordinary bootstrap changed native string property identity");
+            FontColdSupport.require(zombie.core.properties.IsoPropertyType.lookupOrDefaultStr(property)
+                == zombie.core.properties.IsoPropertyType.WINDOW_SHAPE.getName(),
+                "ordinary bootstrap changed native WindowShape identity");
             FontColdSupport.require(!log.toString().contains("Property Name not found"),
-                "ordinary loader phase did not install existing property advice: " + log);
+                "ordinary loader lost native WindowShape: " + log);
             logger.setStdOut(System.out);
             logger.setStdErr(System.err);
             System.out.println("FONT_COLD_CHECKS_PASS (premain loader, native fonts, exact glyph pixels, no page errors, ordinary mod phase)");

@@ -17,6 +17,7 @@ import net.bytebuddy.jar.asm.ClassWriter
 import net.bytebuddy.jar.asm.MethodVisitor
 import net.bytebuddy.jar.asm.Opcodes
 import zombie.ZomboidFileSystem
+import zombie.core.Core
 import zombie.network.CoopMaster
 
 object HostLoaderChecks {
@@ -231,10 +232,13 @@ object HostLoaderChecks {
                     return writer.toByteArray()
                 }
             }
+        val originalAntiCheats = Core.antiCheats
         instrumentation.addTransformer(capture, true)
         try {
             instrumentation.retransformClasses(CoopMaster::class.java)
             for (entry in listOf("launchServer", "softreset")) {
+                val antiCheats = entry == "launchServer"
+                Core.antiCheats = antiCheats
                 try {
                     CoopMaster::class
                         .java
@@ -256,9 +260,18 @@ object HostLoaderChecks {
                 }
                 check(captured.count { it.startsWith("-javaagent:") } == 1)
                 check(("-Dsoftreset" in captured) == (entry == "softreset"))
-                check("zombie.network.GameServer" in captured && "-coop" in captured)
+                val main = captured.indexOf("zombie.network.GameServer")
+                check(main > 0 && captured[main - 1].startsWith("-javaagent:"))
+                val args = buildList {
+                    add("-coop")
+                    if (antiCheats) add("-anti-cheats")
+                    add("-servername")
+                    add("fixture")
+                }
+                check(captured.subList(main + 1, main + 1 + args.size) == args)
             }
         } finally {
+            Core.antiCheats = originalAntiCheats
             instrumentation.removeTransformer(capture)
             instrumentation.retransformClasses(CoopMaster::class.java)
         }

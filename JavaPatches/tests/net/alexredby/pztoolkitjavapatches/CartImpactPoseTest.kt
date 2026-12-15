@@ -364,8 +364,6 @@ object CartImpactPoseTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val field = Unsafe::class.java.getDeclaredField("theUnsafe")
         field.isAccessible = true
         unsafe = field.get(null) as Unsafe

@@ -1,7 +1,6 @@
 /** Match normal mod loading after core RNG initialization, before test actors exist. */
 public final class ObserverLoaderCheck {
     public static void main(String[] args)throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init();
         if(args[1].equals("LeaseCostCheck"))Class.forName("zombie.network.GameServer",true,ObserverLoaderCheck.class.getClassLoader());
         var phase=Class.forName("me.zed_0xff.zombie_buddy.Loader$Phase");
         var constant=phase.getDeclaredField("MAIN");constant.setAccessible(true);

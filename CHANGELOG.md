@@ -11,6 +11,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## Selected mod set
 
+- Removed Nick's Turn Off Fridges from the B42.23 set. Use the built-in switch for fridges and freezers. Automatic unplugging of empty units is no longer included.
+
 - **Removed** P4 Tidy Up Meister from the selected pack. Toolkit handles automatic item returns. Disable P4 in existing worlds and Host profiles before starting the updated game.
 
 - **Removed:** Climb Ladders (`SubirEscaleras`, Workshop `3774776279`) from the B42.22 selection. Use the game's native ladder interaction; the mod author recommends removing the overlapping handlers. Open Jackets remains selected.
@@ -50,6 +52,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 - **Added:** Vanilla Vehicles Animated and its ZombieBuddy-based Animated Vehicle Parts Fix to the B42.21 selection (47 Mod IDs / 44 Workshop items). Optional VVA submods and the outdated multiplayer synchronization addon remain disabled. SP visuals, lighting coexistence and Host animation synchronization are not yet verified.
 
 ## PZ Survivor Toolkit
+
+### 0.2.138
+
+- Preserve the selected can and the remaining batch when siphoning fuel on B42.23. Keep an already equipped can in hand for single-can operations.
+- Load vehicle repair actions from their new location and restore queued inventory repairs for the B42.23 CleanUI menu.
 
 ### 0.2.137
 
@@ -2329,6 +2336,12 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.33
+
+- Port Lua compilation to B42.23.0 and preserve the source mod and filename when rewriting scripts, including access to the new mod storage.
+- Restore Host loading, action acknowledgements, equipment, animal trailer and stock basement patches for the reviewed game classes. Unverified patches stay disabled.
+- Restore TV & Radio ReInvented video paths and handle the removed rendering flag in Peek a View 3.0.0 without modifying Workshop files.
 
 ### 0.2.32
 

@@ -100,8 +100,6 @@ public final class RecipeCatalogRevisionChecks {
     public static void main(String[] args) throws Exception {
         Core.debug = false;
         GameServer.server = true; // Native LoadFile must not require a renderer's DoFrameReady.
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"));
         ZomboidFileSystem.instance.init();
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", RecipeCatalogRevisionChecks.class.getClassLoader());

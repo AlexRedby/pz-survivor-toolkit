@@ -37,8 +37,9 @@ public final class Main {
         @Patch.OnEnter(skipOn=true)
         public static boolean enter(@Patch.Argument(value=0, readOnly=false) java.io.Reader reader,
                 @Patch.Argument(1) String name, @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment,
+                @Patch.Argument(3) se.krka.kahlua.vm.ChunkOrigin origin,
                 @Patch.Local("toolkitQueueBindingCompiled") se.krka.kahlua.vm.LuaClosure compiled) throws java.io.IOException {
-            QueueBindingHooks.Compilation result = QueueBindingHooks.compilerInput(reader, name, environment, QueueBindingHooks.SUPPORTED);
+            QueueBindingHooks.Compilation result = QueueBindingHooks.compilerInput(reader, name, environment, QueueBindingHooks.SUPPORTED, origin);
             reader = result.getReader();
             compiled = result.getClosure();
             return compiled != null;

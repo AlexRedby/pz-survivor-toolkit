@@ -160,8 +160,6 @@ object FoodReplacementOutputChecks {
     fun main(args: Array<String>) {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         zombie.debug.DebugType.General.setLogSeverity(zombie.debug.LogSeverity.All)
-        RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val mod = ScriptManager::class.java.getDeclaredField("currentLoadFileMod")
         mod.setAccessible(true)
         mod.set(null, "pz-vanilla")

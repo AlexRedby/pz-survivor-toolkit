@@ -169,8 +169,6 @@ object SourceProofChecks {
         }
         if (accelerated) {
             val files = zombie.ZomboidFileSystem.instance
-            zombie.core.random.RandStandard.INSTANCE.init()
-            zombie.core.random.RandLua.INSTANCE.init()
             val work = Path.of(System.getProperty("pz.test.cache"))
             files.setCacheDir(work.resolve("cache").toString())
             files.init()

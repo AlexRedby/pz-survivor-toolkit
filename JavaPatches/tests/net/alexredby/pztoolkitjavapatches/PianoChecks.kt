@@ -113,8 +113,6 @@ object PianoChecks {
     private fun setup() {
         ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         ZomboidFileSystem.instance.init()
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         zombie.world.WorldDictionary.StartScriptLoading()
         GameWindow.fileSystem = FileSystemImpl()
         GameWindow.assetManagers = AssetManagers(GameWindow.fileSystem)

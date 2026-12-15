@@ -1,6 +1,6 @@
 # Selected mod catalog
 
-Reference for the selected third-party mods, Workshop IDs, dependencies, load order, settings and known caveats. The [server INI](../SurvivorQoL-selected.ini) defines the current B42.22.2 selection. See [installation instructions](../MOD_INSTALL.md) for the portable server/client INI and local repository mods. Toolkit features are documented in [FEATURES](FEATURES.md); Java Patches setup is in [JavaPatches/README.md](../JavaPatches/README.md).
+Reference for the selected third-party mods, Workshop IDs, dependencies, load order, settings and known caveats. The [server INI](../SurvivorQoL-selected.ini) defines the current B42.23.0 selection. See [installation instructions](../MOD_INSTALL.md) for the portable server/client INI and local repository mods. Toolkit features are documented in [FEATURES](FEATURES.md); Java Patches setup is in [JavaPatches/README.md](../JavaPatches/README.md).
 
 
 ## Find a mod
@@ -11,7 +11,7 @@ This is the project’s selected set, not a general recommendation list. The INI
 
 **Crafting, food, farming and medicine:** [Neat Crafting](#5-neat-crafting), [Project Cook](#6-project-cook), [Research indicator: Toolkit](#18-research-indicator-toolkit), [Neat Building](#19-neat-building), [Eat Smart](#20-eat-smart), [Drink Smart](#21-drink-smart), [Washing Menus Improved](#22-washing-menus-improved), [Neat Crafting & Neat Building - XP & Mod Display](#23-neat-crafting--neat-building---xp--mod-display), [Wash Or Rot](#25-wash-or-rot), [Mini Health Plus](#27-mini-health-plus), [Planting information: Toolkit](#31-planting-information-toolkit), [Medicine Indicators: Toolkit + Moodle Framework](#34-medicine-indicators-toolkit--moodle-framework).
 
-**World, navigation and multiplayer:** [MP Fast Forward](#2-mp-fast-forward), [Moodle Descriptions Expanded](#8-moodle-descriptions-expanded), [Detailed Descriptions for Occupations and Traits](#9-detailed-descriptions-for-occupations-and-traits), [Peek a View](#10-peek-a-view), [Share Map Notes](#12-share-map-notes), [Better Generator Info](#13-better-generator-info), [Map Symbols Plus (Hand-drawn)](#14-map-symbols-plus-hand-drawn), [Rain Cleans Blood](#17-rain-cleans-blood), [Smart Radial Menu](#24-smart-radial-menu), [Gas Pump Indicator](#26-gas-pump-indicator), [Zombie Visibility Fix + Stair-O-Vision](#41-zombie-visibility-fix--stair-o-vision), [Plumbed Sink Mains Water Fix](#42-plumbed-sink-mains-water-fix), [Detailed Skill Tooltips](#49-detailed-skill-tooltips), [Foraging Tooltip Extended](#50-foraging-tooltip-extended), [Nick's Turn Off Fridges](#51-nicks-turn-off-fridges), [Immersive Snow](#57-immersive-snow), [JB's Bugs In Lights](#58-jbs-bugs-in-lights).
+**World, navigation and multiplayer:** [MP Fast Forward](#2-mp-fast-forward), [Moodle Descriptions Expanded](#8-moodle-descriptions-expanded), [Detailed Descriptions for Occupations and Traits](#9-detailed-descriptions-for-occupations-and-traits), [Peek a View](#10-peek-a-view), [Share Map Notes](#12-share-map-notes), [Better Generator Info](#13-better-generator-info), [Map Symbols Plus (Hand-drawn)](#14-map-symbols-plus-hand-drawn), [Rain Cleans Blood](#17-rain-cleans-blood), [Smart Radial Menu](#24-smart-radial-menu), [Gas Pump Indicator](#26-gas-pump-indicator), [Zombie Visibility Fix + Stair-O-Vision](#41-zombie-visibility-fix--stair-o-vision), [Plumbed Sink Mains Water Fix](#42-plumbed-sink-mains-water-fix), [Detailed Skill Tooltips](#49-detailed-skill-tooltips), [Foraging Tooltip Extended](#50-foraging-tooltip-extended), [Immersive Snow](#57-immersive-snow), [JB's Bugs In Lights](#58-jbs-bugs-in-lights).
 
 **Vehicles, carts and archery:** [Realistic Dashboard & Gauges](#35-realistic-dashboard--gauges), [Navigator](#36-navigator), [SaucedCarts, SaucedWheelbarrow and Wheelbarrow Craft](#40-saucedcarts-saucedwheelbarrow-and-wheelbarrow-craft), [Nepenthe's High Beams](#44-nepenthes-high-beams), [Reverse Drive Lights](#45-reverse-drive-lights), [Vanilla Vehicles Animated](#46-vanilla-vehicles-animated), [Animated Vehicle Parts Fix](#47-animated-vehicle-parts-fix), [Archery Nexus + Wilderness Progression](#48-archery-nexus--wilderness-progression), [Vehicle Aim Roof Fix](#52-vehicle-aim-roof-fix), [Vehicle Repair Overhaul](#53-vehicle-repair-overhaul), ['92 Jeep YJ Wrangler + that DAMN Library](#59-92-jeep-yj-wrangler--that-damn-library).
 
@@ -19,7 +19,7 @@ This is the project’s selected set, not a general recommendation list. The INI
 
 **Physical progression:** [Standardized Experience + MVXIVY utils](#61-standardized-experience--mvxivy-utils).
 
-**Deferred / disabled:** [Custom Light Switch](#deferred--disabled-mods), [Climb Ladders: replaced by native climbing](#55-climb-ladders).
+**Deferred / disabled:** [Nick's Turn Off Fridges](#51-nicks-turn-off-fridges), [Custom Light Switch](#deferred--disabled-mods), [Climb Ladders: replaced by native climbing](#55-climb-ladders).
 
 
 ## 1 Show VHS Skills in Tooltip
@@ -339,11 +339,9 @@ The author declares 42.15+ support and reports testing on 42.20.4 in SP/MP. Othe
 
 [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3778868211) · Workshop `3778868211` · Mod `NicksTurnOffFridges`
 
-Adds right-click unplug/replug controls for fridges and freezers to stop cooling and avoid unnecessary generator demand. The character walks to the appliance. Optional Auto-Unplug is configured per appliance; manually plugging or unplugging it disables that appliance's auto mode. Existing appliances and settings are not changed by the selected INI.
+**Removed from the B42.23 selection.** The game now handles manual power controls for fridges and freezers. CleanUI exposes the native action in the loot window. The selected set no longer provides automatic unplugging of empty units.
 
-No required dependencies or special load order are listed. The author declares Build 42 single-player and co-op support and allows adding the mod to existing saves; B42.21 is not separately confirmed. Modded appliances using standard fridge/freezer container types are supported according to the author. Workshop reports mention fridge-light performance and an Open All Containers sprite conflict; neither is verified with this set, and Open All Containers is not selected. Full-pack macOS B42.21 SP/Host cooling, generator demand, reload persistence and synchronization remain unverified.
-
-**Before removing the mod, plug every fridge and freezer back in.** The unplugged state is stored on each appliance. According to the author, removing the mod while it is unplugged leaves it inert, without cooling or power demand, until the mod is restored.
+For existing worlds, only appliances switched off by the mod need attention. Reconnect those units through the mod before disabling it. The game cannot reset the mod's saved container types with its native switch.
 
 ## 52 Vehicle Aim Roof Fix
 

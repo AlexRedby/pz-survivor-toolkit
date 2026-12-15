@@ -253,8 +253,6 @@ object FencePropertyChecks {
     @JvmStatic
     fun main(args: Array<String>) {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         zombie.network.GameServer.server = true
         Main.main(emptyArray())
         PatchEngine.applyPatches(

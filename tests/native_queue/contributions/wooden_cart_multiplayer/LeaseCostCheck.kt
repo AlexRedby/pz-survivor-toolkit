@@ -568,8 +568,6 @@ object LeaseCostCheck {
     @Suppress("UNCHECKED_CAST")
     @JvmStatic
     fun main(argv: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val scratch =
             java.nio.file.Path.of(System.getenv("PZ_CART_RUNTIME_FILE"))
                 .toAbsolutePath()

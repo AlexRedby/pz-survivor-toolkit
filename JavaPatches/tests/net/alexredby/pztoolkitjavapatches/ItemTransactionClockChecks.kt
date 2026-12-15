@@ -77,8 +77,6 @@ object ItemTransactionClockChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         val player = (unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer).apply {
             onlineId = 19

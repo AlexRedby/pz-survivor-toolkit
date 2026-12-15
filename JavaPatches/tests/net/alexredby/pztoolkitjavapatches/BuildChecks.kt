@@ -116,8 +116,6 @@ object BuildChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         var field = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
         unsafe = field.get(null) as Unsafe
         GameTime.setInstance(GameTime())

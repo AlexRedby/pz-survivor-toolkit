@@ -665,7 +665,8 @@ if sourceCheck('cleanui-bc-discovery','CleanUIInventoryPageSource','NativeBCProx
     local ground={item('ground')}
     local floor=inventory('floor')
     local chest=inventory('crate',{item('stock1'),item('stock2')})
-    local chestObject={getContainerCount=function()return 1 end,getContainerByIndex=function()return chest end}
+    local chestObject={getContainerCount=function()return 1 end,getContainerByIndex=function()return chest end,
+        canUnplug=function()return false end}
     local worldObjects={size=function()return #ground end,get=function(_,index)
         return{getItem=function()return ground[index+1]end}
     end}

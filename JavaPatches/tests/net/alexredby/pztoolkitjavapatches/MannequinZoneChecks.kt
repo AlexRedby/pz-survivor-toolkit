@@ -243,12 +243,12 @@ object MannequinZoneChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = table()
-        zombie.ZomboidFileSystem.instance.base.set(Path.of(".").toFile())
-        Core.gameMap = "Muldraugh, KY"
+        // RunLua resolves the chunk's mod ID against the initialized media directory.
+        zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
+        zombie.ZomboidFileSystem.instance.init()
+        Core.gameMap("Muldraugh, KY")
         val grid = grid()
         val unsafeField =
             Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
@@ -271,10 +271,10 @@ object MannequinZoneChecks {
         MannequinZoneData.loaded(FILE, null, true)
         require(row.rawget("properties") == null, "Changed row normalized")
         row.rawset("extra", null)
-        Core.gameMap = "Muldraugh, KY;Custom"
+        Core.gameMap("Muldraugh, KY;Custom")
         MannequinZoneData.loaded(FILE, null, true)
         require(row.rawget("properties") == null, "Custom map set normalized")
-        Core.gameMap = "Muldraugh, KY"
+        Core.gameMap("Muldraugh, KY")
 
         val sprite = IsoSprite()
         sprite.name = "location_shop_mall_01_67"

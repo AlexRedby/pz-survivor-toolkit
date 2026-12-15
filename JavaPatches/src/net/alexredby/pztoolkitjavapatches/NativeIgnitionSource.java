@@ -38,9 +38,9 @@ public final class NativeIgnitionSource {
         PumpFuelSource.TARGET, NeatPlacementSource.TARGET);
     private static final int MAX_SOURCE_CHARS = 128 * 1024;
     public static final boolean SUPPORTED =
-        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
-        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "dd2b68ac4ce7a8e65cd7c3b11a3c1672a2471b824a675d4085e7b07041d4cbad")
-        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e");
+        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "4c4bbedbee887fc6a0d9d53e99f9933cc4a3eed26f2200f91c0ff2d48b3196d8")
+        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "3d8c10992d9a7c68ae8fa2fc1b5558e4cabb7e065053eaab706f37335325bf19")
+        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "d0fd5f975bc3b94d1721bcd7f485c3e0068d1cdb66baf68d6dd2d18af37ee39d");
     private static final ThreadLocal<Scope> LOADING = new ThreadLocal<>();
 
     private NativeIgnitionSource() { }
@@ -155,7 +155,8 @@ public final class NativeIgnitionSource {
         @Patch.OnEnter
         public static void enter(@Patch.Argument(value=0, readOnly=false) Reader reader,
                                  @Patch.Argument(1) String name,
-                                 @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment) throws IOException {
+                                 @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment,
+                                 @Patch.Argument(3) se.krka.kahlua.vm.ChunkOrigin origin) throws IOException {
             reader = compilerInput(reader, name, SUPPORTED);
         }
     }

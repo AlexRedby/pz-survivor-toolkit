@@ -92,8 +92,6 @@ object NativeChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         zombie.network.GameClient.client = true
         WorldSimulation.instance.offsetX = 0f
         WorldSimulation.instance.offsetY = 0f

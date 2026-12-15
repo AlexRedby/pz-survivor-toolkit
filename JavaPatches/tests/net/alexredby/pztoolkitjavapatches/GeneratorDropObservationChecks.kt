@@ -56,8 +56,6 @@ object GeneratorDropObservationChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         zombie.ZomboidFileSystem.instance.init()
         LuaManager.platform = J2SEPlatform()

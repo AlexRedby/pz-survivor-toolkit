@@ -506,15 +506,14 @@ public final class MagazineOwnGuardChecks {
  static final J2SEPlatform platform=J2SEPlatform.getInstance();
  static KahluaTable env;
  static KahluaThread thread;
- static void filenames(Prototype p,String name){p.filename=name;for(Prototype child:p.prototypes)filenames(child,name);}
  static Object run(String source,String name)throws Exception{
-  LuaClosure chunk=LuaCompiler.loadstring(source,name,env);filenames(chunk.prototype,name);
+  LuaClosure chunk=LuaCompiler.loadstring(source,name,env,new ChunkOrigin(name,name,null));
   return thread.call(chunk,new Object[0]);
  }
  static Object load(Path path)throws Exception{return run(Files.readString(path),path.getFileName().toString());}
  static void source(Object value,String method,String file){
   if(!(value instanceof KahluaTable table)||!(table.rawget(method) instanceof LuaClosure closure)
-   ||!file.equals(closure.prototype.filename))throw new AssertionError("native/fixture source capture differs: "+method);
+   ||!file.equals(closure.prototype.origin.filename()))throw new AssertionError("native/fixture source capture differs: "+method);
  }
  public static void main(String[] args)throws Exception{
   Path game=Path.of(args[0]),project=Path.of(args[1]);env=platform.newTable();env.rawset("_G",env);env.rawset("_VERSION","Kahlua");

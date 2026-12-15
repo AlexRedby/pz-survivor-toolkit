@@ -17,18 +17,13 @@ HARNESS = r'''
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import org.luaj.kahluafork.compiler.FuncState;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
 import se.krka.kahlua.vm.*;
 
 public final class FixtureItemCleanupChecks {
     static LuaClosure compile(String source, String name, KahluaTable env) throws Exception {
-        String previous=FuncState.currentFile, previousFull=FuncState.currentfullFile;
-        try {
-            FuncState.currentFile=name;FuncState.currentfullFile=name;
-            return LuaCompiler.loadstring(source,name,env);
-        } finally { FuncState.currentFile=previous;FuncState.currentfullFile=previousFull; }
+        return LuaCompiler.loadstring(source, name, env, new ChunkOrigin(name, name, null));
     }
     public static void main(String[] args) throws Exception {
         var platform=J2SEPlatform.getInstance();

@@ -248,8 +248,6 @@ object ActionAcknowledgementChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         GameTime.setInstance(GameTime())
         LuaManager.platform = J2SEPlatform()

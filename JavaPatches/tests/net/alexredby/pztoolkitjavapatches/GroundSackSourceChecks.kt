@@ -91,7 +91,6 @@ object GroundSackSourceChecks {
     ) as String
 
     @JvmStatic fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init()
         val files=ZomboidFileSystem.instance
         files.setCacheDir(System.getProperty("pz.test.cache"));files.init()
         check(NativeIgnitionSource.SUPPORTED) { "installed loader/compiler/filesystem bytes unsupported" }

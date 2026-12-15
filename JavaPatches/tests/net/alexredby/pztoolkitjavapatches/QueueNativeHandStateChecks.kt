@@ -145,8 +145,6 @@ object QueueNativeHandStateChecks {
     }
 
     @JvmStatic fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         unsafe=field(Unsafe::class.java,"theUnsafe").get(null) as Unsafe
         check(QueueNativeHandState.SUPPORTED && ActionAcknowledgements.SUPPORTED) { "native hand-state ABI unsupported" }
         LuaManager.platform=J2SEPlatform()

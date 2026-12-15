@@ -30,7 +30,6 @@ public final class OrderedCommandChecks {
         @Override public ByteBufferWriter startPacket(){starts++;buffer.clear();return new ByteBufferWriter(buffer);}
         @Override public void endPacket(int p,int r,byte c){priority=p;reliability=r;channel=c;sends++;payload=Arrays.copyOf(buffer.array(),buffer.position());}
         @Override public void cancelPacket(){cancels++;}
-        @Override public boolean isLimitExceeded(PacketTypes.PacketType type){return false;}
     }
     static byte[] bytes(ByteBuffer buffer){byte[] out=new byte[buffer.remaining()];buffer.duplicate().get(out);return out;}
     static void payloads()throws Exception {
@@ -180,7 +179,7 @@ public final class OrderedCommandChecks {
         } finally {zombie.ui.UIManager.defaultthread=oldDefault;}
     }
     static void run()throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();OrderedCommands.verifyNative();unsupportedNative();payloads();gates();
+        OrderedCommands.verifyNative();unsupportedNative();payloads();gates();
         var setting=zombie.network.packets.SyncClothingPacket.class.getAnnotation(zombie.network.PacketSetting.class);
         check(setting.reliability()==3&&setting.ordering()==0,"ordered fence matches actual native clothing channel");
         check(me.zed_0xff.zombie_buddy.Exposer.hasGlobalLuaMethod(OrderedCommands.class),"standard private mod loader discovers both annotated globals");

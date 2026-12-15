@@ -230,6 +230,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverPoseTest'] = 'CART_OBSERV
 CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverRenderTest'] = 'CART_OBSERVER_RENDER_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.CartCapabilityChecks'] = 'CART_CAPABILITY_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.DamnLibraryAnimationChecks'] = 'DAMN_LIBRARY_ANIMATION_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.PeekAViewRenderChecks'] = 'PEEK_A_VIEW_RENDER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.HostLoaderChecks'] = 'HOST_LOADER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleStepPoseTest'] = 'VEHICLE_STEP_POSE_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionRenderTest'] = 'VEHICLE_TRANSITION_RENDER_PASS'
@@ -521,15 +522,15 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.32',
+    'version': '0.2.33',
     'author': 'AlexRedby',
-    'versionMin': '42.22',
-    'versionMax': '42.22',
+    'versionMin': '42.23',
+    'versionMax': '42.23',
     'require': '\\ZombieBuddy',
     'javaJarFile': 'media/java/PZToolkitJavaPatches.jar',
     'javaPkgName': 'net.alexredby.pztoolkitjavapatches',
     'ZBVersionMin': '2.3.4',
-    'description': 'B42.22.2 fixes for barricaded-door pathfinding, skipped alarm-clock triggers and duplicate alarm-setting packets, stale optional item-stat fields in reused network packets, aggregate ordinary container-batch admission, common action completion boundaries and native action outcome acknowledgements, client zombie speed decoding, vehicle interpolation recovery, multiplayer VVA door and hood animations, reappearing uninstalled vehicle panels after a chunk reload, authoritative cassette restart after stopping, multiplayer build cancellation acknowledgements, stale workstation component references after square object-index changes, live-animal trailer location reconciliation, incomplete equipment acknowledgement handling, late medical updates and requests after patient disconnect, the native WindowShape string-property startup exception, two malformed native fluid-container names, premature breakable-fence validation, missing level-three wooden-fence material metadata, the native Piano recipe icon, cross-cell basement room lookup loss, the duplicate stock basement-access hall persistent key, the malformed stock mannequin zone, early native font-page loading and occupied-vehicle authority loss after collision handoff. Requires the ZombieBuddy Java agent on clients for zombie, vehicle, animal and equipment patches and on the server for alarm catch-up, cassette playback, safe queue build interruption, workstation reference recovery and vehicle authority recovery. The native string-property and fluid-name guards apply in clients, single-player and servers. The font startup fix requires explicit early patches_jar activation of the separate local font JAR; enabling the mod alone is insufficient. Includes client cart steering and floor contact for the selected shopping cart and wheelbarrows. Unsupported target bytecode disables the patches.',
+    'description': 'Experimental B42.23.0 compatibility for Lua compilation and mod storage, Host loading, action acknowledgements, equipment, animal trailers, stock basement data, TV & Radio ReInvented video paths and Peek a View 3.0 rendering. Requires ZombieBuddy on each side. Check the startup log for available fixes. Patches for unverified engine classes remain disabled. Early font loading requires the separate font bootstrap JAR.',
 }
 
 

@@ -160,8 +160,6 @@ object DamnLibraryAnimationChecks {
             source.isAbsolute && Files.isDirectory(source),
             "PZ_TEST_DAMNLIB_ANIMS must name an existing absolute directory",
         )
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         DebugType.General.setLogSeverity(LogSeverity.Error)
         DebugLog.getInstance().setStdErr(log)

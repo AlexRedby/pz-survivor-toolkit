@@ -65,8 +65,6 @@ public final class HotbarItemShapeCheck {
     public static void main(String[] args) throws Exception {
         require(args.length == 1, "isolated cache path required");
         zombie.ZomboidFileSystem.instance.setCacheDir(args[0]);
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         Field mod = ScriptManager.class.getDeclaredField("currentLoadFileMod");
         mod.setAccessible(true);
         mod.set(null, "pz-vanilla");

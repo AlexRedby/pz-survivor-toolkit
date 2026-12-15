@@ -274,8 +274,6 @@ object FenceChecks {
             "cold check started after fences loaded",
         )
         require(FenceValidation.install(true), "cold install failed")
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val logger = DebugLog.getInstance()
         val log = ByteArrayOutputStream()
         logger.setStdOut(log)
@@ -302,8 +300,6 @@ object FenceChecks {
             cold()
             return
         }
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val data = tileProperties()
         val tables = nativeTables()
         val aliases = LinkedHashMap<String, ArrayList<String>>()

@@ -11,7 +11,7 @@ internal object BasementRoomLookupLogic {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/basements/Basements.class",
-            "295eebbd0c3361e6a92ca88dd5bd29727e875c4ae5e695d299b4ace0bf0d6773",
+            "eec6e1b849e8efd8f1d82e00be74067bdc8dfb8ff49cbf644257a04679636c20",
         ) &&
             BytecodeSupport.supports(
                 "zombie/iso/BuildingID.class",
@@ -23,11 +23,11 @@ internal object BasementRoomLookupLogic {
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/BuildingDef.class",
-                "ee61c80790240e8a68ffb25bd368eb5651e6ef73c96818a8c75cfa86fc11f754",
+                "9aa0d255c4f0e5bd12587a1aa09d54212b6cf8cb4236cf9b2229eb971edb2590",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/RoomDef.class",
-                "762102d5004dace11705eee8b346291d239a824d6fced5d0890391ef02dd9b72",
+                "119698cfca43d49b034dd0019edc7100d3989ef3c7679fe0dfe22ffc9a81455c",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoMetaCell.class",
@@ -35,7 +35,7 @@ internal object BasementRoomLookupLogic {
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoMetaGrid.class",
-                "1e8b016090a41b1388f6eb06c3b63aed8e866416ad15479f0cabe76967dbf824",
+                "dc5207fa777f9ffe83a125be133eb58c4f83ba503523081128ee38065759f80c",
             )
 
     class Snapshot(val buildingID: Long) {

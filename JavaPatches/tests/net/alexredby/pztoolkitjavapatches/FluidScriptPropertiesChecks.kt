@@ -16,7 +16,6 @@ import se.krka.kahlua.vm.KahluaThread
 import zombie.Lua.KahluaNumberConverter
 import zombie.Lua.LuaManager
 import zombie.core.random.RandAbstract
-import zombie.core.random.RandLua
 import zombie.core.random.RandStandard
 import zombie.entity.ComponentType
 import zombie.entity.components.fluids.Fluid
@@ -146,8 +145,6 @@ object FluidScriptPropertiesChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        RandStandard.INSTANCE.init()
-        RandLua.INSTANCE.init()
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",

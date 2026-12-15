@@ -82,8 +82,6 @@ object MedicalBodyDamageChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         require(Main.MEDICAL_BODY_DAMAGE_SUPPORTED, "unsupported medical patch baseline")
         require(
             BytecodeSupport.supports(

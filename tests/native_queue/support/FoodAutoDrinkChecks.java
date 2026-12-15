@@ -106,8 +106,6 @@ public final class FoodAutoDrinkChecks {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         Unsafe unsafe = (Unsafe)field.get(null);
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         Core core = Core.getInstance();
         boolean oldCore = core.getOptionAutoDrink(), oldClient = GameClient.client, oldServer = GameServer.server;
         try {

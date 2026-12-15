@@ -291,8 +291,6 @@ object ItemStatsChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         require(ItemStatsDefaults.SUPPORTED, "unsupported ItemStats defaults baseline")
         require(
             BytecodeSupport.supports(

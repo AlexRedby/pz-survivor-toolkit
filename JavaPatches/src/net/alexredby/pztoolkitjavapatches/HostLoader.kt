@@ -22,7 +22,7 @@ object HostLoader {
     private const val TARGET = "zombie/network/CoopMaster"
     private const val METHOD = "(Ljava/lang/String;Ljava/lang/String;IZ)V"
     private const val HELPER = "net/alexredby/pztoolkitjavapatches/HostLoader"
-    private const val HASH = "02f6659b2e96c2e4309a9fa0752f6a91da97898d85c4ed60f662e63055a4854d"
+    private const val HASH = "58c8991c92d6e0d5629f4072155463e5b62256e929f9fdcf19a477deaa720e49"
     @JvmField val SUPPORTED = BytecodeSupport.supports("$TARGET.class", HASH)
     private var installed = false
     @Volatile private var woven = false

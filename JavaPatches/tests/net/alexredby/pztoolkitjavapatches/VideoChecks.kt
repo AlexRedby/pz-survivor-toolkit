@@ -126,8 +126,6 @@ object VideoChecks {
     }
 
     private fun luaBridge() {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         // Discover the owner before calling a VideoRecording method or reading its constants.
         PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",

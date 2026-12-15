@@ -19,7 +19,7 @@ object DamnLibraryAnimationBindings {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/core/skinnedmodel/model/jassimp/ImportedSkeleton.class",
-            "ceb9756c05f26f7aa730cc761cf13852fb3275690077500e047b3a8c6da8c0af",
+            "bc7bf45b16291d1631f960a3c7c0bc196db581b5969e80404f720503eb653dd8",
         ) &&
             BytecodeSupport.supports(
                 "jassimp/AiAnimation.class",

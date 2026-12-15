@@ -18,20 +18,20 @@ internal object BasementHallKeyLogic {
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/areas/isoregion/metagrid/WorldRegionToMetaGrid.class",
-                "44579db93d88b04291263916ea27dde88c8bd8e07224d27972ee8217c8ef341d",
+                "3191cc5f6500b859b59dd854c921d1fbe0c67c87436edfb5bfb1e8bb8e360ccf",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/LightingJNI.class",
-                "4c9103b4d2979520b2ee5ea013f5f62870d2789d777d3a205b4b04f91830b245",
+                "6a839218bc04838a6f7d91ae589b52b000c9215d84720049badd8777b258cb43",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/fboRenderChunk/FBORenderCell.class",
-                "d12b00c73914dd6fb96c4bf18b961cc4f811c896691e823e55e79cda3e6b0244",
+                "b119aee7b0850a2d9d711c65e778b64fdf1be036aa4d3d153ebee05de32c2a33",
             )
 
     private const val HEADER = "media/maps/Muldraugh, KY/41_37.lotheader"
     private const val HEADER_HASH =
-        "29cd9faefb134de510242c55cfceb4fb2f54101069deb1dffb8fe906202257cf"
+        "350f33742572c42cadcc0d015ce5eae6b4987d9b5d50ca56da477290279edef7"
     private const val ACCESS = "media/basement_access/ba_exterior_north_westside_13.pzby"
     private const val ACCESS_HASH =
         "706ac77ce0c3d5daa653f1932b8674313340606324f9bffd75fbd194573d5ae3"

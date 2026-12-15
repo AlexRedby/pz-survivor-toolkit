@@ -131,7 +131,6 @@ public final class NativeIgnitionSourceChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init(); zombie.core.random.RandLua.INSTANCE.init();
         ZomboidFileSystem files = ZomboidFileSystem.instance;
         files.setCacheDir(System.getProperty("pz.test.cache")); files.init();
         require(NativeIgnitionSource.SUPPORTED, "unsupported native loader/compiler/filesystem bytes");

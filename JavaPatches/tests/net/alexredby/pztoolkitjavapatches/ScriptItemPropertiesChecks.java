@@ -19,8 +19,6 @@ public final class ScriptItemPropertiesChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         Core.debug = false;
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", ScriptItemPropertiesChecks.class.getClassLoader());
         var bridge = Exposer.getClassesWithGlobalLuaMethod().stream()

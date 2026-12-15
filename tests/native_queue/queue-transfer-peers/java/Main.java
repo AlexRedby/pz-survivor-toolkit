@@ -689,8 +689,8 @@ public final class Main {
         "secondary","any","serial","twoHands","PZSurvivorToolkit","ActionQueueGeneratorReturn","handRequested",
         "finished",null,"error","unpack","n"};
     private static boolean closureFile(LuaClosure closure,String filename) {
-        if (closure==null || closure.prototype==null || closure.prototype.filename==null) return false;
-        String path=closure.prototype.filename.replace('\\','/');
+        if (closure==null || closure.prototype==null || closure.prototype.origin.filename()==null) return false;
+        String path=closure.prototype.origin.filename().replace('\\','/');
         String name=path.substring(path.lastIndexOf('/')+1);
         return name.equals(filename) || name.equals("@"+filename);
     }

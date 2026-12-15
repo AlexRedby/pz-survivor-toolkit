@@ -93,8 +93,6 @@ final class FontColdSupport {
     static void setup() throws Exception {
         ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"));
         ZomboidFileSystem.instance.init();
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         GameWindow.fileSystem = new FileSystemImpl();
         GameWindow.assetManagers = new AssetManagers(GameWindow.fileSystem);
         TextureAssetManager.instance.create(Texture.ASSET_TYPE, GameWindow.assetManagers);

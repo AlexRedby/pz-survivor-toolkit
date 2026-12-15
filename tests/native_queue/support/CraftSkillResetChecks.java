@@ -34,7 +34,7 @@ public final class CraftSkillResetChecks {
  }
  public static void main(String[] args)throws Exception{
   Field field=Unsafe.class.getDeclaredField("theUnsafe");field.setAccessible(true);Unsafe unsafe=(Unsafe)field.get(null);
-  zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init();PerkFactory.init();
+  PerkFactory.init();
   zombie.Lua.LuaManager.platform=new se.krka.kahlua.j2se.J2SEPlatform();
   zombie.Lua.LuaManager.env=zombie.Lua.LuaManager.platform.newTable();
   zombie.Lua.LuaManager.env.rawset("Events",zombie.Lua.LuaManager.platform.newTable());

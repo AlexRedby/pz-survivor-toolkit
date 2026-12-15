@@ -268,8 +268,6 @@ object MedicalTimedActionChecks {
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val unsafeField =
             Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
         val unsafe = unsafeField.get(null) as Unsafe

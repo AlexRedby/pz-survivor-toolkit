@@ -123,7 +123,6 @@ object DryTowelReceiptChecks {
 
     @JvmStatic fun main(args: Array<String>) {
         Core.debug=false
-        zombie.core.random.RandStandard.INSTANCE.init()
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", javaClass.classLoader)
         LuaManager.platform=J2SEPlatform()
         LuaManager.env=LuaManager.platform.newEnvironment()

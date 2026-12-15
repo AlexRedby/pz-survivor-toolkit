@@ -29,15 +29,15 @@ internal object NativeTransferRequestsLogic {
             QueueManagerSupport.ITEM_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/Lua/LuaManager\$GlobalObject.class",
-                "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
+                "64c1d8d00c8bd20a1f282d053ef95c5ce2befb2a5984f0aab0948f6282a556f4",
             ) &&
             BytecodeSupport.supports(
                 "se/krka/kahlua/integration/expose/LuaJavaInvoker.class",
-                "2c431080d2ce2b94966012e982e64b6d66cd1ae67af2eccd23e163fdfea24457",
+                "ae43d379ead9d5d83150d61a1d7d2050923f400a65d9975f525ae6fd6b9b73ea",
             ) &&
             BytecodeSupport.supports(
                 "se/krka/kahlua/integration/expose/MultiLuaJavaInvoker.class",
-                "ff446aca11076e954a84bc9a0d320d8a1939686c979d5b8ef7988842ed844155",
+                "a4def79afdfee62153c7b2e217347725ac58e831459fd8d1c2b59d33df94da2d",
             ) &&
             BytecodeSupport.supports(
                 "se/krka/kahlua/integration/expose/caller/MethodCaller.class",
@@ -372,7 +372,7 @@ internal object NativeTransferRequestsLogic {
                 prototype.code.size > 768 ||
                 prototype.constants.size > 128 ||
                 prototype.prototypes.isNotEmpty() ||
-                prototype.filename?.replace('\\', '/')?.substringAfterLast('/') !=
+                prototype.origin?.filename()?.replace('\\', '/')?.substringAfterLast('/') !=
                     "ISInventoryTransferAction.lua"
         )
             return null
@@ -458,7 +458,7 @@ internal object NativeTransferRequestsLogic {
             val observer = owner.delegate["observe"] as? LuaClosure ?: return mask
             if (
                 observer.env !== env ||
-                    observer.prototype.filename?.replace('\\', '/')?.substringAfterLast('/') !=
+                    observer.prototype.origin?.filename()?.replace('\\', '/')?.substringAfterLast('/') !=
                         "ActionQueueTransferRequests.lua" ||
                     failedObservers[observer] == true
             )

@@ -3763,8 +3763,6 @@ object CartTransitionTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         var field: Field = Unsafe::class.java.getDeclaredField("theUnsafe")
         field.setAccessible(true)
         unsafe = field.get(null) as Unsafe

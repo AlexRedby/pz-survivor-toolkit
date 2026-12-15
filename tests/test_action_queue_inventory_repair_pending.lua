@@ -14,7 +14,7 @@ local function fixture()
  local f=create(false,{carried=true,activeMods={CleanUI=true},cleanUIContextSource=CleanUIRepairContextSource,
   externalSources=sources,beforeQueueLoad=function(e,native,nativeFunction)
    e.require('TimedActions/ISFixAction');e.require('CleanUI/CleanUI_FixingHelper')
-   native('shared/TimedActions/ISFixVehiclePartAction.lua');native('shared/TimedActions/ISCraftAction.lua')
+   native('shared/Vehicles/TimedActions/ISFixVehiclePartAction.lua');native('shared/TimedActions/ISCraftAction.lua')
    native('shared/Entity/TimedActions/ISHandcraftAction.lua')
    local craft=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCraft.lua'))
    setfenv(craft,e)()

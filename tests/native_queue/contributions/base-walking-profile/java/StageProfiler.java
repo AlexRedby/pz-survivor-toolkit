@@ -226,7 +226,7 @@ public final class StageProfiler {
             if (existing!=null) return existing;
             if (labelCount==MAX_LABELS) { overflowCalls++; return 1; }
             int id=labelCount++;
-            sources[id]=safe(p.filename!=null ? p.filename : p.file!=null ? p.file : p.name);
+            sources[id]=safe(p.origin.filename()!=null ? p.origin.filename() : p.origin.file()!=null ? p.origin.file() : p.name);
             names[id]=safe(p.name);
             firstLines[id]=p.lines!=null && p.lines.length>0 ? p.lines[0] : 0;
             prototypes.put(p,id); return id;

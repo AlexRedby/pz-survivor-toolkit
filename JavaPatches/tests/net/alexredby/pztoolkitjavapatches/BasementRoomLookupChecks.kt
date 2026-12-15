@@ -355,7 +355,6 @@ object BasementRoomLookupChecks {
         System.getProperty("pz.test.cache")?.let {
             zombie.ZomboidFileSystem.instance.setCacheDir(it)
         }
-        zombie.core.random.RandStandard.INSTANCE.init()
         roundTrips()
         guards()
         woven()

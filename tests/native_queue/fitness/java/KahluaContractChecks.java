@@ -3,6 +3,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
 import se.krka.kahlua.vm.KahluaThread;
@@ -12,16 +13,9 @@ import zombie.Lua.LuaManager;
 
 /** Execute the real producer/Policy contract with installed VM and closure metadata. */
 public final class KahluaContractChecks {
-    private static void filenames(Prototype prototype, String filename) {
-        prototype.filename = filename;
-        for (Prototype child : prototype.prototypes) filenames(child, filename);
-    }
-
     private static LuaClosure compile(String source, String filename, KahluaTable environment) throws Exception {
-        LuaClosure closure = LuaCompiler.loadstring(source, filename, environment);
-        // Match the game's file loader; loadstring alone has no file identity.
-        filenames(closure.prototype, filename.startsWith("@") ? filename.substring(1) : filename);
-        return closure;
+        String path = filename.startsWith("@") ? filename.substring(1) : filename;
+        return LuaCompiler.loadstring(source, filename, environment, new ChunkOrigin(path, path, null));
     }
 
     private static void execute(Path project, Path game, String variant) throws Exception {

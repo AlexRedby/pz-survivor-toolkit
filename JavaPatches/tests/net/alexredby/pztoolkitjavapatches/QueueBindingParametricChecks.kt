@@ -6,6 +6,7 @@ import java.nio.file.Path
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.KahluaThread
@@ -21,11 +22,6 @@ object QueueBindingParametricChecks {
     private fun constants(closure: LuaClosure): Int =
         nodes(closure.prototype).sumOf { p -> p.constants.count { it is JavaFunction } }
 
-    private fun filename(prototype: Prototype, path: String) {
-        prototype.filename = path
-        prototype.prototypes.forEach { filename(it, path) }
-    }
-
     private fun section(text: String, start: String, end: String): String {
         val first = text.indexOf(start)
         check(first >= 0) { "Missing fixture start: $start" }
@@ -35,7 +31,12 @@ object QueueBindingParametricChecks {
     }
 
     // Explicit test privilege; arbitrary input is not a production compiler API.
-    private fun bindSynthetic(text: String, path: String, environment: KahluaTable): LuaClosure? {
+    private fun bindSynthetic(
+        text: String,
+        path: String,
+        environment: KahluaTable,
+        origin: ChunkOrigin,
+    ): LuaClosure? {
         val type = QueueBindingCompiler::class.java
         val selected =
             type.declaredMethods
@@ -43,9 +44,9 @@ object QueueBindingParametricChecks {
                 .apply { isAccessible = true }
                 .invoke(QueueBindingCompiler, path)
         return type.declaredMethods
-            .single { it.name == "bind" && it.parameterCount == 4 }
+            .single { it.name == "bind" && it.parameterCount == 5 }
             .apply { isAccessible = true }
-            .invoke(QueueBindingCompiler, text, path, environment, selected) as LuaClosure?
+            .invoke(QueueBindingCompiler, text, path, environment, selected, origin) as LuaClosure?
     }
 
     private class Observations {
@@ -205,12 +206,12 @@ object QueueBindingParametricChecks {
         val policyFixture =
             "local radioModes,radioMethods,lifecycle,resources,EditAdapters,Toolkit,ISInventoryTransferAction,transferFloorHelper,instanceof,transferHelpersMatch,ordinaryTransfer=...\n$callbacks\n$matches\n$radio\nreturn radioResources,nativeMatches"
         fun fixture(text: String, path: String, enabled: Boolean): LuaClosure {
+            val origin = ChunkOrigin(path, path, null)
             val c =
                 if (enabled)
-                    checkNotNull(bindSynthetic(text, path, env)).also(observations::observe)
-                else LuaCompiler.loadstring(text, path, env)
+                    checkNotNull(bindSynthetic(text, path, env, origin)).also(observations::observe)
+                else LuaCompiler.loadstring(text, path, env, origin)
             check(constants(c) == if (enabled) if (path == "ActionQueueCompat.lua") 4 else 3 else 0)
-            filename(c.prototype, path)
             return c
         }
         env.rawset("OriginalClassFactory", fixture(classFixture, "ActionQueueCompat.lua", false))
@@ -319,8 +320,8 @@ object QueueBindingParametricChecks {
                 ),
                 "parametric-probe",
                 env,
+                ChunkOrigin("parametric-probe", "parametric-probe", null),
             )
-        filename(probe.prototype, "parametric-probe")
         try {
             val result = thread.pcall(probe, emptyArray<Any?>())
             check(result[0] == true) { result.drop(1).joinToString("\n") }

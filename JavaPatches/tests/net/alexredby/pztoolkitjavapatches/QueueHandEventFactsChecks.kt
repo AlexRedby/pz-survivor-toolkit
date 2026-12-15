@@ -9,10 +9,10 @@ import se.krka.kahlua.integration.expose.LuaJavaInvoker
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.LuaClosure
-import se.krka.kahlua.vm.Prototype
 import se.krka.kahlua.vm.UpValue
 import sun.misc.Unsafe
 import zombie.Lua.KahluaNumberConverter
@@ -55,9 +55,8 @@ object QueueHandEventFactsChecks {
             require=function(name) if modules[name] then return modules[name] end;error('absent optional module') end
             isClient=function() calls=calls+1;return false end
         """.trimIndent())
-        val loaded=LuaCompiler.loadstring(Files.readString(source),"R5_AimState.lua",LuaManager.env)
-        fun filename(p: Prototype) { p.filename=source.toString();p.prototypes.forEach { filename(it) } }
-        filename(loaded.prototype)
+        val loaded=LuaCompiler.loadstring(Files.readString(source),"R5_AimState.lua",LuaManager.env,
+            ChunkOrigin("R5_AimState.lua",source.toString(),null))
         thread.call(loaded,emptyArray<Any?>())
         val state=((LuaManager.env.rawget("WPANC") as KahluaTableImpl).delegate["BowState"] as KahluaTableImpl)
         val primary=state.delegate["onEquipPrimary"] as LuaClosure

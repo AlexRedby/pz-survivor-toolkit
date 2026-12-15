@@ -12,6 +12,7 @@ import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.stdlib.BaseLib
 import se.krka.kahlua.stdlib.StringLib
 import se.krka.kahlua.stdlib.TableLib
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.LuaClosure
@@ -36,7 +37,7 @@ internal object QueueBindingCompiler {
     private const val COMPAT_SHA =
         "b2ef2d48fe89e6e07586619ec2558c48917861d9600f9bea82ad32c8b55a21db"
     private const val POLICY_SHA =
-        "5a17cf238b08197f81c49ad7f629838e70611e56795d926768efd077c157add6"
+        "f7c6e43417feababbbc53b96ea05b17536abff0a305b3a0be1ae6c69f909cc55"
     private const val CARTS_SHA = "9d913340f5906372f610f10ce73c3bfb24fee1aa999fcf5392c559da5dc4f3ff"
     private const val PROOF_SHA =
         "6916c9fef2fe6399fd23f88878a626f371d346a31fc3ce047e1207a0b7819eaf"
@@ -548,8 +549,7 @@ internal object QueueBindingCompiler {
                     a.numParams != b.numParams ||
                     a.isVararg != b.isVararg ||
                     a.name != b.name ||
-                    a.file != b.file ||
-                    a.filename != b.filename
+                    a.origin != b.origin
             )
                 return false
             // Compiler-produced dumpable constants cannot retain a VM/environment. Do not
@@ -569,7 +569,7 @@ internal object QueueBindingCompiler {
     private val canonicalByte by lazy {
         if (!BytecodeSupport.supports(
                 "se/krka/kahlua/stdlib/StringLib.class",
-                "82de182706793fbc4cf845e5ab5d4d881949b2ebdacb27f20e41a9ddb214cb7f",
+                "8c1ecbf89169ad0dbfc0ca309926f43bde5c149344dfde0b33b9323eac3f325a",
             )) return@lazy null
         val env = platform.newTable()
         StringLib.register(platform, env)
@@ -612,7 +612,7 @@ internal object QueueBindingCompiler {
         private val base = platform.newTable().also { BaseLib.register(it) }
         private val native = if (BytecodeSupport.supports(
                 "zombie/Lua/LuaManager\$GlobalObject.class",
-                "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
+                "64c1d8d00c8bd20a1f282d053ef95c5ce2befb2a5984f0aab0948f6282a556f4",
             )) {
             try {
                 val type = zombie.Lua.LuaManager.GlobalObject::class.java
@@ -670,7 +670,12 @@ internal object QueueBindingCompiler {
         }
     }
 
-    private fun bindChecksum(text: String, path: String, env: KahluaTableImpl): LuaClosure? {
+    private fun bindChecksum(
+        text: String,
+        path: String,
+        env: KahluaTableImpl,
+        origin: ChunkOrigin,
+    ): LuaClosure? {
         if (canonicalByte == null) return null
         val marker = "${PREFIX}AdlerLine"
         val start = "local i, length = 1, #line"
@@ -685,7 +690,7 @@ internal object QueueBindingCompiler {
         val wrapped = "local wrap=(\"$inputMarker\")(input,path,limit or 2000000); $open; " +
             "if opened and reader and wrap then reader=wrap(reader) end"
         val transformed = replaceOnce(loop, open, wrapped) ?: return null
-        val compiled = LuaCompiler.loadstring(transformed, path, env)
+        val compiled = LuaCompiler.loadstring(transformed, path, env, origin)
         val nodes = walk(compiled.prototype)
         val owner = nodes.singleOrNull { marker in it.constants } ?: return null
         val matches = nodes.singleOrNull { inputMarker in it.constants } ?: return null
@@ -693,7 +698,7 @@ internal object QueueBindingCompiler {
             !matches.constants.toSet().containsAll(setOf("getGameFilesInput", "getModFileReader", "pcall"))) return null
         if (owner.numParams != 3 || owner.isVararg || owner.prototypes.isNotEmpty() ||
             !owner.constants.toSet().containsAll(setOf("readLine", "byte", "floor"))) return null
-        val original = LuaCompiler.loadstring(text, path, env).prototype
+        val original = LuaCompiler.loadstring(text, path, env, origin).prototype
         val originals = parallelOriginals(compiled.prototype, original) ?: return null
         owner.constants[owner.constants.indexOf(marker)] = adlerLine(env, owner)
         matches.constants[matches.constants.indexOf(inputMarker)] = GameInput.prepare(env, matches)
@@ -705,10 +710,11 @@ internal object QueueBindingCompiler {
         path: String,
         environment: KahluaTable,
         sites: List<Site>,
+        origin: ChunkOrigin,
     ): LuaClosure? {
         val env = environment as? KahluaTableImpl ?: return null
         val transformed = transform(text, sites) ?: return null
-        val compiled = LuaCompiler.loadstring(transformed, path, environment)
+        val compiled = LuaCompiler.loadstring(transformed, path, environment, origin)
         val nodes = walk(compiled.prototype)
         val pending = ArrayList<Triple<Site, Prototype, Int>>()
         for (site in sites) {
@@ -727,7 +733,7 @@ internal object QueueBindingCompiler {
             pending.add(Triple(site, owner, index))
         }
         if (pending.map { it.second to it.third }.toSet().size != sites.size) return null
-        val original = LuaCompiler.loadstring(text, path, environment).prototype
+        val original = LuaCompiler.loadstring(text, path, environment, origin).prototype
         val originals = parallelOriginals(compiled.prototype, original) ?: return null
         for ((site, owner, _) in pending) {
             val corresponding = originals.singleOrNull { it.first === owner }?.second ?: return null
@@ -803,16 +809,18 @@ internal object QueueBindingCompiler {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun compile(
         text: String,
         path: String,
         environment: KahluaTable,
         enabled: Boolean,
+        origin: ChunkOrigin = ChunkOrigin.NONE,
     ): LuaClosure {
         if (enabled && filename(path) == "SourceProof.lua" &&
             environment is KahluaTableImpl && sha(text) == PROOF_SHA
         ) {
-            bindChecksum(text, path, environment)?.let { return it }
+            bindChecksum(text, path, environment, origin)?.let { return it }
         }
         val selected = sites(path)
         val expected =
@@ -823,8 +831,8 @@ internal object QueueBindingCompiler {
                 else -> null
             }
         if (!enabled || selected == null || sha(text) != expected)
-            return LuaCompiler.loadstring(text, path, environment)
-        return bind(text, path, environment, selected)
-            ?: LuaCompiler.loadstring(text, path, environment)
+            return LuaCompiler.loadstring(text, path, environment, origin)
+        return bind(text, path, environment, selected, origin)
+            ?: LuaCompiler.loadstring(text, path, environment, origin)
     }
 }

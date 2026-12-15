@@ -187,8 +187,6 @@ object QueueManagerChecks {
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         transactions = field(TransactionManager::class.java, "transactions").get(null) as ConcurrentLinkedQueue<Transaction>
         actions = field(ActionManager::class.java, "actions").get(null) as ConcurrentLinkedQueue<Any>

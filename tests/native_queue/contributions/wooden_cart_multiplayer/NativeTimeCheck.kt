@@ -369,8 +369,6 @@ object NativeTimeCheck {
         )
         // Initialize native static facilities only. Unsafe avoids creating a world/player
         // lifecycle.
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         Class.forName("zombie.characters.IsoGameCharacter")
         Class.forName("zombie.network.GameClient")
         val unsafeField = sun.misc.Unsafe::class.java.getDeclaredField("theUnsafe")

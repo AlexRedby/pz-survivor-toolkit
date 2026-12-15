@@ -3,6 +3,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
 import se.krka.kahlua.vm.KahluaThread;
@@ -12,14 +13,9 @@ import zombie.Lua.LuaManager;
 
 /** Actual installed Lua compiler/interpreter and game closure metadata, without a game window. */
 public final class RecipeOutputContractChecks {
-    private static void filenames(Prototype prototype, String filename) {
-        prototype.filename = filename;
-        for (Prototype child : prototype.prototypes) filenames(child, filename);
-    }
     private static LuaClosure compile(String source, String filename, KahluaTable environment) throws Exception {
-        LuaClosure closure = LuaCompiler.loadstring(source, filename, environment);
-        filenames(closure.prototype, filename.startsWith("@") ? filename.substring(1) : filename);
-        return closure;
+        String path = filename.startsWith("@") ? filename.substring(1) : filename;
+        return LuaCompiler.loadstring(source, filename, environment, new ChunkOrigin(path, path, null));
     }
     public static void main(String[] args) throws Exception {
         if (args.length < 2) throw new IllegalArgumentException("game-java-root fixture...");

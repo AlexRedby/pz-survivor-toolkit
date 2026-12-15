@@ -155,8 +155,8 @@ function Repair.install()
     local adapters = Toolkit.ActionQueueItemEditAdapters
     local fixedStorage = adapters and adapters.fixedStorage
     if not class or not helper or not scrap or not Proof.closure(callback,menuFile)
-        or type(getFirstLineOfClosure) ~= 'function' or getFirstLineOfClosure(callback) ~= 2904
-        or not Proof.closure(menu.transferIfNeeded,menuFile) or getFirstLineOfClosure(menu.transferIfNeeded) ~= 2263
+        or type(getFirstLineOfClosure) ~= 'function' or getFirstLineOfClosure(callback) ~= 2916
+        or not Proof.closure(menu.transferIfNeeded,menuFile) or getFirstLineOfClosure(menu.transferIfNeeded) ~= 2268
         or not Proof.closure(helper.getSafeFixing,'CleanUI_FixingHelper.lua')
         or not Proof.closure(scrap.inventoryRepair,'ActionQueueWorldScrap.lua')
         or not approach or not Proof.closure(approach.isContainer,'ActionQueueApproach.lua')
@@ -165,7 +165,7 @@ function Repair.install()
         or not getActivatedMods():contains('CleanUI') then return false end
     for _, key in ipairs(methods) do if not Proof.closure(class[key],'ISFixAction.lua') then return false end end
     for _, entry in ipairs({
-        {'client/ISUI/'..menuFile,3631519015},{'shared/TimedActions/ISFixAction.lua',2160413402},
+        {'client/ISUI/'..menuFile,467570979},{'shared/TimedActions/ISFixAction.lua',2160413402},
         {'shared/CleanUI/CleanUI_FixingHelper.lua',3476685851},
     }) do
         if not Proof.matches('media/lua/'..entry[1],entry[2],'CleanUI',true) then return false end

@@ -33,7 +33,8 @@ public final class Main {
 
     private static int baseIndex() {
         int version = zombie.core.Core.getInstance().getGameVersion().getInt();
-        require(version == 42021 || version == 42022, "Unreviewed native hall layout");
+        // GameVersion.getInt() includes the patch component starting in 42.23.
+        require(version == 42021 || version == 42022 || version == 42_023_000, "Unreviewed native hall layout");
         return version == 42021 ? 107 : 106;
     }
 

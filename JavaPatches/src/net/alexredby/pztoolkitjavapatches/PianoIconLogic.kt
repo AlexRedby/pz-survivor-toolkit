@@ -19,19 +19,19 @@ object PianoIconLogic {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/scripting/entity/GameEntityScript.class",
-            "2863b3af3a0dcef1163268da1469aaba2104a90c2def4f625811e8364cecab29",
+            "46f84e8c06283571c1ec1dd9f059851c5c295ab3dd24e17f3859ab5594c31a8b",
         ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/entity/components/crafting/CraftRecipeComponentScript.class",
-                "aa63d944d55d20277de6d28b032367c4badf39161efc04bbae4a003306675258",
+                "3d1678dc0dd7cee3bd388fd25e1645fefbf6d06e10e21cb3ba7f3a9141ec319f",
             ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/entity/components/crafting/CraftRecipe.class",
-                "a5c076d53e68f5cdfcc5bc17239aee1fb2072766471c29070ca84b30bd63c5de",
+                "b08342a558670fa4237b16e173159aeb07a7e30f4e728986875faab3335611ba",
             ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/entity/components/spriteconfig/SpriteConfigScript.class",
-                "f80f3e287cf1945ca220b4c8daf5c67daa35f26906c9f72bbde8f99b88b8eb02",
+                "fe1547c52c9da4dfa426e61b1b217d0624947db18c44a1144d341332e0b0ca19",
             ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/ScriptParser.class",
@@ -39,7 +39,7 @@ object PianoIconLogic {
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/textures/Texture.class",
-                "aaefaf09c5e572bf88b4d58d3a982884d206b89014f24f371558e906ad27a642",
+                "33182d8ecb605dbbc0c0b7d7463074bfb8667abce6ffb5ed8e3e0b24e9b94958",
             )
 
     const val TILE = "recreational_01_28"

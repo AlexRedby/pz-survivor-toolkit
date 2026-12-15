@@ -63,8 +63,6 @@ public final class NeatPlacementSourceChecks {
 
     public static void main(String[] args) throws Exception {
         var files = ZomboidFileSystem.instance;
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         files.setCacheDir(System.getProperty("pz.test.cache"));
         files.init();
 

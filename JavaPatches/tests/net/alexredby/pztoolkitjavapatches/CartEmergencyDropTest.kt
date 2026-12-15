@@ -345,8 +345,6 @@ object CartEmergencyDropTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val u = Unsafe::class.java.getDeclaredField("theUnsafe")
         u.isAccessible = true
         unsafe = u.get(null) as Unsafe

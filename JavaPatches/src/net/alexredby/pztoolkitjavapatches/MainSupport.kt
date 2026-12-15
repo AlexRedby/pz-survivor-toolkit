@@ -62,11 +62,11 @@ internal object MainPolicy {
     fun animalSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/characters/NetworkPlayerAI.class",
-            "366bfdcd71006ba898845c504a3482d7aa3665c9ead3c293a349e0bf13be553c",
+            "4054f86380f62c2cfdd143712714c6dbd4d45eae0f16f8243f02a12d53f55398",
         ) &&
             BytecodeSupport.supports(
                 "zombie/vehicles/BaseVehicle.class",
-                "354b166db919f8de692a5327b7afd01fefdbfb8021f0c99e2b2b44a3fe606de3",
+                "d26e15d4a0be400591b6b3de6b35f91fe10ce68fb48bd2000a73d7cd122fdb6e",
             ) &&
             BytecodeSupport.supports(
                 "zombie/network/packets/character/AnimalPacket.class",
@@ -77,7 +77,7 @@ internal object MainPolicy {
     fun equipmentSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/network/packets/EquipPacket.class",
-            "4b47f5fe7f60eb5c659291f6f4117a332790d970414e9050109002d851493e17",
+            "9e6006e8c98b4d2dde2f226859248fcff3fb1b9f05cbd9aef05c7c8cf038536d",
         ) &&
             BytecodeSupport.supports(
                 "zombie/network/ZomboidNetData.class",
@@ -145,7 +145,7 @@ internal object MainPolicy {
     fun buildSupported(): Boolean =
         QueueManagerSupport.ACTION_SUPPORTED && BytecodeSupport.supports(
             "zombie/core/BuildAction.class",
-            "61fc2957833f87611b1095cdfc61a03b18abbce06e633634de841deefc658270",
+            "f005b49889ac5eadf8860180c285b98929c8c14dfc1130d22b84679edfd9e303",
         ) &&
             BytecodeSupport.supports(
                 "zombie/core/ActionManager.class",
@@ -169,24 +169,24 @@ internal object MainPolicy {
     fun cartNativeCharacterSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/characters/IsoPlayer.class",
-            "643585044a88ad1b29e8d5173774f66085c685c363ed10a89c0b79018de2874e",
+            "a0eac6432d3d8a434e27d447f43e4ebf6045e340a0979f379b86d794b6563ac5",
         ) &&
             BytecodeSupport.supports(
                 "zombie/characters/IsoGameCharacter.class",
-                "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
+                "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
             )
 
     private fun cartCharactersSupported(): Boolean =
         cartNativeCharacterSupported() &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoMovingObject.class",
-                "70c0249c3bdb7b4c4fc335e644c74bc98c37aa0e4bfdc0665a75521460ea0900",
+                "5c48b89651bb18af44c0ffb227776240a88f4652ac6dafdbd6c4d092c959bf9a",
             )
 
     private fun cartAnimationSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/core/skinnedmodel/animation/AnimationPlayer.class",
-            "06fc56e5aa626c808e8c6c0870dc87c10a957d86c7c22782be1d437d52b8bc28",
+            "1e5574e1642395f5dabeaeb43300e344cef50e5f969695a640ba819edf4dbe89",
         ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/SkinningData.class",
@@ -198,7 +198,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/ModelManager.class",
-                "9bd955ded08c284dd1e1a5f39c84dd8576e7a46186b3c6fdf69ef4b12d8709e5",
+                "1e8e2b3b8534ae6c0ad0e73db7e4e15ab8595650bac74f0120c70c84c0cb924a",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/AdvancedAnimator.class",
@@ -206,7 +206,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/LiveAnimNode.class",
-                "c2efc02f4360ee25c11d261584fe5c42560ed349b4af7211d2d0c3bec03361dc",
+                "9675fe3174fa36bf48e0334215cbd4f835e23c6eeefabdceb1b3ebc28a8b1776",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/animation/AnimationTrack.class",
@@ -231,11 +231,11 @@ internal object MainPolicy {
             cartAnimationSupported() &&
             BytecodeSupport.supports(
                 "zombie/characters/component/CharacterInputComponent.class",
-                "9aa76ce89f40089e57eac9d1429a8d0f3998008262836ca68524cb7ceb93058e",
+                "3c688f1198a178869d33211c92189b92d78893bdeb27bfb6e4ea1f666fa00886",
             ) &&
             BytecodeSupport.supports(
                 "zombie/pathfind/PathFindBehavior2.class",
-                "e3315dfff6b37eeb7a76d39601e365485d100d0ef37ca27a470ee60329e632f5",
+                "9b2b1c5cdc9a12c8eadcd05ba2d1f61bb403bb550f743fb41a8973450de1a22e",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/AnimNode.class",
@@ -252,11 +252,11 @@ internal object MainPolicy {
             cartAnimationSupported() &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ModelSlotRenderData.class",
-                "83fab9cb79f1c2ba270d8b49e8cf2c166ca36e08986c52517ba73d15cd34f76d",
+                "346c319e92ca2ae9a81afc8f2dcbdf48e99f7f884c8f41e0d57010cf0c033f2a",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ModelInstanceRenderData.class",
-                "67702b5ea23d20fb9af7bf44534dd4c48d607be5adf7c14ed3a5628b27f75a5f",
+                "8229f8e72031a31f3e38d5b621622e79ee6b7f1e2528fc8742d22718b68e5a56",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/advancedanimation/AnimatedModel\$AnimatedModelInstanceRenderData.class",
@@ -264,23 +264,23 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/ModelManager\$ModelSlot.class",
-                "42d44137be248a852cf3f793e2be15cdd16aa8f1adbeb9255b71f74e2390b771",
+                "0617eb94086d12c44c9b836c62dd1a0d74c44ca1647dbb01866afd948a33e089",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ModelInstance.class",
-                "6dc8e65ec428701320bf0eebb36e58fe4362a451541aa438403ef35593791690",
+                "8d4bc66d817ad648176d3cc27f121494e9486b584ee7cabff66cf2e20ef48289",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/Model.class",
-                "3dd5e7b618cecf3c27e216a386e07937b1be694a7fc083b1bc2f7c993cbee3d9",
+                "12294100c4aff0272826096122c83ca33d38bf342a4a604689400eb41cf88ffb",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ModelMesh.class",
-                "b12e7b5091f84ef60e72dd358e85d6611063ca5885d3237feda51dfb604f1f20",
+                "7add3e8a7ffdb534f7c57c1acd1eba48225e2758d6a11924b132211c85fb2dec",
             ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/objects/ModelScript.class",
-                "495f4305d8074b63643a8c7234d4d707cf44a49efc88073a4b695b9f74bfc567",
+                "d853ac13aa3702fb5bb6b39e4c2ff08473462b53dcf4fac962eaa171bb9aeb72",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/HelperFunctions.class",
@@ -388,7 +388,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/characters/IsoGameCharacter.class",
-                "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
+                "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
             ) &&
             BytecodeSupport.supports(
                 "se/krka/kahlua/integration/LuaCaller.class",
@@ -424,7 +424,7 @@ internal object MainSupport {
                 Main::class.java.classLoader,
             )
         System.out.println(
-            "[PZToolkitJavaPatches] Experimental B42.22.2 patch: zombie=" +
+            "[PZToolkitJavaPatches] Experimental B42.23.0 patch: zombie=" +
                 Main.ZOMBIE_SUPPORTED +
                 ", vehicle=" +
                 Main.VEHICLE_SUPPORTED +

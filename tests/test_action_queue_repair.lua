@@ -27,7 +27,7 @@ native('client/TimedActions/ISTimedActionQueue.lua')
 native('client/TimedActions/ISQueueActionsAction.lua')
 native('shared/TimedActions/ISReadABook.lua')
 native('shared/TimedActions/ISFixAction.lua')
-native('shared/TimedActions/ISFixVehiclePartAction.lua')
+native('shared/Vehicles/TimedActions/ISFixVehiclePartAction.lua')
 native('shared/TimedActions/ISCraftAction.lua')
 native('shared/Entity/TimedActions/ISHandcraftAction.lua')
 native('shared/RadioCom/ISRadioAction.lua')
@@ -195,7 +195,8 @@ assert(queueAPI.moveReason(q, fix, reading) == 'unavailable')
 print('Repair native reorder: independent book/TV/preparation groups, dynamic/global donor types, merged batches, stable IDs and unknown outputs protected.')
 
 enabled = true
-local vehiclePart={getInventoryItem=function() return target end}
+local vehicle={}
+local vehiclePart={getInventoryItem=function() return target end, getVehicle=function() return vehicle end}
 local vehicleRepair=ISFixVehiclePartAction:new(player,vehiclePart,0,0)
 vehicleRepair.toolkitQueueOperation={}
 assert(craft.supports(vehicleRepair) and craft.repairInputs(vehicleRepair)['Base.Shotgun'])

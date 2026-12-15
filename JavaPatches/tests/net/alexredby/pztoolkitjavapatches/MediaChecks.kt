@@ -225,8 +225,6 @@ object MediaChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         GameTime.setInstance(GameTime())
         GameTime.getInstance().setMultiplier(1f)
         GameClient.client = false

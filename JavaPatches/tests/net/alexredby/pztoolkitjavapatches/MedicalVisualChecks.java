@@ -109,8 +109,6 @@ public final class MedicalVisualChecks {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         unsafe = (Unsafe)field.get(null);
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         removal(false);
         removal(true);
         System.out.println("MEDICAL_VISUAL_CHECKS_PASS (native clinical removal and synchronization)");

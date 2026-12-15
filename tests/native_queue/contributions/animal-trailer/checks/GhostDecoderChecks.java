@@ -58,7 +58,6 @@ public final class GhostDecoderChecks {
  static void require(boolean value,String message){if(!value)throw new AssertionError(message);}
  public static void main(String[] args)throws Exception{
   Field field=Unsafe.class.getDeclaredField("theUnsafe");field.setAccessible(true);unsafe=(Unsafe)field.get(null);
-  zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init();
   boolean patched=args.length==1&&args[0].equals("patched");
   if(patched) me.zed_0xff.zombie_buddy.PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches",GhostDecoderChecks.class.getClassLoader());
   GameClient.client=true;

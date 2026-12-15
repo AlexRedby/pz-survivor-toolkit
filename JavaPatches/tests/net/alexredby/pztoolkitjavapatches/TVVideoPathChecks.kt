@@ -50,8 +50,6 @@ object TVVideoPathChecks {
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val fileSystem = ZomboidFileSystem.instance
         fileSystem.setCacheDir(System.getProperty("pz.test.cache"))
         fileSystem.init()

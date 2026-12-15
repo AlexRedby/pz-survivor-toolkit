@@ -2656,8 +2656,6 @@ object CartSteeringHooksTest {
     @JvmStatic
     fun main(args: Array<String>) {
         CartLocomotionBlendChecks.check()
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val tiny =
             CartSteeringMath.step(0.0, 0.0, .0002, 1.0 / 60, 0.0, 1.0, CartSteeringMath.Step())
         check(

@@ -127,7 +127,8 @@ public final class VehicleSalvageSandbox {
         @Patch.OnEnter
         public static void enter(@Patch.Argument(value=0, readOnly=false) Reader reader,
                                  @Patch.Argument(1) String name,
-                                 @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment) throws IOException {
+                                 @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment,
+                                 @Patch.Argument(3) se.krka.kahlua.vm.ChunkOrigin origin) throws IOException {
             reader = compilerInput(reader, name, SUPPORTED);
         }
     }

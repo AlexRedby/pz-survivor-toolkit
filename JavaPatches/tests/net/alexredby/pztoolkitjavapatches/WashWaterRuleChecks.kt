@@ -41,7 +41,7 @@ object WashWaterRuleChecks {
             "NativeFilenameOfClosure",
             JavaFunction { frame, _ ->
                 val callback = frame.get(0)
-                frame.push(if (callback is LuaClosure) callback.prototype.filename else null)
+                frame.push(if (callback is LuaClosure) callback.prototype.origin.filename() else null)
                 1
             },
         )

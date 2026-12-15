@@ -35,7 +35,7 @@ class BasementHallTests(unittest.TestCase):
     def evidence(self, native_control=False):
         cache = self.root / 'client1'
         cache.mkdir(exist_ok=True)
-        version = [42, 21] if native_control else [42, 22]
+        version = [42, 21] if native_control else [42, 23]
         base_index = 107 if native_control else 106
         (self.root / 'runtime.json').write_text(json.dumps({'game_version': version}))
         probes = []
@@ -49,7 +49,7 @@ class BasementHallTests(unittest.TestCase):
         save.write_bytes(b'METAfixture')
         activation = (['[PZToolkitJavaPatches] Experimental B42.21 patch: basementRooms=true, mannequin=true',
                        'ERROR: General > duplicate RoomDef.metaID for room at 10707,9484,0'] if native_control else
-                      ['[PZToolkitJavaPatches] Experimental B42.22.2 patch: basementHall=true, mannequin=true',
+                      ['[PZToolkitJavaPatches] Experimental B42.23.0 patch: basementHall=true, mannequin=true',
                  '[PZToolkitJavaPatches] Basement hall key separated: original=106, key='
                  + str(0x505A0000000C00D3) + ', accessKey=786643'])
         lines = [*activation,
@@ -111,23 +111,24 @@ class BasementHallTests(unittest.TestCase):
         with patch.object(hall.subprocess, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'preserved B42.21'):
                 hall.stage(ROOT, self.root, Path('/game'), Path('/jdk'), selection, {},
-                           {'game_version': [42, 22], 'roles': {}})
+                           {'game_version': [42, 23], 'roles': {}})
         run.assert_not_called()
         self.evidence(native_control=True)
-        (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 22]}))
+        (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 23]}))
         self.assertTrue(hall.verify(self.root, selection, {})['issues'])
 
     def test_current_control_requires_unsplit_rooms_and_other_repair_active(self):
         selection = dict(self.selection, cases=['current-control'])
         text = self.evidence(native_control=True).replace('"baseIndex": 107', '"baseIndex": 106')
         text = text.replace('B42.21 patch: basementRooms=true,',
-                            'B42.22.2 patch: basementRooms=true, basementHall=false,')
+                            'B42.23.0 patch: basementRooms=true, basementHall=false,')
         text = text.replace('COMPLETE case=native-control', 'COMPLETE case=current-control')
-        (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 22]}))
+        (self.root / 'runtime.json').write_text(json.dumps({'game_version': [42, 23]}))
         log = self.root / 'client1-launch.log'
         log.write_text(text)
         self.assertEqual([], hall.verify(self.root, selection, {})['issues'])
-        for old, new in (('basementRooms=true', 'basementRooms=false'),
+        for old, new in (('B42.23.0', 'B42.22.2'),
+                         ('basementRooms=true', 'basementRooms=false'),
                          ('basementHall=false', 'basementHall=true'),
                          ('"baseKey": "c00d3"', '"baseKey": "505a0000000c00d3"'),
                          ('duplicate RoomDef.metaID', 'unrelated message')):
@@ -141,7 +142,10 @@ class BasementHallTests(unittest.TestCase):
         control = dict(self.selection, cases=['current-control'])
         reload = dict(self.selection, cases=['reload'], options=dict(self.selection['options'], world_template='/sealed'))
         locations = {'PZToolkitJavaPatches': patch_root}
-        runtime = {'game_version': [42, 22], 'roles': {}}
+        runtime = {'game_version': [42, 23], 'roles': {}}
+        with self.assertRaisesRegex(ValueError, 'reviewed B42.23 engine'):
+            hall.stage(ROOT, self.root, Path('/game'), Path('/jdk'), control, locations,
+                       {'game_version': [42, 22], 'roles': {}})
         with ZipFile(jar, 'w') as archive:
             archive.writestr(hall.HALL_CLASS, b'candidate')
         with self.assertRaisesRegex(ValueError, 'split-disabled Java artifact'):

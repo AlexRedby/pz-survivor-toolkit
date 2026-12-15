@@ -61,7 +61,7 @@ object QueueOwnershipChecks {
             "NativeFilenameOfClosure",
             JavaFunction { frame, _ ->
                 val callback = frame.get(0)
-                frame.push(if (callback is LuaClosure) callback.prototype.filename else null)
+                frame.push(if (callback is LuaClosure) callback.prototype.origin.filename() else null)
                 1
             },
         )
@@ -76,7 +76,7 @@ object QueueOwnershipChecks {
                 val depth = (frame.get(0) as Number).toInt()
                 require(depth >= 0) { "Caller depth must be non-negative" }
                 val caller = frame.coroutine.getParentNoAssert(depth)
-                frame.push(caller?.closure?.prototype?.filename)
+                frame.push(caller?.closure?.prototype?.origin?.filename())
                 1
             },
         )

@@ -23,7 +23,7 @@ internal object ActionAcknowledgementLogic {
         Main.BUILD_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/core/NetTimedAction.class",
-                "d4a3046eeaec409977a756c6ea80b0676229274684012ad51210559ebfcb1090",
+                "40dda71986dfdac9ac5332ca471d25ec8fadf65ed622b3f19512e38309e206f7",
             ) &&
             BytecodeSupport.supports(
                 "zombie/characters/CharacterTimedActions/LuaTimedActionNew.class",

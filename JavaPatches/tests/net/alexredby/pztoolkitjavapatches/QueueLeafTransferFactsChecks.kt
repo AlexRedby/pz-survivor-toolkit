@@ -402,8 +402,6 @@ object QueueLeafTransferFactsChecks {
                 args,
                 "net.alexredby.pztoolkitjavapatches.QueueLeafTransferFactsChecks",
             )
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         GameClient.client = false
         GameServer.server = false
         verify(QueueLeafTransferFacts.SUPPORTED, "installed bytecode is unsupported")

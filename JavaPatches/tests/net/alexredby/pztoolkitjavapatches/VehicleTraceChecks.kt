@@ -116,8 +116,6 @@ object VehicleTraceChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val cache = Path.of(System.getProperty("pz.test.cache")).resolve("vehicle-trace")
         Files.createDirectories(cache)
         ZomboidFileSystem.instance.setCacheDir(cache.toString())

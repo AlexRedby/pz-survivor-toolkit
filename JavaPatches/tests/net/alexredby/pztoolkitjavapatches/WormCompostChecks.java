@@ -62,8 +62,6 @@ public final class WormCompostChecks {
 
     public static void main(String[] args) throws Exception {
         nativeExposure();
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         LuaManager.platform = new J2SEPlatform();
         LuaManager.env = LuaManager.platform.newEnvironment();
         LuaManager.exposer = new LuaManager.Exposer(new KahluaConverterManager(), LuaManager.platform, LuaManager.env);

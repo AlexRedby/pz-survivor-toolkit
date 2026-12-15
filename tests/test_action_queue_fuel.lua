@@ -28,6 +28,7 @@ ISInventoryPage = {}
 native('client/TimedActions/ISInventoryTransferAction.lua')
 native('shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua')
 native('shared/Vehicles/TimedActions/ISTakeGasolineFromVehicle.lua')
+native('shared/TimedActions/ISUnequipAction.lua')
 native('client/Vehicles/ISUI/ISVehiclePartMenu.lua')
 ISDisassembleMenu, ISMoveableCursor, ISBuildingObject = {disassemble = function() end}, {create = function() end}, {tryBuild = function() end}
 ISMoveablesAction = {new = function() return {} end}
@@ -63,6 +64,7 @@ local player = {class = 'IsoPlayer', getPlayerNum = function() return 0 end,
     isFarming = function() return false end, hasFullInventory = function(self) return self.full or false end,
     getInventory = function() return inventory end, getVehicle = function() return nil end,
     getPrimaryHandItem = function(self) return self.primary end,
+    getSecondaryHandItem = function(self) return self.secondary end,
     getFreeInventoryCapacity = function() return 100 end, stopOrTriggerSound = function() end}
 getSpecificPlayer = function(num) assert(num == 0); return player end
 VehicleUtils = {getItems = function()
@@ -72,6 +74,15 @@ end}
 ISVehicleMenu = {onExit = function() error('not seated') end}
 ISLogSystem = {logAction = function() end}
 player.setIsFarming = function() end
+-- B42.23 queues native hand cleanup after siphoning. Exercise its real complete and perform.
+local function no() return false end
+ISWearClothing = {isStopOnWalk = no}
+getPlayerHotbar = function() end
+sendEquip, triggerEvent, isForceDropHeavyItem = function() end, function() end, no
+inventory.setDrawDirty = function() end
+player.removeWornItem, player.isTimedActionInstant = function() end, no
+function player:setPrimaryHandItem(item) self.primary = item end
+function player:setSecondaryHandItem(item) self.secondary = item end
 ISBaseTimedAction.begin = function(action)
     action.action = {isStarted = function() return true end,
         forceComplete = function(self) self.completed = true end,
@@ -92,6 +103,8 @@ local function project(name) assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/
 project('ActionQueueOperations'); project('ActionQueueWorld'); install()
 local world = PZSurvivorToolkit.ActionQueueWorld
 local q = ISTimedActionQueue.getTimedActionQueue(player)
+local handItem = {__index = {isTwoHandWeapon = no, isRequiresEquippedBothHands = no,
+    IsInventoryContainer = no, getUnequipSound = function() end, setJobDelta = function() end}}
 local function can(id, amount, fullType, petrol)
     local fluid = {amount = amount, capacity = 10, petrol = petrol ~= false}
     function fluid:getAmount() return self.amount end
@@ -101,14 +114,14 @@ local function can(id, amount, fullType, petrol)
     function fluid:contains(kind) return kind == Fluid.Petrol and self.petrol and self.amount > 0 end
     function fluid:adjustAmount(value) self.amount = value end
     function fluid:addFluid(kind, value) assert(kind == Fluid.Petrol); self.petrol, self.amount = true, self.amount + value end
-    return {class = 'InventoryItem', fluid = fluid, getFluidContainer = function(self) return self.fluid end,
+    return setmetatable({class = 'InventoryItem', fluid = fluid, getFluidContainer = function(self) return self.fluid end,
         getID = function() return id end, getFullType = function() return fullType or 'Base.PetrolCan' end,
         getContainer = function() return inventory end, hasTag = function(_, tag) return tag == ItemTag.PETROL end,
-        setJobDelta = function() end, syncItemFields = function(self) self.synced = true end}
+        syncItemFields = function(self) self.synced = true end}, handItem)
 end
-local hose = {class = 'InventoryItem', getID = function() return 99 end,
+local hose = setmetatable({class = 'InventoryItem', getID = function() return 99 end,
     getFluidContainer = function() return nil end, getFullType = function() return 'Base.Hose' end,
-    getContainer = function() return inventory end, hasTag = function(_, tag) return tag == ItemTag.SIPHON_GAS end}
+    getContainer = function() return inventory end, hasTag = function(_, tag) return tag == ItemTag.SIPHON_GAS end}, handItem)
 local function reset(amount, items)
     q.queue, q.current = {}, nil
     part.amount, part.capacity, vehicle.square, vehicle.part, vehicle.engine = amount, 100, square, part, false
@@ -128,6 +141,8 @@ local function step()
     elseif action.Type == 'ISAddGasolineToVehicle' or action.Type == 'ISTakeGasolineFromVehicle' then
         assert(action:complete()); completed[#completed + 1] = action
         assert(action.item.synced, 'native fuel completion must synchronize the item')
+    elseif action.Type == 'ISUnequipAction' then
+        assert(action.item and action:complete())
     elseif action.Type == 'ISEquipWeaponAction' then
         if action.primary then player.primary = action.item else player.secondary = action.item end
     end
@@ -150,8 +165,11 @@ for _, take in ipairs({false, true}) do
     assert(part.amount == (take and 30 or 20) and a.fluid.amount == (take and 10 or 0) and b.fluid.amount == a.fluid.amount,
         'native sequential complete must conserve the tank and both cans')
     assert(completed[2].tankStart == (take and 40 or 10), 'second constructor baseline must reflect the first completion')
-    assert(take and player.primary == hose and player.secondary == b or not take and player.primary == b,
-        'native hand slots must preserve the siphon hose and the selected can')
+    if take then
+        assert(not player.primary and not player.secondary, 'native cleanup must release the borrowed hose and can')
+    else
+        assert(player.primary == b, 'refuelling must keep the selected can')
+    end
     assert(ending.action, 'unrelated tail must execute')
 end
 for _, take in ipairs({false, true}) do
@@ -191,6 +209,12 @@ for _, take in ipairs({false, true}) do
     callback(nil, part, nil, a, 0); drain()
     assert(#completed == 1 and completed[1].item == a, 'clearing queued commands must leave their cans available for retry')
 end
+local held = can(7, 0)
+reset(50, {held, hose}); fuelActions()
+player.primary, player.secondary = hose, held
+ISVehiclePartMenu.onTakeGasoline(player, part); drain()
+assert(#completed == 1 and player.primary == hose and player.secondary == held,
+    'siphoning must leave an already held hose and can equipped')
 local skipCases = {
     {'missing can', false, function() inventory.items = {hose} end},
     {'missing hose', true, function() inventory.items = {inventory.items[1]} end},
@@ -209,6 +233,20 @@ for _, case in ipairs(skipCases) do
     assert(q.current == ending and #q.queue == 1 and #completed == 0, case[1] .. ' must skip only its command')
     drain()
 end
+-- B42.23 passes the context selection to onTakeGasoline. A single held can
+-- must remain distinct from a list, even when both cases have no remaining cans.
+local first, selectedCan = can(8, 0), can(9, 0)
+for _, queueEnabled in ipairs({true, false}) do
+    enabled = queueEnabled
+    reset(50, {first, selectedCan, hose}); fuelActions()
+    player.primary, player.secondary = hose, selectedCan
+    ISVehiclePartMenu.onTakeFuelNew(nil, part, nil, selectedCan, 0); drain()
+    assert(#completed == 1 and completed[1].item == selectedCan and first.fluid.amount == 0,
+        'the context selection must survive native delegation to the radial callback')
+    assert(player.primary == hose and player.secondary == selectedCan, 'a held single can must stay equipped')
+    selectedCan.fluid.amount = 0
+end
+enabled = true
 -- Context fallback must preserve the selected type instead of borrowing another kind of bottle.
 local preferred, wrong = can(1, 10), can(2, 10, 'Base.Bottle')
 reset(0, {preferred, wrong, hose}); fuelActions()

@@ -91,8 +91,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         info = Path(locations['PZToolkitJavaPatches']) / '42/mod.info'
         if _metadata(info).get('version') != '0.1.17':
             raise ValueError('Basement hall native-control requires sealed JavaPatches 0.1.17')
-    if selection['cases'] == ['current-control'] and runtime_version(runtime) != (42, 22):
-        raise ValueError('Basement hall current-control requires the reviewed B42.22 engine')
+    if selection['cases'] == ['current-control'] and runtime_version(runtime) != (42, 23):
+        raise ValueError('Basement hall current-control requires the reviewed B42.23 engine')
     patch = locations.get('PZToolkitJavaPatches')
     if patch is not None and selection['cases'] != ['native-control']:
         jar = Path(patch) / '42/media/java/PZToolkitJavaPatches.jar'
@@ -185,7 +185,7 @@ def verify(root, selection, catalog):
     try:
         text = (root / 'client1-launch.log').read_text(errors='replace')
         version = runtime_version(json.loads((root / 'runtime.json').read_text()))
-        if version not in ((42, 21), (42, 22)):
+        if version not in ((42, 21), (42, 22), (42, 23)):
             raise ValueError('Unreviewed native basement hall layout')
         base_index = 107 if version == (42, 21) else 106
         label = re.escape('.'.join(map(str, version)))
@@ -204,9 +204,9 @@ def verify(root, selection, catalog):
                     or '[PZToolkitJavaPatches] Basement hall key separated:' in text or text.count(duplicate) != 1):
                 issues.append('Native control did not reproduce the unseparated hall collision with the old patch')
         elif current_control:
-            control_activation = (r'\[PZToolkitJavaPatches\] Experimental B42\.22(?:\.\d+)? patch:'
+            control_activation = (r'\[PZToolkitJavaPatches\] Experimental B42\.23\.0 patch:'
                                   r'[^\r\n]*\bbasementRooms=true, basementHall=false(?:,|\s|$)')
-            if (version != (42, 22) or len(re.findall(control_activation, text)) != 1 or re.search(activation, text)
+            if (version != (42, 23) or len(re.findall(control_activation, text)) != 1 or re.search(activation, text)
                     or '[PZToolkitJavaPatches] Basement hall key separated:' in text or text.count(duplicate) != 1):
                 issues.append('Current control did not reproduce the collision with only the split key disabled')
         else:

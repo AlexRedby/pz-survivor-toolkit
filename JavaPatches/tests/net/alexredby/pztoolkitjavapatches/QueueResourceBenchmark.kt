@@ -10,11 +10,11 @@ import java.util.IdentityHashMap
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
-import se.krka.kahlua.vm.Prototype
 
 /** Opt-in CPU-only host. It starts no game, UI, server or native action executor. */
 object QueueResourceBenchmark {
@@ -101,15 +101,8 @@ object QueueResourceBenchmark {
         System.out.flush()
     }
 
-    private fun filename(prototype: Prototype, path: String) {
-        prototype.filename = path
-        for (child in prototype.prototypes) filename(child, path)
-    }
-
     private fun compile(text: String, path: String, environment: KahluaTable): LuaClosure {
-        val closure = LuaCompiler.loadstring(text, path, environment)
-        filename(closure.prototype, path)
-        return closure
+        return LuaCompiler.loadstring(text, path, environment, ChunkOrigin(path, path, null))
     }
 
     private fun gc(phase: String) = emit(mapOf(
@@ -212,7 +205,7 @@ object QueueResourceBenchmark {
             environment.rawset("NativeReadRawText", read)
             environment.rawset("NativeFileExists", JavaFunction { frame, _ -> frame.push(Files.isRegularFile(Path.of(frame.get(0) as String))); 1 })
             environment.rawset("NativeFilenameOfClosure", JavaFunction { frame, _ ->
-                val callback = frame.get(0); frame.push(if (callback is LuaClosure) callback.prototype.filename else null); 1
+                val callback = frame.get(0); frame.push(if (callback is LuaClosure) callback.prototype.origin.filename() else null); 1
             })
             environment.rawset("loadstring", JavaFunction { frame, count ->
                 frame.push(compile(frame.get(0) as String, if (count > 1) frame.get(1) as String else "=(loadstring)", environment)); 1

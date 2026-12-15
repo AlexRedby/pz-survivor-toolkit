@@ -79,8 +79,6 @@ object VehicleDoorDeltaAnimationTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         transitionGuards()
         check(VehicleDoorDeltaAnimationLogic.SUPPORTED)
         val car = NativeChecks.vehicle()

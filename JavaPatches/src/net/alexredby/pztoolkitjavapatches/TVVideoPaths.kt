@@ -21,15 +21,15 @@ val SUPPORTED =
     ) &&
         BytecodeSupport.supports(
             "zombie/ZomboidFileSystem.class",
-            "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e",
+            "d0fd5f975bc3b94d1721bcd7f485c3e0068d1cdb66baf68d6dd2d18af37ee39d",
         ) &&
         BytecodeSupport.supports(
             "zombie/gameStates/ChooseGameInfo.class",
-            "5b124fe4e6f8525ed431e8c1ef62238597a7981276c13c3ddaa39c1ca1cee4b0",
+            "40d7232dd9454865d3b694c3be8233a59ece1cd6e69114f24515fea00322ac17",
         ) &&
         BytecodeSupport.supports(
             "zombie/gameStates/ChooseGameInfo\$Mod.class",
-            "9f304e567f306ff43db87e85927b794be2727f5d5cb6bafbe9c6c3802de08224",
+            "c56ac72c69811db045ee0b96c849ea477a8339f8dc7b65a96c7dc063359ce797",
         )
 
 fun redirect(filename: String?, supported: Boolean): String? {

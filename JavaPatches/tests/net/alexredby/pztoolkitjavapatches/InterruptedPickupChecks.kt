@@ -22,7 +22,6 @@ import zombie.inventory.InventoryItem
 import zombie.inventory.ItemContainer
 import zombie.network.GameClient
 import zombie.network.GameServer
-import zombie.network.PacketTypes
 import zombie.network.fields.ContainerID
 import zombie.network.fields.character.ConnectionPlayer
 import zombie.network.packets.ItemTransactionPacket
@@ -42,14 +41,11 @@ object InterruptedPickupChecks {
     class Connection : UdpConnection(null, 0, 0) {
         lateinit var bytes: ByteBuffer
         override fun startPacket() = ByteBufferWriter(bytes.apply { clear() })
-        override fun isLimitExceeded(type: PacketTypes.PacketType) = false
         override fun endPacket(priority: Int, reliability: Int, channel: Byte) {}
     }
     @Suppress("UNCHECKED_CAST")
     @JvmStatic fun main(args: Array<String>) {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newEnvironment()
         LuaManager.exposer = LuaManager.Exposer(KahluaConverterManager(), LuaManager.platform, LuaManager.env)

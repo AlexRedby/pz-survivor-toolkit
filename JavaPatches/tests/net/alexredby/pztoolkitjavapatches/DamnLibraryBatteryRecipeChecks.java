@@ -194,8 +194,6 @@ public final class DamnLibraryBatteryRecipeChecks {
         require(DamnLibraryBatteryRecipes.SUPPORTED, "unsupported native script loader");
         require(Path.of(DamnLibraryBatteryRecipes.class.getProtectionDomain().getCodeSource().getLocation().toURI())
             .equals(Path.of(System.getProperty("pz.test.patch.jar"))), "runtime was not loaded from the built JAR");
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         FILES.setCacheDir(System.getProperty("pz.test.cache"));
         FILES.init();
         Path root = Path.of(System.getProperty("pz.test.cache"), "mods/damnlib");

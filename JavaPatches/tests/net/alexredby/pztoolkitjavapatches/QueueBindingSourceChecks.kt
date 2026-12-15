@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.LuaClosure
 import se.krka.kahlua.vm.Prototype
@@ -197,9 +198,9 @@ object QueueBindingSourceChecks {
                     closure =
                         if (scoped) {
                             withRunLua(module.target, true) {
-                                LuaCompiler.loadis(reader, module.compilerName, env)
+                                LuaCompiler.loadis(reader, module.compilerName, env, ChunkOrigin.NONE)
                             }
-                        } else LuaCompiler.loadis(reader, module.compilerName, env)
+                        } else LuaCompiler.loadis(reader, module.compilerName, env, ChunkOrigin.NONE)
                 }
             } catch (observed: IOException) {
                 failure = observed
@@ -329,11 +330,13 @@ object QueueBindingSourceChecks {
         readerFailureChecks(env)
         fun nodes(p: Prototype): List<Prototype> = listOf(p) + p.prototypes.flatMap { nodes(it) }
         for ((module, text) in texts) {
-            val ordinary = LuaCompiler.loadstring(text, module.compilerName, env)
+            val origin = ChunkOrigin(module.compilerName, version.resolve(module.target).toString(), "PZSurvivorToolkit")
+            val ordinary = LuaCompiler.loadstring(text, module.compilerName, env, origin)
             val originalReader = OwnedReader(text)
             originalReader.use {
                 withRunLua(module.target, true) {
-                    val closure = LuaCompiler.loadis(it, module.compilerName, env)
+                    val closure = LuaCompiler.loadis(it, module.compilerName, env, origin)
+                    QueueBindingSourceFixture.verifyOrigin(closure.prototype, origin)
                     val expectedFactories = expectedFactoryCount(module)
                     verify(
                         factoryCount(closure.prototype) == expectedFactories,
@@ -428,13 +431,11 @@ object QueueBindingSourceChecks {
             published != null && factoryCount(published.prototype) == 1,
             "native RunLua did not publish exact Carts binding",
         )
-        verify(
-            factoryCount(
-                LuaCompiler.loadis(StringReader(texts.getValue(carts)), carts.compilerName, env)
-                    .prototype,
-            ) == 0,
-            "unscoped dynamic exact text acquired native binding",
-        )
+        QueueBindingSourceFixture.verifyNativeOrigin(checkNotNull(published).prototype, knownPath)
+        val dynamicOrigin = ChunkOrigin(carts.compilerName, knownPath, "PZSurvivorToolkit")
+        val dynamic = LuaCompiler.loadis(StringReader(texts.getValue(carts)), carts.compilerName, env, dynamicOrigin)
+        QueueBindingSourceFixture.verifyOrigin(dynamic.prototype, dynamicOrigin)
+        verify(factoryCount(dynamic.prototype) == 0, "unscoped dynamic exact text acquired native binding")
         val knownReader = QueueBindingSourceFixture.latest(knownPath)
         verify(
             knownReader != null && knownReader.closes == 1 && knownReader.reads > 0,
@@ -457,6 +458,7 @@ object QueueBindingSourceChecks {
                 closure!!.prototype.name == resolved.substringAfterLast('/'),
                 "native compiler prototype name changed",
             )
+            QueueBindingSourceFixture.verifyNativeOrigin(closure.prototype, resolved)
             val reader = QueueBindingSourceFixture.latest(resolved)
             verify(
                 reader != null && reader.closes == 1 && reader.reads > 0,
@@ -637,8 +639,6 @@ object QueueBindingSourceChecks {
         val root = Path.of(System.getProperty("pz.test.project"))
         val work = Path.of(System.getProperty("pz.test.cache"))
         val files = ZomboidFileSystem.instance
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         files.setCacheDir(work.resolve("cache").toString())
         files.init()
         val mod = work.resolve("cache/mods/PZSurvivorToolkit")
@@ -668,10 +668,15 @@ object QueueBindingSourceChecks {
         val env = platform.newEnvironment()
         val compat = QueueBindingSource.Module.COMPAT
         val carts = QueueBindingSource.Module.CARTS
-        fun compiled(p: QueueBindingSource.Prepared, name: String): LuaClosure =
-            if (p.text != null && p.module != null)
-                QueueBindingCompiler.compile(p.text, p.module.compilerName, env, true)
-            else LuaCompiler.loadis(p.reader, name, env)
+        fun compiled(p: QueueBindingSource.Prepared, name: String): LuaClosure {
+            val origin = ChunkOrigin(name, version.resolve(name).toString(), "PZSurvivorToolkit")
+            val closure =
+                if (p.text != null && p.module != null)
+                    QueueBindingCompiler.compile(p.text, p.module.compilerName, env, true, origin)
+                else LuaCompiler.loadis(p.reader, name, env, origin)
+            QueueBindingSourceFixture.verifyOrigin(closure.prototype, origin)
+            return closure
+        }
         verify(
             QueueBindingSource.prepare(bomb, compat.compilerName, true).reader === bomb,
             "unscoped input claimed",

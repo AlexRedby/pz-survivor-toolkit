@@ -69,8 +69,6 @@ public final class PumpFuelSourceChecks {
         Path nativeFile = Path.of(target).toAbsolutePath();
         String stock = Files.readString(nativeFile);
         var files = ZomboidFileSystem.instance;
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         files.setCacheDir(System.getProperty("pz.test.cache"));
         files.init();
         files.activeFileMap.put(target.toLowerCase(Locale.ROOT), nativeFile.toString());

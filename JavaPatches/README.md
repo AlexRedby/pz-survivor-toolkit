@@ -1,10 +1,14 @@
 # Toolkit Java Patches (Experimental)
 
-Engine fixes for **Project Zomboid B42.22.2**, requiring **ZombieBuddy 2.3.4+** in every client and the server. Unsupported game bytecode disables affected patches. Install the same prepared JAR everywhere and save approvals after updates. The current version comes from [build.py](build.py); changes are in the [changelog](../CHANGELOG.md#toolkit-java-patches).
+Engine fixes for **Project Zomboid B42.23.0**, requiring **ZombieBuddy 2.3.4+** in every client and the server. Unsupported game bytecode disables affected patches. Install the same prepared JAR everywhere and save approvals after updates. The current version comes from [build.py](build.py); changes are in the [changelog](../CHANGELOG.md#toolkit-java-patches).
 
 Use the [combined installation guide](../MOD_INSTALL.md) for the complete mod set. This guide covers the separate Host/server loader, activation and collecting vehicle logs. Building requires JDK 25+ and Kotlin 2.4.21; playing uses the game's runtime and needs neither compiler. See [Java development](../docs/development/JAVA.md) for builds and tests.
 
 ## Included fixes
+
+Support for B42.23.0 is partial. The [startup flags](#verify-activation) show which fixes are active. Vehicle ownership, barricaded doors and medical synchronization remain disabled on this build. For Peek a View 3.0.0, look for `Peek a View FBO render correction applied=true` in the client log.
+
+The clean startup checks on macOS used the [early font bootstrap](../docs/reference/JAVA_PATCHES.md). It requires the separate `PZToolkitFonts.jar` at JVM startup. Check for `Early font phase enabled=true` before the ordinary mod loads.
 
 | Area | Behavior and limits |
 |---|---|
@@ -44,7 +48,7 @@ Saved approvals are tied to JAR content. Under normal same-account defaults, the
 
 The hook changes only the reviewed Host child's JVM command, retaining native arguments, working directory and environment. It uses the running client's ZombieBuddy JAR, approval directory and loader policy. JAR changes still require approval. Explicit or inherited ZombieBuddy loaders are retained without adding another one. Duplicate loaders or unrepresentable approval-directory options stop the launch with an error. Unknown or changed native launch bytecode disables the hook and reports `hostLoader=false`.
 
-Isolated menu-Host startup verified automatic loading from a client-only ZombieBuddy agent on macOS B42.22.2 and Windows B42.21. In both runs the server loaded the patch mod and the player connected with a clean runtime log. A macOS B42.22.2 control with an inherited agent confirmed that the child loaded ZombieBuddy once.
+On macOS B42.23.0, an isolated menu Host with a client-only ZombieBuddy agent loaded Java Patches on both sides. The player connected and both runtime checks passed. A macOS B42.22.2 control with an inherited agent confirmed that the child loaded ZombieBuddy once.
 
 ### Dedicated server
 
@@ -55,7 +59,7 @@ Isolated menu-Host startup verified automatic loading from a client-only ZombieB
 
 ### Verify activation
 
-Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.22.2 patch:`** in both client and server logs. It reports separate availability flags, including `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart`, `properties`, `fluids` and `fences`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
+Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.23.0 patch:`** in both client and server logs. It reports separate availability flags, including `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart`, `properties`, `fluids` and `fences`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
 
 - Server: `[ZB] Transformed: zombie.vehicles.BaseVehicle`, `[ZB] Transformed: zombie.radio.devices.DeviceData` and `[ZB] Transformed: zombie.core.BuildAction`.
 - Client and server item-stat decoder: `[ZB] Transformed: zombie.network.packets.ItemStatsPacket`. Omitted food values reset to the native wire defaults when a packet handler is reused.

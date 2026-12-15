@@ -12,6 +12,7 @@ import se.krka.kahlua.converter.KahluaConverterManager
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.LuaClosure
@@ -27,11 +28,6 @@ import zombie.Lua.LuaEventManager
 object HandEventRecipeSourceChecks {
     private fun table() = KahluaTableImpl(LinkedHashMap<Any, Any?>())
     private val noArgs = emptyArray<Any?>()
-
-    private fun filename(prototype: Prototype, name: String) {
-        prototype.filename = name
-        prototype.prototypes.forEach { filename(it, name) }
-    }
 
     private fun source(variable: String, sha: String): String {
         val path = System.getenv(variable)?.let(Path::of) ?: error("Set $variable to the selected mod source")
@@ -105,7 +101,7 @@ object HandEventRecipeSourceChecks {
         val thread = KahluaThread(LuaManager.platform, LuaManager.env).apply { debugOwnerThread = Thread.currentThread() }
         LuaManager.thread = thread
         fun run(text: String) = thread.call(LuaCompiler.loadstring(text, "hand-recipe-check", LuaManager.env), noArgs)
-        fun compile(text: String, name: String) = LuaCompiler.loadstring(text, name, LuaManager.env).prototype.also { filename(it, name) }
+        fun compile(text: String, name: String) = LuaCompiler.loadstring(text, name, LuaManager.env, ChunkOrigin(name, name, null)).prototype
         val snow = compile(snowSource, "ISnow_CharSnow.lua")
         val neat = compile(neatSource, "NEQ_HideEquipped.lua")
         val carts = compile(cartsSource, "HolderRegistry.lua")
@@ -562,7 +558,7 @@ object HandEventRecipeSourceChecks {
         release.upvalues[1].setValue(table())
         check(fact(checkNotNull(observe()), "snow", "swappedEmpty") == true)
         val unknown = run("return function() error('Unknown callback executed') end") as LuaClosure
-        unknown.prototype.filename = "UnreviewedHandHandler.lua"
+        unknown.prototype.origin = ChunkOrigin("UnreviewedHandHandler.lua", "UnreviewedHandHandler.lua", null)
         val stale = snapshot()
         primary.callbacks.add(unknown)
         check(observe(stale) == null) { "Stale registry snapshot retained observation authority" }

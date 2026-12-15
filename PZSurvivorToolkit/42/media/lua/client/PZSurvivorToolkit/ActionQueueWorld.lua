@@ -535,6 +535,8 @@ local function fuelFromSnapshot(character, target)
     end
     if target.fullType and #items == 0 and alternative then items[1] = alternative end
     local first = table.remove(items, 1)
+    -- B42.23 uses a non-nil list to request hand cleanup after siphoning a batch.
+    if target.take and target.fullType then items = nil end
     if first then target.callback(target.worldobjects, part, items, first, character:getPlayerNum()) end
 end
 
@@ -546,6 +548,11 @@ installFuel = function()
         if callback and Scrap and Scrap.bindRefuel then callback=Scrap.bindRefuel(callback,context,take) end
         if callback then
             ISVehiclePartMenu[entry[1]] = function(a, part, list, item, playerNum)
+                -- onTakeFuelNew now delegates to onTakeGasoline(player, part, can, remaining).
+                -- The context callback already owns this selection, including in opt-out mode.
+                if take and not context and (list ~= nil or item ~= nil) then
+                    return callback(a, part, list, item)
+                end
                 if not Toolkit.Settings.actionQueue() then
                     if context then return callback(a, part, list, item, playerNum) end
                     return callback(a, part)

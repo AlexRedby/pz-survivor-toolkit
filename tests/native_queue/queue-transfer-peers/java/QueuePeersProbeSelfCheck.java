@@ -41,7 +41,7 @@ public final class QueuePeersProbeSelfCheck {
     }
     private static se.krka.kahlua.vm.LuaClosure originClosure(String filename,String name,Object[] constants,int upvalues,
             se.krka.kahlua.vm.KahluaTable env) {
-        var p=new se.krka.kahlua.vm.Prototype(); p.filename=filename; p.name=name; p.constants=constants;
+        var p=new se.krka.kahlua.vm.Prototype(); p.origin=new se.krka.kahlua.vm.ChunkOrigin(filename,filename,null); p.name=name; p.constants=constants;
         p.numUpvalues=upvalues; p.numParams=upvalues==0 ? 2 : 0; p.isVararg=upvalues!=0;
         p.prototypes=new se.krka.kahlua.vm.Prototype[0]; p.lines=new int[0]; p.code=new int[0];
         return new se.krka.kahlua.vm.LuaClosure(p,env);
@@ -77,14 +77,7 @@ public final class QueuePeersProbeSelfCheck {
         for (int i=0;i<Math.min(sources.length,4);i++) {
             String filename=i==0 ? "ISInventoryPaneContextMenu.lua" : i==1 ? "ActionQueueTidyIntent.lua" : i==2 ? "ItemRetentionUI.lua" : "InventoryTransferProtection.lua";
             Object[] expectedConstants=i==0 ? nativeConstants : i==1 ? wrapperConstants : i==2 ? retentionConstants : new Object[]{"player","items",null};
-            String old=org.luaj.kahluafork.compiler.FuncState.currentFile;
-            String oldFull=org.luaj.kahluafork.compiler.FuncState.currentfullFile;
-            se.krka.kahlua.vm.LuaClosure chunk;
-            try {
-                org.luaj.kahluafork.compiler.FuncState.currentFile=filename;
-                org.luaj.kahluafork.compiler.FuncState.currentfullFile=filename;
-                chunk=se.krka.kahlua.luaj.compiler.LuaCompiler.loadstring(java.nio.file.Files.readString(java.nio.file.Path.of(sources[i])),filename,env);
-            } finally { org.luaj.kahluafork.compiler.FuncState.currentFile=old; org.luaj.kahluafork.compiler.FuncState.currentfullFile=oldFull; }
+            var chunk=compileOrigin(java.nio.file.Files.readString(java.nio.file.Path.of(sources[i])),filename,env);
             var pending=new java.util.ArrayDeque<se.krka.kahlua.vm.Prototype>(); pending.add(chunk.prototype);
             se.krka.kahlua.vm.Prototype match=null;
             while (!pending.isEmpty()) {
@@ -153,12 +146,8 @@ public final class QueuePeersProbeSelfCheck {
         System.out.println("PASS bounded native/Tidy/Retention origin, compiled source constants, identity/name/foreign/cycle/duplicate guards and scalar diagnostics (no callbacks)");
     }
     private static se.krka.kahlua.vm.LuaClosure compileOrigin(String source,String filename,se.krka.kahlua.vm.KahluaTable env) throws Exception {
-        String file=org.luaj.kahluafork.compiler.FuncState.currentFile, full=org.luaj.kahluafork.compiler.FuncState.currentfullFile;
-        try {
-            org.luaj.kahluafork.compiler.FuncState.currentFile=filename;
-            org.luaj.kahluafork.compiler.FuncState.currentfullFile=filename;
-            return se.krka.kahlua.luaj.compiler.LuaCompiler.loadstring(source,filename,env);
-        } finally { org.luaj.kahluafork.compiler.FuncState.currentFile=file; org.luaj.kahluafork.compiler.FuncState.currentfullFile=full; }
+        return se.krka.kahlua.luaj.compiler.LuaCompiler.loadstring(source,filename,env,
+            new se.krka.kahlua.vm.ChunkOrigin(filename,filename,null));
     }
     private static se.krka.kahlua.vm.Prototype originNamed(se.krka.kahlua.vm.Prototype p,String name) {
         if (name.equals(p.name)) return p;
@@ -260,7 +249,6 @@ public final class QueuePeersProbeSelfCheck {
         return calls[0];
     }
     private static void nativeArmBoundaryChecks() throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();
         check(fullyConnectedCalls("zombie/network/GameClient")==0,"client unexpectedly writes server fullyConnected flag");
         check(fullyConnectedCalls("zombie/network/GameServer")>0,"native server fullyConnected setter missing");
         var unsafeField=sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);

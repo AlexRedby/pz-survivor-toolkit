@@ -11,13 +11,13 @@ import zombie.fileSystem.TexturePackDevice;
 
 public final class FontAssets {
     public static final boolean SUPPORTED = supports("zombie/core/textures/Texture.class",
-        "aaefaf09c5e572bf88b4d58d3a982884d206b89014f24f371558e906ad27a642")
+        "33182d8ecb605dbbc0c0b7d7463074bfb8667abce6ffb5ed8e3e0b24e9b94958")
         && supports("zombie/core/fonts/AngelCodeFont.class",
-            "f8fc7fd358c97fb99280ff4987cddad17ad9b057b6bc13520bf7c104400875b1")
+            "27fdd562f80f360315b7a4567d7d91df5cef1be62971a5ea8d4093a8b28c448a")
         && supports("zombie/GameWindow.class",
-            "044f9832aadb0dd23c7018e07c5e0bcc743987a23b0e0566777f11733fba65a1")
+            "96b23027e1959d92a71ab8cc6e5510a1746664b9453030c0a8461264ae0bd336")
         && supports("zombie/fileSystem/FileSystemImpl.class",
-            "6486a2122ff3bc51ad502bb2df0a6ad4b19f112d0c885b8b802f05096c52ae84");
+            "a270fffe2e1b907217d05fd4669a57caeebb31fa378403a50ef818f8b44b75bd");
 
     private FontAssets() { }
 

@@ -171,7 +171,6 @@ public final class VehicleSalvageSandboxChecks {
         require(VehicleSalvageSandbox.transformSource(fixed)==fixed,"already corrected source changed");
         String changed=original+"\n";
         require(VehicleSalvageSandbox.transformSource(changed)==changed,"unknown input digest accepted");
-        zombie.core.random.RandStandard.INSTANCE.init();zombie.core.random.RandLua.INSTANCE.init();
         ZomboidFileSystem files=ZomboidFileSystem.instance;
         files.setCacheDir(System.getProperty("pz.test.cache"));files.init();
         Path root=Path.of(System.getProperty("pz.test.cache"),"mods/VSO"),version=root.resolve("42"),pane=version.resolve(TARGET);

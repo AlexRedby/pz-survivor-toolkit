@@ -9,9 +9,9 @@ import se.krka.kahlua.converter.KahluaConverterManager
 import se.krka.kahlua.integration.expose.LuaJavaInvoker
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
-import se.krka.kahlua.vm.Prototype
 import sun.misc.Unsafe
 import zombie.GameTime
 import zombie.Lua.KahluaNumberConverter
@@ -50,7 +50,6 @@ object NativeTransferRequestsChecks {
             return ByteBufferWriter(bytes)
         }
 
-        override fun isLimitExceeded(type: PacketTypes.PacketType): Boolean = false
 
         override fun cancelPacket() = error("native handle fixture unexpectedly cancelled a packet")
 
@@ -935,7 +934,6 @@ object NativeTransferRequestsChecks {
             val packetTypes = ArrayList<Short>()
             val terminal = ArrayList<Transaction.TransactionState>()
             override fun isFullyConnected() = true
-            override fun isLimitExceeded(type: PacketTypes.PacketType) = false
             override fun startPacket(): ByteBufferWriter {
                 bytes.clear()
                 return ByteBufferWriter(bytes)
@@ -1086,14 +1084,8 @@ object NativeTransferRequestsChecks {
         }
     }
 
-    private fun filename(prototype: Prototype, path: String) {
-        prototype.filename = path
-        prototype.prototypes.forEach { filename(it, path) }
-    }
-
     private fun execute(text: String, path: String): Any? {
-        val closure = LuaCompiler.loadstring(text, path, LuaManager.env)
-        filename(closure.prototype, path)
+        val closure = LuaCompiler.loadstring(text, path, LuaManager.env, ChunkOrigin(path, path, null))
         val result = LuaManager.thread.pcall(closure, emptyArray<Any?>())
         check(result[0] == true) { path + ": " + result.drop(1).joinToString("\n") }
         return result.getOrNull(1)
@@ -1188,8 +1180,6 @@ object NativeTransferRequestsChecks {
                 debugOwnerThread = Thread.currentThread()
             }
         zombie.ui.UIManager.defaultthread = LuaManager.thread
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         GameClient.client = true
         GameServer.server = false
         // Smoke-test and install the production native API advice before the
@@ -1454,7 +1444,7 @@ object NativeTransferRequestsChecks {
         LuaManager.env.rawset(
             "getFilenameOfClosure",
             se.krka.kahlua.vm.JavaFunction { frame, _ ->
-                frame.push((frame.get(0) as? LuaClosure)?.prototype?.filename)
+                frame.push((frame.get(0) as? LuaClosure)?.prototype?.origin?.filename())
                 1
             },
         )

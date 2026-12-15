@@ -107,8 +107,6 @@ public final class EnginePeerProbeChecks {
 
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
-        zombie.core.random.RandStandard.INSTANCE.init();
-        zombie.core.random.RandLua.INSTANCE.init();
         GameClient.client = false;
         GameServer.server = true;
         LuaManager.platform = new J2SEPlatform();

@@ -41,8 +41,6 @@ public final class ItemLaundryPropertiesChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        RandStandard.INSTANCE.init();
-        RandLua.INSTANCE.init();
         Core.debug = false;
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", ItemLaundryPropertiesChecks.class.getClassLoader());
         var bridge = Exposer.getClassesWithGlobalLuaMethod().stream()

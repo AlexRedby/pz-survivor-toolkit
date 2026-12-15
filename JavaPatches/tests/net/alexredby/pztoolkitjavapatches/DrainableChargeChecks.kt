@@ -248,8 +248,6 @@ object DrainableChargeChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         require(ItemStatsCharge.SUPPORTED, "unsupported drainable charge baseline")
         require(
             !BytecodeSupport.supports("zombie/network/packets/ItemStatsPacket.class", "unknown"),

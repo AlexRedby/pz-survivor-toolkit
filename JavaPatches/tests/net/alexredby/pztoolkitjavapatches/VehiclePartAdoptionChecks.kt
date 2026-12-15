@@ -120,8 +120,6 @@ object VehiclePartAdoptionChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         GameClient.client = false
         GameServer.server = false
         val baseline = scenario()

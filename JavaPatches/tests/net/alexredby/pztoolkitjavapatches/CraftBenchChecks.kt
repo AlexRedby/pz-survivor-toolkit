@@ -196,8 +196,6 @@ object CraftBenchChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         unsafe =
             Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
                 as Unsafe

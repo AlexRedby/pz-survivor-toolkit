@@ -34,8 +34,6 @@ object PlayerJoinExtraInfoChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         val unsafe = NativeFixtureAccess.field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         fun <T> allocate(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         fun connection(ready: Boolean) = allocate(Connection::class.java).also {

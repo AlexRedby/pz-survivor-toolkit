@@ -777,8 +777,6 @@ object EquipmentLifetimeCheck {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         zombie.Lua.LuaManager.env = se.krka.kahlua.j2se.J2SEPlatform.getInstance().newEnvironment()
         zombie.Lua.LuaManager.env.rawset(
             "Events",

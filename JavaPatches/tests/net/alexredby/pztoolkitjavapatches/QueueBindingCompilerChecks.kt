@@ -8,6 +8,7 @@ import java.nio.file.Path
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.KahluaThread
@@ -28,11 +29,6 @@ object QueueBindingCompilerChecks {
             prototype.constants.count { it is JavaFunction }
         }
 
-    private fun filename(prototype: Prototype, path: String) {
-        prototype.filename = path
-        prototype.prototypes.forEach { filename(it, path) }
-    }
-
     private fun section(text: String, start: String, end: String): String {
         val first = text.indexOf(start)
         check(first >= 0) { "Missing source fixture start: $start" }
@@ -42,7 +38,12 @@ object QueueBindingCompilerChecks {
     }
 
     // Test privilege only. Production exposes no arbitrary-input bind API.
-    private fun bindSynthetic(text: String, path: String, environment: KahluaTable): LuaClosure? {
+    private fun bindSynthetic(
+        text: String,
+        path: String,
+        environment: KahluaTable,
+        origin: ChunkOrigin,
+    ): LuaClosure? {
         val owner = QueueBindingCompiler::class.java
         val sites =
             owner.declaredMethods
@@ -50,9 +51,9 @@ object QueueBindingCompilerChecks {
                 .apply { isAccessible = true }
                 .invoke(QueueBindingCompiler, path)
         return owner.declaredMethods
-            .single { it.name == "bind" && it.parameterCount == 4 }
+            .single { it.name == "bind" && it.parameterCount == 5 }
             .apply { isAccessible = true }
-            .invoke(QueueBindingCompiler, text, path, environment, sites) as LuaClosure?
+            .invoke(QueueBindingCompiler, text, path, environment, sites, origin) as LuaClosure?
     }
 
     private class Observations {
@@ -101,28 +102,20 @@ object QueueBindingCompilerChecks {
                 Triple(carts, "ActionQueueCarts.lua", 1),
                 Triple(policy, "ActionQueuePolicy.lua", 3),
             )) {
-            check(
-                nativeConstants(QueueBindingCompiler.compile(text, path, environment, true)) ==
-                    expected,
-            )
-            check(
-                nativeConstants(QueueBindingCompiler.compile(text, path, environment, false)) == 0,
-            )
-            check(
-                nativeConstants(
-                    QueueBindingCompiler.compile(
-                        text + "\n-- unknown input",
-                        path,
-                        environment,
-                        true,
-                    ),
-                ) == 0,
-            )
-            check(
-                nativeConstants(
-                    QueueBindingCompiler.compile(text, "Foreign.lua", environment, true),
-                ) == 0,
-            )
+            fun checkCompilation(source: String, name: String, enabled: Boolean, factories: Int) {
+                val origin = ChunkOrigin(name, "$SOURCE_DIRECTORY$name", "PZSurvivorToolkit")
+                val closure = QueueBindingCompiler.compile(source, name, environment, enabled, origin)
+                check(nativeConstants(closure) == factories) {
+                    "Unexpected number of bindings for $name (enabled=$enabled, expected=$factories, got=${nativeConstants(closure)})"
+                }
+                check(nodes(closure.prototype).all { it.origin === origin }) {
+                    "Compiler lost chunk origin for $name (enabled=$enabled, factories=$factories)"
+                }
+            }
+            checkCompilation(text, path, true, expected)
+            checkCompilation(text, path, false, 0)
+            checkCompilation(text + "\n-- unknown input", path, true, 0)
+            checkCompilation(text, "Foreign.lua", true, 0)
         }
         val bc =
             section(
@@ -157,12 +150,10 @@ object QueueBindingCompilerChecks {
                 "$nativeGuard\n$radioGuard\nreturn nativeMatches,radioResources,lifecycle"
         val observations = Observations()
         fun fixture(text: String, path: String, enabled: Boolean): LuaClosure {
-            val closure =
-                if (enabled) {
-                    checkNotNull(bindSynthetic(text, path, environment)).also(observations::observe)
-                } else LuaCompiler.loadstring(text, path, environment)
-            filename(closure.prototype, path)
-            return closure
+            val origin = ChunkOrigin(path, path, null)
+            return if (enabled) {
+                checkNotNull(bindSynthetic(text, path, environment, origin)).also(observations::observe)
+            } else LuaCompiler.loadstring(text, path, environment, origin)
         }
         environment.rawset("BaseCompat", fixture(compatFixture, "ActionQueueCompat.lua", false))
         environment.rawset("OwnedCompat", fixture(compatFixture, "ActionQueueCompat.lua", true))
@@ -175,6 +166,7 @@ object QueueBindingCompilerChecks {
                 "local containerHelpersUnchanged\n$bc\nreturn containerHelpersUnchanged",
                 "ActionQueueCompat.lua",
                 environment,
+                ChunkOrigin("ActionQueueCompat.lua", "ActionQueueCompat.lua", null),
             ) == null,
         ) {
             "Partial Compat input acquired a partially bound native factory"
@@ -207,7 +199,7 @@ object QueueBindingCompilerChecks {
         environment.rawset(
             "NativeFilename",
             JavaFunction { frame, _ ->
-                frame.push((frame.get(0) as LuaClosure).prototype.filename)
+                frame.push((frame.get(0) as LuaClosure).prototype.origin.filename())
                 1
             },
         )
@@ -248,8 +240,8 @@ object QueueBindingCompilerChecks {
             root.resolve(
                 "JavaPatches/tests/net/alexredby/pztoolkitjavapatches/QueueBindingCompilerChecks.lua",
             )
-        val script = LuaCompiler.loadstring(Files.readString(path), path.toString(), environment)
-        filename(script.prototype, path.toString())
+        val script = LuaCompiler.loadstring(Files.readString(path), path.toString(), environment,
+            ChunkOrigin(path.toString(), path.toString(), null))
         try {
             val outcome = thread.pcall(script, noArgs)
             check(outcome[0] == true) { outcome.drop(1).joinToString("\n") }

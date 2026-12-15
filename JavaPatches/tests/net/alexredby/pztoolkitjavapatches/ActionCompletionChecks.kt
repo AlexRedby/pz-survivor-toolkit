@@ -155,8 +155,6 @@ object ActionCompletionChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = table()

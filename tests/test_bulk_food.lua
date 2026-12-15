@@ -809,7 +809,7 @@ if NativeActionRoot then
     ISInventoryPage.dirtyUI = function() end
     ArrayList = {new = function() return list({}) end}
     native('shared/TimedActions/ISFixAction.lua')
-    native('shared/TimedActions/ISFixVehiclePartAction.lua')
+    native('shared/Vehicles/TimedActions/ISFixVehiclePartAction.lua')
     native('shared/TimedActions/ISCraftAction.lua')
     native('shared/Entity/TimedActions/ISHandcraftAction.lua')
     native('client/Entity/ISUI/CraftRecipe/ISWidgetHandCraftControl.lua')

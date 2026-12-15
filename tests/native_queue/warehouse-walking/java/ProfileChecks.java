@@ -1,7 +1,6 @@
 package toolkit.warehousewalking;
 
 import java.nio.file.*;
-import org.luaj.kahluafork.compiler.FuncState;
 import me.zed_0xff.zombie_buddy.PatchEngine;
 import se.krka.kahlua.vm.*;
 import se.krka.kahlua.j2se.J2SEPlatform;
@@ -12,11 +11,7 @@ public final class ProfileChecks {
     static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
     static void eq(long a,long b,String message){check(a==b,message+": "+a+" != "+b);}
     static LuaClosure compile(String code,String name,KahluaTable env)throws Exception {
-        // Match native LuaManager's compiler metadata inputs; loadstring alone
-        // does not populate Prototype.file/filename in the installed game VM.
-        String oldFile=FuncState.currentFile,oldFull=FuncState.currentfullFile;
-        try{FuncState.currentFile=name;FuncState.currentfullFile=name;return LuaCompiler.loadstring(code,name,env);}
-        finally{FuncState.currentFile=oldFile;FuncState.currentfullFile=oldFull;}
+        return LuaCompiler.loadstring(code, name, env, new ChunkOrigin(name, name, null));
     }
     static void registration(Path project)throws Exception {
         var platform=new J2SEPlatform();var env=platform.newTable();var thread=new KahluaThread(platform,env);thread.debugOwnerThread=Thread.currentThread();

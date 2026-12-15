@@ -9,11 +9,11 @@ import java.util.function.Predicate;
 /** Match one compiler input to its owning native RunLua call and preserve the reader on a miss. */
 public final class CompilerLoadScope {
     static final boolean SUPPORTED =
-        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32")
-        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "dd2b68ac4ce7a8e65cd7c3b11a3c1672a2471b824a675d4085e7b07041d4cbad")
-        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "5b124fe4e6f8525ed431e8c1ef62238597a7981276c13c3ddaa39c1ca1cee4b0")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "9f304e567f306ff43db87e85927b794be2727f5d5cb6bafbe9c6c3802de08224");
+        BytecodeSupport.supports("zombie/Lua/LuaManager.class", "4c4bbedbee887fc6a0d9d53e99f9933cc4a3eed26f2200f91c0ff2d48b3196d8")
+        && BytecodeSupport.supports("se/krka/kahlua/luaj/compiler/LuaCompiler.class", "3d8c10992d9a7c68ae8fa2fc1b5558e4cabb7e065053eaab706f37335325bf19")
+        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "d0fd5f975bc3b94d1721bcd7f485c3e0068d1cdb66baf68d6dd2d18af37ee39d")
+        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "40d7232dd9454865d3b694c3be8233a59ece1cd6e69114f24515fea00322ac17")
+        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "c56ac72c69811db045ee0b96c849ea477a8339f8dc7b65a96c7dc063359ce797");
 
     record Source(String target, String resolved, Path provider) { }
 

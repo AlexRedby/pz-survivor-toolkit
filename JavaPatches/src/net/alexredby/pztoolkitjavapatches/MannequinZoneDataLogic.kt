@@ -14,15 +14,15 @@ object MannequinZoneDataLogic {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/Lua/LuaManager.class",
-            "8613349b0e0fdb663fc16ef4397ca60ef7135925fa6116f92d958ea97d09eb32",
+            "4c4bbedbee887fc6a0d9d53e99f9933cc4a3eed26f2200f91c0ff2d48b3196d8",
         ) &&
             BytecodeSupport.supports(
                 "zombie/Lua/LuaManager\$GlobalObject.class",
-                "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
+                "64c1d8d00c8bd20a1f282d053ef95c5ce2befb2a5984f0aab0948f6282a556f4",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoMetaGrid.class",
-                "1e8b016090a41b1388f6eb06c3b63aed8e866416ad15479f0cabe76967dbf824",
+                "dc5207fa777f9ffe83a125be133eb58c4f83ba503523081128ee38065759f80c",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/zones/Zone.class",
@@ -30,11 +30,11 @@ object MannequinZoneDataLogic {
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/objects/IsoMannequin.class",
-                "cb7fedda40ac535f0cc7a615fb960d467e193ef3a333e7a0d2f1eeb68ab660e8",
+                "bbe898b59bb235584d69f9113082d9caba1f51bd88b09eabc3ccbf0370699482",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/objects/IsoMannequin\$MannequinZone.class",
-                "851d79d504b63729a371e6da1068b141a511e4c594e38e388e0f7fb0829eab9d",
+                "cabce443fcd91c3db95d5b4c939b33fdb4a8d8051f13744068454f6b1f9a5599",
             )
 
     private const val FILE = "media/maps/Muldraugh, KY/objects.lua"

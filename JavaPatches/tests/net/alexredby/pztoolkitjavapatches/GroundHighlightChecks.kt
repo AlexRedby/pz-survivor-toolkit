@@ -516,8 +516,6 @@ object GroundHighlightChecks {
                 args,
                 "net.alexredby.pztoolkitjavapatches.GroundHighlightChecks",
             )
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         Core.debug = false
         val thread = environment()
         verify(GroundHighlight.SUPPORTED, "installed native classes are unsupported")

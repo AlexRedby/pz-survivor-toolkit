@@ -11,6 +11,7 @@ import se.krka.kahlua.integration.expose.LuaJavaInvoker
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
+import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
@@ -40,7 +41,7 @@ object QueueEquipEventRegistryChecks {
         LuaManager.thread=thread
         fun run(text: String): Any? = thread.call(LuaCompiler.loadstring(text,"equip-registry-test",LuaManager.env),emptyArray<Any?>())
         fun closure(name: String): LuaClosure = (run("return function() error('callback executed') end") as LuaClosure).apply {
-            prototype.filename="equip-registry-test.lua"; prototype.name=name
+            prototype.origin=ChunkOrigin("equip-registry-test.lua", "equip-registry-test.lua", null); prototype.name=name
         }
         val a=closure("a"); val b=closure("b"); val c=closure("c")
         val helper=LuaManager.env.rawget("toolkitEquipEventCallbacksMatch")

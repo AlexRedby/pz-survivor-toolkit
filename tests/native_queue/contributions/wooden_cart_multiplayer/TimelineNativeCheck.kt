@@ -15,8 +15,6 @@ object TimelineNativeCheck {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        zombie.core.random.RandStandard.INSTANCE.init()
-        zombie.core.random.RandLua.INSTANCE.init()
         for (name in
             arrayOf(
                 "zombie.characters.IsoGameCharacter",
