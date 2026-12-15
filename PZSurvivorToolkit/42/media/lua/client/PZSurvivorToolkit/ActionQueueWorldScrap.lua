@@ -1429,6 +1429,7 @@ local function selectedInput(use,pending,loan)
     end
 end
 local function worldInput(episode,pending,saved,worldParent)
+    if Preparation.referencesItem(pending.item,saved) then return true end
     local use=type(pending)=='table' and rawget(pending,bodyMarker)
     if use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
         and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,saved) then return true end
@@ -1439,7 +1440,7 @@ local function worldInput(episode,pending,saved,worldParent)
 end
 
 pendingInput=function(episode,saved,worldParent)
-    return Preparation.pendingInput(episode,saved,worldInput,worldParent)
+    return Preparation.pendingInput(episode,worldInput,saved,worldParent)
 end
 
 -- The stock world menus block animal movement before queuing the approach.

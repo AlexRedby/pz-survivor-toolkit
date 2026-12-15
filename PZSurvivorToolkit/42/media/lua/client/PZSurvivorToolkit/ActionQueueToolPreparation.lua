@@ -52,14 +52,14 @@ Preparation.referencesItem=referencesItem
 
 -- Check the current selection even if the same row is still queued. A
 -- callback that changes the queue during inspection invalidates this pass.
-function Preparation.pendingInput(episode,saved,uses,context)
+-- Each producer decides which fields and item identities count as a use.
+function Preparation.pendingInput(episode,uses,saved,context)
     local queue=episode.queue
     local list=queue.queue
     local owner,count=list[1],#list
     for index=2,count do
         local pending=list[index]
-        if not pending or referencesItem(pending.item,saved)
-            or uses(episode,pending,saved,context) or list[index]~=pending then return true end
+        if not pending or uses(episode,pending,saved,context) or list[index]~=pending then return true end
     end
     return queue.queue~=list or list[1]~=owner or #list~=count
 end

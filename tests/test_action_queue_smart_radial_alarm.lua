@@ -68,9 +68,9 @@ local function setup(client,location,queueEnabled)
         e.SRMRadialMenu.alarmAction(f.player,item,parent,nil,items or {item})
         return slices
     end
-    local function drain()
+    local function drain(untilAction)
         local limit=0
-        while #f.queue.queue>0 do
+        while #f.queue.queue>0 and (not untilAction or f.queue.current~=untilAction)do
             limit=limit+1;assert(limit<20,'unexpected radial/restore queue loop')
             local action=assert(f.queue.current)
             if not action.action.started then
@@ -151,6 +151,13 @@ for _,client in ipairs({false,true})do
     end
 end
 if TestCoverage then TestCoverage('radial-contract','passed')end
+local function borrowClock(f,menu,item)
+    menu(item)[labels.stop].callback()
+    local pickup=assert(f.queue.current)
+    f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
+    assert(f.queue.current.Type=='ISStopAlarmClockAction'and item.container==f.inventory)
+end
+
 -- Filtering is upstream behavior: no-op enable/disable never fetch a clock,
 -- and Stop deduplicates only the ringing members of an actual group.
 for _,client in ipairs({false,true})do
@@ -179,42 +186,86 @@ for _,client in ipairs({false,true})do
             'closed source must preserve the paid stop without inventing an accessible return')
         f,clock,menu,drain,idle=setup(client,'shelf')
         local closing=clock(715,true,true)
-        menu(closing)[labels.stop].callback()
-        local pickup=assert(f.queue.current)
-        f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
-        assert(closing.container==f.inventory and f.queue.current.Type=='ISStopAlarmClockAction')
+        borrowClock(f,menu,closing)
         f.env.getPlayerLoot().backpacks={}
         drain();idle()
         assert(closing.container==f.inventory and #f.effects==1 and closing.stopped==1,
             'source closed after pickup must not receive a late clock return')
     end
 end
+-- Reenter on the destination lookup after the initial capacity check.
+local function duringLookup(source,callback)
+    local room,exists=source.hasRoomFor,source.isExistYet
+    source.hasRoomFor=function(self,...)
+        self.hasRoomFor=room
+        self.isExistYet=function(container)
+            container.isExistYet=exists
+            callback()
+            return exists(container)
+        end
+        return room(self,...)
+    end
+end
+
 -- A later explicit native menu command owns the same clock. Automatic cleanup
 -- must not run in front of that pending choice or steal its exact item.
 for _,client in ipairs({false,true})do
     for _,editor in ipairs({false,true})do
-        for _,choice in ipairs({'equip','move'})do
+        for _,choice in ipairs({'equip','move','reselect'})do
             local f,clock,menu,drain,idle=setup(client,'bag',editor)
             local item=clock(721,true,true)
-            menu(item)[labels.stop].callback()
-            local pickup=assert(f.queue.current)
-            f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
-            assert(f.queue.current.Type=='ISStopAlarmClockAction'and item.container==f.inventory)
+            borrowClock(f,menu,item)
             local _,destination=f.createCarriedBag(9002)
-            if choice=='equip'then f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
-            else f.env.ISInventoryPaneContextMenu.onMoveItemsTo({item},destination,0)end
+            local manual
+            if choice=='move'then
+                f.env.ISInventoryPaneContextMenu.onMoveItemsTo({item},destination,0)
+            else
+                local selected=choice=='reselect'and clock(723,false,false,f.inventory)or item
+                f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({selected},0)
+                manual=f.queue.queue[#f.queue.queue]
+                assert(manual.Type=='ISEquipWeaponAction'and manual.item==selected)
+                if choice=='reselect'then
+                    duringLookup(f.source,function()manual.item=item end)
+                end
+            end
             local tailItem=f.book(722,f.inventory)
             f.env.ISInventoryPaneContextMenu.readItem(tailItem,0)
             local tail=f.queue.queue[#f.queue.queue]
             assert(tail.Type=='ISReadABook','native independent reading tail missing')
             drain();idle()
             assert(item.container==(choice=='move'and destination or f.inventory)
-                and f.player.primary==(choice=='equip'and item or nil)
+                and f.player.primary==(manual and item or nil)
                 and item.stopped==1 and #f.effects==(choice=='move'and 2 or 1)
                 and tailItem.container==f.inventory and #f.queue.queue==0,
                 'radial return stole an exact clock from its later explicit native command or blocked the tail')
             if not client then assert(f.player.readCount==1,'independent reading tail did not complete once')end
         end
     end
+end
+-- An alternate object for the same ID and type is a valid pending
+-- reference only on Host. Inspect the result before the next equip starts.
+for _,client in ipairs({false,true})do
+    local f,clock,menu,drain=setup(client,'bag',true)
+    local item=clock(725,true,true)
+    borrowClock(f,menu,item)
+    f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    local manual=f.queue.queue[#f.queue.queue]
+    assert(manual.Type=='ISEquipWeaponAction'and manual.item==item)
+    manual.item=setmetatable({},{__index=item})
+    drain(manual)
+    assert(f.queue.current==manual and item.stopped==1 and item.container==(client and f.inventory or f.source),
+        'radial cleanup confused a Host clock reference with a different SP object')
+end
+
+-- The loot panel can close after its container list has been read.
+for _,client in ipairs({false,true})do
+    local f,clock,menu,drain,idle=setup(client,'shelf')
+    local item=clock(724,true,true)
+    borrowClock(f,menu,item)
+    local loot=f.env.getPlayerLoot()
+    duringLookup(f.source,function()loot.backpacks={}end)
+    drain();idle()
+    assert(#loot.backpacks==0 and item.container==f.inventory and item.stopped==1 and #f.effects==1,
+        'clock returned to a shelf closed during destination lookup')
 end
 print('PASS actual Smart Radial alarm builder/callbacks: Toolkit returns Stop only; other choices retain the clock')

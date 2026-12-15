@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.157
+
+- After you silence an alarm through Smart Radial Menu, the queue rechecks your next action before putting the clock back. It keeps the clock in your inventory if you select it during the return check or close the shelf it came from.
+
 ### 0.2.156
 
 - Fishing, grooming, first aid, radial alarms and world actions now share the same pickup checks. If the source or destination changes during validation, the queue skips automatic return for that pickup.

@@ -130,11 +130,12 @@ local function command(e,callback,ready)
     return a
 end
 local function fishingInput(_,pending,saved)
-    return Preparation.referencesItem(pending.rod,saved) or Preparation.referencesItem(pending.lure,saved)
+    return Preparation.referencesItem(pending.item,saved) or Preparation.referencesItem(pending.rod,saved)
+        or Preparation.referencesItem(pending.lure,saved)
 end
 local function available(e,saved)
     local item=root(e,saved)
-    return item and not e.actor:isEquipped(item)and not Preparation.pendingInput(e,saved,fishingInput)
+    return item and not e.actor:isEquipped(item)and not Preparation.pendingInput(e,fishingInput,saved)
 end
 local function restore(e,parent)
     if not paid(e)or not e.before then return end

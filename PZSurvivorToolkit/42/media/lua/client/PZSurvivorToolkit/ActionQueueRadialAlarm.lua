@@ -2,6 +2,7 @@
 -- silence callback can enqueue a timed use of the clock it just borrowed.
 local Toolkit = PZSurvivorToolkit
 local Proof = require "PZSurvivorToolkit/SourceProof"
+local Preparation = require "PZSurvivorToolkit/ActionQueueToolPreparation"
 local Alarm = {}
 Toolkit.ActionQueueRadialAlarm = Alarm
 local marker, cleanupMarker = {}, {}
@@ -53,15 +54,19 @@ end
 
 -- A player can queue a wear/equip or manual transfer after the clock reaches
 -- their inventory. Leave the item there for that action when cleanup runs.
-local function neededByQueue(episode)
-    local queue = ISTimedActionQueue.queues[episode.actor]
-    for i = 2, #queue.queue do
-        local pending = queue.queue[i]
-        local item = pending.item or pending.alarm
-        if item == episode.item or (item and isClient() and instanceof(item, "InventoryItem")
-            and item:getID() == episode.id and item:getFullType() == episode.item:getFullType()) then return true end
-    end
-    return false
+local function usesClock(episode, pending)
+    local item = pending.item or pending.alarm
+    return item == episode.item or isClient() and Preparation.referencesItem(item, episode)
+end
+
+-- Resolving the destination can change the pending selection or close a shelf.
+-- Keep the earned Stop result and withhold only the automatic transfer.
+local function canReturn(episode)
+    local actor, queue = episode.actor, episode.queue
+    return accessible(actor, episode.source) and episode.source:hasRoomFor(actor, episode.item)
+        and stillOwned(episode, episode.body) and not Preparation.pendingInput(episode, usesClock)
+        and ISTimedActionQueue.queues[actor] == queue and queue.character == actor
+        and queue.current == episode.cleanup and queue.queue[1] == episode.cleanup
 end
 
 local function scheduleReturn(episode, body)
@@ -79,12 +84,12 @@ local function scheduleReturn(episode, body)
         return getTimestampMs() >= episode.deadline
     end
     local function restore()
-        if outcome() == "completed" and not neededByQueue(episode) and accessible(episode.actor, episode.source)
-            and episode.source:hasRoomFor(episode.actor, episode.item) then
+        if outcome() == "completed" and canReturn(episode) then
             settlement.enqueueBorrowedReturn(episode.handle)
         end
     end
     local cleanup = operations.command(episode.actor, restore, {}, {ready=ready})
+    episode.queue, episode.cleanup = ISTimedActionQueue.queues[episode.actor], cleanup
     cleanup[cleanupMarker] = function(row) return row == cleanup and row.addActionsFunction == restore end
     operations.adopt(cleanup, body.toolkitQueueOperation)
     if settlement.cleanupAfter(cleanup, {episode.handle}) then ISTimedActionQueue.addAfter(body, cleanup) end
@@ -150,7 +155,7 @@ function Alarm.observe(action)
         or action.srcContainer == action.destContainer or action.item:getContainer() ~= action.srcContainer
         or actor:isEquipped(action.item) or not accessible(actor, action.srcContainer) or not install() then return end
     local settlement = Toolkit.ActionQueueSettlement
-    local episode = {pickup=action, actor=actor, item=action.item, id=action.item:getID(),
+    local episode = {pickup=action, actor=actor, item=action.item, id=action.item:getID(), kind=action.item:getFullType(),
         source=action.srcContainer, root=action.destContainer, callback=action.onCompleteFunc, builder=verifiedBuilder}
     if not Toolkit.Settings.actionQueue() then
         enrolling = episode
@@ -161,7 +166,7 @@ function Alarm.observe(action)
     episode.handle = settlement.observePickup(action, episode.source, episode.root, function(row)
         return row.item == episode.item and row.onCompleteFunc == episode.callback
             and policy.matchesTransferCompletionBinding(row, episode.callback) and enabled(actor)
-    end)
+    end, function() return canReturn(episode) end)
     if episode.handle then action[marker] = episode end
 end
 
