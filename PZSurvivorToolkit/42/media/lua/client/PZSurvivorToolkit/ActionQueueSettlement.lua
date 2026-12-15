@@ -473,13 +473,18 @@ function Cleanup.parent(action, parent)
     return requiredCleanup(parent, true)
 end
 
-function Cleanup.attached(owner, action)
+function Cleanup.parentAttached(owner)
     local record, parent = owner.operation, owner.action
     local queue = record.queue
     return ISTimedActionQueue.queues[record.character] == queue
         and queue.current == parent and queue.queue[1] == parent
         and parent.Type == "ISQueueActionsAction" and owner.phase == "cleanup"
         and parent.character == record.character and parent.toolkitQueueOperation == record.token
+end
+
+function Cleanup.attached(owner, action)
+    local record = owner.operation
+    return Cleanup.parentAttached(owner)
         and action.character == record.character and action.toolkitQueueOperation == record.token
 end
 
@@ -3746,21 +3751,22 @@ end
 -- A prior command claim becomes fallback debt ownership only inside its actual
 -- earned cleanup expansion. Enrollment replaces this reservation; an empty or
 -- unavailable expansion leaves it for the existing completion/debt gate.
-function returnBatch.reserveClaimedReturn(expansion, loan, batch, validateOnly)
+function returnBatch.reserveClaimedReturn(expansion, loan, index)
     local binding = loan and loan.borrowing
     local candidate, scope = binding and binding.candidate, binding and binding.scope
     local record = expansion and operation(expansion.character, expansion.toolkitQueueOperation)
     local owner = record and record.actions[expansion]
-    local queue = record and record.queue
-    local reservation = candidate and candidate.returnSuccess
-    if reservation and not (owner and returnBatch.ownedReservation(owner, reservation)) then return false end
-    local claim = reservation and reservation.claim or owner and owner.returnClaim
-    if batch and owner then
-        claim = nil
-        for _, owned in ipairs(owner.returnClaims or {}) do if owned.loan == loan then claim = owned; break end end
-        if reservation then claim = reservation.claim end
-    elseif owner and owner.returnClaims then return false end
-    if not candidate or not owner or not claim or claim.loan ~= loan or candidate.returnClaim ~= claim then return false end
+    if not candidate or not owner then return false end
+    local queue, reservation = record.queue, candidate.returnSuccess
+    if reservation and not returnBatch.ownedReservation(owner, reservation) then return false end
+    local claim
+    if index then
+        claim = owner.returnClaims and owner.returnClaims[index]
+    elseif not owner.returnClaims then
+        claim = reservation and reservation.claim or owner.returnClaim
+    end
+    if not claim or claim.loan ~= loan or candidate.returnClaim ~= claim
+        or reservation and reservation.claim ~= claim then return false end
     local function current()
         return record.actions[expansion] == owner and expansion.character == record.character
             and expansion.toolkitQueueOperation == record.token and owner.phase == "cleanup"
@@ -3779,7 +3785,7 @@ function returnBatch.reserveClaimedReturn(expansion, loan, batch, validateOnly)
             or reservation.record ~= record or reservation.expansion ~= expansion
             or reservation.queue ~= queue or reservation.list ~= queue.queue
             or reservation.generation ~= (queue.toolkitOperationGeneration or 0) then return false end
-    elseif (not batch and owner.returnClaim ~= claim) or candidate.returnSuccess ~= nil
+    elseif candidate.returnSuccess ~= nil
         or loan.operation ~= record or record.actions[loan.action] ~= loan then return false end
     local list, generation = queue.queue, queue.toolkitOperationGeneration or 0
     local unchanged = executionProof.captureBindings({{owner=expansion, exact=true}})
@@ -3788,27 +3794,56 @@ function returnBatch.reserveClaimedReturn(expansion, loan, batch, validateOnly)
         or not current() or queue.queue ~= list or (queue.toolkitOperationGeneration or 0) ~= generation
         or reservation and not returnBatch.ownedReservation(owner, reservation)
         or candidate.returnSuccess ~= reservation or not unchanged() then return false end
-    if validateOnly then return {owner=owner, claim=claim, scope=scope, candidate=candidate, reservation=reservation, unchanged=unchanged} end
-    if not reservation then reserveReturn(owner, claim, scope, candidate, expansion, batch) end
+    if index then
+        return {owner=owner, claim=claim, scope=scope, candidate=candidate, reservation=reservation, unchanged=unchanged}
+    end
+    if not reservation then reserveReturn(owner, claim, scope, candidate, expansion, false) end
     return true
 end
 function Settlement.reserveClaimedReturn(expansion, handle)
-    return returnBatch.reserveClaimedReturn(expansion, stepProof(handle), false, false)
+    return returnBatch.reserveClaimedReturn(expansion, stepProof(handle))
 end
-function Settlement.reserveClaimedReturns(expansion, handles)
+
+-- The complete ordered claim is required even if only some pickups earned
+-- a return. Reject a different list before invoking any member's provider.
+function returnBatch.orderedClaims(expansion, handles)
     local loans = returnBatch.borrowedSteps(handles, 2)
-    if not loans then return false end
-    local staged, owner = {}, nil
+    local record = loans and expansion and operation(expansion.character, expansion.toolkitQueueOperation)
+    local owner = record and record.actions[expansion]
+    local claims = owner and owner.returnClaims
+    if not claims or #claims ~= #loans then return end
     for index, loan in ipairs(loans) do
-        local proof = returnBatch.reserveClaimedReturn(expansion, loan, true, true)
-        if not proof or owner and owner ~= proof.owner then return false end
-        owner, staged[index] = proof.owner, proof
+        if claims[index].loan ~= loan then return end
     end
-    if not owner.returnClaims or #owner.returnClaims ~= #loans then return false end
+    return owner, loans
+end
+
+-- Inspection and source checks can reenter the queue. Check the original
+-- expansion again after those callbacks, before publishing any batch state.
+function returnBatch.current(owner, list, generation, native)
+    local record, parent = owner.operation, owner.action
+    local queue = record.queue
+    return queue.queue == list and (queue.toolkitOperationGeneration or 0) == generation
+        and queue.character == record.character and record.actions[parent] == owner
+        and Cleanup.parentAttached(owner) and parent._isAddingActions == true
+        and native ~= nil and parent.action == native
+end
+
+function Settlement.reserveClaimedReturns(expansion, handles)
+    local owner, loans = returnBatch.orderedClaims(expansion, handles)
+    if not owner then return false end
+    local queue, staged = owner.operation.queue, {}
+    local list, generation, native = queue.queue, queue.toolkitOperationGeneration or 0, expansion.action
+    for index, loan in ipairs(loans) do
+        local proof = returnBatch.reserveClaimedReturn(expansion, loan, index)
+        if not proof or proof.owner ~= owner then return false end
+        staged[index] = proof
+    end
     for index, proof in ipairs(staged) do
-        if owner.returnClaims[index] ~= proof.claim or proof.claim.loan ~= loans[index]
-            or proof.candidate.returnSuccess ~= proof.reservation or not proof.unchanged() then return false end
+        if owner.returnClaims[index] ~= proof.claim or proof.candidate.returnSuccess ~= proof.reservation
+            or not proof.unchanged() then return false end
     end
+    if not returnBatch.current(owner, list, generation, native) then return false end
     for _, proof in ipairs(staged) do
         if not proof.reservation then reserveReturn(owner, proof.claim, proof.scope, proof.candidate, expansion, true) end
     end
@@ -4602,55 +4637,11 @@ function Settlement.enqueueBorrowedReturn(handle)
     return action, reason
 end
 
--- A source-owned location-only batch needs no fabricated equipment effect.
--- Validate the whole claim first; each actually earned member then has its own
--- native return and failure notice, so one unavailable origin cannot hide peers.
-function returnBatch.enqueueClaimedReturns(expansion, handles)
-    local loans = returnBatch.borrowedSteps(handles, 2)
-    local record = expansion and operation(expansion.character, expansion.toolkitQueueOperation)
-    local owner = record and record.actions[expansion]
-    if not loans or not owner or not owner.returnClaims or #owner.returnClaims ~= #loans
-        or owner.claimedReturnsIssued or owner.returnClaim then return false end
-    local queue, proofs = record.queue, {}
-    local list, generation = queue.queue, queue.toolkitOperationGeneration or 0
-    for index, loan in ipairs(loans) do
-        local claim = owner.returnClaims[index]
-        local binding = loan.borrowing
-        if claim.loan ~= loan or not binding or binding.candidate.returnClaim ~= claim
-            or not claim.provider() or not claim.source() then return false end
-        if loan.state == "earned" and binding.candidate.phase == "active"
-            and not binding.candidate.returning and not binding.candidate.plannedReturn then
-            local proof = returnBatch.reserveClaimedReturn(expansion, loan, true, true)
-            if not proof then return false end
-            proofs[#proofs+1] = proof
-        elseif binding.candidate.phase ~= "waived" and binding.candidate.phase ~= "completed"
-            and not binding.candidate.returning and not binding.candidate.plannedReturn
-            and binding.candidate.returnSuccess then return false end
-    end
-    if queue.current ~= expansion or queue.queue[1] ~= expansion or not owner.started
-        or expansion._isAddingActions ~= true or not expansion.action or expansion.action:getTable() ~= expansion
-        or not requiredCleanup(expansion, true) then return false end
-    for _, proof in ipairs(proofs) do
-        if not proof.unchanged() or proof.candidate.returnSuccess ~= proof.reservation
-            or proof.candidate.phase ~= "active" or proof.claim.loan.borrowing.candidate ~= proof.candidate then return false end
-    end
-    if ISTimedActionQueue.queues[record.character] ~= queue or queue.character ~= record.character
-        or queue.queue ~= list or (queue.toolkitOperationGeneration or 0) ~= generation
-        or generation ~= record.generation or record.actions[expansion] ~= owner
-        or expansion.toolkitQueueOperation ~= record.token or expansion.character ~= record.character
-        or queue.current ~= expansion or list[1] ~= expansion then return false end
-    owner.claimedReturnsIssued = true
-    local plans = {}
-    local batch = {record=record, queue=queue, list=list, generation=generation, members={}, order={}, actions={}}
-    for _, proof in ipairs(proofs) do
-        local plan = {returnBatch=batch, candidate=proof.candidate, scope=proof.scope, loan=proof.claim.loan, record=record,
-            actor=record.character, queue=queue, list=queue.queue, generation=queue.toolkitOperationGeneration or 0,
-            previous={}, provider=proof.claim.provider, state="pending"}
-        proof.candidate.returnSuccess = plan
-        if proof.reservation then returnBatch.releaseReservation(owner, proof.reservation) end
-        plans[#plans+1] = plan
-    end
-    owner.claimedReturnPlans = plans
+-- Publish sibling membership for every plan before the first native enqueue.
+-- A failed member gets its own debt without hiding later independent returns.
+function returnBatch.issue(record, list, generation, plans)
+    local batch = {record=record, queue=record.queue, list=list, generation=generation, members={}, order={}, actions={}}
+    for _, plan in ipairs(plans) do plan.returnBatch = batch end
     local actions = {}
     for _, plan in ipairs(plans) do
         local action = Settlement.enqueueBorrowedReturn(plan.loan.handle)
@@ -4660,51 +4651,82 @@ function returnBatch.enqueueClaimedReturns(expansion, handles)
     return true, actions
 end
 
+-- Location-only cleanup selects the earned subset of the full claim.
+function returnBatch.enqueueClaimedReturns(expansion, handles)
+    local owner, loans = returnBatch.orderedClaims(expansion, handles)
+    if not owner or owner.claimedReturnsIssued or owner.returnClaim then return false end
+    local record, proofs = owner.operation, {}
+    local queue = record.queue
+    local list, generation, native = queue.queue, queue.toolkitOperationGeneration or 0, expansion.action
+    for index, loan in ipairs(loans) do
+        local claim = owner.returnClaims[index]
+        local binding = loan.borrowing
+        if not binding or binding.candidate.returnClaim ~= claim
+            or not claim.provider() or not claim.source() then return false end
+        if loan.state == "earned" and binding.candidate.phase == "active"
+            and not binding.candidate.returning and not binding.candidate.plannedReturn then
+            local proof = returnBatch.reserveClaimedReturn(expansion, loan, index)
+            if not proof or proof.owner ~= owner then return false end
+            proofs[#proofs+1] = proof
+        elseif binding.candidate.phase ~= "waived" and binding.candidate.phase ~= "completed"
+            and not binding.candidate.returning and not binding.candidate.plannedReturn
+            and binding.candidate.returnSuccess then return false end
+    end
+    if not owner.started or not returnBatch.current(owner, list, generation, native)
+        or native:getTable() ~= expansion or not requiredCleanup(expansion, true) then return false end
+    for _, proof in ipairs(proofs) do
+        if not proof.unchanged() or proof.candidate.returnSuccess ~= proof.reservation
+            or proof.candidate.phase ~= "active" or proof.claim.loan.borrowing.candidate ~= proof.candidate then return false end
+    end
+    if generation ~= record.generation or not returnBatch.current(owner, list, generation, native) then return false end
+    owner.claimedReturnsIssued = true
+    local plans = {}
+    for _, proof in ipairs(proofs) do
+        local plan = {candidate=proof.candidate, scope=proof.scope, loan=proof.claim.loan, record=record,
+            actor=record.character, queue=queue, list=queue.queue, generation=queue.toolkitOperationGeneration or 0,
+            previous={}, provider=proof.claim.provider, state="pending"}
+        proof.candidate.returnSuccess = plan
+        if proof.reservation then returnBatch.releaseReservation(owner, proof.reservation) end
+        plans[#plans+1] = plan
+    end
+    owner.claimedReturnPlans = plans
+    return returnBatch.issue(record, list, generation, plans)
+end
+
 -- Equipment producers may finish independent per-loan cleanup effects before
 -- issuing their location returns together. Reuse the exact native sibling
 -- no-effect fence; grouping never makes one loan depend on another's effect.
 function Settlement.enqueueEarnedBorrowedReturns(handles)
-    local loans=returnBatch.borrowedSteps(handles,2)
-    local record=loans and loans[1].operation
-    local queue=record and record.queue
-    local parent=queue and queue.current
-    local owner=parent and record.actions[parent]
-    if not owner or queue.queue[1]~=parent or parent.Type~='ISQueueActionsAction'
-        or not parent._isAddingActions or not parent.action or parent.action:getTable()~=parent
-        or not requiredCleanup(parent,true) or not operationLive(record) then return false end
-    local list,generation=queue.queue,queue.toolkitOperationGeneration or 0
-    local plans,watches={},{}
-    for index,loan in ipairs(loans) do
-        local binding=loan.borrowing
-        local candidate=binding and binding.candidate
-        local plan=candidate and candidate.returnSuccess
-        if not plan or plan.returnBatch or plan.loan~=loan or plan.record~=record
-            or plan.scope~=binding.scope or plan.candidate~=candidate or loan.state~='earned'
-            or candidate.phase~='active' or candidate.ambiguous or candidate.returning or candidate.plannedReturn
-            or returnSuccessState(plan)~='earned' then return false end
-        if not Cleanup.dependsOn(owner, loan) then return false end
-        watches[index]=executionProof.captureBindings({{owner=candidate,exact=true}})
+    local loans = returnBatch.borrowedSteps(handles, 2)
+    local record = loans and loans[1].operation
+    local queue = record and record.queue
+    local parent = queue and queue.current
+    local owner = parent and record.actions[parent]
+    if not owner then return false end
+    local list, generation, native = queue.queue, queue.toolkitOperationGeneration or 0, parent.action
+    if not returnBatch.current(owner, list, generation, native) or native:getTable() ~= parent
+        or not requiredCleanup(parent, true) or not operationLive(record) then return false end
+    local plans, watches = {}, {}
+    for index, loan in ipairs(loans) do
+        local binding = loan.borrowing
+        local candidate = binding and binding.candidate
+        local plan = candidate and candidate.returnSuccess
+        if not plan or plan.returnBatch or plan.loan ~= loan or plan.record ~= record
+            or plan.scope ~= binding.scope or plan.candidate ~= candidate or loan.state ~= "earned"
+            or candidate.phase ~= "active" or candidate.ambiguous or candidate.returning or candidate.plannedReturn
+            or returnSuccessState(plan) ~= "earned" or not Cleanup.dependsOn(owner, loan) then return false end
+        watches[index] = executionProof.captureBindings({{owner=candidate, exact=true}})
         if not watches[index] then return false end
-        plans[index]=plan
+        plans[index] = plan
     end
-    if ISTimedActionQueue.queues[record.character]~=queue or queue.character~=record.character
-        or queue.queue~=list or (queue.toolkitOperationGeneration or 0)~=generation
-        or queue.current~=parent or list[1]~=parent or record.actions[parent]~=owner
-        or parent.toolkitQueueOperation~=record.token or not requiredCleanup(parent,true)
-        or not operationLive(record) then return false end
-    for index,plan in ipairs(plans)do
-        if not watches[index]() or plan.candidate.returnSuccess~=plan or plan.returnBatch
-            or plan.loan.borrowing.candidate~=plan.candidate then return false end
+    if not returnBatch.current(owner, list, generation, native)
+        or not requiredCleanup(parent, true) or not operationLive(record) then return false end
+    for index, plan in ipairs(plans) do
+        if not watches[index]() or plan.candidate.returnSuccess ~= plan or plan.returnBatch
+            or plan.loan.borrowing.candidate ~= plan.candidate then return false end
     end
-    local batch={record=record,queue=queue,list=list,generation=generation,members={},order={},actions={}}
-    for _,plan in ipairs(plans)do plan.returnBatch=batch end
-    local actions={}
-    for _,plan in ipairs(plans)do
-        local action=Settlement.enqueueBorrowedReturn(plan.loan.handle)
-        if action then actions[#actions+1]=action
-        elseif not returnSuccessBlocked(plan,'cleanup-return')then return false end
-    end
-    return true,actions
+    if not returnBatch.current(owner, list, generation, native) then return false end
+    return returnBatch.issue(record, list, generation, plans)
 end
 
 -- Only exact, individually admitted native returns from one issued location-only

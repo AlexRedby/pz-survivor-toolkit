@@ -60,6 +60,10 @@ local function fixture(client,options,reused,episode)
         matches=function(action) return owned[action]~=nil and t.ActionQueueOperations.isCommand(action) end,
         inspect=function(action)
             assert(owned[action] and action.addActionsFunction==owned[action])
+            if f.endExpansionOnInspect==action then
+                f.endExpansionOnInspect=nil
+                action._isAddingActions=false
+            end
             return {knownInputs=true,items={},targets={[f.player]=true},hands=f.player,equipment=f.player,
                 deferred=options.cancelBeforeExpansion or nil,cancelWaiting=options.cancelBeforeExpansion or nil}
         end,
@@ -113,6 +117,11 @@ local function fixture(client,options,reused,episode)
     -- no Keep or item/equipment effect is applied at this setup boundary.
     assert(q:indexOf(originalReturn)>1 and not originalReturn.action)
     if not options.keepBeforeCancel then q:removeFromQueue(originalReturn)end
+    -- A rejected order must leave the entire claim available for the
+    -- following valid call, including after prerequisite staging.
+    local function invalidBatches()
+        return ipairs({{f.loan},{f.loans[2],f.loan},{f.loan,f.loan},{f.loan,{}}})
+    end
     local nativeSource=sourceGuard(f)
     local expansion
     expansion=command(function()
@@ -121,9 +130,9 @@ local function fixture(client,options,reused,episode)
             assert(not settlement.reserveClaimedReturn(expansion,f.loan),'unclaimed expansion acquired fallback debt ownership')
         end
         if options.multi and not options.direct then
-            for _,bad in ipairs({{f.loan},{f.loan,f.loan},{f.loan,{}}})do
+            for _,bad in invalidBatches()do
                 assert(not settlement.reserveClaimedReturns(expansion,bad),
-                    'partial, duplicate or copied batch gained fallback debt ownership')
+                    'partial, reversed, duplicate or copied batch gained fallback debt ownership')
             end
             local getter=e.getActivatedMods
             e.getActivatedMods=function()return {contains=function()return true end}end
@@ -139,6 +148,10 @@ local function fixture(client,options,reused,episode)
             assert(settlement.reserveClaimedReturn(expansion,f.loan),'same claimed expansion did not preserve its reservation')
         end
         if options.direct then
+            for _,bad in invalidBatches()do
+                assert(not settlement.enqueueClaimedReturns(expansion,bad),
+                    'invalid claim issued a subset or reordered the location returns')
+            end
             local issued,rows=settlement.enqueueClaimedReturns(expansion,f.loans)
             assert(issued,'actual direct expansion could not issue its paid subset')
             f.returnedRows=rows
@@ -188,7 +201,18 @@ local function fixture(client,options,reused,episode)
         local continuation
         continuation=command(function()
             f.returnCalls=(f.returnCalls or 0)+1
-            if options.multi then
+            if options.earnedBatch then
+                -- Simulate a callback ending expansion during the ownership check.
+                f.endExpansionOnInspect=continuation
+                local accepted=settlement.enqueueEarnedBorrowedReturns(f.loans)
+                assert(not f.endExpansionOnInspect and not continuation._isAddingActions,
+                    'the fixture did not interrupt expansion during inspection')
+                assert(not accepted,'a command that stopped expanding issued earned returns')
+                continuation._isAddingActions=true
+                local issued,rows=settlement.enqueueEarnedBorrowedReturns(f.loans)
+                assert(issued,'rejected expansion spent the earned returns')
+                f.returnedRows=rows
+            elseif options.multi then
                 f.returnedRows={}
                 for _,handle in ipairs(f.loans)do
                     f.returnedRows[#f.returnedRows+1]=assert(settlement.enqueueBorrowedReturn(handle))
@@ -202,9 +226,9 @@ local function fixture(client,options,reused,episode)
         f.continuation=continuation
         if options.enrolled~=false then
             if options.multi then
-                for _,bad in ipairs({{f.loan},{f.loan,f.loan},{f.loan,{}}})do
+                for _,bad in invalidBatches()do
                     assert(not settlement.requireBorrowedReturnsSuccess(bad,{f.restoreHandle},continuation),
-                        'partial, duplicate or copied loan batch gained continuation authority')
+                        'partial, reversed, duplicate or copied loan batch gained continuation authority')
                 end
                 assert(not settlement.requireBorrowedReturnsSuccess(f.loans,{f.restoreHandle,f.restoreHandle},continuation),
                     'duplicate effect dependencies enrolled a shared continuation')
@@ -227,9 +251,9 @@ local function fixture(client,options,reused,episode)
     t.ActionQueueOperations.adopt(expansion,reading.toolkitQueueOperation)
     assert(settlement.cleanupAfter(expansion,f.loans))
     if options.multi then
-        for _,bad in ipairs({{f.loan},{f.loan,f.loan},{f.loan,{}}})do
+        for _,bad in invalidBatches()do
             assert(not settlement.claimBorrowedReturns(expansion,bad),
-                'partial, duplicate or copied batch gained future return ownership')
+                'partial, reversed, duplicate or copied batch gained future return ownership')
         end
         local getter=e.getActivatedMods
         e.getActivatedMods=function()return {contains=function()return true end}end
@@ -370,8 +394,8 @@ local function batchDebts(f)
     return notices
 end
 for _,client in ipairs({false,true})do
-    do
-        local f=fixture(client,{multi=true})
+    for _,earnedBatch in ipairs({false,true})do
+        local f=fixture(client,{multi=true,earnedBatch=earnedBatch})
         local settlement,q=f.t.ActionQueueSettlement,f.queue
         batchStates(f,'active')
         finish(f,f.restore)
@@ -392,7 +416,8 @@ for _,client in ipairs({false,true})do
         for _,item in ipairs(f.borroweds)do assert(item:getContainer()==f.source)end
         f.start(f.tail);f.dispatch(f.tail,'perform')
         assert(#q.queue==0 and f.returnCalls==1,'independent tail replayed a completed batch return')
-
+    end
+    do
         local partial=fixture(client,{multi=true,multiEffects=true})
         finish(partial,partial.restore)
         assert(partial.queue.current==partial.secondRestore and partial.t.ActionQueueSettlement.earned(partial.restoreHandle)
