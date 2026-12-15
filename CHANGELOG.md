@@ -53,10 +53,14 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.153
+### 0.2.154
 
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
 - Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
+
+### 0.2.153
+
+- Recheck queued world actions before sending borrowed items back to their bags. If a later action selects the same item while the game checks its bag, that item stays available without blocking other returns.
 
 ### 0.2.152
 
