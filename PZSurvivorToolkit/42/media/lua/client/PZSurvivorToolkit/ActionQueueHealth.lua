@@ -11,6 +11,7 @@ require "TimedActions/ISGarlicCataplasm"
 require "TimedActions/ISPlantainCataplasm"
 
 local Toolkit = PZSurvivorToolkit
+local Preparation = require "PZSurvivorToolkit/ActionQueueToolPreparation"
 local Health = {}
 Toolkit.ActionQueueHealth = Health
 local handlers, trustedPanel = {}, nil
@@ -460,12 +461,6 @@ local function canLeaveSupply(kind, first, second)
         or usesExtractionTool(kind, first)
 end
 
-local function medicalItem(loan)
-    local item = loan.root:getItemById(loan.id)
-    if item and (item == loan.item or isClient()) and item:getContainer() == loan.root
-        and item:getFullType() == loan.kind then return item end
-end
-
 local function medicalLoanObservers()
     if loanObservers then return true end
     local lifecycle, definitions = Toolkit.ActionQueueLifecycle, Toolkit.ActionQueueDefinitions
@@ -477,9 +472,8 @@ local function medicalLoanObservers()
             if not episode or not childMatches(treatment.kind, body) or not childMatchesRecord(body, treatment) then return end
             local used = body.alcohol or body.item
             for _, loan in ipairs(episode.loans) do
-                local item = medicalItem(loan)
-                if item and (loan.reusable or used == item or isClient() and used
-                    and used:getID() == loan.id and used:getFullType() == loan.kind) then
+                local item = Preparation.inRoot(loan.root, loan)
+                if item and (loan.reusable or Preparation.matches(used, loan)) then
                     if loan.reusable then
                         loan.toolObserved = true
                     elseif treatment.kind == "HDisinfect" and item:hasComponent(ComponentType.FluidContainer)
@@ -520,29 +514,8 @@ local function medicalLoanObservers()
     return loanObservers
 end
 
-local function observeSupply(episode, pickup, fetch, reusable)
-    local actor, item = episode.actor, fetch.item
-    local policy, settlement = Toolkit.ActionQueuePolicy, Toolkit.ActionQueueSettlement
-    if not policy.isOrdinaryTransfer(pickup) or not policy.isCarriedContainer(fetch.source, actor)
-        or actor:isEquipped(item) then return end
-    if not Toolkit.Settings.actionQueue() then
-        loanEnrollment, enrollingPickup = episode, pickup
-        local ok, opened = pcall(settlement.beginIndependentRestoration, episode, pickup)
-        loanEnrollment, enrollingPickup = nil, nil
-        if not ok or not opened then return end
-    end
-    local handle = settlement.observePickup(pickup, fetch.source, episode.root, function(row)
-        return actor:getInventory() == episode.root and restoreSupplies(actor)
-            and policy.isCarriedContainer(fetch.source, actor) and preparationMatches(row, fetch)
-    end)
-    if handle then
-        return {root=episode.root, source=fetch.source, item=item, id=item:getID(), kind=item:getFullType(),
-            handle=handle, reusable=reusable}
-    end
-end
-
 local function supplyResult(loan)
-    local item = medicalItem(loan)
+    local item = Preparation.inRoot(loan.root, loan)
     if not item then return end
     if loan.toolObserved then return "return", item end
     if loan.remaining == nil then return end
@@ -554,6 +527,48 @@ local function supplyResult(loan)
     elseif isClient() and math.abs(amount - loan.initial) <= 0.000001 then
         return "waiting"
     end
+end
+
+local function usesSupply(episode, pending, loan)
+    local exact = Preparation.referencesExactItem
+    if exact(pending.item, loan) or exact(pending.alcohol, loan) then return true end
+    -- A clinical child can omit the selected tool (e.g. a separate needle).
+    -- A deferred menu's type arguments alone do not identify an instance.
+    local saved = records[pending]
+    if not saved or saved.character ~= episode.actor or saved.token ~= pending.toolkitQueueOperation then return end
+    if saved.selected then
+        for _, item in pairs(saved.selected) do
+            if exact(item, loan) then return true end
+        end
+    end
+end
+
+local function canReturnSupply(episode, loan)
+    local actor = episode.actor
+    local status, item = supplyResult(loan)
+    return status == "return" and restoreSupplies(actor) and actor:getInventory() == loan.root
+        and not actor:isEquipped(item) and Toolkit.ActionQueuePolicy.isCarriedContainer(loan.source, actor)
+        and loan.source:hasRoomFor(actor, item) and Preparation.returnUnclaimed(episode, usesSupply, loan)
+end
+
+local function observeSupply(episode, pickup, fetch, reusable)
+    local actor, item = episode.actor, fetch.item
+    local policy, settlement = Toolkit.ActionQueuePolicy, Toolkit.ActionQueueSettlement
+    if not policy.isOrdinaryTransfer(pickup) or not policy.isCarriedContainer(fetch.source, actor)
+        or actor:isEquipped(item) then return end
+    if not Toolkit.Settings.actionQueue() then
+        loanEnrollment, enrollingPickup = episode, pickup
+        local ok, opened = pcall(settlement.beginIndependentRestoration, episode, pickup)
+        loanEnrollment, enrollingPickup = nil, nil
+        if not ok or not opened then return end
+    end
+    local loan = Preparation.reference(item)
+    loan.root, loan.source, loan.reusable = episode.root, fetch.source, reusable
+    loan.handle = settlement.observePickup(pickup, loan.source, loan.root, function(row)
+        return actor:getInventory() == episode.root and restoreSupplies(actor)
+            and policy.isCarriedContainer(loan.source, actor) and preparationMatches(row, fetch)
+    end, function() return canReturnSupply(episode, loan) end)
+    if loan.handle then return loan end
 end
 
 local function planSupplyReturn(parent, queue, selected)
@@ -569,7 +584,7 @@ local function planSupplyReturn(parent, queue, selected)
     if index == 2 or not treatment or treatment.preparation or treatment.origin ~= parent or body.action
         or not childMatchesRecord(body, treatment) or not medicalLoanObservers() then return end
     local actor = parent.character
-    local episode = {actor=actor, body=body, root=actor:getInventory(), loans={}}
+    local episode = {actor=actor, body=body, root=actor:getInventory(), queue=queue, loans={}}
     local handles = {}
     for i = 2, index - 1 do
         local pickup = queue.queue[i]
@@ -608,16 +623,14 @@ local function planSupplyReturn(parent, queue, selected)
     local function restore()
         if outcome() ~= "completed" then return end
         for _, loan in ipairs(episode.loans) do
-            local status, item = supplyResult(loan)
-            if status == "return" and not actor:isEquipped(item)
-                and Toolkit.ActionQueuePolicy.isCarriedContainer(loan.source, actor)
-                and loan.source:hasRoomFor(actor, item) then
+            if canReturnSupply(episode, loan) then
                 Toolkit.ActionQueueSettlement.enqueueBorrowedReturn(loan.handle)
             end
         end
     end
     local ops = Toolkit.ActionQueueOperations
     local cleanup = ops.command(actor, restore, {}, {ready=ready})
+    episode.cleanup = cleanup
     cleanup[cleanupMarker] = function(row) return row == cleanup and row.addActionsFunction == restore end
     ops.adopt(cleanup, parent.toolkitQueueOperation)
     if Toolkit.ActionQueueSettlement.cleanupAfter(cleanup, handles) then

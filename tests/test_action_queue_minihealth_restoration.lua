@@ -198,6 +198,7 @@ for _,editor in ipairs({true,false})do
                           {kind='Disinfectant',uses=.3,handler='HDisinfect',canonical=true},
                           {kind='Disinfectant',uses=.16,handler='HDisinfect'},
                           {kind='Disinfectant',uses=.3,handler='HDisinfect',control='full'},
+                          {kind='Disinfectant',uses=.3,handler='HDisinfect',control='changed'},
                           {kind='Disinfectant',uses=.3,handler='HDisinfect',control='dropped'},
                           {kind='Bandage',uses=1,handler='HApplyBandage'}})do
         local f,exact,decoy,body,child,tail=prepared(editor,client,case)
@@ -249,7 +250,13 @@ for _,editor in ipairs({true,false})do
             if case.kind=='Disinfectant'then
                 assert(math.abs(exact:getFluidContainer():getAmount()-(case.uses-.15))<.000001,'native treatment did not consume its actual fluid dose')
             else assert(exact.uses==case.uses-1,'native treatment did not consume one exact wipe')end
+            if case.control=='changed'then
+                f.duringReturnLookup(f.source,function()exact:getFluidContainer():adjustAmount(.1)end)
+            end
             finishGate(f,tail,tostring(client).."/"..tostring(editor).."/"..case.kind.."/"..case.uses)
+            if case.control=='changed'then
+                assert(exact:getFluidContainer():getAmount()==.1,'missing quantity change during return lookup')
+            end
         end
         local returns=survives and not case.control
         if returns then
@@ -415,10 +422,27 @@ local function stitchCleanup(s,client)
     end
     error('stitch cleanup did not release its read tail')
 end
+-- Select a needle while the treatment is in progress. A menu can also
+-- change the selected instance on an existing row during bag resolution.
+local function selectNeedle(s,late)
+    local f=s.f
+    local item=late and stitchSupply(f,885,'Needle',1,f.inventory)or s.needle
+    f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    s.equip=f.queue.queue[#f.queue.queue]
+    assert(s.equip.Type=='ISEquipWeaponAction'and s.equip.item==item)
+    if late then
+        f.duringReturnLookup(s.needleSource,function()s.equip.item=s.needle end)
+    end
+end
 local function stitchTail(s,client,editor)
     local f=s.f
     assert(f.queue.current==s.tail,'stitch lost its independent read tail: '..tostring(client)..'/'..tostring(editor)..'/'..tostring(f.queue.current and f.queue.current.Type))
     f.start(s.tail);if client then assert(s.tail:complete())end;f.dispatch(s.tail,'perform')
+    if s.equip then
+        assert(f.queue.current==s.equip and s.equip.item==s.needle,'lost the later needle selection')
+        f.start(s.equip);if client then assert(s.equip:complete())end;f.dispatch(s.equip,'perform')
+        assert(f.player.primary==s.needle,'later manual equip did not receive the selected needle')
+    end
     assert(#f.queue.queue==0 and f.player.readCount==1,'stitch read tail did not finish exactly once')
     assert(s.decoyNeedle.container==s.needleSource and s.decoyThread.container==s.threadSource
         and s.decoyNeedle.uses==1 and s.decoyThread.uses==(s.thread==s.needle and 1 or 5),
@@ -427,12 +451,14 @@ end
 for _,client in ipairs({false,true})do
 for _,editor in ipairs({true,false})do
     for _,case in ipairs({{kind='Thread',uses=3},{kind='Thread',uses=1},
+                          {kind='Thread',uses=3,keep='late'},{kind='Thread',uses=3,keep='queued'},
                           {kind='Thread',uses=3,pocket=true},{kind='SutureNeedle',uses=1}})do
         local s=stitchPrepared(editor,client,case)
         local f=s.f
         for _,pickup in ipairs(s.pickups)do stitchPickup(s,pickup,client)end
         assert(f.queue.current==s.child and s.needle.container==f.inventory and s.thread.container==f.inventory)
         f.start(s.child)
+        if case.keep then selectNeedle(s,case.keep=='late')end
         local residual,location
         if client then
             assert(s.child:complete())
@@ -455,8 +481,14 @@ for _,editor in ipairs({true,false})do
         assert(s.thread.uses==(case.kind=='Thread'and case.uses-1 or 0)and s.thread.useCalls==1,
             'stock stitch did not consume exactly one use of its selected item')
         if case.kind=='Thread'then
-            assert(s.needle.uses==1 and not s.needle.useCalls and s.needle.container==s.needleSource
-                and returned[s.needle]==(not case.pocket or nil),'reusable needle was consumed, left borrowed or pocket item moved')
+            assert(s.needle.uses==1 and not s.needle.useCalls,'reusable needle was consumed')
+            if case.keep then
+                assert(s.needle.container==f.inventory and not returned[s.needle],
+                    'returned a needle needed by a later equip: '..case.keep)
+            else
+                assert(s.needle.container==s.needleSource and returned[s.needle]==(not case.pocket or nil),
+                    'stitch left a borrowed needle or moved a pocket item')
+            end
             assert(s.thread.container==(case.uses>1 and s.threadSource or nil)
                 and returned[s.thread]==(case.uses>1 or nil),'thread residual was lost or depleted thread recreated')
         else assert(not s.needle.container and not returned[s.needle],'consumed combined needle was recreated')end

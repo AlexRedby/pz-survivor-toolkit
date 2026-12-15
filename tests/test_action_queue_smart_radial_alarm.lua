@@ -193,20 +193,6 @@ for _,client in ipairs({false,true})do
             'source closed after pickup must not receive a late clock return')
     end
 end
--- Reenter on the destination lookup after the initial capacity check.
-local function duringLookup(source,callback)
-    local room,exists=source.hasRoomFor,source.isExistYet
-    source.hasRoomFor=function(self,...)
-        self.hasRoomFor=room
-        self.isExistYet=function(container)
-            container.isExistYet=exists
-            callback()
-            return exists(container)
-        end
-        return room(self,...)
-    end
-end
-
 -- A later explicit native menu command owns the same clock. Automatic cleanup
 -- must not run in front of that pending choice or steal its exact item.
 for _,client in ipairs({false,true})do
@@ -225,7 +211,7 @@ for _,client in ipairs({false,true})do
                 manual=f.queue.queue[#f.queue.queue]
                 assert(manual.Type=='ISEquipWeaponAction'and manual.item==selected)
                 if choice=='reselect'then
-                    duringLookup(f.source,function()manual.item=item end)
+                    f.duringReturnLookup(f.source,function()manual.item=item end)
                 end
             end
             local tailItem=f.book(722,f.inventory)
@@ -263,7 +249,7 @@ for _,client in ipairs({false,true})do
     local item=clock(724,true,true)
     borrowClock(f,menu,item)
     local loot=f.env.getPlayerLoot()
-    duringLookup(f.source,function()loot.backpacks={}end)
+    f.duringReturnLookup(f.source,function()loot.backpacks={}end)
     drain();idle()
     assert(#loot.backpacks==0 and item.container==f.inventory and item.stopped==1 and #f.effects==1,
         'clock returned to a shelf closed during destination lookup')

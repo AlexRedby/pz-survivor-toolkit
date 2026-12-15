@@ -55,18 +55,15 @@ end
 -- A player can queue a wear/equip or manual transfer after the clock reaches
 -- their inventory. Leave the item there for that action when cleanup runs.
 local function usesClock(episode, pending)
-    local item = pending.item or pending.alarm
-    return item == episode.item or isClient() and Preparation.referencesItem(item, episode)
+    return Preparation.referencesExactItem(pending.item or pending.alarm, episode)
 end
 
 -- Resolving the destination can change the pending selection or close a shelf.
 -- Keep the earned Stop result and withhold only the automatic transfer.
 local function canReturn(episode)
-    local actor, queue = episode.actor, episode.queue
+    local actor = episode.actor
     return accessible(actor, episode.source) and episode.source:hasRoomFor(actor, episode.item)
-        and stillOwned(episode, episode.body) and not Preparation.pendingInput(episode, usesClock)
-        and ISTimedActionQueue.queues[actor] == queue and queue.character == actor
-        and queue.current == episode.cleanup and queue.queue[1] == episode.cleanup
+        and stillOwned(episode, episode.body) and Preparation.returnUnclaimed(episode, usesClock)
 end
 
 local function scheduleReturn(episode, body)

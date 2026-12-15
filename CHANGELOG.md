@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.158
+
+- Mini Health Plus now keeps a supply in your inventory if a later action selects it or its remaining quantity changes during the return check. Other supplies still go back to their own bags.
+
 ### 0.2.157
 
 - After you silence an alarm through Smart Radial Menu, the queue rechecks your next action before putting the clock back. It keeps the clock in your inventory if you select it during the return check or close the shelf it came from.

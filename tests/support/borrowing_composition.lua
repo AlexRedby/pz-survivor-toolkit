@@ -1,5 +1,19 @@
 -- Offline engine boundary for the source-backed composition test. All Toolkit
 -- policy, receipt, observer and begin/stop implementations are loaded unchanged.
+-- Reenter on the destination lookup after the initial capacity check.
+local function duringReturnLookup(source,callback)
+    local room,exists=source.hasRoomFor,source.isExistYet
+    source.hasRoomFor=function(self,...)
+        self.hasRoomFor=room
+        self.isExistYet=function(container)
+            container.isExistYet=exists
+            callback()
+            return exists(container)
+        end
+        return room(self,...)
+    end
+end
+
 return function(client,options)
     options=options or {}
     local external=options.externalSources or {}
@@ -614,6 +628,7 @@ return function(client,options)
     return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
         effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
+        duringReturnLookup=duringReturnLookup,
         setQueueEnabled=function(value)options.queue=value end,
         advance=function(milliseconds)
             assert(type(milliseconds)=='number'and milliseconds>=0,'clock advance must be nonnegative')

@@ -50,6 +50,12 @@ local function referencesItem(value,saved)
 end
 Preparation.referencesItem=referencesItem
 
+-- Manual choices bind the exact object in SP. A Host row can still hold
+-- the previous replica after the inventory has received the current one.
+function Preparation.referencesExactItem(value,saved)
+    return value and (value==saved.item or isClient() and referencesItem(value,saved))
+end
+
 -- Check the current selection even if the same row is still queued. A
 -- callback that changes the queue during inspection invalidates this pass.
 -- Each producer decides which fields and item identities count as a use.
@@ -62,6 +68,14 @@ function Preparation.pendingInput(episode,uses,saved,context)
         if not pending or uses(episode,pending,saved,context) or list[index]~=pending then return true end
     end
     return queue.queue~=list or list[1]~=owner or #list~=count
+end
+
+-- A return command can lose its queue while inspecting pending actions.
+function Preparation.returnUnclaimed(episode,uses,saved)
+    local queue=episode.queue
+    return not Preparation.pendingInput(episode,uses,saved)
+        and ISTimedActionQueue.queues[episode.actor]==queue and queue.character==episode.actor
+        and queue.current==episode.cleanup and queue.queue[1]==episode.cleanup
 end
 
 -- Only a Host client can receive a new object for the same inventory item.
