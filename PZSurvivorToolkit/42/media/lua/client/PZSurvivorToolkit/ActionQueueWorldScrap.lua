@@ -94,16 +94,7 @@ local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelecti
 local function rootItem(episode, saved)
     return inRoot(episode.root, saved)
 end
-local function hand(actor, primary)
-    if primary then return actor:getPrimaryHandItem() end
-    return actor:getSecondaryHandItem()
-end
-local function revision(actor, primary, both)
-    local intent=Toolkit.ActionQueueTidyIntent
-    if both then return intent.handRequestRevision(actor,true) end
-    if primary then return intent.handRequestRevision(actor,false) end
-    return intent.secondaryRequestRevision(actor)
-end
+local hand, revision = Preparation.hand, Preparation.handRevision
 local function worn(actor)
     local result,list={},actor:getWornItems()
     for index=0,list:size()-1 do
@@ -1120,7 +1111,7 @@ end
 -- can also move its incoming item from the other hand. Restore that grip only
 -- after the first cleanup has actually freed it.
 local function previousOtherHand(episode,member)
-    if not member.beforeOther or member.shared then return end
+    if not member.beforeOther or member.shared or member.otherRevision==nil then return end
     local primary=not member.primary
     local choice={kind='ISEquipWeaponAction',primary=primary,item=member.item,action=member.action}
     if hand(episode.actor,primary) or revision(episode.actor,primary,false)~=member.otherRevision
@@ -1198,7 +1189,7 @@ local function keepWorkTool(episode,member,parent,requested,item)
     local primary=not requested.primary
     local saved,stamp=member.beforeOther,member.otherRevision
     if primary==member.primary then saved,stamp=member.before,member.revision end
-    if not saved or same(item,saved) then return end
+    if stamp==nil or not saved or same(item,saved) then return end
     local other={kind=member.kind,primary=primary,item=saved,action=member.action}
     local function available()
         return pending() and Toolkit.ActionQueueSettlement.earned(effect) and not hand(actor,primary)

@@ -73,6 +73,12 @@ local function fixture(editor,method,options)
     local primary=f.tool(2101,'Base.Book',f.inventory)
     primary.class='Literature' -- Actual Java class of the native fixture baseline.
     local secondary=f.tool(2102,'Base.Pencil',f.inventory)
+    if options.shared then
+        primary=f.tool(2121,'Base.TestTwoHandItem',f.inventory)
+        primary.isRequiresEquippedBothHands=function()return true end
+        secondary=primary
+    end
+    if options.untrusted then e.ISInventoryPaneContextMenu.unequipItem=function()end end
     local rod=f.tool(2103,'Base.FishingRod',f.source)
     local kind=method=='changeLine'and(options.lineType or'Base.FishingLine')or method=='changeHook'and'Base.FishingHook'
         or options.food and'Base.Cheese'or'Base.Worm'
@@ -125,14 +131,17 @@ local function replacePriorSecondary(f)
     f.inventory:DoRemoveItem(prior)
     return f.tool(prior:getID(),prior:getFullType(),f.inventory)
 end
+local function advance(f,a)
+    f.start(a)
+    if a.Type=='ISQueueActionsAction'then a:update();assert(a.action.forced,'fishing cleanup blocked')end
+    if f.client and a.Type=='ISInventoryTransferAction'and not a.dontAdd then f.deliver(a)end
+    f.dispatch(a,'perform')
+end
 local function drive(f,untilAction)
     for index=1,70 do
         local a=f.queue.current
         if not a or a==untilAction then return end
-        f.start(a)
-        if a.Type=='ISQueueActionsAction'then a:update();assert(a.action.forced,'fishing cleanup blocked')end
-        if f.client and a.Type=='ISInventoryTransferAction'and not a.dontAdd then f.deliver(a)end
-        f.dispatch(a,'perform')
+        advance(f,a)
     end
     error('fishing restoration did not settle')
 end
@@ -361,6 +370,71 @@ for _,choice in ipairs({'rod','line'})do
     assert(f.rod.container==(choice=='rod'and f.inventory or f.source)
         and f.item.container==(choice=='line'and f.inventory or f.source),'explicit selected fishing identity returned early')
 end
+end
+
+local function startLineCleanup(editor)
+    local f=fixture(editor,'changeLine',{})
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then body=a end end
+    drive(f,assert(body))
+    advance(f,body)
+    advance(f,assert(f.queue.current))
+    local first=f.queue.current
+    assert(first.Type=='ISEquipWeaponAction'and first.item==f.primary,'expected primary cleanup first')
+    return f
+end
+
+-- A menu request can arrive while a different slot is being restored.
+-- Check before the manual equip runs, since its final state hides extra equips.
+for _,editor in ipairs({true,false})do
+    local f=startLineCleanup(editor)
+    local e,p=f.env,f.player
+    e.ISInventoryPaneContextMenu.OnSecondWeapon({f.item},0)
+    local manual=f.queue.queue[#f.queue.queue]
+    assert(manual.Type=='ISEquipWeaponAction'and manual.item==f.item)
+    drive(f,manual)
+    assert(f.queue.current==manual and p.primary==f.primary and f.item.container==f.inventory,
+        'fishing cleanup lost the manual line equip or independent primary')
+    assert(p.secondary~=f.secondary,'restored the old secondary after a newer menu request')
+    drive(f)
+    assert(p.secondary==f.item and f.rod.container==f.source,'manual line equip or rod return failed')
+end
+
+-- A physical update can also arrive without a local menu request.
+do
+    local f=startLineCleanup(true)
+    advance(f,f.queue.current)
+    local chosen=f.tool(2122,'Base.Pen',f.inventory)
+    f.player.secondary=chosen
+    drive(f)
+    assert(f.player.secondary==chosen and f.rod.container==f.source,
+        'fishing cleanup replaced a new secondary item or lost the rod return')
+end
+
+-- A single prior grip needs both slots, even for a secondary-only request.
+for _,requested in ipairs({false,true})do
+    local f=fixture(true,'changeLine',{shared=true})
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then body=a end end
+    drive(f,assert(body))
+    if requested then f.env.ISInventoryPaneContextMenu.OnSecondWeapon({f.item},0)end
+    drive(f)
+    if requested then
+        assert(f.player.primary==nil and f.player.secondary==f.item,'shared grip superseded a manual secondary')
+    else
+        assert(f.player.primary==f.primary and f.player.secondary==f.primary,'lost unchanged shared grip')
+    end
+    assert(f.rod.container==f.source,'shared grip blocked rod return')
+end
+
+-- Losing the observer before the menu opens is different from zero requests.
+do
+    local f=fixture(true,'changeLine',{untrusted=true})
+    assert(f.env.PZSurvivorToolkit.ActionQueueTidyIntent.primaryRequestRevision(f.player)==nil)
+    drive(f)
+    assert(f.player.primary==f.rod and f.player.secondary==f.rod,
+        'unavailable hand intent authorized an automatic hand change')
+    assert(f.item.container==f.source,'unavailable hand intent blocked an independent line return')
 end
 
 -- Native primary-hand events destroy the live fishing manager. Its own

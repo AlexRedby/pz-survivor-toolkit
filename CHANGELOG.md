@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.154
+
+- Fishing now rechecks your choice before restoring each hand. Choosing another item while the first hand is being restored no longer puts the old item back in the second hand. Fishing and world actions also skip automatic re-equipping when they cannot verify your choice.
+
 ### 0.2.153
 
 - Recheck queued world actions before sending borrowed items back to their bags. If a later action selects the same item while the game checks its bag, that item stays available without blocking other returns.

@@ -3,6 +3,20 @@
 local Toolkit=PZSurvivorToolkit
 local Preparation={}
 
+function Preparation.hand(actor,primary)
+    if primary then return actor:getPrimaryHandItem() end
+    return actor:getSecondaryHandItem()
+end
+
+-- A shared grip is superseded by either hand. Zero means no requests yet,
+-- while nil means the menu observer cannot prove the player's intent.
+function Preparation.handRevision(actor,primary,both)
+    local intent=Toolkit.ActionQueueTidyIntent
+    if both then return intent.handRequestRevision(actor,true) end
+    if primary then return intent.handRequestRevision(actor,false) end
+    return intent.secondaryRequestRevision(actor)
+end
+
 local function reference(item)
     return {item=item,id=item:getID(),kind=item:getFullType()}
 end

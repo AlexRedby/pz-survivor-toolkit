@@ -39,15 +39,7 @@ local function native(e,a)
     end
     return Toolkit.ActionQueuePolicy.matchesNative(a)
 end
-local function hand(actor,primary)
-    if primary then return actor:getPrimaryHandItem()end
-    return actor:getSecondaryHandItem()
-end
-local function revisions(e,primary)
-    local intent=Toolkit.ActionQueueTidyIntent
-    if primary then return intent.handRequestRevision(e.actor,false)end
-    return intent.secondaryRequestRevision(e.actor)
-end
+local hand, revision = Preparation.hand, Preparation.handRevision
 local function checkpoint(e)
     if e.before then return e.before end
     local hands=Toolkit.ActionQueueEquip.restorationHands(e.actor)or Toolkit.ActionQueueRestoration.passiveHands(e.actor,e.inventory)
@@ -153,8 +145,6 @@ local function restore(e,parent)
     local expectedPrimary,expectedSecondary=expected(e)
     -- Only the native outcome of this body can authorize restoring its slots.
     if p:getPrimaryHandItem()~=expectedPrimary or p:getSecondaryHandItem()~=expectedSecondary then return end
-    local primary,secondary=revisions(e,true)==e.primaryRevision,revisions(e,false)==e.secondaryRevision
-    if e.shared and not (primary and secondary)then primary,secondary=false,false end
     local function returns()
         if not paid(e)then return end
         for _,loan in ipairs(e.loans)do
@@ -162,31 +152,39 @@ local function restore(e,parent)
             if item and not p:isEquipped(item)and not pendingItem(e,item)then settlement.enqueueBorrowedReturn(loan.handle)end
         end
     end
-    local slots={{primary=true,allowed=primary},{primary=false,allowed=secondary}}
-    local cursor=0
-    local function step(owner)
-        cursor=cursor+1
-        local slot=slots[cursor]
-        if not slot then returns();return end
-        local isPrimary=slot.primary
-        local saved=e.before.secondary;if isPrimary then saved=e.before.primary end
-        local previous=root(e,saved)
+    local function step(owner,isPrimary)
+        -- The other slot may have acquired a new request during the first
+        -- equip. Only the original menu snapshot authorizes a restoration.
+        local saved,original=e.before.secondary,e.secondaryRevision
+        if isPrimary then saved,original=e.before.primary,e.primaryRevision end
+        if e.shared then original=e.bothRevision end
+        local chosenRevision=revision(p,isPrimary,e.shared)
         local current=hand(p,isPrimary)
-        local chosenRevision=revisions(e,isPrimary)
-        local release=not slot.allowed and current and (same(current,e.rod)or same(current,e.item))
-        if release then previous,saved=nil,false end
+        local previous=root(e,saved)
+        -- The primary equip can free the rod's other slot, but cannot
+        -- authorize replacing an unrelated item that appeared there.
+        local allowed=original~=nil and chosenRevision~=nil
+            and (isPrimary or not current or current==expectedSecondary)
+        if original~=chosenRevision then
+            -- A newer request can still need the temporary grip released.
+            allowed=allowed and current and (same(current,e.rod)or same(current,e.item))
+            previous,saved=nil,false
+        end
         local continuation
-        continuation=command(e,function()step(continuation)end)
+        continuation=command(e,function()
+            if isPrimary and not e.shared then step(continuation,false)else returns()end
+        end)
         ops.adopt(continuation,parent.toolkitQueueOperation)
         if not settlement.inheritCleanup(continuation,owner)then return end
         local normalize=isPrimary and previous and current==previous and p:getSecondaryHandItem()==previous and not e.shared
-        if (slot.allowed or release)and (not saved or previous)and (current~=previous or normalize)and not (e.shared and not isPrimary)then
+        if allowed and (not saved or previous)and (current~=previous or normalize)then
             local a=previous and ISEquipWeaponAction:new(p,previous,50,isPrimary,e.shared)
                 or current and ISUnequipAction:new(p,current,50)
             if a then
                 local function guard(row)
-                    return row==a and paid(e)and native(e,row)and revisions(e,isPrimary)==chosenRevision
-                        and (hand(p,isPrimary))==current
+                    return row==a and paid(e)and native(e,row)and revision(p,isPrimary,e.shared)==chosenRevision
+                        and hand(p,isPrimary)==current
+                        and (not e.shared or p:getSecondaryHandItem()==expectedSecondary)
                         and (not saved or root(e,saved)==previous)
                 end
                 ops.adopt(a,parent.toolkitQueueOperation)
@@ -203,7 +201,7 @@ local function restore(e,parent)
         end
         ISTimedActionQueue.add(continuation)
     end
-    step(parent)
+    step(parent,true)
 end
 function FishingReturn.ownsPreparation(e,a)
     return e~=nil and active==e and e.current==a and live(e)
@@ -302,7 +300,7 @@ local function run(e,callback,...)
             if paid(e)then
                 local primary,secondary=expected(e)
                 local endpoint=e.actor:getPrimaryHandItem()==primary and e.actor:getSecondaryHandItem()==secondary
-                local requested=revisions(e,true)~=e.primaryRevision or revisions(e,false)~=e.secondaryRevision
+                local requested=revision(e.actor,true,true)~=e.bothRevision
                 -- Native Host complete synchronizes metadata before its final
                 -- hand assignment. Keep this same cleanup pending until that
                 -- endpoint arrives; explicit player intent retains priority.
@@ -415,7 +413,8 @@ function FishingReturn.install()
                     if active or not enabled(actor)or not binding.current()then return callback(player,rod,item,...)end
                     local e={actor=actor,online=actor:getOnlineID(),inventory=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
                         method=method,binding=binding,rod=ref(rod),item=ref(item),loans={},handles={},seen={}}
-                    e.primaryRevision,e.secondaryRevision=revisions(e,true),revisions(e,false)
+                    e.primaryRevision,e.secondaryRevision=revision(actor,true),revision(actor,false)
+                    e.bothRevision=revision(actor,true,true)
                     local previous=using[actor]
                     if previous and previous.body==e.queue.current and e.queue.queue[2]==previous.cleanup
                         and previous.rod.id==e.rod.id and previous.rod.kind==e.rod.kind
