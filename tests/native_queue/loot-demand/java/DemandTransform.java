@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 import net.bytebuddy.jar.asm.*;
 
-/** Exact B42.22.2 method guards; unrelated class methods/advice remain untouched. */
+/** Exact B42.23.0 method guards; unrelated class methods/advice remain untouched. */
 public final class DemandTransform {
     public static final String PICKER="zombie/inventory/ItemPickerJava";
     public static final String LOADER="zombie/LoadGridsquarePerformanceWorkaround$ItemPicker";
@@ -24,8 +24,8 @@ public final class DemandTransform {
      * Current official-selected profile replaces none of these three native classes. */
     public static final Map<String,String> SOURCE_SHA256=Map.of(
         LOADER,"3784cb74fa346686e4cd2be20a3fbbc0a83cc65d1be3e8df6f270a24ccd1201d",
-        PICKER,"baaa48855c8289fd6758eedb2801c5bbc2837de9a1b6460eca72096cf6e3d8be",
-        CONTAINER,"19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3");
+        PICKER,"94567bc99e6359152e77f48b9958cd56ee58b1f311445662a524bc44f147019a",
+        CONTAINER,"b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409");
     private DemandTransform() {}
     public static String sha(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

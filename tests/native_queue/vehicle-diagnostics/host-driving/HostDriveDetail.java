@@ -140,9 +140,7 @@ public final class HostDriveDetail {
 
     @Patch(className="zombie.iso.fboRenderChunk.FBORenderCell", methodName="performRenderTiles", strictMatch=true)
     public static class DrawTiles {
-        @Patch.OnEnter public static void before(@Patch.Argument(0) zombie.iso.IsoCell.PerPlayerRender data,
-                @Patch.Argument(1) int view,
-                @Patch.Argument(2) long flags,
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int view, @Patch.Argument(1) long flags,
                 @Patch.Local("token") int token) {
             token = HostDriveStages.enter(22, null, 0);
         }

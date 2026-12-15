@@ -14,6 +14,7 @@ import se.krka.kahlua.converter.KahluaConverterManager;
 import se.krka.kahlua.integration.LuaCaller;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
 import se.krka.kahlua.vm.KahluaThread;
@@ -24,7 +25,7 @@ import zombie.Lua.LuaManager;
 /** Calls actual woven native methods, rather than invoking advice as a substitute for the engine. */
 public final class ProbeChecks {
     private static LuaClosure closure(String source, String name, KahluaTable env) throws Exception {
-        return LuaCompiler.loadis(new StringReader(source), name, env);
+        return LuaCompiler.loadis(new StringReader(source), name, env, new ChunkOrigin(name, "mods/" + name, "example"));
     }
     private static Event event(String name, LuaClosure... callbacks) {
         Event event = new Event(name, 0);
@@ -133,6 +134,7 @@ public final class ProbeChecks {
             check(event.trigger(env, caller, new Object[0]), "event return changed");
             Main.State state = Main.local.get();
             check(state.stats.get(callback).calls == 1 && state.depth == 0, "woven callback not measured once");
+            check("mods/probe-callback.lua".equals(state.stats.get(callback).file), "callback source path lost");
             check(state.stats.get(callback).nanos > 0 && state.stats.get(callback).max > 0, "missing inclusive timing");
             check(state.stats.get(callback).maxCompleted - state.stats.get(callback).maxStarted
                 == state.stats.get(callback).max, "maximum callback interval mismatch");

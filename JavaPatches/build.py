@@ -229,6 +229,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverPoseTest'] = 'CART_OBSERV
 CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverRenderTest'] = 'CART_OBSERVER_RENDER_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.CartCapabilityChecks'] = 'CART_CAPABILITY_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.DamnLibraryAnimationChecks'] = 'DAMN_LIBRARY_ANIMATION_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.PeekAViewRenderChecks'] = 'PEEK_A_VIEW_RENDER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.CutawaySouthEdgeChecks'] = 'CUTAWAY_SOUTH_EDGE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.HostLoaderChecks'] = 'HOST_LOADER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleStepPoseTest'] = 'VEHICLE_STEP_POSE_PASS'
@@ -520,7 +521,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.33',
+    'version': '0.2.43',
     'author': 'AlexRedby',
     'versionMin': '42.23',
     'versionMax': '42.23',

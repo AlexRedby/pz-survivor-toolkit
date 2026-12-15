@@ -85,7 +85,7 @@ def stage_probe(project, output, game, jdk, selection, locations, runtime, arm):
         version = mod / '42'
         (version / 'media/java').mkdir(parents=True)
         (version / 'mod.info').write_text('name=Disposable on-demand loot experiment\nid=' + MOD
-            + '\nversion=0.0.1\nversionMin=42.22\nversionMax=42.22\nrequire=\\ZombieBuddy\n'
+            + '\nversion=0.0.1\nversionMin=42.23\nversionMax=42.23\nrequire=\\ZombieBuddy\n'
             + 'ZBVersionMin=2.3.4\njavaPkgName=toolkit.lootdemandruntime\njavaJarFile=media/java/' + MOD + '.jar\n')
         with zipfile.ZipFile(version / 'media/java' / (MOD + '.jar'), 'w', zipfile.ZIP_DEFLATED) as jar:
             for path in sorted(build.rglob('*.class')):

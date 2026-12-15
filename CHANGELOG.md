@@ -53,10 +53,94 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.132
+### 0.2.151
 
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
 - Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
+
+### 0.2.150
+
+- Fishing, world actions, trough filling, firefighting and vehicle part work now share inventory checks for restoring gear. Single-player still requires the original item. Host can restore a matching replica only while it is in the main inventory.
+
+### 0.2.149
+
+- Lamp conversion, corpse burning and wreck removal now share checks for the selected items, their original containers and their equipment slots. Each action still confirms its own outcome before returning gear.
+
+### 0.2.148
+
+- Grouped item returns now use the same check for an active queue command before starting transfers. If the queue command stops adding actions during inspection, it can no longer start the transfers or consume the pending returns.
+
+### 0.2.147
+
+- Keep required cleanup with the operation that earned it. If a callback changes the active command or moves a child to another operation during inspection, that child can no longer inherit the return.
+
+### 0.2.146
+
+- Restore borrowed tools and prior grips on B42.23 after farming, construction, plumbing, animal care and vehicle work.
+- Restore automatic returns for lamp conversion, firefighting and corpse cleanup.
+- Prevent a second unequip after returning a fuel can at the pump. Keep the native release when automatic restoration is off.
+
+### 0.2.145
+
+- Share menu compatibility checks across world tool returns so a game update cannot leave chopping and cleanup using different menu versions.
+
+### 0.2.144
+
+- Restore queue support for dyeing, fishing, equipment upgrades, reloads and generators with the B42.23 inventory menus and CleanUI.
+- Restore borrowed tools and prior grips after chopping, clearing vegetation, cleaning, repairing and dismantling.
+- Return the hose and fuel cans after siphoning through either vehicle menu. Prevent a second unequip from clearing a restored hand.
+
+### 0.2.143
+
+- Restore feeding an animal held through a Host save and reload. The owner checks the same animal in both hands against the server on entry. Requires Toolkit Java Patches 0.2.39 on the client.
+
+### 0.2.142
+
+- Restore queue tracking for hand feeding, watering, shearing and collecting manure on B42.23. Keep the held animal and the selected food protected while feeding.
+
+### 0.2.141
+
+- Restore treatment and bandaging actions from the health panel, Mini Health Plus and the inventory menu on B42.23. Wait for the server to confirm supply use before returning items and continuing the queue.
+- Recognize the updated Better Containers inventory filter when looking up treatment supplies and campfire fuel.
+
+### 0.2.140
+
+- Restore automatic returns for items taken from bags with Better Containers on B42.23, including razors after grooming.
+- Recognize the B42.23 and CleanUI inventory menus when returning books, clothes and towels. Keep later manual equipment choices in effect during automatic returns.
+
+### 0.2.139
+
+- Restore queue checks for fitness equipment, shaving and haircut steps, and wringing clothes from a carried container on B42.23.
+- Let the game load the warehouse manifest service with its server scripts to avoid a missing-module warning at startup.
+
+### 0.2.138
+
+- Preserve the selected can and the remaining batch when siphoning fuel on B42.23. Keep an already equipped can in hand for single-can operations.
+- Load vehicle repair actions from their new location and restore queued inventory repairs for the B42.23 CleanUI menu.
+
+### 0.2.137
+
+- The queue now explains why feeding a carried animal is protected from edits. It checks the animal held in both hands and the selected food in the main inventory.
+
+### 0.2.136
+
+- The queue now explains why feeding and shearing can be protected from edits. The game can hold the animal in place as soon as the approach is queued.
+
+### 0.2.135
+
+- Keep leftover food and shears in the main inventory when another queued animal care action needs the same item. Returning it to a bag too early could cancel the next action.
+
+### 0.2.134
+
+- Farming and animal care now share the checks for picking up and equipping tools. Farming still tracks the exact item selected by the game and checks the remaining supply before returning it.
+
+### 0.2.133
+
+- Animal care, hutch cleaning, luring and butchering now share the checks that identify the selected item and its queued pickup and equip steps. Each action keeps its existing rules for earning a return.
+
+### 0.2.132
+
+- Block moving or cancelling a queued equipment request when its pickup records conflict. This prevents a cancelled request from leaving the item reserved and blocking a retry.
 
 ### 0.2.131
 
@@ -2313,11 +2397,63 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.43
+
+- The Windows driving trial uses the B42.23.0 xD3I release for VBO quad writes only. Control and Optimized follow the same selected mods. The fridge experiment stays off with the current selection.
+- Updated the diagnostic hooks for Lua callbacks, menu Host rendering and loot on B42.23.0. The historical 42.21 optimizer overlay stays isolated.
+- **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
+
+### 0.2.42
+
+- Restore vehicle inventory ordering in Host games on B42.23.0. Load the snapshot handlers before patch registration so clients receive the vehicle and its contents before later changes to items and fuel levels.
+
+### 0.2.41
+
+- Restore the B42.23 fuel pump correction. Completing a fill now deducts the last litres delivered to the can from the station.
+
+### 0.2.40
+
+- Re-enable the fast inventory transfer checks for verified containers and tiles on B42.23.0. The game still decides whether each transfer can proceed.
+
+### 0.2.39
+
+- Let Toolkit 0.2.143 register a carried animal under its current server ID on joining a Host game. Leave occupied IDs and replacements untouched.
+
+### 0.2.38
+
+- Restore the correct movement speed for remote zombies in B42.23.0.
+- Restore quick media restarts and synchronize switching off a radio carried in the main inventory.
+- Remove the separate player join snapshot. B42.23 sends roles and extra flags in the connection packet.
+- Remove the window property and fence fixes. The game now recognizes `WindowShape`, supplies the missing wooden fence metadata and checks sounds after loading tile definitions.
+
+### 0.2.37
+
+- Restore driver control after a collision handoff and vehicle diagnostics on B42.23.0. Restore door and hood animations for remote players and keep removed panels hidden when vehicles return to view with Vanilla Vehicles Animated.
+- Restore multiplayer cart movement and action synchronization, remote cart poses, wheel rendering, and animations when picking up or setting down carts.
+- Reject grouped transfers that exceed container capacity on Host. Keep client transfer timeouts stable when the game synchronizes its clock.
+- Route around barricaded doors again, including doors barricaded from the opposite side.
+
+### 0.2.36
+
+- Ignore late medical updates for a disconnected patient and reject treatment requests that can no longer reach that patient.
+- Restore crafting at registered workstations after an object on the same tile disappears. Leave unrelated objects alone when their network IDs conflict.
+- Restore checks for nearby objects, radio and TV controls, hand equipment and action ownership on B42.23. Ignore ambiguous hand state when another player object shares the same network ID.
+- Preserve the remaining uses of batteries and other drainable items during multiplayer updates. Retire the food packet reset patch now that B42.23 clears omitted values itself.
+
+### 0.2.35
+
+- Restore freshness updates for items beyond the first 50 in large collapsed food stacks with CleanUI 2.10.10 on B42.23.
+
+### 0.2.34
+
+- Restore action result checks for shearing, lighting fires and putting them out on B42.23.0.
+- Recognize the updated queue policy and validate equipment event callbacks with the current Lua runtime.
+
 ### 0.2.33
 
-- **Research:** The isolated driving trial can skip stretches of tiles already known to contain no refrigerators. It checks the client source and compiler input before applying the experiment. Workshop files and Host simulation stay unchanged.
-- **Research:** Restored the driving and loot diagnostics. The historical Windows optimizer profile is pinned to its reviewed 42.21 resources. The additional map-lot and rendering experiments still require qualification on 42.22.2.
-- **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
+- Port Lua compilation to B42.23.0 and preserve the source mod and filename when rewriting scripts, including access to the new mod storage.
+- Restore Host loading, action acknowledgements, equipment, animal trailer and stock basement patches for the reviewed game classes. Unverified patches stay disabled.
+- Restore TV & Radio ReInvented video paths and handle the removed rendering flag in Peek a View 3.0.0 without modifying Workshop files.
 
 ### 0.2.32
 

@@ -2,9 +2,7 @@
 
 ## Build 42.23 driving integration
 
-- [ ] Replay driving-benchmark onto verified upstream main and compare the combined result with both source trees, including component versions and changelog.
-- [ ] Check current native render and Host hooks, selected game and Workshop layers, Lua code and optimizer inputs against the installed game. Keep mismatched inputs disabled until verified.
-- [ ] Run affected checks and verify any adapted package for this build. Publish only driving-benchmark with an explicit lease after confirming the upstream heads.
+- [ ] Validate the full selected Host drive and packaged build against B42.23.0. Publish the checked research branch after rechecking upstream heads.
 
 ## Host driving diagnosis
 
@@ -15,7 +13,9 @@
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
-## Driving performance on 42.22.2
+## Driving performance on 42.23.0
+
+- [ ] Before enabling the old SP stage profiler on 42.23, verify the new FBORenderCell method boundaries, including performRenderTiles(int, long) and renderOneChunk without PerPlayerRender. Qualify the other stage inputs, the method guards, timings and refusal cases against a matching native profile. The archived 42.21 overlay is not a valid input.
 
 - [ ] On an isolated full-pack run, check wall cutaway visibility and frame times through town with the current renderer fix. Use this build as the common baseline for subsequent loot comparisons.
 
@@ -55,6 +55,12 @@
 - [ ] Qualify the creation-cache correction under naturally occurring auto asleep-display fallback before claiming that specific desktop state is reliable. The stale-cache cause also occurred during awake AeroSpace routing; owned post-routing GLFW observation now initializes the caches before Core reads them, with awake full-pack SP/menu Host and native/optimized bytecode regressions verified. Retain earlier rejected viewport snapshots. Do not change the user display/focus or weaken routing, ownership or viewport checks to manufacture this qualification; it does not block awake attribution.
 - [ ] Qualify illuminated tree/window scenes and transition captures for the unchanged extended profile. SP has fresh measured viewport evidence and clean lighting/cutaway observations, but dark trees and discrete stills limit visual coverage.
 - [ ] Qualify actual high-speed world arrival and handoff backlog for the native/extended combined candidate before adopting the extended profile into normal gameplay or claiming a performance improvement. Local walking, discrete cutaway snapshots and headless profile admission do not establish driving, transient visual quality or FPS improvement; retain all existing profile pins until a reviewed delta passes the combined check.
+
+## Build 42.23 compatibility
+
+- [ ] Trace intermittent `Player.isConsistent: player is not found` on guest rejoin in `vehicle-inventory/sync`. Identify the delayed packet processed before `ReceivePlayerConnect` and compare its player ID with the registered players. Recheck both clients with the selected mods.
+- [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
+- [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 
 ## Queue migration
 
