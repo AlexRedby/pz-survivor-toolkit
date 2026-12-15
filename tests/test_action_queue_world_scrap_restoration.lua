@@ -254,7 +254,7 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         for _,a in ipairs(q.queue)do if a.Type=='ISWearClothing'then observedWear=a end end
         assert(observedWear and observedWear.isValid~=e.ISWearClothing.isValid,'selected CleanUI per-instance validation was not exercised')
         local validation=observedWear.isValid
-        assert(e.getFirstLineOfClosure(validation)==3315
+        assert(e.getFirstLineOfClosure(validation)==3338
             and e.require('PZSurvivorToolkit/SourceProof').closure(validation,'ISInventoryPaneContextMenu.lua'),
             'CleanUI Wear validator must have the reviewed source role')
         assert(t.ActionQueueDefinitions.inspect(observedWear),

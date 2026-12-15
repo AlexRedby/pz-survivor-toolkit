@@ -14,8 +14,9 @@ Keep one owner for shared queue code and automatic restoration. Use the [existin
 
 # Next queue deliveries
 
-- [ ] Run `mod-tool-restoration/animal-feed-carried-seed` on an isolated menu Host with a stock pickup and a direct carrot. Require matching client and server identities and a graceful save before export.
-- [ ] Run `animal-feed-carried-reload` on that sealed Host world without supplying new items or repeating pickup. Compare both hands, embedded animal and food against the seed on both endpoints, then check native completion and the exact debit. Retain edit protection.
+- [ ] Resolve the stale client animal ID after loading a Host save. Trace the server identity to the exact animal held in both hands and reject changed hands, replacements and registry collisions before applying any correction.
+- [ ] Run `mod-tool-restoration/animal-feed-carried-seed` and `animal-feed-carried-reload` together after the fix. Require a verified Host save, the same holder, animal and carrot, correct live routing on both endpoints, native completion and the exact debit. Retain edit protection.
+- [ ] Restore the B42.23 world tool bindings for chopping and related returns. Verify the borrowed tool, original grips and independent queue tail in `test_action_queue_world_scrap_restoration` with stock and CleanUI menus.
 
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one non-depleting donor. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.

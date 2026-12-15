@@ -177,7 +177,7 @@ end
 local function qualifyWear(action)
     if action.Type~='ISWearClothing' or not wearScope or not wearClean or not wearWatch or not wearWatch()
         or wearOwner.wearItem~=wearWrapper or action.character~=wearScope.actor or action.item~=wearScope.item
-        or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua') or firstLine(action.isValid)~=3315
+        or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua') or firstLine(action.isValid)~=3338
         or not Toolkit.ActionQueueClothing.matchesWearBinding(action,action.isValid) or not wearWatch() then return end
     -- The exact selected wearItem synchronously read the verified native
     -- constructor's prototype validator, then created this sole delegate.
@@ -197,8 +197,8 @@ local function installWear()
     local callback=menu and menu.wearItem
     if not Proof.closure(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
     local line=firstLine(callback)
-    local clean=line==3293 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',1708080922)
-    local vanilla=line==2863 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3980587789)
+    local clean=line==3316 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
+    local vanilla=line==2882 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',2508918337)
     if not clean and not vanilla then return false end
     wearOwner,wearCallback,wearClean=menu,callback,clean
     wearWrapper=function(item,player,...)

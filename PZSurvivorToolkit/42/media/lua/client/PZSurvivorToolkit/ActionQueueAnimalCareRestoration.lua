@@ -286,7 +286,7 @@ end
 function Care.install()
     if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     if not ISWorldObjectContextMenu or not ISInventoryPaneContextMenu
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(ISWorldObjectContextMenu.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     if ISAddFluidFromItemAction and ISWorldObjectContextMenu.onAddFluidFromItem then

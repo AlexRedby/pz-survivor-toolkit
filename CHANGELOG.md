@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.142
+
+- Restore queue tracking for hand feeding, watering, shearing and collecting manure on B42.23. Keep the held animal and the selected food protected while feeding.
+
 ### 0.2.141
 
 - Restore treatment and bandaging actions from the health panel, Mini Health Plus and the inventory menu on B42.23. Wait for the server to confirm supply use before returning items and continuing the queue.
