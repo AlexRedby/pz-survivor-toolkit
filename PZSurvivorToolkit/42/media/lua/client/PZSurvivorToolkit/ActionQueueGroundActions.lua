@@ -2,6 +2,8 @@
 -- tool preparation enters the shared equipment/loan restoration pipeline.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local choose, classify = Preparation.choose, Preparation.classify
 local Ground = {}
 Toolkit.ActionQueueGroundActions = Ground
 local bindings = {}
@@ -11,27 +13,12 @@ local profiles = {
     onRemoveGroundCoverItemPickAxe = {'ISPickAxeGroundCoverItem', 2255455180, 'cover'},
     onRemoveGroundCoverItemHammerOrPickAxe = {'ISPickAxeGroundCoverItem', 2255455180, 'cover'},
 }
-local function choose(target, item)
-    if not item or not instanceof(item,'InventoryItem') then return false end
-    local saved=target.input
-    if saved then
-        return item:getID()==saved.id and item:getFullType()==saved.kind
-            and (isClient() or item==saved.item)
-    end
-    target.input={item=item,id=item:getID(),kind=item:getFullType()}
-    return true
+local function groundGrip(action)
+    return action.primary and action.twoHands
 end
 local function preparation(action,target)
-    local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
-    if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' then return end
-    if not choose(target,action.item) then return end
-    if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer~=target.inventory or not policy.isOrdinaryTransfer(action)
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif not action.primary or not action.twoHands or action.fromHotbar or action.alwaysTurnOn then return end
-    return 'gear'
+    if action.Type=='ISWalkToTimedActionF' then return end
+    return classify(action,target,groundGrip,choose)
 end
 local function matchesBody(action,target)
     if target.effect=='grave' then

@@ -36,6 +36,16 @@ local function matches(item,saved)
 end
 Preparation.matches=matches
 
+-- A menu, pickup, equip or body can reveal the tool first. Check eligibility
+-- only when choosing it: the native body may spend its last use.
+function Preparation.choose(target,item,eligible)
+    if not item or not instanceof(item,'InventoryItem') then return false end
+    if target.input then return matches(item,target.input) end
+    if eligible and not eligible(target,item) then return false end
+    target.input=reference(item)
+    return true
+end
+
 local function inRoot(inventory,saved)
     local item=saved and inventory:getItemById(saved.id)
     if matches(item,saved) and item:getContainer()==inventory then return item end

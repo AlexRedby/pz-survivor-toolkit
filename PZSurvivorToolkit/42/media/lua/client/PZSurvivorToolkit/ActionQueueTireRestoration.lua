@@ -2,28 +2,24 @@
 -- producer/body retain their pressure, duration and cancellation semantics.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local selectTool, classify, inRoot = Preparation.choose, Preparation.classify, Preparation.inRoot
 local Tire={}
 Toolkit.ActionQueueTireRestoration=Tire
 local installed
 
+local function isPump(_,item)
+    return item:getFullType()=='Base.TirePump'
+end
+
 local function choose(target,item)
-    if not item or item:getFullType()~='Base.TirePump' then return false end
-    if target.pump then return item:getID()==target.id and (isClient() or item==target.pump) end
-    target.pump=item
-    target.id=item:getID()
-    return true
+    return selectTool(target,item,isPump)
 end
 
 local function preparation(action,target)
-    if action.Type=='ISPathFindAction' or action.Type=='ISQueueActionsAction' then return 'ignore' end
-    if action.Type~='ISInventoryTransferAction' and action.Type~='ISEquipWeaponAction'
-        or not choose(target,action.item) then return end
-    if action.Type=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if action.destContainer~=target.actor:getInventory() or not policy.isOrdinaryTransfer(action)
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
-    elseif action.primary~=true or action.twoHands or action.fromHotbar or action.alwaysTurnOn then return end
-    return 'gear'
+    -- The stock tire menu approaches the vehicle with ISPathFindAction.
+    if action.Type=='ISWalkToTimedAction' or action.Type=='ISWalkToTimedActionF' then return end
+    return classify(action,target,nil,choose)
 end
 
 local function mounted(target)
@@ -44,10 +40,7 @@ local function matchesBody(action,target)
 end
 
 local function currentPump(target)
-    local root=target.actor:getInventory()
-    local item=target.id and root:getItemById(target.id)
-    if item and item:getFullType()=='Base.TirePump' and item:getContainer()==root
-        and (isClient() or item==target.pump) then return item end
+    return inRoot(target.actor:getInventory(),target.input)
 end
 
 local function observeStarted(action,target)
@@ -84,7 +77,8 @@ function Tire.install()
             or not Toolkit.Settings.automaticRestoration(actor) then return callback(actor,part,...) end
         local tire=part:getInventoryItem()
         if not tire then return callback(actor,part,...) end
-        local target={actor=actor,object=part,vehicle=part:getVehicle(),partId=part:getId(),tire=tire}
+        local target={actor=actor,inventory=actor:getInventory(),object=part,
+            vehicle=part:getVehicle(),partId=part:getId(),tire=tire}
         return scrap.tire(callback,actor,target,binding,actor,part,...)
     end
     menu.onInflateTire=wrapper

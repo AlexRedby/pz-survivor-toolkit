@@ -11,8 +11,8 @@ env.require = function(name)
     assert(name == 'PZSurvivorToolkit/SourceProof')
     return {}
 end
-local function classifier(name)
-    local path = root..'ActionQueue'..name..'Restoration.lua'
+local function classifier(name, module)
+    local path = root..'ActionQueue'..(module or name..'Restoration')..'.lua'
     local source
     if NativeReadText then
         source = NativeReadText(path)
@@ -68,3 +68,60 @@ end
 check('Lamp', 'driver', 'scrap', false)
 check('Corpse', 'starter', 'can', false)
 check('Wreck', 'torch', 'mask', true)
+
+-- Unlike paired inputs, these menus may first reveal the tool during pickup.
+-- A preceding action must never select it, even if it carries an item field.
+env.Events = {OnGameStart = {Add = function() end}}
+env.instanceof = function(value, class) return class == 'InventoryItem' and value.getID ~= nil end
+env.PZSurvivorToolkit.ActionQueuePolicy = {
+    isOrdinaryTransfer = function(a) return not a.custom end,
+    isCarriedContainer = function(source, actor) return source == actor.bag end,
+}
+local function carried(name, module, kind, twoHands)
+    local classify = classifier(name, module)
+    local bag, inventory = {}, {}
+    local actor = {bag = bag, getInventory = function() return inventory end}
+    local target = {actor = actor, inventory = inventory, effect = 'destroy', toolType = kind}
+    local function tool(id)
+        local value = item(id, kind, bag)
+        value.isBroken = function() return false end
+        value.getType = value.getFullType
+        value.isRequiresEquippedBothHands = function() return true end
+        return value
+    end
+    client = false
+    local walk = {Type = 'ISWalkToTimedActionF', item = tool(1)}
+    assert(not classify(walk, target), 'unrecognized approach accepted')
+    walk.Type = 'ISWalkToTimedAction'
+    assert((classify(walk, target) == 'ignore') == (name ~= 'Tire'))
+    local move = {Type = 'ISInventoryTransferAction', item = tool(2), srcContainer = bag, destContainer = inventory}
+    if name == 'Tire' then
+        local other = item(3, 'Base.Pencil', bag)
+        assert(not classify({Type = move.Type, item = other, srcContainer = bag, destContainer = inventory}, target),
+            'unrelated item claimed the pump pickup')
+    end
+    assert(classify(move, target) == 'gear', 'approach captured a different item')
+    move.srcContainer = {}
+    assert(not classify(move, target), 'foreign pickup accepted')
+    move.srcContainer, move.custom = bag, true
+    assert(not classify(move, target), 'custom transfer accepted')
+    local equip = {Type = 'ISEquipWeaponAction', item = move.item, primary = true, twoHands = twoHands}
+    assert(classify(equip, target) == 'gear')
+    if name == 'Construction' then
+        equip.item.isRequiresEquippedBothHands = function() return false end
+    else
+        equip.twoHands = not twoHands
+    end
+    assert(not classify(equip, target), 'unexpected grip accepted')
+    equip.twoHands = name == 'Ground'
+    assert(classify(equip, target) == 'gear')
+    equip.item = tool(2)
+    assert(not classify(equip, target), 'SP accepted a replacement between pickup and equip')
+    client = true
+    assert(classify(equip, target) == 'gear', 'Host rejected a replacement between pickup and equip')
+    equip.item = tool(3)
+    assert(not classify(equip, target), 'Host accepted a different item of the same type')
+end
+carried('Construction', 'Construction', 'Sledgehammer', true)
+carried('Ground', 'GroundActions', 'Shovel', true)
+carried('Tire', 'TireRestoration', 'Base.TirePump', false)

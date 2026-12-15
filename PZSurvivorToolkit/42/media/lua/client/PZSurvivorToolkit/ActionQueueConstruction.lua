@@ -2,6 +2,8 @@
 -- result releases the shared borrowed-tool/grip cleanup.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local selectTool, root, classify = Preparation.choose, Preparation.root, Preparation.classify
 local Construction={}
 Toolkit.ActionQueueConstruction=Construction
 local bindings={}
@@ -11,32 +13,24 @@ local profiles={onUnbarricade={'ISUnbarricadeAction','plank',53646505},
     onUnbarricadeMetalBar={'ISUnbarricadeAction','bar',53646505},
     onPlumbItem={'ISPlumbItem','plumb',717055295},
     create={'ISDestroyStuffAction','destroy',198526348}}
-local function choose(t,item)
-    if not item or not instanceof(item,'InventoryItem') then return false end
-    if t.tool then return item:getID()==t.id and item:getFullType()==t.kind and (isClient() or item==t.tool) end
+local function eligible(t,item)
     local effect=t.effect
     if effect=='plank' and (item:isBroken() or not item:hasTag(ItemTag.REMOVE_BARRICADE))
         or (effect=='metal' or effect=='bar') and (item:getType()~='BlowTorch' or item:getCurrentUses()<1)
         or effect=='destroy' and (item:isBroken() or item:getType()~=t.toolType)
         or effect=='plumb' and (item:isBroken() or item:getType()~='PipeWrench' and not item:hasTag(ItemTag.PIPE_WRENCH)) then return false end
-    t.tool,t.id,t.kind=item,item:getID(),item:getFullType()
     return true
 end
-local function root(t)
-    local item=t.id and t.inventory:getItemById(t.id)
-    if item and item:getID()==t.id and item:getFullType()==t.kind and item:getContainer()==t.inventory
-        and (isClient() or item==t.tool) then return item end
+local function choose(t,item)
+    return selectTool(t,item,eligible)
 end
-local function preparation(a,t)
-    if a.Type=='ISWalkToTimedAction' or a.Type=='ISPathFindAction' or a.Type=='ISQueueActionsAction' then return 'ignore' end
-    if a.Type~='ISInventoryTransferAction' and a.Type~='ISEquipWeaponAction' or not choose(t,a.item) then return end
-    if a.Type=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if a.destContainer~=t.inventory or not policy.isOrdinaryTransfer(a)
-            or not policy.isCarriedContainer(a.srcContainer,t.actor) then return end
-    elseif a.primary~=true or a.fromHotbar or a.alwaysTurnOn
-        or a.twoHands and (t.effect~='destroy' or not a.item:isRequiresEquippedBothHands()) then return end
-    return 'gear'
+local function constructionGrip(action,target)
+    return action.primary==true and (not action.twoHands
+        or target.effect=='destroy' and action.item:isRequiresEquippedBothHands())
+end
+local function preparation(action,target)
+    if action.Type=='ISWalkToTimedActionF' then return end
+    return classify(action,target,constructionGrip,choose)
 end
 local function matchesBody(a,t)
     if a.character~=t.actor then return false end

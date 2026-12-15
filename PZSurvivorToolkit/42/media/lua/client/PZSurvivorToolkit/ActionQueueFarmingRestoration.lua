@@ -4,7 +4,7 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local reference, matches = Preparation.reference, Preparation.matches
+local choose = Preparation.choose
 local root, classify = Preparation.root, Preparation.classify
 local Farming = {}
 Toolkit.ActionQueueFarmingRestoration = Farming
@@ -45,15 +45,6 @@ local function cropAt(square, authority)
     local class
     if authority then class = SFarmingSystem else class = CFarmingSystem end
     return class and class.instance and class.instance:getLuaObjectAt(square:getX(), square:getY(), square:getZ())
-end
-
--- Water and plot cursors can supply the item up front. Other menus may
--- first reveal it in a transfer, an equip, or the body itself.
-local function choose(target, item)
-    if not item or not instanceof(item,'InventoryItem') then return false end
-    if target.input then return matches(item,target.input) end
-    target.input=reference(item)
-    return true
 end
 
 local function farmingGrip(action, target)

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.151
+
+- Construction, ground work, farming and tire inflation now share checks that the tool equipped is the one selected for the job. Each action retains its own grip requirements and completion checks.
+
 ### 0.2.150
 
 - Fishing, world actions, trough filling, firefighting and vehicle part work now share inventory checks for restoring gear. Single-player still requires the original item. Host can restore a matching replica only while it is in the main inventory.
