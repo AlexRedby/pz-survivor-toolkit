@@ -5,6 +5,8 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Pending = require 'PZSurvivorToolkit/ActionQueuePendingCommands'
 local Floor = require 'PZSurvivorToolkit/ActionQueueFloorReturn'
 local Placement = require 'PZSurvivorToolkit/FloorRepairPlacement'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local fromSource, sameSelection = Preparation.fromSource, Preparation.sameSelection
 local Repair = {}
 local installed
 local menuFile = 'ISInventoryPaneContextMenu.lua'
@@ -39,7 +41,7 @@ local function totals(root, target)
 end
 
 local function sameTarget(item, target)
-    return item and item:getID() == target.id and item:getFullType() == target.kind
+    return sameSelection(item, target)
         and (isClient() or item == target.object)
 end
 
@@ -107,8 +109,9 @@ local function bindingFor(callback, current, class, target, fixedStorage)
     return binding
 end
 
-local function carried(actor, root, source, item, id, policy)
-    return source and item:getContainer()==source and source:getItemById(id)==item
+local function carried(actor, root, item, saved, policy)
+    local source=saved.source
+    return source and sameSelection(item,saved) and item:getContainer()==source and source:getItemById(saved.id)==item
         and not actor:isEquipped(item) and not item:getWorldItem()
         and (source==root or policy.isCarriedContainer(source,actor))
 end
@@ -120,32 +123,35 @@ local function deferRepair(actor, target, binding, scrap, helper, player)
     local donor=target.required:get(0)
     if not donor or donor==item or not instanceof(donor,'DrainableComboItem') then return false end
     local policy=Toolkit.ActionQueuePolicy
-    local source,donorSource=target.source,donor:getContainer()
-    local kind,id=donor:getFullType(),donor:getID()
+    local supply=fromSource(donor)
+    local kind,id=supply.kind,supply.id
     local dose=target.costs[kind]
     if not dose then return false end
-    return Pending.enqueue(queue, {toolkitWorldOperation='inventoryRepair',item=item}, function()
+    local function eligible()
         return binding.current() and Toolkit.ActionQueuePolicy==policy
-            and sameTarget(item,target) and item:getCondition()<item:getConditionMax()
-            and carried(actor,root,source,item,target.id,policy)
-            and donor:getFullType()==kind and donor:getCurrentUses()>dose
-            and carried(actor,root,donorSource,donor,id,policy)
-    end, function()
+            and item:getCondition()<item:getConditionMax() and donor:getCurrentUses()>dose
+            and carried(actor,root,item,target,policy) and carried(actor,root,donor,supply,policy)
+    end
+    local function resources()
         -- FixingManager chooses the root donor by full type at completion.
         local contract={knownInputs=true,items={[target.id]=true,[id]=true},itemTypes={[target.kind]=true,[kind]=true},
             targets={},dynamicInputs=target.costs,deferred=true,cancelWaiting=true,waitingOrder=true}
-        policy.addContainerResources(contract,source)
-        if donorSource~=source then policy.addContainerResources(contract,donorSource) end
+        policy.addContainerResources(contract,target.source)
+        if supply.source~=target.source then policy.addContainerResources(contract,supply.source) end
         return contract
-    end, function()
+    end
+    local function recipeMatches()
         local fixing=helper.getSafeFixing(item,target.fixingNum)
         if fixing~=target.fixing or fixing:getGlobalItem() or fixing:getFixers():get(target.fixerNum)~=target.fixer
             or target.fixer:getFixerName()~=kind or target.fixer:getNumberOfUse()~=dose
-            or fixing:countUses(actor,target.fixer,item)<dose then return end
+            or fixing:countUses(actor,target.fixer,item)<dose then return false end
         local required=fixing:getRequiredItems(actor,target.fixer,item)
-        if not required or required:size()~=1 or required:get(0)~=donor then return end
+        return required and required:size()==1 and required:get(0)==donor
+    end
+    local function run()
         scrap.inventoryRepair(binding.callback,actor,target,binding,item,player,target.fixingNum,target.fixerNum,nil)
-    end)
+    end
+    return Pending.enqueue(queue,{toolkitWorldOperation='inventoryRepair',item=item},eligible,resources,run,recipeMatches)
 end
 
 function Repair.install()

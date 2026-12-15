@@ -6,12 +6,12 @@ if not (NativeActionRoot and CleanUIRepairContextSource and CleanUIRepairActionS
  return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function fixture()
+local function fixture(client)
  local sources={
   ['TimedActions/ISFixAction']={mod='CleanUI',path='media/lua/shared/TimedActions/ISFixAction.lua',source=CleanUIRepairActionSource},
   ['CleanUI/CleanUI_FixingHelper']={mod='CleanUI',path='media/lua/shared/CleanUI/CleanUI_FixingHelper.lua',source=CleanUIRepairHelperSource},
  }
- local f=create(false,{carried=true,activeMods={CleanUI=true},cleanUIContextSource=CleanUIRepairContextSource,
+ local f=create(client==true,{carried=true,activeMods={CleanUI=true},cleanUIContextSource=CleanUIRepairContextSource,
   externalSources=sources,beforeQueueLoad=function(e,native,nativeFunction)
    e.require('TimedActions/ISFixAction');e.require('CleanUI/CleanUI_FixingHelper')
    native('shared/Vehicles/TimedActions/ISFixVehiclePartAction.lua');native('shared/TimedActions/ISCraftAction.lua')
@@ -88,8 +88,8 @@ end
 
 -- A valid expansion invokes the actual CleanUI producer exactly at the head,
 -- ahead of the independent reader, without performing its native repair.
-do
- local f,pending,head,tail,target,glue=fixture()
+for _,client in ipairs({false,true})do
+ local f,pending,head,tail,target,glue=fixture(client)
  local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
  reachCommand(f,pending,head,tail)
  local targetPickup,donorPickup,body
@@ -108,23 +108,55 @@ do
  assert(#q.queue==count,'used pending producer replayed its native expansion')
 end
 
+-- The recipe is queried at admission and again by the real CleanUI menu.
+-- Neither callback may put the old command's children into a new queue.
+for _,replaceAt in ipairs({1,2})do
+ local f,pending,head,tail,target,glue,fixing=fixture()
+ local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+ assert(t.ActionQueue.move(q,pending,tail))
+ f.remove(head);q:onCompleted(head);assert(q.current==pending)
+ local getRequired,calls,replacement=fixing.getRequiredItems,0
+ fixing.getRequiredItems=function(...)
+  calls=calls+1
+  if calls==replaceAt then
+   e.ISTimedActionQueue.queues[f.player]=nil
+   replacement=e.ISTimedActionQueue.getTimedActionQueue(f.player)
+  end
+  return getRequired(...)
+ end
+ f.start(pending)
+ assert(replacement and replacement~=q and #replacement.queue==0,
+  'old repair expanded into a replacement queue at recipe lookup '..replaceAt)
+ assert(q.queue[#q.queue]==tail and not pending._isAddingActions and pending.action.forced)
+ assert(target:getContainer()==f.source and glue:getContainer()==f.source)
+end
+
 -- Both the early eligibility lease and the final native recipe selection are
 -- rechecked at the real start. Empty expansion completes without clearing tail.
-for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','donor-reselected'})do
+for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','donor-reselected',
+ 'donor-id','depleted-during-selection','command-changed'})do
  local f,pending,head,tail,target,glue,fixing,recipes=fixture()
  local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
  assert(t.ActionQueue.move(q,pending,tail))
  if change=='donor-depleted'then glue.uses=1
  elseif change=='target-repaired'then target.condition=100
+ elseif change=='donor-id'then
+  -- The old inventory index still resolves the same object.
+  glue.getID=function()return 4199 end
+ elseif change=='depleted-during-selection'or change=='command-changed'then
+  fixing.getRequiredItems=function()
+   if change=='command-changed'then pending.item=glue else glue.uses=1 end
+   return f.list({glue})
+  end
  elseif change=='recipe-replaced'then
   local replacement={};for key,value in pairs(fixing)do replacement[key]=value end;recipes[1]=replacement
  elseif change=='donor-reselected'then
   local replacement=f.tool(4199,'Base.Glue',f.source)
   fixing.getRequiredItems=function()return f.list({replacement})end
  end
- if change=='donor-depleted'or change=='target-repaired'then
-  assert(t.ActionQueuePolicy.inspect(pending)==nil,'invalid eligibility retained a pending resource contract')
-  assert(not t.ActionQueuePolicy.evaluateMove(q,pending,tail,true).allowed,'invalid pending entry gained a move permission')
+ if change=='donor-depleted'or change=='target-repaired'or change=='donor-id'then
+  assert(t.ActionQueuePolicy.inspect(pending)==nil,'invalid eligibility retained a pending resource contract: '..change)
+  assert(not t.ActionQueuePolicy.evaluateMove(q,pending,tail,true).allowed,'invalid pending entry gained a move permission: '..change)
  end
  f.remove(head);q:onCompleted(head);assert(q.current==pending)
  f.start(pending)

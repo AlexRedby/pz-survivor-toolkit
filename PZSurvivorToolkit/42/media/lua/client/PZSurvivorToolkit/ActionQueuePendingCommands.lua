@@ -27,23 +27,29 @@ local function current(entry)
         and entry.current()
 end
 
-local function inspect(action)
-    local entry=entries[action]
-    if not entry or action.character~=entry.actor or action.addActionsFunction~=entry.start
-        or action.action or action.started or action._isAddingActions or action.onFailFunc
+local function matches(entry,action)
+    if action.character~=entry.actor or action.addActionsFunction~=entry.start or action.onFailFunc
         or action.additionalTest or action.additionalContext or action.retriggerLastAction or action.toolkitQueueLinked
-        or entry.queue.current==action or not entry.isCommand(action) then return end
-    for key,value in pairs(entry.fields) do if action[key]~=value then return end end
-    if current(entry) then return entry.inspect() end
+        or not entry.isCommand(action) then return false end
+    for key,value in pairs(entry.fields) do if action[key]~=value then return false end end
+    return true
 end
 
-function Pending.enqueue(queue, fields, eligible, resources, run)
+local function inspect(action)
+    local entry=entries[action]
+    if entry and not action.action and not action.started and not action._isAddingActions
+        and entry.queue.current~=action and matches(entry,action) and current(entry) then return entry.inspect() end
+end
+
+function Pending.enqueue(queue, fields, eligible, resources, run, ready)
     local source=sources[fields.toolkitWorldOperation]
     if not source or not Proof.closure(eligible,source) or not Proof.closure(resources,source)
-        or not Proof.closure(run,source) then return false end
+        or not Proof.closure(run,source) or ready~=nil and not Proof.closure(ready,source) then return false end
     local definitions,actor=Toolkit.ActionQueueDefinitions,queue.character
     local operations=Toolkit.ActionQueueOperations
     if not definitions or not actor or not operations.commandConstructionTrusted() then return false end
+    local expand=operations.performNativeContinuation
+    if not Proof.closure(expand,'ActionQueueOperations.lua') then return false end
     local entry={actor=actor,root=actor:getInventory(),queue=queue,operations=operations,isCommand=operations.isCommand,
         current=eligible,inspect=resources,fields=fields}
     if not current(entry) then return false end
@@ -60,7 +66,19 @@ function Pending.enqueue(queue, fields, eligible, resources, run)
         if player~=actor or not action or action~=queue.queue[1] or entries[action]~=entry
             or not action._isAddingActions or action.addActionsFunction~=entry.start then return end
         entries[action]=nil
-        if current(entry) then run() end
+        local token=action.toolkitQueueOperation
+        if not action.action or type(token)~='table' or token.toolkitCancelled or not matches(entry,action)
+            or operations.performNativeContinuation~=expand or ISTimedActionQueue.queues[actor]~=queue then return end
+        -- Keep the native insertion guard through the menu's own lookups.
+        -- A producer can lose the queue even after its last eligibility check.
+        expand(action,function()
+            if not current(entry) then return end
+            if ready and (not ready() or not current(entry)) then return end
+            if ISTimedActionQueue.queues[actor]==queue and queue.character==actor
+                and queue.current==action and queue.queue[1]==action and action._isAddingActions
+                and action.toolkitQueueOperation==token and not token.toolkitCancelled
+                and matches(entry,action) then run() end
+        end)
     end
     entry.start=start
     operations.run(function()

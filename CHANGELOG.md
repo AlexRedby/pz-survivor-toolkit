@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.161
+
+- Queued CleanUI repairs recheck the selected item and remaining supplies after looking up the recipe. If the action queue resets during setup, the old repair can no longer add transfers or repair actions to the new queue.
+
 ### 0.2.160
 
 - The queue editor now blocks moving or cancelling a pending equipment pickup if the item is missing from its operation record or a dependent action no longer matches the queue.
