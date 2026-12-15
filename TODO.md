@@ -1,5 +1,11 @@
 # Toolkit maintenance plan
 
+## Build 42.23 driving integration
+
+- [ ] Replay driving-benchmark onto verified upstream main and compare the combined result with both source trees, including component versions and changelog.
+- [ ] Check current native render and Host hooks, selected game and Workshop layers, Lua code and optimizer inputs against the installed game. Keep mismatched inputs disabled until verified.
+- [ ] Run affected checks and verify any adapted package for this build. Publish only driving-benchmark with an explicit lease after confirming the upstream heads.
+
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
