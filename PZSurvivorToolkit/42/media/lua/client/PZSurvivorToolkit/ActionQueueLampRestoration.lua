@@ -4,32 +4,12 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Lamp = {}
 local installed
 
-local function reference(item)
-    return {item=item, id=item:getID(), kind=item:getFullType(), source=item:getContainer()}
-end
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference, same = Preparation.fromSource, Preparation.matches
+local inRoot, classifyPair = Preparation.inRoot, Preparation.classifyPair
 
-local function same(item, expected)
-    return item and item:getID()==expected.id and item:getFullType()==expected.kind
-        and (isClient() or item==expected.item)
-end
-
-local function rootItem(target, expected)
-    local item=target.root:getItemById(expected.id)
-    if same(item,expected) and item:getContainer()==target.root then return item end
-end
-
-local function preparation(action,target)
-    if action.Type=='ISWalkToTimedAction' or action.Type=='ISPathFindAction'
-        or action.Type=='ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
-    local primary=same(action.item,target.driver)
-    local selected=primary and target.driver or same(action.item,target.scrap) and target.scrap
-    if not selected then return end
-    if action.Type=='ISInventoryTransferAction' then
-        if action.srcContainer==selected.source and action.destContainer==target.root then return 'gear' end
-    elseif action.Type=='ISEquipWeaponAction' and action.primary==(selected==target.driver)
-        and not action.twoHands and not action.fromHotbar and not action.alwaysTurnOn then
-        return 'gear'
-    end
+local function preparation(action, target)
+    return classifyPair(action, target.root, target.driver, target.scrap, 'secondary')
 end
 
 local function selectedLamp(target)
@@ -46,7 +26,7 @@ local function matchesBody(action,target)
 end
 
 local function funded(action,target)
-    local driver,scrap=rootItem(target,target.driver),rootItem(target,target.scrap)
+    local driver,scrap=inRoot(target.root,target.driver),inRoot(target.root,target.scrap)
     return matchesBody(action,target) and selectedLamp(target) and not target.object:getUseBattery()
         and driver and not driver:isBroken() and scrap and target.actor:getPrimaryHandItem()==driver
         and target.actor:getSecondaryHandItem()==scrap
@@ -63,7 +43,7 @@ end
 
 local function converted(action,target)
     return matchesBody(action,target) and selectedLamp(target) and target.object:getUseBattery()
-        and rootItem(target,target.driver) and not target.root:getItemWithIDRecursiv(target.scrap.id)
+        and inRoot(target.root,target.driver) and not target.root:getItemWithIDRecursiv(target.scrap.id)
         and not same(target.actor:getPrimaryHandItem(),target.scrap)
         and not same(target.actor:getSecondaryHandItem(),target.scrap)
 end

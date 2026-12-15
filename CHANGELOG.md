@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.149
+
+- Lamp conversion, corpse burning and wreck removal now share checks for the selected items, their original containers and their equipment slots. Each action still confirms its own outcome before returning gear.
+
 ### 0.2.148
 
 - Grouped item returns now use the same check for an active queue command before starting transfers. If the queue command stops adding actions during inspection, it can no longer start the transfers or consume the pending returns.

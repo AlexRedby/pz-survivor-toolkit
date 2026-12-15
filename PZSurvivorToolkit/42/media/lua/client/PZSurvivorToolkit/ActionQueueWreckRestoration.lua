@@ -6,19 +6,9 @@ local Wreck = {}
 local qualification
 local methods = {'new', 'isValid', 'start', 'serverStart', 'update', 'stop', 'perform', 'complete', 'getDuration', 'checkAddItem'}
 
-local function reference(item)
-    return {item = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer()}
-end
-
-local function same(item, expected)
-    return item and item:getID() == expected.id and item:getFullType() == expected.kind
-        and (isClient() or item == expected.item)
-end
-
-local function rootItem(target, expected)
-    local item = target.root:getItemById(expected.id)
-    if same(item, expected) and item:getContainer() == target.root then return item end
-end
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference, same = Preparation.fromSource, Preparation.matches
+local inRoot, classifyPair = Preparation.inRoot, Preparation.classifyPair
 
 local function torchPredicate(item)
     return item and (item:hasTag(ItemTag.BLOW_TORCH) or item:getType() == 'BlowTorch')
@@ -45,17 +35,7 @@ local function selectedVehicle(target)
 end
 
 local function preparation(action, target)
-    local kind = action.Type
-    if kind == 'ISWalkToTimedAction' or kind == 'ISPathFindAction'
-        or kind == 'ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
-    local torch = same(action.item, target.torch)
-    local selected = torch and target.torch or same(action.item, target.mask) and target.mask
-    if not selected then return end
-    if kind == 'ISInventoryTransferAction' then
-        if action.srcContainer == selected.source and action.destContainer == target.root then return 'gear' end
-    elseif torch and kind == 'ISEquipWeaponAction' and action.primary == true
-        and not action.twoHands and not action.fromHotbar and not action.alwaysTurnOn then return 'gear'
-    elseif not torch and kind == 'ISWearClothing' then return 'gear' end
+    return classifyPair(action, target.root, target.torch, target.mask, 'worn')
 end
 
 local function matchesBody(action, target)
@@ -67,7 +47,7 @@ end
 
 local function funded(action, target, admitting)
     if not matchesBody(action, target) or not selectedVehicle(target) then return end
-    local torch, mask = rootItem(target, target.torch), rootItem(target, target.mask)
+    local torch, mask = inRoot(target.root, target.torch), inRoot(target.root, target.mask)
     -- complete validates the current primary but debits serverStart's item.
     -- Require both to be the selected root item, including Host replicas.
     local pendingStart = admitting and action.item == nil and action.action == nil
@@ -94,7 +74,7 @@ local function observeCompleting(action, target, snapshot)
 end
 
 local function observedDebit(action, target, snapshot)
-    local torch = rootItem(target, target.torch)
+    local torch = inRoot(target.root, target.torch)
     if not matchesBody(action, target) or not same(action.item, target.torch) or not ordinaryTorch(torch) then return end
     local uses = snapshot.uses - torch:getCurrentUses()
     if uses < 1 or uses > 10 then return end

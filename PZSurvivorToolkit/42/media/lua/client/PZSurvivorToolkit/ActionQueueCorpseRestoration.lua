@@ -3,34 +3,12 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Corpse = {}
 local installed
 
-local function reference(item)
-    return {item = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer()}
-end
-
-local function same(item, expected)
-    return item and item:getID() == expected.id and item:getFullType() == expected.kind
-        and (isClient() or item == expected.item)
-end
-
-local function rootItem(target, expected)
-    local item = target.root:getItemById(expected.id)
-    if same(item, expected) and item:getContainer() == target.root then return item end
-end
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference, same = Preparation.fromSource, Preparation.matches
+local inRoot, classifyPair = Preparation.inRoot, Preparation.classifyPair
 
 local function preparation(action, target)
-    if action.Type == 'ISWalkToTimedAction' or action.Type == 'ISPathFindAction'
-        or action.Type == 'ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then
-        return 'ignore'
-    end
-    local primary = same(action.item, target.starter)
-    local selected = primary and target.starter or same(action.item, target.can) and target.can
-    if not selected then return end
-    if action.Type == 'ISInventoryTransferAction' then
-        if action.srcContainer == selected.source and action.destContainer == target.root then return 'gear' end
-    elseif action.Type == 'ISEquipWeaponAction' and action.primary == (selected == target.starter)
-        and not action.twoHands and not action.fromHotbar and not action.alwaysTurnOn then
-        return 'gear'
-    end
+    return classifyPair(action, target.root, target.starter, target.can, 'secondary')
 end
 
 local function loadedSquare(square)
@@ -59,7 +37,7 @@ end
 
 local function funded(action, target)
     if not matchesBody(action, target) or not selectedCorpse(target) then return end
-    local starter, can = rootItem(target, target.starter), rootItem(target, target.can)
+    local starter, can = inRoot(target.root, target.starter), inRoot(target.root, target.can)
     if not starter or starter:getReplaceOnDeplete() or not can or target.actor:getPrimaryHandItem() ~= starter
         or target.actor:getSecondaryHandItem() ~= can then return end
     local fluid, dose = can:getFluidContainer(), ZomboidGlobals.BurnCorpsePetrolAmount
@@ -83,7 +61,7 @@ end
 local function paidEffects(action, target, snapshot)
     if not matchesBody(action, target) or not loadedSquare(target.square)
         or not isClient() and not fireAt(target.square) then return false end
-    local can = rootItem(target, target.can)
+    local can = inRoot(target.root, target.can)
     local fluid = can and can:getFluidContainer()
     local after = fluid and fluid:getAmount()
     if not after or after >= snapshot.amount or math.abs(after - (snapshot.amount - snapshot.dose)) > 0.00001
@@ -95,7 +73,7 @@ local function paidEffects(action, target, snapshot)
             or same(target.actor:getPrimaryHandItem(), target.starter) then return false end
         snapshot.spent = target.starter
     else
-        local starter = rootItem(target, target.starter)
+        local starter = inRoot(target.root, target.starter)
         if not starter or starter:getCurrentUses() ~= expectedUses then return false end
     end
     return true

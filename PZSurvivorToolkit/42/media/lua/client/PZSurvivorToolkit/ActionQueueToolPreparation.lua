@@ -1,9 +1,19 @@
 -- WorldScrap owns the loan. Producers identify the input and grip while
 -- each native body still proves its own paid result.
+local Toolkit=PZSurvivorToolkit
 local Preparation={}
 
-function Preparation.reference(item)
+local function reference(item)
     return {item=item,id=item:getID(),kind=item:getFullType()}
+end
+
+Preparation.reference=reference
+
+-- These menus select both inputs before queuing either transfer.
+function Preparation.fromSource(item)
+    local saved=reference(item)
+    saved.source=item:getContainer()
+    return saved
 end
 
 -- A Host client can receive a new object for the same inventory item.
@@ -21,6 +31,25 @@ Preparation.inRoot=inRoot
 
 function Preparation.root(target)
     return inRoot(target.inventory,target.input)
+end
+
+-- Only the original bag can supply each selected item. The second input
+-- is either held in the secondary hand or worn, never interchangeable.
+function Preparation.classifyPair(action,inventory,primary,other,slot)
+    local kind=action.Type
+    if kind=='ISWalkToTimedAction' or kind=='ISPathFindAction'
+        or kind=='ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
+    local selected=matches(action.item,primary) and primary or matches(action.item,other) and other
+    if not selected then return end
+    if kind=='ISInventoryTransferAction' then
+        if action.srcContainer==selected.source and action.destContainer==inventory then return 'gear' end
+    elseif kind=='ISWearClothing' and selected==other and slot=='worn' then
+        return 'gear'
+    elseif kind=='ISEquipWeaponAction' and (selected==primary or slot=='secondary')
+        and action.primary==(selected==primary)
+        and not action.twoHands and not action.fromHotbar and not action.alwaysTurnOn then
+        return 'gear'
+    end
 end
 
 local function oneHand(action)

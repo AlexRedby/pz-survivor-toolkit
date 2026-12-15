@@ -153,7 +153,9 @@ class WreckRestorationTests(unittest.TestCase):
 local file=assert(io.open(arg[1]));local source=file:read('*a');file:close()
 local testChunk,replacements=source:gsub('return Wreck%s*$', 'return {resultVisible=resultVisible,paid=paid}', 1)
 assert(replacements==1)
-PZSurvivorToolkit={};require=function()return {}end
+PZSurvivorToolkit={}
+package.path=arg[2]..'/?.lua;'..package.path
+package.loaded['PZSurvivorToolkit/SourceProof']={}
 isClient=function()return true end
 getClassSimpleName=function()return 'DrainableComboItem'end
 ItemTag={REPLACE_PRIMARY='replace',WEARABLE='wearable'}
@@ -188,8 +190,11 @@ uses,amount=0,0
 assert(not proof.paid(action,target,before,'started'),'visible debit granted return before Done')
 assert(not proof.paid(action,target,before,'canceled'),'canceled receipt granted return')
 assert(proof.paid(action,target,before,'completed'),'full correlated debit and removal did not earn return')
+-- A stale inventory lookup alone cannot prove the selected tool is still in the root.
+function torch:getContainer()return nil end
+assert(not proof.paid(action,target,before,'completed'),'detached tool earned a return')
 """
-        result = subprocess.run(['luajit', '-', str(source)], input=script, capture_output=True, text=True)
+        result = subprocess.run(['luajit', '-', str(source), str(source.parent.parent)], input=script, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT unavailable')
