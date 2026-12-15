@@ -2392,6 +2392,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.42
+
+- Restore vehicle inventory ordering in Host games on B42.23.0. Load the snapshot handlers before patch registration so clients receive the vehicle and its contents before later changes to items and fuel levels.
+
 ### 0.2.41
 
 - Restore the B42.23 fuel pump correction. Completing a fill now deducts the last litres delivered to the can from the station.

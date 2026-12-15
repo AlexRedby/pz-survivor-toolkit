@@ -2,13 +2,17 @@ package net.alexredby.pztoolkitjavapatches
 
 import zombie.vehicles.*
 
+import java.lang.instrument.Instrumentation
 import java.nio.ByteBuffer
 import java.util.concurrent.locks.ReentrantLock
+import me.zed_0xff.zombie_buddy.Accessor
+import me.zed_0xff.zombie_buddy.Loader
 import me.zed_0xff.zombie_buddy.PatchEngine
 import net.alexredby.pztoolkitjavapatches.VehicleInventoryOrdering
 import net.alexredby.vehicleinventoryfixture.NativeTransport
 import org.joml.Quaternionf
 import sun.misc.Unsafe
+import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
 import zombie.core.raknet.RakNetPeerInterface
 import zombie.core.raknet.UdpConnection
@@ -16,15 +20,24 @@ import zombie.core.raknet.UdpEngine
 import zombie.inventory.InventoryItem
 import zombie.inventory.ItemContainer
 import zombie.iso.IsoCell
+import zombie.iso.IsoGridSquare
 import zombie.iso.IsoWorld
 import zombie.network.GameClient
 import zombie.network.GameServer
 import zombie.network.PacketTypes.PacketType
+import zombie.network.ServerMap
 import zombie.network.packets.INetworkPacket
 import zombie.network.packets.vehicle.VehicleFullUpdatePacket
 
 /** Real cached native packet, snapshot serializer and UdpConnection send path; fake wire only. */
 object VehicleInventoryOrderingChecks {
+    private class FixtureMap : ServerMap() {
+        lateinit var square: IsoGridSquare
+
+        override fun getGridSquare(x: Int, y: Int, z: Int): IsoGridSquare? =
+            if (x == 0 && y == 0 && z == 0) square else null
+    }
+
     data class Frame(
         val bytes: ByteArray,
         val reliability: Int,
@@ -83,7 +96,7 @@ object VehicleInventoryOrderingChecks {
     private fun connection(guid: Long): UdpConnection =
         UdpConnection(engine, guid, 0).also {
             it.setRole(zombie.characters.Role("fixture").apply {
-                addCapability(zombie.characters.Capability.AddItem)
+                addCapability(zombie.characters.Capability.EditItem)
             })
             set(it, UdpConnection::class.java, "fullyConnected", true)
             it.setRelevantPos(0, zombie.iso.Vector3(0f, 0f, 0f))
@@ -202,6 +215,17 @@ object VehicleInventoryOrderingChecks {
     @JvmStatic
     fun main(args: Array<String>) {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
+        // The stock packet control below loads the serializers and could mask a cold-start miss.
+        val agent = checkNotNull(Accessor.tryGet<Instrumentation>(Loader::class.java, "g_instrumentation", null))
+        val targets = setOf(
+            "zombie.network.fields.vehicle.VehicleAuthorization",
+            "zombie.network.fields.vehicle.VehiclePassengers",
+            "zombie.core.raknet.UdpEngine",
+        )
+        verify(agent.allLoadedClasses.none { it.name in targets }, "vehicle fixture already warm")
+        Main.main(emptyArray())
+        val missing = targets - agent.allLoadedClasses.map { it.name }.toSet()
+        verify(missing.isEmpty(), "vehicle hooks not prepared before patch registration: $missing")
         zombie.ZomboidFileSystem.instance.init()
         zombie.Lua.LuaManager.platform = se.krka.kahlua.j2se.J2SEPlatform()
         zombie.Lua.LuaManager.env = zombie.Lua.LuaManager.platform.newTable()
@@ -228,6 +252,12 @@ object VehicleInventoryOrderingChecks {
         GameServer.server = true
         GameClient.client = false
         IsoWorld.instance.currentCell = unsafe.allocateInstance(IsoCell::class.java) as IsoCell
+        // B42.23 resolves a vehicle's square through the cell when writing ContainerID.
+        val square = unsafe.allocateInstance(IsoGridSquare::class.java) as IsoGridSquare
+        ServerMap.instance = (unsafe.allocateInstance(FixtureMap::class.java) as FixtureMap).also {
+            it.square = square
+        }
+        zombie.characters.IsoPlayer.numPlayers = 0 // No local chunk maps in the headless client.
         VehicleManager.instance = VehicleManager()
         connection = connection(421)
         car = vehicle()
@@ -311,14 +341,35 @@ object VehicleInventoryOrderingChecks {
         val beforeRelay = frames.size
         val relay = zombie.network.packets.RemoveInventoryItemFromContainerPacket()
         relay.setData(container, added)
-        val role = origin.getRole()
-        origin.setRole(zombie.characters.Role("denied fixture"))
-        relay.processServer(PacketType.RemoveInventoryItemFromContainer, origin)
-        verify(frames.size == beforeRelay && container.items.contains(added),
-            "native capability rejection mutated inventory or relayed a packet")
-        origin.setRole(role)
-        relay.processServer(PacketType.RemoveInventoryItemFromContainer, origin)
-        val relayed = frames.drop(beforeRelay)
+        // B42.23 checks EditItem in the dispatcher, before processServer.
+        val payload = ByteBuffer.allocate(1024)
+        relay.write(ByteBufferWriter(payload))
+        payload.flip()
+        fun receive(sender: UdpConnection) =
+            PacketType.RemoveInventoryItemFromContainer.onServerPacket(
+                ByteBufferReader(payload.duplicate()), sender, System.currentTimeMillis()
+            )
+        // A rejected sender is kicked. Keep its JNI address lookup and disconnect off the fake wire.
+        val denied = object : UdpConnection(engine, 429, 0) {
+            var disconnected = false
+            override fun getDescription() = "denied fixture"
+            override fun forceDisconnect(reason: String) {
+                disconnected = true
+            }
+        }
+        denied.setRole(zombie.characters.Role("denied fixture"))
+        set(denied, UdpConnection::class.java, "fullyConnected", true)
+        receive(denied)
+        val reply = frames.drop(beforeRelay).singleOrNull()
+        verify(
+            denied.disconnected && container.items.contains(added) &&
+                reply?.type == PacketType.Kicked && reply.guid == denied.getConnectedGUID(),
+            "expected rejection without removal or relay: disconnected=" + denied.disconnected +
+                " item=" + container.items.contains(added) + " frames=" + frames.drop(beforeRelay),
+        )
+        val beforeRemoval = frames.size
+        receive(origin)
+        val relayed = frames.drop(beforeRemoval)
         verify(
             relayed.map { it.guid }.toSet() == setOf(421L, 422L) &&
                 relayed.all { it.channel.toInt() == 0 },
@@ -368,10 +419,6 @@ object VehicleInventoryOrderingChecks {
         )
         // Nested bags in a vehicle have the same full-snapshot dependency; player/world bags do
         // not.
-        val square =
-            unsafe.allocateInstance(zombie.iso.IsoGridSquare::class.java)
-                as zombie.iso.IsoGridSquare
-        car.square = square
         rootPlayer.square = square
         fun bag(id: Int) =
             zombie.inventory.types.InventoryContainer("Base", "Bag", "Bag", "Bag").apply {
@@ -436,7 +483,6 @@ object VehicleInventoryOrderingChecks {
                 "player/world nested bag route changed",
             )
         }
-        car.square = null
         // Failed wire submission does not release inventory deltas.
         val failed = connection(423)
         wireResult = 0
@@ -541,7 +587,7 @@ object VehicleInventoryOrderingChecks {
         )
         coalesced(reason = "connection timestamp reuse retained barrier")
         full()
-        VehicleInventoryOrdering.disconnected(connection.getConnectedGUID())
+        engine.removeConnection(connection.getConnectedGUID())
         coalesced(reason = "disconnect retained barrier")
         full()
         VehicleManager.instance.unregisterVehicle(car)

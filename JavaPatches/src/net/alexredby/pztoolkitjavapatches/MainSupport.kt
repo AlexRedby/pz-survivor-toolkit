@@ -409,6 +409,7 @@ internal object MainSupport {
         BasementHallKey.prepare()
         MannequinZoneData.prepare()
         BarricadedDoorPaths.prepare()
+        VehicleInventoryOrdering.prepare()
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
         val hostLoader = HostLoader.install()
@@ -427,6 +428,7 @@ internal object MainSupport {
                 Main.VEHICLE_SUPPORTED +
                 ", vehicleOwnership=" +
                 Main.VEHICLE_OWNERSHIP_SUPPORTED +
+                ", vehicleInventoryOrdering=" + VehicleInventoryOrdering.SUPPORTED +
                 ", vvaDoorDelta=" +
                 VehicleDoorDeltaAnimationLogic.SUPPORTED +
                 ", vehicle-part-adoption=" + VehiclePartAdoptionLogic.SUPPORTED +

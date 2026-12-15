@@ -26,43 +26,43 @@ object VehicleInventoryOrdering {
     val SUPPORTED =
         arrayOf(
                 "network/packets/INetworkPacket" to
-                    "379d43baf329ab04ee27c390b72f19906007a0f296c6932028966e9f8cd00a71",
+                    "af36db0879cbb5baefa20e83e9588ea37ce22398f1da601da565621902935fee",
                 "network/packets/vehicle/VehicleFullUpdatePacket" to
-                    "273cd0debd5c5b8373643631a653a723246ae0a2e9a0415c2c63013923ba0d0a",
+                    "9ad0429ec2a2706e7816942f85b410587c8256782175cd22725179c0bbb2df62",
                 "network/packets/AddInventoryItemToContainerPacket" to
-                    "be172c878be965b2541b0617ffdd5ed0b16a428404912dd739c7a436de68d9f6",
+                    "8504c7054d10c39c125bc8318daa13bba7313f8052c6b577a63049b77a5aa105",
                 "network/packets/RemoveInventoryItemFromContainerPacket" to
-                    "8be205de3b421010aca57e460d4908be57ae2872b4b6714d1094e01b64fe6b08",
+                    "8ada34b5a01230daedf61bfe5db725e6705acd1ea3d4f325b6d3409d86cd10e7",
                 "core/raknet/UdpConnection" to
-                    "9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622",
+                    "7ba6e858dae572c91d23b1ce9c2825ff8c155e95115650734782771ae756b097",
                 "core/raknet/RakNetPeerInterface" to
-                    "4911885c02c5216e5f7831d3834e3074ef56816dafa1310dca55b15e2a745ed4",
+                    "07a42bd73c712f7518e3688c164b14f16b7bfe4ba75e146a5e80b2ba0a7a7752",
                 "core/raknet/UdpEngine" to
                     "0d77da28ee1dda94f9961b09c7d33acb4ad3b19187e37288d5eee0bb2700d0a7",
                 "vehicles/VehicleManager" to
                     "7416822e234e27d6bfea815bc84d5abdb386c6671ee26b42c00f1642c481f7e3",
                 "vehicles/BaseVehicle" to
-                    "354b166db919f8de692a5327b7afd01fefdbfb8021f0c99e2b2b44a3fe606de3",
+                    "d26e15d4a0be400591b6b3de6b35f91fe10ce68fb48bd2000a73d7cd122fdb6e",
                 "network/fields/ContainerID" to
-                    "3123bde915f47f58fa81fb0f49fc1768efcb4db45749fe0d97c4c52dbc731bc0",
+                    "21edc11b5d82ee4e6e88c5ccdfd8ec5471390879dba71e0c9abec00cf65347d7",
                 "network/fields/vehicle/VehicleAuthorization" to
                     "000ce5a3112736ec1479a1b65a15ec8598acd997ae6974da1b1aecc57ac4bdd7",
                 "network/fields/vehicle/VehiclePassengers" to
                     "d94511f6446f018aa3166d51eb721309b88cc54e2b21a640bc319bc042674abb",
                 "network/PacketTypes\$PacketType" to
-                    "fe3411ff586ab5cb1c051be844e99fd58b8411712115d44411b46625d70a4116",
+                    "c1de02024a0266cc138d88bf09af11adc441f7f02140200505328272c988551a",
                 "inventory/ItemContainer" to
-                    "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
+                    "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409",
                 "inventory/types/InventoryContainer" to
-                    "891cb2f37a7d13de869edf05909de493a55ef90aa8665368b36bff7fa6b2555e",
+                    "6f3bf14033569202506c7707ccdbe24bf6010136b75d28ae36381e79b9922555",
                 "inventory/InventoryItem" to
-                    "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
+                    "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
                 "vehicles/VehiclePart" to
                     "27febf9f1cbc8c057bf34e400c743f1e19e70638f6553b45f0140d086e329311",
                 "vehicles/VehicleIDMap" to
                     "1c803a637228321fb84251664cdd170fa42cd9a9ed53be65392144b5f6824170",
                 "vehicles/BaseVehicle\$ServerVehicleState" to
-                    "da643712adc463060d93aeb92ed10dc249a597e02ae3cd7629e48be6bd43d91c",
+                    "47568e69640d004e2745b4434cea812b48c27365ce8ea0621ef232d1f2694b86",
                 "core/network/ByteBufferReader" to
                     "1c2731f2a49b57d2ad895069d499705f8492e3cb6ac275a8f1163b4940e370ff",
                 "core/network/ByteBufferWriter" to
@@ -71,6 +71,16 @@ object VehicleInventoryOrdering {
                     "beb8f224ef49c5912ec86f8ea710991148df43a60d81bf4191ccf5ab4bb325e4",
             )
             .all { (name, hash) -> BytecodeSupport.supports("zombie/$name.class", hash) }
+
+    fun prepare() {
+        if (!SUPPORTED) return
+        // A recursive load during another ZombieBuddy transformation skips the field writers.
+        // Without their completion markers every full snapshot looks like a failed send.
+        val loader = VehicleInventoryOrdering::class.java.classLoader
+        Class.forName("zombie.network.fields.vehicle.VehicleAuthorization", false, loader)
+        Class.forName("zombie.network.fields.vehicle.VehiclePassengers", false, loader)
+        Class.forName("zombie.core.raknet.UdpEngine", false, loader)
+    }
 
     private class Delivery(
         val id: Short,

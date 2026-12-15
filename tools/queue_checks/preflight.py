@@ -59,6 +59,9 @@ class ClientPreflight:
                 or config['setup_timeout_seconds'] != setup_timeout(selection)):
             raise ValueError('Prepared client preflight barrier is missing or invalid; prepare a fresh snapshot')
         self.token, self.roles = config['token'], config['roles']
+        self.selection = selection
+        self.adapter = adapters.get(selection.get('suite'))
+        self.rejoin_markers = getattr(self.adapter, 'PREFLIGHT_REJOIN', {})
         self.setup_released, self.released = False, False
         self.clock = clock or time.monotonic
         self.setup_timeout_seconds = config['setup_timeout_seconds']
@@ -98,8 +101,22 @@ class ClientPreflight:
         # a successful receipt or fixture completion in the same log snapshot.
         for role in self.roles:
             complete = logs.get(role, '').rsplit('\n', 1)[0].splitlines() if '\n' in logs.get(role, '') else []
+            markers = self.rejoin_markers.get(role)
+            exited = False
+            rejoin = None
             for number, raw in enumerate(complete, 1):
                 line = LUA_LOG.sub('', STAMP.sub('', raw))
+                # An explicit menu reconnect reloads Lua in the same process. Keep the original
+                # barrier and gameplay deadline, and validate the new receipts separately.
+                if markers and line in markers:
+                    if (not self.released or role not in setup or role not in started
+                            or rejoin is not None or line != (markers[1] if exited else markers[0])):
+                        fail(execution, 'preflight-protocol', role, 'preflight', 'Unexpected fixture reconnect', line=number)
+                    if exited:
+                        rejoin = {}
+                        execution['preflight'].setdefault('rejoin', {})[role] = rejoin
+                    exited = True
+                    continue
                 if not line.startswith(PREFIX):
                     # Historical release preflight failures remain fatal even
                     # if a fixture prints completion later in the same dispatch.
@@ -119,9 +136,19 @@ class ClientPreflight:
                         fail(execution, 'preflight-protocol', role, 'preflight', 'Invalid client preflight failure', line=number)
                     fail(execution, 'client-preflight' if row['phase'] == 'preflight' else 'fixture-setup', role,
                          row['phase'], row['reason'], line=number)
+                if row['event'] == 'setup-started' and (
+                        'paused' not in row or row['paused'] is not None and type(row['paused']) is not bool):
+                    fail(execution, 'preflight-protocol', role, 'fixture-setup', 'Invalid fixture setup-started receipt', line=number)
+                if rejoin is not None:
+                    sequence = ('ready', 'setup-started', 'setup-ready')
+                    if len(rejoin) == len(sequence) or row['event'] != sequence[len(rejoin)]:
+                        fail(execution, 'preflight-protocol', role, 'preflight', 'Invalid reconnect receipt order', line=number)
+                    rejoin[row['event']] = {'line': number}
+                    if row['event'] == 'setup-started':
+                        rejoin[row['event']]['paused'] = row['paused']
+                    continue
                 if row['event'] == 'setup-started':
-                    if (role not in ready or not self.setup_released or role in started
-                            or 'paused' not in row or row['paused'] is not None and type(row['paused']) is not bool):
+                    if role not in ready or not self.setup_released or role in started:
                         fail(execution, 'preflight-protocol', role, 'fixture-setup', 'Invalid fixture setup-started receipt', line=number)
                     started[role] = {'line': number, 'paused': row['paused']}
                 elif row['event'] == 'setup-ready':
@@ -130,6 +157,9 @@ class ClientPreflight:
                     setup[role] = {'line': number}
                 else:
                     ready[role] = {'line': number}
+            if (markers and (rejoin is None or 'setup-ready' not in rejoin)
+                    and self.adapter.complete(self.selection, role, logs.get(role, ''))):
+                fail(execution, 'preflight-protocol', role, 'fixture-setup', 'Incomplete guest reconnect')
         if release:
             self.check_deadline(execution, logs, ready)
         if release and not self.setup_released and len(ready) == len(self.roles):

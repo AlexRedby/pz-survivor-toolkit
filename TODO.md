@@ -2,7 +2,7 @@
 
 ## Build 42.23 compatibility
 
-- [ ] Trace `sendItemsToContainer: invalid vehicle id` at Host startup in `vehicle-fuel-restoration`. With the selected mods it occurs before the first `LAYOUT`, while `ContainerID.findObject` cannot resolve a vehicle. Compare the packet's vehicle ID and arrival with registration of the car spawned by `QueueVehicleServiceLayout`. Require a clean run of `siphon-context-bag`, `siphon-context-bag-editor-off` and `take-all-bag` together.
+- [ ] Trace intermittent `Player.isConsistent: player is not found` on guest rejoin in `vehicle-inventory/sync`. Identify the delayed packet processed before `ReceivePlayerConnect` and compare its player ID with the registered players. Recheck both clients with the selected mods.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 

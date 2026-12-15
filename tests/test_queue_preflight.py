@@ -137,6 +137,39 @@ class ClientPreflightTests(unittest.TestCase):
                 self.monitor.check(dict(logs, client1=logs['client1'] +
                                        self.receipt('client1', 'setup-started', paused=paused)), self.execution)
 
+    def test_vehicle_guest_restarts_setup_only_after_native_menu_reconnect(self):
+        monitor = ClientPreflight(self.root, self.runtime, dict(self.selection, suite='vehicle-inventory'))
+        logs = {role: self.receipt(role) for role in self.roles}
+        monitor.check(logs, {})
+        guest = 'client2'
+        def setup(role):
+            return self.receipt(role, 'setup-started', paused=False) + self.receipt(role, 'setup-ready')
+        for role in self.roles:
+            logs[role] += setup(role)
+        self.assertTrue(monitor.check(logs, self.execution))
+        released_at = monitor.gameplay_at
+        leaving = '[VEHICLE_INVENTORY] NATIVE_EXIT client2\n'
+        joining = '[VEHICLE_INVENTORY] NATIVE_RECONNECT client2\n'
+        restart = self.receipt(guest) + setup(guest)
+        for extra in (restart, joining + restart, leaving + joining + setup(guest),
+                      leaving + joining + restart * 2, leaving + joining + restart.replace(self.token, 'b' * 32)):
+            with self.subTest(extra=extra), self.assertRaises(RuntimeError):
+                monitor.check(dict(logs, client2=logs[guest] + extra), {})
+        with self.assertRaises(RuntimeError):
+            monitor.check(dict(logs, client1=logs['client1'] + leaving + joining + self.receipt('client1') + setup('client1')), {})
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete guest reconnect'):
+            monitor.check(dict(logs, client2=logs[guest] + leaving + joining + self.receipt(guest)
+                               + '[VEHICLE_INVENTORY] COMPLETE client2\n'), {})
+        logs[guest] += leaving + joining + restart + '[VEHICLE_INVENTORY] COMPLETE client2\n'
+        self.assertTrue(monitor.check(logs, self.execution))
+        self.assertEqual(monitor.gameplay_at, released_at)
+        evidence = self.execution['preflight']
+        self.assertEqual(evidence['setup_started'][guest]['line'], 2)
+        self.assertEqual(evidence['rejoin'][guest]['setup-ready']['line'], 8)
+        logs[guest] += self.receipt(guest, 'failed', phase='fixture-setup', reason='lost actor')
+        with self.assertRaisesRegex(RuntimeError, 'lost actor'):
+            monitor.check(logs, {})
+
     def test_setup_failure_blocks_case_grant_for_every_peer(self):
         logs = {role: self.receipt(role) for role in self.roles}
         self.monitor.check(logs, self.execution)

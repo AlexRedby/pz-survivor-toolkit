@@ -9,6 +9,7 @@ import zipfile
 
 SUITE='vehicle-inventory'
 MARKER='[VEHICLE_INVENTORY] '
+PREFLIGHT_REJOIN = {'client2': (MARKER + 'NATIVE_EXIT client2', MARKER + 'NATIVE_RECONNECT client2')}
 PHASES=['initial','late-add','late-remove','nested-add','nested-remove','native-take','native-return','replacement','rejoined','post-rejoin-add','post-rejoin-remove']
 
 
