@@ -1,6 +1,6 @@
 # Native LoadGridsquare callback census
 
-This is a test-only fixture for B42.21 and ZombieBuddy 2.3.4+. It observes the
+This is a test-only fixture for B42.23 and ZombieBuddy 2.3.4+. It observes the
 original `Event.trigger` and `LuaCaller.protectedCallVoid` methods with advice;
 it never replaces a callback or changes their return/error behavior. It measures
 only direct Lua handlers of `LoadGridsquare`: calls, inclusive nanoseconds and
@@ -70,7 +70,7 @@ Before enabling, both builder and runtime check these exact native class bytes:
 
 | Resource | SHA-256 |
 | --- | --- |
-| `zombie/Lua/Event.class` | `cf4b0ba953b8f965fbcacb73ebb5d1a173dc3ed140656e15b90ad932eff0e952` |
+| `zombie/Lua/Event.class` | `09f43a09cd5b1c430057ed833cf19fcab1efe19e1432d38733e0f1dcf9e3b286` |
 | `se/krka/kahlua/integration/LuaCaller.class` | `0443930027e8f312ae9cb192c628f4b6c10743204597c508f8693cfd7bd79d0b` |
 
 These resource guards do not establish compatibility with other in-memory

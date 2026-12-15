@@ -123,7 +123,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                     continue
                 archive.write(source, source.relative_to(classes).as_posix())
         (mod / 'mod.info').write_text('name=Disposable Host driving capture\nid=HostDrivingFixture\n'
-            'versionMin=42.22\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.hostdrivefixture\n'
+            'versionMin=42.23\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.hostdrivefixture\n'
             'javaJarFile=media/java/HostDrivingFixture.jar\n')
         settings.setdefault('env', {}).update({k: str(v) for k, v in environment(selection, role, cache).items()})
     runtime.setdefault('fixture', {}).update(mods=['HostDrivingFixture'],

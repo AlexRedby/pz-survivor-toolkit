@@ -1,8 +1,8 @@
 name=Driving trial observations
 id=PZDrivingOptimizerBridge
 version=0.1.0
-versionMin=42.22
-versionMax=42.22
+versionMin=42.23
+versionMax=42.23
 require=\ZombieBuddy
 javaJarFile=media/java/PZDrivingOptimizerBridge.jar
 javaPkgName=net.alexredby.optimizertrial

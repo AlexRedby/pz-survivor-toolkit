@@ -23,21 +23,10 @@ class CurrentTrialTests(unittest.TestCase):
         self.base = Path(self.temporary.name).resolve()
         self.agent = self.base / 'TrialProbe.jar'
         self.agent.write_bytes(b'comparison probe fixture')
-        self.manifest = {
-            'format': 1, 'game_version': '42.22.2',
-            'upstream_revision': 'fad5786285a0b9c28ed804544ce01ba49fc5f197',
-            'release_url': 'https://github.com/xD3I/PZ_Optimization/releases/download/pinned/classes.zip',
-            'release_sha256': 'ba125a3f05cc04617c3f49217e1f07e99efe3dfa0ddaa4f34beb5020f35973c4',
-            'release_size': 35562840,
-            'native_guards': {'zombie/Native.class': 'a' * 64},
-            'selected_files': {'pzopt/agent/pzopt-agent.jar': 'b' * 64,
-                               'pzopt/overrides/zombie/Native.class': 'c' * 64},
-            'runtime': {'kind': 'javaagent', 'path': 'pzopt/agent/pzopt-agent.jar',
-                        'properties': {'enabled': 'true'},
-                        'ready_markers': ['[pzopt] reviewed runtime ready']},
-        }
+        manifest = ROOT / 'tests/optimizer_trial/current/current-trial-manifest.json'
+        self.manifest = json.loads(manifest.read_bytes())
         self.path = self.base / 'current-trial-manifest.json'
-        self.path.write_text(json.dumps(self.manifest))
+        self.path.write_bytes(manifest.read_text().replace('\n', '\r\n').encode())
         (self.base / 'build-receipt.json').write_text(json.dumps({
             'trial_probe_sha256': hashlib.sha256(self.agent.read_bytes()).hexdigest(),
             'candidate_manifest_sha256': hashlib.sha256(self.path.read_bytes()).hexdigest()}))
@@ -60,7 +49,7 @@ class CurrentTrialTests(unittest.TestCase):
         body = "$root=" + ps(self.base) + "\n$world=" + ps(world) + r"""
 $seed=Join-Path $root 'starter'
 $plan=[pscustomobject]@{
-  CurrentRuntime=@{GameVersion='42.22.2'}; JavaExitCode=1; Activation='ControlVerified'
+  CurrentRuntime=@{GameVersion='42.23.0'}; JavaExitCode=1; Activation='ControlVerified'
   LogCapture=@{Status='Complete'}
   Pack=@{ContentBefore=@{sha256='a'*64};ContentAfter=@{status='Complete';sha256='a'*64};ManifestSha256='b'*64}
 }
@@ -97,11 +86,9 @@ MustFail { Copy-TrialWorld $source (Join-Path $root 'bad') $hash }
         result = self.run_ps(r"""
 $log = @'
 [OptimizerTrial] pack active revision=rev count=3
-[PZToolkitJavaPatches] Experimental B42.22.2 patch: ok
+[PZToolkitJavaPatches] Experimental B42.23.0 patch: ok
 [OptimizerTrial] current bridge ready mode=Control
 [OptimizerTrial] effective classes verified mode=Control
-[TurnOffFridges/Light] loaded
-[FridgeTrial] verified arm=Control sha256=25c9d181b0fa17196aba08bd34c7bcd424630adaa60029d910359e636900cc21
 [PZDrivingBench] READY driver=true engine=true x=1 y=2 world=PZDrivingBench-test reused=true
 '@
 function Ready($Text) {
@@ -113,20 +100,24 @@ function Ready($Text) {
 
     def test_pinned_manifest_selects_current_mod_layer(self):
         mod = self.base / 'mod'
-        for layer in ('42', '42.21', '42.22', '42.23'):
+        for layer in ('42', '42.21', '42.22', '42.23', '42.24'):
             info = mod / layer / 'mod.info'
             info.parent.mkdir(parents=True)
             info.write_text(f'id=Current\nmodversion={layer}\n')
         result = self.run_ps(f"$m=Read-CurrentTrialManifest {ps(self.path)}; (Get-TrialModInfo {ps(mod)}).Info | ConvertTo-Json")
-        self.assertEqual(Path(result), mod / '42.22/mod.info')
+        self.assertEqual(Path(result), mod / '42.23/mod.info')
 
     def test_rejects_old_or_unsafe_runtime_manifest(self):
-        cases = [dict(game_version='42.21'), dict(upstream_revision='d1bbdcf'),
+        runtime = self.manifest['runtime']
+        cases = [dict(game_version='42.22.2'), dict(upstream_revision='d1bbdcf'),
+                 dict(runtime={**runtime, 'properties': {**runtime['properties'], 'worldExitClean': 'true'}}),
+                 dict(selected_files={**self.manifest['selected_files'],
+                                      'pzopt/overrides/zombie/GameWindow.class': 'a' * 64}),
                  dict(selected_files={'../pzopt/Config.class': 'a' * 64}),
                  dict(runtime={**self.manifest['runtime'], 'properties': {'java.class.path': 'evil'}})]
         for changes in cases:
             with self.subTest(changes=changes):
-                self.path.write_text(json.dumps({**self.manifest, **changes}))
+                self.path.write_text(json.dumps({**self.manifest, **changes}, indent=2) + '\n')
                 self.assertTrue(self.run_ps(f"$rejected=$false; try {{ Read-CurrentTrialManifest {ps(self.path)} | Out-Null }} catch {{ $rejected=$true }}; $rejected | ConvertTo-Json"))
 
     def test_optimized_premain_order_control_native_classpath_and_isolated_home(self):
@@ -140,11 +131,9 @@ $b=New-CurrentTrialPlan {ps(self.base / 'Game')} (Get-CurrentTrialCache $root Co
 @{{Optimized=$a;Control=$b;Original=$c;JavaToolOptions=$env:JAVA_TOOL_OPTIONS}} | ConvertTo-Json -Depth 12
 """)
         a, b = result['Optimized'], result['Control']
-        for mode, plan in [('Optimized', a), ('Control', b)]:
-            self.assertIn('-Dpz.optimizerTrial.fridge=' + mode, plan['VmArgs'])
-            self.assertEqual(plan['CurrentRuntime']['FridgeArm'], mode)
-        self.assertEqual(b['CurrentRuntime']['FridgeSourceSha256'], b['CurrentRuntime']['FridgeCompilerSha256'])
-        self.assertNotEqual(a['CurrentRuntime']['FridgeCompilerSha256'], b['CurrentRuntime']['FridgeCompilerSha256'])
+        for plan in (a, b):
+            self.assertFalse(any('optimizerTrial.fridge' in arg for arg in plan['VmArgs']))
+            self.assertNotIn('FridgeArm', plan['CurrentRuntime'])
         self.assertNotEqual(a['Cache'], b['Cache'])
         self.assertEqual(Path(a['Cache']).parent.name, 'SinglePlayer')
         self.assertEqual(Path(b['Cache']).parent.name, 'Multiplayer')
@@ -159,16 +148,22 @@ $b=New-CurrentTrialPlan {ps(self.base / 'Game')} (Get-CurrentTrialCache $root Co
         self.assertIn('-Dpz.optimizerTrial.arm=Optimized', a['VmArgs'])
         self.assertIn('-Dpz.optimizerTrial.arm=Control', b['VmArgs'])
         self.assertFalse(any(value.startswith('-Dpzopt.') or value.startswith('@') for value in b['VmArgs']))
-        self.assertEqual(Path(a['OptimizerArguments']).read_text(), '-Dpzopt.enabled=true\n')
+        arguments = Path(a['OptimizerArguments']).read_text().splitlines()
+        properties = dict(arg.removeprefix('-Dpzopt.').split('=', 1) for arg in arguments)
+        self.assertEqual(properties, self.manifest['runtime']['properties'])
+        self.assertEqual({key for key, value in properties.items() if value == 'true'},
+                         {'enabled', 'vboFastQuads', 'catWorldEnabled'})
+        self.assertEqual(properties['vboBatchKb'], '4')
+        self.assertEqual(properties['worldExitClean'], 'false')
         self.assertIn('-Duser.home=' + str(Path(a['Cache']) / 'RuntimeHome'), a['VmArgs'])
         self.assertIsNone(result['JavaToolOptions'])
 
     def test_current_metadata_admission_rejects_stale_max_but_ignores_patch_suffix(self):
         result = self.run_ps("""
-$script:TrialGameVersion=[version]'42.22.2'
-$mod=[pscustomobject]@{Id='Fixture';Info='fixture/mod.info';Metadata=@{versionMin='42.22.9';versionMax='42.22'}}
+$script:TrialGameVersion=[version]'42.23.0'
+$mod=[pscustomobject]@{Id='Fixture';Info='fixture/mod.info';Metadata=@{versionMin='42.23.9';versionMax='42.23'}}
 Assert-TrialCurrentModCompatibility $mod
-$mod.Metadata.versionMax='42.21'
+$mod.Metadata.versionMax='42.22'
 $rejected=$false; try { Assert-TrialCurrentModCompatibility $mod } catch { $rejected=$true }
 $rejected | ConvertTo-Json
 """)
@@ -180,12 +175,10 @@ $rejected | ConvertTo-Json
 
     def test_readiness_requires_effective_classes_bridge_pack_and_session(self):
         log = '\n'.join(['[OptimizerTrial] pack active revision=' + 'd' * 40 + ' count=4',
-                         '[PZToolkitJavaPatches] Experimental B42.22.2 patch: zombie=true',
+                         '[PZToolkitJavaPatches] Experimental B42.23.0 patch: zombie=true',
                          '[OptimizerTrial] current bridge ready mode=Optimized',
                          '[OptimizerTrial] effective classes verified mode=Optimized',
-                         '[TurnOffFridges/Light] loaded',
-                         '[FridgeTrial] verified arm=Optimized sha256=53b7080fc172be37a6320d588c21a6561d453613a30224e31bc01f7f223809c7',
-                         '[pzopt] reviewed runtime ready', '[PZDrivingBench] READY driver=true engine=true'])
+                         *self.manifest['runtime']['ready_markers'], '[PZDrivingBench] READY driver=true engine=true'])
         body = f"$m=Read-CurrentTrialManifest {ps(self.path)}; $text={ps(log)}; "
         result = self.run_ps(body + r"""
 function Check([string]$Log, [string]$Mode='Optimized', [string]$Session='SinglePlayer') {
@@ -197,39 +190,16 @@ function Check([string]$Log, [string]$Mode='Optimized', [string]$Session='Single
     WrongMode=Check $text Control
     HostPending=Check $text Optimized Multiplayer
     Failed=Check ($text + '[OptimizerTrial] effective classes failed')
-    UnverifiedReload=Check ($text + [Environment]::NewLine + '[TurnOffFridges/Light] loaded')
-    MissingReceipt=Check ($text.Replace('[FridgeTrial]', '[Other]'))
-    MissingMod=Check ($text.Replace('[TurnOffFridges/Light] loaded',''))
-    WrongReceipt=Check ($text.Replace('verified arm=Optimized', 'verified arm=Control'))
-    BadReload=Check ($text + [Environment]::NewLine + '[FridgeTrial] rejected compiler input')
-    PendingReload=Check ($text + [Environment]::NewLine + '[FridgeTrial] verified arm=Opt')
-    SweepError=Check ($text + [Environment]::NewLine + '[TurnOffFridges/Light] sweep failed')
+    WrongBuild=Check ($text.Replace('B42.23.0', 'B42.22.2'))
+    WrongRevision=Check ($text.Replace('bda9fe80f6', '3d39148846'))
+    MissingBridge=Check ($text.Replace('current bridge ready', 'bridge pending'))
+    MissingPack=Check ($text.Replace('count=4', 'count=3'))
 } | ConvertTo-Json -Depth 6
 """)
         self.assertTrue(result['Ready']['Ready'])
         for name in result.keys() - {'Ready'}:
             self.assertFalse(result[name]['Ready'], name)
-        for name in ('Failed', 'WrongReceipt', 'BadReload', 'SweepError'):
-            self.assertTrue(result[name]['Failed'], name)
-        self.assertFalse(result['PendingReload']['Failed'])
-        self.assertFalse(result['UnverifiedReload']['Failed'])
-
-    def test_fridge_provider_incomplete_ambiguous_or_drifted(self):
-        result = self.run_ps("$root=" + ps(self.base) + r'''
-$mod = @{ Id = 'NicksTurnOffFridges'; Root = $root }
-function Reject($Sources) {
-    try { Assert-CurrentFridgeSource $Sources } catch { return $true }
-    return $false
-}
-$missing = Reject @($mod)
-foreach ($file in 'client/TurnOffFridges/TOF_Light.lua', 'client/TurnOffFridges/TOF_Client.lua', 'shared/TurnOffFridges/TOF_Core.lua') {
-    $path = Join-Path $root ('common/media/lua/' + $file)
-    [void][IO.Directory]::CreateDirectory((Split-Path $path))
-    [IO.File]::WriteAllText($path,'other build')
-}
-@{Missing=$missing; Duplicate=Reject @($mod,$mod); Drift=Reject @($mod)} | ConvertTo-Json
-''')
-        self.assertEqual(result, dict(Missing=True, Duplicate=True, Drift=True))
+        self.assertTrue(result['Failed']['Failed'])
 
     def test_mode_console_remains_isolated_and_receipts_share_collector_root(self):
         cache = self.base / 'Profiles/OptimizerTrial/Optimized'

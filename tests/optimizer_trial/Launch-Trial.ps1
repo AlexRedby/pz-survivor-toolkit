@@ -646,7 +646,6 @@ function Invoke-OptimizerTrial {
     if (-not $workshop) { $workshop = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($game))) 'workshop/content/108600' }
     # Resolve every required mod before profile lock creation or initialization writes.
     $resolved = Resolve-TrialPack $package (Get-FullPath $SourceProfile) $workshop -SessionType $Session
-    if ($current) { Assert-CurrentFridgeSource $resolved.Sources }
     $jfrTools = $null; $frameClient = $null
     if ($PrepareWorld -and ($Menu -or -not $current -or $Session -ne 'SinglePlayer' -or $Mode -ne 'Control')) {
         throw 'Use Start-control.cmd -PrepareWorld in the current single-player build.'
@@ -767,7 +766,7 @@ function Invoke-OptimizerTrial {
                         $readyAnnounced = $true; $plan.Activation = 'Ready'
                         Save-TrialPlan $plan $log
                         if ($Mode -eq 'Optimized') {
-                            if ($current) { Write-Host 'READY: current full pack + pinned B42.22.2 upstream runtime verified. Client ready.' }
+                            if ($current) { Write-Host 'READY: current full pack + pinned B42.23.0 upstream runtime verified. Client ready.' }
                             else { Write-Host "READY: full pack + bounded render/chunk profile + cache/preloads verified; $($state.HandedOff)/$($state.ActionGroups) action groups accounted for. Client and optimizer ready." }
                         }
                         else { Write-Host 'READY CONTROL: full pinned candidate modpack activation verified. Client ready.' }

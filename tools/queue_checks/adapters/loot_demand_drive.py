@@ -77,11 +77,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     cache = output / 'client1'; classes = cache / 'classes'
     guards = {
-        'zombie/core/physics/CarController.class': 'c32ecbf047a2fc6e6b321d6b15ea1a51a3dd549d06b29296878d47894d3f2a60',
+        'zombie/core/physics/CarController.class': '00eb444ba6937d24a768b8e9a3a4e188991b9b9976bc510a0ce7536d36fb013d',
         'org/lwjglx/opengl/Display.class': '3b49c8639b52dcfe11daa70c3d397ea8b55c22fb09b9ede2f7b523fee3b7b525',
-        'zombie/GameWindow.class': '044f9832aadb0dd23c7018e07c5e0bcc743987a23b0e0566777f11733fba65a1',
-        'zombie/vehicles/BaseVehicle.class': '354b166db919f8de692a5327b7afd01fefdbfb8021f0c99e2b2b44a3fe606de3',
-        'zombie/iso/IsoGridSquare.class': 'b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5'}
+        'zombie/GameWindow.class': '96b23027e1959d92a71ab8cc6e5510a1746664b9453030c0a8461264ae0bd336',
+        'zombie/vehicles/BaseVehicle.class': 'd26e15d4a0be400591b6b3de6b35f91fe10ce68fb48bd2000a73d7cd122fdb6e',
+        'zombie/iso/IsoGridSquare.class': '18df2aee0b4ddadc394acd6ff2e6ed036210d1c671531312282c1b0154fa2ad7'}
     with zipfile.ZipFile(game / 'projectzomboid.jar') as z:
         for name, expected in guards.items():
             if hashlib.sha256(z.read(name)).hexdigest() != expected:
@@ -97,8 +97,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     metadata = (legacy / 'java/mod.info.template').read_text()
     if metadata.count('versionMin=42.21\n') != 1 or metadata.count('versionMax=42.21\n') != 1:
         raise ValueError('Shared driving probe version metadata changed')
-    (mod / 'mod.info').write_text(metadata.replace('versionMin=42.21\n', 'versionMin=42.22\n')
-                               .replace('versionMax=42.21\n', 'versionMax=42.22\n'))
+    (mod / 'mod.info').write_text(metadata.replace('versionMin=42.21\n', 'versionMin=42.23\n')
+                               .replace('versionMax=42.21\n', 'versionMax=42.23\n'))
     with tempfile.TemporaryDirectory(prefix='pz-driving-probe-build-') as temporary:
         build = Path(temporary)
         subprocess.run([str(jdk / 'bin/javac'), '--release', '25', '-cp',
@@ -182,7 +182,7 @@ def verify(root, selection, catalog):
     issues, evidence = [], {}
     if not complete(selection, 'client1', text): issues.append('Missing seed or measured-route completion')
     if re.search(r'\[(?:DRIVING_PERF(?:_WORLD)?|PZDrivingBench)\] FAIL ', text): issues.append('Fixture failed')
-    if '[PZToolkitJavaPatches] Experimental B42.22.2 patch:' not in text: issues.append('Toolkit Java patches did not activate')
+    if '[PZToolkitJavaPatches] Experimental B42.23.0 patch:' not in text: issues.append('Toolkit Java patches did not activate')
     lane = '[DRIVING_APPROACH] SELECTED ' if selection['cases'] == ['seed'] else '[DRIVING_APPROACH] RESTORED '
     if text.count(lane) != 1: issues.append('Missing or duplicate lane receipt')
     if selection['cases'] == ['drive']:

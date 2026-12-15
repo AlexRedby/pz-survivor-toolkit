@@ -17,7 +17,7 @@ object CutawaySouthEdge {
     private const val LEVEL = "$TARGET\$ChunkLevelData"
     private const val SOUTH = "hasCutawayWestWallsOnSouthEdge"
     private const val METHOD = "(ILjava/util/ArrayList;)V"
-    private const val HASH = "7c12b90b77313cb1a224ec5fa0ee6723e81dfc7173b641b59400a2c42ae00fe4"
+    private const val HASH = "091108e4356addff6e54c69642341a70130c1ae54b63cf970397e820349234b2"
     @JvmField val SUPPORTED = BytecodeSupport.supports("$TARGET.class", HASH)
     private var installed = false
     @Volatile private var woven = false

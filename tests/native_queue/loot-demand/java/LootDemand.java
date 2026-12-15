@@ -47,7 +47,7 @@ public final class LootDemand {
         return census.watch(c,c.getType(),square.x,square.y,square.z,parent.getObjectIndex(),parent.getSprite().getName());
     }
     public static long clock() { return System.nanoTime(); }
-    private static final String EVENT="zombie/Lua/Event", EVENT_HASH="cf4b0ba953b8f965fbcacb73ebb5d1a173dc3ed140656e15b90ad932eff0e952";
+    private static final String EVENT="zombie/Lua/Event", EVENT_HASH="09f43a09cd5b1c430057ed833cf19fcab1efe19e1432d38733e0f1dcf9e3b286";
     private static final DemandState<ItemContainer> state=new DemandState<>(new DemandState.Access<>() {
         public boolean enabled() { return installed; }
         public boolean authority() { return authorityThread(); }

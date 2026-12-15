@@ -18,7 +18,7 @@ import zombie.ZomboidFileSystem;
 
 /** Test-only inclusive callback census. All advice failures disable telemetry, never original calls. */
 public final class Main {
-    static final String EVENT_HASH = "cf4b0ba953b8f965fbcacb73ebb5d1a173dc3ed140656e15b90ad932eff0e952";
+    static final String EVENT_HASH = "09f43a09cd5b1c430057ed833cf19fcab1efe19e1432d38733e0f1dcf9e3b286";
     static final String CALLER_HASH = "0443930027e8f312ae9cb192c628f4b6c10743204597c508f8693cfd7bd79d0b";
     static final String OPT_IN = "chunk-callback-probe.opt-in";
     static final int MAX_THREADS = 16, MAX_HANDLERS = 128, MAX_DEPTH = 64;
@@ -37,7 +37,7 @@ public final class Main {
         final int line;
         long calls, nanos, max, maxStarted, maxCompleted;
         Stat(LuaClosure callback) {
-            file = callback.prototype.filename;
+            file = callback.prototype.origin.filename();
             int[] lines = callback.prototype.lines;
             line = lines == null || lines.length == 0 ? -1 : lines[0];
         }

@@ -24,6 +24,10 @@ class NativeQuadComparison(unittest.TestCase):
             classes, runtime = root / 'fixture', root / 'runtime'
             classes.mkdir()
             with zipfile.ZipFile(archive) as release:
+                selected = set(manifest['selected_files'])
+                self.assertEqual({name for name in selected if name.startswith('pzopt/overrides/')},
+                                 {'pzopt/overrides/zombie/core/opengl/VBORenderer' + suffix + '.class'
+                                  for suffix in ('', '$Run', '$1')})
                 for name, expected in manifest['selected_files'].items():
                     data = release.read(name)
                     self.assertEqual(hashlib.sha256(data).hexdigest(), expected, name)

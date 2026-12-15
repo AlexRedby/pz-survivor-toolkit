@@ -65,6 +65,9 @@ public final class VboQuadParity {
             var renderer = new VBORenderer();
             boolean fast = field(VBORenderer.class, "pzoptFastQuads").getBoolean(renderer);
             if (!optimized || !fast) throw new AssertionError("Unexpected optimizer path");
+            if (field(VBORenderer.class, "pzoptBatchBytes").getInt(renderer) != 4096) {
+                throw new AssertionError("Expected the stock 4 KiB vertex batch");
+            }
         } catch (NoSuchFieldException nativeRenderer) {
             if (optimized) throw nativeRenderer;
         }
