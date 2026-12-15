@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.141
+
+- Restore treatment and bandaging actions from the health panel, Mini Health Plus and the inventory menu on B42.23. Wait for the server to confirm supply use before returning items and continuing the queue.
+- Recognize the updated Better Containers inventory filter when looking up treatment supplies and campfire fuel.
+
 ### 0.2.140
 
 - Restore automatic returns for items taken from bags with Better Containers on B42.23, including razors after grooming.
@@ -2346,6 +2351,13 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.36
+
+- Ignore late medical updates for a disconnected patient and reject treatment requests that can no longer reach that patient.
+- Restore crafting at registered workstations after an object on the same tile disappears. Leave unrelated objects alone when their network IDs conflict.
+- Restore checks for nearby objects, radio and TV controls, hand equipment and action ownership on B42.23. Ignore ambiguous hand state when another player object shares the same network ID.
+- Preserve the remaining uses of batteries and other drainable items during multiplayer updates. Retire the food packet reset patch now that B42.23 clears omitted values itself.
 
 ### 0.2.35
 

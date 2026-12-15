@@ -56,9 +56,9 @@ object MedicalTimedActionChecks {
 
 
     class Patient : IsoPlayer(null) {
-        lateinit var damage: BodyDamage
+        lateinit var testDamage: BodyDamage
 
-        override fun getBodyDamage(): BodyDamage = damage
+        override fun getBodyDamage(): BodyDamage = testDamage
     }
 
     class Connection : UdpConnection(null, 0, 0) {
@@ -162,6 +162,8 @@ object MedicalTimedActionChecks {
 
     private fun ctor(medical: Boolean) {
         val type = LuaManager.platform.newTable()
+        // NetTimedAction.parse now resolves the native class hierarchy before calling new.
+        type.rawset("SuperType", LuaManager.env.rawget("ISBaseTimedAction"))
         type.rawset(
             "new",
             JavaFunction { frame, _ ->
@@ -284,22 +286,23 @@ object MedicalTimedActionChecks {
         patient.onlineId = 20
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap").set(doctor, HashMap<Any, Any>())
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap").set(patient, HashMap<Any, Any>())
-        patient.damage = unsafe.allocateInstance(BodyDamage::class.java) as BodyDamage
+        patient.testDamage = unsafe.allocateInstance(BodyDamage::class.java) as BodyDamage
         body = unsafe.allocateInstance(BodyPart::class.java) as BodyPart
-        field(BodyDamage::class.java, "bodyParts").set(patient.damage, ArrayList(listOf(body)))
+        field(BodyDamage::class.java, "bodyParts").set(patient.testDamage, ArrayList(listOf(body)))
         GameServer.server = true
         GameClient.client = false
         GameServer.IDToPlayerMap.put(19.toShort(), doctor)
         incomingConnection = unsafe.allocateInstance(Connection::class.java) as Connection
         incomingConnection.players = arrayOf(doctor, null, null, null)
         incomingConnection.bytes = ByteBuffer.allocate(1024)
+        LuaManager.env.rawset("ISBaseTimedAction", LuaManager.platform.newTable())
         ctor(true)
         ctor(false)
         require(Main.MEDICAL_TIMED_ACTION_SUPPORTED, "unsupported timed-action patch baseline")
         require(
             BytecodeSupport.supports(
                 "zombie/network/PZNetKahluaTableImpl.class",
-                "d57f0a86e74b58afca38a594950010d3f1209cddfca8664683c6f404c72ade6e",
+                "86c260cb7233e0684766957141cd55e7a475c163bbafa285db6b58200dc6fbb4",
             ),
             "unsupported native table decoder",
         )

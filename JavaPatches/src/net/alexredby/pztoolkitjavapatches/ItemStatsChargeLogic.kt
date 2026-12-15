@@ -11,19 +11,28 @@ internal object ItemStatsChargeLogic {
     private val fields = load()
     @JvmField val supported = fields != null
 
+    private fun field(name: String, type: Class<*>): Field =
+        ItemStatsPacket::class.java.getDeclaredField(name).apply {
+            if (this.type != type) throw NoSuchFieldException("$name type")
+            isAccessible = true
+        }
+
     private fun load(): Fields? {
         if (
-            !ItemStatsPacketBinding.supported ||
+            !BytecodeSupport.supports(
+                "zombie/network/packets/ItemStatsPacket.class",
+                "a1892db5e1b07bf6f086b9a696240a495821037a4a04b41a597f266ef8448248",
+            ) ||
                 !BytecodeSupport.supports(
                     "zombie/inventory/types/DrainableComboItem.class",
-                    "d5b4926058d77e6f889339ccffb4c8996fd1a93cdd49aec3786fd631b8ba51ea",
+                    "7d4826b6f7c1a5c797ad5e45db7d3cc52a860ab52b58f37e0fce146c0755155d",
                 )
         )
             return null
         try {
             return Fields(
-                ItemStatsPacketBinding.field("uses", Integer.TYPE),
-                ItemStatsPacketBinding.field("usedDelta", java.lang.Float.TYPE),
+                field("uses", Integer.TYPE),
+                field("usedDelta", java.lang.Float.TYPE),
             )
         } catch (error: ReflectiveOperationException) {
             disabled(error)

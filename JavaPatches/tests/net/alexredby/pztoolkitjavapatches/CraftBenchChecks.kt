@@ -121,6 +121,7 @@ object CraftBenchChecks {
             "fixture could not attach native CraftBench",
         )
         require(forge.entityNetID == id(2), "unexpected native entity ID format")
+        set(GameEntity::class.java, forge, "addedToEntityManager", true)
         registry().put(id(2), forge)
         objects.remove(clutter)
         require(
@@ -145,6 +146,7 @@ object CraftBenchChecks {
         ServerMap.instance = map
         IsoWorld.instance.currentCell = unsafe.allocateInstance(IsoCell::class.java) as IsoCell
         val type = LuaManager.platform.newTable()
+        type.rawset("SuperType", LuaManager.env.rawget("ISBaseTimedAction"))
         type.rawset(
             "new",
             JavaFunction { frame, _ ->
@@ -201,6 +203,7 @@ object CraftBenchChecks {
                 as Unsafe
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newTable()
+        LuaManager.env.rawset("ISBaseTimedAction", LuaManager.platform.newTable())
         LuaManager.thread = se.krka.kahlua.vm.KahluaThread(LuaManager.platform, LuaManager.env)
         LuaManager.thread.debugOwnerThread = Thread.currentThread()
         LuaManager.caller =
@@ -296,6 +299,19 @@ object CraftBenchChecks {
         )
         fixture = fixture()
         val unrelated = unsafe.allocateInstance(UnrelatedRegistryObject::class.java) as IsoObject
+        registry().put(id(1), unrelated)
+        reader = payload(id(1))
+        CraftBenchReferences.refresh(fixture.table, reader, 36.toByte(), true)
+        require(unrelatedEntityReads == 0 && reader.bb.position() == 0 &&
+            registry().get(id(1)) === unrelated && registry().get(id(2)) === fixture.forge,
+            "occupied destination invoked another entity or removed the workstation")
+        registry().remove(id(1))
+        set(GameEntity::class.java, fixture.forge, "addedToEntityManager", false)
+        CraftBenchReferences.refresh(fixture.table, reader, 36.toByte(), true)
+        set(GameEntity::class.java, fixture.forge, "addedToEntityManager", true)
+        require(fixture.forge.entityNetID == id(1) && registry().get(id(1)) === fixture.forge,
+            "unmanaged workstation lost its pending index update")
+        fixture = fixture()
         registry().put(id(2), unrelated)
         reader = payload(id(1))
         CraftBenchReferences.refresh(fixture.table, reader, 36.toByte(), true)

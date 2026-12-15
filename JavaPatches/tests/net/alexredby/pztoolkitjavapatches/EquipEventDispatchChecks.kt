@@ -118,7 +118,8 @@ object EquipEventDispatchChecks {
         val old=Event("OnEquipPrimary",4)
         old.callbacks.add(compile("assert(toolkitEquipEventDispatchIdle()==false);calls=calls+1"))
         synchronized(map) { map["OnEquipPrimary"]=old }
-        val producer=Thread { LuaEventManager.triggerEvent("OnEquipPrimary") };producer.start();producer.join()
+        // Use the same two-argument overload as both native hand setters.
+        val producer=Thread { LuaEventManager.triggerEvent("OnEquipPrimary", "actor", null) };producer.start();producer.join()
         synchronized(map) { map["OnEquipPrimary"]=Event("OnEquipPrimary",5) }
         checkLua("return toolkitEquipEventDispatchIdle()==false and calls==2")
         LuaEventManager.RunQueuedEvents()

@@ -38,8 +38,9 @@ local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.encode(row))end
 local function emit(row)row.suite='razor-restoration';row.actor='client1';row.kind=config.kind;row.mode=config.mode;JSON.emit(row)end
+local waitingFor,observedBaseline
 local function fail(reason)
- if done then return end;done=true;raw('FAILED',{phase=phase,error=tostring(reason)})
+ if done then return end;done=true;raw('FAILED',{case=config.cases[index],phase=phase,error=tostring(reason),waitingFor=waitingFor,actual=observedBaseline})
  print('[QUEUE_TEST] FAIL razor-restoration '..tostring(reason));emit({event='failure',id=config.cases[index],error=tostring(reason)})
 end
 local function checkEditor()
@@ -714,10 +715,11 @@ require('QueuePreflight').onTick(Events,function()
   end
   if phase=='prepare'then
    assert(empty());placement=placement or P.choose(player);placing=placing or P.beginCentered(player,placement);placementProof=P.poll(placing);if not placementProof then return end
-   raw('CLIENT_PLACEMENT',{case=config.cases[index],proof=placementProof});phase='prepared';request('Prepare')
+   raw('CLIENT_PLACEMENT',{case=config.cases[index],proof=placementProof});phase='prepared';waitingFor='server';request('Prepare')
   elseif phase=='prepared'and ids then
-   if not beltReady()then return end
-   state=F.resolve(player,ids);if not state then
+   if not beltReady()then waitingFor='belt';return end
+   state,waitingFor,observedBaseline=F.resolve(player,ids)
+   if not state then
     if F.beltCase(ids.case)then
      local missing={};for name,spec in pairs(ids.items)do if not F.find(player,spec.id)then missing[#missing+1]=name..':'..tostring(spec.id)end end
      local primary=player:getPrimaryHandItem();local secondary=player:getSecondaryHandItem();local bag=F.find(player,ids.bag.id)
@@ -730,7 +732,7 @@ require('QueuePreflight').onTick(Events,function()
    local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks();local available=false
    local bag=F.find(player,ids.bag.id)
    for _,entry in ipairs(pane.backpacks)do if entry.inventory==bag:getItemContainer()then available=true end end
-   if available then produce()end
+   if available then produce()else waitingFor='inventory-pane' end
   elseif phase=='running'then
    observe();if not empty()then return end
    if editorOff and ids.case=='heavy-stone-anvil-cancel'and not evidence.tailResubmitted then

@@ -62,13 +62,13 @@ local function sourceMatches(path, expected, mod)
     return Proof.matches("media/lua/" .. path, expected, mod)
 end
 local nativeClosure = Proof.closure
-local cleanUI = sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 1708080922)
+local cleanUI = sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 3617806727)
 local trusted = sourceMatches("shared/Camping/ISCampingMenu.lua", 125174138)
     and sourceMatches("client/Map/CGlobalObject.lua", 1926494845)
     and sourceMatches("client/Camping/CCampfireGlobalObject.lua", 1516961117)
-    and (cleanUI or sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 3980587789))
+    and (cleanUI or sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 2508918337))
     and sourceMatches("client/ISUI/ISCraftingUI.lua", 722324844)
-    and sourceMatches("shared/luautils.lua", 1091751327)
+    and sourceMatches("shared/luautils.lua", 2927260714)
     and sourceMatches("shared/TimedActions/ISInventoryTransferUtil.lua", 1281392797)
 local names = {"ISAddFuelAction", "ISLightFromLiterature", "ISLightFromPetrol", "ISLightFromKindle",
     "ISBBQAddFuel", "ISBBQLightFromLiterature", "ISBBQLightFromPetrol", "ISBBQLightFromKindle"}
@@ -148,7 +148,7 @@ local function observeQuartermasterGetter()
 end
 -- Observe BC's native install instead of recapturing an arbitrary later container getter.
 if getActivatedMods and getActivatedMods():contains("EURY_CONTAINERS")
-    and sourceMatches("client/BetterContainers/Proximity.lua", 330528904, "EURY_CONTAINERS")
+    and sourceMatches("client/BetterContainers/Proximity.lua", 3511622524, "EURY_CONTAINERS")
     and sourceMatches("client/BetterContainers/Proximity/Proximity_ISLootWindowContainerControls.lua", 1373322689, "EURY_CONTAINERS") then
     local loaded, controls = pcall(require, "BetterContainers/Proximity/Proximity_ISLootWindowContainerControls")
     local gotProximity, owner = pcall(require, "BetterContainers/Proximity")

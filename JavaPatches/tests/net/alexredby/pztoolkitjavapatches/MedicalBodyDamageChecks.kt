@@ -17,10 +17,10 @@ import zombie.network.fields.character.ConnectionPlayer
 
 object MedicalBodyDamageChecks {
     class Patient : IsoPlayer(null) {
-        lateinit var damage: BodyDamage
+        lateinit var testDamage: BodyDamage
         lateinit var statData: Stats
 
-        override fun getBodyDamageRemote(): BodyDamage = damage
+        override fun getBodyDamageRemote(): BodyDamage = testDamage
 
         override fun getStats(): Stats = statData
     }
@@ -86,14 +86,14 @@ object MedicalBodyDamageChecks {
         require(
             BytecodeSupport.supports(
                 "zombie/network/packets/BodyDamageUpdatePacket.class",
-                "9d6160bc79dc1ec2271bfbe0e18d1d87f04d5562e3434bafc2c216739d7b5f0d",
+                "f7737b6e618e693e5be5b29d76851d4f581fececbfa5ad12c709d81aee9aa0aa",
             ),
             "unsupported native packet",
         )
         require(
             BytecodeSupport.supports(
                 "zombie/network/fields/character/OnlinePlayer.class",
-                "e9f370600998964634e186ee02ecf05612e993a4f0b1537d43c64e4b7ca1f208",
+                "c92e8b944a586e93e3a855e1c886de0127310290dd22bc0c092bb4aff5f816bd",
             ),
             "unsupported native player resolution",
         )
@@ -106,7 +106,7 @@ object MedicalBodyDamageChecks {
         )
         val unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         val patient = unsafe.allocateInstance(Patient::class.java) as Patient
-        patient.damage = unsafe.allocateInstance(BodyDamage::class.java) as BodyDamage
+        patient.testDamage = unsafe.allocateInstance(BodyDamage::class.java) as BodyDamage
         patient.statData = Stats()
         var stale = staleAfterConsistency(patient)
         require(!MedicalBodyDamage.skip(stale, false), "unsupported guard skipped packet")
@@ -128,9 +128,9 @@ object MedicalBodyDamageChecks {
         require(!MedicalBodyDamage.skip(valid, true), "valid UPDATE skipped")
         valid.processClient(null)
         require(
-            patient.damage.overallBodyHealth == 73.5f &&
-                patient.damage.remotePainLevel.toInt() == 4 &&
-                patient.damage.isFakeInfected &&
+            patient.testDamage.overallBodyHealth == 73.5f &&
+                patient.testDamage.remotePainLevel == 4 &&
+                patient.testDamage.isFakeInfected &&
                 patient.statData.get(zombie.characters.CharacterStat.ZOMBIE_INFECTION) == 12.5f,
             "valid native UPDATE effect lost",
         )

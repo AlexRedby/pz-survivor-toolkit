@@ -6,7 +6,7 @@ Use the [combined installation guide](../MOD_INSTALL.md) for the complete mod se
 
 ## Included fixes
 
-Support for B42.23.0 is partial. The [startup flags](#verify-activation) show which fixes are active. Vehicle ownership, barricaded doors and medical synchronization remain disabled on this build. For Peek a View 3.0.0, look for `Peek a View FBO render correction applied=true` in the client log.
+Support for B42.23.0 is partial. The [startup flags](#verify-activation) show which fixes are active. Vehicle ownership, networked cart synchronization and barricaded door fixes remain disabled on this build. Check `medicalBodyDamage` and `medicalTimedAction` for the patient disconnect guards. For Peek a View 3.0.0, look for `Peek a View FBO render correction applied=true` in the client log.
 
 The clean startup checks on macOS used the [early font bootstrap](../docs/reference/JAVA_PATCHES.md). It requires the separate `PZToolkitFonts.jar` at JVM startup. Check for `Early font phase enabled=true` before the ordinary mod loads.
 
@@ -62,7 +62,7 @@ On macOS B42.23.0, an isolated menu Host with a client-only ZombieBuddy agent lo
 Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.23.0 patch:`** in both client and server logs. It reports separate availability flags, including `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart`, `properties`, `fluids` and `fences`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
 
 - Server: `[ZB] Transformed: zombie.vehicles.BaseVehicle`, `[ZB] Transformed: zombie.radio.devices.DeviceData` and `[ZB] Transformed: zombie.core.BuildAction`.
-- Client and server item-stat decoder: `[ZB] Transformed: zombie.network.packets.ItemStatsPacket`. Omitted food values reset to the native wire defaults when a packet handler is reused.
+- On clients and the server, `[ZB] Transformed: zombie.network.packets.ItemStatsPacket` covers the drainable charge correction. B42.23 resets omitted food values when it reuses a packet handler.
 - Each client: `[ZB] Transformed: zombie.characters.NetworkZombieAI`, `[ZB] Transformed: zombie.vehicles.VehicleInterpolation` `[ZB] Transformed: zombie.characters.NetworkPlayerAI` and `[ZB] Transformed: zombie.network.packets.EquipPacket`.
 - Client and server fluid parser: `[ZB] Transformed: zombie.scripting.entity.components.fluids.FluidContainerScript`.
 - Client and server property fallback: `[ZB] Transformed: zombie.core.properties.IsoPropertyType`.

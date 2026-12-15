@@ -8,7 +8,6 @@ import java.io.InputStream
 import net.bytebuddy.jar.asm.ClassWriter
 import net.bytebuddy.jar.asm.Opcodes
 import net.alexredby.pztoolkitjavapatches.BytecodeSupport
-import net.alexredby.pztoolkitjavapatches.ItemStatsDefaults
 import sun.misc.Unsafe
 import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
@@ -162,7 +161,7 @@ object ItemStatsChecks {
             NativeFixtureAccess.get<Int>(packet, "id") == (if (nondefault) 101 else 102) &&
                 NativeFixtureAccess.get<Boolean>(packet, "isFood") &&
                 NativeFixtureAccess.get<Float>(packet, "heat") == 1f &&
-                NativeFixtureAccess.get<Int>(packet, "condition").toInt() == 1 &&
+                NativeFixtureAccess.get<Int>(packet, "condition") == 1 &&
                 NativeFixtureAccess.get<Int>(packet, "uses") == 1 &&
                 NativeFixtureAccess.get<Float>(packet, "actualWeight") == .25f,
             "native unconditional packet values changed",
@@ -175,7 +174,7 @@ object ItemStatsChecks {
                 NativeFixtureAccess.get<Boolean>(packet, "isAlcoholic") == nondefault &&
                 NativeFixtureAccess.get<Boolean>(packet, "isFertilized") == nondefault &&
                 NativeFixtureAccess.get<Boolean>(packet, "isWet") == nondefault &&
-                NativeFixtureAccess.get<Int>(packet, "poisonPower").toInt() == (if (nondefault) 9 else 0),
+                NativeFixtureAccess.get<Int>(packet, "poisonPower") == (if (nondefault) 9 else 0),
             "native present bits changed",
         )
     }
@@ -188,7 +187,7 @@ object ItemStatsChecks {
     ) : ClassLoader(ItemStatsChecks::class.java.classLoader) {
         private val packetName = ItemStatsPacket::class.java.name
         private val isolated = arrayOf(
-            "BytecodeSupport", "ItemStatsPacketBinding", "ItemStatsChargeLogic", "ItemStatsDefaultLogic",
+            "BytecodeSupport", "ItemStatsChargeLogic",
         ).map { "net.alexredby.pztoolkitjavapatches.$it" }
 
         override fun getResourceAsStream(name: String): InputStream? =
@@ -209,8 +208,7 @@ object ItemStatsChecks {
         private fun packetLayout(): ByteArray {
             val writer = ClassWriter(0)
             writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, packetName.replace('.', '/'), null, "java/lang/Object", null)
-            val fields = floats.map { it.field to "F" } + integers.map { it.field to "I" } +
-                listOf("uses" to "I", "usedDelta" to "F")
+            val fields = listOf("uses" to "I", "usedDelta" to "F")
             for ((name, descriptor) in fields) {
                 if (name == missing) continue
                 writer.visitField(
@@ -226,7 +224,6 @@ object ItemStatsChecks {
         unsafe: Unsafe,
         loader: BindingLoader,
         chargeSupported: Boolean,
-        defaultsSupported: Boolean,
         context: String,
     ) {
         val packetType = loader.loadClass(ItemStatsPacket::class.java.name)
@@ -239,24 +236,9 @@ object ItemStatsChecks {
                 java.lang.Long.TYPE -> field.setLong(packet, 7L)
             }
         }
-        val before = fields.associate { it.name to it.get(packet) }
-        fun logic(name: String, supported: Boolean): Class<*> =
-            loader.loadClass("net.alexredby.pztoolkitjavapatches.$name").also {
-                require(it.getField("supported").getBoolean(null) == supported, "$context $name support")
-            }
-        val defaults = logic("ItemStatsDefaultLogic", defaultsSupported)
+        val charge = loader.loadClass("net.alexredby.pztoolkitjavapatches.ItemStatsChargeLogic")
+        require(charge.getField("supported").getBoolean(null) == chargeSupported, "$context charge support")
         // Even a true caller flag must not revive unavailable bindings.
-        defaults.getMethod("reset", packetType, java.lang.Boolean.TYPE).invoke(null, packet, true)
-        for (field in fields) {
-            val expected = when {
-                !defaultsSupported || field.name in arrayOf("uses", "usedDelta") -> before[field.name]
-                field.name == "poisonDetectionLevel" -> -1
-                field.type == java.lang.Float.TYPE -> 0f
-                else -> 0
-            }
-            require(field.get(packet) == expected, "$context reset changed ${field.name} incorrectly")
-        }
-        val charge = logic("ItemStatsChargeLogic", chargeSupported)
         val item = (unsafe.allocateInstance(DrainableComboItem::class.java) as DrainableComboItem).apply {
             module = "Base"
             type = "ItemStatsBindingRegression"
@@ -270,32 +252,58 @@ object ItemStatsChecks {
     }
 
     private fun bindingGuards(unsafe: Unsafe) {
-        bindingCase(unsafe, BindingLoader(), true, true, "supported layout")
+        bindingCase(unsafe, BindingLoader(), true, "supported layout")
         for (field in arrayOf("uses", "usedDelta")) {
-            bindingCase(unsafe, BindingLoader(missing = field), false, true, "missing $field")
-            bindingCase(unsafe, BindingLoader(wrongType = field), false, true, "wrong $field type")
-        }
-        for (field in floats.map { it.field } + integers.map { it.field }) {
-            bindingCase(unsafe, BindingLoader(missing = field), true, false, "missing $field")
-            bindingCase(unsafe, BindingLoader(wrongType = field), true, false, "wrong $field type")
+            bindingCase(unsafe, BindingLoader(missing = field), false, "missing $field")
+            bindingCase(unsafe, BindingLoader(wrongType = field), false, "wrong $field type")
         }
         bindingCase(
             unsafe, BindingLoader(hiddenResource = "zombie/network/packets/ItemStatsPacket.class"),
-            false, false, "unsupported packet",
+            false, "unsupported packet",
         )
         bindingCase(
             unsafe, BindingLoader(hiddenResource = "zombie/inventory/types/DrainableComboItem.class"),
-            false, true, "unsupported drainable",
+            false, "unsupported drainable",
         )
+    }
+
+    private fun foodDefaults(unsafe: Unsafe, nondefault: ByteArray, defaults: ByteArray, context: String) {
+        val reused = ItemStatsPacket()
+        val target = food(unsafe)
+        repeat(3) {
+            parse(reused, nondefault)
+            packetStats(reused, true, "$context nondefault")
+            ordinaryState(reused, true)
+            apply(reused, target)
+            foodStats(target, true, "$context nondefault")
+            require(
+                target.isWet && target.wetCooldown == 77f,
+                "$context wet cooldown application changed",
+            )
+            parse(reused, defaults)
+            packetStats(reused, false, "$context reused omitted")
+            ordinaryState(reused, false)
+            apply(reused, target)
+            foodStats(target, false, "$context reused omitted")
+            require(
+                !target.isWet && target.wetCooldown == 77f,
+                "$context dry packet applied omitted cooldown despite the native wet guard",
+            )
+        }
+        val clean = ItemStatsPacket()
+        parse(clean, defaults)
+        packetStats(clean, false, "$context fresh omitted")
+        apply(clean, target)
+        foodStats(target, false, "$context fresh omitted")
     }
 
     @JvmStatic
     fun main(args: Array<String>) {
-        require(ItemStatsDefaults.SUPPORTED, "unsupported ItemStats defaults baseline")
+        require(ItemStatsCharge.SUPPORTED, "unsupported ItemStats charge baseline")
         require(
             BytecodeSupport.supports(
                 "zombie/network/packets/ItemStatsPacket.class",
-                "a553efea09930272533fb4c8155ccc464069f7c6577996b1bbde35531925c3a7",
+                "a1892db5e1b07bf6f086b9a696240a495821037a4a04b41a597f266ef8448248",
             ),
             "unsupported native ItemStats packet",
         )
@@ -315,38 +323,8 @@ object ItemStatsChecks {
             "native writer did not omit the twenty defaults and guarded dry cooldown",
         )
 
-        // Reproduce before weaving: cached parse retains every preceding omitted scalar.
-        val stale = ItemStatsPacket()
-        parse(stale, nondefault)
-        packetStats(stale, true, "original nondefault")
-        parse(stale, defaults)
-        packetStats(stale, true, "original reused omitted")
-        require(
-            NativeFixtureAccess.get<Float>(stale, "cookingTime") == 30f && !NativeFixtureAccess.get<Boolean>(stale, "isCooked"),
-            "original stale cookingTime=30 not reproduced",
-        )
-        val staleFood = food(unsafe)
-        apply(stale, staleFood)
-        foodStats(staleFood, true, "original reused omitted")
-        val fresh = ItemStatsPacket()
-        require(NativeFixtureAccess.get<Int>(fresh, "poisonDetectionLevel") == 0, "original Java constructor poison default changed")
-        parse(fresh, defaults)
-        require(
-            NativeFixtureAccess.get<Int>(fresh, "poisonDetectionLevel") == 0,
-            "original omitted poison sentinel mismatch not reproduced",
-        )
-        val freshFood = food(unsafe)
-        apply(fresh, freshFood)
-        require(freshFood.poisonDetectionLevel == 0, "original fresh poison mismatch not applied")
-        println(
-            "ITEM_STATS_ORIGINAL_STALE cookingTime=30 poisonDetectionLevel=6; fresh omitted poison=0, wire default=-1",
-        )
-
-        val unsupported = packet(true)
-        ItemStatsDefaults.reset(unsupported, false)
-        packetStats(unsupported, true, "unsupported reset")
-        ItemStatsDefaults.reset(null, false)
-        ItemStatsDefaults.reset(null, true)
+        // B42.23 now decodes omitted food values itself, including poisonDetectionLevel = -1.
+        foodDefaults(unsafe, nondefault, defaults, "native")
 
         me.zed_0xff.zombie_buddy.PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",
@@ -357,42 +335,20 @@ object ItemStatsChecks {
                 defaults.contentEquals(wire(packet(false))),
             "woven patch changed native writer bytes",
         )
-        val reused = ItemStatsPacket()
-        val target = food(unsafe)
-        repeat(3) {
-            parse(reused, nondefault)
-            packetStats(reused, true, "woven nondefault")
-            ordinaryState(reused, true)
-            apply(reused, target)
-            foodStats(target, true, "woven nondefault")
-            require(
-                target.isWet && target.wetCooldown == 77f,
-                "native wet cooldown application changed",
-            )
-            parse(reused, defaults)
-            packetStats(reused, false, "woven reused omitted")
-            ordinaryState(reused, false)
-            apply(reused, target)
-            foodStats(target, false, "woven reused omitted")
-            require(
-                !target.isWet && target.wetCooldown == 77f,
-                "dry packet applied omitted cooldown despite the native wet guard",
-            )
-        }
-        val clean = ItemStatsPacket()
-        parse(clean, defaults)
-        packetStats(clean, false, "woven fresh omitted")
-        apply(clean, target)
-        foodStats(target, false, "woven fresh omitted")
+        foodDefaults(unsafe, nondefault, defaults, "woven")
 
         // Native nonfood packets retain their short wire and never enter Food application.
+        val reused = ItemStatsPacket()
+        parse(reused, nondefault)
         val nonfood = packet(false)
         NativeFixtureAccess.set(nonfood, "isFood", false)
         NativeFixtureAccess.set(nonfood, "isWet", true)
         NativeFixtureAccess.set(nonfood, "wetCooldown", 12.5f)
         parse(reused, wire(nonfood))
         require(
-            !NativeFixtureAccess.get<Boolean>( reused, "isFood") && NativeFixtureAccess.get<Boolean>( reused, "isWet") && NativeFixtureAccess.get<Float>( reused, "wetCooldown") == 12.5f,
+            !NativeFixtureAccess.get<Boolean>(reused, "isFood") &&
+                NativeFixtureAccess.get<Boolean>(reused, "isWet") &&
+                NativeFixtureAccess.get<Float>(reused, "wetCooldown") == 12.5f,
             "nonfood parse changed",
         )
         val plain = unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
@@ -413,7 +369,7 @@ object ItemStatsChecks {
             "native nonfood dry cooldown guard changed",
         )
         println(
-            "ITEM_STATS_CHECKS_PASS (original stale30 and poison sentinel reproduced; native writer/parse reuse, all20 reset/applied, nondefaults, wet/dry, nonfood and unsupported guards)",
+            "ITEM_STATS_CHECKS_PASS (native food defaults, reused and fresh packets, wet/dry, nonfood and charge binding guards)",
         )
     }
 }

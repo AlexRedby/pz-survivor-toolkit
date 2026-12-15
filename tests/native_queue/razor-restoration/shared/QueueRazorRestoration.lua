@@ -245,18 +245,20 @@ function F.configureBelt(s,index)
 end
 local resolved={}
 function F.resolve(player,ids)
- if F.beltCase(ids.case)and not ids.beltConfigured then return end
- if not P.atCentered(player,ids.placement)then return end
- local bag=F.find(player,ids.bag.id);if not bag or bag:getContainer()~=player:getInventory()or bag:getFullType()~=ids.bag.type then return end
+ if F.beltCase(ids.case)and not ids.beltConfigured then return nil,'belt' end
+ if not P.atCentered(player,ids.placement)then return nil,'placement' end
+ local bag=F.find(player,ids.bag.id);if not bag or bag:getContainer()~=player:getInventory()or bag:getFullType()~=ids.bag.type then return nil,'bag' end
  for name,spec in pairs(ids.items)do local item=F.find(player,spec.id)
-  if not item or item:getFullType()~=spec.type or item:getContainer()~=(name=='razor'and not F.beltCase(ids.case)and bag:getItemContainer()or player:getInventory())then return end
+  if not item or item:getFullType()~=spec.type or item:getContainer()~=(name=='razor'and not F.beltCase(ids.case)and bag:getItemContainer()or player:getInventory())then return nil,name end
  end
  local s={player=player,ids=ids,bag=bag,previousItem=F.find(player,ids.items.previous.id)}
  if not resolved[ids]then
   -- Native book read checkpoints are actor-local baseline bookkeeping only.
   local tail=F.find(player,ids.items.tail.id);tail:setAlreadyReadPages(ids.items.tail.initial)
   player:setAlreadyReadPages(tail:getFullType(),ids.items.tail.initial);player:setPerkLevelDebug(Perks.Woodwork,0)
-  if not F.same(F.snapshot(s),ids.baseline)then return end;resolved[ids]=true
+  local actual=F.snapshot(s)
+  if not F.same(actual,ids.baseline)then return nil,'baseline',actual end
+  resolved[ids]=true
  end
  return s
 end

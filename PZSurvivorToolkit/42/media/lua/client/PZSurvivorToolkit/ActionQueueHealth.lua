@@ -32,7 +32,7 @@ local function nativeClosure(callback, filename)
 end
 local function nativeSource(path, expected, mod)
     return Proof.matches(path or "media/lua/client/XpSystem/ISUI/ISHealthPanel.lua",
-        expected or 3872613238, mod, false, 300000)
+        expected or 3043285494, mod, false, 300000)
 end
 local kinds = {HApplyBandage = 1, HDisinfect = 1, HStitch = 2, HSplint = 2, HRemoveGlass = 1,
     HRemoveBullet = 1, HCleanBurn = 1, HRemoveBandage = 0, HRemoveStitch = 0, HRemoveSplint = 0,
@@ -802,9 +802,9 @@ end
 
 local function installInventoryProducer()
     local menu, utils, transfer = ISInventoryPaneContextMenu, luautils, ISInventoryTransferUtil
-    local cleanUI = nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 1708080922)
-    if not (cleanUI or nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 3980587789))
-        or not nativeSource("media/lua/shared/luautils.lua", 1091751327)
+    local cleanUI = nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 3617806727)
+    if not (cleanUI or nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 2508918337))
+        or not nativeSource("media/lua/shared/luautils.lua", 2927260714)
         or not nativeSource("media/lua/shared/TimedActions/ISInventoryTransferUtil.lua", 1281392797)
         or type(getSpecificPlayer) ~= "function" then return end
     local saved = {menu = menu, utils = utils, transfer = transfer, player = getSpecificPlayer,

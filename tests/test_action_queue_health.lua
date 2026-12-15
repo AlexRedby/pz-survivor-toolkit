@@ -1084,9 +1084,9 @@ else
 end
 
 if NativeWishlistWorkshopRoot then
-    local path=NativeWishlistWorkshopRoot..'/3710913197/mods/MiniHealthPlus/42.20/media/lua/client/MiniHealthPlus/MiniHealthTreatments.lua'
+    local path=NativeWishlistWorkshopRoot..'/3710913197/mods/MiniHealthPlus/42.23/media/lua/client/MiniHealthPlus/MiniHealthTreatments.lua'
     local miniSource=readText(path)
-    local miniRoot=NativeWishlistWorkshopRoot..'/3710913197/mods/MiniHealthPlus/42.20/'
+    local miniRoot=NativeWishlistWorkshopRoot..'/3710913197/mods/MiniHealthPlus/42.23/'
     local function loadMini()
         SandboxVars={MHP={EnableReplaceBandage=true}}
         assert(loadfile(miniRoot..'media/lua/shared/MHP_Sandbox.lua'))()

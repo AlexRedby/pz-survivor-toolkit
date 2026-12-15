@@ -215,7 +215,7 @@ if NativeCleanUIInventoryContextSource then
 end
 local bcControls,bcProximity
 if NativeWishlistWorkshopRoot then
-    local bcRoot=NativeWishlistWorkshopRoot .. '/3586216562/mods/BetterContainers/42.20/'
+    local bcRoot=NativeWishlistWorkshopRoot .. '/3586216562/mods/BetterContainers/42.23/'
     bcProximity={itemContainer={},corpseContainer={}}
     local earlierRequire,earlierReader=require,getModFileReader
     local helpers={isCleanUIActive=function() return true end,dlog=function() end}
@@ -1173,7 +1173,7 @@ if SaucedCartsSource then
     -- This independent capture needs the same observed native BC installation as the first fixture.
     ISInventoryPaneContextMenu.getContainers=originalContainerGetter
     if bcControls then
-        local controlsPath=NativeWishlistWorkshopRoot .. '/3586216562/mods/BetterContainers/42.20/media/lua/client/BetterContainers/Proximity/Proximity_ISLootWindowContainerControls.lua'
+        local controlsPath=NativeWishlistWorkshopRoot .. '/3586216562/mods/BetterContainers/42.23/media/lua/client/BetterContainers/Proximity/Proximity_ISLootWindowContainerControls.lua'
         bcControls=assert(loadstring(read(controlsPath),'@'..controlsPath))()
     end
     project('ActionQueueDefinitions');policy=project('ActionQueuePolicy')

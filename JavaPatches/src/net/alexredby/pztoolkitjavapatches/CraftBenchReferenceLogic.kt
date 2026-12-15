@@ -16,15 +16,15 @@ internal object CraftBenchReferenceLogic {
     val supported =
         BytecodeSupport.supports(
             "zombie/network/PZNetKahluaTableImpl.class",
-            "d57f0a86e74b58afca38a594950010d3f1209cddfca8664683c6f404c72ade6e",
+            "86c260cb7233e0684766957141cd55e7a475c163bbafa285db6b58200dc6fbb4",
         ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoObject.class",
-                "7a99d06875c19ff132940d7192b414496537076e83474db0abc0cb38de6be70a",
+                "1a2092b2290a4ef8b85506a6d56fe80ebb6625b56ce3966274a924b77c18eb26",
             ) &&
             BytecodeSupport.supports(
                 "zombie/entity/GameEntityManager.class",
-                "15ac8173e8a81f72d3d93792f6fb77d7e6a0c8f997b0b44ec7830f9052f25f62",
+                "0ec91abcd0a14eebb17e1016213c450c9ccc416e94cf739d22bea26f0b68e6eb",
             ) &&
             BytecodeSupport.supports(
                 "zombie/entity/GameEntity.class",
@@ -78,7 +78,10 @@ internal object CraftBenchReferenceLogic {
         synchronized(registry) {
             // GetEntity now refreshes the found entity before returning it. Inspect the
             // backing registry first so a collision cannot invoke another entity's getter.
-            if (registry.get(previous) !== obj) return
+            // B42.23 refreshes an occupant of the new ID and skips registry updates for
+            // unmanaged objects. Do not trigger either path during a reference repair.
+            if (registry.get(previous) !== obj || registry.get(requested) != null) return
+            if (Accessor.tryGet<Boolean>(obj, "addedToEntityManager", false) != true) return
             // The native getter updates both registry keys; the decoder still reads its
             // original buffer. checkEntityIDChange uses this same reentrant monitor.
             obj.entityNetID

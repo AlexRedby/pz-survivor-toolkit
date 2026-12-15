@@ -26,6 +26,7 @@ import zombie.inventory.ItemContainer
 import zombie.network.GameClient
 import zombie.network.GameServer
 import zombie.network.fields.character.ConnectionPlayer
+import zombie.network.fields.character.Player
 
 /**
  * Native Lua entry and actual manager/token objects, with raw unstarted actor/item state.
@@ -48,7 +49,9 @@ object QueueNativeHandStateChecks {
         override fun getFullType(): String = error("observation called item type getter")
         override fun getContainer(): ItemContainer? = error("observation called item container getter")
     }
-    class ForeignPlayer : IsoPlayer(null)
+    class ForeignPlayer : IsoPlayer(null) {
+        override fun getOnlineID(): Short { callbacks++; error("observation called foreign player ID getter") }
+    }
     class ForeignAction : NetTimedAction()
 
     @JvmStatic fun forwarding(actor: Any?, transaction: Any?, token: Any?): Any? =
@@ -76,8 +79,8 @@ object QueueNativeHandStateChecks {
     }
     private fun identify(action: Any, actor: IsoPlayer, id: Byte=ID) {
         val owner=field(actionClass,"player").get(action) as ConnectionPlayer
-        owner.setId(actor.onlineId)
-        owner.setPlayer(actor)
+        owner.set(actor)
+        check(owner.getId() == actor.onlineId && owner.getPlayer() === actor)
         put(actionClass,"id",action,id)
         put(actionClass,"state",action,TransactionState.Accept)
     }
@@ -223,6 +226,12 @@ object QueueNativeHandStateChecks {
             val other=actor(18);val foreign=action(other);owned.add(foreign);queue.add(foreign)
             check(read(actor,token=token)!=null) { "independent foreign action blocked actor" }
             val foreignOwner=field(actionClass,"player").get(foreign) as ConnectionPlayer
+            other.onlineId=actor.onlineId
+            check(read(actor,token=token)==null) { "stale connection ID hid a second action for the same live online ID" }
+            other.onlineId=18
+            put(Player::class.java,"player",foreignOwner,unsafe.allocateInstance(ForeignPlayer::class.java))
+            check(read(actor,token=token)==null) { "unverified player accepted as independent" }
+            foreignOwner.set(other)
             foreignOwner.setId(17);check(read(actor,token=token)==null) { "foreign same network ID admitted" };queue.remove(foreign)
             val inherited=unsafe.allocateInstance(ForeignAction::class.java) as ForeignAction
             put(actionClass,"player",inherited,owner);identify(inherited,actor);queue.remove(action);queue.add(inherited)

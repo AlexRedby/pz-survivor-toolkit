@@ -23,13 +23,13 @@ object QueueNativeHandState {
     @JvmField internal val SUPPORTED = LuaFactApi.SUPPORTED && arrayOf(
         "zombie/core/ActionManager.class" to "499b2d6179fc96a49e150f5dcb92ee813973491e4abd50335249430080d7cf25",
         "zombie/core/Action.class" to "19eac0c47039721228c35bc23204a34899a7bee4ea97a0564e0d1f8254a3ac31",
-        "zombie/core/NetTimedAction.class" to "d4a3046eeaec409977a756c6ea80b0676229274684012ad51210559ebfcb1090",
-        "zombie/characters/IsoPlayer.class" to "643585044a88ad1b29e8d5173774f66085c685c363ed10a89c0b79018de2874e",
-        "zombie/characters/IsoGameCharacter.class" to "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
-        "zombie/inventory/InventoryItem.class" to "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
-        "zombie/inventory/ItemContainer.class" to "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
-        "zombie/network/fields/character/ConnectionPlayer.class" to "de2a38e738bc7fb888c04432e6a9290d52e7393b43485364c297cb5bf476252b",
-        "zombie/network/fields/character/Player.class" to "8042efcd5036116a3b0e3550334f9a68c871870619ac03958696f8959c8e6c05",
+        "zombie/core/NetTimedAction.class" to "40dda71986dfdac9ac5332ca471d25ec8fadf65ed622b3f19512e38309e206f7",
+        "zombie/characters/IsoPlayer.class" to "a0eac6432d3d8a434e27d447f43e4ebf6045e340a0979f379b86d794b6563ac5",
+        "zombie/characters/IsoGameCharacter.class" to "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
+        "zombie/inventory/InventoryItem.class" to "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
+        "zombie/inventory/ItemContainer.class" to "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409",
+        "zombie/network/fields/character/ConnectionPlayer.class" to "bf819e9648481bbf87ed9b13cf4de7e335f0fe45119550582364eda02da55765",
+        "zombie/network/fields/character/Player.class" to "a8c0d8ef63461ccc3198e8d12fc8b00104094b7b420f8266994df8c3d3ceb75c",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     private fun field(type: Class<*>, name: String): Field? = if (!SUPPORTED) null else try {
         type.getDeclaredField(name).apply { isAccessible = true }
@@ -62,9 +62,11 @@ object QueueNativeHandState {
             owner as ConnectionPlayer
             val player = ownerPlayer?.get(owner)
             if (player !== actor) {
-                // An unresolved/replaced object with this same network ID is not
-                // another player's independent action.
+                // ActionManager.isActionOf compares the live player's online ID.
+                // A stale ConnectionPlayer ID cannot rule out a replacement actor.
                 if (owner.getId() == actor.onlineId) return null
+                if (player != null && (player.javaClass != IsoPlayer::class.java ||
+                        (player as IsoPlayer).onlineId == actor.onlineId)) return null
                 continue
             }
             if (owner.getId() != actor.onlineId) return null

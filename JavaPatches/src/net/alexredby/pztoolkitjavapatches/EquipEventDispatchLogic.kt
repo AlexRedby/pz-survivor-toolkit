@@ -35,30 +35,30 @@ import zombie.Lua.LuaManager
 /** Synchronous owner-thread observation, never a future event or Host guarantee. */
 object EquipEventDispatchLogic {
     @JvmField internal val SUPPORTED = LuaFactApi.SUPPORTED && arrayOf(
-        "zombie/Lua/LuaEventManager.class" to "55db330c497599c50c44f2cbb068b65a7df9806b16629ca12ee33347e0518405",
-        "zombie/Lua/Event.class" to "cf4b0ba953b8f965fbcacb73ebb5d1a173dc3ed140656e15b90ad932eff0e952",
+        "zombie/Lua/LuaEventManager.class" to "086405e9384b84542afc432f52cf6e470bff8f7ad629f5d8fa738c0670484583",
+        "zombie/Lua/Event.class" to "09f43a09cd5b1c430057ed833cf19fcab1efe19e1432d38733e0f1dcf9e3b286",
         "zombie/Lua/LuaEventManager\$QueuedEvent.class" to "6ada9cc02c9adbfc6862b2d64d04f39743e401c1fe9d02aca96c694ef0329096",
         "se/krka/kahlua/stdlib/BaseLib.class" to "03816f584acbe2ef78e167f3e7ef4773865adc5a68c7ee9732cfa7ba81f4a927",
-        "se/krka/kahlua/stdlib/TableLib.class" to "97c294f5c050c48b901315eaa737f0d12587185554923d01e5c9f25602e51156",
-        "zombie/Lua/LuaManager\$GlobalObject.class" to "675c3dad3479ec4e6bf8d0f6aa41aeb2ffcf5570df17d3ac07eab99508221059",
-        "zombie/characters/IsoPlayer.class" to "643585044a88ad1b29e8d5173774f66085c685c363ed10a89c0b79018de2874e",
-        "zombie/characters/IsoGameCharacter.class" to "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
-        "zombie/inventory/InventoryItem.class" to "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
-        "zombie/inventory/ItemContainer.class" to "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
+        "se/krka/kahlua/stdlib/TableLib.class" to "80cca0fe8a961c818735e2aa34639a15fbaf1e086f76f339df3bb8b1c89b1de0",
+        "zombie/Lua/LuaManager\$GlobalObject.class" to "64c1d8d00c8bd20a1f282d053ef95c5ce2befb2a5984f0aab0948f6282a556f4",
+        "zombie/characters/IsoPlayer.class" to "a0eac6432d3d8a434e27d447f43e4ebf6045e340a0979f379b86d794b6563ac5",
+        "zombie/characters/IsoGameCharacter.class" to "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
+        "zombie/inventory/InventoryItem.class" to "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
+        "zombie/inventory/ItemContainer.class" to "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409",
         "zombie/inventory/types/ComboItem.class" to "161277cc8fab2aa4c4bbf634a237f28cdb5a583565df36612159ef3bd4e129d1",
-        "zombie/inventory/types/HandWeapon.class" to "db86fba1c10ba18c1100fdc54f982f1fb5e0d04dcc765680fa1489563b28ce85",
+        "zombie/inventory/types/HandWeapon.class" to "b8c4d1b4e4b8936dd25a311f2db4db0d2d644ce34abc5e1f20807d821dad0889",
         "zombie/entity/GameEntity.class" to "48ae3968d3bbfaabae9611f83c261ecf05e8fe6eccfcde2e998ef765b71c68fd",
         "zombie/entity/Engine.class" to "1d4db2e37e6927e319ec31e918b5f52de4d2789a496d3bf0c8c677d0288a4b72",
         "zombie/entity/EngineEntityManager.class" to "ddd74e2189cfec094af9570fe5e8bc1e2070d1d3b0e56dd886ea6324ceb95783",
         "zombie/entity/EntityBucketManager.class" to "77d0c50c8670a1fb1e3bbe58e34f7007f89c6764d8c02bda9357e73db5e59b6d",
         "zombie/entity/Engine\$EngineDelayedInformer.class" to "85de0a7c24cb8ef305f2d4e28de1379fd2bdb4c8d9ba279426fd0943f976366a",
         "zombie/entity/EntityBucketManager\$BucketsUpdatingInformer.class" to "7df82af994a9ef461d23da92b362605099fc9fb2b7e034b944c35b4fd6ce0aef",
-        "zombie/entity/GameEntityManager.class" to "15ac8173e8a81f72d3d93792f6fb77d7e6a0c8f997b0b44ec7830f9052f25f62",
+        "zombie/entity/GameEntityManager.class" to "0ec91abcd0a14eebb17e1016213c450c9ccc416e94cf739d22bea26f0b68e6eb",
         "zombie/entity/ComponentContainer.class" to "c97a0dbb9b90afccb9705d353e412bdeac45e0ed2ff595d6fd901f53f920164b",
         "zombie/entity/Component.class" to "8702b1a682853b883c2aaa30c71112b31238f9b4968d91bf61617fc99b2c9159",
         "zombie/entity/ComponentType.class" to "28f3d346c47a0b1804c7258659587c0f415eef3d510d6cd67c50d2ff291ebcda",
-        "zombie/entity/components/script/EntityScriptInfo.class" to "7a3678120ce7379ab9c1c253677c99f4b21fe243a39a735ecdbcb0d63e7dbe19",
-        "zombie/scripting/objects/Item.class" to "92f0b1dc3c96c97e6ce709542edbd9f5969b663934fb0c124014de53c37c3ab5",
+        "zombie/entity/components/script/EntityScriptInfo.class" to "0382406cfa5db6277ec800d73ac0cfb972c8b77a03aa98f94aa233d4f7d6602f",
+        "zombie/scripting/objects/Item.class" to "f56f498a13621da78e7ab7f0430373acb9520c1d78f3a729b39ed0b72a0a4eb3",
         "zombie/scripting/objects/ItemTag.class" to "16ec98846e63b4172353ce41e2f83e539fed0e262c0a9b63795ecfc5b5c27659",
         "zombie/entity/util/Array.class" to "dd0eb48298dcc0c01fd6729fb489fe8c0353b4ccd1005ca489211d0c4e28e67a",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
@@ -238,7 +238,7 @@ object EquipEventDispatchLogic {
     private val entityBusy = arrayOf("addedToEngine", "removingFromEngine", "scheduledDelayedAddToEngine",
         "scheduledForEngineRemoval", "scheduledForBucketUpdate").map { field(GameEntity::class.java,it) }
     private fun quietEngine(): Boolean? {
-        // B42.22 unregister enters Engine.removeEntity even for unmanaged items.
+        // UnregisterEntity enters Engine.removeEntity even for unmanaged items.
         // Observe its two deferred-removal branches without calling informer methods.
         val value = engine?.get(null) ?: return null
         if (value.javaClass != Engine::class.java) return null

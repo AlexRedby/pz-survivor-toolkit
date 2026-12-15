@@ -88,11 +88,11 @@ internal object MainPolicy {
     fun medicalBodyDamageSupported(): Boolean =
         QueueManagerSupport.ACTION_SUPPORTED && BytecodeSupport.supports(
             "zombie/network/packets/BodyDamageUpdatePacket.class",
-            "9d6160bc79dc1ec2271bfbe0e18d1d87f04d5562e3434bafc2c216739d7b5f0d",
+            "f7737b6e618e693e5be5b29d76851d4f581fececbfa5ad12c709d81aee9aa0aa",
         ) &&
             BytecodeSupport.supports(
                 "zombie/network/fields/character/OnlinePlayer.class",
-                "e9f370600998964634e186ee02ecf05612e993a4f0b1537d43c64e4b7ca1f208",
+                "c92e8b944a586e93e3a855e1c886de0127310290dd22bc0c092bb4aff5f816bd",
             ) &&
             BytecodeSupport.supports(
                 "zombie/network/packets/BodyDamageUpdatePacket\$Type.class",
@@ -103,11 +103,11 @@ internal object MainPolicy {
     fun medicalTimedActionSupported(): Boolean =
         QueueManagerSupport.ACTION_SUPPORTED && BytecodeSupport.supports(
             "zombie/network/PZNetKahluaTableImpl.class",
-            "d57f0a86e74b58afca38a594950010d3f1209cddfca8664683c6f404c72ade6e",
+            "86c260cb7233e0684766957141cd55e7a475c163bbafa285db6b58200dc6fbb4",
         ) &&
             BytecodeSupport.supports(
                 "zombie/core/NetTimedAction.class",
-                "d4a3046eeaec409977a756c6ea80b0676229274684012ad51210559ebfcb1090",
+                "40dda71986dfdac9ac5332ca471d25ec8fadf65ed622b3f19512e38309e206f7",
             ) &&
             BytecodeSupport.supports(
                 "zombie/network/packets/NetTimedActionPacket.class",
