@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.145
+
+- Share menu compatibility checks across world tool returns so a game update cannot leave chopping and cleanup using different menu versions.
+
 ### 0.2.144
 
 - Restore queue support for dyeing, fishing, equipment upgrades, reloads and generators with the B42.23 inventory menus and CleanUI.

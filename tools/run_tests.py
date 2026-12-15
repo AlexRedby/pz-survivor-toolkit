@@ -42,6 +42,7 @@ REQUIRED_INPUTS = {
     "test_action_queue_minihealth_restoration.lua": (("native_action_root", "minihealth_source"),
                                                    "--game and --minihealth-source (or a complete --pack-lock)"),
     "test_action_queue_world_scrap_restoration.lua": ("native_action_root", "--game or --native-action-root"),
+    "test_action_queue_vehicle_fuel_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_newmusic_restoration.lua": (("native_action_root", "newmusic_source"),
                                                   "--game and --newmusic-source (or a complete --pack-lock)"),
     "test_action_queue_clean_restoration.lua": ("native_action_root", "--game or --native-action-root"),
@@ -116,6 +117,7 @@ SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-cont
  'test_action_queue_consumable_restoration.lua': ('source-contract',),
  'test_action_queue_minihealth_restoration.lua': ('source-contract',),
  'test_action_queue_world_scrap_restoration.lua': ('source-contract',),
+ 'test_action_queue_vehicle_fuel_restoration.lua': ('source-contract',),
  'test_action_queue_newmusic_restoration.lua': ('source-contract',),
  'test_action_queue_clean_restoration.lua': ('source-contract',),
  'test_action_queue_ground_restoration.lua': ('source-contract',),
@@ -311,6 +313,7 @@ def configure_test_sources(lua, name, args):
     lua.globals().ProjectRoot = str(ROOT)
     if name in ('test_action_queue_inventory_repair_pending.lua', 'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
                 'test_action_queue_razor_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
+                'test_action_queue_vehicle_fuel_restoration.lua',
                 'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_vro_special.lua',
                 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
                 'test_action_queue_newmusic_restoration.lua', 'test_action_queue_fishing_restoration.lua',

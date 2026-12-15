@@ -17,7 +17,7 @@ function C.produce(s)
     active=s
     if F.tree(ids.case) then
         ISWorldObjectContextMenu.doChopTree(player,assert(F.target(ids)))
-        return {producer='doChopTree',bodyType='ISChopTreeAction',tailQueued=true}
+        return {producer='doChopTree',bodyType='ISChopTreeAction',tailQueued=ids.case=='cut-tree-stop'}
     end
     local cursor=ISScytheGrassCursor:new(player,item)
     local square=assert(getSquare(ids.x-1,ids.y-1,ids.z))
@@ -37,6 +37,21 @@ end
 
 function C.tick(s,e,q)
     local action=q.current
+    if s.ids.case=='cut-tree-return' then
+        if not s.tail then
+            for _,queued in ipairs(q.queue) do
+                if queued.Type=='ISDrinkFluidAction' and queued.item:getID()==s.ids.tailId then s.tail=queued end
+            end
+            assert(s.tail,'missing independent drink behind the chop')
+        end
+        if not e.atHit and action and action.Type==e.bodyType and F.paid(s) then
+            assert(action.tree==F.target(s.ids) and action.axe:getID()==s.ids.toolId,'wrong tree or axe')
+            e.paid=F.paid(s)
+            e.atHit=assert(F.snapshot(s))
+        end
+        if action==s.tail and not e.beforeDrink then e.beforeDrink=assert(F.snapshot(s)) end
+        return
+    end
     if not e.atStop and action and action.Type==e.bodyType and action.action and action:isStarted() then
         if F.tree(s.ids.case) then
             local paid=F.paid(s)

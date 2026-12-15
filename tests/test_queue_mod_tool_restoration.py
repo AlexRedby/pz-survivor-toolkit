@@ -189,6 +189,31 @@ class ModToolRestorationChecks(unittest.TestCase):
         self.assertTrue(v.loan_transfer_errors(legacy,ids,[1]))
 
 
+    def test_tree_return_requires_exact_hands_and_bag_before_the_queued_drink(self):
+        case = 'cut-tree-return'
+        base = dict(case=case, toolId=2, kind='Base.HandAxe', toolLocation='bag', bagWorn=True,
+                    primary=3, secondary=4, targetPresent=True, grass=False, tufts=0, floorCount=0, water=1)
+        ids = dict(case=case, toolId=2, oldPrimaryId=3, oldSecondaryId=4, bagId=5, tailId=6,
+                   initialHealth=100, baseline=base)
+        restored = dict(base, targetPresent=False, floorCount=2)
+        final = dict(restored, water=0, authority=True)
+        actions = [dict(type='ISChopTreeAction'), dict(type='ISDrinkFluidAction', itemId=6)]
+        moves = [dict(itemId=2, source=a, destination=b, progress=True) for a,b in [('bag','root'),('root','bag')]]
+        row = dict(case=case, producer='doChopTree', bodyType='ISChopTreeAction', bodyDuration=-1,
+                   actions=actions, before=base, atHit=dict(base, toolLocation='root', primary=2),
+                   paid=dict(case=case, toolId=2, health=80), beforeDrink=restored,
+                   bodyProgress=True, tailProgress=True, diagnostics=dict(blocked=[], transfers=moves))
+        self.assertEqual([], v.seed_errors(ids))
+        self.assertEqual([], v.result_errors(ids, final, authority=True))
+        self.assertEqual([], v.evidence_errors(row, ids, selection()))
+        for change in (dict(toolLocation='root'), dict(targetPresent=True), dict(primary=2), dict(secondary=3)):
+            self.assertTrue(v.result_errors(ids, dict(final, **change), authority=True))
+            self.assertTrue(v.evidence_errors(dict(row, beforeDrink=dict(restored, **change)), ids, selection()))
+        for wrong in (moves[:1], moves + moves[1:], [moves[0], dict(moves[1], itemId=9)]):
+            bad = dict(row, diagnostics=dict(blocked=[], transfers=wrong))
+            self.assertTrue(v.evidence_errors(bad, ids, selection()))
+        self.assertTrue(v.evidence_errors(dict(row, actions=actions[::-1]), ids, selection()))
+
     def test_bad_case_preserves_independent_completed_case(self):
         plan = dict(selection(), cases=['worksite-metal-control', 'worksite-metal'])
         records = []

@@ -5,7 +5,7 @@ local F = {}
 local observed
 
 function F.tree(case)
-    return case == 'cut-tree-stop'
+    return case == 'cut-tree-stop' or case == 'cut-tree-return'
 end
 
 function F.square(ids)
@@ -55,7 +55,15 @@ end
 -- In Host the client only gets the hit presentation, not partial tree health.
 Events.OnWeaponHitTree.Add(function(player, axe)
     local s=observed
-    if isClient() or not s or player~=s.player or not axe or axe:getID()~=s.ids.toolId or s.paid then return end
+    if isClient() or not s or player~=s.player or not axe or axe:getID()~=s.ids.toolId then return end
+    if s.paid then
+        if s.ids.case=='cut-tree-return' and s.tree:getObjectIndex()==-1
+                and not F.square(s.ids):getTree() and not F.target(s.ids) then
+            s.felled=true
+            print('[MOD_TOOL_RESTORATION] CUT_FELLED '..J.encode(s.paid))
+        end
+        return
+    end
     local tree=F.target(s.ids)
     local health=tree and tree:getHealth()
     if not health or health<=0 or health>=s.ids.initialHealth then return end
@@ -106,7 +114,7 @@ function F.prepare(player,case,location)
     end
     local s={player=player,ids=ids}
     ids.baseline=assert(F.snapshot(s))
-    if treeCase then observed=s end
+    if treeCase then s.tree=obj; observed=s end
     return s
 end
 
@@ -125,7 +133,13 @@ end
 function F.verify(s)
     local row=F.snapshot(s)
     if not row or math.abs(row.water)>.0001 then return end
-    if F.tree(s.ids.case) and not isClient() then
+    if s.ids.case=='cut-tree-return' then
+        if row.targetPresent or F.square(s.ids):getTree() then return end
+        if not isClient() then
+            assert(s.felled,'tree vanished without a terminal hit from the borrowed axe')
+            observed=nil
+        end
+    elseif F.tree(s.ids.case) and not isClient() then
         local tree=assert(F.target(s.ids),'paid tree was removed after stop')
         assert(s.paid and tree:getHealth()==s.paid.health,'tree damage rolled back or advanced after stop')
         if not s.verified then print('[MOD_TOOL_RESTORATION] CUT_RETAINED '..J.encode(s.paid)) end

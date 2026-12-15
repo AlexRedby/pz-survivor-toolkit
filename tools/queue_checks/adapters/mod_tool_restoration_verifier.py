@@ -457,12 +457,12 @@ def loan_transfer_errors(row, ids, loans):
     for ident in loans:
         owned = [item for item in row['diagnostics']['transfers'] if item['itemId'] == ident]
         if len(owned) != 2:
-            errors.append('Exact medical/music pickup and return are missing or duplicated'); continue
+            errors.append('Exact tool pickup and return are missing or duplicated'); continue
         pickup, returned = owned
         if (not all(type(item.get(key)) is str and item[key] for item in owned for key in ('source','destination'))
                 or pickup['source'] == pickup['destination'] or pickup['source'] != returned['destination']
                 or pickup['destination'] != returned['source'] or not transfer_seen(pickup)):
-            errors.append('Exact medical/music pickup or reverse endpoints differ'); continue
+            errors.append('Exact tool pickup or reverse endpoints differ'); continue
         if transfer_seen(returned): continue
         # Historical sealed fixtures sampled delta only on ticks. A genuine paid
         # pickup proves displacement; its exact reverse row plus matching client
@@ -483,7 +483,10 @@ def evidence_errors(row, ids, selection):
         return compost_evidence_errors(row, ids, selection)
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import evidence_errors as check
-        return check(ids, row)
+        errors = check(ids, row)
+        if ids['case'] == 'cut-tree-return':
+            errors.extend(loan_transfer_errors(row, ids, [ids['toolId']]))
+        return errors
     if ids.get('case', '').startswith('archery-'):
         from .archery_restoration_verifier import evidence_errors as check
         return check(ids, row)
@@ -580,9 +583,10 @@ def verify(root, selection, catalog):
         expected_delay = [row['compostDelay'] for row in evidence if row.get('case') == 'compost' and selection.get('options', {}).get('compost_confirmation_delay')]
         if compost_held != [row['held'] for row in expected_delay] or compost_released != [row['released'] for row in expected_delay]:
             errors.append('Client and authority delayed compost receipts differ or are missing')
-        for event in ('CUT_PAID', 'CUT_RETAINED'):
-            if receipts.records(server, PREFIX, event) != [row['paid'] for row in evidence if row['case'] == 'cut-tree-stop']:
-                errors.append('Paid tree stop is missing a matching authority snapshot: ' + event)
+        for event, cases in (('CUT_PAID', ('cut-tree-stop', 'cut-tree-return')),
+                             ('CUT_RETAINED', ('cut-tree-stop',)), ('CUT_FELLED', ('cut-tree-return',))):
+            if receipts.records(server, PREFIX, event) != [row['paid'] for row in evidence if row['case'] in cases]:
+                errors.append('Missing or inconsistent authoritative tree hit: ' + event)
         grouped_paid = receipts.records(server, PREFIX, 'GROUPED_PAID')
         expected_grouped = []
         for row in evidence:

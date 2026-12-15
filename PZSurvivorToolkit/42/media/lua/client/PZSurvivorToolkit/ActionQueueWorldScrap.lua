@@ -192,13 +192,20 @@ local function wearValidation(action)
         or not instanceof(item,'InventoryItem') or item:getID()~=receipt.itemId or item:getFullType()~=receipt.fullType then return end
     return receipt.validator
 end
+local function matchesWorldMenu()
+    return Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+end
+local inventoryMenuChecksums={vanilla=2508918337,cleanUI=3617806727}
+local function matchesInventoryMenu(checksum)
+    return Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',checksum)
+end
 local function installWear()
     local menu=ISInventoryPaneContextMenu
     local callback=menu and menu.wearItem
     if not Proof.closure(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
     local line=firstLine(callback)
-    local clean=line==3316 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
-    local vanilla=line==2882 and Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',2508918337)
+    local clean=line==3316 and matchesInventoryMenu(inventoryMenuChecksums.cleanUI)
+    local vanilla=line==2882 and matchesInventoryMenu(inventoryMenuChecksums.vanilla)
     if not clean and not vanilla then return false end
     wearOwner,wearCallback,wearClean=menu,callback,clean
     wearWrapper=function(item,player,...)
@@ -400,8 +407,8 @@ local function prepare(actor,target,callback,mode)
             {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',2021436551},
             {'media/lua/client/ISUI/ISDisassembleMenu.lua',919274412},
             {'media/lua/server/BuildingObjects/ISMoveableCursor.lua',2552706421},
-            {'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046},
         }) do if not Proof.matches(entry[1],entry[2],nil,true) then return end end
+        if not matchesWorldMenu() then return end
         qualified=true
     end
     if not install() then return end
@@ -2090,7 +2097,7 @@ local function installCut(mode,operation,menuKey,className,checksum,methods,targ
     if cutBindings[className] or not menu or not class then return end
     local callback,file=menu[menuKey],className..'.lua'
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not matchesWorldMenu()
         or not Proof.matches('media/lua/shared/TimedActions/'..file,checksum,nil,true)
         or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua') then return end
     for _,key in ipairs(methods) do if not Proof.closure(class[key],file) then return end end
@@ -2178,7 +2185,7 @@ function Scrap.installAshes()
     local callback=menu.onClearAshes
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not matchesWorldMenu()
         or not Proof.matches('media/lua/shared/TimedActions/ISClearAshes.lua',2904558265,nil,true) then return end
     local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
     for _,name in ipairs(methods) do if not Proof.closure(class[name],'ISClearAshes.lua') then return end end
@@ -2283,9 +2290,9 @@ function Scrap.installCleaning()
     if cleaningBindings.ISCleanBlood and cleaningBindings.ISCleanGraffiti then return end
     -- Qualify the shared producers once per installation attempt, outside UI
     -- redraws and native action execution.
-    local sources={world=Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true),
-        inventory=Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
-            or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',2508918337)}
+    local sources={world=matchesWorldMenu(),
+        inventory=matchesInventoryMenu(inventoryMenuChecksums.cleanUI)
+            or matchesInventoryMenu(inventoryMenuChecksums.vanilla)}
     installClean('cleanBlood','doCleanBlood','ISCleanBlood',3583094537,sources)
     installClean('cleanGraffiti','doCleanGraffiti','ISCleanGraffiti',200950493,sources)
 end
@@ -2301,7 +2308,7 @@ function Scrap.installGround()
     local callback=cursor.create
     if not Proof.matches('media/lua/server/BuildingObjects/ISShovelGroundCursor.lua',3688313730,nil,true)
         or not Proof.matches('media/lua/shared/BuildingObjects/TimedActions/ISShovelGround.lua',3322193552,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not matchesWorldMenu()
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua') then return end
     local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration','shovelGround'}
     local cursorMethods={'create','getDirtGravelSand','getEmptyItem','GetDirtGravelSand','GetEmptyItem','GetEmptyItemCounts'}

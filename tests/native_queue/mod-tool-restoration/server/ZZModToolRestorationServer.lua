@@ -63,6 +63,13 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    statDelay.observed=args;return
   end
   assert(player:getUsername()=='client1'and args.case==config.cases[index]and not pending,'mod tool actor/order/request differs')
+  if command=='ReleaseVegetation'then
+   assert(not state and previous and previous.player==player and previous.ids.case:match('^cut%-')
+    and previous.ids.toolId==args.toolId,'unexpected vegetation cleanup')
+   F.module(previous.ids.case).dispose(previous)
+   previous=nil
+   return
+  end
   if command=='Prepare'then
    assert(not state and args.proof.centered,'mod tool authority seed missing client placement')
    pending={command=command,player=player,case=args.case,target=P.target(args.placement),arrival=P.observeCentered(player,args.placement),since=getTimestampMs()}

@@ -25,7 +25,7 @@ CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 
 CASES += ['archery-nock', 'archery-nock-stop']
 
-CASES += ['cut-scythe-stop', 'cut-tree-stop']
+CASES += ['cut-scythe-stop', 'cut-tree-stop', 'cut-tree-return']
 CASES += ['compost', 'animal-feed-carried']
 # Carried scenarios leave the animal in hand and run separately.
 SEED = 'animal-feed-carried-seed'
