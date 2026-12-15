@@ -147,7 +147,7 @@ function Persistence.ready(config, record)
 end
 
 -- Use the game's normal save-and-exit path after every browse receipt is written.
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events, function()
     if quitting or not readyProof or not verifying(activeConfig) then return end
     if not PZSTItemCatalogBrowseVerification or not PZSTItemCatalogBrowseVerification.complete then return end
     quitFrames = (quitFrames or 0) + 1

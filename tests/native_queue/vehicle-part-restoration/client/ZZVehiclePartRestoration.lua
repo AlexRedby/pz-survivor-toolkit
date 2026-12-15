@@ -276,7 +276,7 @@ require('QueuePreflight').onGameStart(Events, function()
     started = true
     since = getTimestampMs()
 end)
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events, function()
     if not started or done then return end
     local ok, problem = pcall(function()
         local player = getPlayer()

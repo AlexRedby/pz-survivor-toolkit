@@ -85,7 +85,7 @@ assert(T.ActionQueueLifecycle.registerObserver('world-scrap-test',{
  end
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events,function()
  if not started or done then return end
  local ok,e=pcall(function()
   local p=getPlayer();if not p then return end

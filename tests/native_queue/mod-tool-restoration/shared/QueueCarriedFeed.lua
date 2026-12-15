@@ -1,5 +1,6 @@
 -- Use the game's pickup so Host registers the embedded animal before feeding.
 local Animals=require 'QueueAnimalRestoration'
+local preflight=require 'QueuePreflight'
 local F={seed='animal-feed-carried-seed',reload='animal-feed-carried-reload'}
 
 function F.holder(player,ids)
@@ -58,11 +59,11 @@ function F.prepare(p,case,at,proof)
             local current=F.snapshot(state)
             if current.carrier and current.food and current.food>ids.baseline.food then
                 state.first=current
-                Events.OnTick.Remove(state.observeDebit)
+                preflight.removeTick(Events,state.observeDebit)
                 state.observeDebit=nil
             end
         end
-        Events.OnTick.Add(state.observeDebit)
+        preflight.onTick(Events,state.observeDebit)
     end
     return state
 end
@@ -88,7 +89,7 @@ end
 
 function F.verify(state)
     local row=F.snapshot(state)
-    if state.observeDebit then Events.OnTick.Remove(state.observeDebit);state.observeDebit=nil end
+    if state.observeDebit then preflight.removeTick(Events,state.observeDebit);state.observeDebit=nil end
     row.first=state.first
     row.authority=not isClient()
     return row

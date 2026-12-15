@@ -68,13 +68,28 @@ public final class Main {
         }
     }
 
+    @Patch(className="zombie.network.GameServer", methodName="receivePlayerConnect", warmUp=true, strictMatch=true)
+    public static class PlayerJoin {
+        @Patch.OnEnter
+        public static void enter(@Patch.Argument(0) ByteBufferReader reader, @Patch.Argument(1) IConnection connection,
+                @Patch.Argument(2) String username, @Patch.Local("previousJoin") PlayerJoinOrdering.Join previous) {
+            previous = PlayerJoinOrdering.begin(connection);
+        }
+
+        @Patch.OnExit(onThrowable=Throwable.class)
+        public static void exit(@Patch.Local("previousJoin") PlayerJoinOrdering.Join previous) {
+            PlayerJoinOrdering.end(previous);
+        }
+    }
+
     @Patch(className="zombie.network.packets.INetworkPacket", methodName="send", warmUp=true, strictMatch=true)
-    public static class VehicleInventorySend {
+    public static class NativePacketSend {
         @Patch.OnEnter(skipOn=true)
-        public static boolean enter(@Patch.Argument(0) IConnection connection,
+        public static boolean enter(@Patch.Argument(value=0, readOnly=false) IConnection connection,
                 @Patch.Argument(1) zombie.network.PacketTypes.PacketType type,
                 @Patch.Argument(2) Object[] values,
                 @Patch.Local("toolkitVehicleInventory") VehicleInventoryOrdering.Scope scope) {
+            connection = PlayerJoinOrdering.route(connection, type, values);
             scope = VehicleInventoryOrdering.begin(connection, type, values, VehicleInventoryOrdering.SUPPORTED);
             return scope.coalesce;
         }

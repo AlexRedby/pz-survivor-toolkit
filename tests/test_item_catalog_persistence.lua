@@ -1,6 +1,7 @@
 local Catalog = dofile(ProjectRoot .. '/tests/native_queue/item-catalog/shared/ItemCatalog.lua')
 local tick
 Events = {OnTick = {Add = function(callback) tick = callback end}}
+package.loaded.QueuePreflight = {onTick = function(events, callback) events.OnTick.Add(callback) end}
 package.loaded.ItemCatalog = Catalog
 local Persistence = dofile(ProjectRoot .. '/tests/native_queue/item-catalog/client/ItemCatalogPersistence.lua')
 local function list(values)

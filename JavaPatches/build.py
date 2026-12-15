@@ -123,6 +123,7 @@ CHECKS = {'net.alexredby.pztoolkitjavapatches.GeneratorDropObservationChecks': '
           'net.alexredby.pztoolkitjavapatches.RadioDeviceLookupChecks': 'RADIO_DEVICE_LOOKUP_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.WormCompostChecks': 'WORM_COMPOST_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.AlarmClockChecks': 'ALARM_CLOCK_CHECKS_PASS',
+          'net.alexredby.pztoolkitjavapatches.PlayerJoinOrderingChecks': 'PLAYER_JOIN_ORDERING_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.VehicleInventoryOrderingChecks': 'VEHICLE_INVENTORY_ORDERING_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.RadioInventoryStateChecks': 'RADIO_INVENTORY_STATE_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.ItemStatsChecks': 'ITEM_STATS_CHECKS_PASS',
@@ -519,7 +520,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.42',
+    'version': '0.2.43',
     'author': 'AlexRedby',
     'versionMin': '42.23',
     'versionMax': '42.23',

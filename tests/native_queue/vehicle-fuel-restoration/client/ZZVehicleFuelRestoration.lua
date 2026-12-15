@@ -126,7 +126,7 @@ assert(T.ActionQueueLifecycle.registerObserver('vehicle-fuel-restoration-test',{
  end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events,function()
  if not started or done then return end
  local ok,error=pcall(function()
   local p=getPlayer();if not p then return end;assert(getTimestampMs()-since<180000,'phase timeout '..phase)

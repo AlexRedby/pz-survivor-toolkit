@@ -64,7 +64,7 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('vro-engine-rebui
  finish=function(action,boundary,ok)if action==body and ok then if boundary=='perform'then evidence.bodyPerformed=true elseif boundary=='stop'then evidence.bodyStopped=true end end end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events,function()
  if not started or done then return end
  local ok,err=pcall(function()
   local p=getPlayer();if not p then return end

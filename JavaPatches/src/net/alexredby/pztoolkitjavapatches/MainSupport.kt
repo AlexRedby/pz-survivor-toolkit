@@ -429,6 +429,7 @@ internal object MainSupport {
                 ", vehicleOwnership=" +
                 Main.VEHICLE_OWNERSHIP_SUPPORTED +
                 ", vehicleInventoryOrdering=" + VehicleInventoryOrdering.SUPPORTED +
+                ", playerJoinOrdering=" + PlayerJoinOrdering.SUPPORTED +
                 ", vvaDoorDelta=" +
                 VehicleDoorDeltaAnimationLogic.SUPPORTED +
                 ", vehicle-part-adoption=" + VehiclePartAdoptionLogic.SUPPORTED +

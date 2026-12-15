@@ -2412,6 +2412,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.43
+
+- Send each existing player's initial injury and movement data on the same ordered channel as their registration when a guest joins or reconnects to a Host game. Later updates keep their usual channel.
+
 ### 0.2.42
 
 - Restore vehicle inventory ordering in Host games on B42.23.0. Load the snapshot handlers before patch registration so clients receive the vehicle and its contents before later changes to items and fuel levels.

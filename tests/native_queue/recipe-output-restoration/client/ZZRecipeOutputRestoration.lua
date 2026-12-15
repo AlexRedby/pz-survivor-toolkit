@@ -283,7 +283,7 @@ local function finishCase(final,status,reason)
  walk=nil;phase='prepare';since=getTimestampMs()
 end
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events,function()
  if not started or done then return end
  local ok,reason=pcall(function()
   local player=getPlayer();if not player then return end
