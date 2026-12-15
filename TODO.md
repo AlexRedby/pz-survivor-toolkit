@@ -3,7 +3,7 @@
 ## Build 42.23 compatibility
 
 - [ ] Review remaining B42.22 inventory menu signatures and callback lines in the dye, fishing, equipment upgrade, reload, generator and world interaction adapters before restoring each feature on B42.23.
-- [ ] Review the remaining disabled B42.23.0 Java patches for `zombie`, `media`, `radioInventoryOff`, `properties`, `fences` and `playerJoinExtraInfo`. Reproduce the original issue before reactivating each patch and retire fixes now covered by the game.
+- [ ] Review the remaining B42.22 class checks in `QueueLeafTransferFacts`. Verify the container and tile reads on 42.23 with `QueueLeafTransferFactsChecks` before using this optimization again.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 - [ ] Verify automatic equipment returns after siphoning with 42.23's new native unequip steps. Review the refuel source checks in `ActionQueueWorldScrap.lua` before enabling restoration for the updated menu.

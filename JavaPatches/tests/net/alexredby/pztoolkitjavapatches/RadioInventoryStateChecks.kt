@@ -7,8 +7,12 @@ import java.nio.ByteOrder
 import me.zed_0xff.zombie_buddy.PatchEngine
 import net.alexredby.pztoolkitjavapatches.RadioInventoryState
 import sun.misc.Unsafe
+import zombie.characters.AttachedItems.AttachedItems
+import zombie.characters.AttachedItems.AttachedLocationGroup
 import zombie.characters.IsoGameCharacter
 import zombie.characters.IsoPlayer
+import zombie.characters.WornItems.BodyLocationGroup
+import zombie.characters.WornItems.WornItems
 import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
 import zombie.core.raknet.UdpConnection
@@ -63,9 +67,21 @@ object RadioInventoryStateChecks {
     private fun connection(): Connection =
         (unsafe.allocateInstance(Connection::class.java) as Connection).apply {
             packets = ArrayList()
+            set(this, zombie.network.PacketsCache::class.java, "limits", HashMap<Any, Any>())
             set(this, UdpConnection::class.java, "fullyConnected", true)
             set(this, UdpConnection::class.java, "players", arrayOfNulls<IsoPlayer>(4))
         }
+
+    // B42.23 checks hotbar and back slots even when seeding an unheld radio's raw state.
+    private fun fixturePlayer(): IsoPlayer {
+        val actor = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+        set(actor, IsoGameCharacter::class.java, "attachedItems", AttachedItems(AttachedLocationGroup("radio")))
+        val locations = BodyLocationGroup("radio").apply {
+            getOrCreateLocation(zombie.scripting.objects.ItemBodyLocation.BACK)
+        }
+        set(actor, IsoGameCharacter::class.java, "wornItems", WornItems(locations))
+        return actor
+    }
 
     private fun held(primary: Boolean, value: InventoryItem?) {
         set(
@@ -112,7 +128,7 @@ object RadioInventoryStateChecks {
         // Invoke the actual native private writer, including its inventory/hand routing decision.
         GameServer.server = false
         GameClient.client = true
-        data.isTurnedOn = false
+        data.setTurnedOnRaw(false)
         DeviceData::class
             .java
             .getDeclaredMethod(
@@ -127,7 +143,7 @@ object RadioInventoryStateChecks {
         origin.packets.clear()
         GameServer.server = true
         GameClient.client = false
-        data.isTurnedOn = true
+        data.setTurnedOnRaw(true)
         return result.copyOfRange(3, result.size)
     }
 
@@ -158,7 +174,7 @@ object RadioInventoryStateChecks {
         unsafe =
             Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
                 as Unsafe
-        player = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+        player = fixturePlayer()
         player.onlineId = 17
         player.playerIndex = 2
         root = ItemContainer().apply { parent = player }
@@ -215,7 +231,7 @@ object RadioInventoryStateChecks {
         GameServer.PlayerToAddressMap.remove(player)
         declined(off, "stale connection accepted")
         GameServer.PlayerToAddressMap[player] = 42L
-        val foreign = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+        val foreign = fixturePlayer()
         origin.players[2] = foreign
         declined(off, "foreign connection player accepted")
         origin.players[2] = player
@@ -266,7 +282,7 @@ object RadioInventoryStateChecks {
                 val bytes = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
                 bytes.putInt(3, radio.id)
             }
-        data.isTurnedOn = true
+        data.setTurnedOnRaw(true)
         val le = input(little, ByteOrder.LITTLE_ENDIAN)
         GameServer.receiveRadioDeviceDataState(le, origin, 5)
         require(
@@ -277,7 +293,7 @@ object RadioInventoryStateChecks {
         // Held packets use vanilla's shorter layout and must still apply through the original body.
         for (primary in listOf(true, false)) {
             held(primary, radio)
-            data.isTurnedOn = true
+            data.setTurnedOnRaw(true)
             val reader = input(byteArrayOf(0, 2, if (primary) 1 else 2, 0, 0, 0))
             GameServer.receiveRadioDeviceDataState(reader, origin, 0)
             require(
@@ -290,7 +306,7 @@ object RadioInventoryStateChecks {
         }
         for (payload in
             listOf(off.clone().apply { this[9] = 1 }, off.clone().apply { this[8] = 1 })) {
-            data.isTurnedOn = true
+            data.setTurnedOnRaw(true)
             val reader = input(payload)
             GameServer.receiveRadioDeviceDataState(reader, origin, 0)
             require(

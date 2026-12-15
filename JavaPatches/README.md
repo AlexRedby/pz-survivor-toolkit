@@ -19,8 +19,8 @@ The clean startup checks on macOS used the [early font bootstrap](../docs/refere
 | Vehicle salvage settings | Correct the reviewed VRO B42 reader to honor the declared full-salvage toggle and part-recipe times, retaining legacy settings only as absent-value fallbacks. Workshop files, saved settings and whole-vehicle duration are unchanged; unknown sources keep upstream behavior. |
 | Animals | Trailer reconciliation and early equipment-delivery guards. These do not restore previously lost animals. [Scope](../docs/reference/JAVA_PATCHES.md#animal-trailer-reconciliation). |
 | Vehicles and carts | Recover driver authority after a collision handoff and support Toolkit cart control and rendering. For Vanilla Vehicles Animated, synchronize remote door and hood animations and keep removed panels hidden when a running vehicle returns to view in single-player. [Cart limits](../docs/features/VEHICLES.md#saucedcarts). |
-| Media | Server VHS handling and macOS mod-video paths. [Playback setup](../MOD_INSTALL.md#tv--radio-reinvented). |
-| Engine data and assets | Guarded corrections for properties, fluids, fences, fonts, a recipe icon and the stock basement hall. [Full patch reference](../docs/reference/JAVA_PATCHES.md). |
+| Media | Restore playback after a quick restart and relay power-off updates for radios in a player’s main inventory. Support macOS mod-video paths. [Playback setup](../MOD_INSTALL.md#tv--radio-reinvented). |
+| Engine data and assets | Guarded corrections for fluids, fonts, a recipe icon and the stock basement hall. [Full patch reference](../docs/reference/JAVA_PATCHES.md). |
 
 **Save dependency:** saving with the stock basement-hall key correction requires the matching patch afterward. Disabling it or loading an unsupported game build loses that hall's saved explored, lighting, spawning and roof flags. Keep backups; this is not a downgrade-safe transition. [Exact scope and legacy-save behavior](../docs/reference/JAVA_PATCHES.md#map-data-and-cross-cell-basement-rooms).
 
@@ -59,13 +59,12 @@ On macOS B42.23.0, an isolated menu Host with a client-only ZombieBuddy agent lo
 
 ### Verify activation
 
-Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.23.0 patch:`** in both client and server logs. It reports separate availability flags, including `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart`, `properties`, `fluids` and `fences`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
+Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.23.0 patch:`** in both client and server logs. It reports separate availability flags, including `zombie`, `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart` and `fluids`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
 
 - Server: `[ZB] Transformed: zombie.vehicles.BaseVehicle`, `[ZB] Transformed: zombie.radio.devices.DeviceData` and `[ZB] Transformed: zombie.core.BuildAction`.
 - On clients and the server, `[ZB] Transformed: zombie.network.packets.ItemStatsPacket` covers the drainable charge correction. B42.23 resets omitted food values when it reuses a packet handler.
 - Each client: `[ZB] Transformed: zombie.characters.NetworkZombieAI`, `[ZB] Transformed: zombie.vehicles.VehicleInterpolation` `[ZB] Transformed: zombie.characters.NetworkPlayerAI` and `[ZB] Transformed: zombie.network.packets.EquipPacket`.
 - Client and server fluid parser: `[ZB] Transformed: zombie.scripting.entity.components.fluids.FluidContainerScript`.
-- Client and server property fallback: `[ZB] Transformed: zombie.core.properties.IsoPropertyType`.
 - Local cart control and pose rendering: transformations of `zombie.characters.IsoPlayer`, `zombie.characters.IsoGameCharacter` and `zombie.core.skinnedmodel.model.ModelSlotRenderData`. See [cart behavior and limits](../docs/features/VEHICLES.md#saucedcarts).
 
 The selected Workshop `AnimalTrailerSyncMPFix` supplies a separate trailer timer fix; check `[AnimalTrailerSyncMPFix] ACTIVE` in the server log too (verified v1.3). See its [scope and installation](../docs/MODPACK.md#39-toolkit-java-patches).

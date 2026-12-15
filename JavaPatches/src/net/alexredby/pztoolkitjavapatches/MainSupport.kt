@@ -41,7 +41,7 @@ internal object MainPolicy {
     fun zombieSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/characters/NetworkZombieAI.class",
-            "904bb3decce8e4b066d72901efe5605d61db114d7fa22b711b4d15fcb3c91aac",
+            "0c130e916fa0bf0e61d3b4c6c78ff3866952cde0156b17a1508e7faa8f1c83d1",
         )
 
     @JvmStatic
@@ -138,7 +138,7 @@ internal object MainPolicy {
     fun mediaSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/radio/devices/DeviceData.class",
-            "6c8825dbc39b2a7508a903dd3ef381bbb3dbd9b96f89398d9deeaddde0162bed",
+            "2eccb8c42e45e1b79d403d0a46b73e6d793ec35c08d210190b8f700287b4d448",
         )
 
     @JvmStatic
@@ -403,17 +403,14 @@ internal object MainSupport {
     fun startup() {
         // Prepare targets before ZombieBuddy installs advice; order is significant for cold
         // startup.
-        TilePropertyNames.prepare()
         FluidContainerNames.prepare()
         PianoIcon.prepare()
         BasementRoomLookup.prepare()
         BasementHallKey.prepare()
         MannequinZoneData.prepare()
         BarricadedDoorPaths.prepare()
-        val fences = FenceValidation.install(FenceValidation.SUPPORTED)
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
-        val playerJoinExtraInfo = PlayerJoinExtraInfo.install()
         val hostLoader = HostLoader.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
@@ -457,12 +454,8 @@ internal object MainSupport {
                 Main.MEDICAL_TIMED_ACTION_SUPPORTED +
                 ", medicalBodyDamage=" +
                 Main.MEDICAL_BODY_DAMAGE_SUPPORTED +
-                ", properties=" +
-                TilePropertyNames.SUPPORTED +
                 ", fluids=" +
                 FluidContainerNames.SUPPORTED +
-                ", fences=" +
-                fences +
                 ", piano=" +
                 PianoIcon.SUPPORTED +
                 ", basementRooms=" +
@@ -477,8 +470,6 @@ internal object MainSupport {
                 itemBatches +
                 ", itemTransactionClock=" +
                 itemClock +
-                ", playerJoinExtraInfo=" +
-                playerJoinExtraInfo +
                 ", actionManager=" +
                 QueueManagerSupport.ACTION_SUPPORTED +
                 ", actionCompletion=" +

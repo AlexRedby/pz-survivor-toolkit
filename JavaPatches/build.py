@@ -165,12 +165,10 @@ CHECKS = {'net.alexredby.pztoolkitjavapatches.GeneratorDropObservationChecks': '
           'net.alexredby.pztoolkitjavapatches.MedicalTimedActionChecks': 'MEDICAL_TIMED_ACTION_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.HutchChecks': 'HUTCH_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.PropertyChecks': 'PROPERTY_CHECKS_PASS',
-          'net.alexredby.pztoolkitjavapatches.PropertyColdChecks': 'PROPERTY_COLD_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.FluidChecks': 'FLUID_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.FoodReplacementOutputChecks': 'FOOD_REPLACEMENT_OUTPUT_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.FluidColdChecks': 'FLUID_COLD_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.PianoChecks': 'PIANO_CHECKS_PASS',
-          'net.alexredby.pztoolkitjavapatches.FencePropertyChecks': 'FENCE_PROPERTY_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.BasementRoomLookupChecks': 'BASEMENT_ROOM_LOOKUP_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.BasementHallKeyChecks': 'BASEMENT_HALL_KEY_CHECKS_PASS',
           'net.alexredby.pztoolkitjavapatches.MannequinZoneChecks': 'MANNEQUIN_ZONE_CHECKS_PASS',
@@ -240,7 +238,6 @@ CHECKS['net.alexredby.pztoolkitjavapatches.VehiclePartAdoptionChecks'] = 'vehicl
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionCameraTest'] = 'VEHICLE_TRANSITION_CAMERA_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VideoChecks'] = 'VIDEO_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.BarricadedDoorPathChecks'] = 'BARRICADED_DOOR_PATH_CHECKS_PASS'
-CHECKS['net.alexredby.pztoolkitjavapatches.PlayerJoinExtraInfoChecks'] = 'PLAYER_JOIN_EXTRA_INFO_PASS'
 # Workshop-dependent checks require an explicit --test; --check keeps its game-only inputs.
 EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateChecks',
                         'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
@@ -522,7 +519,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.37',
+    'version': '0.2.38',
     'author': 'AlexRedby',
     'versionMin': '42.23',
     'versionMax': '42.23',

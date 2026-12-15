@@ -1,4 +1,4 @@
-"""Disposable two-client Host witness for ordinary ExtraInfo join delivery."""
+"""Disposable two-client Host witness for native ConnectedPacket join delivery."""
 from pathlib import Path
 import json
 import os
@@ -61,7 +61,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         mod = cache / 'mods/ExtraInfoJoinFixture/42'
         (mod / 'media/java').mkdir(parents=True)
         (mod / 'mod.info').write_text('name=Disposable ExtraInfo join witness\nid=ExtraInfoJoinFixture\n'
-            'versionMin=42.22\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.extrainfojoinfixture\n'
+            'versionMin=42.23\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.extrainfojoinfixture\n'
             'javaJarFile=media/java/ExtraInfoJoinFixture.jar\n')
         shutil.copy2(jar, mod / 'media/java/ExtraInfoJoinFixture.jar')
 
@@ -81,10 +81,11 @@ def _players(players):
     if not isinstance(players, dict) or set(players) != {'client1', 'client2'}:
         raise ValueError('Missing or foreign join actor')
     for name, row in players.items():
-        if (not isinstance(row, dict) or set(row) != {'name', 'id', 'role', 'endurance', 'ammo'}
+        if (not isinstance(row, dict) or set(row) != {'name', 'id', 'role', 'endurance', 'ammo', 'god', 'noclip'}
                 or row['name'] != name or type(row['id']) is not int or row['id'] < 0
                 or row['role'] != 'queue_join_' + name
-                or row['endurance'] is not (name == 'client1') or row['ammo'] is not (name == 'client2')):
+                or row['endurance'] is not (name == 'client1') or row['ammo'] is not (name == 'client2')
+                or row['god'] is not (name == 'client1') or row['noclip'] is not (name == 'client2')):
             raise ValueError('Native join identity or nondefault flags differ')
     if players['client1']['id'] == players['client2']['id']:
         raise ValueError('Join actor identities overlap')
@@ -102,31 +103,31 @@ def _events(text):
     return rows
 
 
-def _native_snapshot(rows, expected):
-    own_rows = [row for row in rows if row['id'] == expected['id']]
-    events = {}
-    for event in ('CONNECTED', 'EXTRA_PARSED', 'EXTRA_VALIDATED', 'EXTRA_APPLIED'):
-        matches = [row for row in own_rows if row['event'] == event]
-        if len(matches) != 1:
-            raise ValueError('Missing or duplicate native ' + event + ' for ' + expected['name'])
-        events[event] = matches[0]
-    connected = events['CONNECTED']
-    if connected.get('registered') != 'true' or connected['name'] != expected['name']:
-        raise ValueError('ConnectedPacket did not register the expected native actor')
-    if [row['seq'] for row in events.values()] != sorted(row['seq'] for row in events.values()):
-        raise ValueError('ExtraInfo preceded registered ConnectedPacket for ' + expected['name'])
-    for event in ('EXTRA_PARSED', 'EXTRA_VALIDATED', 'EXTRA_APPLIED'):
-        row = events[event]
-        if row.get('forced') != 'true' or row['name'] != expected['name']:
-            raise ValueError('Join snapshot was not forced for the expected actor')
-        for field in ('role', 'endurance', 'ammo'):
-            value = str(expected[field]).lower()
-            if row.get(field) != value:
-                raise ValueError('Native ExtraInfo payload differs: ' + expected['name'] + ' ' + field)
-            if event == 'EXTRA_APPLIED' and row.get('actual' + field.capitalize()) != value:
-                raise ValueError('Native applied state differs: ' + expected['name'] + ' ' + field)
-    if events['EXTRA_VALIDATED'].get('consistent') != 'true':
-        raise ValueError('Native join snapshot was rejected')
+def _native_snapshots(rows, players, actor, writes=()):
+    for row in rows:
+        expected = players.get(row['name'])
+        if not expected or any(row[key] != expected[key] for key in ('id', 'role')):
+            raise ValueError(actor + ': ConnectedPacket identity or role differs')
+        for field in ('endurance', 'ammo', 'god', 'noclip'):
+            if row.get(field) != str(expected[field]).lower():
+                raise ValueError(f"{actor}: {row['event']} {row['name']} {field} differs")
+    for name in players:
+        own = [row for row in rows if row['name'] == name]
+        if actor == 'server':
+            replies = [row['reply'] for row in own[1:]]
+            if (not own or own[0]['event'] != 'SEEDED'
+                    or any(row['event'] != 'WRITTEN' for row in own[1:])
+                    or sorted(replies) not in (['false', 'true'], ['false', 'false', 'true'])):
+                raise ValueError(name + ': expected a seed before local and remote ConnectedPacket writes')
+        else:
+            expected_events = ['CONNECTED', 'VALIDATED']
+            if name != actor and sum(row['name'] == name and row.get('reply') == 'false' for row in writes) == 2:
+                expected_events.append('REPLAY')
+            if [row['event'] for row in own] != expected_events:
+                raise ValueError(f'{actor}: missing, duplicate or out-of-order ConnectedPacket for {name}')
+            if (any(row['registered'] != 'true' or row['remote'] != str(name != actor).lower() for row in own)
+                    or any(row['consistent'] != 'true' for row in own[1:])):
+                raise ValueError(f'{actor}: incorrect native registration or rejected ConnectedPacket for {name}')
 
 
 def verify(root, selection, catalog):
@@ -135,27 +136,17 @@ def verify(root, selection, catalog):
         root = Path(root)
         server = (root / 'server-launch.log').read_text(errors='replace')
         players = _players(_json(server, 'AUTHORITY')['players'])
-        seeds = [row for row in _events(server) if row['event'] == 'SEEDED']
-        if len(seeds) != 2 or {row['name'] for row in seeds} != set(players):
-            raise ValueError('Missing, duplicate or foreign pre-join seeding')
-        for row in seeds:
-            expected = players[row['name']]
-            if (row['id'] != expected['id'] or row.get('role') != str(expected['role'])
-                    or row['endurance'] != str(expected['endurance']).lower()
-                    or row['ammo'] != str(expected['ammo']).lower()):
-                raise ValueError('Pre-join authority seed differs')
+        events['server'] = _events(server)
+        _native_snapshots(events['server'], players, 'server')
         for actor in ('client1', 'client2'):
             text = (root / (actor + '-launch.log')).read_text(errors='replace')
             observation = _json(text, 'OBSERVED')
+            _players(observation['players'])
             if observation != {'actor': actor, 'players': players} or not complete(selection, actor, text):
                 raise ValueError(actor + ': joined replicas differ from authoritative actors')
             observations[actor] = observation
-            rows = _events(text)
-            events[actor] = rows
-            if any(row['event'] == 'SEEDED' or row.get('resolved') == 'false' or row.get('consistent') == 'false' for row in rows):
-                raise ValueError(actor + ': unresolved, rejected or locally seeded join packet')
-            for expected in players.values():
-                _native_snapshot(rows, expected)
+            events[actor] = _events(text)
+            _native_snapshots(events[actor], players, actor, events['server'])
             if '[QUEUE_TEST] FAIL ' in text:
                 raise ValueError(actor + ': native fixture failed')
         if '[QUEUE_TEST] FAIL ' in server:
@@ -166,4 +157,4 @@ def verify(root, selection, catalog):
             'status': 'failed' if issues else 'passed', 'reason': '; '.join(issues),
             'outcome': observations.get(actor)} for actor in ('client1', 'client2')],
             'evidence': {'packet_events': events, 'limits': [
-                'Disposable actors receive a fresh native role with only their tested power; flags are seeded before join only.']}}
+                'Only the disposable server seeds roles, cheats and extra flags before the first native join send.']}}

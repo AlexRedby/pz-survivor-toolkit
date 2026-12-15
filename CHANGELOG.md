@@ -2356,6 +2356,13 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.38
+
+- Restore the correct movement speed for remote zombies in B42.23.0.
+- Restore quick media restarts and synchronize switching off a radio carried in the main inventory.
+- Remove the separate player join snapshot. B42.23 sends roles and extra flags in the connection packet.
+- Remove the window property and fence fixes. The game now recognizes `WindowShape`, supplies the missing wooden fence metadata and checks sounds after loading tile definitions.
+
 ### 0.2.37
 
 - Restore driver control after a collision handoff and vehicle diagnostics on B42.23.0. Restore door and hood animations for remote players and keep removed panels hidden when vehicles return to view with Vanilla Vehicles Animated.

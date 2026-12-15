@@ -12,15 +12,15 @@ object RadioInventoryState {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/network/GameServer.class",
-            "efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf",
+            "d984675913b7b4e65734f6ff44cbbee9733ec1aa2f8855dc0fdc39eeb8fc9f9c",
         ) &&
             BytecodeSupport.supports(
                 "zombie/radio/devices/DeviceData.class",
-                "6c8825dbc39b2a7508a903dd3ef381bbb3dbd9b96f89398d9deeaddde0162bed",
+                "2eccb8c42e45e1b79d403d0a46b73e6d793ec35c08d210190b8f700287b4d448",
             ) &&
             BytecodeSupport.supports(
                 "zombie/inventory/ItemContainer.class",
-                "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
+                "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409",
             )
 
     @JvmStatic

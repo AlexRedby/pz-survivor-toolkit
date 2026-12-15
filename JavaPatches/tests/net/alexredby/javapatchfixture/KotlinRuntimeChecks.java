@@ -31,10 +31,10 @@ public final class KotlinRuntimeChecks {
             instrumentation.appendToSystemClassLoaderSearch(jar);
             // Keep this entry in Java: a Kotlin main would warm Intrinsics before the transformer
             // is installed, hiding recursive class definition on its foreign-class dispatch path.
-            var fences = Class.forName("net.alexredby.pztoolkitjavapatches.FenceValidation", true, loader);
+            var batches = Class.forName("net.alexredby.pztoolkitjavapatches.ItemBatchAdmission", true, loader);
             for (var loaded : instrumentation.getAllLoadedClasses())
                 require(!loaded.getName().equals(privateRuntime), "cold transformer fixture warmed Intrinsics too early");
-            require(Boolean.TRUE.equals(fences.getMethod("install", boolean.class).invoke(null, true)),
+            require(Boolean.TRUE.equals(batches.getMethod("install", boolean.class).invoke(null, true)),
                 "cold Kotlin transformer installation failed");
             var paths = Class.forName("net.alexredby.pztoolkitjavapatches.TVVideoPaths", true, loader);
             var redirect = paths.getMethod("redirect", String.class, boolean.class);

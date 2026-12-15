@@ -22,11 +22,15 @@ Events.OnClientCommand.Add(function(module, command, player, args)
                 name = authority:getUsername(), id = authority:getOnlineID(),
                 role = authority:getRole():getName(),
                 endurance = authority:isUnlimitedEndurance(), ammo = authority:isUnlimitedAmmo(),
+                god = authority:isExtraInfoFlagSet(CheatType.GOD_MODE),
+                noclip = authority:isExtraInfoFlagSet(CheatType.NO_CLIP),
             }
-            assert(row.role == state.role, 'authority join role differs')
-            assert(row.endurance == (name == 'client1') and row.ammo == (name == 'client2'),
+            assert(row.role == 'queue_join_' .. name and row.role == state.role, 'authority join role differs')
+            assert(row.endurance == (name == 'client1') and row.ammo == (name == 'client2')
+                and row.god == (name == 'client1') and row.noclip == (name == 'client2'),
                 'client join flags differ')
-            assert(state.endurance == row.endurance and state.ammo == row.ammo, 'authority join flags changed')
+            assert(state.endurance == row.endurance and state.ammo == row.ammo
+                and state.god == row.god and state.noclip == row.noclip, 'authority join flags changed')
             serverPlayers[name] = state
         end
         observed[actor] = player

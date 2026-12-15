@@ -12,11 +12,16 @@ local function snapshot(player)
         role = player:getRole():getName(),
         endurance = player:isUnlimitedEndurance(),
         ammo = player:isUnlimitedAmmo(),
+        god = player:isExtraInfoFlagSet(CheatType.GOD_MODE),
+        noclip = player:isExtraInfoFlagSet(CheatType.NO_CLIP),
     }
 end
 
 local function expected(row)
     return row.id >= 0
+        and row.role == 'queue_join_' .. row.name
+        and row.god == (row.name == 'client1')
+        and row.noclip == (row.name == 'client2')
         and row.endurance == (row.name == 'client1')
         and row.ammo == (row.name == 'client2')
 end
