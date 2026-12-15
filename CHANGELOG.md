@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.160
+
+- The queue editor now blocks moving or cancelling a pending equipment pickup if the item is missing from its operation record or a dependent action no longer matches the queue.
+
 ### 0.2.159
 
 - Reading, wringing clothes, drying off, emptying containers and crafting pinned recipes now share the same pickup checks. If a handler changes while Toolkit checks a container, the game handles the transfer and Toolkit skips automatic return for that pickup.

@@ -642,6 +642,11 @@ getFilenameOfClosure=metadata
 -- Build the same private links as Operations stamping plus Compat's
 -- rememberTidy/preparePickup. Endpoint objects below are explicit Lua doubles;
 -- this fixture makes no native item, UI or transport claim.
+local function rememberPrepared(s,scope,action,body,id)
+    local contract={knownInputs=true,items={[id]=true}}
+    if action==body then contract.hands,contract.equipment=s.actor,s.actor end
+    assert(s.settlement.remember(scope,action,contract))
+end
 local function preparedFixture(borrowed,proofObserver)
     local s=cohortFixture(2,proofObserver)
     local approach=s.action
@@ -664,7 +669,7 @@ local function preparedFixture(borrowed,proofObserver)
         scope=s.settlement.deferred(s.actor,s.front.toolkitQueueOperation)
         assert(s.settlement.remember(scope,s.front,{knownInputs=true,items={[90]=true}}))
         for _,action in ipairs({approach,fetch,body})do
-            assert(s.settlement.remember(scope,action,{knownInputs=true,items={[41]=true}}))
+            rememberPrepared(s,scope,action,body,41)
         end
         assert(s.settlement.preparePickup(scope,fetch))
     end
@@ -712,7 +717,7 @@ local function addPreparedGroup(s,id,existing)
     local body={character=s.actor,toolkitQueueOperation=token,item=item}
     for _,action in ipairs({approach,fetch,body})do
         assert(s.settlement.track(action,'body'));s.queue.queue[#s.queue.queue+1]=action
-        assert(s.settlement.remember(s.scope,action,{knownInputs=true,items={[id]=true}}))
+        rememberPrepared(s,s.scope,action,body,id)
     end
     assert(s.settlement.preparePickup(s.scope,fetch))
     local group={approach=approach,fetch=fetch,body=body,source=source,destination=s.actor.root,item=item}
@@ -723,7 +728,10 @@ do
     local s=preparedFixture();local second=addPreparedGroup(s,43)
     local fresh,facts=s.settlement.nativePlanCohort(s.queue,s.groups)
     check(type(fresh)=='function'and fresh(),'shared prepared scope rejected distinct genuine groups')
-    check(facts[second.body.toolkitQueueOperation].id==43,'shared scope renewed another candidate identity')
+    local firstToken,secondToken=s.action.toolkitQueueOperation,second.body.toolkitQueueOperation
+    check(facts[secondToken].id==43,'shared scope renewed another candidate identity')
+    check(facts[firstToken].equipmentReaders[secondToken] and facts[secondToken].equipmentReaders[firstToken],
+        'shared prepared groups lost a hand dependency')
     s.groupRecord.steps[2].handle={}
     check(not fresh(),'shared scope omitted earlier private handle')
 end
@@ -800,7 +808,7 @@ end
 do
     local s=preparedFixture()
     local reader=s.front.toolkitQueueOperation
-    s.scope.tasks[reader].readsEquipment=true;s.scope.equipmentItems[41]=true
+    s.scope.tasks[reader].readsEquipment=true
     local fresh,facts=s.settlement.nativePlanCohort(s.queue,s.groups)
     check(type(fresh)=='function'and fresh(),'unearned implicit hand use was mistaken for exclusive item debt')
     local readers=facts[s.action.toolkitQueueOperation].equipmentReaders
@@ -810,13 +818,29 @@ do
     -- This does not authorize the active reader: Policy must reject its token
     -- unless it separately qualifies an untouched native Equip in this cohort.
 end
+-- A real token alone does not prove which actions read the pending equipment.
+for _,fault in ipairs({'equipment-item','owner-item','reader-extra','reader-substitute','reader-unseen'})do
+    local s=preparedFixture()
+    local token=s.action.toolkitQueueOperation
+    local reader=s.scope.tasks[s.front.toolkitQueueOperation]
+    reader.readsEquipment=true
+    local foreign={character=s.actor,toolkitQueueOperation=s.front.toolkitQueueOperation}
+    if fault=='equipment-item'then s.scope.equipmentItems[41]=nil
+    elseif fault=='owner-item'then s.scope.tasks[token].items[41]=nil
+    elseif fault=='reader-unseen'then s.scope.seen[s.front]=nil
+    else
+        reader.actions[foreign],s.scope.seen[foreign]=true,true
+        if fault=='reader-substitute'then reader.actions[s.front]=nil end
+    end
+    check(not s.settlement.nativePlanCohort(s.queue,s.groups),fault..': inconsistent equipment claim admitted')
+end
 local function addPreparedTail(s)
     local tail={character=s.actor,toolkitQueueOperation={}}
     assert(s.settlement.track(tail,'body'));s.queue.queue[#s.queue.queue+1]=tail
     if s.scope then assert(s.settlement.remember(s.scope,tail,{knownInputs=true,items={[91]=true}}))end
     return tail
 end
-for _,mode in ipairs({'step','callback','item','token','hint','candidate','candidate-owner','task','overlap','scope','ledger','dto','dto-owner','groups'})do
+for _,mode in ipairs({'step','callback','item','token','hint','candidate','candidate-owner','task','hand-write','overlap','scope','ledger','dto','dto-owner','groups'})do
     local s=preparedFixture();addPreparedTail(s)
     local ledger=scopeLedger(s.scope)
     local fresh,facts=s.settlement.nativePlanCohort(s.queue,s.groups)
@@ -829,6 +853,7 @@ for _,mode in ipairs({'step','callback','item','token','hint','candidate','candi
     elseif mode=='candidate'then s.candidate.phase='active'
     elseif mode=='candidate-owner'then s.candidate.sourceOwner.id=43
     elseif mode=='task'then s.scope.tasks[s.front.toolkitQueueOperation].items[41]=true
+    elseif mode=='hand-write'then s.scope.equipmentItems[41]=nil
     elseif mode=='overlap'then s.scope.tasks[s.front.toolkitQueueOperation].actions[s.group.body]=true
     elseif mode=='scope'then s.scope.tasks={}
     elseif mode=='ledger'then ledger.executors[s.group.fetch][41]=nil
