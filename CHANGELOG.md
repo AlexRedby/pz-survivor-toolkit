@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.143
+
+- Restore feeding an animal held through a Host save and reload. The owner checks the same animal in both hands against the server on entry. Requires Toolkit Java Patches 0.2.39 on the client.
+
 ### 0.2.142
 
 - Restore queue tracking for hand feeding, watering, shearing and collecting manure on B42.23. Keep the held animal and the selected food protected while feeding.
@@ -2355,6 +2359,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.39
+
+- Let Toolkit 0.2.143 register a carried animal under its current server ID on joining a Host game. Leave occupied IDs and replacements untouched.
 
 ### 0.2.38
 

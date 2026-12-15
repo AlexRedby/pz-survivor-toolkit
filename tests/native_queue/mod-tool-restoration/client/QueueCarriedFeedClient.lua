@@ -63,7 +63,7 @@ function C.produce(state,evidence)
     if ids.case==F.reload then
         local before,server=evidence.before,ids.baseline
         print('[MOD_TOOL_RESTORATION] LOADED '..require('QueueHealthEvents').encode(before))
-        assert(server.registered and server.online==before.online and server.online>=0
+        assert(server.registered and before.registered and server.online==before.online and server.online>=0
             and server.carrier==ids.carrierId and before.carrier==server.carrier
             and before.animal==ids.targetId and server.animal==ids.targetId
             and before.carrot and server.carrot and math.abs(before.food-server.food)<.0001

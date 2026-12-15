@@ -68,7 +68,17 @@ function F.prepare(p,case,at,proof)
 end
 
 function F.resolve(p,ids)
-    if ids.case==F.reload then return {player=p,ids=ids} end
+    if ids.case==F.reload then
+        -- The owner's server reply may arrive after the preparation echo.
+        -- Do not dispatch a feed or mutate the saved loadout while waiting.
+        local state={player=p,ids=ids}
+        local row=F.snapshot(state)
+        if row.carrier and not row.registered then
+            ids.waitingSince=ids.waitingSince or getTimestampMs()
+            if getTimestampMs()-ids.waitingSince<15000 then return end
+        end
+        return state
+    end
     local animal=Animals.target(ids)
     if animal and animal:isExistInTheWorld() and animal:getSquare() and animal:getAttachmentWorldPos('head')
         and p:getInventory():getItemById(ids.toolId) then
