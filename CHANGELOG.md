@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.153
+
+- Recheck queued world actions before sending borrowed items back to their bags. If a later action selects the same item while the game checks its bag, that item stays available without blocking other returns.
+
 ### 0.2.152
 
 - Queued grooming actions that share scissors now recheck their positions after looking up the tool. A queue change during that lookup can no longer drop an intervening action or duplicate a haircut when moving the return.

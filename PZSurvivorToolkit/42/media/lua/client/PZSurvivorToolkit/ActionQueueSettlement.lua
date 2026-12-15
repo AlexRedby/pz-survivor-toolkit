@@ -2113,6 +2113,7 @@ function Settlement.observePreparation(action, specification)
             if not Settlement.preparePickup(scope, action) then step.preparation.failed = true; return end
         end
         step.preparation.scope = scope
+        step.preparation.canReturn = rawget(specification, "canReturn")
     end
     return step.handle
 end
@@ -2316,6 +2317,13 @@ local function makeReturn(queue, id, expected, containers)
     if dependency and returnSuccessState(dependency) ~= "earned" then return end
     local item, inventory, destination = resolveReturn(queue, id, expected, containers)
     if not item then return end
+    -- Resolving a bag can reenter a menu. The pickup's veto can only retain
+    -- an item in inventory, never authorize a transfer or a queue edit.
+    if expected.canReturn then
+        local ok, available = pcall(expected.canReturn)
+        if not ok then return end
+        if available ~= true then return nil, "pending_input" end
+    end
     if dependency and (expected.borrowed.returnSuccess ~= dependency or returnSuccessState(dependency) ~= "earned") then return end
     local action = ISInventoryTransferUtil.newInventoryTransferAction(queue.character, item, inventory, destination)
     if action.Type ~= "ISInventoryTransferAction"
@@ -4579,8 +4587,11 @@ local function enqueueBorrowedReturn(step, groundTicket)
             or queue.character:isEquippedClothing(output) or output:getAttachedSlot() ~= -1 then return end
         id, fullType = output:getID(), output:getFullType()
     end
-    local action = makeReturn(queue, id, {fullType = fullType, destination = candidate.source, borrowed = candidate},
-        ISInventoryPaneContextMenu.getContainers(queue.character))
+    local action, reason = makeReturn(queue, id, {
+        fullType = fullType, destination = candidate.source, borrowed = candidate,
+        canReturn = step.preparation and step.preparation.canReturn,
+    }, ISInventoryPaneContextMenu.getContainers(queue.character))
+    if reason == "pending_input" then return nil, reason end
     if not action or action.Type ~= "ISInventoryTransferAction" then
         if dependency and not returnSuccessBlocked(dependency, "cleanup-return") then return nil, "debt_unavailable" end
         return
@@ -4644,9 +4655,9 @@ function returnBatch.issue(record, list, generation, plans)
     for _, plan in ipairs(plans) do plan.returnBatch = batch end
     local actions = {}
     for _, plan in ipairs(plans) do
-        local action = Settlement.enqueueBorrowedReturn(plan.loan.handle)
+        local action, reason = Settlement.enqueueBorrowedReturn(plan.loan.handle)
         if action then actions[#actions+1] = action
-        elseif not returnSuccessBlocked(plan, "cleanup-return") then return false end
+        elseif reason ~= "pending_input" and not returnSuccessBlocked(plan, "cleanup-return") then return false end
     end
     return true, actions
 end

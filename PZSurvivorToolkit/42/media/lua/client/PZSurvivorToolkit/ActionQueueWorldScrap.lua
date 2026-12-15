@@ -218,7 +218,7 @@ end
 local function usedSelectedAxe(episode,body)
     return episode.axe and body.tree==episode.target.object and same(body.axe,episode.axe)
 end
-local inspectCare
+local inspectCare, pendingInput
 local function install()
     if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
     local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
@@ -933,7 +933,12 @@ local function observe(action)
             return policy.isCarriedContainer(source,actor)
         end
         local saved=ref(item)
+        local canReturn
+        if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
+            canReturn=function() return not pendingInput(episode,saved,worldParent) end
+        end
         local handle=settlement.observePreparation(action,{
+            canReturn=canReturn,
             guard=function(value) return value==action and live(episode) and native(value,episode)
                 and value.srcContainer==source and value.destContainer==episode.root and policy.isOrdinaryTransfer(value)
                 and sameSource() end,
@@ -1469,6 +1474,24 @@ inspectCare=function(action)
     end
     return facts
 end
+-- A later menu may reuse an input without a new pickup. Check the current
+-- fields, not just queue identity: native callbacks can replace a selection.
+pendingInput=function(episode,saved,worldParent)
+    local list=episode.queue.queue
+    local count=#list
+    for index=2,count do
+        local pending=list[index]
+        if not pending or needsSelectedInput(episode,pending,saved) then return true end
+        -- Keep explicit dependencies even outside an observed menu operation.
+        local item=pending.item or episode.mode=='vroRepair' and worldParent
+            and pending.Type=='VRO_DoFixAction' and pending.brokenItem
+        if item and instanceof(item,'InventoryItem') and same(item,saved) then return true end
+        if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,saved.kind) then return true end
+        if list[index]~=pending then return true end
+    end
+    return episode.queue.queue~=list or #list~=count
+end
+
 local function notEquipped(episode,loan)
     -- The stock petrol producer already owns the starter's return.
     if episode.mode=='petrol' and loan.item.id~=episode.target.can.id then return false end
@@ -1477,17 +1500,8 @@ local function notEquipped(episode,loan)
     if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
     local vroTarget=episode.mode=='vroRepair' and loan.worldParent
-    if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
-        for index=2,#episode.queue.queue do
-            local pending=episode.queue.queue[index]
-            if needsSelectedInput(episode,pending,loan.item) then return false end
-            -- Preserve other explicit item dependencies, including rows
-            -- outside a reviewed producer or with a changed selection.
-            local item=pending.item or vroTarget and pending.Type=='VRO_DoFixAction' and pending.brokenItem
-            if item and instanceof(item,'InventoryItem') and same(item,loan.item) then return false end
-            if episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,loan.item.kind) then return false end
-        end
-    end
+    if (episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid)
+        and pendingInput(episode,loan.item,loan.worldParent) then return false end
     if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
     local item=rootItem(episode,loan.item)
     -- A same-ID Host hand proxy still owns the item even if isEquipped

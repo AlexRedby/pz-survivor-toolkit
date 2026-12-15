@@ -100,6 +100,7 @@ local function fixture(client,options,reused,episode)
         local second=e.ISInventoryTransferUtil.newInventoryTransferAction(f.player,item,source,f.inventory)
         t.ActionQueueOperations.adopt(second,reading.toolkitQueueOperation)
         local handle=assert(settlement.observePreparation(second,{
+            canReturn=options.canReturnSecond,
             guard=function(action)return action==second and action.item==item end,
             capture=function()return {source=item:getContainer()}end,
             observed=function(_,before)return before.source==source and item:getContainer()==f.inventory end,
@@ -416,6 +417,20 @@ for _,client in ipairs({false,true})do
         for _,item in ipairs(f.borroweds)do assert(item:getContainer()==f.source)end
         f.start(f.tail);f.dispatch(f.tail,'perform')
         assert(#q.queue==0 and f.returnCalls==1,'independent tail replayed a completed batch return')
+    end
+    -- A later use may claim one item while the batch is resolving its bags.
+    -- This is a retained input, not a failed transfer or a reason to retry.
+    do
+        local f=fixture(client,{multi=true,earnedBatch=true,canReturnSecond=function()return false end})
+        finish(f,f.restore)
+        f.start(f.continuation);f.dispatch(f.continuation,'perform')
+        local row=f.queue.current
+        assert(#f.returnedRows==1 and row==f.returnedRows[1] and row.item==f.borroweds[1],
+            'one retained input changed the independent sibling return')
+        f.start(row);f.deliver(row);f.dispatch(row,'perform')
+        assert(f.queue.current==f.tail and f.borroweds[1]:getContainer()==f.source
+            and f.borroweds[2]:getContainer()==f.inventory and #f.t.ActionQueueSettlement.blockedReturns(f.player)==0,
+            'retained input was transferred or recorded as a failed return')
     end
     do
         local partial=fixture(client,{multi=true,multiEffects=true})

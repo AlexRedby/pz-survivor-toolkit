@@ -397,7 +397,7 @@ end
 -- no second transfer. Native isValid needs the remaining food in root.
 for _,client in ipairs({false,true})do
     for _,editor in ipairs({false,true})do
-        for _,replace in ipairs({false,true})do
+        for _,selection in ipairs({'same','other','reselected'})do
             local f=fixture('feed',client,{editor=editor})
             drain(f,f.body)
             local p,tool=f.player,f.tool
@@ -418,14 +418,33 @@ for _,client in ipairs({false,true})do
                 assert(policy.cancelReason(f.queue,nextFeed) and policy.moveReason(f.queue,nextFeed,f.body,false),
                     'a pending input dependency granted queue edits')
             end
-            if replace then nextFeed.food=f.toolFactory(3404,tool:getFullType(),f.inventory) end
+            if selection~='same' then nextFeed.food=f.toolFactory(3404,tool:getFullType(),f.inventory) end
+            local reselected=false
+            if selection=='reselected' then
+                -- Destination resolution can reenter after the pending input scan.
+                -- Keep the same queue and body, changing only the selected food.
+                local equipped,exists=p.isEquipped,f.source.isExistYet
+                p.isEquipped=function(self,item)
+                    if item==tool and self.primary==f.primary then
+                        self.isEquipped=equipped
+                        f.source.isExistYet=function(source)
+                            source.isExistYet=exists
+                            nextFeed.food=tool
+                            reselected=true
+                            return exists(source)
+                        end
+                    end
+                    return equipped(self,item)
+                end
+            end
             drain(f,nextFeed)
+            assert(selection~='reselected' or reselected,'return did not resolve the source after hand restoration')
             assert(f.queue.current==nextFeed and f.feedings==1 and paid==0)
             assert(p.primary==f.primary and p.secondary==f.secondary,'later feed changed hand restoration')
-            if replace then
+            if selection=='other' then
                 assert(tool.container==f.source,'another food instance kept the original pickup')
             else
-                assert(nextFeed:isValid(),'early return invalidated the pending feed')
+                assert(tool.container==f.inventory and nextFeed:isValid(),'early return invalidated the pending feed: '..selection)
                 drain(f)
                 assert(paid==1 and f.feedings==1,'repeated feed was lost or replayed')
             end
