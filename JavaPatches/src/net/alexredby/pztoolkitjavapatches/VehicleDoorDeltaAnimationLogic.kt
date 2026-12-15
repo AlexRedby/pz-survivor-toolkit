@@ -18,7 +18,7 @@ internal object VehicleDoorDeltaAnimationLogic {
         Main.VEHICLE_OWNERSHIP_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/network/fields/vehicle/VehiclePartDoor.class",
-                "f567479ddc7d0727fdac7ee02835ff0bd01df4854c3ec4f9153078a3d7ea263e",
+                "0d0227af05a9de66ab08fc1373d6b47a4aaec63a3556df161f4bb07932a29ef8",
             )
 
     // The narrow delta receiver has no public vehicle accessor. Resolve its inherited

@@ -18,7 +18,7 @@ internal object VehicleSyncTraceLogic {
         Main.VEHICLE_OWNERSHIP_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/network/packets/vehicle/VehiclePhysicsPacket.class",
-                "d9cc2121eafe2da8df2e70674d12e823b47be9b14f9f62f7d86c90ed19e725ef",
+                "f221e38b9955921bb803661a988104b0c105fde1deee62d855ae03c53f57e1ad",
             )
     private val last = LinkedHashMap<String, Long>()
     private var requested = enabled

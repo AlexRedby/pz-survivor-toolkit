@@ -2352,6 +2352,13 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.37
+
+- Restore driver control after a collision handoff and vehicle diagnostics on B42.23.0. Restore door and hood animations for remote players and keep removed panels hidden when vehicles return to view with Vanilla Vehicles Animated.
+- Restore multiplayer cart movement and action synchronization, remote cart poses, wheel rendering, and animations when picking up or setting down carts.
+- Reject grouped transfers that exceed container capacity on Host. Keep client transfer timeouts stable when the game synchronizes its clock.
+- Route around barricaded doors again, including doors barricaded from the opposite side.
+
 ### 0.2.36
 
 - Ignore late medical updates for a disconnected patient and reject treatment requests that can no longer reach that patient.

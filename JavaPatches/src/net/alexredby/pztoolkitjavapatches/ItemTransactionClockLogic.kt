@@ -29,7 +29,7 @@ internal object ItemTransactionClockLogic {
         QueueManagerSupport.ITEM_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/GameTime.class",
-                "521cd059ae06c7f63de2ed2069f0b9bc5aaadabfbd712f01043678b49a01cf47",
+                "ecb9cecf7daad2c602d0854358a78bd9d5bd4fca36245df9f16c286b518bb975",
             )
 
     private fun nativeField(name: String): Field? =

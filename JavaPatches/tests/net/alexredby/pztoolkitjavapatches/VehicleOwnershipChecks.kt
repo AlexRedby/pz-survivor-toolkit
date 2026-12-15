@@ -51,6 +51,7 @@ object VehicleOwnershipChecks {
         set(driver, IsoGameCharacter::class.java, "health", 100f)
         val connection = unsafe.allocateInstance(UdpConnection::class.java) as UdpConnection
         set(connection, UdpConnection::class.java, "fullyConnected", true)
+        connection.players = arrayOf(driver)
         val engine = unsafe.allocateInstance(UdpEngine::class.java) as UdpEngine
         set(engine, UdpEngine::class.java, "connectionMap", HashMap(mapOf(42L to connection)))
         GameServer.udpEngine = engine
@@ -66,11 +67,14 @@ object VehicleOwnershipChecks {
         if (car.netPlayerId.toInt() != 0)
             throw AssertionError("baseline collision owner was replaced")
         car.authorizationServerCollide((-1).toShort(), false)
-        if (car.netPlayerId.toInt() != -1) throw AssertionError("baseline late release")
+        check(car.netPlayerId.toInt() == -1 && !car.hasAuthorization(connection)) {
+            "baseline late release did not block driver physics"
+        }
         VehicleOwnership.reconcile(car, false)
         if (car.netPlayerId.toInt() != -1) throw AssertionError("unsupported engine changed")
-        VehicleOwnership.reconcile(car, true)
+        Main.VehicleOwnershipRepair.exit(car)
         owned(car, 4)
+        check(car.hasAuthorization(connection)) { "server still rejects the driver's authority" }
         NativeChecks.set(car, "timeSinceLastAuth", 3f)
         VehicleOwnership.reconcile(car, true)
         val timer =

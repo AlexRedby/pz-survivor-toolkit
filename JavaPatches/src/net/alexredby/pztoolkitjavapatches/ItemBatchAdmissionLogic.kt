@@ -38,11 +38,11 @@ internal object ItemBatchAdmissionLogic {
         QueueManagerSupport.ITEM_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/network/fields/ContainerID.class",
-                "3123bde915f47f58fa81fb0f49fc1768efcb4db45749fe0d97c4c52dbc731bc0",
+                "21edc11b5d82ee4e6e88c5ccdfd8ec5471390879dba71e0c9abec00cf65347d7",
             ) &&
             BytecodeSupport.supports(
                 "zombie/inventory/ItemContainer.class",
-                "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3",
+                "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409",
             )
 
     private var installed = false

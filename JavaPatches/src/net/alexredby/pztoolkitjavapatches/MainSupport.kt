@@ -48,7 +48,7 @@ internal object MainPolicy {
     fun vehicleOwnershipSupported(): Boolean =
         BytecodeSupport.supports(
             "zombie/vehicles/BaseVehicle.class",
-            "354b166db919f8de692a5327b7afd01fefdbfb8021f0c99e2b2b44a3fe606de3",
+            "d26e15d4a0be400591b6b3de6b35f91fe10ce68fb48bd2000a73d7cd122fdb6e",
         )
 
     @JvmStatic
@@ -300,7 +300,7 @@ internal object MainPolicy {
         cartNativeCharacterSupported() &&
             BytecodeSupport.supports(
                 "zombie/network/packets/character/PlayerPacket.class",
-                "060b6081359a9c794478858796ed1029976f3551bb1df77ec1de3b6d83793dfa",
+                "2b441ba8abf90b71dbc3d4a0091607a4a847602ea2357cd660e3cd32cca1b69f",
             ) &&
             BytecodeSupport.supports(
                 "zombie/network/packets/VariableSyncPacket.class",
@@ -308,7 +308,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/characters/NetworkPlayerAI.class",
-                "366bfdcd71006ba898845c504a3482d7aa3665c9ead3c293a349e0bf13be553c",
+                "4054f86380f62c2cfdd143712714c6dbd4d45eae0f16f8243f02a12d53f55398",
             ) &&
             BytecodeSupport.supports(
                 "zombie/characters/NetworkCharacterAI.class",
@@ -333,7 +333,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/sprite/IsoSprite.class",
-                "498f94e38b171ed0eb528b3ab3b90cbf0d152cc81bfe9a3e1345825a627a04ce",
+                "fcf76db6c4eaa9cbc9bc9f28c4533ee7d72a063aa8750569981a0a19be304a75",
             )
 
     @JvmStatic
@@ -345,7 +345,7 @@ internal object MainPolicy {
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/shader/Shader.class",
-                "e9377a60cfe66b4907f57ab6a7a6d6275c991035e7326a1c4663520c09a04014",
+                "2cd982e0539d0b0f1bce23319eb9d341b43db5783d895fb2d13ed393182709e1",
             )
 
     @JvmStatic
@@ -353,27 +353,27 @@ internal object MainPolicy {
         Main.CART_RENDER_SUPPORTED &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoGridSquare.class",
-                "b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5",
+                "18df2aee0b4ddadc394acd6ff2e6ed036210d1c671531312282c1b0154fa2ad7",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/objects/IsoWorldInventoryObject.class",
-                "1019fd27cfce76d84a8db499a71568429e87e95de504e041a202e0ba9c01ee0b",
+                "12edc00703293816a009ca8fc049d4ff01f6238da5624274686f5127e884d31c",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/fboRenderChunk/FBORenderObjectOutline.class",
-                "7ad0f0cb324a9ead97a2aea9d6a96fbb7057f9617d3cf2d2da071351757be284",
+                "b5f93314c703f79bc90cfeffbf752f9f1a0408a3332040cb683a842bfcda028d",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/ItemModelRenderer.class",
-                "7bca60683441a873571bb4a8e3030de21852916432040a2dcdacc297757fb008",
+                "06b552d8ce7404487410e7d7f0399f1069f0dd4552c26b67eeb0c3ec417aaa92",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/WorldItemAtlas\$ItemParams.class",
-                "c68663042d7995e201c3fb13c2bf429418fe848aeae6ffcc987d5fc3980a8485",
+                "f1488f3272689688846b873114d094ddda3985a3c96306a0635fcc44fa8374ec",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/skinnedmodel/model/WorldItemModelDrawer.class",
-                "960f5757af7756e7a0e0090581ba0d70f20d6f8ef895d12e028ebe2a47f0038b",
+                "be36bca7c363cb005f4b55fc90a3b4758d9cab3b688180b8bea37d4995aac7b6",
             )
 
     @JvmStatic

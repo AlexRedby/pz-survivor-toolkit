@@ -154,7 +154,7 @@ object ItemBatchAdmissionChecks {
             packetState = Transaction.TransactionState.Request
             setDuration(1000)
             this.packetEntries.addAll(entries.toList())
-            packetOwner.set(player)
+            packetOwner.set(ItemBatchAdmissionChecks.player)
         }
 
     private fun process(
