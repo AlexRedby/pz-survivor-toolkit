@@ -2,6 +2,8 @@ require 'TimedActions/ISPutOutFire'
 
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference,matches,inRoot=Preparation.reference,Preparation.matches,Preparation.inRoot
 local Extinguisher={}
 Toolkit.ActionQueueExtinguisherRestoration=Extinguisher
 local installed
@@ -10,8 +12,7 @@ local emptySack='Base.EmptySandbag'
 local sacks={['Base.Sandbag']=true,['Base.Gravelbag']=true,['Base.Dirtbag']=true}
 
 local function sameTool(item,target)
-    return item and item:getID()==target.input.id and item:getFullType()==target.input.kind
-        and (isClient() or item==target.input.item)
+    return matches(item,target.input)
 end
 
 local function waterAmount(fluid)
@@ -96,8 +97,7 @@ local function matchesBody(action,target,replacement)
 end
 
 local function rootTool(target)
-    local item=target.root:getItemById(target.input.id)
-    if sameTool(item,target) and item:getContainer()==target.root then return item end
+    return inRoot(target.root,target.input)
 end
 
 local function heldTool(target)
@@ -328,7 +328,7 @@ function Extinguisher.install()
         local area=self:getSquares(self:getTopLeftOfSquares(x,y,z))
         if #area==0 then return callback(self,x,y,z,...) end
         local target={actor=actor,root=root,object=area[1],square=area[1],area=area,
-            uses=uses,replacementType=replacement,input={item=tool,id=tool:getID(),kind=tool:getFullType()}}
+            uses=uses,replacementType=replacement,input=reference(tool)}
         if uses==10 and actor:isEquippedClothing(tool) and not waterSlot(target,tool) then
             return callback(self,x,y,z,...)
         end

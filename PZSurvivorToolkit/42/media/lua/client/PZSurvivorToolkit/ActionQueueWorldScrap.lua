@@ -89,17 +89,10 @@ local function cleanerReady(mode,item)
     end
     return fluid:getAmount()>=ZomboidGlobals.CleanGraffitiPetrolAmount and fluid:contains(Fluid.Petrol)
 end
-local function ref(item)
-    return item and {id=item:getID(), kind=item:getFullType(), item=item} or false
-end
-local function same(item, saved)
-    return (type(item)=='table' or type(item)=='userdata') and saved and item:getID()==saved.id
-        and item:getFullType()==saved.kind or not item and not saved
-end
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelection, Preparation.inRoot
 local function rootItem(episode, saved)
-    if not saved then return end
-    local item=episode.root:getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==episode.root and (item==saved.item or isClient()) then return item end
+    return inRoot(episode.root, saved)
 end
 local function hand(actor, primary)
     if primary then return actor:getPrimaryHandItem() end

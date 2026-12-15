@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.150
+
+- Fishing, world actions, trough filling, firefighting and vehicle part work now share inventory checks for restoring gear. Single-player still requires the original item. Host can restore a matching replica only while it is in the main inventory.
+
 ### 0.2.149
 
 - Lamp conversion, corpse burning and wreck removal now share checks for the selected items, their original containers and their equipment slots. Each action still confirms its own outcome before returning gear.

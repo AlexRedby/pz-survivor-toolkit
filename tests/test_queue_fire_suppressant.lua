@@ -236,7 +236,9 @@ do
   ActionQueueAcknowledgements={extinguishOutcome=function()return 'completed'end,extinguishPayment=function()return proof end},
   Settings={automaticRestoration=function()return true end},
  }
- local restoration=assert(loadfile(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueExtinguisherRestoration.lua'))()
+ local toolkit=root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'
+ modules['PZSurvivorToolkit/ActionQueueToolPreparation']=assert(loadfile(toolkit..'ActionQueueToolPreparation.lua'))()
+ local restoration=assert(loadfile(toolkit..'ActionQueueExtinguisherRestoration.lua'))()
  assert(restoration.install())
  local cursor=setmetatable({character=p,extinguisher=tool},{__index=ISExtinguishCursor})
  cursor:create(1,2,0)

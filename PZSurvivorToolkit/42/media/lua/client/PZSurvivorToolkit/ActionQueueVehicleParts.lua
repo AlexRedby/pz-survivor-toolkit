@@ -2,26 +2,25 @@
 -- belongs to the native body; only the tools it actually borrowed are loans.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local itemReference,same,inRoot=Preparation.reference,Preparation.matches,Preparation.inRoot
 local Parts={}
 Toolkit.ActionQueueVehicleParts=Parts
 local installed
 local methods={'isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
 
 local function saved(item)
-    return item and {item=item,id=item:getID(),kind=item:getFullType(),condition=item:getCondition()}
-end
-local function same(item,reference)
-    return item and reference and item:getID()==reference.id and item:getFullType()==reference.kind
-        and (isClient() or item==reference.item)
+    if not item then return end
+    local savedItem=itemReference(item)
+    savedItem.condition=item:getCondition()
+    return savedItem
 end
 local function selected(target)
     return target.object:getVehicle()==target.vehicle
         and target.vehicle:getPartById(target.partId)==target.object
 end
-local function rootItem(target,reference)
-    local root=target.actor:getInventory()
-    local item=root:getItemById(reference.id)
-    if same(item,reference) and item:getContainer()==root then return item end
+local function rootItem(target,savedItem)
+    return inRoot(target.actor:getInventory(),savedItem)
 end
 local function preparation(action,target)
     local kind=action.Type

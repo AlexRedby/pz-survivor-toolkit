@@ -119,6 +119,12 @@ local function fixture(editor,method,options)
     e.ISInventoryPaneContextMenu[method](0,rod,item)
     return f
 end
+local function replacePriorSecondary(f)
+    local prior=f.secondary
+    assert(f.player.secondary~=prior,'fishing preparation did not displace the prior hand item')
+    f.inventory:DoRemoveItem(prior)
+    return f.tool(prior:getID(),prior:getFullType(),f.inventory)
+end
 local function drive(f,untilAction)
     for index=1,70 do
         local a=f.queue.current
@@ -159,12 +165,25 @@ for _,options in ipairs({{}, {empty=true}, {later=true}, {food=true}, {deplete=t
 end
 end
 end
+-- Only Host can replace a displaced hand item with a fresh inventory proxy.
+for _,editor in ipairs({true,false})do
+    local f=fixture(editor,'addLure',{})
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='AIAttachLureAction'then body=a end end
+    drive(f,assert(body))
+    local replacement=replacePriorSecondary(f)
+    drive(f)
+    assert(f.player.secondary==nil and replacement.container==f.inventory,
+        'SP equipped a different object with the prior secondary ID and type')
+    assert(f.player.primary==f.primary and f.rod.container==f.source,
+        'missing secondary blocked independent primary and rod restoration')
+end
 -- A delayed native fishing packet arrives after client perform but before the
 -- authenticated terminal. Transport uses explicit delivery; packet handlers,
 -- body callbacks and shared receipt/cleanup policy are the actual sources.
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
-    {method='addLure',spent=true},{method='changeLine',spent=true}})do
+    {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true}})do
     local method=scenario.method
     local f=fixture(editor,method,{client=true,food=method=='addLure',
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
@@ -196,6 +215,7 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
         error('Host fishing did not settle')
     end
     hostDrive(body)
+    local expectedSecondary=scenario.proxy and replacePriorSecondary(f)or f.secondary
     start(body)
     local hungry=f.item and f.item.hunger
     assert(body:complete(),'native fishing server result failed')
@@ -244,7 +264,7 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
     local book=f.book(2110,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
     local tail=f.queue.queue[#f.queue.queue]
     hostDrive(tail)
-    assert(p.primary==f.primary and p.secondary==f.secondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
+    assert(p.primary==f.primary and p.secondary==expectedSecondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
     assert(f.rod.container==f.source,'Host rod loan did not return '..method)
     if method=='removeLure'then assert(output.container==f.inventory,'Host native artificial output moved')
     elseif method=='changeHook'or scenario.spent then assert(f.item.container==nil,'Host consumed fishing input was recreated')

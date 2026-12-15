@@ -2,19 +2,13 @@
 -- transfer; only the preparation grip is restored after normal completion.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference,same,root=Preparation.reference,Preparation.matches,Preparation.root
 local Trough={}
 Toolkit.ActionQueueTroughRestoration=Trough
 local installed
 local methods={'new','isValid','waitToStart','update','serverStart','animEvent','updateAdd',
     'start','stop','perform','complete','getDuration','stopSound'}
-local function same(item,input)
-    return item and item:getID()==input.id and item:getFullType()==input.kind
-        and (isClient() or item==input.item)
-end
-local function root(target)
-    local item=target.inventory:getItemById(target.input.id)
-    if same(item,target.input) and item:getContainer()==target.inventory then return item end
-end
 local function object(target)
     local value=target.object
     if value:getSquare()==target.square and value:getObjectIndex()~=-1
@@ -82,7 +76,7 @@ function Trough.install()
             or not destination:getFluidContainer() then return callback(worldobjects,destination,item,actor,...) end
         local target={actor=actor,inventory=actor:getInventory(),object=destination,square=destination:getSquare(),
             fluid=destination:getFluidContainer(),source=item:getFluidContainer(),effect='trough',
-            input={item=item,id=item:getID(),kind=item:getFullType()}}
+            input=reference(item)}
         return scrap.animalCare(callback,actor,target,binding,worldobjects,destination,item,actor,...)
     end
     local watch=Proof.captureBindings({

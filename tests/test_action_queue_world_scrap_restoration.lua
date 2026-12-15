@@ -948,6 +948,32 @@ for _,editor in ipairs({true,false})do
     assert(f.player.primary==primary and f.player.secondary==secondary,'exact Host receipt did not restore previous grips')
     assert(hammer.container==f.source and saw.container==f.source,'exact Host receipt did not return borrowed tools')
 end
+-- The old primary may be replicated while both borrowed tools are in hand.
+-- A stale inventory index must not put an unrelated or moved item in its place.
+for _,replacement in ipairs({'proxy','different-type','moved'}) do
+    local f,primary,secondary,hammer,saw,body=prep(true,false,true)
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=117,'ISMoveablesAction'
+    f.acknowledge(body,'started');assert(body:complete());f.dispatch(body,'perform')
+    primary.container=nil
+    local kind=replacement=='different-type' and 'Base.Pencil' or primary:getFullType()
+    local current=f.tool(primary:getID(),kind,f.inventory)
+    if replacement=='moved' then
+        current.container=f.source
+        local lookup=f.inventory.getItemById
+        f.inventory.getItemById=function(self,id)
+            if id==current:getID() then return current end
+            return lookup(self,id)
+        end
+    end
+    f.acknowledge(body,'completed');drive(f)
+    if replacement=='proxy' then
+        assert(f.player.primary==current and hammer.container==f.source,'Host lost the replicated previous item')
+    else
+        assert(f.player.primary==hammer and hammer.container==f.inventory,'invalid replacement displaced the tool')
+    end
+    assert(f.player.secondary==secondary and saw.container==f.source,'primary replacement blocked the other hand')
+end
 for _,editor in ipairs({true,false})do
     local f,primary,secondary,torch,mask,body=prep(editor,false,true,true)
     drive(f,body);f.start(body)

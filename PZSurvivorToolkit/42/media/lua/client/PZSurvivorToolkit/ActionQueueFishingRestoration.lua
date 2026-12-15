@@ -17,14 +17,10 @@ local specs={addLure={body='AIAttachLureAction',hash=1836422616},
 local function enabled(actor)
     return Toolkit.Settings and Toolkit.Settings.automaticRestoration(actor)==true
 end
-local function ref(item)return item and {item=item,id=item:getID(),kind=item:getFullType()}or false end
-local function same(item,saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind or not item and not saved
-end
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelection, Preparation.inRoot
 local function root(e,saved)
-    if not saved then return end
-    local item=e.inventory:getItemById(saved.id)
-    if same(item,saved)and item:getContainer()==e.inventory and (isClient()or item==saved.item)then return item end
+    return inRoot(e.inventory, saved)
 end
 local function live(e)
     local p=e.actor

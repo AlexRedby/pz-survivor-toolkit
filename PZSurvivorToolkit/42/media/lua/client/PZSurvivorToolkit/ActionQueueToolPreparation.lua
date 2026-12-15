@@ -9,6 +9,11 @@ end
 
 Preparation.reference=reference
 
+-- Keep an empty slot distinct from a saved item that can no longer be found.
+function Preparation.optionalReference(item)
+    return item and reference(item) or false
+end
+
 -- These menus select both inputs before queuing either transfer.
 function Preparation.fromSource(item)
     local saved=reference(item)
@@ -16,10 +21,18 @@ function Preparation.fromSource(item)
     return saved
 end
 
--- A Host client can receive a new object for the same inventory item.
+-- Comparing a selection or an empty slot does not authorize an equip.
+-- Action fields can also hold non-item values.
+local function sameSelection(item,saved)
+    if not item or not saved then return not item and not saved end
+    return (type(item)=='table' or type(item)=='userdata')
+        and item:getID()==saved.id and item:getFullType()==saved.kind
+end
+Preparation.sameSelection=sameSelection
+
+-- Only a Host client can receive a new object for the same inventory item.
 local function matches(item,saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (isClient() or item==saved.item)
+    return item and sameSelection(item,saved) and (isClient() or item==saved.item)
 end
 Preparation.matches=matches
 
