@@ -14,8 +14,8 @@ import zombie.Lua.LuaManager
 /** Current named native registry equality only; this grants no future dispatch/edit authority. */
 object QueueEquipEventRegistry {
     @JvmField internal val SUPPORTED = LuaFactApi.SUPPORTED && arrayOf(
-        "zombie/Lua/LuaEventManager.class" to "55db330c497599c50c44f2cbb068b65a7df9806b16629ca12ee33347e0518405",
-        "zombie/Lua/Event.class" to "cf4b0ba953b8f965fbcacb73ebb5d1a173dc3ed140656e15b90ad932eff0e952",
+        "zombie/Lua/LuaEventManager.class" to "086405e9384b84542afc432f52cf6e470bff8f7ad629f5d8fa738c0670484583",
+        "zombie/Lua/Event.class" to "09f43a09cd5b1c430057ed833cf19fcab1efe19e1432d38733e0f1dcf9e3b286",
         "zombie/Lua/LuaEventManager\$QueuedEvent.class" to "6ada9cc02c9adbfc6862b2d64d04f39743e401c1fe9d02aca96c694ef0329096",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     private val readMethod = QueueEquipEventRegistry::class.java.getMethod("callbacksMatch", Any::class.java, Any::class.java)

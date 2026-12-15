@@ -13,10 +13,10 @@ from .tv_controls import MODS
 
 CASES = ('direct', 'bulk')
 EQUIP_CASES = ('equip-edit',)
-# 42.22 moves ordinary equip sound to perform and keeps the menu's Equip,
-# transfer and unload producers intact. Both scenario banks use these sources.
-EQUIP_ACTION_CRC = 3948461313
-INVENTORY_MENU_CRC = 3597525846
+# 42.23 still queues a transfer only for non-root items and preserves the
+# direct menu constructors, hand selection and native completion callbacks.
+EQUIP_ACTION_CRC = 3204310152
+INVENTORY_MENU_CRC = 4278722068
 EQUIP_NATIVE_CRC = {
     'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': EQUIP_ACTION_CRC,
     'media/lua/shared/TimedActions/ISReadABook.lua': 916973327,
@@ -26,7 +26,7 @@ EQUIP_NATIVE_CRC = {
 EQUIP_PREPARED_NATIVE_CRC = {
     'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': INVENTORY_MENU_CRC,
     'media/lua/client/TimedActions/ISQueueActionsAction.lua': 733678136,
-    'media/lua/shared/luautils.lua': 3574606238,
+    'media/lua/shared/luautils.lua': 2615006057,
     'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua': 1929797533,
 }
 NAMES = ('front', 'target', 'cancelled', 'tail', 'unrelated', 'gun-tail')
@@ -40,8 +40,8 @@ NATIVE_CRC = {
     'media/lua/shared/TimedActions/ISUnloadBulletsFromMagazine.lua': 641621167,
     'media/lua/shared/TimedActions/ISUnloadBulletsFromFirearm.lua': 3496344359,
     'media/lua/shared/TimedActions/ISEquipWeaponAction.lua': EQUIP_ACTION_CRC,
-    # The new magazine-tag check affects native reload speed. Unload effects still run on native animation events.
-    'media/lua/shared/TimedActions/ISReloadWeaponAction.lua': 1558116224,
+    # setReloadSpeed only sets the animation speed. The unload actions own all item effects.
+    'media/lua/shared/TimedActions/ISReloadWeaponAction.lua': 3133778432,
     'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': INVENTORY_MENU_CRC,
 }
 # Current CleanUI keeps equip/unload/transfer helpers unchanged. Its new

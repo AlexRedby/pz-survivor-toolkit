@@ -3,10 +3,9 @@
 ## Build 42.23 compatibility
 
 - [ ] Review remaining disabled Java hooks against 42.23.0 before enabling each one. Prioritize vehicle ownership, networked carts, medical synchronization, item batches and door pathfinding. Check for native fixes first, as with `WindowShape`.
-- [ ] Recheck grooming source bindings for `ISWorldObjectContextMenu.lua` and `luautils.lua` before updating approvals. Restore the razor producer and restoration checks and investigate `edit_unknown` in `test_action_queue_wring` with the native fetch route.
-- [ ] Review the new `ISEquipWeaponAction.lua` and `ISDropWorldItemAction.lua` source contracts before rerunning the magazine-unload and fitness Kahlua fixtures.
-- [ ] Verify legacy Wishlist and preset reads and reloads with an isolated copy of existing `Lua/` data and 42.23 `mod_storage/pzsurvivortoolkit/` data.
-- [ ] Check the shared ManifestClient startup warning for `require("PZSurvivorToolkit/ManifestAuthority")` against server loading order. Verify a local manifest request and a Host request.
+- [ ] Review the remaining class changes in `QueueSpatialFacts`, `EquipEventDispatchLogic`, `QueueNativeHandState` and `ItemStatsPacketBinding`. Check their individual JVM fixtures before relying on native walk, hand or item update observations.
+- [ ] Verify and update the B42.23 inventory menu and pane bindings in `ActionQueueRestoration.lua`. Check `prepareOwnHandIntent`, razor returns, reading, wringing and drying against the native and CleanUI menus.
+- [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 - [ ] Verify automatic equipment returns after siphoning with 42.23's new native unequip steps. Review the refuel source checks in `ActionQueueWorldScrap.lua` before enabling restoration for the updated menu.
 
 ## Queue migration
@@ -15,7 +14,6 @@ Keep one owner for shared queue code and automatic restoration. Use the [existin
 
 # Next queue deliveries
 
-- [ ] Finish the 42.23 action acknowledgement checks before qualifying carried feeding. `ActionAcknowledgementChecks` stops at the unsupported `ShearActionOutcomes` guard in `ShearOutcomeChecks`. Review the Lua fact API and animal targets, then verify the remaining action families on both endpoints.
 - [ ] Run `mod-tool-restoration/animal-feed-carried-seed` on an isolated menu Host with a stock pickup and a direct carrot. Require matching client and server identities and a graceful save before export.
 - [ ] Run `animal-feed-carried-reload` on that sealed Host world without supplying new items or repeating pickup. Compare both hands, embedded animal and food against the seed on both endpoints, then check native completion and the exact debit. Retain edit protection.
 

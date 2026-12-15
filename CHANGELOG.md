@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.139
+
+- Restore queue checks for fitness equipment, shaving and haircut steps, and wringing clothes from a carried container on B42.23.
+- Let the game load the warehouse manifest service with its server scripts to avoid a missing-module warning at startup.
+
 ### 0.2.138
 
 - Preserve the selected can and the remaining batch when siphoning fuel on B42.23. Keep an already equipped can in hand for single-can operations.
@@ -2336,6 +2341,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.34
+
+- Restore action result checks for shearing, lighting fires and putting them out on B42.23.0.
+- Recognize the updated queue policy and validate equipment event callbacks with the current Lua runtime.
 
 ### 0.2.33
 

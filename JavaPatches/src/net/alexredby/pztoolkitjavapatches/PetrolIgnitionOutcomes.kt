@@ -28,13 +28,13 @@ internal object PetrolIgnitionOutcomes {
         "ISBBQLightFromPetrol" to "5a26cd19076b2658fbc04250e6d11f8415dca3c40469d86fda9c985803811b4c",
     )
     internal val supported = ActionAcknowledgements.SUPPORTED && arrayOf(
-        "zombie/entity/components/fluids/FluidContainer.class" to "d974c19ef337dda0c5de0b26c0910247c6ee62619056b64254224940a4b0c871",
-        "zombie/iso/objects/IsoBarbecue.class" to "1ea662f22635c0e58e5df4c4216dc57994b68d07fda8fcf3e2bad60d1f153442",
-        "zombie/iso/objects/IsoFireplace.class" to "fc3a685528251689612c9f90aadeb68354ab42d99b5060cc18e7df447cbabe78",
+        "zombie/entity/components/fluids/FluidContainer.class" to "8d733cd3646556fdaf7e01615498bc50882578cb75996d2afbc9667fa26c9280",
+        "zombie/iso/objects/IsoBarbecue.class" to "33255e2694bb030f81cd261a61094743ad16d0df0b2efb3e1a24a13aaf17b29b",
+        "zombie/iso/objects/IsoFireplace.class" to "eadc59d48e1fed41826dd74d7e771a8dfec4a104ca95cb4fe325502d957180ec",
         "zombie/globalObjects/SGlobalObjects.class" to "1c616c7fa4f5130af580486b549759b342b1bdb9e9933d44c63bbbd086d89715",
         "zombie/globalObjects/GlobalObjectSystem.class" to "9f0c61670899f3203d717b53b6018f2d28f2bada94307738483f4afa0014a024",
-        "zombie/inventory/InventoryItem.class" to "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
-        "zombie/network/packets/ItemStatsPacket.class" to "a553efea09930272533fb4c8155ccc464069f7c6577996b1bbde35531925c3a7",
+        "zombie/inventory/InventoryItem.class" to "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
+        "zombie/network/packets/ItemStatsPacket.class" to "a1892db5e1b07bf6f086b9a696240a495821037a4a04b41a597f266ef8448248",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     private val paid = WeakHashMap<NetTimedAction, String>()
 

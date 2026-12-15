@@ -19,8 +19,8 @@ internal object ShearActionOutcomes {
     private const val ANIM_EVENT = "2af489def7353e60e0b31b9133409ae218a10b0ed14ed466fe0ccfe66684c619"
     private val traceEnabled = System.getenv("PZ_QUEUE_TRACE_SHEAR") == "1" || java.lang.Boolean.getBoolean("pz.toolkit.shear.trace")
     internal val supported = LuaFactApi.SUPPORTED && ActionAcknowledgements.SUPPORTED && arrayOf(
-        "zombie/characters/animals/IsoAnimal.class" to "f2715e5d4c87718295906234cd32ef1e6cd76b3a0cbc4e40f4ebd12444a05ade",
-        "zombie/characters/animals/datas/AnimalData.class" to "3bc2d5aee7880532a32567d0cd37f770b23136e2488e371ef48b33e8fa8d078b",
+        "zombie/characters/animals/IsoAnimal.class" to "939135bc5c4a44b42d41ee1d7ea84707bd9cb47ea10904b32a6441478bcdebc8",
+        "zombie/characters/animals/datas/AnimalData.class" to "49d7593f0d44873ff5395d2f1305b0205db232877809eb7d3154e77a6672c10d",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     private data class Outcome(val token: String, var ownDebits: Int = 0, var finalDebit: Boolean = false,
         var forced: Boolean = false, var forceExhausted: Boolean = false, var forceReason: String = "none")

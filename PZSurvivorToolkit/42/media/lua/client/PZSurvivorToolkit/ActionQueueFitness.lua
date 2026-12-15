@@ -62,8 +62,8 @@ for name,callback in pairs(class) do
   if name~='derive' then trusted=trusted and Proof.closure(callback,'ISFitnessAction.lua') end
  end
 end
-local childSources={ISEquipWeaponAction=2219994563,ISUnequipAction=1444506010,ISWearClothing=762204314,
- ISInventoryTransferAction=3080128616,ISWaitWhileGettingUp=1725489935,ISDropWorldItemAction=2862163534}
+local childSources={ISEquipWeaponAction=1615066659,ISUnequipAction=1444506010,ISWearClothing=762204314,
+ ISInventoryTransferAction=3080128616,ISWaitWhileGettingUp=1725489935,ISDropWorldItemAction=4048330469}
 local function approvedChange(kind,name)
  local carts=Toolkit.ActionQueueCarts
  if kind=='ISWaitWhileGettingUp' and name=='perform' then

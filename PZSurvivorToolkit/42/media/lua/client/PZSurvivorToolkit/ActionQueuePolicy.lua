@@ -46,7 +46,7 @@ local spatialPrerequisites=type(editBindingCapture)=="function"and editBindingCa
     {owner=math,keys={"floor"}},{owner=string,keys={"byte","sub","gsub","match"}},
 })
 -- Updated together with the source-owned factory; a same-file callback is not its role.
-local SPATIAL_PREPARE_LINE,SPATIAL_SOURCE_ADLER=972,1108694136
+local SPATIAL_PREPARE_LINE,SPATIAL_SOURCE_ADLER=972,3354219750
 local EditModel = require "PZSurvivorToolkit/ActionQueueEditModel"
 local EditTransition = require "PZSurvivorToolkit/ActionQueueEditTransition"
 local EditAdapters = require "PZSurvivorToolkit/ActionQueueEditAdapters"
@@ -1087,7 +1087,7 @@ local function pendingPreparation(action)
 end
 -- A verified producer can supply stronger complete-operation facts without
 -- creating a second native Equip matcher or widening ordinary pending edits.
-local fitnessEquipment={line=711,source=1659716915,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
+local fitnessEquipment={line=711,source=3668919599,firstLine=getFirstLineOfClosure,filename=getFilenameOfClosure,
  reader=getModFileReader,call=pcall,origin=Proof and Proof.closure,matches=Proof and Proof.matches,capture=Proof and Proof.captureBindings}
 function fitnessEquipment.inspect(action)
  if action.Type~='ISEquipWeaponAction' or type(Proof)~='table'
@@ -2073,7 +2073,7 @@ local function clothingRemovalCapability(action,contract,source,context)
         or Proof.closure~=clothingOrigin or Proof.matches~=clothingMatches then return false end
     if clothingSourceTrusted==nil then
         clothingSourceTrusted=clothingOrigin(clothingInspect,"ActionQueueClothing.lua")
-            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",2613501224,"PZSurvivorToolkit",true)
+            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",62643492,"PZSurvivorToolkit",true)
     end
     return clothingSourceTrusted==true
 end

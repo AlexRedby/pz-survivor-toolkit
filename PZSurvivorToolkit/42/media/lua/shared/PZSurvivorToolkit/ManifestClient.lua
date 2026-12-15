@@ -1,7 +1,6 @@
 require "LootSorter_Rpc"
 local Model = require "PZSurvivorToolkit/ManifestModel"
--- SP runs the identical server function inline. Remote clients never open world ModData.
-if not isClient() then require "PZSurvivorToolkit/ManifestAuthority" end
+-- Server Lua registers manifestPage after shared scripts load, including in single-player.
 local Client = {}
 PZSurvivorToolkit.ManifestClient = Client
 local state, listeners, callbacks, pending, inFlight, player, epoch, nextAt

@@ -338,7 +338,7 @@ local function executionSupported(owner)
         or not Toolkit.Settings.actionQueue()or not walkClass
         or type(getGameFilesInput)~='function'then return false end
     if executionSources==nil then
-        executionSources=Proof.matches('media/lua/shared/luautils.lua',937393183,nil,true)
+        executionSources=Proof.matches('media/lua/shared/luautils.lua',1793029994,nil,true)
             and Proof.matches('media/lua/client/TimedActions/WalkToTimedAction.lua',2037641019,nil,true)
             and Proof.matches('media/lua/client/TimedActions/ISQueueActionsAction.lua',687313299,nil,true)
             and Proof.matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
@@ -950,7 +950,7 @@ local function prepareSpatialRequest(action,carried)
         or not p.origin(binding.callback,'luautils.lua')
         or not p.origin(guards[2].callback,'luautils.lua')then return end
     if spatialSources==nil then
-        local trusted=p.matches('media/lua/shared/luautils.lua',937393183,nil,true)
+        local trusted=p.matches('media/lua/shared/luautils.lua',1793029994,nil,true)
             and p.matches('media/lua/client/TimedActions/ISQueueActionsAction.lua',687313299,nil,true)
             and p.matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
         if not rootWatch()or not requestWatch()or not inheritanceWatch()then return end

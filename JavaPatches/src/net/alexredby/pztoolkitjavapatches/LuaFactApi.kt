@@ -12,13 +12,13 @@ import zombie.Lua.LuaManager
 /** Shared metadata-only trust boundary. No actors, inventories or event handlers are called. */
 internal object LuaFactApi {
     internal val SUPPORTED = arrayOf(
-        "se/krka/kahlua/vm/LuaCallFrame.class" to "7d910d19d1008b2427f4e1409e6c0eb1f8c40e32132fce176b5123ae27192e30",
-        "se/krka/kahlua/vm/LuaClosure.class" to "92acfa5288c7bc6ab568a180140c20c5186b723ec2b38adafb2ef807b955b0cd",
+        "se/krka/kahlua/vm/LuaCallFrame.class" to "5262c43f69d463803a0dc1605e4e0edb8a6ae4d768b62c58feaab141a1c3c890",
+        "se/krka/kahlua/vm/LuaClosure.class" to "dad30322246a6a243e973751a0fae4b85129f924c519ef6e3876256aa76c3422",
         "se/krka/kahlua/vm/Coroutine.class" to "b0ecb5f6f004ed43e356d5177403fee4b190e58f659709cc34b9bc89beb6dfa4",
-        "se/krka/kahlua/vm/KahluaThread.class" to "25f4c0dea91800dcb3fadd3d482ed5f7d5cf17908bf167afd308b85c99856bb6",
+        "se/krka/kahlua/vm/KahluaThread.class" to "8586dd96bf2f71d9b28d5dd75e01a21d4616fc8556503d79133289379859821c",
         "se/krka/kahlua/j2se/KahluaTableImpl.class" to "1e79dbff83e85c8863df63f7847d3a506fddbaefa423cb676734751599db1aea",
-        "se/krka/kahlua/integration/expose/LuaJavaInvoker.class" to "2c431080d2ce2b94966012e982e64b6d66cd1ae67af2eccd23e163fdfea24457",
-        "se/krka/kahlua/integration/expose/MultiLuaJavaInvoker.class" to "ff446aca11076e954a84bc9a0d320d8a1939686c979d5b8ef7988842ed844155",
+        "se/krka/kahlua/integration/expose/LuaJavaInvoker.class" to "ae43d379ead9d5d83150d61a1d7d2050923f400a65d9975f525ae6fd6b9b73ea",
+        "se/krka/kahlua/integration/expose/MultiLuaJavaInvoker.class" to "a4def79afdfee62153c7b2e217347725ac58e831459fd8d1c2b59d33df94da2d",
         "se/krka/kahlua/integration/expose/caller/MethodCaller.class" to "511ba515b1d0e6acd1671aea0195d37e3302eb7e992c73543a5844d6a5a6d098",
     ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     private val invokerCaller = field(LuaJavaInvoker::class.java, "caller")

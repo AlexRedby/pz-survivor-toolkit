@@ -28,17 +28,19 @@ local function setup(remote)
         local module
         if name=='PZSurvivorToolkit/ItemTags' then module={}
         elseif name=='PZSurvivorToolkit/ManifestAuthority' then
-            LootSorter.serverFn('manifestPage',function(player,args)
-                assert(player==secondary)
-                return 'ok',table.remove(inlinePages,1)
-            end)
-            module={}
+            error('server scripts are unavailable while shared modules load')
         else module=dofile(root..name..'.lua')end
         cache[name]=module or true
         return module
     end
     Client=require 'PZSurvivorToolkit/ManifestClient'
     Model=require 'PZSurvivorToolkit/ManifestModel'
+    if not remote then
+        LootSorter.serverFn('manifestPage',function(player,args)
+            assert(player==secondary)
+            return 'ok',table.remove(inlinePages,1)
+        end)
+    end
 end
 local function page(revision,cursor,n)
     return {schema=2,revision=revision,cursor=cursor,containers={{id='1,2,0/0/0',entries={
