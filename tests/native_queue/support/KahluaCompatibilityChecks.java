@@ -153,10 +153,7 @@ public final class KahluaCompatibilityChecks {
             var path = Path.of(sourcePath);
             var functions = new ArrayList<Object>();
             var diagnostics = new ArrayList<Object>();
-            String previous = FuncState.currentFile, previousFull = FuncState.currentfullFile;
             try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-                FuncState.currentFile = path.getFileName().toString();
-                FuncState.currentfullFile = path.toString();
                 inspect(LuaCompiler.loadis(reader, path.toString(), null).prototype,
                         "chunk", missing, functions, diagnostics);
             } catch (Exception | AssertionError problem) {
@@ -165,9 +162,6 @@ public final class KahluaCompatibilityChecks {
                 int line = matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
                 diagnostics.add(Map.of("kind", "compile_error", "line", line, "function", "compiler",
                                       "message", problem.getClass().getSimpleName() + ": " + message));
-            } finally {
-                FuncState.currentFile = previous;
-                FuncState.currentfullFile = previousFull;
             }
             failed |= !diagnostics.isEmpty();
             var source = new LinkedHashMap<String, Object>();
