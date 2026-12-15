@@ -2511,7 +2511,7 @@ function Policy.cancelOperationReason(queue, action, context)
     local sharedEnd = last
     for i, other in ipairs(queue.queue) do
         if active and last == 2 and i == sharedEnd + 1 and survivesToolCancel
-            and survivesToolCancel(queue, queue.queue[1], queue.queue[2], other) then
+            and survivesToolCancel(queue, queue.queue[1], queue.queue[2], other, i) then
             sharedEnd = i
         elseif i > last or (i < first and not pendingRemovalOnly) then
             local comparison = cancellationComparison(other, comparisons)

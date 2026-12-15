@@ -52,13 +52,20 @@ end
 -- A second native menu command uses the scissors already in the player's hand.
 -- Keep its token independent, and return the paid loan only after its last use.
 for _, variant in ipairs({{editor=true, room=false, cancel=true}, {editor=true, room=true, cancel=true},
-    {editor=false, room=false}, {editor=false, room=true}, {editor=true, room=false}, {editor=true, room=true}}) do
+    {editor=false, room=false}, {editor=false, room=true}, {editor=true, room=false}, {editor=true, room=true},
+    {editor=true, room=true, chain=true}, {editor=true, room=true, chain=true, cancel=true}}) do
     local editor = variant.editor
     local run, previous, scissors, first, cleanup = prepared(editor, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
     local q, api = run.queue, run.env.PZSurvivorToolkit
     run.env.ISCharacterScreen.onCutHair(run.player, 'Bald', 300)
     local second = q.queue[#q.queue]
     assert(second.Type == 'ISCutHair' and second.item == scissors and second.toolkitQueueOperation ~= first.toolkitQueueOperation)
+    local third
+    if variant.chain then
+        run.env.ISCharacterScreen.onCutHair(run.player, 'Fabian', 300)
+        third = q.queue[#q.queue]
+        assert(third ~= second and third.item == scissors and third.toolkitQueueOperation ~= second.toolkitQueueOperation)
+    end
     run.env.ISInventoryPaneContextMenu.readItem(run.book(812,run.inventory), 0)
     local tail = q.queue[#q.queue]
     if variant.cancel then
@@ -68,12 +75,18 @@ for _, variant in ipairs({{editor=true, room=false, cancel=true}, {editor=true, 
     else
         run.dispatch(first,'perform')
     end
-    assert(q.current == second and q.queue[2] == (variant.cancel and tail or cleanup)
+    assert(q.current == second and q.queue[2] == (variant.cancel and (third or tail) or cleanup)
         and run.player.primary == scissors, 'shared consumer lost its exact tool or independent tail')
     run.start(second)
     run.source.room=variant.room
     run.dispatch(second,'perform')
     assert(run.player:getHumanVisual().hair=='Bald' and (run.player:getHumanVisual().beard=='Moustache')==(variant.cancel~=true))
+    if third then
+        assert(q.current==third and q.queue[2]==(variant.cancel and tail or cleanup)
+            and run.player.primary==scissors, 'cleanup displaced the last consumer')
+        run.start(third);run.dispatch(third,'perform')
+        assert(run.player:getHumanVisual().hair=='Fabian', 'last consumer did not run')
+    end
     if variant.cancel then
         assert(q.current==tail and q:indexOf(cleanup)==-1 and not cleanup.action
             and scissors.container==run.inventory and run.player.primary==scissors,
@@ -104,6 +117,34 @@ for _, variant in ipairs({{editor=true, room=false, cancel=true}, {editor=true, 
         run.dispatch(tail,'perform')
         assert(#run.effects==(variant.room and 2 or 1) and #q.queue==0, 'shared loan produced duplicate transfers')
     end
+end
+-- Inventory lookup can reenter the queue. An intervening reader must not be
+-- overwritten by a stale swap or skipped when checking a group cancellation.
+for _,mode in ipairs({'advance','cancel'}) do
+    local run, _, scissors, first, cleanup = prepared(true, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
+    local env, q = run.env, run.queue
+    env.ISCharacterScreen.onCutHair(run.player,'Bald',300)
+    local second = q.queue[3]
+    env.ISInventoryPaneContextMenu.readItem(run.book(812,run.inventory),0)
+    local reader = q.queue[4]
+    local shared = env.require('PZSurvivorToolkit/ActionQueueSharedTool')
+    assert(reader and shared.survivesCancel(q,first,cleanup,second))
+    local lookup = run.inventory.getItemById
+    run.inventory.getItemById = function(self,id)
+        if id == scissors:getID() then
+            self.getItemById = lookup
+            q.queue[3], q.queue[4] = reader, second
+        end
+        return lookup(self,id)
+    end
+    if mode=='cancel' then
+        assert(not shared.survivesCancel(q,first,cleanup,second), 'cancellation skipped the new intervening action')
+    else
+        shared.beforeAdvance(q,first)
+    end
+    assert(run.inventory.getItemById==lookup, 'fixture did not reenter during lookup')
+    assert(q.queue[1]==first and q.queue[2]==cleanup and q.queue[3]==reader and q.queue[4]==second,
+        'stale tool handoff lost or duplicated a pending action')
 end
 -- Similar items and lookalike actions cannot claim this private loan. Recheck
 -- a real enrolment if the native action changes before the first one completes.

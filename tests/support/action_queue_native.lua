@@ -2,6 +2,7 @@ toolkitLuaMetatableMatches=assert(loadfile((ProjectRoot or '.')..'/tests/support
 -- Shared setup for new native-source policy fixtures; native execution/Java state remains explicit per test.
 local native,project
 local itemAdapters,capacityAdapters,weights,clothing
+local toolPreparation,sharedTool
 local function itemInspector()
     if not itemAdapters then
         if not ISTransferAction then native('shared/TimedActions/ISTransferAction.lua') end
@@ -39,6 +40,15 @@ require = function(module)
     end
     if module == 'PZSurvivorToolkit/InventoryClasses' then return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. module .. '.lua') end
     if module == 'PZSurvivorToolkit/SourceProof' then return assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'))() end
+    if module == 'PZSurvivorToolkit/ActionQueueToolPreparation' then
+        toolPreparation=toolPreparation or project('ActionQueueToolPreparation')
+        return toolPreparation
+    end
+    -- Policy and Settlement must see the same private loan registrations.
+    if module == 'PZSurvivorToolkit/ActionQueueSharedTool' then
+        sharedTool=sharedTool or project('ActionQueueSharedTool')
+        return sharedTool
+    end
     if module == 'PZSurvivorToolkit/ActionQueueClothing' then
         if not clothing then clothing=project('ActionQueueClothing') end
         return clothing

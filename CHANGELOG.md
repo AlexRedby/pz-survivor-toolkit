@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.152
+
+- Queued grooming actions that share scissors now recheck their positions after looking up the tool. A queue change during that lookup can no longer drop an intervening action or duplicate a haircut when moving the return.
+
 ### 0.2.151
 
 - Construction, ground work, farming and tire inflation now share checks that the tool equipped is the one selected for the job. Each action retains its own grip requirements and completion checks.

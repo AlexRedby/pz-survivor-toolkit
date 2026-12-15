@@ -29,16 +29,48 @@ function Shared.interrupted(queue, body)
     end
 end
 
-local function pendingUse(owner, use, action)
-    local actor, tool = owner.actor, action.item
-    return use and use.owner == owner and not action.action and not action.started
+-- Registration and group cancellation refer to the original paid operation.
+local function originalLoan(owner, current, settlement)
+    return current == owner.body and owner.cleanup.toolkitQueueOperation == current.toolkitQueueOperation
+        and settlement.earned(owner.loan)
+end
+
+-- Normal completion can also advance a later consumer, or a required return
+-- that Settlement has retained under a new operation.
+local function canAdvance(owner, current, settlement)
+    local prior = consumers[current]
+    if current ~= owner.body and not (prior and prior.owner == owner) then return false end
+    local cleanup = owner.cleanup
+    local token = cleanup.toolkitQueueOperation
+    return token and token == owner.body.toolkitQueueOperation and not token.toolkitCancelled
+        or settlement.requiredStep(cleanup)
+end
+
+local function attached(queue, current, action, index, use)
+    local owner, list = use.owner, queue.queue
+    local cleanup = owner.cleanup
+    return ISTimedActionQueue.queues[owner.actor] == queue and queue.current == current and list[1] == current
+        and list[2] == cleanup and owners[cleanup] == owner and not cleanup.action and not cleanup.started
+        and cleanup.character == owner.actor and list[index] == action and not action.action and not action.started
         and action.toolkitQueueOperation == use.token and not use.token.toolkitCancelled
-        and action.character == actor and action.Type == use.kind and action[use.field] == use.style
+        and action.character == owner.actor and action.Type == use.kind and action[use.field] == use.style
         and action.maxTime == 300 and not action._isAddingActions
+end
+
+local function pendingUse(queue, current, action, index, use, eligible)
+    if not use or not attached(queue, current, action, index, use) then return false end
+    local owner, list, tool = use.owner, queue.queue, action.item
+    local actor, settlement = owner.actor, Toolkit.ActionQueueSettlement
+    local token = owner.cleanup.toolkitQueueOperation
+    -- Inventory and source callbacks may change the queue. Never commit an
+    -- earlier decision over a new list, an intervening action or a changed use.
+    return eligible(owner, current, settlement) and settlement.earned(owner.equipHandle)
         and tool and tool == actor:getPrimaryHandItem() and tool:getID() == owner.itemId
-        and (tool == owner.tool or isClient()) and tool:getFullType() == owner.itemType and tool:getContainer() == actor:getInventory()
-        and actor:getInventory():getItemById(owner.itemId) == tool
+        and (tool == owner.tool or isClient()) and tool:getFullType() == owner.itemType
+        and tool:getContainer() == actor:getInventory() and actor:getInventory():getItemById(owner.itemId) == tool
         and use.source() and owner.source() and Toolkit.ActionQueuePolicy.matchesNative(action)
+        and queue.queue == list and action.item == tool and owner.cleanup.toolkitQueueOperation == token
+        and attached(queue, current, action, index, use)
 end
 
 function Shared.trackUse(episode)
@@ -47,44 +79,30 @@ function Shared.trackUse(episode)
     local queue = ISTimedActionQueue.queues[actor]
     local list = queue and queue.queue
     if not list or list[#list] ~= action or not action.toolkitQueueOperation then return end
-    local previous = list[#list-1]
+    local index = #list
+    local previous = list[index-1]
     local prior = consumers[previous]
     local owner = owners[previous] or prior and prior.owner
-    if not owner or list[1] ~= queue.current or owner.body ~= queue.current
-        or owner.cleanup.action or owner.cleanup.started or owner.actor ~= actor
-        or owner.body.toolkitQueueOperation == action.toolkitQueueOperation
-        or not Toolkit.ActionQueueSettlement.earned(owner.loan)
-        or not Toolkit.ActionQueueSettlement.earned(owner.equipHandle) then return end
+    if not owner or owner.actor ~= actor or owner.body.toolkitQueueOperation == action.toolkitQueueOperation then return end
     local use = {owner=owner, token=action.toolkitQueueOperation, kind=episode.profile.body,
         field=episode.profile.styleField, style=episode.style, source=episode.source}
-    if pendingUse(owner, use, action) then
+    if pendingUse(queue, owner.body, action, index, use, originalLoan)
+        and #list == index and list[index-1] == previous then
         consumers[action] = use
         action[returnMarker] = owner.cleanup
     end
 end
 
--- The independent native use can still consume the exact tool already in hand.
-function Shared.survivesCancel(queue, body, cleanup, nextUse)
-    local owner = owners[cleanup]
-    return owner and owner.body == body and queue.current == body and queue.queue[1] == body
-        and queue.queue[2] == cleanup and cleanup.toolkitQueueOperation == body.toolkitQueueOperation
-        and not cleanup.action and not cleanup.started and Toolkit.ActionQueueSettlement.earned(owner.loan)
-        and Toolkit.ActionQueueSettlement.earned(owner.equipHandle) and pendingUse(owner, consumers[nextUse], nextUse)
+-- Policy walks the contiguous run after the cleanup, one position at a time.
+function Shared.survivesCancel(queue, body, cleanup, nextUse, index)
+    return queue.queue[2] == cleanup
+        and pendingUse(queue, body, nextUse, index or 3, consumers[nextUse], originalLoan)
 end
 
 function Shared.beforeAdvance(queue, current)
     local list = queue.queue
     local cleanup, nextUse = list[2], list[3]
-    local owner = owners[cleanup]
-    if not owner or not nextUse or list[1] ~= current or queue.current ~= current
-        or ISTimedActionQueue.queues[owner.actor] ~= queue or cleanup.action or cleanup.started then return end
-    local prior = consumers[current]
-    if current ~= owner.body and not (prior and prior.owner == owner) then return end
-    local settlement = Toolkit.ActionQueueSettlement
-    if not settlement.earned(owner.equipHandle)
-        or not (cleanup.toolkitQueueOperation == owner.body.toolkitQueueOperation and not cleanup.toolkitQueueOperation.toolkitCancelled
-            or settlement.requiredStep(cleanup)) then return end
-    if pendingUse(owner, consumers[nextUse], nextUse) then
+    if pendingUse(queue, current, nextUse, 3, consumers[nextUse], canAdvance) then
         list[2], list[3] = nextUse, cleanup
     end
 end
