@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.147
+
+- Keep required cleanup with the operation that earned it. If a callback changes the active command or moves a child to another operation during inspection, that child can no longer inherit the return.
+
 ### 0.2.146
 
 - Restore borrowed tools and prior grips on B42.23 after farming, construction, plumbing, animal care and vehicle work.

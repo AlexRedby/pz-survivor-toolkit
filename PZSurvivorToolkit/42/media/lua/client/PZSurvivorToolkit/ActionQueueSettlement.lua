@@ -396,6 +396,26 @@ function Settlement.earned(handle)
         and step.action.toolkitQueueOperation == step.operation.token or false
 end
 
+-- Cleanup belongs to private steps. The action and its Host item proxy
+-- can change while an adapter is being inspected.
+local Cleanup = {}
+
+function Cleanup.itemIdentity(item)
+    if item then return {id = item:getID(), fullType = item:getFullType()} end
+end
+
+function Cleanup.bind(step, kind, item, prerequisites)
+    step.prerequisites, step.kind = prerequisites, kind
+    if item then step.item = item end
+end
+
+function Cleanup.dependsOn(owner, step)
+    for _, previous in ipairs(owner.prerequisites or {}) do
+        if previous == step then return true end
+    end
+    return false
+end
+
 function Settlement.cleanupAfter(action, prerequisites)
     if type(prerequisites) ~= "table" then return false end
     local handle = Settlement.track(action, "cleanup")
@@ -407,8 +427,7 @@ function Settlement.cleanupAfter(action, prerequisites)
             or previous.phase == "cleanup" then return false end
         before[#before + 1] = previous
     end
-    step.prerequisites, step.kind = before, action.Type
-    if action.item then step.item = {id = action.item:getID(), fullType = action.item:getFullType()} end
+    Cleanup.bind(step, action.Type, Cleanup.itemIdentity(action.item), before)
     return true
 end
 
@@ -437,29 +456,49 @@ local function requiredCleanup(action, expanding)
         or step.item and (not action.item or action.item:getID() ~= step.item.id
             or action.item:getFullType() ~= step.item.fullType)
         or not reviewed then return false end
-    if step.required then return true end
+    if step.required then return step end
     for _, previous in ipairs(step.prerequisites or {}) do
-        if previous.state == "earned" then return true end
+        if previous.state == "earned" then return step end
     end
     return false
 end
 
--- Only a live, reviewed cleanup command can pass its private obligation to the
--- children it is currently expanding. Copied flags and historical handles do not.
-function Settlement.inheritCleanup(action, parent)
+-- Keep the original owner across inspection. Resolving the parent's token
+-- again afterwards could authorize a different operation.
+function Cleanup.parent(action, parent)
     local queue = parent and ISTimedActionQueue.queues[parent.character]
-    if not queue or queue.current ~= parent or queue.queue[1] ~= parent
-        or parent.Type ~= "ISQueueActionsAction" or not requiredCleanup(parent, true)
-        or action.character ~= parent.character or action.toolkitQueueOperation ~= parent.toolkitQueueOperation then return false end
-    if not Toolkit.ActionQueuePolicy.inspect(action) then return false end
-    admitCleanup(queue, action)
+    if not action or not queue or queue.current ~= parent or queue.queue[1] ~= parent
+        or parent.Type ~= "ISQueueActionsAction" or action.character ~= parent.character
+        or action.toolkitQueueOperation ~= parent.toolkitQueueOperation then return end
+    return requiredCleanup(parent, true)
+end
+
+function Cleanup.attached(owner, action)
+    local record, parent = owner.operation, owner.action
+    local queue = record.queue
+    return ISTimedActionQueue.queues[record.character] == queue
+        and queue.current == parent and queue.queue[1] == parent
+        and parent.Type == "ISQueueActionsAction" and owner.phase == "cleanup"
+        and parent.character == record.character and parent.toolkitQueueOperation == record.token
+        and action.character == record.character and action.toolkitQueueOperation == record.token
+end
+
+function Cleanup.inherit(owner, action)
+    if not Cleanup.attached(owner, action) then return end
     local step = stepProof(Settlement.track(action, "cleanup"))
-    if not step then return false end
-    local parentRecord = operation(parent.character, parent.toolkitQueueOperation)
-    step.kind, step.required = action.Type, true
-    step.prerequisites = parentRecord.actions[parent].prerequisites
-    if action.item then step.item = {id = action.item:getID(), fullType = action.item:getFullType()} end
-    return true
+    if not step or step.operation ~= owner.operation then return end
+    local kind, item = action.Type, Cleanup.itemIdentity(action.item)
+    if not Cleanup.attached(owner, action) then return end
+    admitCleanup(owner.operation.queue, action)
+    Cleanup.bind(step, kind, item, owner.prerequisites)
+    step.required = true
+    return step
+end
+
+function Settlement.inheritCleanup(action, parent)
+    local owner = Cleanup.parent(action, parent)
+    if not owner or not Toolkit.ActionQueuePolicy.inspect(action) then return false end
+    return Cleanup.inherit(owner, action) ~= nil
 end
 
 local pickupApproachBinding
@@ -2039,7 +2078,7 @@ function Settlement.observePreparation(action, specification)
     local step = stepProof(Settlement.track(action, "prepare"))
     if not step or step.started or step.preparation then return end
     step.preparation = {guard = specification.guard, capture = specification.capture, observed = specification.observed}
-    if action.item then step.item = {id = action.item:getID(), fullType = action.item:getFullType()} end
+    if action.item then step.item = Cleanup.itemIdentity(action.item) end
     if action.Type == "ISInventoryTransferAction" then
         local record, binding = step.operation, step.borrowing
         local scope = binding and binding.scope
@@ -3557,18 +3596,14 @@ function Settlement.isCleanupPickup(action)
 end
 
 function Settlement.observeCleanupTransfer(action, parent, displacedBy)
-    local queue = parent and ISTimedActionQueue.queues[parent.character]
+    if not action or action.Type ~= "ISInventoryTransferAction" or not action.item then return false end
+    local owner = Cleanup.parent(action, parent)
     local policy = Toolkit.ActionQueuePolicy
-    if not action or action.Type ~= "ISInventoryTransferAction" or not action.item or not parent
-        or not queue or queue.current ~= parent or queue.queue[1] ~= parent
-        or parent.Type ~= "ISQueueActionsAction" or not requiredCleanup(parent, true)
-        or action.character ~= parent.character or action.toolkitQueueOperation ~= parent.toolkitQueueOperation
-        or not action.srcContainer or action.srcContainer:getType() ~= "floor"
+    if not owner or not action.srcContainer or action.srcContainer:getType() ~= "floor"
         or action.destContainer ~= action.character:getInventory() or action.item:getContainer() ~= action.srcContainer
         or not policy or not policy.matchesCleanupPickupBinding(action) then return false end
-    local parentRecord = operation(parent.character, parent.toolkitQueueOperation)
     local preparation
-    for _, previous in ipairs(parentRecord.actions[parent].prerequisites or {}) do
+    for _, previous in ipairs(owner.prerequisites or {}) do
         if previous.state == "earned" and previous.phase == "prepare" and previous.preparation
             and previous.action.Type == "ISDropWorldItemAction" and sameMember(action.item, previous.item) then
             preparation = previous; break
@@ -3576,7 +3611,7 @@ function Settlement.observeCleanupTransfer(action, parent, displacedBy)
     end
     local square = preparation and preparation.preparation.before and preparation.preparation.before.square
     if displacedBy then
-        local reservation = parentRecord.actions[parent].reservation
+        local reservation = owner.reservation
         local equip = stepProof(displacedBy)
         if not reservation or not equip or equip.operation ~= reservation.loan.operation
             or equip.operation.character ~= parent.character or not Settlement.earned(displacedBy)
@@ -3591,15 +3626,15 @@ function Settlement.observeCleanupTransfer(action, parent, displacedBy)
     local world = action.item:getWorldItem()
     if not preparation or not square or not world or world:getItem() ~= action.item or world:getSquare() ~= square
         or not square:getWorldObjects():contains(world) then return false end
-    admitCleanup(queue, action)
-    local step = stepProof(Settlement.track(action, "cleanup"))
-    if step.returning then return false end
+    local existing = owner.operation.actions[action]
+    if (existing and existing.returning) or not Cleanup.attached(owner, action) then return false end
     Toolkit.BulkActions.guardTransfer(action)
-    local scope, owner = Settlement.deferred(action.character, action.toolkitQueueOperation), action.toolkitQueueOperation
-    local obligation = {token = owner}
-    obligation[obligationScope] = function(value) if value == obligation then return scope, owner, "pickup" end end
-    step.kind, step.required, step.prerequisites = action.Type, true, parentRecord.actions[parent].prerequisites
-    step.item = {id = action.item:getID(), fullType = action.item:getFullType()}
+    local scope = Settlement.deferred(action.character, action.toolkitQueueOperation)
+    local step = Cleanup.inherit(owner, action)
+    if not step then return false end
+    local token = owner.operation.token
+    local obligation = {token = token}
+    obligation[obligationScope] = function(value) if value == obligation then return scope, token, "pickup" end end
     step.returning = {obligation = obligation, item = step.item, direction = "pickup", preparation = preparation,
         source = action.srcContainer, destination = action.destContainer}
     return true, step.handle
@@ -3818,9 +3853,7 @@ function returnBatch.stageBorrowedReturnSuccess(handle, prerequisites, continuat
             or not owner or not returnBatch.ownedReservation(owner, reservation) or not reservation.claim.source()) then return false end
         if not owner or queue.queue[1] ~= parent or parent.character ~= actor
             or parent.Type ~= "ISQueueActionsAction" or not requiredCleanup(parent, true) then return false end
-        local authorized = false
-        for _, prerequisite in ipairs(owner.prerequisites or {}) do if prerequisite == step then authorized = true end end
-        if not authorized then return false end
+        if not Cleanup.dependsOn(owner, step) then return false end
         local provider = reservation and reservation.provider or returnProvider()
         for _, prerequisite in ipairs(previous) do
             if prerequisite == owner or prerequisite.operation ~= record or prerequisite.phase ~= "cleanup"
@@ -4492,13 +4525,9 @@ local function enqueueBorrowedReturn(step, groundTicket)
     if not borrowingLive(scope) or candidate.phase ~= "active" or candidate.ambiguous
         or candidate.returning or candidate.plannedReturn or sharedBorrowing(scope, candidate)
         or not parent or queue.queue[1] ~= parent or parent.Type ~= "ISQueueActionsAction"
-        or not requiredCleanup(parent, true) or parent.character ~= scope.character then return end
-    local parentRecord = operation(parent.character, parent.toolkitQueueOperation)
-    local authorized = false
-    for _, prerequisite in ipairs(parentRecord.actions[parent].prerequisites or {}) do
-        if prerequisite == step then authorized = true; break end
-    end
-    if not authorized then return end
+        or parent.character ~= scope.character then return end
+    local owner = requiredCleanup(parent, true)
+    if not owner or not Cleanup.dependsOn(owner, step) then return end
     local dependency = candidate.returnSuccess
     if dependency and returnSuccessState(dependency) ~= "earned" then
         -- This is the actual one-shot cleanup expansion, not a waiting query.
@@ -4653,9 +4682,7 @@ function Settlement.enqueueEarnedBorrowedReturns(handles)
             or plan.scope~=binding.scope or plan.candidate~=candidate or loan.state~='earned'
             or candidate.phase~='active' or candidate.ambiguous or candidate.returning or candidate.plannedReturn
             or returnSuccessState(plan)~='earned' then return false end
-        local authorized=false
-        for _,previous in ipairs(owner.prerequisites or {})do if previous==loan then authorized=true end end
-        if not authorized then return false end
+        if not Cleanup.dependsOn(owner, loan) then return false end
         watches[index]=executionProof.captureBindings({{owner=candidate,exact=true}})
         if not watches[index] then return false end
         plans[index]=plan

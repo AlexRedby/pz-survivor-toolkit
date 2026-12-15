@@ -2257,7 +2257,7 @@ end
 -- Cleanup observation must keep its earned cleanup ownership. Merely queueing
 -- a native restore, its callback, a terminal ACK or replicated hands alone cannot
 -- release the following return/tail. No producer is enabled by this API.
-local function cleanupEffectFixture(client)
+local function cleanupEffectFixture(client, mode)
     local s = setup(client)
     PZSurvivorToolkit.ActionQueuePolicy.inspect = function() return {} end
     local preparation = s.action(); preparation.Type, preparation.action = 'ISUnequipAction', {}
@@ -2271,7 +2271,9 @@ local function cleanupEffectFixture(client)
     assert(s.settlement.bindEffect(paid, proof))
     if client then s.receipt(preparation, 'completed') end
     assert(s.settlement.earn(paid, proof, true))
-    local action = s.action(); action.Type = 'ISEquipWeaponAction'
+    local action = s.action()
+    action.Type = mode == 'parent' and 'ISQueueActionsAction' or 'ISEquipWeaponAction'
+    if mode == 'item' then action.item = s.item(207, s.root) end
     assert(s.settlement.cleanupAfter(action, {paid}))
     local observer
     PZSurvivorToolkit.ActionQueueLifecycle = {registerObserver = function(_, value) observer = value; return true end}
@@ -2334,6 +2336,44 @@ for _, first in ipairs({'receipt', 'effect'}) do
     if first == 'effect' then s.receipt(action, 'completed') else state.effect = true end
     assert(s.settlement.completionState(s.queue, action) == 'ready' and s.settlement.earned(handle))
 end
+-- Both paths must recognize a new Host proxy only for the same item ID and type.
+for _, inherited in ipairs({false, true}) do
+    local s, action, _, specification = cleanupEffectFixture(true, inherited and 'parent' or 'item')
+    if inherited then
+        local parent = action
+        action = s.action()
+        action.Type, action.item = 'ISEquipWeaponAction', s.item(207, s.root)
+        assert(s.settlement.inheritCleanup(action, parent))
+        s.queue.current, s.queue.queue = action, {action, s.tail}
+    end
+    local proxy = s.item(207, s.root)
+    action.item = nil
+    assert(not s.settlement.observeCleanupEffect(action, specification))
+    action.item = s.item(208, s.root)
+    assert(not s.settlement.observeCleanupEffect(action, specification))
+    action.item, proxy.fullType = proxy, 'Base.Other'
+    assert(not s.settlement.observeCleanupEffect(action, specification))
+    proxy.fullType = 'Base.Test'
+    assert(s.settlement.observeCleanupEffect(action, specification))
+end
+
+-- Inspectors may run callbacks. An approved child cannot take the parent's
+-- earned cleanup to a different operation or outlive the expanding command.
+for _, change in ipairs({'token', 'head'}) do
+    local s, parent = cleanupEffectFixture(false, 'parent')
+    local child = s.action()
+    child.Type = 'ISEquipWeaponAction'
+    PZSurvivorToolkit.ActionQueuePolicy.inspect = function(action)
+        if action == child then
+            if change == 'token' then child.toolkitQueueOperation = {}
+            else s.queue.current, s.queue.queue[1] = s.tail, s.tail end
+        end
+        return {}
+    end
+    assert(not s.settlement.inheritCleanup(child, parent) and not s.settlement.requiredStep(child),
+        change .. ': a detached child inherited required cleanup')
+end
+
 -- A native stop is not a completed hand restoration. This API grants no
 -- successor permission when native stopped-action advancement takes its own
 -- path; a future producer needs a separate owned failure/dependency barrier.
@@ -2656,7 +2696,7 @@ end
 -- Floor cleanup is an earned-drop capability, not a generic floor edit grant.
 -- Native transfer authority and exact replication still gate the following work.
 for _, client in ipairs({false, true}) do
-    for _, outcome in ipairs({'completed', 'unearned', 'wrong-world', 'different-item', 'changed-binding', 'rejected', 'timeout', 'reset'}) do
+    for _, outcome in ipairs({'completed', 'unearned', 'wrong-world', 'different-item', 'changed-binding', 'changed-owner', 'rejected', 'timeout', 'reset'}) do
         local s = setup(client)
         s.root.isExistYet = function() return true end
         s.source.getType = function() return 'floor' end
@@ -2692,12 +2732,15 @@ for _, client in ipairs({false, true}) do
             if current.Type == 'ISInventoryTransferAction' then return s.settlement.isCleanupPickup(current) and {} or nil end
             return {}
         end
-        policy.matchesCleanupPickupBinding=function(current) return outcome~='changed-binding' and current==action end
+        policy.matchesCleanupPickupBinding=function(current)
+            if outcome=='changed-owner' then current.toolkitQueueOperation={} end
+            return outcome~='changed-binding' and current==action
+        end
         policy.matchesNative=function(current) return s.settlement.isCleanupPickup(current) end
         policy.isOrdinaryTransfer=function() return false end
         if outcome=='wrong-world' then world.getSquare=function() return {} end end
         if outcome=='different-item' then action.item=s.item(212,s.source);action.item.getWorldItem=function() return world end end
-        local allowed=outcome~='unearned' and outcome~='wrong-world' and outcome~='different-item' and outcome~='changed-binding'
+        local allowed=outcome~='unearned' and outcome~='wrong-world' and outcome~='different-item' and outcome~='changed-binding' and outcome~='changed-owner'
         assert(s.settlement.observeCleanupTransfer(action,parent)==allowed,outcome..': only exact earned floor recovery may be observed')
         assert(s.settlement.isCleanupPickup(action)==allowed)
         local copy={};for key,v in pairs(action)do copy[key]=v end
