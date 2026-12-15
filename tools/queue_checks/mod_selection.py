@@ -39,7 +39,7 @@ def matching_roots(infos, identifier):
     return roots
 
 
-def _version_int(name):
+def _version_int(name, *, three_part=False):
     # String.split drops trailing empty fields; PZMath.tryParseInt returns zero
     # for malformed/overflowing fields. Patch components have no selection role.
     parts = name.rstrip('.').split('.') if name.rstrip('.') else []
@@ -52,20 +52,26 @@ def _version_int(name):
         return value if -(2 ** 31) <= value < 2 ** 31 else 0
     if not parts:
         return 0
-    value = number(parts[0]) * 1000 + min(number(parts[1]), 999) if len(parts) > 1 else number(parts[0]) * 1000
+    minor = min(number(parts[1]), 999) if len(parts) > 1 else 0
+    # B42.23 clamps negative minors and reserves three digits for the patch.
+    value = number(parts[0]) * 1000 + (max(0, minor) if three_part else minor)
+    if three_part:
+        value *= 1000
     return (value + 2 ** 31) % 2 ** 32 - 2 ** 31
 
 
 def selected_mod_version(folder, version):
     """Mirror B42 ZomboidFileSystem.getModVersionDirName, including its default."""
-    selected, minimum = folder / "42.0", 42000
     if (not isinstance(version, (tuple, list)) or not version
             or any(type(part) is not int or part < 0 for part in version)
             or version[0] != 42):
         raise ValueError('An explicit Build 42 engine version is required')
-    maximum = _version_int(".".join(map(str, version)))
+    three_part = tuple(version[:2]) >= (42, 23)
+    selected = folder / ("42.0.0" if three_part else "42.0")
+    minimum = _version_int(selected.name, three_part=three_part)
+    maximum = _version_int(".".join(map(str, version)), three_part=three_part)
     for child in folder.iterdir():
-        value = _version_int(child.name)
+        value = _version_int(child.name, three_part=three_part)
         # File.list, not listFiles/isDirectory: even a numeric regular-file
         # entry can select a nonexistent content layer instead of an older one.
         # Equal major/minor aliases keep filesystem enumeration order.

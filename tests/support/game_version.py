@@ -3,7 +3,7 @@ import struct
 from zipfile import ZipFile
 
 
-def core_class(major=42, minor=21, *, getter=None, initializer=None):
+def core_class(major=42, minor=21, *, patch=None, getter=None, initializer=None):
     pool = []
 
     def add(tag, payload):
@@ -21,13 +21,14 @@ def core_class(major=42, minor=21, *, getter=None, initializer=None):
     version = add(7, struct.pack('>H', utf8('zombie/core/GameVersion')))
     field_name, field_type = utf8('gameVersion'), utf8('Lzombie/core/GameVersion;')
     field = pair(9, core, pair(12, field_name, field_type))
-    constructor = pair(10, version, pair(12, utf8('<init>'), utf8('(IILjava/lang/String;)V')))
+    descriptor = '(IILjava/lang/String;)V' if patch is None else '(IIILjava/lang/String;)V'
+    constructor = pair(10, version, pair(12, utf8('<init>'), utf8(descriptor)))
     suffix = add(8, struct.pack('>H', utf8('')))
     code_name = utf8('Code')
     getter_name, getter_type = utf8('getGameVersion'), utf8('()Lzombie/core/GameVersion;')
     init_name, init_type = utf8('<clinit>'), utf8('()V')
     prefix = (b'\xbb' + struct.pack('>H', version) + b'\x59\x10' + bytes([major])
-              + b'\x10' + bytes([minor]) + b'\x12' + bytes([suffix])
+              + b'\x10' + bytes([minor]) + (b'' if patch is None else bytes([0x10, patch])) + b'\x12' + bytes([suffix])
               + b'\xb7' + struct.pack('>H', constructor) + b'\xb3' + struct.pack('>H', field))
 
     def method(name, descriptor, code):

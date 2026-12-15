@@ -112,6 +112,18 @@ class ModSelection(unittest.TestCase):
                 self.assertEqual(expected, mod_integrations.source_path(self.root, relative, version=version))
                 self.assertEqual(sorted([common, expected]), mod_selection.lua_sources(self.root, version))
 
+    def test_42_23_reads_patch_but_selects_folders_by_major_and_minor(self):
+        game = self.root / 'game'
+        write_game_jar(game, minor=23, patch=0)
+        version = mod_selection.game_version(game)
+        self.assertEqual((42, 23), version)
+        self.assertEqual(self.root / '42.0.0', mod_selection.selected_mod_version(self.root, version))
+        self.write('42.22/mod.info')
+        active = self.write('42.23.5/mod.info')
+        self.write('42.24/mod.info')
+        self.assertEqual(active, mod_selection.mod_info(self.root, version))
+        self.assertEqual(42000000, mod_selection._version_int('42.-1', three_part=True))
+
     def test_numeric_names_follow_native_parse_and_do_not_require_a_directory(self):
         self.write('42.21/mod.info')
         selected = self.write('42.22')
@@ -125,7 +137,8 @@ class ModSelection(unittest.TestCase):
     def test_unknown_game_inputs_fail_without_guessing_from_the_directory_name(self):
         misleading = self.root / '42.22.2'
         misleading.mkdir()
-        for options in ({'getter': b'\x01\xb0'}, {'initializer': b'\xb1'}, {'major': 43}, {'minor': 23}):
+        for options in ({'getter': b'\x01\xb0'}, {'initializer': b'\xb1'}, {'major': 43}, {'minor': 23},
+                        {'minor': 22, 'patch': 0}, {'minor': 24, 'patch': 0}, {'minor': 23, 'patch': 255}):
             with self.subTest(options=options):
                 write_game_jar(misleading, **options)
                 with self.assertRaisesRegex(ValueError, 'Cannot determine engine mod-layer version'):

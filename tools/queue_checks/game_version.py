@@ -94,11 +94,18 @@ def _version(data):
         raise ValueError('Unsupported Core version number')
 
     major, minor = number(), number()
+    # 42.23 stores the patch separately. ZomboidFileSystem still uses
+    # only major and minor for versioned mod folder names.
+    descriptor = b'(IILjava/lang/String;)V'
+    if (major, minor) == (42, 23):
+        if not 0 <= number() <= 999:
+            raise ValueError('Unsupported Core patch number')
+        descriptor = b'(IIILjava/lang/String;)V'
     opcode = code.integer(1)
     if opcode not in (0x12, 0x13):
         raise ValueError('Unsupported Core version suffix')
     constant(constant(code.integer(1 if opcode == 0x12 else 2), 8), 1)
-    if code.integer(1) != 0xb7 or member(code.integer(2), 10) != (b'zombie/core/GameVersion', b'<init>', b'(IILjava/lang/String;)V'):
+    if code.integer(1) != 0xb7 or member(code.integer(2), 10) != (b'zombie/core/GameVersion', b'<init>', descriptor):
         raise ValueError('Unsupported Core version constructor')
     if code.integer(1) != 0xb3:
         raise ValueError('Missing Core version assignment')
@@ -110,7 +117,7 @@ def _version(data):
         raise ValueError('Ambiguous Core game version')
     # The layer selector/minimum were inspected in these SDKs. A literal
     # future version alone cannot establish unchanged selection semantics.
-    if (major, minor) not in ((42, 21), (42, 22)):
+    if (major, minor) not in ((42, 21), (42, 22), (42, 23)):
         raise ValueError('Unreviewed engine mod-layer version; inspect the game selector first')
     return major, minor
 
