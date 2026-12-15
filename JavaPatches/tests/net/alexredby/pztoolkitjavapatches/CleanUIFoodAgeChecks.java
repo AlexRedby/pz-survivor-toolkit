@@ -23,6 +23,7 @@ import se.krka.kahlua.converter.KahluaConverterManager;
 import se.krka.kahlua.integration.LuaCaller;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.LuaClosure;
 import se.krka.kahlua.vm.KahluaThread;
@@ -64,7 +65,7 @@ public final class CleanUIFoodAgeChecks {
     }
 
     private static byte[] compiled(String source, String name) throws IOException {
-        return dump(LuaCompiler.loadis(new StringReader(source), name, LuaManager.env));
+        return dump(LuaCompiler.loadis(new StringReader(source), name, LuaManager.env, ChunkOrigin.NONE));
     }
 
     private static String basename(String target) { return target.substring(target.lastIndexOf('/') + 1); }
@@ -158,7 +159,7 @@ public final class CleanUIFoodAgeChecks {
         System.setErr(new PrintStream(diagnostics, true, StandardCharsets.UTF_8));
         try (Reader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.US_ASCII))) {
             CompilerLoadScope.Scope previous = scoped ? CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true) : null;
-            try { closure = LuaCompiler.loadis(reader, "ISInventoryPane.lua", LuaManager.env); }
+            try { closure = LuaCompiler.loadis(reader, "ISInventoryPane.lua", LuaManager.env, ChunkOrigin.NONE); }
             finally { if (scoped) CleanUIFoodAge.end(previous); }
         } catch (IOException | RuntimeException observed) {
             failure = observed;
@@ -392,7 +393,9 @@ public final class CleanUIFoodAgeChecks {
                 Files.writeString(localPane, original);
                 previous = CleanUIFoodAge.begin(target, true);
                 try {
-                    LuaClosure actual = LuaCompiler.loadis(new StringReader(original), name, LuaManager.env);
+                    ChunkOrigin origin = new ChunkOrigin(name, localPane.toString(), "CleanUI");
+                    LuaClosure actual = LuaCompiler.loadis(new StringReader(original), name, LuaManager.env, origin);
+                    require(actual.prototype.origin == origin, "compiler lost CleanUI source origin");
                     require(Arrays.equals(dump(actual), expectedCode), "woven compiler did not write back corrected Reader argument");
                 } finally { CleanUIFoodAge.end(previous); }
                 previous = CleanUIFoodAge.begin(otherTarget, true);

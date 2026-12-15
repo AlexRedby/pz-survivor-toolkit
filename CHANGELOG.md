@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.140
+
+- Restore automatic returns for items taken from bags with Better Containers on B42.23, including razors after grooming.
+- Recognize the B42.23 and CleanUI inventory menus when returning books, clothes and towels. Keep later manual equipment choices in effect during automatic returns.
+
 ### 0.2.139
 
 - Restore queue checks for fitness equipment, shaving and haircut steps, and wringing clothes from a carried container on B42.23.
@@ -2341,6 +2346,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.35
+
+- Restore freshness updates for items beyond the first 50 in large collapsed food stacks with CleanUI 2.10.10 on B42.23.
 
 ### 0.2.34
 

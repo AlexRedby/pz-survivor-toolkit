@@ -1,6 +1,6 @@
 local source=NativeBCCategoryStoreSource
 if not source and NativeWishlistWorkshopRoot then
- local path=NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.21/media/lua/client/BetterContainers/Categorize/CategoryStore.lua'
+ local path=NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.23/media/lua/client/BetterContainers/Categorize/CategoryStore.lua'
  if NativeReadText then source=NativeReadText(path)
  else local file=io.open(path);if file then source=file:read('*a');file:close()end end
 end

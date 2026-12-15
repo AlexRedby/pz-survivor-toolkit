@@ -242,11 +242,12 @@ end
 
 -- Real clothing completion owns its soap/water mutation; cancellation never calls it early.
 local garment=item('Base.Shirt'); garment.class='Clothing'
-local garmentBlood=1
+local garmentBlood, garmentDirt=1,1
 garment.getBlood=function() return garmentBlood end
-garment.getDirt=function() return 1 end
+garment.getDirt=function() return garmentDirt end
 garment.setBlood=function(_, _, value) garmentBlood=value end
-garment.setDirt, garment.setWetness, garment.setDirtiness, garment.setBloodLevel=function() end, function() end, function() end, function() end
+garment.setDirt=function(_, _, value) garmentDirt=value end
+garment.setWetness, garment.setDirtiness, garment.setBloodLevel=function() end, function() end, function() end
 garment.setJobDelta=function() end
 garment.getBloodClothingType=function() return 'Shirt' end
 soap.hasComponent=function() return false end
@@ -259,15 +260,21 @@ local cleaning=wash(garment, soap); cleaning.noSoap=false
 soap.uses=2; tail=book(); q=f.queue(cleaning, tail)
 cleaning.action=startedNative()
 assert(api.cancelOperation(q, cleaning) and soap.uses==2 and cleaning.sink.water==10)
-assert(cleaning:complete() and soap.uses==1 and cleaning.sink.water==2)
+assert(cleaning:complete() and garmentBlood==0 and garmentDirt==0 and soap.uses==1 and cleaning.sink.water==2)
 cleaning:perform()
 assert(q.queue[1]==tail and #q.queue==1 and soap.uses==1 and cleaning.sink.water==2)
--- Accepted MP NetTimedAction calls complete directly; removed captured clothing still spends once natively.
-server=true;garmentBlood=1;inventory.values[garment:getID()]=nil
-local accepted=wash(garment,soap);accepted.noSoap=true
+assert(cleaning:complete()==false and soap.uses==1 and cleaning.sink.water==2,
+    'repeat completion with insufficient water spends neither water nor soap')
+
+-- Server completion checks that the clothing is still in the character inventory.
+server=true;garmentBlood,garmentDirt=1,1
+local accepted=wash(garment,soap);accepted.noSoap=false
+assert(accepted:isValid(), 'clothing washing is valid before removal from inventory')
+inventory.values[garment:getID()]=nil
 local usedSoap=soap.uses
-assert(not accepted:isValid() and accepted:complete() and garmentBlood==0 and accepted.sink.water==2 and soap.uses==usedSoap,
-    'native MP completion has no containment recheck and cleans the captured removed item without inventing an inventory output')
+assert(not accepted:isValid() and accepted:complete()==false and garmentBlood==1 and garmentDirt==1
+    and accepted.sink.water==10 and soap.uses==usedSoap,
+    'native MP completion rejects removed clothing without cleaning it or spending resources')
 assert(not inventory:contains(garment),'native MP completion never restores the removed clothing')
 inventory.values[garment:getID()]=garment;server=false
 BloodClothingType.getCoveredParts=function() return list() end
@@ -281,14 +288,17 @@ inventory.Remove=function(self,value) assert(self.values[value:getID()]==value);
 inventory.AddItem=function(_,kind) cleanOutput=item(kind);cleanOutput.setFavorite=function(self,value) self.favorite=value end;additions=additions+1;return cleanOutput end
 sendRemoveItemFromContainer,sendAddItemToContainer=function() end,function() end
 local converting=wash(bandage);local duplicateWash=wash(bandage);duplicateWash.sink=converting.sink
+converting.sink.water=14
 tail=book();q=f.queue(converting,duplicateWash,tail)
 assert(converting:complete() and removals==1 and additions==1 and cleanOutput:getFullType()=='Base.Bandage'
-    and cleanOutput:getID()~=bandage:getID() and cleanOutput.favorite and converting.sink.water==3,
+    and cleanOutput:getID()~=bandage:getID() and cleanOutput.favorite and converting.sink.water==7,
     'native replacement creates exactly one clean favorite output and spends seven water')
 assert(policy.hygieneUnavailable(duplicateWash),'removed dirty-bandage duplicate is unavailable')
 converting:perform()
-assert(#q.queue==1 and q.current==tail and tail.begun and converting.sink.water==3 and removals==1 and additions==1,
+assert(#q.queue==1 and q.current==tail and tail.begun and converting.sink.water==7 and removals==1 and additions==1,
     'replacement completion skips stale duplicate without replaying its effect or clearing unrelated reading')
+assert(duplicateWash:complete()==false and converting.sink.water==7 and removals==1 and additions==1,
+    'native duplicate completion rejects the replaced bandage even with enough water')
 
 -- Waiting native wash skips only a verified missing target/input, including MP live inventory identity.
 for _,mode in ipairs({'sp','mp'}) do

@@ -122,11 +122,18 @@ public final class FoodAgeChecks {
         }
     }
 
+    static ItemContainer storage(String kind) {
+        ItemContainer container = new ItemContainer();
+        container.setType(kind);
+        // Build 42.23 reads the appliance's unplugged state from its world object.
+        if (kind.equals("fridge") || kind.equals("freezer")) container.setParent(new zombie.iso.IsoObject());
+        return container;
+    }
+
     static void freshness(boolean fixed, int size, String kind) throws Exception {
         clock(100);
         SandboxOptions.instance.elecShutModifier.setValue(9999);
-        ItemContainer container = new ItemContainer();
-        container.setType(kind);
+        ItemContainer container = storage(kind);
         float initialTail = kind.equals("crate") ? 4.9f : 4.99f;
         ArrayList<Food> items = new ArrayList<>();
         for (int i = 0; i < size; i++) items.add(food(container, i == size - 1 ? initialTail : .1f));
@@ -157,8 +164,7 @@ public final class FoodAgeChecks {
         // container/sandbox inputs, not a running refrigerator or generator test.
         for (String scenario : List.of("fridge-power-cut", "freezer-thaw", "cold-transfer")) {
             clock(100);
-            ItemContainer container = new ItemContainer();
-            container.setType(scenario.equals("freezer-thaw") ? "freezer" : "fridge");
+            ItemContainer container = storage(scenario.equals("freezer-thaw") ? "freezer" : "fridge");
             SandboxOptions.instance.elecShutModifier.setValue(9999);
             ArrayList<Food> items = new ArrayList<>();
             for (int i = 0; i < 200; i++) items.add(food(container, .1f));

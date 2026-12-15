@@ -16,7 +16,7 @@ local proof = {closure=constant(true), matches=constant(true)}
 local queue = {character=actor}
 local transfers, readers = {}, {}
 local env = setmetatable({
-    PZSurvivorToolkit=toolkit, getFirstLineOfClosure=constant(3229),
+    PZSurvivorToolkit=toolkit, getFirstLineOfClosure=constant(3252),
     getActivatedMods=constant({contains=constant(false)}), instanceof=function(value, kind) return value==book and kind=='Literature' end,
     ISInventoryPage={GetFloorContainer=constant(floor)}, ISTimedActionQueue={queues={[actor]=queue}, add=function(action) submitted[#submitted+1]=action end},
     ISReadABook=readers, ISInventoryTransferAction=transfers,

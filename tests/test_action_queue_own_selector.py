@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.Prototype;
 public final class OwnSelectorCompilerProbe {
     private static void inspect(Prototype value) {
@@ -37,7 +38,8 @@ public final class OwnSelectorCompilerProbe {
             throw new AssertionError("actual reviewed CleanUI compiler transform was not exercised");
         Files.writeString(Path.of(args[1]), transformed);
         LuaCompiler.rewriteEvents = false;
-        inspect(LuaCompiler.loadis(new StringReader(transformed), args[0], null).prototype);
+        ChunkOrigin origin = new ChunkOrigin("ISInventoryPane.lua", args[0], "CleanUI");
+        inspect(LuaCompiler.loadis(new StringReader(transformed), "ISInventoryPane.lua", null, origin).prototype);
     }
 }
 '''
@@ -64,9 +66,9 @@ class OwnSelectorCompiler(unittest.TestCase):
             result = subprocess.run([str(jdk / 'bin/java'), '-cp', str(temporary) + os.pathsep + classpath,
                                      'OwnSelectorCompilerProbe', str(pane), str(output)],
                                     check=True, capture_output=True, text=True, timeout=60)
-            self.assertIn('getActualItems=3775', result.stdout.splitlines())
-            self.assertIn('CleanUI_updateCollapsedFoodStackAge=867', result.stdout.splitlines())
-            self.assertEqual('a0e001a7de8cd908c1e0e95d06e551bfb8f9cc4dac7f12ed74becfd8c2cb1a74',
+            self.assertIn('getActualItems=4104', result.stdout.splitlines())
+            self.assertIn('CleanUI_updateCollapsedFoodStackAge=984', result.stdout.splitlines())
+            self.assertEqual('ad883f5bd099013a62213c9b466303543f87646c65454a133879a8899cdc57ea',
                              hashlib.sha256(output.read_bytes()).hexdigest())
             lua = LuaRuntime()
             values = lua.globals()

@@ -16,15 +16,20 @@ import zombie.gameStates.ChooseGameInfo;
 
 /** Amend the reviewed compiler input, preserving Workshop files and the original renderer. */
 public final class CleanUIFoodAge {
-    public static final String INPUT_SHA256 = "ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa";
-    public static final String OUTPUT_SHA256 = "54853f6fd6521fbccbe3a887956ec6afd8c6b0aeacf5ca0bd41b0b933337ca6e";
+    public static final String INPUT_SHA256 = "7a6a92a82a82e12bd332c1a2152f9d9528ad0e8cb2895c372cec3243f3dae0f4";
+    public static final String OUTPUT_SHA256 = "ad883f5bd099013a62213c9b466303543f87646c65454a133879a8899cdc57ea";
     public static final String TARGET = "media/lua/client/ISUI/ISInventoryPane.lua";
     public static final String VANILLA_TARGET = "media/lua/client/CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua";
-    public static final String VANILLA_INPUT_SHA256 = "b2312aaeec4e8bdba3341520f0e4883626c11c1a05b0ae52d93b7b05754af674";
-    public static final String VANILLA_OUTPUT_SHA256 = "98bdf32ceb6491fd79f1090962462188156f0632f163b989710a8edb6df3d85c";
+    public static final String VANILLA_INPUT_SHA256 = "b734229ab5a94dc32589cd7f8715fb675e5e63831596b835b0097c3d8d2d2501";
+    public static final String VANILLA_OUTPUT_SHA256 = "e954789d74ec9ac07d75758754a07a7a43ce5552825a13f995a2168fc318f5c8";
     private record ReviewedPanes(String enhancedInput, String enhancedOutput, String vanillaInput, String vanillaOutput) { }
     private static final ReviewedPanes[] REVIEWED_PANES = {
         new ReviewedPanes(INPUT_SHA256, OUTPUT_SHA256, VANILLA_INPUT_SHA256, VANILLA_OUTPUT_SHA256),
+        new ReviewedPanes(
+            "ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa",
+            "54853f6fd6521fbccbe3a887956ec6afd8c6b0aeacf5ca0bd41b0b933337ca6e",
+            "b2312aaeec4e8bdba3341520f0e4883626c11c1a05b0ae52d93b7b05754af674",
+            "98bdf32ceb6491fd79f1090962462188156f0632f163b989710a8edb6df3d85c"),
         new ReviewedPanes(
             "e45fec52f1a26f4be6e5cb9438913f4aba5ffa832ff29718d961942558216258",
             "764e7f3039def8dc36136ced0f40b5606c812a27950921e881b9f0b15fe2f545",

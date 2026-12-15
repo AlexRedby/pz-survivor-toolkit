@@ -12,8 +12,8 @@ local function originalRead(callback)
     if not Proof.closure(callback, 'ISInventoryPaneContextMenu.lua') then return false end
     if readLine == nil then
         local path = 'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
-        if Proof.matches(path, 1708080922) then readLine = 3229
-        elseif Proof.matches(path, 3980587789) then readLine = 2799
+        if Proof.matches(path, 3617806727) then readLine = 3252
+        elseif Proof.matches(path, 2508918337) then readLine = 2818
         else readLine = false end
     end
     return readLine and getFirstLineOfClosure(callback) == readLine

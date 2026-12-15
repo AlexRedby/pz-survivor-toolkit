@@ -134,15 +134,15 @@ local function installOwnIntent(saved)
         or not selectorMeta(utils,nil)or foodAge~=nil and(type(foodAge)~='table'or not selectorMeta(foodAge,nil))then return end
     -- Use the same exact selected context source already qualified by the own
     -- producer. CleanUI's public callbacks retain native equipment execution.
-    local cleanContext=nativeReadRole==3229
-    local callbacks = {OnPrimaryWeapon = {menu.OnPrimaryWeapon,cleanContext and 4138 or 3623},
-        OnSecondWeapon = {menu.OnSecondWeapon,cleanContext and 4205 or 3689},
-        OnTwoHandsEquip = {menu.OnTwoHandsEquip,cleanContext and 4183 or 3667},
-        equipWeapon = {menu.equipWeapon,cleanContext and 4221 or 3705},
-        transferIfNeeded = {menu.transferIfNeeded,cleanContext and 2263 or 1911}}
+    local cleanContext=nativeReadRole==3252
+    local callbacks = {OnPrimaryWeapon = {menu.OnPrimaryWeapon,cleanContext and 4161 or 3642},
+        OnSecondWeapon = {menu.OnSecondWeapon,cleanContext and 4228 or 3708},
+        OnTwoHandsEquip = {menu.OnTwoHandsEquip,cleanContext and 4206 or 3686},
+        equipWeapon = {menu.equipWeapon,cleanContext and 4244 or 3724},
+        transferIfNeeded = {menu.transferIfNeeded,cleanContext and 2268 or 1915}}
     if cleanContext then
-        callbacks.cleanUIResetStaleTimedActionRetrigger={menu.cleanUIResetStaleTimedActionRetrigger,4036}
-        callbacks.cleanUILogTimedActionFix={menu.cleanUILogTimedActionFix,4030}
+        callbacks.cleanUIResetStaleTimedActionRetrigger={menu.cleanUIResetStaleTimedActionRetrigger,4059}
+        callbacks.cleanUILogTimedActionFix={menu.cleanUILogTimedActionFix,4053}
     end
     local bindings={{owner = _G, keys = {"PZSurvivorToolkit","ISInventoryPaneContextMenu","ISEquipWeaponAction",
             "ISInventoryTransferAction","ISInventoryPane","ISPanel","ISUIElement","ISBaseObject","ISInventoryTransferUtil",
@@ -168,35 +168,32 @@ local function installOwnIntent(saved)
     end
     local function selectedSelector()
         local line=firstLine(actual)
-        if line==916 then return sourceMatches('media/lua/client/ISUI/ISInventoryPane.lua',3795077573,nil,true)end
         local path='media/lua/client/ISUI/ISInventoryPane.lua'
-        local original=sourceMatches(path,2870025445,'CleanUI',true)
-        if line==4014 then
-            -- CleanUI added a Has Been Read drawing callback after the selector.
-            return foodAge==nil and (original or sourceMatches(path,338662150,'CleanUI',true))
+        if line==916 then return sourceMatches(path,1619414459,nil,true) end
+        -- The Java patch moves the selector. Check its exported updater against
+        -- the same reviewed input as the selector before accepting either role.
+        local function cleanPane(checksum,rawLine,compiledLine,digest,updateLine)
+            if line~=rawLine and line~=compiledLine then return false end
+            if not sourceMatches(path,checksum,'CleanUI',true) then return false end
+            if line==rawLine then return foodAge==nil end
+            local update=foodAge and foodAge.updateCollapsedStack
+            return foodAge and foodAge.protocol==1 and foodAge.enhancedSourceSha256==digest
+                and type(update)=='function' and origin(update,'ISInventoryPane.lua') and firstLine(update)==updateLine
+        end
+        if line==4102 or line==4104 then
+            return cleanPane(580428090,4102,4104,'7a6a92a82a82e12bd332c1a2152f9d9528ad0e8cb2895c372cec3243f3dae0f4',984)
         end
         if line==4044 or line==4046 then
-            -- The reviewed corpse-transfer guard moved this unchanged selector.
-            -- Own hand intent reads selection; it never invokes transferItems.
-            local current=sourceMatches(path,1372747599,'CleanUI',true)
-            if line==4044 then return foodAge==nil and current end
-            local update=foodAge and foodAge.updateCollapsedStack
-            return current and line==4046 and foodAge and foodAge.protocol==1
-                and foodAge.enhancedSourceSha256=='ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa'
-                and type(update)=='function'and origin(update,'ISInventoryPane.lua')and firstLine(update)==983
+            return cleanPane(1372747599,4044,4046,'ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa',983)
         end
-        if not original then return false end
-        -- Exact reviewed Java compiler output (d3824561...), not a line range.
-        local update=foodAge and foodAge.updateCollapsedStack
-        return line==4016 and foodAge and foodAge.protocol==1
-            and foodAge.enhancedSourceSha256=='34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a'
-            and type(update)=='function'and origin(update,'ISInventoryPane.lua')and firstLine(update)==955
+        if line==4014 and foodAge==nil and sourceMatches(path,338662150,'CleanUI',true) then return true end
+        return cleanPane(2870025445,4014,4016,'34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a',955)
     end
     if not watch or not origin(install,"ActionQueueTidyIntent.lua") or not origin(poll,"ActionQueueTidyIntent.lua")
         or firstLine(install) ~= 312 or firstLine(poll) ~= 226
         or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",2964376103,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
-        or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 1708080922 or 3980587789) then return end
+        or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 3617806727 or 2508918337) then return end
     for name, entry in pairs(callbacks) do
         if type(entry[1]) ~= "function" or not origin(entry[1],"ISInventoryPaneContextMenu.lua")
             or firstLine(entry[1]) ~= entry[2] or not selectorBinding()
@@ -277,8 +274,8 @@ local function selectMenuRoles(watch)
     if nativeReadRole == nil then
         local path = "media/lua/client/ISUI/ISInventoryPaneContextMenu.lua"
         local role = false
-        if sourceMatches(path, 3980587789) then role, nativeWringRole, nativeDryRole = 2799, 2560, 2738
-        elseif sourceMatches(path, 1708080922) then role, nativeWringRole, nativeDryRole = 3229, 2959, 3168 end
+        if sourceMatches(path, 2508918337) then role, nativeWringRole, nativeDryRole = 2818, 2579, 2757
+        elseif sourceMatches(path, 3617806727) then role, nativeWringRole, nativeDryRole = 3252, 2982, 3191 end
         if not watch() then return false end
         nativeReadRole = role
     end
@@ -552,8 +549,8 @@ observeNative = function(action)
     if not watch or saved.producer ~= nativeProducer
         or not origin(callback, "ISInventoryPaneContextMenu.lua") or not watch() then return false end
     local lineOk, line = pcall(firstLine, callback)
-    if not lineOk or (method == "readItem" and line ~= 2799 and line ~= 3229)
-        or (method == "onWringClothing" and line ~= 2560 and line ~= 2959) or not watch() then return false end
+    if not lineOk or (method == "readItem" and line ~= 2818 and line ~= 3252)
+        or (method == "onWringClothing" and line ~= 2579 and line ~= 2982) or not watch() then return false end
     if method == "readItem" and saved.enabled() ~= true or not watch() then return false end
     -- Unsupported source is not reread for every book click.
     if not selectMenuRoles(watch) then return false end

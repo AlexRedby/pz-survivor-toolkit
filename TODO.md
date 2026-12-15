@@ -4,7 +4,7 @@
 
 - [ ] Review remaining disabled Java hooks against 42.23.0 before enabling each one. Prioritize vehicle ownership, networked carts, medical synchronization, item batches and door pathfinding. Check for native fixes first, as with `WindowShape`.
 - [ ] Review the remaining class changes in `QueueSpatialFacts`, `EquipEventDispatchLogic`, `QueueNativeHandState` and `ItemStatsPacketBinding`. Check their individual JVM fixtures before relying on native walk, hand or item update observations.
-- [ ] Verify and update the B42.23 inventory menu and pane bindings in `ActionQueueRestoration.lua`. Check `prepareOwnHandIntent`, razor returns, reading, wringing and drying against the native and CleanUI menus.
+- [ ] Diagnose the Host test timeout at `prepared` when `new-primary-intent` follows `restore-success` in `razor-restoration`. Compare the client's second inventory and appearance baseline with the server's before starting the action. Recheck both cases in one session.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 - [ ] Verify automatic equipment returns after siphoning with 42.23's new native unequip steps. Review the refuel source checks in `ActionQueueWorldScrap.lua` before enabling restoration for the updated menu.
 

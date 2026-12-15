@@ -142,7 +142,7 @@ local function setup(kind,client,options)
    stylingSupply=f.item(options.stylingKind or'Base.Hairgel');script('Mod.StyleWax')
   end
   if options.bcText then
-   local bcSource=text(NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.21/media/lua/client/BetterContainers/Categorize/CategoryStore.lua')
+   local bcSource=text(NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.23/media/lua/client/BetterContainers/Categorize/CategoryStore.lua')
    local installer=assert(bcSource:match('(function Store%.installTextResolver.-)\nfunction Store%.getAllCategoryIDs'))
    bcStore={definitions={}}
    assert(loadstring('return function(Store)\n'..installer..'\nend','@media/lua/client/BetterContainers/Categorize/CategoryStore.lua'))()(bcStore)

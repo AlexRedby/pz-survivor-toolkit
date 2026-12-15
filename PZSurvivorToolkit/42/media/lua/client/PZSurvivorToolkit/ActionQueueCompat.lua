@@ -96,9 +96,9 @@ local sourceFiles = {
         {"shared/SaucedCarts/Core.lua", 2570266575},
     },
     EURY_CONTAINERS = {
-        {"client/BetterContainers/Proximity.lua", 3626949969},
+        {"client/BetterContainers/Proximity.lua", 680375796},
         {"client/BetterContainers/Proximity/Proximity_ISInventoryTransferAction.lua", 909048245},
-        {"client/BetterContainers/Nested.lua", 2806093898},
+        {"client/BetterContainers/Nested.lua", 1139399377},
         {"shared/BetterContainers/Helpers.lua", 365367801},
     },
 }

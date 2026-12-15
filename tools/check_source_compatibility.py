@@ -3,7 +3,7 @@
 Examples:
   python tools/check_source_compatibility.py --list
   python tools/check_source_compatibility.py --input PZSurvivorToolkit:media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua
-  python tools/check_source_compatibility.py --game "$PZ_GAME" --game-version 42.22 --mod-source SaucedCarts="$CART_MOD" --json
+  python tools/check_source_compatibility.py --game "$PZ_GAME" --game-version 42.23 --mod-source SaucedCarts="$CART_MOD" --json
 
 A pass checks enrolled source identities, not gameplay or arbitrary live callback
 replacement. Only the explicitly declared callback first-statement lines are
@@ -20,6 +20,9 @@ try:
     from .mod_integrations import REVIEWED_INPUTS, source_path
 except ImportError:
     from mod_integrations import REVIEWED_INPUTS, source_path
+
+
+DEFAULT_GAME_VERSION = (42, 23)
 
 
 def reader_lines(text):
@@ -103,7 +106,7 @@ def approved(code, pattern):
     return int(matches[0][1])
 
 
-def check_input(spec, project, mod_sources=None, *, version=(42, 22), game=None):
+def check_input(spec, project, mod_sources=None, *, version=DEFAULT_GAME_VERSION, game=None):
     row = dict(feature=spec.feature, mod=spec.mod, input=spec.path,
                consumers=[spec.consumer], tests=list(spec.tests), callbacks=[])
     try:
@@ -184,7 +187,7 @@ def parse_mod(value):
 
 def parse_version(value):
     if not re.fullmatch(r'42\.\d+(?:\.\d+)?', value):
-        raise argparse.ArgumentTypeError('Expected the current Build 42 version, e.g. 42.22')
+        raise argparse.ArgumentTypeError('Expected the current Build 42 version, e.g. 42.23')
     return tuple(map(int, value.split('.')))
 
 
@@ -192,7 +195,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--project', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--game', type=Path, help='Directory containing media/lua')
-    parser.add_argument('--game-version', type=parse_version, default=(42, 22), help='Build 42 layer selection (default: 42.22)')
+    parser.add_argument('--game-version', type=parse_version, default=DEFAULT_GAME_VERSION, help='Build 42 layer selection (default: 42.23)')
     parser.add_argument('--mod-source', action='append', type=parse_mod, default=[], help='MOD_ID=mod-root; repeat for external inputs')
     parser.add_argument('--feature', action='append', choices=sorted({spec.feature for spec in REVIEWED_INPUTS}), default=[])
     parser.add_argument('--input', action='append', default=[], help='Select MOD_ID:media/path from --list; repeat as needed')

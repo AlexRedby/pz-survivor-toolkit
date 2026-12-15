@@ -82,7 +82,7 @@ isClient = function() return false end
 isServer = function() return false end
 isMultiplayer = function() return false end
 getTimestampMs = function() return 100 end
-getGameVersion = function() return '42.21' end
+getGameVersion = function() return '42.23.0' end
 SandboxVars = {}
 ArrayList = {new = function() return list({}) end}
 Perks = {Cooking = 'cooking'}
@@ -250,7 +250,7 @@ local paths = {
     Project_Cook = '3490188370/mods/Project_Cook/common',
     Neat_Crafting = '3502080466/mods/Neat_Crafting/common',
     MPFastForward = '3738738086/mods/MPFastForward/42',
-    EURY_CONTAINERS = '3586216562/mods/BetterContainers/42.21',
+    EURY_CONTAINERS = '3586216562/mods/BetterContainers/42.23',
 }
 ISInventoryPage={onBackpackRightMouseDown=function() end}
 local floorSource=read(NativeActionRoot..'/client/ISUI/ISInventoryPage.lua')
@@ -478,7 +478,7 @@ player.getCurrentSquare=player.getSquare
 player.getPerkLevel=function() return 0 end
 player.getX=function() return 0 end; player.getY=function() return 0 end
 getSpecificPlayer = function() return player end
-getGameVersion = function() return '42.21' end
+getGameVersion = function() return '42.23.0' end
 local sink = {class = 'IsoObject', getSquare = function() return square end, getObjectIndex = function() return 1 end}
 local queue = ISTimedActionQueue.getTimedActionQueue(player)
 local completed = queue.onCompleted
@@ -623,7 +623,8 @@ do
     assert(fixturePolicy.isOrdinaryTransfer(ordinary),'restored exact Helpers identity remains valid')
 
     local vehicle={}
-    local ancestor={getVehiclePart=function() return {getVehicle=function() return vehicle end} end,
+    local ancestor={getType=function() return 'TruckBed' end,
+        getVehiclePart=function() return {getVehicle=function() return vehicle end} end,
         getContainingItem=function() end,getCapacityWeight=function() return 0 end,getEffectiveCapacity=function() return 10 end}
     local owner={getContainer=function() return ancestor end}
     local destination={getType=function() return 'inventory' end,getContainingItem=function() return owner end}

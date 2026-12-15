@@ -155,8 +155,8 @@ class SourceCompatibility(unittest.TestCase):
         consumer = self.write(CART_REPAIR.consumer, (PROJECT / CART_REPAIR.consumer).read_text())
         root = self.root / 'Carts'
         self.write('Carts/common/' + CART_REPAIR.path, 'approved common\n')
-        self.write('Carts/42.23/' + CART_REPAIR.path, 'future input\n')
-        current = self.write('Carts/42.22/' + CART_REPAIR.path, 'approved current\n')
+        self.write('Carts/42.24/' + CART_REPAIR.path, 'future input\n')
+        current = self.write('Carts/42.23/' + CART_REPAIR.path, 'approved current\n')
         self.approve(CART_REPAIR, current.read_text())
         row = compatibility.check_input(CART_REPAIR, self.root, {'SaucedCarts': root})
         self.assertEqual('matched', row['status'])
