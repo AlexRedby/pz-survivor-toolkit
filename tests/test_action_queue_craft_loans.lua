@@ -49,8 +49,12 @@ getActivatedMods=function() return {contains=function(_,id) return id=='P4TidyUp
 local recipe={isCanBeDoneFromFloor=function(self) return self.floor==true end}
 local body={character=player,craftRecipe=recipe}
 local handles,remembered={},0
-local settlement={observePreparation=callback('ActionQueueSettlement.lua',nil,function(action,spec)
-    local handle={action=action,spec=spec};handles[#handles+1]=handle;return handle
+local settlement={observePreparation=callback('ActionQueueSettlement.lua'),
+    observePickup=callback('ActionQueueSettlement.lua',nil,function(action,source,destination,guard,canReturn,live)
+    assert(action.Type=='ISInventoryTransferAction' and destination==root and not canReturn and live())
+    local handle={action=action,source=source,guard=guard,live=live}
+    handles[#handles+1]=handle
+    return handle
 end),rememberPreparation=callback('ActionQueueSettlement.lua',nil,function(value)
     assert(value==body);remembered=remembered+1;return true
 end)}
@@ -94,14 +98,13 @@ local consumed,consumeSelection=tool(3,{consume=true})
 local selected={firstSelection,secondSelection,consumeSelection}
 local kept=list({first,second})
 local observation=assert(Loans.capture(player,body,selected,kept))
-local firstPickup={character=player,item=first,srcContainer=firstSource,destContainer=root}
-local secondPickup={character=player,item=second,srcContainer=secondSource,destContainer=root}
+local firstPickup={Type='ISInventoryTransferAction',character=player,item=first,srcContainer=firstSource,destContainer=root}
+local secondPickup={Type='ISInventoryTransferAction',character=player,item=second,srcContainer=secondSource,destContainer=root}
 observation.pickup(firstPickup);observation.pickup(secondPickup);observation.body(body)
 assert(#handles==2 and handles[1]~=handles[2] and handles[1].action==firstPickup and handles[2].action==secondPickup)
-assert(remembered==1 and handles[1].spec.guard(firstPickup) and handles[2].spec.guard(secondPickup))
-assert(not handles[1].spec.guard(secondPickup),'one tool acquired the other tool pickup')
-assert(handles[1].spec.capture().source==firstSource and handles[2].spec.capture().source==secondSource)
-assert(handles[1].spec.observed()==false,'producer guessed native transfer success')
+assert(remembered==1 and handles[1].guard(firstPickup) and handles[2].guard(secondPickup))
+assert(handles[1].source==firstSource and handles[2].source==secondSource,
+    'each tool must retain its own pickup source')
 local before=bindingCalls
 local rootItem,rootSelection=tool(4,{root=true})
 assert(Loans.capture(player,body,{rootSelection},list({rootItem}))==nil and bindingCalls==before)
@@ -120,13 +123,19 @@ enabled=false;assert(Loans.capture(player,body,selected,kept)==nil);enabled=true
 player.disorganized=true;assert(Loans.capture(player,body,selected,kept)==nil);player.disorganized=false
 local old=policy.matchesNative
 policy.matchesNative=function() return true end
-assert(not handles[1].spec.guard(firstPickup),'changed transfer policy retained its loan lease')
+assert(not handles[1].guard(firstPickup),'changed transfer policy retained its loan lease')
 assert(Loans.capture(player,body,selected,kept)==nil)
 policy.matchesNative=old
-local saved=settlement.observePreparation
-settlement.observePreparation=nil
-assert(Loans.capture(player,body,selected,kept)==nil,'missing optional support escaped into gameplay')
-settlement.observePreparation=saved
+for _,method in ipairs({'observePickup','observePreparation'})do
+    local saved=settlement[method]
+    settlement[method]=function()error('foreign observer received a pickup')end
+    assert(not handles[1].live(),method..' change retained an existing pickup')
+    observation.pickup(firstPickup)
+    assert(#handles==2 and Loans.capture(player,body,selected,kept)==nil,'changed observer acquired a craft pickup')
+    settlement[method]=nil
+    assert(Loans.capture(player,body,selected,kept)==nil,'missing optional support escaped into gameplay')
+    settlement[method]=saved
+end
 assert(Loans.capture(player,body,{},nil)==nil,'malformed optional capture escaped into gameplay')
 -- Independent restoration is source-owned during the exact producer pickup,
 -- including when the editor starts disabled. Nothing is owed until Settlement

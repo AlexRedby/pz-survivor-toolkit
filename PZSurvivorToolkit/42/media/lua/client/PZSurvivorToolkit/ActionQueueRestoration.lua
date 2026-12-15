@@ -79,9 +79,8 @@ end
 -- Native readItem retains its existing optional return. Source-proven wringing
 -- may plan a missing optional return through the shared private loan owner.
 local observeNative, nativeSources, nativeReadRole, nativeWringRole, nativeDryRole
-local independentWring, wringEpisodeMarker = nil, {}
-local independentFluid, fluidEpisodeMarker = nil, {}
-local independentDry, dryEpisodeMarker = nil, {}
+local wringEpisodeMarker, fluidEpisodeMarker, dryEpisodeMarker = {}, {}, {}
+local enrollingPickups = {}
 local dryBodies = setmetatable({}, {__mode="k"})
 local dryWatch,dryOutput,dryNativeName=toolkitWatchDryTowel,toolkitDryTowelOutput,getClassSimpleName
 local function dryNativeBinding()
@@ -100,7 +99,7 @@ local function dryProof(body)
 end
 Restoration.dryProof=dryProof
 local beginIndependent = Settlement.beginIndependentRestoration
-local prepare = Settlement.observePreparation
+local prepare, observePickup = Settlement.observePreparation, Settlement.observePickup
 local remember = Settlement.rememberPreparation
 local planOptional = Settlement.planOptionalReturn
 local firstLine = getFirstLineOfClosure
@@ -109,9 +108,18 @@ local sourceMatches = Proof.matches
 local nativeOperations = Toolkit.ActionQueueOperations
 local nativeProducer = nativeOperations and nativeOperations.producer
 local nativeProducerVerified
--- This pointer is live only during our authenticated synchronous native pickup.
+-- Settlement asks the producer to prove ownership synchronously when the
+-- editor is off. Nested menu calls must restore the previous producer.
+local function openIndependent(episode, marker)
+    local previous = enrollingPickups[marker]
+    enrollingPickups[marker] = episode
+    local ok, accepted = pcall(beginIndependent, episode, episode.pickup)
+    enrollingPickups[marker] = previous
+    return ok and accepted == true and episode.watch()
+end
+
 local function ownsWringPreparation(episode, action)
-    if episode ~= independentWring or not episode or action ~= episode.pickup then return false end
+    if episode ~= enrollingPickups[wringEpisodeMarker] or not episode or action ~= episode.pickup then return false end
     local callback, owner, method = nativeProducer(action)
     return callback == episode.callback and owner == ISInventoryPaneContextMenu
         and method == "onWringClothing" and episode.watch()
@@ -238,7 +246,8 @@ local function nativeLease()
     if PZSurvivorToolkit ~= Toolkit or Toolkit.ActionQueueRestoration ~= Restoration
         or Restoration.observeNative ~= observeNative or Restoration.ownsWringPreparation ~= ownsWringPreparation
         or Toolkit.ActionQueueSettlement ~= Settlement
-        or Settlement.observePreparation ~= prepare or Settlement.rememberPreparation ~= remember
+        or Settlement.observePreparation ~= prepare or Settlement.observePickup ~= observePickup
+        or Settlement.rememberPreparation ~= remember
         or Settlement.planOptionalReturn ~= planOptional or Settlement.beginIndependentRestoration ~= beginIndependent
         or Proof.captureBindings ~= capture or Proof.closure ~= origin or Proof.matches ~= sourceMatches
         or getFirstLineOfClosure ~= firstLine or type(firstLine) ~= "function"
@@ -249,7 +258,7 @@ local function nativeLease()
         {owner = _G, keys = {"PZSurvivorToolkit", "getFirstLineOfClosure", "getFilenameOfClosure", "ISInventoryPaneContextMenu"}},
         {owner = Toolkit, keys = {"ActionQueueRestoration", "ActionQueueSettlement", "ActionQueuePolicy", "ActionQueueDefinitions", "ActionQueueOperations", "Settings"}},
         {owner = Restoration, keys = {"observeNative", "ownsWringPreparation"}},
-        {owner = Settlement, keys = {"observePreparation", "rememberPreparation", "planOptionalReturn", "beginIndependentRestoration"}},
+        {owner = Settlement, keys = {"observePreparation", "observePickup", "rememberPreparation", "planOptionalReturn", "beginIndependentRestoration"}},
         {owner = Proof, keys = {"captureBindings", "closure", "matches"}},
         {owner = saved.policy, keys = {"matchesNative", "isOrdinaryTransfer", "isCarriedContainer"}},
         {owner = saved.definitions, keys = {"inspect"}},
@@ -263,7 +272,7 @@ local function nativeLease()
             or not origin(saved.carried, "ActionQueuePolicy.lua")
             or not origin(saved.inspect, "ActionQueueDefinitions.lua")
             or not origin(saved.producer, "ActionQueueOperations.lua")
-            or not origin(prepare, "ActionQueueSettlement.lua")
+            or not origin(prepare, "ActionQueueSettlement.lua") or not origin(observePickup, "ActionQueueSettlement.lua")
             or not origin(remember, "ActionQueueSettlement.lua")
             or not origin(planOptional, "ActionQueueSettlement.lua") or not watch() then return end
         nativeSources = saved
@@ -307,12 +316,34 @@ local function fluidItem(body)
 end
 Restoration.fluidItem = fluidItem
 local function ownsFluidPreparation(episode, action)
-    if not episode or episode ~= independentFluid or action ~= episode.pickup then return false end
+    if not episode or episode ~= enrollingPickups[fluidEpisodeMarker] or action ~= episode.pickup then return false end
     local callback, owner, method = nativeProducer(action)
     return callback == episode.callback and owner == ISFluidContainerMenu
         and method == "emptyFluidContainer" and episode.watch()
 end
 Restoration.ownsFluidPreparation = ownsFluidPreparation
+
+-- Both producers borrow one carried item. Each has a private marker and
+-- validates its own treatment of the item after the transfer.
+local function carriedPickup(episode, token, marker, saved, eligible)
+    local action, actor, live = episode.pickup, episode.actor, episode.watch
+    local source, root, item = action.srcContainer, actor:getInventory(), action.item
+    if action.Type ~= "ISInventoryTransferAction" or not saved.matches(action) or not saved.ordinary(action)
+        or not eligible(item) or actor:isEquipped(item) or action.destContainer ~= root
+        or source == root or not saved.carried(source, actor)
+        or rawget(token, marker) ~= nil or not live() then return false end
+    if saved.enabled() ~= true and not openIndependent(episode, marker) then return false end
+    local handle = observePickup(action, source, root, function(value)
+        return value.character == actor and actor:getInventory() == root and saved.matches(value)
+    end, nil, function() return saved.carried(source, actor) and live() end)
+    if not handle or not live() then return false end
+    token[marker] = function(candidate) if candidate == token then return episode end end
+    return true
+end
+
+local function fluidInput(item)
+    return item and instanceof(item,"InventoryItem") and item:getFluidContainer()
+end
 
 local function observeFluid(action, callback)
     if not enabled(action.character) then return false end
@@ -354,37 +385,12 @@ local function observeFluid(action, callback)
         end
         return planOptional(action,lease,contract,resolve) == true
     end
-    local source, item = action.srcContainer, action.item
-    if action.Type ~= "ISInventoryTransferAction" or not saved.matches(action) or not saved.ordinary(action)
-        or not item or not instanceof(item,"InventoryItem") or not item:getFluidContainer()
-        or actor:isEquipped(item) or action.destContainer ~= actor:getInventory()
-        or not saved.carried(source,actor) or source == actor:getInventory() or not live() then return false end
-    if rawget(token,fluidEpisodeMarker) ~= nil then return false end
-    local episode = {actor=actor,pickup=action,callback=callback,watch=live}
-    -- Independent restoration must also work when queue editing was disabled
-    -- before loading the game. Settlement authenticates this synchronous owner.
-    if saved.enabled() ~= true then
-        independentFluid = episode
-        local opened, accepted = pcall(beginIndependent,episode,action)
-        independentFluid = nil
-        if not opened or accepted ~= true or not live() then return false end
-    end
-    local handle = prepare(action, {
-        guard = function(value)
-            return value == action and value.character == actor and value.srcContainer == source
-                and value.destContainer == actor:getInventory() and saved.matches(value) and saved.ordinary(value)
-                and saved.carried(source,actor) and live()
-        end,
-        capture = function() return {source=source} end,
-        observed = function() return false end,
-    })
-    if not handle or not live() then return false end
-    token[fluidEpisodeMarker] = function(candidate) if candidate == token then return episode end end
-    return true
+    local episode = {actor=actor, pickup=action, callback=callback, watch=live}
+    return carriedPickup(episode, token, fluidEpisodeMarker, saved, fluidInput)
 end
 
 local function ownsDryPreparation(episode, action)
-    if not episode or episode ~= independentDry or action ~= episode.pickup then return false end
+    if not episode or episode ~= enrollingPickups[dryEpisodeMarker] or action ~= episode.pickup then return false end
     local callback, owner, method = nativeProducer(action)
     return callback == episode.callback and owner == ISInventoryPaneContextMenu
         and method == "dryMyself" and episode.watch()
@@ -464,27 +470,8 @@ local function observeDry(action,callback)
         dryBodies[action]=nil
         return planned
     end
-    local source,item=action.srcContainer,action.item
-    if action.Type~="ISInventoryTransferAction" or not saved.matches(action) or not saved.ordinary(action)
-        or not dryItem(item) or actor:isEquipped(item) or action.destContainer~=actor:getInventory()
-        or source==actor:getInventory() or not saved.carried(source,actor)
-        or rawget(token,dryEpisodeMarker)~=nil or not live() then return false end
-    local episode={actor=actor,pickup=action,callback=callback,watch=live}
-    if saved.enabled()~=true then
-        local previous=independentDry
-        independentDry=episode
-        local opened,accepted=pcall(beginIndependent,episode,action)
-        independentDry=previous
-        if not opened or accepted~=true or not live() then return false end
-    end
-    local handle=prepare(action,{guard=function(value)
-        return value==action and value.character==actor and value.srcContainer==source
-            and value.destContainer==actor:getInventory() and saved.matches(value) and saved.ordinary(value)
-            and saved.carried(source,actor) and live()
-    end,capture=function()return {source=source}end,observed=function()return false end})
-    if not handle or not live() then return false end
-    token[dryEpisodeMarker]=function(candidate)if candidate==token then return episode end end
-    return true
+    local episode = {actor=actor, pickup=action, callback=callback, watch=live}
+    return carriedPickup(episode, token, dryEpisodeMarker, saved, dryItem)
 end
 
 -- Hand-only restoration is observation, not the generic editor's projected
@@ -637,20 +624,12 @@ observeNative = function(action)
         local token = action.toolkitQueueOperation
         if type(token) ~= "table" or getmetatable(token) ~= nil or rawget(token, wringEpisodeMarker) ~= nil then return false end
         local episode = {actor = action.character, pickup = action, callback = callback, watch = watch}
-        local previous = independentWring
-        independentWring = episode
-        local opened, accepted = pcall(beginIndependent, episode, action)
-        independentWring = previous
-        if not opened or accepted ~= true or not watch() then return false end
+        if not openIndependent(episode, wringEpisodeMarker) then return false end
         token[wringEpisodeMarker] = function(candidate) if candidate == token then return episode end end
     end
-    local function guard(value)
-        return value == action and watch() and value.character == actor and value.srcContainer == source
-            and saved.matches(value) and saved.ordinary(value) and eligibleSource() and watch()
-    end
-    local handle = prepare(action, {guard = guard,
-        capture = function(value) return {source = value.srcContainer} end,
-        observed = function() return false end})
+    local handle = observePickup(action, source, actor:getInventory(), function(value)
+        return watch() and value.character == actor and saved.matches(value)
+    end, nil, function() return watch() and eligibleSource() and watch() end)
     return handle ~= nil and watch()
 end
 Restoration.observeNative = observeNative

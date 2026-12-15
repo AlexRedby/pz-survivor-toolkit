@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.159
+
+- Reading, wringing clothes, drying off, emptying containers and crafting pinned recipes now share the same pickup checks. If a handler changes while Toolkit checks a container, the game handles the transfer and Toolkit skips automatic return for that pickup.
+
 ### 0.2.158
 
 - Mini Health Plus now keeps a supply in your inventory if a later action selects it or its remaining quantity changes during the return check. Other supplies still go back to their own bags.

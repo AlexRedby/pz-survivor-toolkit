@@ -2120,18 +2120,23 @@ end
 
 -- Ordinary pickups share endpoint checks and the native transfer observer.
 -- Producers still verify their own callbacks and any restrictions on reuse.
-function Settlement.observePickup(action, source, destination, guard, canReturn)
+function Settlement.observePickup(action, source, destination, guard, canReturn, bindingsLive)
     if not action or not source or not destination or type(guard) ~= "function" then return end
-    local policy = Toolkit.ActionQueuePolicy
     local function bound(row)
         return row == action and row.Type == "ISInventoryTransferAction"
             and row.srcContainer == source and row.destContainer == destination
     end
-    if not bound(action) then return end
+    if bindingsLive and bindingsLive() ~= true or not bound(action) then return end
+    local policy = Toolkit.ActionQueuePolicy
+    local ordinary = policy and policy.isOrdinaryTransfer
+    if type(ordinary) ~= "function" then return end
     return Settlement.observePreparation(action, {
         guard = function(row)
-            -- Producer and container checks can reenter before capture.
-            return bound(row) and guard(row) == true and policy.isOrdinaryTransfer(row) and bound(row)
+            -- Container checks can reenter and change a producer binding
+            -- even when both endpoints still point at the same containers.
+            return bound(row) and guard(row) == true
+                and Toolkit.ActionQueuePolicy == policy and policy.isOrdinaryTransfer == ordinary
+                and ordinary(row) and (not bindingsLive or bindingsLive() == true) and bound(row)
         end,
         capture = function() return {source=source} end,
         -- Only a verified transfer attempt can earn this pickup.

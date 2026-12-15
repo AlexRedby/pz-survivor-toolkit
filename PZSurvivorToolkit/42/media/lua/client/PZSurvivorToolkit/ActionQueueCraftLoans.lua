@@ -53,7 +53,8 @@ local function captureLoans(player, body, selected, kept)
         end
     end
     if inputCount == 0 then return end
-    local prepare, remember, inspect = settlement.observePreparation, settlement.rememberPreparation, definitions.inspect
+    local observePickup, prepare = settlement.observePickup, settlement.observePreparation
+    local remember, inspect = settlement.rememberPreparation, definitions.inspect
     local matches, ordinary, carried = policy.matchesNative, policy.isOrdinaryTransfer, policy.isCarriedContainer
     local enabled = settings.actionQueue
     local bindings = {
@@ -62,7 +63,7 @@ local function captureLoans(player, body, selected, kept)
         {owner=Toolkit, keys={"ActionQueueCraftLoans","ActionQueueSettlement","ActionQueuePolicy","ActionQueueCraft",
             "ActionQueueDefinitions","Settings","BulkActions"}},
         {owner=Proof, keys={"captureBindings","closure","matches"}}, {owner=Loans, keys={"capture"}},
-        {owner=settlement, keys={"observePreparation","rememberPreparation"}},
+        {owner=settlement, keys={"observePreparation","observePickup","rememberPreparation"}},
         {owner=policy, keys={"matchesNative","isOrdinaryTransfer","isCarriedContainer"}},
         {owner=craft, keys={"supports"}}, {owner=definitions, keys={"inspect"}},
         {owner=settings, keys={"actionQueue"}}, {owner=bulk, keys={"transfer"}},
@@ -71,7 +72,8 @@ local function captureLoans(player, body, selected, kept)
     }
     local watch = capture(bindings)
     if not watch or getFirstLineOfClosure ~= firstLine or type(firstLine) ~= "function" then return end
-    for _, entry in ipairs({{prepare,"ActionQueueSettlement.lua"},{remember,"ActionQueueSettlement.lua"},
+    for _, entry in ipairs({{prepare,"ActionQueueSettlement.lua"},{observePickup,"ActionQueueSettlement.lua"},
+        {remember,"ActionQueueSettlement.lua"},
         {inspect,"ActionQueueDefinitions.lua"},{matches,"ActionQueuePolicy.lua"},{ordinary,"ActionQueuePolicy.lua"},
         {carried,"ActionQueuePolicy.lua"},{craft.supports,"ActionQueueCraft.lua"},{bulk.transfer,"BulkActions.lua"},
         {menu.ReturnItemsToOriginalContainer,"ISCraftingUI.lua"},{menu.ReturnItemToContainer,"ISCraftingUI.lua"},
@@ -107,18 +109,15 @@ local function captureLoans(player, body, selected, kept)
                 or action.srcContainer ~= expected.source or item:getContainer() ~= expected.source
                 or item:getID() ~= expected.id or item:getFullType() ~= expected.fullType
                 or not matches(action) or not ordinary(action) or not carried(expected.source,player) then return end
-            local function guard(value)
-                return value == action and live() and value.character == player and value.srcContainer == expected.source
-                    and value.destContainer == root and matches(value) and ordinary(value) and live()
-            end
             if not editor then
                 observingEpisode, observingAction = episode, action
                 local ok, admitted = pcall(settlement.beginIndependentRestoration, episode, action)
                 observingEpisode, observingAction = nil, nil
                 if not ok or not admitted then return end
             end
-            local handle = prepare(action,{guard=guard,capture=function() return {source=expected.source} end,
-                observed=function() return false end})
+            local handle = observePickup(action, expected.source, root, function(value)
+                return live() and value.character == player and matches(value)
+            end, nil, live)
             if handle then observedPickup = true end
         end,
         body = function(action)

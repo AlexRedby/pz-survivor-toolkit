@@ -2678,21 +2678,25 @@ end
 
 -- Inspecting a container can reenter a producer. Restoring the original
 -- endpoint afterwards must not revive a pickup that changed during start.
-for _,field in ipairs({'srcContainer','destContainer'}) do
+for _,field in ipairs({'srcContainer','destContainer','bindings'}) do
     local s = pickupFixture(false)
     local observer
     PZSurvivorToolkit.ActionQueueLifecycle = {registerObserver = function(_, value) observer = value; return true end}
     PZSurvivorToolkit.ActionQueueTransfers = {observeTransfers = function() end}
-    PZSurvivorToolkit.ActionQueuePolicy.isOrdinaryTransfer = function() return true end
+    local live = true
+    PZSurvivorToolkit.ActionQueuePolicy.isOrdinaryTransfer = function()
+        if field=='bindings' then live = false end
+        return true
+    end
     local original, first = s.pickup[field], true
     local handle = assert(s.settlement.observePickup(s.pickup, s.source, s.root, function(row)
-        if first then first = false; row[field] = {} end
+        if first and field~='bindings' then first = false; row[field] = {} end
         return true
-    end))
+    end, nil, function() return live end))
     s.settlement.started(s.pickup)
     observer.started(s.pickup)
-    assert(s.pickup[field] ~= original)
-    s.pickup[field] = original
+    assert(not live or s.pickup[field] ~= original)
+    live, s.pickup[field] = true, original
     assert(s.settlement.completionState(s.queue, s.pickup) == 'failed' and not s.settlement.earned(handle),
         field .. ': a pickup changed during its guard retained restoration authority')
 end
