@@ -62,7 +62,7 @@ public final class HostDriveStages {
         measuringFridge = false;
         if (function instanceof se.krka.kahlua.vm.LuaClosure closure && closure.prototype != null) {
             var p = closure.prototype;
-            String source = p.filename == null ? p.file : p.filename;
+            String source = p.origin.filename() == null ? p.origin.file() : p.origin.filename();
             measuringFridge = source != null && source.endsWith("TOF_Light.lua");
         }
         if (measuringFridge) {
@@ -87,7 +87,7 @@ public final class HostDriveStages {
         end[i] = ended;
         if (function instanceof se.krka.kahlua.vm.LuaClosure closure && closure.prototype != null) {
             var p = closure.prototype;
-            type[i] = p.filename == null ? p.file : p.filename;
+            type[i] = p.origin.filename() == null ? p.origin.file() : p.origin.filename();
             caller[i] = p.name;
             level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
         }
@@ -241,7 +241,7 @@ public final class HostDriveStages {
 
     private static void labelLua(int i, se.krka.kahlua.vm.LuaClosure closure) {
         var p = closure.prototype;
-        type[i] = p.filename == null ? p.file : p.filename;
+        type[i] = p.origin.filename() == null ? p.origin.file() : p.origin.filename();
         caller[i] = p.name;
         level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
     }
@@ -301,7 +301,7 @@ public final class HostDriveStages {
             cleanVisits++;
             return;
         }
-        // The manager just selected this player's FBO. In 42.22.2 two levels
+        // The manager just selected this player's FBO. Two levels
         // can share a mask. Observe it before the top level clears the flags.
         // isDirty reads an existing zoom entry without allocating or clearing it.
         long before = System.nanoTime();

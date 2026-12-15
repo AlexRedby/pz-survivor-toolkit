@@ -26,7 +26,7 @@ import zombie.core.opengl.RenderThread;
 /** Fixture-only agent. The installed game and its class resources stay unchanged. */
 public final class ToolkitWindowBootstrap {
     private static final String DISPLAY = "org/lwjglx/opengl/Display";
-    // Exact reviewed native B42.21/B42.22 and xD3I d1bbdcf Display bytes only.
+    // Native 42.23 retains the reviewed 42.22 Display bytes. Keep the archived inputs exact.
     // The optimizer adds a core-context retry and a failed-HDR-window destroy.
     private static final String DISPLAY_NATIVE_SHA256 = "15a0c0a3646d4340cd96c47d143a5605bfbae7543410ddaa018e83f45ae1a578";
     private static final String DISPLAY_4222_SHA256 = "3b49c8639b52dcfe11daa70c3d397ea8b55c22fb09b9ede2f7b523fee3b7b525";
@@ -61,8 +61,11 @@ public final class ToolkitWindowBootstrap {
             throw new IllegalStateException("Viewport observation requires owned native window isolation");
         }
         try (var stream = ToolkitWindowBootstrap.class.getClassLoader().getResourceAsStream("zombie/core/Core.class")) {
-            if (stream == null || !sha256(stream.readAllBytes()).equals(
-                    "8f5c69740c8bf2181123a831ab68d1dfb047453687cca6dc62c77816d76ab360")) {
+            // The native 42.23 Core still reads the logical width/height fields.
+            if (stream == null || !java.util.Set.of(
+                    "920a9545a41d1897a4e70d32facdbba8c51c7b9896c96d3531895f934dbcfbb5",
+                    "8f5c69740c8bf2181123a831ab68d1dfb047453687cca6dc62c77816d76ab360"
+            ).contains(sha256(stream.readAllBytes()))) {
                 throw new IllegalStateException("Unsupported Core viewport contract");
             }
         }

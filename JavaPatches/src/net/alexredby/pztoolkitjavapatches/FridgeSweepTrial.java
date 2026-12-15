@@ -118,7 +118,8 @@ public final class FridgeSweepTrial {
     @Patch(className="se.krka.kahlua.luaj.compiler.LuaCompiler", methodName="loadis", warmUp=true, strictMatch=true)
     public static class Compiling {
         @Patch.OnEnter public static void enter(@Patch.Argument(value=0, readOnly=false) Reader reader,
-                @Patch.Argument(1) String name, @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment) {
+                @Patch.Argument(1) String name, @Patch.Argument(2) se.krka.kahlua.vm.KahluaTable environment,
+                @Patch.Argument(3) se.krka.kahlua.vm.ChunkOrigin origin) {
             reader = input(reader, name);
         }
     }

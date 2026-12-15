@@ -103,7 +103,7 @@ public final class LuaCallbacks {
             if(function instanceof LuaClosure closure) {
                 var prototype=closure.prototype;
                 if(prototype==null) { fail("missing-prototype"); return -1; }
-                filename=prototype.filename; file=prototype.file; name=prototype.name;
+                filename=prototype.origin.filename(); file=prototype.origin.file(); name=prototype.name;
                 if(prototype.lines!=null && prototype.lines.length>0) line=prototype.lines[0];
             }
             String[] meta={kind,filename==null ? "" : filename,file==null ? "" : file,name==null ? "" : name,Integer.toString(line)};

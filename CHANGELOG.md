@@ -2682,8 +2682,8 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.64
 
-- **Research:** The isolated driving trial can skip stretches of tiles already known to contain no refrigerators. It checks the client source and compiler input before applying the experiment. Workshop files and Host simulation stay unchanged.
-- **Research:** Restored the driving and loot diagnostics. The historical Windows optimizer profile is pinned to its reviewed 42.21 resources. The additional map-lot and rendering experiments still require qualification on 42.22.2.
+- The Windows driving trial uses the B42.23.0 xD3I release for VBO quad writes only. Control and Optimized follow the same selected mods. The fridge experiment stays off with the current selection.
+- Updated the diagnostic hooks for Lua callbacks, menu Host rendering and loot on B42.23.0. The historical 42.21 optimizer overlay stays isolated.
 - **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
 
 ### 0.2.63

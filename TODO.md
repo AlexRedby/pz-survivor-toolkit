@@ -2,9 +2,7 @@
 
 ## Build 42.23 driving integration
 
-- [ ] Replay driving-benchmark onto verified upstream main and compare the combined result with both source trees, including component versions and changelog.
-- [ ] Check current native render and Host hooks, selected game and Workshop layers, Lua code and optimizer inputs against the installed game. Keep mismatched inputs disabled until verified.
-- [ ] Run affected checks and verify any adapted package for this build. Publish only driving-benchmark with an explicit lease after confirming the upstream heads.
+- [ ] Validate the full selected Host drive and packaged build against B42.23.0. Publish the checked research branch after rechecking upstream heads.
 
 ## Host driving diagnosis
 
@@ -15,7 +13,9 @@
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
-## Driving performance on 42.22.2
+## Driving performance on 42.23.0
+
+- [ ] Before enabling the old SP stage profiler on 42.23, verify the new FBORenderCell method boundaries, including performRenderTiles(int, long) and renderOneChunk without PerPlayerRender. Qualify the other stage inputs, the method guards, timings and refusal cases against a matching native profile. The archived 42.21 overlay is not a valid input.
 
 - [ ] On an isolated full-pack run, check wall cutaway visibility and frame times through town with the current renderer fix. Use this build as the common baseline for subsequent loot comparisons.
 
