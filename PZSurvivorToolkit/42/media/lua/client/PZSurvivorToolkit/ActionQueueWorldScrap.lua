@@ -1061,16 +1061,21 @@ end
 -- B42.23 appends native releases after our cleanup. A second release can
 -- clear a can we just restored to its original hand. Only absorb the exact
 -- release of a grip already covered by a live, queued restoration.
-local function redundantSiphonRelease(action)
+local function redundantFuelRelease(action)
     local body=Toolkit.ActionQueueLifecycle.current(action.character)
     local episode=body and body[bodyMarker]
-    if not episode or episode.mode~='refuel' or episode.body~=body or not episode.target.binding.take
-        or episode.invalid or episode.stopped or action.reason or action.maxTimeInit~=50
-        or not live(episode) or not native(body,episode,true) or not native(action,episode) then return false end
-    local primary=action.item==episode.hose
-    if primary then
-        if not body.unequipPrimary then return false end
-    elseif not body.unequipSecondary or action.item~=body.item then return false end
+    if not episode or episode.body~=body or episode.invalid or episode.stopped
+        or action.reason or action.maxTimeInit~=50 then return false end
+    local primary=false
+    if episode.mode=='refuel' and episode.target.binding.take then
+        primary=action.item==episode.hose
+        if primary then
+            if not body.unequipPrimary then return false end
+        elseif not body.unequipSecondary or action.item~=body.item then return false end
+    elseif episode.mode=='deviceFuel' and body.Type=='ISTakeFuel' then
+        if not body.unequip or action.item~=body.petrolCan or not episode.paidSnapshot then return false end
+    else return false end
+    if not live(episode) or not native(body,episode,true) or not native(action,episode) then return false end
     local owner=primary and episode.restorationOwner or episode
     if not owner.cleanup or owner.queue:indexOf(owner.cleanup)<2 or owner.invalid or owner.stopped
         or hand(owner.actor,primary)~=action.item then return false end
@@ -1082,7 +1087,7 @@ local function redundantSiphonRelease(action)
 end
 function Scrap.observeNative(action)
     if not active and action.Type=='ISUnequipAction' then
-        local ok,redundant=pcall(redundantSiphonRelease,action)
+        local ok,redundant=pcall(redundantFuelRelease,action)
         if ok and redundant then action.ignoreAction=true;return end
     end
     if wearScope then pcall(qualifyWear,action) end
@@ -1623,7 +1628,7 @@ local function finish(episode)
             local _,added=ISTimedActionQueue.addAfter(body,parent)
             if added and head and head._isAddingActions then head._numAddedActions=head._numAddedActions+1 end
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
-        if (episode.deviceFuelBatch or episode.mode=='refuel') and queue:indexOf(parent)>0 then episode.cleanup=parent end
+        if (episode.mode=='deviceFuel' or episode.mode=='refuel') and queue:indexOf(parent)>0 then episode.cleanup=parent end
         if episode.mode=='firearm' and queue:indexOf(parent)>0 then
             episode.cleanup=parent
             if episode.firearmGrip then parent[firearmCleanup]=episode end

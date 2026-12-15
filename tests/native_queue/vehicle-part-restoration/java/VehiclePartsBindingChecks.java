@@ -44,7 +44,7 @@ public final class VehiclePartsBindingChecks {
         }
         Path game = Path.of(args[0]).getParent();
         long vehiclePin = vehicleReaderAdler(game.resolve("media/lua/server/Vehicles/Vehicles.lua"));
-        if (vehiclePin != 1453260668L) throw new AssertionError("Unexpected B42 stock vehicle byte-reader pin: " + vehiclePin);
+        if (vehiclePin != 3801535657L) throw new AssertionError("Unexpected B42 stock vehicle byte-reader pin: " + vehiclePin);
         environment.rawset("VehicleReaderAdler", (double) vehiclePin);
         var setup = """
             local noop=function()end

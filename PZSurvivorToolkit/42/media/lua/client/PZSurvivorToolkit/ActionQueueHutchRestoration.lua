@@ -149,7 +149,7 @@ function Hutch.install()
     if not Proof.closure(callback,'ISHutchUI.lua')
         or not Proof.matches('media/lua/client/ISUI/Hutch/ISHutchUI.lua',850519001,nil,true)
         or not Proof.matches('media/lua/shared/TimedActions/Animals/ISHutchCleanFloor.lua',834386720,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua') then return end
     for _,method in ipairs(methods)do if not Proof.closure(class[method],'ISHutchCleanFloor.lua')then return end end
     local binding={callback=callback,class=class,body='ISHutchCleanFloor',methods=methods,effect='hutch',

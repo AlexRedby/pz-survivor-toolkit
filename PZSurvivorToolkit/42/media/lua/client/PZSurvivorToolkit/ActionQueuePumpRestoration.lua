@@ -102,8 +102,8 @@ function Pump.install()
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(menu,'onTakeFuelNew')
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
-        or not Proof.matches('media/lua/shared/TimedActions/ISTakeFuel.lua',2320098383,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not Proof.matches('media/lua/shared/TimedActions/ISTakeFuel.lua',2757500782,nil,true)
         or not Proof.closure(menu.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     for _,key in ipairs(methods) do if not Proof.closure(class[key],'ISTakeFuel.lua') then return end end
     local binding={callback=callback,class=class,body='ISTakeFuel',methods=methods,

@@ -264,7 +264,7 @@ function Farming.install()
     local menu, world=ISFarmingMenu,ISWorldObjectContextMenu
     if not menu or not world or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
         or not Proof.matches(farmMenuPath,3613608424,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(world.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     for method,profile in pairs(menuProfiles) do bind(menu,method,profile,'ISFarmingMenu.lua',selectCrop) end

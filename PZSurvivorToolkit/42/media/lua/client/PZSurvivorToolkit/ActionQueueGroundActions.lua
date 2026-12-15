@@ -117,7 +117,7 @@ end
 function Ground.install()
     local menu=ISWorldObjectContextMenu
     if not menu or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(menu.transferIfNeeded,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(ISInventoryPaneContextMenu.equipWeapon,'ISInventoryPaneContextMenu.lua') then return end

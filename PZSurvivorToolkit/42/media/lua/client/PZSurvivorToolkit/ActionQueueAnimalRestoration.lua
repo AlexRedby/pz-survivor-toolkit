@@ -223,12 +223,12 @@ function Animal.install()
     if not AnimalContextMenu or not ISWorldObjectContextMenu or not ButcheringUtil or not AnimalDefinitions
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent()
         or not Proof.matches('media/lua/client/ISUI/Animal/ISAnimalContextMenu.lua',767223807,nil,true)
-        or not Proof.matches('media/lua/shared/Definitions/animal/ButcheringUtil.lua',3798452904,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/shared/Definitions/animal/ButcheringUtil.lua',3977046772,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(ISWorldObjectContextMenu.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     bind(AnimalContextMenu,'onButcherAnimal',profiles.onButcherAnimal,'ISAnimalContextMenu.lua')
-    if ISButcherHookUI and Proof.matches('media/lua/client/ISUI/Animal/ISButcherHookUI.lua',1125701282,nil,true) then
+    if ISButcherHookUI and Proof.matches('media/lua/client/ISUI/Animal/ISButcherHookUI.lua',3991742130,nil,true) then
         for method,profile in pairs(profiles) do
             if method~='onButcherAnimal' then bind(ISButcherHookUI,method,profile,'ISButcherHookUI.lua') end
         end

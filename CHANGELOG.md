@@ -53,6 +53,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.146
+
+- Restore borrowed tools and prior grips on B42.23 after farming, construction, plumbing, animal care and vehicle work.
+- Restore automatic returns for lamp conversion, firefighting and corpse cleanup.
+- Prevent a second unequip after returning a fuel can at the pump. Keep the native release when automatic restoration is off.
+
 ### 0.2.145
 
 - Share menu compatibility checks across world tool returns so a game update cannot leave chopping and cleanup using different menu versions.
@@ -2369,6 +2375,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.41
+
+- Restore the B42.23 fuel pump correction. Completing a fill now deducts the last litres delivered to the can from the station.
 
 ### 0.2.40
 

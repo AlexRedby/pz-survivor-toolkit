@@ -63,7 +63,7 @@ function Trough.install()
     if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local owner,class=ISWorldObjectContextMenu,ISAddFluidFromItemAction
     if not owner or not class or not ISInventoryPaneContextMenu
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.matches('media/lua/shared/TimedActions/ISAddFluidFromItemAction.lua',4145177734,nil,true) then return end
     local callback=Proof.own(owner,'onAddFluidFromItem')
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')

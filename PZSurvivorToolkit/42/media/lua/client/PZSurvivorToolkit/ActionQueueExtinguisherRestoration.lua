@@ -302,7 +302,7 @@ function Extinguisher.install()
         or not Proof.matches('media/lua/server/FireFighting/ISExtinguishCursor.lua',3874491681,nil,true)
         or not Proof.matches('media/lua/server/FireFighting/FireFighting.lua',360413207,nil,true)
         or not Proof.matches('media/lua/shared/TimedActions/ISPutOutFire.lua',1716731087,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(menu.equip2,'ISWorldObjectContextMenu.lua') then return end
     for _,key in ipairs(cursorMethods) do if not Proof.closure(cursor[key],'ISExtinguishCursor.lua') then return end end
     for _,key in ipairs(fireMethods) do if not Proof.closure(fire[key],'FireFighting.lua') then return end end

@@ -7,8 +7,8 @@ import java.util.HexFormat
 /** Conserve the stock pump's integer litre balance in the timed and final native transfers. */
 internal object PumpFuelSource {
     const val TARGET = "media/lua/shared/TimedActions/ISTakeFuel.lua"
-    private const val INPUT = "f22defb3c146a95b5c2598d3ea9868bdb3d4c4bb3d887539a839bf28fbdee8b5"
-    private const val OUTPUT = "07871cb2b9fb420f5bc0eadc6f37bad262edbdc6713fe32c059159c1c693b1d0"
+    private const val INPUT = "f958595fccf2ef03bf2fff0be1009caf6554824688f406c42072619701d05646"
+    private const val OUTPUT = "432760c66c0ef778fa8e5dd9670ef9d6c2d66d4c15c67fab3c859f984e16f1d4"
 
     private val timedTransfer = """
         local function transferPumpFuel(action, target)

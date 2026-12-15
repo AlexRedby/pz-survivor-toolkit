@@ -16,8 +16,11 @@ local function list(items)
  return{size=function()return #items end,get=function(_,i)return items[i+1]end,isEmpty=function()return #items==0 end}
 end
 local nextID=0
-local function container()
+local function container(owner)
  local c={items={}}
+ function c:getContainingItem()return owner end
+ function c:isItemAllowed(item)return owner and owner.kind=='Base.Bag_DuffelBag'and item.kind=='Base.CanteenCowboy'end
+ function c:hasRoomFor(p,item)return self:isItemAllowed(item)and #self.items==0 and owner.container==p:getInventory()end
  function c:getItems()return list(self.items)end
  function c:getItemById(id)
   for _,item in ipairs(self.items)do
@@ -29,11 +32,16 @@ local function container()
   nextID=nextID+1
   local item={id=nextID,kind=kind,container=self,condition=1,uses=0,read=0}
   if kind=='Base.Sandbag'or kind=='Base.Dirtbag'or kind=='Base.Gravelbag'then item.class='DrainableComboItem'
-  elseif kind=='Base.CanteenCowboy'or kind=='Base.KnapsackSprayer'or kind=='Base.KnapsackSprayer_Stowed'then item.class='Clothing'
-  elseif kind=='Base.Bag_HydrationBackpack'or kind=='Base.EmptySandbag'then item.class='InventoryContainer';item.contents=container()
+  elseif kind=='Base.CanteenCowboy'or kind=='Base.KnapsackSprayer'or kind=='Base.KnapsackSprayer_Stowed'
+   or kind=='Base.Shoulderpads_Football'then item.class='Clothing'
+  elseif kind=='Base.Bag_HydrationBackpack'or kind=='Base.EmptySandbag'or kind=='Base.Bag_DuffelBag'or kind=='Base.Bag_Satchel'then
+   item.class='InventoryContainer';item.contents=container(item)
   else item.class='InventoryItem'end
-  function item:getBodyLocation()return self.kind=='Base.CanteenCowboy'and 'base:satchel'or 'base:back'end
-  function item:canBeEquipped()return 'base:back'end
+  function item:getBodyLocation()
+   if self.kind=='Base.Shoulderpads_Football'then return 'base:sportshoulderpad'end
+   return self.kind=='Base.CanteenCowboy'and 'base:satchel'or 'base:back'
+  end
+  function item:canBeEquipped()return self.kind=='Base.Bag_Satchel'and 'base:satchel'or 'base:back'end
   function item:getID()return self.id end
   function item:getFullType()return self.kind end
   function item:getCondition()return self.condition end
@@ -87,8 +95,15 @@ IsoFireManager={StartFire=function(_,sq,_,_,life)
 end}
 sendAddItemToContainer=function()end
 sendClothing=function()end
+getPlayerInventory=function(index)assert(index==0);return{refreshBackpacks=function()end}end
+local locations={}
+function locations:isExclusive(a,b)
+ return a=='base:back'and b=='base:sportshoulderpad'or a=='base:sportshoulderpad'and b=='base:back'
+end
 local function actor()
  local p={inventory=container(),worn={}}
+ function p:getPlayerNum()return 0 end
+ function p:getBodyLocationGroup()return locations end
  function p:getWornItem(slot)return self.worn[slot]end
  function p:setWornItem(slot,item)self.worn[slot]=item end
  function p:getWornItems()return{contains=function(_,item)for _,value in pairs(self.worn)do if value==item then return true end end;return false end}end
@@ -136,9 +151,28 @@ for _,network in ipairs({true,false})do
    elseif spec.last then remove(inv,tool);p:setPrimaryHandItem(inv:AddItem('Base.EmptySandbag'))
    else tool.uses=tool.uses-1 end
    assert(not F.verify(p,case),'authority accepted success before old grip/reader completion')
-   p:setPrimaryHandItem(assert(inv:getItemById(spec.laterPrimary and ids.replacement or spec.active and ids.tool or ids.oldPrimary)))
+   if not spec.laterTransfer then
+    p:setPrimaryHandItem(assert(inv:getItemById(spec.laterPrimary and ids.replacement or spec.active and ids.tool or ids.oldPrimary)))
+   end
    inv:getItemById(ids.book):setAlreadyReadPages(20)
-   if spec.worn then
+   if spec.laterTransfer then
+    local bag=assert(inv:getItemById(ids.destination))
+    local dest=bag:getItemContainer()
+    assert(p:getPrimaryHandItem()==tool and p:getWornItem('base:back')==bag and dest:hasRoomFor(p,tool))
+    p:setPrimaryHandItem(nil)
+    assert(not F.verify(p,case),'authority accepted unequip without the requested transfer')
+    remove(inv,tool);tool.container=dest;dest.items[#dest.items+1]=tool
+    p:setWornItem(spec.worn,tool)
+    assert(not F.verify(p,case),'authority accepted a transferred tool still worn')
+    p:setWornItem(spec.worn,nil)
+   elseif spec.laterWear then
+    local choice=assert(inv:getItemById(ids.choice))
+    p:setWornItem(spec.worn,tool)
+    assert(not F.verify(p,case),'authority accepted the old tool instead of the later choice')
+    p:setWornItem(spec.worn,nil)
+    assert(not F.verify(p,case),'authority accepted a missing later choice')
+    p:setWornItem(ids.choiceSlot,choice)
+   elseif spec.worn then
     if not spec.active then assert(not F.verify(p,case),'authority accepted success before worn slot restoration')end
     p:setWornItem(spec.worn,tool)
     if spec.contents then

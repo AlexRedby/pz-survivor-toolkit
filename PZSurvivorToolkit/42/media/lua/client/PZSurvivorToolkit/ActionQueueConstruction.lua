@@ -9,7 +9,7 @@ local methods={'new','isValid','update','start','stop','perform','complete','get
 local profiles={onUnbarricade={'ISUnbarricadeAction','plank',53646505},
     onUnbarricadeMetal={'ISUnbarricadeAction','metal',53646505},
     onUnbarricadeMetalBar={'ISUnbarricadeAction','bar',53646505},
-    onPlumbItem={'ISPlumbItem','plumb',1832648800},
+    onPlumbItem={'ISPlumbItem','plumb',717055295},
     create={'ISDestroyStuffAction','destroy',198526348}}
 local function choose(t,item)
     if not item or not instanceof(item,'InventoryItem') then return false end
@@ -137,7 +137,7 @@ end
 function Construction.install()
     if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local world=ISWorldObjectContextMenu
-    if not world or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+    if not world or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(world.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     for key,profile in pairs(profiles) do

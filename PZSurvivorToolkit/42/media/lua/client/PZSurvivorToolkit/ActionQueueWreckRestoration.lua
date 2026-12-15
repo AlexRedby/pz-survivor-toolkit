@@ -139,15 +139,15 @@ local function qualify(callback)
     end
     if not Proof.closure(callback, 'ISVehicleMenu.lua') or type(getFirstLineOfClosure) ~= 'function'
         or getFirstLineOfClosure(callback) ~= 884
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehicleMenu.lua', 3352346051, nil, true)
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehicleMenu.lua', 4121608920, nil, true)
         or not Proof.matches('media/lua/shared/Vehicles/TimedActions/ISRemoveBurntVehicle.lua', 1374894181, nil, true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua', 3294329449, nil, true)
-        or not Proof.matches('media/scripts/generated/items/drainable.txt', 1151888892, nil, true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua', 249023046, nil, true)
+        or not Proof.matches('media/scripts/generated/items/drainable.txt', 1192715343, nil, true)
         or not Proof.closure(world.equip, 'ISWorldObjectContextMenu.lua')
         or not Proof.closure(world.transferIfNeeded, 'ISWorldObjectContextMenu.lua')
         or not Proof.closure(nativeWalk, 'luautils.lua')
         or not Proof.closure(luautils.getCorrectSquareForWall, 'luautils.lua')
-        or not Proof.matches('media/lua/shared/luautils.lua', 937393183, nil, true) then return end
+        or not Proof.matches('media/lua/shared/luautils.lua', 1793029994, nil, true) then return end
     for _, key in ipairs(methods) do
         if not Proof.closure(class[key], 'ISRemoveBurntVehicle.lua') then return end
     end

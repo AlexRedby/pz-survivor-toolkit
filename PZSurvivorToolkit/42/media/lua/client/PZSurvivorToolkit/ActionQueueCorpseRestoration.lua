@@ -126,7 +126,7 @@ function Corpse.install()
     if not Proof.closure(callback, 'ISWorldObjectContextMenu.lua')
         or not Proof.closure(menu.equip, 'ISWorldObjectContextMenu.lua')
         or not Proof.closure(menu.transferIfNeeded, 'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua', 3294329449, nil, true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua', 249023046, nil, true)
         or not Proof.matches('media/lua/shared/TimedActions/ISBurnCorpseAction.lua', 1196404013, nil, true) then return end
     local methods = {'new', 'isValid', 'start', 'update', 'stop', 'perform', 'complete', 'getDuration'}
     for _, name in ipairs(methods) do

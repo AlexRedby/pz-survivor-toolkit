@@ -25,9 +25,14 @@ env.sendRemoveItemFromContainer=function()end
 env.sendAddItemToContainer=function()end
 env.isServer=function() return server end
 env.isClient=function() return false end
-env.require=function() return {closure=function()return true end,matches=function()return true end} end
+local proof=assert(loadfile(ProjectRoot..'/tests/support/action_queue_source.lua'))()
+local collect
+env.require=function(name)
+    if name=='PZSurvivorToolkit/SourceProof' then return proof end
+    if name=='PZSurvivorToolkit/CompostCollection' then return collect end
+end
 setfenv(assert(loadfile(NativeActionRoot..'/shared/TimedActions/ISGetCompost.lua')),env)()
-local collect=setfenv(assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompostCollection.lua')),env)()
+collect=setfenv(assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompostCollection.lua')),env)()
 local root={}
 function root:getItemById(id)return self[id]end
 function root:contains(i)return self[i.id]==i end
@@ -72,7 +77,11 @@ end
 do
     local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompost.lua'
     local file=assert(io.open(path));local source=file:read('*a');file:close()
-    local stop=assert(source:find('local function install()',1,true))
+    local install
+    env.Events={OnPressWalkTo={Add=function()end},OnServerCommand={Add=function()end},
+        OnGameStart={Add=function(callback)install=callback end}}
+    setfenv(assert(loadfile(NativeActionRoot..'/client/ISUI/ISWorldObjectContextMenu.lua')),env)()
+    local original=env.ISWorldObjectContextMenu.onGetCompost
     local personal={P4TidyUpMeister={doNotReequip=false}}
     actor.getModData=function()return personal end
     actor.getSecondaryHandItem=function()end
@@ -87,7 +96,10 @@ do
     env.ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,from,to)
         return {character=player,item=item,srcContainer=from,destContainer=to,setAllowMissingItems=function()end}
     end}
-    local restore=setfenv(assert(loadstring(source:sub(1,stop-1)..'return restore','@'..path)),env)()
+    env.PZSurvivorToolkit.ActionQueueLifecycle={registerObserver=function(name)return name=='compost-sack'end}
+    local restore=setfenv(assert(loadstring(source..'\nreturn restore','@'..path)),env)()
+    install()
+    assert(env.ISWorldObjectContextMenu.onGetCompost~=original,'native compost menu did not bind')
     local receipt=receipts[#receipts]
     local function ticket()
         return {actor=actor,root=root,input=receipt.input,output=receipt.output,paid=true,token={},queue=q,

@@ -146,9 +146,9 @@ function Parts.install()
     local menu,world=ISVehiclePartMenu,ISWorldObjectContextMenu
     if not menu or not world
         or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
-    if not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
-        or not Proof.matches('media/lua/server/Vehicles/Vehicles.lua',1453260668,nil,true)
+    if not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not Proof.matches('media/lua/server/Vehicles/Vehicles.lua',3801535657,nil,true)
         or not Proof.matches('media/lua/client/PZSurvivorToolkit/VehicleMechanics.lua',3259656627,'PZSurvivorToolkit',true) then return end
     for _,key in ipairs({'transferRequiredItems','equipRequiredItems','toPlayerInventory'}) do
         if not Proof.closure(menu[key],'ISVehiclePartMenu.lua') then return end

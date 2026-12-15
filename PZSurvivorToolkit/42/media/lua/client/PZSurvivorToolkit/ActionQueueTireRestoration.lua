@@ -68,9 +68,9 @@ function Tire.install()
     if not menu or not class or not world or not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local callback=Proof.own(menu,'onInflateTire')
     if not Proof.closure(callback,'ISVehiclePartMenu.lua')
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true)
         or not Proof.matches('media/lua/shared/Vehicles/TimedActions/ISInflateTire.lua',1937308995,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(world.equip,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(world.transferIfNeeded,'ISWorldObjectContextMenu.lua') then return end
     local methods={'new','isValid','start','update','stop','perform','complete','getDuration'}

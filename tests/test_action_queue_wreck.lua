@@ -1,4 +1,39 @@
 if not NativeActionRoot then if TestCoverage then TestCoverage('source-contract','skipped','Wreck native-contract checks skipped.')end; return end
+Vector3f = {new = function() return {} end}
+-- The queue fixture below isolates routing. Exercise restoration's independent
+-- producer checks with the real menu, action, helper closures and game files.
+do
+    local create = assert(loadfile(ProjectRoot .. '/tests/support/borrowing_composition.lua'))()
+    local f = create(false, {p4 = false, beforeQueueLoad = function(e, native, nativeFunction)
+        native('shared/Vehicles/TimedActions/ISRemoveBurntVehicle.lua')
+        native('client/Vehicles/ISUI/ISVehicleMenu.lua')
+        nativeFunction('shared/luautils.lua', 'function luautils.walkAdj(')
+        nativeFunction('shared/luautils.lua', 'luautils.getCorrectSquareForWall = function(')
+        nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua', 'function ISWorldObjectContextMenu.transferIfNeeded(')
+        nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua', 'ISWorldObjectContextMenu.equip = function(')
+    end})
+    local e = f.env
+    local gameInput = e.getGameFilesInput
+    e.getGameFilesInput = function(path)
+        return gameInput((path:gsub('^media/scripts/', 'media/lua/../scripts/')))
+    end
+    e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local restoration = e.require('PZSurvivorToolkit/ActionQueueWreckRestoration')
+    local callback = e.ISVehicleMenu.onRemoveBurntVehicle
+    -- Stock walk fails before inventory selection. Only a qualified observer
+    -- looks for the torch and mask before delegating to that native callback.
+    local probes, walks = 0, 0
+    f.inventory.getFirstEvalRecurse = function() probes = probes + 1 end
+    e.IsoFlagType = {}
+    local far = {getX = function() return 100 end, getY = function() return 0 end, has = function() return false end}
+    local vehicle = {getSquare = function() return far end, getScript = function() end}
+    e.AdjacentFreeTileFinder.Find = function() walks = walks + 1 end
+    restoration.run(callback, f.player, vehicle)
+    assert(probes == 2 and walks == 1, 'stock wreck restoration source checks rejected the native producer')
+    e.ISWorldObjectContextMenu.transferIfNeeded = function() end
+    restoration.run(callback, f.player, vehicle)
+    assert(probes == 2 and walks == 2, 'changed helper must disable the observer and preserve native routing')
+end
 require = function() end
 local enabled = true
 PZSurvivorToolkit = {Settings = {actionQueue = function() return enabled end}}
@@ -22,7 +57,6 @@ ItemTag = {BLOW_TORCH = 'BLOW_TORCH', WELDING_MASK = 'WELDING_MASK'}
 Perks, Metabolics = {MetalWelding = 'MetalWelding', Mechanics = 'Mechanics'}, {HeavyWork = 'HeavyWork'}
 ZombRand, addXp = function() return 1 end, function() end
 ISLogSystem = {logAction = function() end}
-Vector3f = {new = function() return {} end}
 local function native(path) assert(loadfile(NativeActionRoot .. '/' .. path))() end
 local function nativeFunction(path, pattern)
     local source

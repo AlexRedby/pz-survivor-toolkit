@@ -3,7 +3,6 @@
 ## Build 42.23 compatibility
 
 - [ ] Investigate the Host setup timeout in `vehicle-fuel-restoration`. After `siphon-context-bag` and `siphon-context-bag-editor-off`, compare the server's `PREPARED` and client's `BASELINE_WAIT` for `take-all-bag`. Check whether disposing the previous items and equipping replacements in the same tick leaves the client with empty hands. Require both grips before starting the producer.
-- [ ] Review remaining world and vehicle menu checks for B42.23. Start with the old hashes `3294329449` and `1482031535` in the farming, construction and vehicle adapters. Confirm each producer and its return path with the corresponding source tests before updating its checks.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 

@@ -69,7 +69,7 @@ local function install()
     if not menu or not policy or not Toolkit.ActionQueueLifecycle or not Collect.supported() then return end
     local original, equip = menu.onGetCompost, menu.equip
     if not Proof.closure(original,'ISWorldObjectContextMenu.lua') or not Proof.closure(equip,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true) then return end
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true) then return end
     local function started(action)
         local t = tracked[action]
         if t and action == t.equip then

@@ -11,6 +11,8 @@ local function fixture(kind,client,options)
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
+            nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+            nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
             local path=NativeActionRoot..'/client/ISUI/ISWorldObjectContextMenu.lua'
             local file=assert(io.open(path));local source=file:read('*a'):gsub('\r','');file:close()
             for _,name in ipairs({'predicateNotBroken','predicateRemoveBarricade','predicateBlowTorch'}) do
@@ -62,7 +64,7 @@ local function fixture(kind,client,options)
     p.hasEquipped=function(self,name)return self.primary and self.primary:getType()==name end
     p.hasEquippedTag=function(self,tag)return self.primary and self.primary:hasTag(tag) end
     p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end}end
-    p.clearVariable=function()end
+    p.clearVariable=function()end;p.SetVariable=function()end;p.isTurning=function()return false end
     e.ISBuildMenu={cheat=false};e.Perks={Woodwork='Woodwork',Strength='Strength'}
     e.IsoFlagType={solidfloor='solidfloor',cutW='cutW',cutN='cutN'}
     e.IsoObjectChange={STATE='state',USES_EXTERNAL_WATER_SOURCE='external'}
@@ -90,6 +92,11 @@ local function fixture(kind,client,options)
     local addItem=f.inventory.AddItem
     f.inventory.AddItem=function(self,item)if item.item then return addItem(self,item)end;f.outputs=(f.outputs or 0)+1;return item end
     local square=f.origin
+    square.has=function()return false end
+    if options.unreachable then
+        square.canReachTo=function()return false end
+        e.AdjacentFreeTileFinder.Find=function()end
+    end
     local props={has=function()return false end,get=function()end}
     local sprite={getProperties=function()return props end,getName=function()return 'fixture_sprite'end}
     local object={class=kind=='plank' or kind=='metal' or kind=='bar' and 'BarricadeAble' or 'IsoObject',index=0,data={canBeWaterPiped=true},external=false}
@@ -205,6 +212,14 @@ local foreign=fixture('plumb',false,{foreign=true});drive(foreign)
 assert(foreign.tool.container==foreign.inventory,'foreign body acquired cleanup')
 local blocked=fixture('plank',false,{unreachable=true})
 assert(not blocked.body and not blocked.queue.current and blocked.tool.container==blocked.source,'failed approach borrowed a tool')
+-- The queue can defer walkAdj until the approach command runs.
+for _,editor in ipairs({false,true})do
+    local sink=fixture('plumb',false,{unreachable=true,editor=editor})
+    drive(sink)
+    assert(not sink.plumbWrites and #sink.effects==0 and sink.tool.container==sink.source
+        and sink.player.primary==sink.primary and sink.player.secondary==sink.secondary,
+        'failed approach borrowed a wrench or connected an unreachable sink')
+end
 local last=fixture('plank',false,{planks=1});drive(last)
 assert(not last.object:getBarricadeForCharacter() and last.tool.container==last.source,'final native plank lost tool cleanup')
 for _,client in ipairs({false,true})do

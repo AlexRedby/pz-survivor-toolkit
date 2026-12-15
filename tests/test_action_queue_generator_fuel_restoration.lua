@@ -1,4 +1,4 @@
--- Stock generator fuel producer/body with shared loan settlement. Java item,
+-- Stock generator and pump fuel producers with shared loan settlement. Java item,
 -- generator and Host synchronization are explicit state doubles; no game starts.
 if not NativeActionRoot then
     if TestCoverage then TestCoverage('source-contract','skipped','Generator restoration requires installed game Lua.') end
@@ -20,6 +20,11 @@ local function fixture(options)
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doAddFuelGenerator = function(')
             if not CleanUIInventoryContextMenuSource then
                 nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+            end
+            if options.pump then
+                nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.onTakeFuelNew = function(')
+                native('shared/TimedActions/ISTakeFuel.lua')
+                return
             end
             native('client/TimedActions/ISGeneratorInfoAction.lua')
             for _,name in ipairs({'ISPlugGenerator','ISActivateGenerator','ISFixGenerator','ISAddFuel','ISTakeGenerator'})do
@@ -64,6 +69,23 @@ local function fixture(options)
     object.getMaxFuel=function()return 100 end
     object.setFuel=function(self,value)self.fuel=value;f.fuelWrites=(f.fuelWrites or 0)+1 end
     object.sync=function()f.generatorSync=(f.generatorSync or 0)+1 end
+    f.options,f.can,f.fluid,f.object,f.primary,f.secondary=options,can,fluid,object,primary,secondary
+    if options.pump then
+        e.ZomboidGlobals={EquippedOrWornEncumbranceMultiplier=1}
+        e.sendItemStats=function()end
+        p.faceLocation=function()end
+        p.getFreeInventoryCapacity=function()return 100 end
+        p.hasFullInventory=function()return false end
+        object.class='IsoObject'
+        object.getPipedFuelAmount,object.setPipedFuelAmount=object.getFuel,object.setFuel
+        fluid.getFreeCapacity=function(self)return 10-self.amount end
+        fluid.getCapacity=function()return 10 end
+        fluid.addFluid=function(self,kind,value)assert(kind==e.Fluid.Petrol);self.amount=self.amount+value end
+        assert(e.require('PZSurvivorToolkit/ActionQueuePumpRestoration').install())
+        f.bodyType='ISTakeFuel'
+        e.ISWorldObjectContextMenu.onTakeFuelNew(nil,object,nil,can,0)
+        return f
+    end
     local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueGenerators.lua'
     local chunk=assert(loadfile(path));setfenv(chunk,e)
     local generators=chunk();generators.install()
@@ -82,7 +104,6 @@ local function fixture(options)
     end
     e.ISWorldObjectContextMenu.doAddFuelGenerator(nil,object,selection,nil,0)
     f.bodyType='ISAddFuel'
-    f.options,f.can,f.fluid,f.object,f.primary,f.secondary=options,can,fluid,object,primary,secondary
     return f
 end
 local function replaceCan(f,action)
@@ -133,10 +154,30 @@ local function step(f)
 end
 local function drive(f,body)
     for _=1,50 do
-        if not f.queue.current or body and f.queue.current.Type=='ISAddFuel'then return end
+        if not f.queue.current or body and f.queue.current.Type==f.bodyType then return end
         step(f)
     end
-    error('generator chain failed to settle: '..tostring(f.options.client)..'/'..tostring(f.options.editor)..'/'..tostring(f.options.empty)..' current='..tostring(f.queue.current and f.queue.current.Type))
+    error('fuel chain failed to settle: '..tostring(f.options.client)..'/'..tostring(f.options.editor)..'/'..tostring(f.options.empty)..' current='..tostring(f.queue.current and f.queue.current.Type))
+end
+-- Pay the whole dose in stock updateUse. PumpFuelSourceChecks covers the
+-- separate compiler correction for the residual dose at completion.
+for _,editor in ipairs({true,false})do
+    local f=fixture({pump=true,editor=editor,amount=0})
+    local book=f.book(2510,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f,true)
+    local body=assert(f.queue.current)
+    assert(body.Type=='ISTakeFuel' and body.unequip and f.player.secondary==f.can)
+    f.start(body)
+    body:updateUse(1)
+    f.dispatch(body,'perform')
+    for _,pending in ipairs(f.queue.queue) do
+        assert(pending.Type~='ISUnequipAction' or pending.item~=f.can,'duplicate pump release after grip restoration')
+    end
+    drive(f)
+    assert(f.object.fuel==10 and f.fluid.amount==10 and f.can.container==f.source
+        and f.player.primary==f.primary and f.player.secondary==f.secondary
+        and f.player.readItem==book and f.player.readCount==1,'pump lost its can, prior grips or independent reader')
 end
 for _,client in ipairs({false,true})do
 for _,editor in ipairs({false,true})do
@@ -279,5 +320,5 @@ for _,client in ipairs({false,true})do
         assert(explicit.item==choice,'explicit generator hand action retargeted')
     end
 end
-print('Generator fuel restoration passed: stock SP/Host producer, exact fuel/can payment, shared loan/grips, deferred dispatch and refusal.')
+print('Pump and generator fuel restoration passed: stock SP/Host producer, exact fuel/can payment, shared loan/grips, deferred dispatch and refusal.')
 if TestCoverage then TestCoverage('source-contract','passed')end

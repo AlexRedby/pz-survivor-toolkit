@@ -86,7 +86,7 @@ local function fixture(kind,client,options)
         o.setSpriteFromName=function(self,name)self.sprite=name;f.payments=(f.payments or 0)+1 end
         o.transmitModData=function()end;o.transmitUpdatedSpriteToClients=function()end
         o.getProperty=function()return 'bigRock'end;o.isStump=function()return kind=='stump'end
-        o.getProperties=function()return {has=function(_,tag)return tag==e.IsoFlagType.canBeRemoved end}end
+        o.hasProperty=function(_,tag)return tag==e.IsoFlagType.canBeRemoved end
         return o
     end
     local target,second=object(square),object(other)
