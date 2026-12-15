@@ -38,8 +38,8 @@ native('shared/TimedActions/ISBaseTimedAction.lua')
 native('client/TimedActions/ISTimedActionQueue.lua')
 native('client/TimedActions/ISQueueActionsAction.lua')
 native('client/ISUI/ISDisassembleMenu.lua')
-Events.OnDoTileBuilding2 = {Add = function() end}
-Events.OnDoTileBuilding3 = {Add = function() end}
+Events.OnDoTileBuilding_Keyboard = {Add = function() end}
+Events.OnDoTileBuilding_Joypad = {Add = function() end}
 Events.OnKeyPressed = {Add = function() end}
 Events.OnDestroyIsoThumpable = {Add = function() end}
 Events.RenderOpaqueObjectsInWorld = {Add = function() end}

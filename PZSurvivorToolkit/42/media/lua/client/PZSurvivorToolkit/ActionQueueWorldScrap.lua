@@ -397,10 +397,10 @@ local function prepare(actor,target,callback,mode)
     end
     if moveableSources and not qualified then
         for _,entry in ipairs({
-            {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',1676857762},
+            {'media/lua/shared/Moveables/ISMoveableSpriteProps.lua',2021436551},
             {'media/lua/client/ISUI/ISDisassembleMenu.lua',919274412},
             {'media/lua/server/BuildingObjects/ISMoveableCursor.lua',2552706421},
-            {'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449},
+            {'media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046},
         }) do if not Proof.matches(entry[1],entry[2],nil,true) then return end end
         qualified=true
     end
@@ -502,7 +502,7 @@ local function native(action,episode,continuingFuel,replacement)
             or (episode.batch and action.otherItems~=episode.batch.list)
             or (not episode.batch and action.otherItems and #action.otherItems>0)
             or getmetatable(action)~=target.binding.class or action.Type~=target.binding.class.Type
-            or (target.binding.take and not target.binding.context and not episode.hose) or not target.binding.current()
+            or (target.binding.take and not episode.hose) or not target.binding.current()
             or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
         for _,key in ipairs(target.binding.methods) do
             local expected=key=='runAgain' and episode.body==action and episode.continuation or target.binding.class[key]
@@ -794,7 +794,7 @@ local function observe(action)
         local item=action.item
         local fullType=item and item:getFullType()
         local binding=episode.target.binding
-        local hose=binding.take and not binding.context and fullType=='Base.RubberHose' and item:hasTag(ItemTag.SIPHON_GAS)
+        local hose=binding.take and fullType=='Base.RubberHose' and item:hasTag(ItemTag.SIPHON_GAS)
         local primary=not binding.take or hose==true
         if hose then
             if not episode.can or (episode.hose and episode.hose~=item) then episode.invalid=true;return end
@@ -1051,7 +1051,33 @@ local function observe(action)
         action.ignoreAction=true
     end
 end
+-- B42.23 appends native releases after our cleanup. A second release can
+-- clear a can we just restored to its original hand. Only absorb the exact
+-- release of a grip already covered by a live, queued restoration.
+local function redundantSiphonRelease(action)
+    local body=Toolkit.ActionQueueLifecycle.current(action.character)
+    local episode=body and body[bodyMarker]
+    if not episode or episode.mode~='refuel' or episode.body~=body or not episode.target.binding.take
+        or episode.invalid or episode.stopped or action.reason or action.maxTimeInit~=50
+        or not live(episode) or not native(body,episode,true) or not native(action,episode) then return false end
+    local primary=action.item==episode.hose
+    if primary then
+        if not body.unequipPrimary then return false end
+    elseif not body.unequipSecondary or action.item~=body.item then return false end
+    local owner=primary and episode.restorationOwner or episode
+    if not owner.cleanup or owner.queue:indexOf(owner.cleanup)<2 or owner.invalid or owner.stopped
+        or hand(owner.actor,primary)~=action.item then return false end
+    for _,member in ipairs(owner.equipment) do
+        if member.prepared and member.primary==primary and rootItem(owner,member.item)==action.item
+            and Toolkit.ActionQueueSettlement.earned(member.handle) then return true end
+    end
+    return false
+end
 function Scrap.observeNative(action)
+    if not active and action.Type=='ISUnequipAction' then
+        local ok,redundant=pcall(redundantSiphonRelease,action)
+        if ok and redundant then action.ignoreAction=true;return end
+    end
     if wearScope then pcall(qualifyWear,action) end
     if not active then return end
     local ok=pcall(observe,action)
@@ -1590,7 +1616,7 @@ local function finish(episode)
             local _,added=ISTimedActionQueue.addAfter(body,parent)
             if added and head and head._isAddingActions then head._numAddedActions=head._numAddedActions+1 end
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
-        if episode.deviceFuelBatch and queue:indexOf(parent)>0 then episode.cleanup=parent end
+        if (episode.deviceFuelBatch or episode.mode=='refuel') and queue:indexOf(parent)>0 then episode.cleanup=parent end
         if episode.mode=='firearm' and queue:indexOf(parent)>0 then
             episode.cleanup=parent
             if episode.firearmGrip then parent[firearmCleanup]=episode end
@@ -1938,7 +1964,7 @@ local function installVehicleTool(mode,method,file,line,menuHash,actionHash,serv
         or not Proof.matches('media/lua/client/Vehicles/ISUI/'..file,menuHash,'VehicleRepairOverhaul',true)
         or not Proof.matches('media/lua/shared/TimedActions/'..bodyFile,actionHash,'VehicleRepairOverhaul',true)
         or not Proof.matches('media/lua/server/'..serverFile,serverHash,'VehicleRepairOverhaul',true)
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true) then return end
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true) then return end
     local methods={'new','isValid','waitToStart','start','update','stop','perform'}
     for _,key in ipairs(methods) do if not Proof.closure(class[key],bodyFile) then return end end
     local watch=Proof.captureBindings({{owner=_G,keys={'ISVehicleMechanics',spec.body,'ISVehiclePartMenu'}},
@@ -1993,7 +2019,7 @@ bindFuelContinuation=function(episode,body)
         local target={object=body.vehicle,part=body.part,square=episode.target.square,item=item,binding=episode.target.binding}
         local child={actor=episode.actor,root=episode.root,queue=queue,target=target,source=episode.source,
             mode='refuel',batch=batch,restorationOwner=episode.restorationOwner or episode,
-            previous=body,can=item,loans={},equipment={},handles={},seen={[body]=true}}
+            previous=body,can=item,hose=episode.hose,loans={},equipment={},handles={},seen={[body]=true}}
         return runEpisode(child,original,self,item)
     end
     episode.continuation=continueFuel
@@ -2064,7 +2090,7 @@ local function installCut(mode,operation,menuKey,className,checksum,methods,targ
     if cutBindings[className] or not menu or not class then return end
     local callback,file=menu[menuKey],className..'.lua'
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.matches('media/lua/shared/TimedActions/'..file,checksum,nil,true)
         or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua') then return end
     for _,key in ipairs(methods) do if not Proof.closure(class[key],file) then return end end
@@ -2152,7 +2178,7 @@ function Scrap.installAshes()
     local callback=menu.onClearAshes
     if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
         or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua')
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.matches('media/lua/shared/TimedActions/ISClearAshes.lua',2904558265,nil,true) then return end
     local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
     for _,name in ipairs(methods) do if not Proof.closure(class[name],'ISClearAshes.lua') then return end end
@@ -2257,9 +2283,9 @@ function Scrap.installCleaning()
     if cleaningBindings.ISCleanBlood and cleaningBindings.ISCleanGraffiti then return end
     -- Qualify the shared producers once per installation attempt, outside UI
     -- redraws and native action execution.
-    local sources={world=Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true),
-        inventory=Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',1708080922)
-            or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3980587789)}
+    local sources={world=Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true),
+        inventory=Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
+            or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',2508918337)}
     installClean('cleanBlood','doCleanBlood','ISCleanBlood',3583094537,sources)
     installClean('cleanGraffiti','doCleanGraffiti','ISCleanGraffiti',200950493,sources)
 end
@@ -2275,7 +2301,7 @@ function Scrap.installGround()
     local callback=cursor.create
     if not Proof.matches('media/lua/server/BuildingObjects/ISShovelGroundCursor.lua',3688313730,nil,true)
         or not Proof.matches('media/lua/shared/BuildingObjects/TimedActions/ISShovelGround.lua',3322193552,nil,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua') then return end
     local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration','shovelGround'}
     local cursorMethods={'create','getDirtGravelSand','getEmptyItem','GetDirtGravelSand','GetEmptyItem','GetEmptyItemCounts'}
@@ -2341,18 +2367,21 @@ function Scrap.bindRefuel(callback,context,take)
     for _,name in ipairs(methods) do
         if not Proof.closure(class[name],classFile) then return callback end
     end
+    local menuKeys={'toPlayerInventory',take and 'getGasCanNotFull' or 'getGasCanNotEmpty'}
+    -- The B42.23 context menu delegates to the already installed radial entry.
+    if take and context then menuKeys[3]='onTakeGasoline' end
     local current=Proof.captureBindings({{owner=_G,keys={'ISVehiclePartMenu',className,'ISInventoryPaneContextMenu'}},
-        {owner=menu,keys={'toPlayerInventory',take and 'getGasCanNotFull' or 'getGasCanNotEmpty'}},{owner=class,keys=methods},
+        {owner=menu,keys=menuKeys},{owner=class,keys=methods},
         {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
     if not current then return callback end
-    local binding={class=class,methods=methods,callback=callback,current=current,take=take,context=context}
+    local binding={class=class,methods=methods,callback=callback,current=current,take=take}
     return function(first,part,list,item,playerNum)
         local actor=context and getSpecificPlayer(playerNum) or first
         if active or not actor or not enabled(actor) or not part or actor:getVehicle()
             or context and not item and (not list or #list<2) then return callback(first,part,list,item,playerNum) end
         if fuelSourcesVerified[className]==nil then
-            fuelSourcesVerified[className]=Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true)
-                and Proof.matches('media/lua/shared/Vehicles/TimedActions/'..classFile,take and 2244809750 or 1714556416,nil,true)
+            fuelSourcesVerified[className]=Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true)
+                and Proof.matches('media/lua/shared/Vehicles/TimedActions/'..classFile,take and 2857617933 or 1714556416,nil,true)
         end
         if not fuelSourcesVerified[className] then return callback(first,part,list,item,playerNum) end
         local vehicle=part:getVehicle()

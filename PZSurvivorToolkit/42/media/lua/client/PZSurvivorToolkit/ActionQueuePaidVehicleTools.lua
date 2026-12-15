@@ -101,8 +101,8 @@ local function install(mode,owner,key,class,mod,menuFile,line,menuHash,bodyHash,
         or not Proof.matches('media/lua/client/Vehicles/ISUI/'..menuFile,menuHash,mod,true)
         or not Proof.matches('media/lua/shared/TimedActions/'..bodyFile,bodyHash,mod,true)
         or not Proof.matches('media/lua/server/'..serverFile,serverHash,mod,true)
-        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',3294329449,nil,true)
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',1482031535,nil,true) then return end
+        or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
+        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true) then return end
     local methods={'new','isValid','start','update','stop','perform'}
     if mode=='heaterRepair' then methods[#methods+1]='waitToStart' end
     if mode=='vehicleSalvage' then methods[#methods+1]='checkAddItem' end

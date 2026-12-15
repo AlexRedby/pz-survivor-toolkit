@@ -2,19 +2,16 @@
 
 ## Build 42.23 compatibility
 
-- [ ] Review remaining B42.22 inventory menu signatures and callback lines in the dye, fishing, equipment upgrade, reload, generator and world interaction adapters before restoring each feature on B42.23.
-- [ ] Review the remaining B42.22 class checks in `QueueLeafTransferFacts`. Verify the container and tile reads on 42.23 with `QueueLeafTransferFactsChecks` before using this optimization again.
+- [ ] Investigate the Host setup timeout in `vehicle-fuel-restoration`. After `siphon-context-bag` and `siphon-context-bag-editor-off`, compare the server's `PREPARED` and client's `BASELINE_WAIT` for `take-all-bag`. Check whether disposing the previous items and equipping replacements in the same tick leaves the client with empty hands. Require both grips before starting the producer.
+- [ ] Review remaining world and vehicle menu checks for B42.23. Start with the old hashes `3294329449` and `1482031535` in the farming, construction and vehicle adapters. Confirm each producer and its return path with the corresponding source tests before updating its checks.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
-- [ ] Verify automatic equipment returns after siphoning with 42.23's new native unequip steps. Review the refuel source checks in `ActionQueueWorldScrap.lua` before enabling restoration for the updated menu.
 
 ## Queue migration
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
 
 # Next queue deliveries
-
-- [ ] Restore the B42.23 world tool bindings for chopping and related returns. Verify the borrowed tool, original grips and independent queue tail in `test_action_queue_world_scrap_restoration` with stock and CleanUI menus.
 
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one non-depleting donor. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.

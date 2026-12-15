@@ -53,6 +53,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.144
+
+- Restore queue support for dyeing, fishing, equipment upgrades, reloads and generators with the B42.23 inventory menus and CleanUI.
+- Restore borrowed tools and prior grips after chopping, clearing vegetation, cleaning, repairing and dismantling.
+- Return the hose and fuel cans after siphoning through either vehicle menu. Prevent a second unequip from clearing a restored hand.
+
 ### 0.2.143
 
 - Restore feeding an animal held through a Host save and reload. The owner checks the same animal in both hands against the server on entry. Requires Toolkit Java Patches 0.2.39 on the client.
@@ -2359,6 +2365,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.40
+
+- Re-enable the fast inventory transfer checks for verified containers and tiles on B42.23.0. The game still decides whether each transfer can proceed.
 
 ### 0.2.39
 

@@ -10,6 +10,16 @@ def close(left, right):
     return abs(left - right) < 0.0001
 
 
+def check_hose_preparation(seed, evidence):
+    actions = [row for row in evidence['actions'] if row['itemId'] == seed['hoseId']]
+    pickups = [row for row in actions if row['type'] == 'ISInventoryTransferAction'
+               and row['source'] == 'bag' and row['destination'] == 'root']
+    equips = [row for row in actions if row['type'] == 'ISEquipWeaponAction']
+    if len(pickups) != 1 or len(equips) != 1 or not equips[0]['primary']:
+        return ['Expected one native hose pickup and one primary equip for siphoning']
+    return []
+
+
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
@@ -51,14 +61,14 @@ def check_case(seed, authority, evidence, kind):
             r['phase'] == 'complete' and r['succeeded'] for r in evidence['boundaries'])):
         issues.append('Native SP fuel completion absent')
     body = evidence['body']
-    body_primary = seed['hoseId'] if siphon and menu == 'radial' else seed['oldPrimaryId'] if siphon else seed['canId']
+    body_primary = seed['hoseId'] if siphon else seed['canId']
     if (body['itemId'] != seed['canId'] or body['vehicleId'] != seed['vehicleId'] or body['part'] != seed['part']
             or body['source'] != 'root' or body['primary'] != body_primary
             or not all(close(body[key], value) for key, value in dict(tankStart=tank_start, tankTarget=tank_target, itemStart=item_start, itemTarget=item_target).items())):
         issues.append('Native fuel body used wrong item, target or baseline')
     if siphon and (body['type'] != 'ISTakeGasolineFromVehicle' or body['secondary'] != seed['canId']
                    or body['hoseId'] != seed['hoseId'] or body['hoseTagged'] is not True
-                   or body['hoseSource'] != ('root' if menu == 'radial' else 'bag')):
+                   or body['hoseSource'] != 'root'):
         issues.append('Native siphon body used wrong secondary can or hose preparation')
     initial = {r['id']: r for r in before['items']}
     final = {r['id']: r for r in after['items']}
@@ -103,13 +113,7 @@ def check_case(seed, authority, evidence, kind):
     if equips and (body['secondary'] if siphon else body['primary']) != seed['canId']:
         issues.append('Observed native can equip did not apply before real fuel use')
     if siphon:
-        hose_pickups = [r for r in evidence['actions'] if r['type'] == 'ISInventoryTransferAction'
-                        and r['itemId'] == seed['hoseId'] and r['source'] == 'bag' and r['destination'] == 'root']
-        hose_equips = [r for r in evidence['actions'] if r['type'] == 'ISEquipWeaponAction' and r['itemId'] == seed['hoseId']]
-        if len(hose_pickups) != (1 if menu == 'radial' else 0):
-            issues.append('Siphon hose pickup differs from the actual menu contract')
-        if menu == 'context' and hose_equips:
-            issues.append('Context siphon introduced a non-native hose equip')
+        issues.extend(check_hose_preparation(seed, evidence))
     return issues
 
 
@@ -567,13 +571,13 @@ def check_batch_case(seed, authority, evidence, kind):
             if (body['type'] != ('ISTakeGasolineFromVehicle' if take else 'ISAddGasolineToVehicle')
                     or body['vehicleId'] != seed['vehicleId'] or body['part'] != seed['part']
                     or body['source'] != 'root' or body['duration'] <= 1
-                    or body['primary'] != (seed['oldPrimaryId'] if take else cans[n])
+                    or body['primary'] != (seed['hoseId'] if take else cans[n])
                     or body['secondary'] != (cans[n] if take else seed['oldSecondaryId'])
                     or not all(close(body[k], value) for k, value in
                                dict(tankStart=tank, tankTarget=target, itemStart=item_starts[n], itemTarget=item_targets[n]).items())):
                 issues.append('Batch continuation body used stale baseline, wrong target, can or hands')
-            if take and (body['hoseId'] != seed['hoseId'] or body['hoseSource'] != 'bag' or body['hoseTagged'] is not True):
-                issues.append('Context Take All moved or replaced the native hose')
+            if take and (body['hoseId'] != seed['hoseId'] or body['hoseSource'] != 'root' or body['hoseTagged'] is not True):
+                issues.append('Context Take All lost or replaced the native hose')
             tank = target
     grip = (seed['oldPrimaryId'], seed['oldSecondaryId'])
     tail = evidence['tailStart']
@@ -594,9 +598,8 @@ def check_batch_case(seed, authority, evidence, kind):
         if kind == 'sp' and not any(row['phase'] == 'complete' and row['succeeded']
                                     and row['itemId'] == can_id for row in evidence['boundaries']):
             issues.append('Native SP batch can completion absent')
-    if take and any(row['itemId'] == seed['hoseId'] and row['type'] in ('ISInventoryTransferAction', 'ISEquipWeaponAction')
-                    for row in evidence['actions']):
-        issues.append('Context Take All introduced non-native hose preparation')
+    if take:
+        issues.extend(check_hose_preparation(seed, evidence))
     return issues
 
 

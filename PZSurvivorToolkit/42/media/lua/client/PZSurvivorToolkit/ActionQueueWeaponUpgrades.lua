@@ -12,8 +12,8 @@ local menuFile = 'ISInventoryPaneContextMenu.lua'
 local menuPath = 'media/lua/client/ISUI/' .. menuFile
 local registrations = {}
 local profiles = {
-    {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3772, 4308},
-    {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3763, 4299},
+    {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3791, 4331},
+    {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3782, 4322},
 }
 
 local function ref(item)
@@ -284,8 +284,8 @@ function Upgrades.install()
     if not Toolkit.ActionQueueRestoration.prepareOwnHandIntent() then return end
     local menu=ISInventoryPaneContextMenu
     local role
-    if Proof.matches(menuPath,3980587789) then role=4
-    elseif Proof.matches(menuPath,1708080922) then role=5 end
+    if Proof.matches(menuPath,2508918337) then role=4
+    elseif Proof.matches(menuPath,3617806727) then role=5 end
     if not role or not Proof.closure(menu.equipWeapon,menuFile) or not Proof.closure(menu.transferIfNeeded,menuFile) then return end
     for _,profile in ipairs(profiles) do bind(menu,profile,role) end
 end

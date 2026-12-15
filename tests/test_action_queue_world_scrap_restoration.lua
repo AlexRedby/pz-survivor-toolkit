@@ -1421,7 +1421,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         end
         assert(vehicle.transmits==((f.client or take)and #expected or #expected*2),'native All repeated its paid body or suppressed native fuel synchronization')
         assert(p.primary==primary and p.secondary==secondary,'native All changed the exact original grips')
-        if take then assert(hose.container==hoseOrigin,'context Take All unexpectedly borrowed the hose')end
+        if take then assert(hose.container==hoseOrigin,'context Take All failed to return the hose')end
         assert(q.current==tail and p:getWornItems():contains(f.bag),'native All lost the independent reader or worn bag')
         assert((editor and #selected==(third and 4 or 2))or(not editor and #selected==0),'All selector changed its established list ownership')
         drive(f)
@@ -1476,7 +1476,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         for _,action in ipairs(q.queue)do
             if action.Type=='ISInventoryTransferAction'and action.item==hose and action.destContainer==f.inventory then hosePickups=hosePickups+1 end
         end
-        assert(hosePickups==((not context and hoseOrigin==f.source)and 1 or 0),'siphon borrowed an unneeded hose or duplicated its pickup')
+        assert(hosePickups==((hoseOrigin==f.source)and 1 or 0),'siphon borrowed an unneeded hose or duplicated its pickup')
     end
     local book=f.book(984,f.inventory)
     e.ISInventoryPaneContextMenu.readItem(book,0)
@@ -1493,11 +1493,9 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     end
     assert(q.current==body and can.container==f.inventory,'fuel began before the exact native pickup')
     if take then
-        local expectedPrimary=hose
-        if context then expectedPrimary=primary~=can and primary or nil end
-        assert(p.secondary==can and p.primary==expectedPrimary,
+        assert(p.secondary==can and p.primary==hose,
             'native siphon preparation used the wrong exact hands')
-        assert(hose.container==(context and hoseOrigin or f.inventory),'context siphon unexpectedly borrowed its hose')
+        assert(hose.container==f.inventory,'siphon lost its hose before the native action')
     else assert(p.primary==can,'fuel began before the exact native equip')end
     assert(part.amount==start and fluid.amount==initial,'preparation spent fuel before the native body')
     local rejectedFullCan=0
@@ -1511,7 +1509,29 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         end
         assert(f.source:hasRoomFor(p,can),'empty can did not fit before native filling')
     end
-    f.start(body);f.dispatch(body,'perform')
+    f.start(body)
+    if take and siphon.disableRestoration then
+        e.PZSurvivorToolkit.Settings.automaticRestoration=function()return false end
+    end
+    f.dispatch(body,'perform')
+    if take and siphon.disableRestoration then
+        local releases={}
+        for _,action in ipairs(q.queue) do
+            if action.Type=='ISUnequipAction' then releases[#releases+1]=action.item end
+        end
+        assert(#releases==2 and releases[1]==can and releases[2]==hose,
+            'disabled restoration intercepted native siphon releases')
+        drive(f)
+        assert(not p.primary and not p.secondary and can.container==f.inventory and hose.container==f.inventory
+            and p.readItem==book and p.readCount==1,'disabled restoration changed the native outcome')
+        return
+    end
+    if take then
+        for _,queuedAction in ipairs(q.queue) do
+            assert(queuedAction.Type~='ISUnequipAction' or queuedAction.item~=can and queuedAction.item~=hose,
+                'native release would run after automatic siphon restoration')
+        end
+    end
     drive(f,tail,take and siphon.refuseFullCan)
     local paid=partial and 3 or capacity
     assert(part.amount==start+(take and -paid or paid) and fluid.amount==initial+(take and paid or -paid) and can.synced and vehicle.transmits==1,
@@ -1526,7 +1546,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         for _,effect in ipairs(f.effects)do
             if effect.item==can then canMoves=canMoves+1 elseif effect.item==hose then hoseMoves=hoseMoves+1 end
         end
-        assert(canMoves==1 and hoseMoves==(context and 0 or 2),'refused can replayed a transfer or blocked the independent hose return')
+        assert(canMoves==1 and hoseMoves==2,'refused can replayed a transfer or blocked the independent hose return')
     else assert(can.container==canOrigin,'earned fuel can did not return to its exact origin')end
     if take then assert(hose.container==hoseOrigin,'siphon returned an unborrowed hose or lost its exact origin')end
     assert(p:getWornItems():contains(f.bag)and q.current==tail,'fuel cleanup displaced the bag or lost independent reading')
@@ -1546,8 +1566,7 @@ for _,editor in ipairs({true,false})do
     end
 end
 refuel(true,false,false,nil,nil,true)
--- Radial siphoning equips a can in secondary and a hose in primary. The stock
--- context callback equips only the can; its unrelated hose must remain put.
+-- Both B42.23 menus equip the can in secondary and a hose in primary.
 for _,editor in ipairs({true,false})do
     for _,context in ipairs({true,false})do
         for _,scenario in ipairs({
@@ -1565,6 +1584,7 @@ for _,editor in ipairs({true,false})do
         refuel(editor,context,false,nil,nil,nil,{name='full-can-origin-refused',refuseFullCan=true})
     end
 end
+refuel(true,true,false,nil,nil,nil,{name='native-cleanup',disableRestoration=true})
 -- All menus hand their ordered private list to unchanged native nextItem /
 -- runAgain. Include an originally held later can and a partial second payment.
 for _,editor in ipairs({true,false})do

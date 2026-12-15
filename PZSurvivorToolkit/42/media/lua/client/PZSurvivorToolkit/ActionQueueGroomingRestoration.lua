@@ -156,8 +156,8 @@ local function installDye()
     local callback = Proof.own(menu, 'onDyeHair')
     if not Proof.closure(callback, 'ISInventoryPaneContextMenu.lua') then return end
     local line = getFirstLineOfClosure(callback)
-    if not (line == 2532 and Proof.matches(dyeMenuSource, 3980587789)
-        or line == 2931 and Proof.matches(dyeMenuSource, 1708080922)) then return end
+    if not (line == 2551 and Proof.matches(dyeMenuSource, 2508918337)
+        or line == 2954 and Proof.matches(dyeMenuSource, 3617806727)) then return end
     local wrapper = function(...) return dye(callback, ...) end
     menu.onDyeHair = wrapper
     dyeBinding = bind(menu, 'onDyeHair', callback, wrapper, ISDyeHair, 'ISDyeHair', 1341745692)

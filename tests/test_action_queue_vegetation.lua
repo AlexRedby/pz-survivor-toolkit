@@ -33,8 +33,8 @@ local enabled, install, stopped, drag = true, nil, 0, nil
 PZSurvivorToolkit = {Settings = {actionQueue = function() return enabled end}}
 local noop = function() end
 local event = {Add = noop}
-Events = {OnTick = event, OnServerCommand = event, OnDoTileBuilding2 = event,
-    OnDoTileBuilding3 = event, OnKeyPressed = event, OnDestroyIsoThumpable = event,
+Events = {OnTick = event, OnServerCommand = event, OnDoTileBuilding_Keyboard = event,
+    OnDoTileBuilding_Joypad = event, OnKeyPressed = event, OnDestroyIsoThumpable = event,
     RenderOpaqueObjectsInWorld = event, OnGameStart = {Add = function(callback) install = callback end}}
 for _, name in ipairs({'ClimbState', 'ClimbDownState', 'ForceOpenState', 'ClimbThroughWindowState','ClimbOverFenceState','ClimbOverWallState',
     'ClimbSheetRopeState','ClimbDownSheetRopeState','CloseWindowState','OpenWindowState'}) do

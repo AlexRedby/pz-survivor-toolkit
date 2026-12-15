@@ -9,7 +9,7 @@ end
 local base = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/'
 local overlaySource = read(base .. 'PZSurvivorToolkit/ActionQueueGeneratorOverlay.lua')
 local compatSource = read(base .. 'PZSurvivorToolkit/ActionQueueCompat.lua')
-local bgiPath = NativeWishlistWorkshopRoot .. '/3576056135/mods/Better Generator Info/42.20/media/lua/client/BGI/BGI_PowerRange.lua'
+local bgiPath = NativeWishlistWorkshopRoot .. '/3576056135/mods/Better Generator Info/42.23/media/lua/client/BGI/BGI_PowerRange.lua'
 local bgiSource = read(bgiPath)
 local function run(source, path, env)
     local callback = assert(loadstring(source, '@' .. path)); setfenv(callback, env); return callback()

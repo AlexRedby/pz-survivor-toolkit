@@ -12,11 +12,11 @@ local FirearmReturn = {}
 local menuFile = 'ISInventoryPaneContextMenu.lua'
 local actionsPath = 'media/lua/shared/TimedActions/'
 local profiles = {
-    {'onEjectMagazine', 'ISEjectMagazine', 3525914294, 1933, 2306},
-    {'onInsertMagazine', 'ISInsertMagazine', 1801592168, 1948, 2321},
-    {'onRackGun', 'ISRackFirearm', 3852187013, 1954, 2327},
-    {'onLoadBulletsIntoFirearm', 'ISReloadWeaponAction', 2545572102, 1959, 2332},
-    {'onUnloadBulletsFromFirearm', 'ISUnloadBulletsFromFirearm', 909678158, 1966, 2339},
+    {'onEjectMagazine', 'ISEjectMagazine', 3525914294, 1937, 2311},
+    {'onInsertMagazine', 'ISInsertMagazine', 1801592168, 1952, 2326},
+    {'onRackGun', 'ISRackFirearm', 3852187013, 1958, 2332},
+    {'onLoadBulletsIntoFirearm', 'ISReloadWeaponAction', 1423851546, 1963, 2337},
+    {'onUnloadBulletsFromFirearm', 'ISUnloadBulletsFromFirearm', 909678158, 1970, 2344},
 }
 local registrations = {}
 local sources = {}
@@ -177,8 +177,8 @@ function FirearmReturn.install()
     local menu=ISInventoryPaneContextMenu
     local menuPath='media/lua/client/ISUI/'..menuFile
     local role
-    if Proof.matches(menuPath,3980587789) then role=4
-    elseif Proof.matches(menuPath,1708080922) then role=5 end
+    if Proof.matches(menuPath,2508918337) then role=4
+    elseif Proof.matches(menuPath,3617806727) then role=5 end
     if not role or not Proof.closure(menu.equipWeapon,menuFile) or not Proof.closure(menu.transferIfNeeded,menuFile)
         or not Proof.closure(menu.transferBullets,menuFile) then return end
     for _,profile in ipairs(profiles) do bind(menu,profile,role) end

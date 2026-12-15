@@ -467,8 +467,9 @@ for _,name in ipairs({'ISPlugGenerator','ISActivateGenerator','ISFixGenerator','
     native('shared/TimedActions/'..name..'.lua')
 end
 native('client/TimedActions/ISGeneratorInfoAction.lua')
-local bgiSource=NativeBGIPowerRangeSource or (NativeWishlistWorkshopRoot and readText(NativeWishlistWorkshopRoot
-    .. '/3576056135/mods/Better Generator Info/42.20/media/lua/client/BGI/BGI_PowerRange.lua'))
+local bgiPath=NativeWishlistWorkshopRoot and NativeWishlistWorkshopRoot
+    .. '/3576056135/mods/Better Generator Info/42.23/media/lua/client/BGI/BGI_PowerRange.lua'
+local bgiSource=NativeBGIPowerRangeSource or (bgiPath and readText(bgiPath))
 if bgiSource then
     local begin=assert(bgiSource:find('-- Track only the generator explicitly requested for activation.',1,true))
     local ending=assert(bgiSource:find('-- [BGI] Expose internal helpers',begin,true))
@@ -535,8 +536,7 @@ if bgiSource then
     end
     getGameFilesInput = function(path)
         if path~='media/lua/client/BGI/BGI_PowerRange.lua' then return beforeGameInput(path) end
-        return reader(NativeReadRawText and NativeWishlistWorkshopRoot and readText(NativeWishlistWorkshopRoot
-            .. '/3576056135/mods/Better Generator Info/42.20/media/lua/client/BGI/BGI_PowerRange.lua',true) or bgiSource)
+        return reader(NativeReadRawText and bgiPath and readText(bgiPath,true) or bgiSource)
     end
     Events.LoadGridsquare, Events.OnObjectAboutToBeRemoved = {Add=function() end}, {Add=function() end}
     ISGeneratorInfoWindow={}

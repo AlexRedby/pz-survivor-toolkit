@@ -3,6 +3,7 @@ local function read(path)
  if NativeReadText then return NativeReadText(path):gsub('\r','')end
  local file=assert(io.open(path));local text=file:read('*a');file:close();return text:gsub('\r','')
 end
+toolkitLuaMetatableMatches=assert(loadfile(ProjectRoot..'/tests/support/source_binding.lua'))()
 local loaded={}
 local Proof,SupplyUse
 require=function(name)
@@ -198,4 +199,30 @@ assert(not family.ISCutHair(constructed)and not family.ISTrimBeard(ISTrimBeard:n
  and not family.ISDyeHair(ISDyeHair:new(player,tool,false)),'modified base constructor retained reviewed waiting capabilities')
 ISBaseTimedAction.new=baseNew
 print('PASS dynamic native base-constructor provenance rejects already-mutated grooming bodies')
+
+-- The dye action can still be valid when the inventory producer has drifted.
+-- Preserve the first executable line when loading the stock callback.
+local menuPath='media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
+local source=read(NativeActionRoot..'/'..menuPath:gsub('^media/lua/',''))
+local first=assert(source:find('ISInventoryPaneContextMenu.onDyeHair = function(',1,true))
+local last=assert(source:find('\nend',first,true))
+local _,lines=source:sub(1,first-1):gsub('\n','\n')
+ISInventoryPaneContextMenu={}
+assert(loadstring(string.rep('\n',lines)..source:sub(first,last+3),'@'..menuPath))()
+local original=ISInventoryPaneContextMenu.onDyeHair
+getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)
+ local line
+ for n in pairs(debug.getinfo(callback,'L').activelines)do if not line or n<line then line=n end end
+ return line
+end
+local install
+Events={OnGameStart={Add=function(callback)install=callback end}}
+PZSurvivorToolkit={}
+assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueGroomingRestoration.lua'))()
+altered=menuPath
+install()
+assert(ISInventoryPaneContextMenu.onDyeHair==original,'changed dye producer gained restoration')
+altered=nil
+install()
+assert(ISInventoryPaneContextMenu.onDyeHair~=original,'stock dye producer lost restoration')
 if TestCoverage then TestCoverage('source-contract','passed')end
