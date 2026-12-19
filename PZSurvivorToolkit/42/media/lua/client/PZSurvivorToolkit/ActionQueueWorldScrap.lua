@@ -3,6 +3,8 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local GroundSacks = require 'PZSurvivorToolkit/GroundSackResults'
+local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
+local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
 local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
@@ -1867,64 +1869,22 @@ function Scrap.deviceFuel(callback,actor,target,binding,...)
     return runBoundTool('deviceFuel',source,callback,actor,target,binding,...)
 end
 
--- Keep the menu's exact selection. The stock singleton creates each body
--- after the preceding can's native payment and borrowed equipment have settled.
+local function fuelSettled(episode)
+    return live(episode) and successful(episode)
+end
+
 function Scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,items,item,player)
     local source=deviceFuelSource(binding)
-    local eligible=binding.batchEligible
-    local ops,policy=Toolkit.ActionQueueOperations,Toolkit.ActionQueuePolicy
-    if not source or not Proof.closure(eligible,source) or not binding.current()
-        or not ops.commandConstructionTrusted() then return callback(worldobjects,object,items,item,player) end
-    local selected,ids={},{}
-    local root,square=actor:getInventory(),object:getSquare()
-    for _,can in ipairs(items) do
-        local container=can:getContainer()
-        local saved=ref(can)
-        if not container or not policy.isCarriedContainer(container,actor) or ids[saved.id] then
-            return callback(worldobjects,object,items,item,player)
-        end
-        ids[saved.id]=true
-        selected[#selected+1]={can=saved,source=container}
+    local batch=source and captureFuelBatch(source,actor,object,items,binding,player)
+    if not batch then return callback(worldobjects,object,items,item,player) end
+    local function runCan(target,owner)
+        local episode=boundToolEpisode('deviceFuel',source,callback,actor,target,binding)
+        if not episode then return end
+        episode.deviceFuelBatch,episode.restorationOwner=true,owner
+        runEpisode(episode,callback,worldobjects,object,nil,target.can,player)
+        if episode.cleanup then return episode end
     end
-    local queue=ISTimedActionQueue.getTimedActionQueue(actor)
-    if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(queue) end
-    local batch,index,previous={},0,nil
-    local advance
-    local function stage()
-        local action
-        action=ops.command(actor,function()
-            if queue.current~=action or queue.queue[1]~=action or not ops.isCommand(action)
-                or action.toolkitQueueOperation.toolkitCancelled or actor:isDead() or actor:isAsleep()
-                or getSpecificPlayer(player)~=actor or actor:getInventory()~=root or not enabled(actor)
-                or not binding.current() or object:getObjectIndex()<0 or object:getSquare()~=square
-                or previous and (not live(previous) or not successful(previous)) then return end
-            advance()
-        end,{}, {fields={toolkitWorldTarget=object,toolkitWorldOperation='device',
-            toolkitActionLabel=getText(binding.body=='ISTakeFuel' and 'ContextMenu_FillAll' or 'ContextMenu_AddAll')}})
-        ISTimedActionQueue.add(action)
-    end
-    advance=function()
-        while index<#selected do
-            index=index+1
-            local saved=selected[index]
-            local can=saved.source:getItemById(saved.can.id)
-            if same(can,saved.can) and (isClient() or can==saved.can.item) and can:getContainer()==saved.source
-                and policy.isCarriedContainer(saved.source,actor) and eligible(actor,object,can) then
-                local target={actor=actor,object=object,square=square,root=root,can=can,id=saved.can.id,
-                    kind=saved.can.kind,source=saved.source,fluid=can:getFluidContainer()}
-                local episode=boundToolEpisode('deviceFuel',source,callback,actor,target,binding)
-                if not episode then return end
-                episode.deviceFuelBatch,episode.restorationOwner=true,batch
-                runEpisode(episode,callback,worldobjects,object,nil,can,player)
-                if episode.cleanup and index<#selected then
-                    previous=episode
-                    stage()
-                end
-                return
-            end
-        end
-    end
-    return ops.run(stage)
+    return runFuelBatch(batch,enabled,runCan,fuelSettled)
 end
 
 function Scrap.weaponUpgrade(callback, actor, target, binding, ...)

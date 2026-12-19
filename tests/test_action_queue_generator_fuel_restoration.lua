@@ -334,6 +334,44 @@ for _,client in ipairs({false,true})do
     assert(moved.object.fuel==30 and moved.otherCan.container==moved.inventory
         and moved.otherCan:getFluidContainer():getAmount()==3,
         'Add All followed a can explicitly moved from the captured source')
+    local replacementTypes=client and {'Base.PetrolCan','Base.WaterBottle'} or {'Base.PetrolCan'}
+    for _,kind in ipairs(replacementTypes)do
+        local replaced=fixture({client=client,multiple=true})
+        drive(replaced,true)
+        local selected=replaced.otherCan
+        local selectedFluid=selected:getFluidContainer()
+        replaced.source:DoRemoveItem(selected)
+        local replacement=replaced.tool(selected:getID(),kind,replaced.source)
+        local replacementFluid=setmetatable({amount=4},{__index=selectedFluid})
+        replacement.getFluidContainer=function()return replacementFluid end
+        replacement.syncItemFields=selected.syncItemFields
+        drive(replaced)
+        local acceptsReplica=client and kind==selected:getFullType()
+        assert(replaced.object.fuel==(acceptsReplica and 34 or 30)
+            and replacementFluid.amount==(acceptsReplica and 0 or 4) and selectedFluid.amount==3
+            and #replaced.effects==(acceptsReplica and 4 or 2) and replacement.container==replaced.source,
+            'Add All mishandled the replacement in the captured source: client='..tostring(client)..' type='..kind)
+    end
+    -- Remove the generator after the first return, while the next menu
+    -- command is at the head. It must leave the independent reader alone.
+    local stale=fixture({client=client,multiple=true})
+    local tail=stale.book(2508,stale.inventory)
+    stale.env.ISInventoryPaneContextMenu.readItem(tail,0)
+    drive(stale,true)
+    step(stale)
+    for _=1,20 do
+        if not stale.queue.current or stale.queue.current.toolkitWorldOperation=='device'then break end
+        step(stale)
+    end
+    local nextStep=stale.queue.current
+    assert(nextStep and nextStep.toolkitWorldOperation=='device' and nextStep.toolkitWorldTarget==stale.object
+        and stale.can.container==stale.source and stale.object.fuel==30,
+        'expected the next Add All command after the first return')
+    stale.object.removed=true
+    drive(stale)
+    assert(stale.otherCan.container==stale.source and stale.otherCan:getFluidContainer():getAmount()==3
+        and #stale.effects==2 and stale.object.fuel==30 and stale.player.readItem==tail and stale.player.readCount==1,
+        'a stale Add All command borrowed another can or lost independent reading')
     local stopped=fixture({client=client,multiple=true})
     stopped.env.PZSurvivorToolkit.Settings.forceReequip=function()return false end
     drive(stopped,true)

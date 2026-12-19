@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.175
+
+- Pump Fill All and generator Add All now share a separate queue module. Each step still checks the original container and the previous fuel transfer before using the next selected can.
+
 ### 0.2.174
 
 - Toolkit now records which borrowed items the game returns itself at fuel pumps and when lighting fires with petrol. Fill All still leaves a filled can in the main inventory if it no longer fits in its bag, then continues with the next can.
