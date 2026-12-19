@@ -5,8 +5,8 @@ if not NativeActionRoot then
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function setup(client,force)
-    local f=create(client,{p4=false,carried=true,queue=true,
+local function setup(client,force,editor)
+    local f=create(client,{p4=false,carried=true,queue=editor~=false,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -23,7 +23,7 @@ local function setup(client,force)
             e.ComponentType={FluidContainer='FluidContainer'}
             e.ZomboidGlobals={farmingFluidContainerMillilitresPerUse=200}
             e.ISFarmingCursorMouse={new=function(_,actor)return {character=actor}end}
-            e.AdjacentFreeTileFinder.isTileOrAdjacent=function()return true end
+            e.AdjacentFreeTileFinder.isTileOrAdjacent=function(a,b)return a:DistToProper(b)<=1 end
         end})
     local e,p=f.env,f.player
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
@@ -40,12 +40,32 @@ local function setup(client,force)
     water.IsDrainable=function()return false end
     p.primary,p.secondary=primary,secondary
     p.isEquipped=function(self,item)return self.primary==item or self.secondary==item end
+    local worn=p:getWornItems()
+    worn.contains=function()return false end
+    p.getWornItems=function()return worn end
     p.faceLocation=function()end;p.isTurning=function()return false end
     local sq=f.world:getSquare()
-    local crop={waterLvl=40}
+    p.square=sq
+    p.faceThisObject=function()end;p.shouldBeTurning=function()return false end
+    local plants={}
+    local function plantAt(square)
+        local plant={x=square:getX(),y=square:getY(),z=square:getZ(),waterLvl=40,
+            state='seeded',isAlive=function()return true end,updateFromIsoObject=function()end,
+            getIsoObject=function(self)return self end,fertilizer=0,
+            fertilize=function(self)self.fertilizer=self.fertilizer+1 end}
+        plant.getObject=plant.getIsoObject
+        plants[plant.x]=plant
+        return plant,square
+    end
+    local crop=plantAt(sq)
+    f.neighbor=function(offset)
+        return plantAt({getX=function()return crop.x+offset end,getY=sq.getY,getZ=sq.getZ})
+    end
     local system={getLuaObjectAt=function(_,x,y,z)
-        if x==sq:getX()and y==sq:getY()and z==sq:getZ()then return crop end
-    end,getLuaObjectOnSquare=function(_,square)if square==sq then return crop end end}
+        if y==sq:getY()and z==sq:getZ()then return plants[x] end
+    end,getLuaObjectOnSquare=function(self,square)
+        return self:getLuaObjectAt(square:getX(),square:getY(),square:getZ())
+    end}
     crop.water=function(self,_,uses)self.waterLvl=math.min(100,self.waterLvl+10*uses)end
     system.sendCommand=function(_,actor,name,args)
         assert(actor==p and name=='water'and args.uses==1)
@@ -58,26 +78,27 @@ local function setup(client,force)
     local original=e.ISFarmingMenu.onWater
     farm.install()
     assert(e.ISFarmingMenu.onWater~=original,'native watering producer did not bind')
-    local function step()
+    local nextId=60
+    local function step(afterStart)
         local row=assert(f.queue.current)
-        if row.Type=='ISQueueActionsAction' and row:waitToStart() then
+        if row.Type=='ISInventoryTransferAction' then f.advance(1000)end
+        if row:waitToStart() then
             assert(not row:waitToStart(),'farming cleanup did not observe the completed action')
         end
         f.start(row)
         if row.Type=='ISInventoryTransferAction' then f.deliver(row) end
-        if row.Type=='ISFertilizeAction' then
-            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
-            if client then
-                row.toolkitNativeTransaction,row.toolkitNativeKind=61,row.Type
-                f.acknowledge(row,'started')
-            end
+        local managed=row.Type=='ISFertilizeAction' or row.Type=='ISUnequipAction'
+        if client and managed then
+            nextId=nextId+1
+            row.toolkitNativeTransaction,row.toolkitNativeKind=nextId,row.Type
+            f.acknowledge(row,'started')
         end
-        if client and (row.Type=='ISEquipWeaponAction' or row.Type=='ISFertilizeAction') then
+        if afterStart and afterStart(row) then return end
+        if client and (row.Type=='ISEquipWeaponAction' or managed) then
             assert(row:complete())
             if f.clearSecondaryAfterPrimary and row.item==primary and row.primary then p.secondary=nil end
             f.acknowledge(row,'completed')
         end
-        if row.Type=='ISQueueActionsAction'then row:update()end
         f.dispatch(row,'perform')
     end
     f.crop,f.water,f.primary,f.secondary=crop,water,primary,secondary
@@ -108,38 +129,136 @@ end
 
 -- Fertilizer is chosen by the stock menu after dispatch. The first transfer
 -- must bind that exact package through payment and the reverse transfer.
-for _,client in ipairs({false,true})do
-    local f=setup(client,false)
+local function fertilize(client,editor,scenario)
+    local f=setup(client,false,editor)
     local e,p,crop=f.env,f.player,f.crop
     local _,other=f.createCarriedBag(9002)
     local decoy=f.tool(2210,'Base.Fertilizer',other)
     local supply=f.tool(2211,'Base.Fertilizer',f.source)
-    local uses=3
-    supply.getCurrentUses=function()return uses end
+    local initial=scenario=='last-dose' and 2 or (scenario=='series' or scenario=='changed-balance') and 4 or 3
+    local uses=initial
+    supply.getCurrentUses=function()return f.replicaUses or uses end
     supply.IsDrainable=function()return true end
-    supply.UseAndSync=function()uses=uses-1 end
+    supply.UseAndSync=function()
+        uses=uses-1
+        if uses==0 then f.inventory:DoRemoveItem(supply) end
+    end
     supply.getPourType=function()return 'Bucket'end
     f.inventory.containsTypeRecurse=function(_,kind)return kind=='Fertilizer'end
     f.inventory.getFirstTypeEvalRecurse=function(_,kind)if kind=='Fertilizer'then return supply end end
     f.inventory.Find=function()end
     e.Perks={Farming='Farming'}
-    crop.x,crop.y,crop.z=f.sq:getX(),f.sq:getY(),f.sq:getZ()
-    crop.fertilizer=0
-    crop.fertilize=function(self)self.fertilizer=self.fertilizer+1 end
     e.ISFarmingMenu.onFertilize({},nil,crop,f.sq,p)
+    for _=1,20 do if f.queue.current.Type=='ISFertilizeAction' then break end;f.step()end
+    assert(f.queue.current.Type=='ISFertilizeAction' and f.queue.current.item==supply
+        and p.primary==supply and supply.container==f.inventory)
+    local rows=f.queue.queue
+    local second,nextPlant,square,manual,third,lastPlant
+    if scenario~='single' then
+        local before=#rows
+        nextPlant,square=f.neighbor(1)
+        if scenario=='cursor' then
+            e.ISFarmingMenu.cursor.sq=square
+            e.ISFarmingMenu:onFertilizeSquareSelected()
+        else
+            e.ISFarmingMenu.onFertilize({},p.primary,nextPlant,square,p)
+        end
+        second=rows[#rows]
+        assert(#rows==before+1 and second.Type=='ISFertilizeAction' and second.item==supply,
+            'adjacent stock action did not reuse the selected package')
+        if scenario=='removed' then table.remove(rows)
+        elseif scenario=='changed' then f.neighbor(1) -- different plant at the same coordinates
+        elseif scenario=='series' then
+            lastPlant,e.ISFarmingMenu.cursor.sq=f.neighbor(-1)
+            e.ISFarmingMenu:onFertilizeSquareSelected()
+            third=rows[#rows]
+            assert(third~=second and third.Type=='ISFertilizeAction' and third.item==supply)
+        elseif scenario=='moved' then p.square=f.origin
+        elseif scenario=='manual' then
+            manual=f.tool(2212,'Base.Screwdriver',f.inventory)
+            e.ISInventoryPaneContextMenu.OnPrimaryWeapon({manual},0)
+        end
+    end
+    local function afterStart(row)
+        if second and row.Type=='ISQueueActionsAction' and rows[3]==second then
+            -- Between expansion and native queue advancement.
+            if scenario=='late-removed' then table.remove(rows,3)
+            elseif scenario=='changed-balance' then uses=uses-1 end
+        elseif row==second and scenario=='stalled' then
+            -- Native tick can advance an allocated action without perform.
+            row.action.hasStalled=function()return true end
+            f.queue:tick()
+            f.remove(row)
+            assert(f.queue.current~=row,'stalled native row did not advance')
+            return true
+        elseif row==second and (scenario=='late-payment' or scenario=='late-receipt') then
+            f.dispatch(row,'perform')
+            local cleanup=assert(f.queue.current)
+            assert(cleanup.Type=='ISQueueActionsAction' and cleanup:waitToStart() and cleanup:waitToStart(),
+                'first receipt released the second application')
+            if scenario=='late-payment' then
+                f.acknowledge(row,'completed')
+                assert(cleanup:waitToStart(),'Host completion alone released a pending debit')
+                f.replicaUses=uses
+                assert(row:complete())
+                assert(cleanup:waitToStart(),'the plant update released an unreplicated package')
+                f.replicaUses=nil
+            else
+                assert(row:complete())
+                assert(cleanup:waitToStart(),'local item and crop state substituted for the Host receipt')
+                f.acknowledge(row,'completed')
+            end
+            return true
+        end
+    end
     for _=1,24 do
         local row=f.queue.current
         if not row then break end
-        if row.Type=='ISFertilizeAction' then
-            assert(row.item==supply and p.primary==supply and supply.container==f.inventory)
+        if row==second then
+            assert(crop.fertilizer==1 and row:isValid() and supply.container==f.inventory)
+            if scenario=='changed' or scenario=='moved' or scenario=='changed-balance' then
+                assert(p.primary==f.primary,'changed inputs kept the temporary grip: '..scenario)
+                return -- the stock action still owns the changed inputs
+            end
+            assert(uses==initial-1)
+            if scenario=='last-dose' then
+                assert(p.primary==f.primary,'the final dose acquired shared cleanup')
+            else
+                assert(p.primary==supply,'first cleanup released the next package')
+            end
+        elseif row==third then
+            assert(nextPlant.fertilizer==1 and uses==2 and p.primary==supply and supply.container==f.inventory,
+                'third application lost the remaining package')
         end
-        f.step()
+        f.step(afterStart)
     end
     for _,effect in ipairs(f.effects)do assert(effect.item~=decoy,'a second package was moved')end
-    assert(not f.queue.current and uses==2 and crop.fertilizer==1,'fertilization did not pay exactly once')
-    assert(supply.container==f.source and decoy.container==other and p.primary==f.primary
-        and p.secondary==f.secondary,'fertilization lost the selected package or prior hands')
+    if scenario=='stalled' then
+        assert(not f.queue.current and uses==initial-1 and nextPlant.fertilizer==0
+            and p.primary==supply and supply.container==f.inventory,'unconfirmed Host use released the package')
+        return
+    end
+    local extra=second and scenario~='removed' and scenario~='late-removed' and 1 or 0
+    assert(not f.queue.current and uses==initial-1-extra-(third and 1 or 0) and crop.fertilizer==1
+        and (not nextPlant or nextPlant.fertilizer==extra) and (not lastPlant or lastPlant.fertilizer==1),
+        'wrong fertilizer debit or plant effect: '..scenario)
+    assert((uses==0 and not supply.container or uses>0 and supply.container==f.source)
+        and decoy.container==other and p.primary==(manual or f.primary)
+        and p.secondary==f.secondary,'fertilization lost the selected package or prior hands: '..scenario)
 end
+for _,client in ipairs({false,true})do
+    for _,scenario in ipairs({'single','series','manual','late-removed','last-dose','changed','moved'})do
+        fertilize(client,true,scenario)
+    end
+    for _,editor in ipairs({true,false})do
+        for _,scenario in ipairs({'menu','cursor','removed'})do fertilize(client,editor,scenario)end
+    end
+end
+
+fertilize(true,true,'late-receipt')
+fertilize(true,true,'late-payment')
+fertilize(true,true,'stalled')
+fertilize(true,true,'changed-balance')
 
 for _,client in ipairs({false,true})do
 for _,scenario in ipairs({'ordinary','force','later-manual','missing-baseline','late-opt-out'})do
@@ -185,5 +304,5 @@ for _,scenario in ipairs({'ordinary','force','later-manual','missing-baseline','
         and p.readItem~=tail and body.usesUsed==1,'stopped watering repaid water, replayed work or returned its bottle')
 end
 end
-if TestCoverage then TestCoverage('source-contract','passed','Stock fertilizer selection and exact return, watering incremental payment and native Stop, SP/Host matching canceled receipt, unchanged grips despite ForceReequip, later explicit intent, missing baseline and late opt-out.')end
-print('Farming restoration: fertilizer return, paid watering cancellation and explicit hand intent passed.')
+if TestCoverage then TestCoverage('source-contract','passed','Stock menu and cursor fertilizer series, exact payment and return, watering incremental payment and native Stop, SP/Host matching canceled receipt, unchanged grips despite ForceReequip, later explicit intent, missing baseline and late opt-out.')end
+print('Farming restoration: consecutive fertilizer uses and Host payment, paid watering cancellation and explicit hand intent passed.')

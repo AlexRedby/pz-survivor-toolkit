@@ -48,7 +48,7 @@ end
 -- exact approach. Only the stock unmodified wrench request can reuse it.
 local function reusesWrench(action,target,path,item,primary)
     local approach=Toolkit.ActionQueueApproach
-    if not primary or action.wrench~=item or item:isBroken() or not matchesBody(action,target)
+    if not path or not primary or action.wrench~=item or item:isBroken() or not matchesBody(action,target)
         or not present(target) or target.object:getModData().canBeWaterPiped~=true
         or path.character~=target.actor or not approach or not Proof.closure(approach.isAction,'ActionQueueApproach.lua')
         or not approach.isAction(path) then return false end

@@ -103,23 +103,26 @@ function Shared.survivesCancel(queue, body, cleanup, nextUse, index)
 end
 
 -- The player can still remove a use after the return command expands.
--- Move only the earned cleanup, leaving the native approach and body in order.
-local function afterApproach(queue, current, list, cleanup, path, body)
+-- Move only the earned cleanup past the exact body and its optional approach.
+local function afterSharedUse(queue, current, list, cleanup, first, second)
     local world = Toolkit.ActionQueueWorldScrap
     local check = world and world.reusesTool
     if not check or not Proof.closure(check, 'ActionQueueWorldScrap.lua') then return end
-    local ok, keep = pcall(check, queue, current, cleanup, path, body)
-    if ok and keep and queue.queue == list and queue.current == current and list[1] == current
-        and list[2] == cleanup and list[3] == path and list[4] == body then
-        list[2], list[3], list[4] = path, body, cleanup
+    local ok, body = pcall(check, queue, current, cleanup, first, second)
+    if not ok or not body or queue.queue ~= list or queue.current ~= current or list[1] ~= current
+        or list[2] ~= cleanup or list[3] ~= first then return end
+    if body == first then
+        list[2], list[3] = first, cleanup
+    elseif body == second and list[4] == second then
+        list[2], list[3], list[4] = first, second, cleanup
     end
 end
 
 function Shared.beforeAdvance(queue, current)
     local list = queue.queue
     local cleanup, nextUse = list[2], list[3]
-    if current and current.Type == 'ISQueueActionsAction' and list[4] then
-        afterApproach(queue, current, list, cleanup, nextUse, list[4])
+    if current and current.Type == 'ISQueueActionsAction' then
+        afterSharedUse(queue, current, list, cleanup, nextUse, list[4])
     elseif pendingUse(queue, current, nextUse, 3, consumers[nextUse], canAdvance) then
         list[2], list[3] = nextUse, cleanup
     end

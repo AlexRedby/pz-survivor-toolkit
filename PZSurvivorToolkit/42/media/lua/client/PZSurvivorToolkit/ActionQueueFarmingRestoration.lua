@@ -71,6 +71,20 @@ local function matchesBody(action, target)
     return field=='remove'
 end
 
+-- A stock adjacent application with the package already in hand queues
+-- only the body. The last dose can remove or replace the item.
+local function reusesFertilizer(action, target, path, item, primary)
+    local prior=target.previousPayment
+    if path or not primary or action.item~=item or action.uses or item:getFullType()~='Base.Fertilizer'
+        or not item:IsDrainable() or not prior or prior.remainder<=1 or item:getCurrentUses()~=prior.remainder then return false end
+    local square=target.actor:getCurrentSquare()
+    local plant=cropAt(target.square,false)
+    local adjacent=target.binding.adjacent
+    return square and adjacent and adjacent==AdjacentFreeTileFinder.isTileOrAdjacent and adjacent(square,target.square)
+        and plant==target.object and plant:getIsoObject()~=nil and plant.state~='plow'
+        and plant:isAlive() and type(plant.fertilizer)=='number'
+end
+
 local function worldValue(plant, field)
     if field=='water' then return plant.waterLvl end
     if field=='compost' then return plant.compost==true end
@@ -86,7 +100,7 @@ end
 
 local function observeStarted(action, target)
     local item = Preparation.heldPrimary(target)
-    if not item then return end
+    if not item or target.previousPayment and not reusesFertilizer(action,target,target.path,item,true) then return end
     local field = target.effect
     if field=='fill-composter' then
         local composter=target.object
@@ -206,6 +220,10 @@ local function bind(owner, method, profile, source, selector)
     local binding = {class=class, body=profile[1], effect=profile[2], callback=callback, methods=methods,
         inputField='item',
         preparation=preparation, matchesBody=matchesBody, observeStarted=observeStarted, paid=paid}
+    if profile[2]=='fertilizer' and AdjacentFreeTileFinder then
+        binding.reuses,binding.consumable=reusesFertilizer,true
+        binding.adjacent=AdjacentFreeTileFinder.isTileOrAdjacent
+    end
     local wrapper=function(...)
         local actor,square,item,object=selector(profile,...)
         return dispatch(binding,actor,square,item,object,...)

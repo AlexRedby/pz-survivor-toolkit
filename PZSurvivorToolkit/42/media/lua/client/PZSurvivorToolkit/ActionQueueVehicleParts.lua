@@ -70,11 +70,11 @@ local function preparedInput(target,inventory)
     elseif same(input,target.input) then return input end
 end
 local function reuses(action,target,path,item,primary)
-    local goal=path.goal
-    return primary==target.hand and same(item,target.held)
+    local goal=path and path.goal
+    return goal and primary==target.hand and same(item,target.held)
         and action.Type==target.binding.body and matchesBody(action,target)
         and path.Type=='ISPathFindAction' and path.character==target.actor and not path.runActionsAfterFailing
-        and goal and goal[1]=='VehicleArea' and goal[2]==target.vehicle and goal[3]==target.area
+        and goal[1]=='VehicleArea' and goal[2]==target.vehicle and goal[3]==target.area
         and Toolkit.ActionQueuePolicy.matchesNative(path)
         and preparedInput(target,target.actor:getInventory())~=nil
 end

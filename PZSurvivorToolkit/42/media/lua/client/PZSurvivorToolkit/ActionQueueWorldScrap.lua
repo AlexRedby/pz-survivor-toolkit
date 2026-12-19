@@ -283,15 +283,18 @@ local function install()
             if not episode.groundEmpty then episode.groundAmount=bag:getCurrentUsesFloat();episode.groundDose=bag:getUseDelta() end
         end
     end
-    local function observePaid(action)
+    local function observePaid(action,starting)
         local episode=action[bodyMarker]
+        -- A shared dose must start from the preceding paid balance. A late
+        -- Host perform can already see the second result.
         if episode and episode.clientTool and episode.clientTool.paid and not episode.paidSnapshot
+            and (starting or not episode.target.previousPayment)
             and action==episode.body and live(episode) then
             episode.paidSnapshot=episode.target.binding.observeStarted(action,episode.target)
         end
     end
     lifecycle.registerObserver('world-scrap-restoration',{
-        started=function(action) observeCleaner(action);observeGround(action);observePaid(action) end,
+        started=function(action) observeCleaner(action);observeGround(action);observePaid(action,true) end,
         begin=function(action,phase)
             if phase=='perform' then
                 local episode=action[bodyMarker]
@@ -654,7 +657,9 @@ local function observe(action)
             return
         end
         if disposition=='ignore' then
-            if episode.reuses and (kind=='ISPathFindAction' or kind=='ISQueueActionsAction') then episode.target.path=action end
+            if episode.reuses and (kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction') then
+                episode.target.path=action
+            end
             if episode.mode=='animalCare' and kind=='ISWalkToTimedActionF'
                 and (episode.target.effect=='feed' or episode.target.effect=='shear') then
                 episode.careWalk,episode.careToken=action,action.toolkitQueueOperation
@@ -1510,14 +1515,28 @@ local sharedReturn={}
 local function holdTool(episode,parent,resume,previous)
     local queue=episode.queue
     local path,body=queue.queue[2],queue.queue[3]
-    if not path or not body or not parent._isAddingActions or parent._numAddedActions~=0
+    if not path or not parent._isAddingActions or parent._numAddedActions~=0
         or #episode.equipment~=1 or #episode.loans~=1 then return end
-    local use=rawget(body,bodyMarker)
+    if rawget(path,bodyMarker) then body,path=path,nil end
+    local use=body and rawget(body,bodyMarker)
     if not use or use==previous or use.reuses~=episode.reuses or use.mode~=episode.mode
         or use.body~=body or use.queue~=queue or use.actor~=episode.actor or use.target.path~=path
         or #use.handles~=0 or use.trailingClose then return end
+    -- A second dose has its own debit and Host receipt. If the waiting
+    -- use disappeared before it ran, the original loan is still due.
+    local payment=episode
+    if use.target.binding.consumable then
+        local prior=previous and successful(previous) and previous or episode
+        use.target.previousPayment=prior.paidSnapshot
+        payment=use
+    end
     local cleanup
-    cleanup=command(episode,function() resume(episode,cleanup,use) end)
+    cleanup=command(payment,function()
+        -- A stalled allocated row can advance without entering perform.
+        if payment==use and (use.body.action or use.paidSnapshot or use.receipt or use.performEntered)
+            and not successful(use) then return end
+        resume(episode,cleanup,use)
+    end)
     Toolkit.ActionQueueOperations.adopt(cleanup,parent.toolkitQueueOperation)
     if not Toolkit.ActionQueueSettlement.inheritCleanup(cleanup,parent) then return end
     cleanup[sharedReturn]={parent=parent,cleanup=cleanup,episode=episode,use=use,generation=queue.toolkitOperationGeneration}
@@ -1525,12 +1544,14 @@ local function holdTool(episode,parent,resume,previous)
     return queue.queue[2]==cleanup
 end
 
-function Scrap.reusesTool(queue,parent,cleanup,path,body)
+function Scrap.reusesTool(queue,parent,cleanup,first,second)
     local link=rawget(cleanup,sharedReturn)
     if not link or link.parent~=parent or link.cleanup~=cleanup then return end
     local episode,use=link.episode,link.use
+    local path,body=use.target.path,use.body
+    if path and (path~=first or body~=second) or not path and body~=first then return end
     local owner,token=episode.token,use.token
-    if not owner or not token or token==owner or queue~=episode.queue or use.target.path~=path or use.body~=body
+    if not owner or not token or token==owner or queue~=episode.queue
         or use.invalid or use.stopped or not successful(episode) or not live(episode) or not live(use) then return end
     local grip,loan=episode.equipment[1],episode.loans[1]
     local settlement=Toolkit.ActionQueueSettlement
@@ -1546,9 +1567,10 @@ function Scrap.reusesTool(queue,parent,cleanup,path,body)
         and ISTimedActionQueue.queues[episode.actor]==queue and episode.actor:getInventory()==episode.root
         and queue.toolkitOperationGeneration==link.generation and not token.toolkitCancelled and not owner.toolkitCancelled
         and parent.toolkitQueueOperation==owner and cleanup.toolkitQueueOperation==owner
-        and path.toolkitQueueOperation==token and body.toolkitQueueOperation==token
-        and not path.action and not path.started and not body.action and not body.started
+        and (not path or path.toolkitQueueOperation==token and not path.action and not path.started)
+        and body.toolkitQueueOperation==token and not body.action and not body.started
         and not cleanup.action and not cleanup.started and Toolkit.ActionQueueOperations.isCommand(cleanup)
+        and body
 end
 local function restore(episode,parent,previous)
     if not live(episode) or not cleanupAllowed(episode) then return end

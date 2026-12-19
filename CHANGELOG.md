@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.168
+
+- Consecutive applications to nearby plants keep the same borrowed fertilizer package in hand while it has enough doses to survive the next use. The return waits for each crop update and the matching dose, including on Host.
+
 ### 0.2.167
 
 - Connecting another sink with the same borrowed pipe wrench now keeps the wrench equipped until the queued connection finishes. A later manual choice still takes effect.
