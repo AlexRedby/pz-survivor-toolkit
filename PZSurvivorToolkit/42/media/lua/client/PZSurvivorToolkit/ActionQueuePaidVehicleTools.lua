@@ -4,16 +4,13 @@ local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Paid={}
 local installed={}
-local function ref(item)
-    return item and {item=item,id=item:getID(),kind=item:getFullType()} or false
-end
-local function same(item,saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind or not item and not saved
-end
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref,same,inRoot=Preparation.optionalReference,Preparation.sameSelection,Preparation.inRoot
 local function root(actor,saved)
     if not saved then return end
-    local item=actor:getInventory():getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==actor:getInventory() and (isClient() or item==saved.item) then return item end
+    local inventory=actor:getInventory()
+    local item=inRoot(inventory,saved)
+    if item and actor:getInventory()==inventory then return item end
 end
 local function selectedTorch(item)
     return item and item:getFullType()=='Base.BlowTorch' and type(item.getCurrentUses)=='function'

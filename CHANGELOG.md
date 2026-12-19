@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.164
+
+- Vehicle Repair Overhaul and Vehicle Salvage Overhaul now use Toolkit’s shared item checks for automatic returns. Each mod still determines which materials and torch charges the job consumes.
+
 ### 0.2.163
 
 - When installing or removing a vehicle part, Toolkit now checks the tool in each hand against the original selection. A stale Host item reference can no longer make a different tool qualify for automatic restoration.

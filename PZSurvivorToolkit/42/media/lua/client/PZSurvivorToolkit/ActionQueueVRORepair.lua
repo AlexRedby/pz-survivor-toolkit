@@ -15,11 +15,8 @@ local function uses(item)
  end
  return 1
 end
-local function ref(item)return item and {item=item,id=item:getID(),kind=item:getFullType()}end
-local function same(item,saved)
- return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
-  and (isClient()or item==saved.item)
-end
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref,same,inRoot=Preparation.reference,Preparation.matches,Preparation.inRoot
 local function torch(item)return item and item:getFullType()=='Base.BlowTorch'end
 local function handResource(item)
  return item and (torch(item)or item:getFullType()=='VRO.FixAFlat')
@@ -71,11 +68,6 @@ local function makeBinding(callback,current,class,target,fixedStorage)
    if source==target.origin then return fixedStorage(source,actor)end
   end
  end
- local function rootTarget(root)
-  local selected=target.selected
-  local item=root:getItemById(selected.id)
-  if same(item,selected)and item:getContainer()==root then return item end
- end
  binding.preparation=function(action,value)
   if value~=target then return false end
   local item=action.item
@@ -102,7 +94,7 @@ local function makeBinding(callback,current,class,target,fixedStorage)
  binding.matchesBody=function(action,value)
   local broken=action.brokenItem
   local sameBroken=broken==target.broken or target.selected and isClient()
-   and broken~=nil and broken==rootTarget(action.character:getInventory())
+   and broken~=nil and broken==inRoot(action.character:getInventory(),target.selected)
   if value~=target or action.part~=target.part or not sameBroken
    or action.fixing~=target.fixing or action.fixer~=target.fixer or action.fixerIndex~=target.index
    or action.fixerBundle~=target.fx or action.globalBundle~=target.gl then return false end
@@ -113,9 +105,8 @@ local function makeBinding(callback,current,class,target,fixedStorage)
   local function selectedGear(saved)
    if gear[saved.item]and same(saved.item,saved)then return true end
    if not isClient()then return false end
-   local root=action.character:getInventory()
-   local item=root:getItemById(saved.id)
-   return same(item,saved)and item:getContainer()==root and gear[item]==true
+   local item=inRoot(action.character:getInventory(),saved)
+   return item and gear[item]==true
   end
   -- MP preparation may rebind body fields after enqueue. Match the immutable
   -- selected ID/type, allowing only the actor's current canonical root object;
@@ -129,11 +120,11 @@ local function makeBinding(callback,current,class,target,fixedStorage)
   if not binding.matchesBody(action,value)then return end
   local actor=action.character
   local root=actor:getInventory()
-  local item=target.selected and rootTarget(root)
+  local item=inRoot(root,target.selected)
   if target.selected and not item then return end
   item=item or target.object
   local snapshot={root=root,counts=typeCounts(root,target.counts),condition=item:getCondition(),
-   target=target.object,part=target.part,broken=ref(target.broken)}
+   target=target.object,part=target.part,broken=target.broken and ref(target.broken)}
   snapshot.torchUses=tonumber(action.torchUses)or 0
   if snapshot.torchUses>0 then
    local primary=torch(action.expectedPrimary)
@@ -147,15 +138,15 @@ local function makeBinding(callback,current,class,target,fixedStorage)
     if selected then break end
    end
    if not selected then return end
-   -- Native MP equip can replace a queued bag proxy with the root's canonical
-   -- item. Keep the selected ID/type and actual hand/root ownership; SP still
-   -- requires the original object through same().
-   if not torch(item)or not same(item,selected)or root:getItemById(item:getID())~=item
-    or item:getContainer()~=root then return end
+   -- A hand proxy alone cannot prove root ownership.
+   if not torch(item)or inRoot(root,selected)~=item then return end
    snapshot.torch=ref(item);snapshot.torchBefore=uses(item)
    if snapshot.torchBefore<snapshot.torchUses then return end
   end
-  if target.part then snapshot.vehicle=target.part:getVehicle();snapshot.partItem=ref(target.part:getInventoryItem())
+  if target.part then
+   snapshot.vehicle=target.part:getVehicle()
+   local mounted=target.part:getInventoryItem()
+   snapshot.partItem=mounted and ref(mounted)
   elseif not same(target.broken,snapshot.broken)then return end
   return snapshot
  end
@@ -169,14 +160,13 @@ local function makeBinding(callback,current,class,target,fixedStorage)
   elseif not same(target.broken,snapshot.broken)then return false end
   -- Host transfers may replace the crate proxy. Read the repaired condition
   -- only from the same item now owned by this actor.
-  local item=target.selected and rootTarget(snapshot.root)
+  local item=inRoot(snapshot.root,target.selected)
   if target.selected and not item then return false end
   item=item or target.object
   if item:getCondition()==snapshot.condition then return false end
   if snapshot.torch then
-   local item=snapshot.root:getItemById(snapshot.torch.id)
-   if not same(item,snapshot.torch)or item:getContainer()~=snapshot.root
-    or uses(item)~=snapshot.torchBefore-snapshot.torchUses then return false end
+   local item=inRoot(snapshot.root,snapshot.torch)
+   if not item or uses(item)~=snapshot.torchBefore-snapshot.torchUses then return false end
   end
   local now=typeCounts(snapshot.root,target.counts)
   for kind,count in pairs(target.counts)do

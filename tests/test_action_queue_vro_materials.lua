@@ -148,18 +148,20 @@ run(true)
 -- the real VRO action/server above establish dispatch and payment ordering.
 if VROFixingSource then
  local roots=ToolkitLuaRoots or {ToolkitLuaRoot or ProjectRoot..'/PZSurvivorToolkit/42/media/lua'}
- local adapterSource
- for index=#roots,1,-1 do
-  local path=roots[index]..'/client/PZSurvivorToolkit/ActionQueueVRORepair.lua'
-  if NativeFileExists then
-   if NativeFileExists(path)then adapterSource=NativeReadText(path)end
-  else
-   local file=io.open(path)
-   if file then adapterSource=file:read('*a');file:close()end
+ local function readModule(name)
+  for index=#roots,1,-1 do
+   local path=roots[index]..'/client/PZSurvivorToolkit/'..name..'.lua'
+   if NativeFileExists then
+    if NativeFileExists(path)then return NativeReadText(path)end
+   else
+    local file=io.open(path)
+    if file then local source=file:read('*a');file:close();return source end
+   end
   end
-  if adapterSource then break end
+  error('missing '..name..' in selected Toolkit source')
  end
- assert(adapterSource,'missing generic repair adapter in selected Toolkit source')
+ local adapterSource=readModule('ActionQueueVRORepair')
+ local toolSource=readModule('ActionQueueToolPreparation')
  local function bindingCase(installed,resourceKind)
   local root,bag=container(),container()
   function root:getItemById(id)
@@ -221,7 +223,9 @@ if VROFixingSource then
    return native(...)
   end}
   env.PZSurvivorToolkit={ActionQueueWorldScrap=scrap}
+  local preparation=execute(toolSource,'ActionQueueToolPreparation.lua')
   env.require=function(name)
+   if name=='PZSurvivorToolkit/ActionQueueToolPreparation'then return preparation end
    if name=='PZSurvivorToolkit/SourceProof'then return proof end
    if name=='VRO_NearbyInventory'then return near end
   end
