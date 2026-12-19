@@ -3,7 +3,8 @@
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
-- [ ] Attribute expensive AnimalUpdatePacket.parse calls to first-use animation set loading, repeated animal construction or subsequent updates before testing preloading. Keep the game thread in control of native animation state and verify reload and Host rejoin.
+- [ ] Qualify animal animation preparation on the client game thread with matched first encounters. Measure entry time, retained heap and driving intervals. Check active mod definitions, late overrides, reload and Host rejoin before enabling it. Preserve native action groups, server authority and animal behavior.
+- [ ] Measure zombie visual model and bone updates separately from action transitions and network AI in Host. Distinguish remote ownership, screen visibility, alpha and native animation skips. Check slow cycles and steady driving before changing any update policy.
 - [ ] Compare the cost of OnClothingUpdated subscribers on equivalent inventory and equipment with the current recipe lifecycle fix. Separate catalogue access, Lua projection, backpacks and other callbacks.
 - [ ] Only revisit animation slot reservation for proven allocation-related stalls or repeatable whole-activation savings across both call orders. Keep the original creation and reuse paths, RNG, callbacks and authority intact.
 - [ ] Before changing layer or translucent draw decisions, verify equivalent lighting, visibility, cutaways and object inputs across adjacent cycles. A recurring chunk coordinate and dirty mask alone cannot prove duplicate work.
