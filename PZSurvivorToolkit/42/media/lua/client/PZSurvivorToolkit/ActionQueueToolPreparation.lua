@@ -84,6 +84,20 @@ local function matches(item,saved)
 end
 Preparation.matches=matches
 
+-- Menu selection may use the root or a carried bag. A queued pickup must
+-- be an ordinary transfer from a carried container into that exact root.
+function Preparation.isCarried(actor, item, inventory)
+    if item:getWorldItem() then return false end
+    local source=item:getContainer()
+    return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
+end
+
+function Preparation.isCarriedPickup(action,target)
+    local policy=Toolkit.ActionQueuePolicy
+    return policy.isOrdinaryTransfer(action) and action.destContainer==target.inventory
+        and policy.isCarriedContainer(action.srcContainer,target.actor)
+end
+
 -- A menu, pickup, equip or body can reveal the tool first. Check eligibility
 -- only when choosing it: the native body may spend its last use.
 function Preparation.choose(target,item,eligible)

@@ -352,8 +352,17 @@ local function pendingUpgrade(client,install,outcome)
             and queue.queue[2]==row and queue.queue[4]==transfer,'pending attachment work ignored a shared item dependency')
         return
     end
-    if outcome=='stale-slot' or outcome=='stale-part' then
-        if outcome=='stale-slot'then
+    if outcome=='stale-slot' or outcome=='stale-part' or outcome=='stale-weapon' then
+        if outcome=='stale-weapon' then
+            -- A waiting menu still holds the original object. Even on Host,
+            -- its old container pointer cannot authorize a different object.
+            f.source:DoRemoveItem(gun)
+            gun.getContainer=function()return f.source end
+            local replica=f.tool(gun.id,gun:getFullType(),f.source)
+            replica.class='HandWeapon'
+            assert(f.source:getItemById(gun.id)==replica)
+            assert(not toolkit.ActionQueuePolicy.inspect(row),'stale weapon kept the waiting contract')
+        elseif outcome=='stale-slot'then
             gun.attachment=f.tool(2512,'Base.x2Scope',nil)
         else
             f.inventory:DoRemoveItem(part)
@@ -390,5 +399,6 @@ for _,client in ipairs({false,true})do
     end
     pendingUpgrade(client,true,'stale-part')
 end
+pendingUpgrade(true,true,'stale-weapon')
 
 if TestCoverage then TestCoverage('source-contract','passed','Stock install and remove with exact parts, carried loans, both hands, pending edits and an independent tail.')end

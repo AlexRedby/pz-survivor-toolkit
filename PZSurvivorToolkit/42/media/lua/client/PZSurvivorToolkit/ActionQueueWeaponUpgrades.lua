@@ -4,6 +4,9 @@ require 'TimedActions/ISUpgradeWeapon'
 require 'TimedActions/ISRemoveWeaponUpgrade'
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref, same, inRoot = Preparation.reference, Preparation.matches, Preparation.inRoot
+local carried, carriedPickup = Preparation.isCarried, Preparation.isCarriedPickup
 local Pending = require 'PZSurvivorToolkit/ActionQueuePendingCommands'
 local Upgrades = {}
 Toolkit.ActionQueueWeaponUpgrades = Upgrades
@@ -15,21 +18,6 @@ local profiles = {
     {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3791, 4331},
     {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3782, 4322},
 }
-
-local function ref(item)
-    return {item=item, id=item:getID(), kind=item:getFullType()}
-end
-
-local function same(item, saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (item==saved.item or isClient())
-end
-
-local function rootItem(target, saved)
-    if not saved then return end
-    local item=target.inventory:getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==target.inventory then return item end
-end
 
 local function selectTool(action, target)
     local item=action.item
@@ -45,9 +33,7 @@ local function preparation(action, target)
     local kind=action.Type
     if kind=='ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
     if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if not policy.isOrdinaryTransfer(action) or action.destContainer~=target.inventory
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
+        if not carriedPickup(action,target) then return end
     elseif kind~='ISEquipWeaponAction' or action.twoHands or action.fromHotbar or action.alwaysTurnOn then
         return
     end
@@ -72,11 +58,11 @@ end
 local function observeStarted(action, target)
     target=selected(action,target)
     if not target then return end
-    local weapon=rootItem(target,target.weapon)
+    local weapon=inRoot(target.inventory,target.weapon)
     if not weapon then return end
     local attached=weapon:getWeaponPart(target.partType)
     if target.install then
-        if attached or not rootItem(target,target.part) then return end
+        if attached or not inRoot(target.inventory,target.part) then return end
         return {spent=target.part}
     end
     if same(attached,target.part) then return {} end
@@ -85,19 +71,19 @@ end
 local function paid(action, target, snapshot)
     target=selected(action,target)
     if not target then return false end
-    local weapon=rootItem(target,target.weapon)
+    local weapon=inRoot(target.inventory,target.weapon)
     if not weapon then return false end
     local attached=weapon:getWeaponPart(target.partType)
     if target.install then
         return same(attached,snapshot.spent) and not target.inventory:getItemWithIDRecursiv(snapshot.spent.id)
             and not target.actor:getSecondaryHandItem()
     end
-    return not attached and rootItem(target,target.part)~=nil
+    return not attached and inRoot(target.inventory,target.part)~=nil
 end
 
 local function admit(action,target)
     local spec=selected(action,target)
-    local weapon=spec and rootItem(spec,spec.weapon)
+    local weapon=spec and inRoot(spec.inventory,spec.weapon)
     if not weapon or not Toolkit.BulkActions.safeItem(spec.actor,weapon) then return false end
     local attached=weapon:getWeaponPart(spec.partType)
     if not same(attached,spec.part) or not attached:canDetach(spec.actor,weapon) then return false end
@@ -106,16 +92,12 @@ local function admit(action,target)
     return true
 end
 
-local function carried(actor, item, inventory)
-    if item:getWorldItem() then return false end
-    local source=item:getContainer()
-    return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
-end
-
 local function screwdriverReady(item)
     return not item:isBroken()
 end
 
+-- A waiting menu will pass these exact objects to its callback. A new
+-- Host replica is usable only after native preparation has begun.
 local function atSource(saved, source, target)
     local item=saved.item
     return source and item:getContainer()==source and source:getItemById(saved.id)==item and item:getFullType()==saved.kind

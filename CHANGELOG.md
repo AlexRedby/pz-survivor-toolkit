@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.171
+
+- Reloading and attachment changes now share the same checks for the selected weapon, its parts and their carried containers. Ammo handling and attachment effects remain with the game.
+
 ### 0.2.170
 
 - Finished or cancelled repairs, weapon attachment changes and compost collection no longer keep old queue actions and inventory items in memory.

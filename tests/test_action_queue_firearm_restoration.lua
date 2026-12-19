@@ -176,6 +176,60 @@ local function check(client,queueEnabled,integral,hostGrip)
         and gun:getCurrentAmmoCount()==(integral and 0 or 3),'ammunition must be paid exactly once')
 end
 
+local function rackResultIdentity(client)
+    local f,gun=fixture(client,true,true)
+    local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
+    f.source:DoRemoveItem(gun);inventory:AddItem(gun)
+    gun:setCurrentAmmoCount(1)
+    e.ISInventoryPaneContextMenu.onRackGun(p,gun)
+
+    local equip=assert(queue.current)
+    assert(equip.Type=='ISEquipWeaponAction' and equip.item==gun)
+    f.start(equip)
+    if client then assert(equip:complete());f.acknowledge(equip,'completed') end
+    f.dispatch(equip,'perform')
+
+    local rack=assert(queue.current)
+    assert(rack.Type=='ISRackFirearm' and rack.gun==gun and p.primary==gun)
+    f.start(rack)
+    e.PZSurvivorToolkit.ActionQueueLifecycle.started(rack)
+    if client then
+        rack.toolkitNativeTransaction,rack.toolkitNativeKind=73,rack.Type
+        f.acknowledge(rack,'started')
+        rack:rackBullet()
+    else
+        rack:animEvent('rackBullet',nil)
+        rack:animEvent('rackingFinished',nil)
+    end
+    assert(gun:isRoundChambered() and gun:getCurrentAmmoCount()==0)
+    f.dispatch(rack,'perform')
+
+    local cleanup=assert(queue.current)
+    assert(cleanup.Type=='ISQueueActionsAction')
+    inventory:DoRemoveItem(gun)
+    if client then f.acknowledge(rack,'completed') end
+    -- The first poll only yields to native completion. The next one must
+    -- still wait for the missing weapon, even with a terminal receipt.
+    assert(cleanup:waitToStart() and cleanup:waitToStart(),'rack cleanup accepted a missing gun')
+
+    local wrongType=f.tool(gun:getID(),'Base.Pistol2',inventory)
+    wrongType.class,wrongType.getCurrentAmmoCount=gun.class,gun.getCurrentAmmoCount
+    assert(cleanup:waitToStart(),'rack cleanup accepted the same ID with a different type')
+    inventory:DoRemoveItem(wrongType)
+
+    local replacement=f.tool(gun:getID(),gun:getFullType(),f.source)
+    replacement.class,replacement.getCurrentAmmoCount=gun.class,gun.getCurrentAmmoCount
+    assert(cleanup:waitToStart(),'rack cleanup accepted a gun outside the original root inventory')
+    f.source:DoRemoveItem(replacement);inventory:AddItem(replacement)
+    if client then
+        assert(not cleanup:waitToStart(),'Host rack cleanup rejected the current gun with the same ID and type')
+    else
+        assert(cleanup:waitToStart(),'SP rack cleanup accepted a different gun with the same ID and type')
+        inventory:DoRemoveItem(replacement);inventory:AddItem(gun)
+        assert(not cleanup:waitToStart(),'SP rack cleanup rejected the original gun')
+    end
+end
+
 local function deferredHeldReload(queueEnabled)
     local f,gun=fixture(false,true,queueEnabled)
     local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
@@ -734,6 +788,8 @@ for _,client in ipairs({false,true})do
 end
 
 fixture(false,false,true)
+rackResultIdentity(false)
+rackResultIdentity(true)
 for _,enabled in ipairs({false,true}) do
     check(false,enabled)
     check(true,enabled)

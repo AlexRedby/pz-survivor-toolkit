@@ -8,6 +8,9 @@ require 'TimedActions/ISUnloadBulletsFromFirearm'
 
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local ref, same, inRoot = Preparation.reference, Preparation.matches, Preparation.inRoot
+local carried, carriedPickup = Preparation.isCarried, Preparation.isCarriedPickup
 local FirearmReturn = {}
 local menuFile = 'ISInventoryPaneContextMenu.lua'
 local actionsPath = 'media/lua/shared/TimedActions/'
@@ -21,30 +24,13 @@ local profiles = {
 local registrations = {}
 local sources = {}
 
-local function ref(item)
-    return {item=item, id=item:getID(), kind=item:getFullType()}
-end
-
-local function same(item, saved)
-    return item and saved and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (item==saved.item or isClient())
-end
-
-local function rootItem(target, saved)
-    if not saved then return end
-    local item=target.inventory:getItemById(saved.id)
-    if same(item,saved) and item:getContainer()==target.inventory then return item end
-end
-
 local function preparation(action, target)
     local kind=action.Type
     if kind=='ISQueueActionsAction' and Toolkit.ActionQueueOperations.isCommand(action) then return 'ignore' end
     local item=action.item
     if not item or not instanceof(item,'InventoryItem') then return end
     if kind=='ISInventoryTransferAction' then
-        local policy=Toolkit.ActionQueuePolicy
-        if not policy.isOrdinaryTransfer(action) or action.destContainer~=target.inventory
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
+        if not carriedPickup(action,target) then return end
         if same(item,target.weapon) or same(item,target.magazine) or item:getFullType()==target.looseAmmo then return 'gear' end
     elseif kind=='ISEquipWeaponAction' and action.primary and not action.twoHands and not action.fromHotbar
         and not action.alwaysTurnOn and same(item,target.weapon) then return 'gear' end
@@ -56,12 +42,12 @@ local function matchesBody(action, target)
 end
 
 local function observeStarted(_, target)
-    local gun=rootItem(target,target.weapon)
+    local gun=inRoot(target.inventory,target.weapon)
     if not gun or target.actor:getPrimaryHandItem()~=gun then return end
     local count=gun:getCurrentAmmoCount()
     local snapshot={rounds=count+(gun:isRoundChambered() and 1 or 0)}
     if target.body=='ISInsertMagazine' then
-        local magazine=rootItem(target,target.magazine)
+        local magazine=inRoot(target.inventory,target.magazine)
         if not magazine or gun:isContainsClip() then return end
         snapshot.magazineRounds=magazine:getCurrentAmmoCount()
         snapshot.chambered=gun:isRoundChambered()
@@ -70,7 +56,7 @@ local function observeStarted(_, target)
 end
 
 local function paid(_, target, snapshot)
-    local gun=rootItem(target,target.weapon)
+    local gun=inRoot(target.inventory,target.weapon)
     if not gun then return false end
     local count=gun:getCurrentAmmoCount()
     if target.body=='ISInsertMagazine' then
@@ -91,12 +77,6 @@ local function acceptsChild(target, action)
     if (target.body~='ISInsertMagazine' and target.body~='ISReloadWeaponAction')
         or action.Type~='ISRackFirearm' or not same(action.gun,target.weapon) then return false end
     return Toolkit.ActionQueuePolicy.matchesNative(action)
-end
-
-local function carried(actor, item, inventory)
-    if item:getWorldItem() then return false end
-    local source=item:getContainer()
-    return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
 end
 
 local function pinnedMod(filename, mod, hash)
