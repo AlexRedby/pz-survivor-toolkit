@@ -163,6 +163,27 @@ assert(pane.selected[2]==x and not pane.selected[1] and not pane.selected[3],
  'tag merge widened previously selected instances')
 print('Inventory tag groups: per-instance split and exact selection on merge passed.')
 
+-- Keep selection recovery when one physical copy survives a split. Neither
+-- the vanilla representative nor CleanUI's headerless copy needs a tag scan.
+for _,headerless in ipairs({false,true}) do
+ local left,right=item('same',1),item('same',2)
+ left.tags={'tool'}
+ local function stack(items)
+  return {name='shrinking',cat='same',items=items,cleanUILargeStackOptimized=headerless}
+ end
+ local pane={itemslist={stack(headerless and {left,right} or {left,left,right})},collapsed={},selected={}}
+ assert(Groups.split(pane,{}))
+ local saved={[left]='group'}
+ if headerless then saved._cleanUISelectedGroups={[pane.itemslist[1].name]=true} end
+ local only=stack(headerless and {left} or {left,left})
+ pane.itemslist={only}
+ local beforeReads,beforeContexts=reads,contexts
+ assert(not Groups.split(pane,saved) and pane.itemslist[1]==only)
+ assert(reads==beforeReads and contexts==beforeContexts,'singleton rebuilt tag or category data')
+ assert(saved[left]=='group' and saved._cleanUISelectedGroups[only.name] and not saved[right],
+  'lost surviving selection while collapsing a split to one physical item')
+end
+
 -- A stable signature/name does not imply stable physical membership. Keep the
 -- original selected copies when another item joins/leaves that signature.
 for _, scenario in ipairs({'joins', 'leaves', 'swaps', 'header'}) do

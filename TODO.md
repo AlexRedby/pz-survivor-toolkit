@@ -3,8 +3,9 @@
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
-- [ ] Before a matched menu Host comparison, measure machine and both JVM loads throughout the same drive on a quiet system. Resolve remaining high-elapsed, low-CPU intervals with switch and wakeup events for the identified game thread if available. State samples alone cannot separate runnable delay from native blocking.
-- [ ] Time new versus reused client zombies under NetworkZombieSimulator.parseZombie separately from vehicle, inventory and other GameClient.update work. First check whether construction accounts for the spike on comparable arrivals with spare CPU. Preserve outfits, animation, object registration, RNG and synchronization before considering any change to the pool.
+- [ ] Attribute expensive AnimalUpdatePacket.parse calls to first-use animation set loading, repeated animal construction or subsequent updates before testing preloading. Keep the game thread in control of native animation state and verify reload and Host rejoin.
+- [ ] Compare the cost of OnClothingUpdated subscribers on equivalent inventory and equipment with the current recipe lifecycle fix. Separate catalogue access, Lua projection, backpacks and other callbacks.
+- [ ] Only revisit animation slot reservation for proven allocation-related stalls or repeatable whole-activation savings across both call orders. Keep the original creation and reuse paths, RNG, callbacks and authority intact.
 - [ ] Before changing layer or translucent draw decisions, verify equivalent lighting, visibility, cutaways and object inputs across adjacent cycles. A recurring chunk coordinate and dirty mask alone cannot prove duplicate work.
 - [ ] Only revisit relative-path capacity with a direct resize witness and comparable memory conditions. Test an initial capacity at creation, not repeated inserts, and measure both loading and motion, including acceleration. Keep rare monitor waits separate from sustained frame pacing.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
