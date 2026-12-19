@@ -136,7 +136,7 @@ public final class RecipeCatalogRevisionChecks {
         var origins = new HashMap<String, String>();
         origins.put(source.toString(), "pz-vanilla");
         field("tempFileToModMap").set(MANAGER, origins);
-        MANAGER.LoadFile(ScriptLoadMode.Init, source.toString(), false);
+        MANAGER.LoadFile(ScriptLoadMode.Init, source.toString());
         before = revision();
         recipes.LoadScripts(ScriptLoadMode.Init);
         changed(before, "standalone collection load retained its epoch");

@@ -2468,6 +2468,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.44
+
+- Restore recipe tag caching on Build 42.23.0. Repeated inventory reads can reuse the index until the game reloads recipes or resolves their ingredients.
+
 ### 0.2.43
 
 - Send each existing player's initial injury and movement data on the same ordered channel as their registration when a guest joins or reconnects to a Host game. Later updates keep their usual channel.

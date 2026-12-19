@@ -14,7 +14,7 @@ import se.krka.kahlua.integration.annotations.LuaMethod;
  */
 public final class RecipeCatalogRevision {
     static final boolean SUPPORTED =
-        BytecodeSupport.supports("zombie/scripting/ScriptManager.class", "8aee81a03fb7c09a9e9844ba9388a943aef9b313ea00017b8f2a33f16f4f0f99")
+        BytecodeSupport.supports("zombie/scripting/ScriptManager.class", "f27be7978b3a6756d7f11ecc2cefc09fbc08641113dfbd241702a3d2b1d0cffc")
         && BytecodeSupport.supports("zombie/scripting/ScriptBucketCollection.class", "61ba45ea197992413af259c3736820d1669a5678f577f661956d0c3e8fbf9781")
         && BytecodeSupport.supports("zombie/scripting/ScriptBucket.class", "dc7a234f0d1fb162ef6b6ce316f16d13d87a52a93d863016abc7a7b9ba41d4dc");
     private static long revision;
