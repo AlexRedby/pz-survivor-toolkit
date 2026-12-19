@@ -106,7 +106,7 @@ end
 -- Move only the earned cleanup, leaving the native approach and body in order.
 local function afterApproach(queue, current, list, cleanup, path, body)
     local world = Toolkit.ActionQueueWorldScrap
-    local check = world and world.reusesVehicleTool
+    local check = world and world.reusesTool
     if not check or not Proof.closure(check, 'ActionQueueWorldScrap.lua') then return end
     local ok, keep = pcall(check, queue, current, cleanup, path, body)
     if ok and keep and queue.queue == list and queue.current == current and list[1] == current
@@ -118,7 +118,7 @@ end
 function Shared.beforeAdvance(queue, current)
     local list = queue.queue
     local cleanup, nextUse = list[2], list[3]
-    if nextUse and nextUse.Type == 'ISPathFindAction' and list[4] then
+    if current and current.Type == 'ISQueueActionsAction' and list[4] then
         afterApproach(queue, current, list, cleanup, nextUse, list[4])
     elseif pendingUse(queue, current, nextUse, 3, consumers[nextUse], canAdvance) then
         list[2], list[3] = nextUse, cleanup

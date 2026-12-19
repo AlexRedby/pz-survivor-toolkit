@@ -15,11 +15,7 @@ local function selected(target)
 end
 local function preparation(action,target)
     local kind=action.Type
-    if kind=='ISPathFindAction' then
-        target.path,target.token=action,action.toolkitQueueOperation
-        return 'ignore'
-    end
-    if kind=='ISQueueActionsAction' then return 'ignore' end
+    if kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
     if kind=='ISOpenVehicleDoor' or kind=='ISCloseVehicleDoor' then
         local cover=target.cover
         if cover and action.vehicle==target.vehicle and action.part==cover then return 'ignore' end
@@ -73,9 +69,10 @@ local function preparedInput(target,inventory)
         if not input then return inRoot(inventory,target.input) end
     elseif same(input,target.input) then return input end
 end
-local function reuses(action,target,path)
+local function reuses(action,target,path,item,primary)
     local goal=path.goal
-    return not target.ground and action.Type==target.binding.body and matchesBody(action,target)
+    return primary==target.hand and same(item,target.held)
+        and action.Type==target.binding.body and matchesBody(action,target)
         and path.Type=='ISPathFindAction' and path.character==target.actor and not path.runActionsAfterFailing
         and goal and goal[1]=='VehicleArea' and goal[2]==target.vehicle and goal[3]==target.area
         and Toolkit.ActionQueuePolicy.matchesNative(path)
@@ -228,7 +225,7 @@ function Parts.install()
             local binding={callback=callback,class=ground and groundClass or spec.class,
                 body=ground and 'PZSTUninstallToGround' or spec.body,methods=methods,worldSource=worldSource,
                 preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,
-                observeCompleted=observeCompleted,selection=selection,reuses=reuses}
+                observeCompleted=observeCompleted,selection=selection,reuses=not ground and reuses or nil}
             binding.current=function()
                 return spec.watch() and helperWatch() and (not ground or groundWatch())
                     and (spec.class.new==spec.new or ground and groundRequest(actor,part,spec.new))

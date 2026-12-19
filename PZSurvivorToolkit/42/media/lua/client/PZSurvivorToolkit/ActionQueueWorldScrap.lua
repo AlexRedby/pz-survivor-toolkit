@@ -654,6 +654,7 @@ local function observe(action)
             return
         end
         if disposition=='ignore' then
+            if episode.reuses and (kind=='ISPathFindAction' or kind=='ISQueueActionsAction') then episode.target.path=action end
             if episode.mode=='animalCare' and kind=='ISWalkToTimedActionF'
                 and (episode.target.effect=='feed' or episode.target.effect=='shear') then
                 episode.careWalk,episode.careToken=action,action.toolkitQueueOperation
@@ -825,6 +826,7 @@ local function observe(action)
             or action.square~=episode.target.square)) then episode.invalid=true;return end
         if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
+        if episode.reuses then episode.token=action.toolkitQueueOperation end
         if episode.mode=='animalCare' and episode.target.carrier and not episode.careWalk then
             episode.careToken=action.toolkitQueueOperation
         end
@@ -1501,42 +1503,45 @@ local function groundOutputGrips(episode)
         if member.beforeOther and same(member.beforeOther.item,original) then member.beforeOther=ref(output) end
     end
 end
--- The original return must wait for the first stock result before a
--- second menu can use its tool. Keep its ownership when issuing the next
--- command. Recheck the pending use only when the queue actually advances.
-local vehicleReturn={}
-local function holdVehicleTool(episode,parent,resume,previous)
+-- The first paid operation still owns the return. A subsequent body with
+-- no pickup or equip can delay it, never earn it. The producer must prove
+-- the specific input and approach again when the queue advances.
+local sharedReturn={}
+local function holdTool(episode,parent,resume,previous)
     local queue=episode.queue
     local path,body=queue.queue[2],queue.queue[3]
-    if not path or path.Type~='ISPathFindAction' or not body or not parent._isAddingActions
-        or parent._numAddedActions~=0 or #episode.equipment~=1 or #episode.loans~=1 or episode.target.ground then return end
+    if not path or not body or not parent._isAddingActions or parent._numAddedActions~=0
+        or #episode.equipment~=1 or #episode.loans~=1 then return end
     local use=rawget(body,bodyMarker)
-    if not use or use==previous or use.mode~='vehiclePart' or use.body~=body or use.queue~=queue or use.actor~=episode.actor
-        or use.target.path~=path or not use.target.held or #use.handles~=0 or use.trailingClose then return end
+    if not use or use==previous or use.reuses~=episode.reuses or use.mode~=episode.mode
+        or use.body~=body or use.queue~=queue or use.actor~=episode.actor or use.target.path~=path
+        or #use.handles~=0 or use.trailingClose then return end
     local cleanup
     cleanup=command(episode,function() resume(episode,cleanup,use) end)
     Toolkit.ActionQueueOperations.adopt(cleanup,parent.toolkitQueueOperation)
     if not Toolkit.ActionQueueSettlement.inheritCleanup(cleanup,parent) then return end
-    cleanup[vehicleReturn]={parent=parent,cleanup=cleanup,episode=episode,use=use,generation=queue.toolkitOperationGeneration}
+    cleanup[sharedReturn]={parent=parent,cleanup=cleanup,episode=episode,use=use,generation=queue.toolkitOperationGeneration}
     ISTimedActionQueue.add(cleanup)
     return queue.queue[2]==cleanup
 end
 
-function Scrap.reusesVehicleTool(queue,parent,cleanup,path,body)
-    local link=rawget(cleanup,vehicleReturn)
+function Scrap.reusesTool(queue,parent,cleanup,path,body)
+    local link=rawget(cleanup,sharedReturn)
     if not link or link.parent~=parent or link.cleanup~=cleanup then return end
     local episode,use=link.episode,link.use
-    local owner,token=episode.token,use.target.token
+    local owner,token=episode.token,use.token
     if not owner or not token or token==owner or queue~=episode.queue or use.target.path~=path or use.body~=body
         or use.invalid or use.stopped or not successful(episode) or not live(episode) or not live(use) then return end
     local grip,loan=episode.equipment[1],episode.loans[1]
     local settlement=Toolkit.ActionQueueSettlement
-    if grip.kind~='ISEquipWeaponAction' or grip.twoHands or grip.primary~=use.target.hand
-        or not settlement.earned(grip.handle) or not settlement.earned(loan.handle)
-        or not native(body,use) or not use.target.binding.reuses(body,use.target,path) then return end
+    if grip.kind~='ISEquipWeaponAction' or grip.twoHands or not settlement.earned(grip.handle)
+        or not settlement.earned(loan.handle) or body.Type~=use.target.binding.body or not native(body,use) then return end
+    -- A manual choice queued after this use still runs in its original
+    -- place. Let restoreMember honor it when the tool is finally released.
+    local stamp=revision(episode.actor,grip.primary,grip.shared)
+    if stamp==nil or stamp~=grip.revision and not laterChoice(episode,grip) then return end
     local item=rootItem(episode,grip.item)
-    return item and Preparation.matches(item,use.target.held) and Preparation.matches(item,loan.item)
-        and revision(episode.actor,grip.primary,grip.shared)==grip.revision
+    return item and Preparation.matches(item,loan.item) and use.reuses(body,use.target,path,item,grip.primary)
         and hand(episode.actor,grip.primary)==item and item:getContainer()==episode.root
         and ISTimedActionQueue.queues[episode.actor]==queue and episode.actor:getInventory()==episode.root
         and queue.toolkitOperationGeneration==link.generation and not token.toolkitCancelled and not owner.toolkitCancelled
@@ -1547,7 +1552,7 @@ function Scrap.reusesVehicleTool(queue,parent,cleanup,path,body)
 end
 local function restore(episode,parent,previous)
     if not live(episode) or not cleanupAllowed(episode) then return end
-    if episode.mode=='vehiclePart' and holdVehicleTool(episode,parent,restore,previous) then return end
+    if episode.reuses and holdTool(episode,parent,restore,previous) then return end
     groundOutputGrips(episode)
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     -- Reverse only equipment effects which were actually observed and earned.
@@ -1711,9 +1716,10 @@ local function boundToolEpisode(mode, source, callback, actor, target, binding)
         if not Proof.closure(binding[key],source) then return end
     end
     if binding.normalStop and not Proof.closure(binding.normalStop,source) then return end
+    if binding.reuses and not Proof.closure(binding.reuses,source) then return end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,mode)
-    if ok then return episode end
+    if ok and episode then episode.reuses=binding.reuses;return episode end
 end
 
 local function runBoundTool(mode, source, callback, actor, target, binding, ...)
@@ -1772,7 +1778,6 @@ function Scrap.observeVehicleItems(items,player)
 end
 function Scrap.vehiclePart(callback,actor,target,binding,...)
     if not Proof.closure(binding.selection,'ActionQueueVehicleParts.lua')
-        or not Proof.closure(binding.reuses,'ActionQueueVehicleParts.lua')
         or not Proof.closure(binding.observeCompleted,'ActionQueueVehicleParts.lua')
         or not Proof.closure(binding.worldSource,'ActionQueueVehicleParts.lua') then return callback(...) end
     return runBoundTool('vehiclePart','ActionQueueVehicleParts.lua',callback,actor,target,binding,...)

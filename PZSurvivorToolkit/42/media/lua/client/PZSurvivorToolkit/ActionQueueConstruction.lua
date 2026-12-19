@@ -41,10 +41,25 @@ local function matchesBody(a,t)
     t.body=a
     return true
 end
+local function present(t)
+    return t.object:getObjectIndex()>=0 and t.object:getSquare()==t.square
+end
+-- Native walkAdj replaces the queue unless the dispatcher captured this
+-- exact approach. Only the stock unmodified wrench request can reuse it.
+local function reusesWrench(action,target,path,item,primary)
+    local approach=Toolkit.ActionQueueApproach
+    if not primary or action.wrench~=item or item:isBroken() or not matchesBody(action,target)
+        or not present(target) or target.object:getModData().canBeWaterPiped~=true
+        or path.character~=target.actor or not approach or not Proof.closure(approach.isAction,'ActionQueueApproach.lua')
+        or not approach.isAction(path) then return false end
+    local request=path.toolkitQueueCommand.snapshot
+    return request.binding.owner==luautils and request.binding.name=='walkAdj' and request.args.n==2
+        and request.args[1]==target.actor and request.args[2]==target.square
+end
 local function observeStarted(a,t)
     local tool=t.actor:getPrimaryHandItem()
     if not choose(t,tool) or Preparation.heldPrimary(t)~=tool or not matchesBody(a,t)
-        or t.object:getObjectIndex()<0 or t.object:getSquare()~=t.square then return end
+        or not present(t) then return end
     if t.effect=='plumb' then
         if t.object:getModData().canBeWaterPiped~=true then return end
         return {tool=tool}
@@ -63,7 +78,7 @@ local function paid(a,t,s,outcome)
     local effect=t.effect
     if effect=='destroy' then return root(t)~=nil and (t.object:getObjectIndex()==-1
         or s.replacement~=nil and t.object:getSprite():getName()==s.replacement) end
-    if t.object:getObjectIndex()<0 or t.object:getSquare()~=t.square then return false end
+    if not present(t) then return false end
     if effect=='plumb' then return a.itemToPipe==t.object and root(t)~=nil
         and t.object:getModData().canBeWaterPiped==false
         and (t.binding.mains or t.object:getUsesExternalWaterSource()==true) end
@@ -98,6 +113,7 @@ local function bind(owner,key,profile,mains)
         bodyMethods[#bodyMethods+1]='getCornerWallSprite'
     end
     local binding={callback=callback,class=class,body=profile[1],methods=bodyMethods,mains=mains,
+        reuses=profile[2]=='plumb' and reusesWrench or nil,
         preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid}
     local wrapper
     wrapper=function(...)

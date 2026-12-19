@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.167
+
+- Connecting another sink with the same borrowed pipe wrench now keeps the wrench equipped until the queued connection finishes. A later manual choice still takes effect.
+
 ### 0.2.166
 
 - Automatic tool restoration now checks that the primary hand holds the current item from the original inventory across construction, ground work, crop care, animal work and tire inflation. Fixed targets retain their own approach rules.

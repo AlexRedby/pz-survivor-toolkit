@@ -63,7 +63,9 @@ local function fixture(kind,client,options)
     p.getWeldingSoundMod=function()return 1 end;p.stopOrTriggerSound=function()end
     p.hasEquipped=function(self,name)return self.primary and self.primary:getType()==name end
     p.hasEquippedTag=function(self,tag)return self.primary and self.primary:hasTag(tag) end
-    p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end}end
+    local worn=p:getWornItems()
+    worn.contains=function()return false end
+    p.getWornItems=function()return worn end
     p.clearVariable=function()end;p.SetVariable=function()end;p.isTurning=function()return false end
     e.ISBuildMenu={cheat=false};e.Perks={Woodwork='Woodwork',Strength='Strength'}
     e.IsoFlagType={solidfloor='solidfloor',cutW='cutW',cutN='cutN'}
@@ -120,6 +122,7 @@ local function fixture(kind,client,options)
     object.getBarricadeForCharacter=function()if b.planks>0 and kind=='plank' or b.metal or b.bar then return b end end
     object.isBarricaded=function(self)return self:getBarricadeForCharacter()~=nil end
     if options.foreign then e.ISPlumbItem.perform=function()end end
+    if options.approach then assert(e.require('PZSurvivorToolkit/ActionQueueApproach').install())end
     binding.install()
     if kind=='destroy' then
         e.ISDestroyCursor.__index=e.ISDestroyCursor
@@ -151,6 +154,7 @@ local function fixture(kind,client,options)
     end
     if not options.unreachable then assert(body,'stock construction producer lost body')end
     if body then assert(body.maxTime==(kind=='plumb' and 100 or kind=='destroy' and 300 or 200),'native duration changed')end
+    f.makeTool=f.tool
     f.body,f.tool,f.primary,f.secondary,f.object,f.barricade=body,tool,primary,options.shared and primary or secondary,object,b
     f.options,f.kind,f.client=options,kind,client
     return f
@@ -167,7 +171,8 @@ local function step(f)
     if f.client then
         if a.Type=='ISInventoryTransferAction' then if a.transactionId~=0 then f.deliver(a)end
         elseif a.Type=='ISEquipWeaponAction' then assert(a:complete());f.acknowledge(a,'completed')
-        elseif a.Type=='ISUnequipAction' or a==f.body then
+        elseif a.Type=='ISReadABook' then assert(a:complete()) -- authoritative reading effect
+        elseif a.Type=='ISUnequipAction' or a==f.body or a.Type=='ISPlumbItem' then
             f.nextTransaction=(f.nextTransaction or 70)+1
             a.toolkitNativeTransaction,a.toolkitNativeKind=f.nextTransaction,a.Type
             f.acknowledge(a,'started')
@@ -208,6 +213,51 @@ for _,client in ipairs({false,true})do
         and disabled.player.secondary==disabled.secondary and (not state or #state.borrowings==0),
         'disabled personal restoration changed native plumbing or acquired tool cleanup')
 end
+-- With the editor enabled walkAdj is captured by the real approach
+-- dispatcher. The second adjacent sink gets no extra equip for a held wrench.
+local function nextSink(client, variant)
+    local f=fixture('plumb',client,{approach=true})
+    for _=1,20 do if f.queue.current==f.body then break end;step(f) end
+    assert(f.queue.current==f.body and f.player.primary==f.tool, 'first sink lost its wrench')
+    local sink={}
+    for key,value in pairs(f.object)do sink[key]=value end
+    sink.data={canBeWaterPiped=true}
+    local rows=f.queue.queue
+    local before=#rows
+    f.env.ISWorldObjectContextMenu.onPlumbItem({},0,sink)
+    local approach,body=rows[before+1],rows[before+2]
+    assert(#rows==before+2 and f.env.PZSurvivorToolkit.ActionQueueApproach.isAction(approach)
+        and body.Type=='ISPlumbItem' and body.wrench==f.tool, 'stock follow-up did not use the held wrench')
+    local manual
+    if variant=='removed' then
+        table.remove(rows);table.remove(rows)
+    elseif variant=='blocked' then
+        sink:getSquare().canReachTo=function()return false end
+        f.env.AdjacentFreeTileFinder.Find=function()end
+    elseif variant=='manual' then
+        manual=f.makeTool(3512,'Base.Screwdriver',f.inventory)
+        f.env.ISInventoryPaneContextMenu.OnPrimaryWeapon({manual},0)
+    end
+    local book=f.book(3511,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    for _=1,32 do
+        if not f.queue.current then break end
+        if f.queue.current==body then
+            assert(body:isValid() and f.player.primary==f.tool, 'earlier cleanup released the next sink wrench')
+        end
+        step(f)
+    end
+    local expected=variant~='removed' and variant~='blocked'
+    assert(f.player.readItem==book and f.player.readCount==1 and not f.queue.current
+        and f.object.external and sink.external==expected
+        and f.plumbWrites==(expected and 2 or 1), 'lost or repeated a connection or unrelated action')
+    assert(f.tool.container==f.source and f.player.primary==(manual or f.primary) and f.player.secondary==f.secondary,
+        'lost the final wrench return or chosen hands')
+end
+for _,client in ipairs({false,true})do
+    for _,variant in ipairs({'ordinary','removed','blocked','manual'})do nextSink(client,variant)end
+end
+
 local foreign=fixture('plumb',false,{foreign=true});drive(foreign)
 assert(foreign.tool.container==foreign.inventory,'foreign body acquired cleanup')
 local blocked=fixture('plank',false,{unreachable=true})
