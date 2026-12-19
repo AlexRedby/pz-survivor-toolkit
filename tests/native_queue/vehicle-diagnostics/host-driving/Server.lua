@@ -51,6 +51,26 @@ local function receive(cmd,p,args)
   else error('Unknown Host pilot command '..tostring(cmd)) end
  end
 end
+-- Fixed exposure in a disposable, paired drive only. No animals on the road itself.
+local cohort={{10540,'hen','rhodeisland'},{10405,'ewe','suffolk'},{10265,'cow','holstein'}}
+local encounter=1
+local function expose()
+ local spec=cohort[encounter]
+ if not spec or car:getY()>spec[1] then return end
+ local floor
+ for _,dx in ipairs({7,-7,8,-8,9,-9,10,-10}) do
+  local sq=getSquare(math.floor(car:getX())+dx,spec[1]-6,0)
+  if sq and sq:getFloor() and sq:isFree(false) then floor=sq;break end
+ end
+ assert(floor,'Missing off-road animal square')
+ local breed=assert(AnimalDefinitions.getDef(spec[2]):getBreedByName(spec[3]))
+ local a=assert(addAnimal(getCell(),floor:getX()+.5,floor:getY()+.5,0,spec[2],breed))
+ a:setWild(false);a:addToWorld();a:stopAllMovementNow()
+ a:getBehavior():setBlockMovement(true)
+ log('COHORT kind='..spec[2]..' x='..floor:getX()..' y='..floor:getY()..' car='..car:getY())
+ encounter=encounter+1
+end
+
 local function tick()
  if phase=='joining' or phase=='done' or phase=='failed' then return end
  assert(getTimestampMs()-since<((phase=='boarding' or phase=='seed-ready') and 320000 or 150000),'Host stage timeout '..phase)
@@ -58,6 +78,7 @@ local function tick()
  if phase=='driving' and Config.mode=='restore' then
   assert(not player:isDead() and not player:isGhostMode() and not player:isGodMod(),'Authority driver state changed on route')
  end
+ if phase=='driving' and Config.encounters then expose() end
  if phase=='restoring' then
   local r;car,r=World.find()
   if car then World.log('RESTORED',r);set('boarding');send('restored',{id=car:getId(),x=car:getX(),y=car:getY(),token=r.token}) end

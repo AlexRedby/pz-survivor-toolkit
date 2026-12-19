@@ -16,7 +16,9 @@ public final class HostDriveStages {
     private static final String[] NAMES = {"chunk", "fill", "cell", "bake", "translucent", "floor", "fog",
         "logic", "render", "ui_render", "network", "ui_update", "on_tick", "callback", "ui_lua", "cull_zombies",
         "ui_frame", "grid_stacks", "visibility_checks", "prepare_chunks", "occlusion", "lighting",
-        "draw_tiles", "exterior_walls", "cutaways", "ui_require"};
+        "draw_tiles", "exterior_walls", "cutaways", "ui_require",
+        "animal_packet", "animal_init", "animal_load", "state_parse", "node_parse", "find_dirs", "find_files",
+        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states"};
     private static volatile Thread owner;
     private static boolean renderProbe;
     private static int uiPhase, uiRandom, uiCall;
@@ -104,12 +106,15 @@ public final class HostDriveStages {
         // ZombieBuddy also matches the three-argument scalar overload. Both
         // accept Object here. Binding Object[] prevents class transformation.
         @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
-                @Patch.Argument(1) Object function, @Patch.Argument(2) Object args, @Patch.Local("began") long began) {
-            began = callbackBegin(function);
+                @Patch.Argument(1) Object function, @Patch.Argument(2) Object args,
+                @Patch.Local("began") long began, @Patch.Local("zombieBegin") long zombieBegin) {
+            zombieBegin = HostDriveActors.beginCallback(function);
+            if (zombieBegin == 0) began = callbackBegin(function);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("began") long began,
-                @Patch.Argument(1) Object function) {
-            callbackEnd(began, function);
+                @Patch.Local("zombieBegin") long zombieBegin, @Patch.Argument(1) Object function) {
+            if (zombieBegin != 0) HostDriveActors.endCallback(zombieBegin);
+            else callbackEnd(began, function);
         }
     }
 
@@ -139,6 +144,9 @@ public final class HostDriveStages {
         cleanVisits = 0;
         inTick = inCallback = false;
         callbacks = brakingAt = 0;
+        actorClient = !server && Files.isRegularFile(cache.resolve("host-animal-trial.txt"));
+        animalDepth = zombiePacket = zombieCreation = 0;
+        if (actorClient) HostDriveActors.start(cache);
         owner = Thread.currentThread();
         renderProbe = !server && Files.isRegularFile(cache.resolve("host-render-enabled.txt"));
         widget = renderProbe ? new String[capacity] : null;
@@ -171,7 +179,7 @@ public final class HostDriveStages {
             uiPhase = (uiRandom >>> shift) == 0 ? index + 1 : -(index + 1);
             caller[index] = uiPhase > 0 ? "sample" : "reference";
         }
-        allocated[index] = (kind == 14 || kind == 16) && canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
+        allocated[index] = (kind == 14 || kind == 16 || kind >= ANIMAL_PACKET) && canMeasureAllocation ? MEMORY.getCurrentThreadAllocatedBytes() : -1;
         // Per-closure CPU queries can double sampled UI time. Bound CPU
         // attribution to the outer dispatch, using elapsed and bytes inside it.
         cpuNs[index] = kind <= 5 || kind == 10 || kind == 14 || kind == 15 || kind >= 17 ||
@@ -246,7 +254,7 @@ public final class HostDriveStages {
         level[i] = p.lines != null && p.lines.length != 0 ? p.lines[0] : -1;
     }
 
-    static void finishLua(int token) {
+    public static void finishMeasured(int token) {
         if (token == 0) return;
         leave(token);
         int i = token - 1;
@@ -256,7 +264,7 @@ public final class HostDriveStages {
     public static void uiEnd(int token, Object function, Object receiver) {
         if (token == 0 || Thread.currentThread() != owner) return;
         if (detail) HostDriveDetail.end();
-        finishLua(token);
+        finishMeasured(token);
         int i = token - 1;
         labelLua(i, (se.krka.kahlua.vm.LuaClosure)function);
         // Never invoke a Lua accessor or use the receiver's text as a label.
@@ -340,8 +348,10 @@ public final class HostDriveStages {
 
     static void finish() throws IOException {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Unexpected stage owner");
+        if (animalDepth != 0 || zombiePacket != 0 || zombieCreation != 0) dropped++;
         owner = null;
         HostDriveLighting.finish();
+        HostDriveActors.finish();
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
@@ -506,6 +516,194 @@ public final class HostDriveStages {
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
             leave(token);
+        }
+    }
+
+    // Only the packet is a root. Nested work includes unrelated engine helpers
+    // such as resolveAllFiles, which must never be measured outside a packet.
+    private static final int ANIMAL_PACKET = 26;
+    private static volatile boolean actorClient;
+    private static int animalDepth;
+
+    public static int animalBegin(int kind, String label, int option) {
+        if (Thread.currentThread() != owner || !actorClient) return 0;
+        if (animalDepth == 0 && kind != ANIMAL_PACKET) return 0;
+        int token = enter(kind, null, 0);
+        if (token > 0) {
+            type[token - 1] = label;
+            level[token - 1] = option;
+            backlog[token - 1] = animalDepth++;
+        }
+        return token;
+    }
+
+    public static void finishInit(int token, zombie.characters.animals.IsoAnimal animal) {
+        if (token == 0) return;
+        animalEnd(token);
+        if (animal.adef != null) type[token - 1] = animal.adef.animset;
+        x[token - 1] = (int)animal.getX();
+        y[token - 1] = (int)animal.getY();
+    }
+
+    public static void animalEnd(int token) {
+        if (token == 0 || Thread.currentThread() != owner) return;
+        finishMeasured(token);
+        if (--animalDepth != backlog[token - 1]) dropped++;
+    }
+
+    @Patch(className="zombie.network.packets.character.AnimalUpdatePacket", methodName="parse", strictMatch=true)
+    public static class AnimalTimingPacket {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) zombie.core.network.ByteBufferReader arg0, @Patch.Argument(1) zombie.network.IConnection arg1, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(26, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    @Patch(className="zombie.characters.animals.IsoAnimal", methodName="init", strictMatch=true)
+    public static class AnimalTimingInit {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) zombie.characters.animals.datas.AnimalBreed arg0, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(27, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.This zombie.characters.animals.IsoAnimal animal,
+                @Patch.Local("token") int token) {
+            HostDriveStages.finishInit(token, animal);
+        }
+    }
+
+    @Patch(className="zombie.characters.animals.IsoAnimal", methodName="load", strictMatch=true)
+    public static class AnimalTimingLoad {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) java.nio.ByteBuffer arg0, @Patch.Argument(1) int arg1, @Patch.Argument(2) boolean arg2, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(28, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    @Patch(className="zombie.core.skinnedmodel.advancedanimation.AnimState", methodName="Parse", strictMatch=true)
+    public static class AnimalTimingState {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) String arg0, @Patch.Argument(1) String arg1, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(29, arg0, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    @Patch(className="zombie.core.skinnedmodel.advancedanimation.AnimNode", methodName="Parse", strictMatch=true)
+    public static class AnimalTimingNode {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) String arg0, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(30, null, 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    @Patch(className="zombie.ZomboidFileSystem", methodName="resolveAllDirectories", strictMatch=true)
+    public static class AnimalTimingDirectories {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) String arg0, @Patch.Argument(1) java.io.FileFilter arg1, @Patch.Argument(2) boolean arg2, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(31, null, arg2 ? 1 : 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    @Patch(className="zombie.ZomboidFileSystem", methodName="resolveAllFiles", strictMatch=true)
+    public static class AnimalTimingFiles {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) String arg0, @Patch.Argument(1) java.io.FileFilter arg1, @Patch.Argument(2) boolean arg2, @Patch.Local("token") int token) {
+            token = HostDriveStages.animalBegin(32, null, arg2 ? 1 : 0);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.animalEnd(token);
+        }
+    }
+
+    private static final int ZOMBIE_PACKET = 33, FRESH = 34, REUSE = 35;
+    private static int zombiePacket, zombieCreation;
+
+    public static int startZombiePacket() {
+        if (Thread.currentThread() != owner || !actorClient) return 0;
+        if (zombiePacket != 0) { incomplete(); return 0; }
+        return zombiePacket = enter(ZOMBIE_PACKET, null, 0);
+    }
+
+    public static void finishZombiePacket(int token) {
+        if (token == 0) return;
+        finishMeasured(token);
+        if (token != zombiePacket || zombieCreation != 0) incomplete();
+        zombiePacket = 0;
+    }
+
+    // On this build the pool loses exactly one object for reuse. Observe the
+    // size on both boundaries. Reject a mismatch rather than guess a label.
+    public static int startZombie(zombie.VirtualZombieManager manager) {
+        if (Thread.currentThread() != owner || zombiePacket == 0) return 0;
+        if (zombieCreation != 0) { incomplete(); return 0; }
+        int size = manager.reusableZombiesSize();
+        zombieCreation = enter(size == 0 ? FRESH : REUSE, null, 0);
+        if (zombieCreation != 0) backlog[zombieCreation - 1] = size;
+        return zombieCreation;
+    }
+
+    public static void finishZombie(int token, zombie.VirtualZombieManager manager, zombie.characters.IsoZombie result) {
+        if (token == 0) return;
+        finishMeasured(token);
+        int i = token - 1;
+        level[i] = manager.reusableZombiesSize();
+        if (token != zombieCreation || result == null || level[i] != backlog[i] - (stage[i] == REUSE ? 1 : 0))
+            incomplete();
+        zombieCreation = 0;
+    }
+
+    public static int zombieStep(int kind) {
+        return Thread.currentThread() == owner && zombieCreation != 0 ? enter(kind, null, 0) : 0;
+    }
+
+    @Patch(className="zombie.popman.NetworkZombieSimulator", methodName="receivePacket", strictMatch=true)
+    public static class ZombieTimingPacket {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) zombie.core.network.ByteBufferReader data,
+                @Patch.Argument(1) zombie.network.IConnection connection, @Patch.Local("token") int token) {
+            token = HostDriveStages.startZombiePacket();
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.finishZombiePacket(token);
+        }
+    }
+
+    @Patch(className="zombie.VirtualZombieManager", methodName="createZombieOutsideWorld", strictMatch=true)
+    public static class ZombieTimingArrival {
+        @Patch.OnEnter public static void before(@Patch.This zombie.VirtualZombieManager manager,
+                @Patch.Argument(0) zombie.iso.IsoDirections direction, @Patch.Argument(1) boolean flag,
+                @Patch.Argument(2) int outfit, @Patch.Local("token") int token) {
+            token = HostDriveStages.startZombie(manager);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.This zombie.VirtualZombieManager manager,
+                @Patch.Local("token") int token, @Patch.Return zombie.characters.IsoZombie result) {
+            HostDriveStages.finishZombie(token, manager, result);
+        }
+    }
+
+    @Patch(className="zombie.characters.IsoGameCharacter", methodName="registerVariableCallbacks", strictMatch=true)
+    public static class ZombieTimingCallbacks {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.zombieStep(36);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.finishMeasured(token);
+        }
+    }
+
+    @Patch(className="zombie.characters.IsoZombie", methodName="initializeStates", strictMatch=true)
+    public static class ZombieTimingStates {
+        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
+            token = HostDriveStages.zombieStep(37);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            HostDriveStages.finishMeasured(token);
         }
     }
 }

@@ -52,7 +52,7 @@ public final class HostDriveDetail {
 
     private static void close() {
         frames[--depth] = null;
-        HostDriveStages.finishLua(tokens[depth]);
+        HostDriveStages.finishMeasured(tokens[depth]);
     }
 
     @Patch(className="se.krka.kahlua.vm.LuaCallFrame", methodName="init", strictMatch=true)
