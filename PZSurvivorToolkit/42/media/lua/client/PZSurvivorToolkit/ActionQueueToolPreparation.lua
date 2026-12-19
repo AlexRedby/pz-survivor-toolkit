@@ -70,6 +70,27 @@ function Preparation.pendingInput(episode,uses,saved,context)
     return queue.queue~=list or list[1]~=owner or #list~=count
 end
 
+-- The producer already checked the item and both transfer endpoints.
+-- Only its own trailing row may take responsibility for the return.
+function Preparation.observeNativeReturn(episode,action)
+    local order=episode.clientTool.nativeReturnOrder
+    if not order or not episode.body or episode.trailingReturn
+        or action.toolkitQueueOperation~=episode.body.toolkitQueueOperation then return false end
+    if order=='after-cleanup' then
+        -- The pump borrows one can at a time. A filled can may no longer fit
+        -- in its bag. Replace only the matching batch transfer so Settlement
+        -- can check capacity after the hand is free.
+        local loan=episode.loans[1]
+        if episode.deviceFuelBatch and loan and sameSelection(action.item,loan.item) and action.destContainer==loan.source then
+            action.ignoreAction=true
+            return true
+        end
+        if loan then loan.nativeReturn=true end
+    end
+    episode.trailingReturn=action
+    return true
+end
+
 -- A return command can lose its queue while inspecting pending actions.
 function Preparation.returnUnclaimed(episode,uses,saved)
     local queue=episode.queue

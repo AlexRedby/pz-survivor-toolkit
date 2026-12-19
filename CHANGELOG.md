@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.174
+
+- Toolkit now records which borrowed items the game returns itself at fuel pumps and when lighting fires with petrol. Fill All still leaves a filled can in the main inventory if it no longer fits in its bag, then continues with the next can.
+
 ### 0.2.173
 
 - CleanUI and Vehicle Repair Overhaul now tell the shared return code which materials or detached parts a later repair still needs. Items borrowed from fixed storage still return only when the original container is accessible and has room.

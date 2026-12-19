@@ -80,10 +80,21 @@ local function fixture(options)
         object.getPipedFuelAmount,object.setPipedFuelAmount=object.getFuel,object.setFuel
         fluid.getFreeCapacity=function(self)return 10-self.amount end
         fluid.getCapacity=function()return 10 end
+        fluid.isEmpty=function(self)return self.amount==0 end
+        fluid.isInputLocked=function()return false end
         fluid.addFluid=function(self,kind,value)assert(kind==e.Fluid.Petrol);self.amount=self.amount+value end
         assert(e.require('PZSurvivorToolkit/ActionQueuePumpRestoration').install())
         f.bodyType='ISTakeFuel'
-        e.ISWorldObjectContextMenu.onTakeFuelNew(nil,object,nil,can,0)
+        if options.multiple then
+            local other=f.tool(2507,'Base.PetrolCan',f.source)
+            local otherFluid=setmetatable({amount=3},{__index=fluid})
+            other.getFluidContainer=function()return otherFluid end
+            other.syncItemFields=function()end
+            f.otherCan=other
+            e.ISWorldObjectContextMenu.onTakeFuelNew(nil,object,{can,other},nil,0)
+        else
+            e.ISWorldObjectContextMenu.onTakeFuelNew(nil,object,nil,can,0)
+        end
         return f
     end
     local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueGenerators.lua'
@@ -119,6 +130,11 @@ local function replaceCan(f,action)
     f.player.primary,action.petrol,f.can,f.fluid=canonical,canonical,canonical,fluid
     return fluid
 end
+local function acknowledgeStart(f,action)
+    f.fuelTransaction=(f.fuelTransaction or 70)+1
+    action.toolkitNativeTransaction,action.toolkitNativeKind=f.fuelTransaction,action.Type
+    f.acknowledge(action,'started')
+end
 local function step(f)
     local action=assert(f.queue.current)
     if action.Type=='ISInventoryTransferAction'then f.advance(1000)end
@@ -141,10 +157,10 @@ local function step(f)
             if action.transactionId~=0 then f.deliver(action)end
         elseif action.Type=='ISEquipWeaponAction'then
             assert(action:complete());f.acknowledge(action,'completed')
+        elseif action.Type=='ISReadABook'then
+            assert(action:complete()) -- Server effect of the independent reader.
         elseif action.Type=='ISUnequipAction'or action.Type=='ISAddFuel'then
-            f.fuelTransaction=(f.fuelTransaction or 70)+1
-            action.toolkitNativeTransaction,action.toolkitNativeKind=f.fuelTransaction,action.Type
-            f.acknowledge(action,'started')
+            acknowledgeStart(f,action)
             assert(action:complete())
             if action.Type=='ISAddFuel'and f.options.rebind then replaceCan(f,action)end
             if not f.options.noDone then f.acknowledge(action,'completed')end
@@ -159,18 +175,33 @@ local function drive(f,body)
     end
     error('fuel chain failed to settle: '..tostring(f.options.client)..'/'..tostring(f.options.editor)..'/'..tostring(f.options.empty)..' current='..tostring(f.queue.current and f.queue.current.Type))
 end
--- Pay the whole dose in stock updateUse. PumpFuelSourceChecks covers the
--- separate compiler correction for the residual dose at completion.
-for _,editor in ipairs({true,false})do
-    local f=fixture({pump=true,editor=editor,amount=0})
+local function payPumpDose(f,can)
+    local body=assert(f.queue.current)
+    assert(body.Type=='ISTakeFuel' and body.petrolCan==can and body.unequip and f.player.secondary==can)
+    -- PumpFuelSourceChecks covers the separate compiler correction for residual fuel at completion.
+    f.start(body)
+    if f.options.client then acknowledgeStart(f,body) end
+    body:updateUse(1)
+    if f.options.client then
+        assert(body:complete())
+        f.acknowledge(body,'completed')
+    end
+    f.dispatch(body,'perform')
+end
+local function checkPump(client,editor)
+    local f=fixture({pump=true,client=client,editor=editor,amount=0})
+    local nativeReturn
+    for _,action in ipairs(f.queue.queue) do
+        if action.Type=='ISInventoryTransferAction' and action.item==f.can
+            and action.srcContainer==f.inventory and action.destContainer==f.source then
+            nativeReturn=action
+        end
+    end
+    assert(nativeReturn,'single pump selection did not queue the stock return during the menu callback')
     local book=f.book(2510,f.inventory)
     f.env.ISInventoryPaneContextMenu.readItem(book,0)
     drive(f,true)
-    local body=assert(f.queue.current)
-    assert(body.Type=='ISTakeFuel' and body.unequip and f.player.secondary==f.can)
-    f.start(body)
-    body:updateUse(1)
-    f.dispatch(body,'perform')
+    payPumpDose(f,f.can)
     for _,pending in ipairs(f.queue.queue) do
         assert(pending.Type~='ISUnequipAction' or pending.item~=f.can,'duplicate pump release after grip restoration')
     end
@@ -178,9 +209,40 @@ for _,editor in ipairs({true,false})do
     assert(f.object.fuel==10 and f.fluid.amount==10 and f.can.container==f.source
         and f.player.primary==f.primary and f.player.secondary==f.secondary
         and f.player.readItem==book and f.player.readCount==1,'pump lost its can, prior grips or independent reader')
+    assert(nativeReturn.action and nativeReturn.action:finished() and #f.effects==2,
+        'single pump selection replaced or duplicated the stock return')
+
+    local batch=fixture({pump=true,client=client,editor=editor,amount=0,multiple=true})
+    local tail=batch.book(2510,batch.inventory)
+    batch.env.ISInventoryPaneContextMenu.readItem(tail,0)
+    drive(batch,true)
+    assert(batch.otherCan.container==batch.source,'Fill All picked up the second can before filling the first')
+    local refused=false
+    batch.source.hasRoomFor=function(_,actor,item)
+        if item==batch.can and batch.fluid.amount==10 then
+            refused=true
+            return false
+        end
+        return true
+    end
+    payPumpDose(batch,batch.can)
+    drive(batch,true)
+    assert(refused and batch.fluid.amount==10 and batch.object.fuel==10
+        and batch.can.container==batch.inventory and not batch.player.readCount,
+        'Fill All lost the first paid can or ran the independent tail before the second dose')
+    payPumpDose(batch,batch.otherCan)
+    drive(batch)
+    assert(batch.object.fuel==3 and batch.otherCan:getFluidContainer():getAmount()==10
+        and batch.can.container==batch.inventory and batch.otherCan.container==batch.source,
+        'Fill All lost fuel or a can after the first return was refused')
+    assert(#batch.effects==3 and batch.effects[3].item==batch.otherCan and batch.effects[3].destination==batch.source
+        and batch.player.primary==batch.primary and batch.player.secondary==batch.secondary
+        and batch.player.readItem==tail and batch.player.readCount==1,
+        'Fill All duplicated a transfer, lost prior grips or displaced the independent tail')
 end
 for _,client in ipairs({false,true})do
 for _,editor in ipairs({false,true})do
+    checkPump(client,editor)
 for _,empty in ipairs({false,true})do
     local f=fixture({client=client,editor=editor,empty=empty})
     drive(f,true)

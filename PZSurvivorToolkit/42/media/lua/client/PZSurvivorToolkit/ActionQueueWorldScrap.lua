@@ -22,13 +22,13 @@ local clientTools={
     groundAction={paid=true,nativeOutcome=true,workTool=true},
     construction={paid=true,nativeOutcome=true,workTool=true},
     tire={paid=true,nativeOutcome=true},
-    petrol={paid=true,nativeOutcome=true,completionWitness=true},
+    petrol={paid=true,nativeOutcome=true,completionWitness=true,nativeReturnOrder='before-cleanup'},
     extinguisher={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     lamp={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     corpseBurn={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
     grooming={paid=true,nativeOutcome=true,completionWitness=true,wornRemoval=true},
     wreck={paid=true,nativeOutcome=true,completionWitness=true,workTool=true},
-    deviceFuel={paid=true,nativeOutcome=true,workTool=true},
+    deviceFuel={paid=true,nativeOutcome=true,workTool=true,nativeReturnOrder='after-cleanup'},
     vehiclePart={paid=true,nativeOutcome=true},
     weaponUpgrade={paid=true,nativeOutcome=true},
     firearm={paid=true,nativeOutcome=true},
@@ -97,6 +97,7 @@ local function rootItem(episode, saved)
     return inRoot(episode.root, saved)
 end
 local hand, revision = Preparation.hand, Preparation.handRevision
+local observeNativeReturn = Preparation.observeNativeReturn
 local function worn(actor)
     local result,list={},actor:getWornItems()
     for index=0,list:size()-1 do
@@ -654,18 +655,10 @@ local function observe(action)
     local groundBody=kind=='ISShovelGround'
     local tool=episode.clientTool
     local toolBody=tool and kind==(tool.body or episode.target.binding.body)
+    local nativePickup
     if tool and tool.paid and not toolBody then
         local disposition=episode.target.binding.preparation(action,episode.target)
-        if disposition=='native-return' and (episode.mode=='petrol' or episode.mode=='deviceFuel') and episode.body
-            and not episode.trailingReturn and action.toolkitQueueOperation==episode.body.toolkitQueueOperation then
-            local loan=episode.loans[1]
-            if episode.deviceFuelBatch and loan and same(action.item,loan.item) and action.destContainer==loan.source then
-                -- A full can can outgrow its original bag. The earned loan uses
-                -- Settlement's capacity-checked return so a refusal keeps the tail.
-                action.ignoreAction=true
-            else episode.trailingReturn=action end
-            return
-        end
+        if disposition=='native-return' and observeNativeReturn(episode,action) then return end
         if disposition=='ignore' then
             if episode.reuses and (kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction') then
                 episode.target.path=action
@@ -681,7 +674,10 @@ local function observe(action)
             observeWornRemoval(episode,action)
             return
         end
-        if disposition~='gear' then episode.invalid=true;return end
+        if disposition~='gear' then
+            if disposition~='native-pickup' or tool.nativeReturnOrder~='before-cleanup' then episode.invalid=true;return end
+            nativePickup=true
+        end
         if episode.predecessor and sharedPreparation(episode,action) then return end
         -- Heater requests wear twice before either request has executed. Keep
         -- the original exact native preparation once rather than clearing its
@@ -950,7 +946,8 @@ local function observe(action)
         end,canReturn)
         if handle then
             if episode.mode=='weaponUpgrade' or episode.clientTool and episode.clientTool.workTool then action[memberMarker]=episode end
-            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,worldParent=worldParent,worldSquare=worldSquare}
+            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,
+                worldParent=worldParent,worldSquare=worldSquare,nativeReturn=nativePickup}
             episode.handles[#episode.handles+1]=handle
         end
         return
@@ -1486,10 +1483,7 @@ inspectCare=function(action)
 end
 
 local function canReturnLoan(episode,loan)
-    -- The stock petrol producer already owns the starter's return.
-    if episode.mode=='petrol' and loan.item.id~=episode.target.can.id then return false end
-    -- The pump's recorded stock row returns the can as soon as the grip is free.
-    if episode.mode=='deviceFuel' and episode.trailingReturn then return false end
+    if loan.nativeReturn then return false end
     if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
     if (episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid)
@@ -1688,7 +1682,7 @@ local function finish(episode)
     end
     if settlement.cleanupAfter(parent,episode.handles) then
         if episode.previous then ISTimedActionQueue.addAfter(body,parent)
-        elseif episode.mode=='deviceFuel' and episode.trailingReturn then
+        elseif episode.trailingReturn and episode.clientTool.nativeReturnOrder=='after-cleanup' then
             local _,added=ISTimedActionQueue.addAfter(body,parent)
             if added and head and head._isAddingActions then head._numAddedActions=head._numAddedActions+1 end
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end

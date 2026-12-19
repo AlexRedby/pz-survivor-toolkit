@@ -135,6 +135,28 @@ local follow = classifier('Care', 'AnimalCareRestoration')
 local moving = {}
 assert(follow({Type='ISWalkToTimedActionF'}, moving) == 'ignore' and not moving.input)
 
+-- Even after the menu recognizes a stock transfer, only a matching
+-- batch pickup can replace it with a capacity-checked return.
+do
+    local token, bag = {}, {}
+    local can = item(11, 'Base.PetrolCan', bag)
+    local function keepsTransfer(selected, destination, operation)
+        local episode = {clientTool={nativeReturnOrder='after-cleanup'}, deviceFuelBatch=true,
+            body={toolkitQueueOperation=token}, loans={{item=tools.reference(can), source=bag}}}
+        local action = {item=selected, destContainer=destination, toolkitQueueOperation=operation}
+        local accepted = tools.observeNativeReturn(episode, action)
+        assert(not action.ignoreAction, 'replaced an unproven batch return')
+        if operation ~= token then
+            assert(not accepted and not episode.trailingReturn, 'claimed a transfer from another operation')
+        else
+            assert(accepted and episode.trailingReturn == action, 'lost the existing stock return')
+        end
+    end
+    keepsTransfer(item(12, 'Base.PetrolCan', bag), bag, token)
+    keepsTransfer(can, {}, token)
+    keepsTransfer(can, bag, {})
+end
+
 -- A matching ID alone is insufficient at start. The primary grip has to be
 -- the live root member, even if an old Host replica still exists elsewhere.
 local inventory, actor = {}, {}

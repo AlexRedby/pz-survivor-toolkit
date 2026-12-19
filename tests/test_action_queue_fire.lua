@@ -636,15 +636,19 @@ do
         captured=nil
         ISCampingMenu.onLightFromPetrol(player,starter,can,camp,ISLightFromPetrol)
         if enabled then expand(q.queue[2]) end
-        local body, pickup, lighterReturn
+        local body, pickup, lighterPickup, lighterReturn
         for _,queued in ipairs(q.queue) do
             if queued.Type=='ISLightFromPetrol' then body=queued end
             if queued.item==can then pickup=queued end
+            if queued.item==starter and queued.srcContainer==crate then lighterPickup=queued end
             if queued.item==starter and queued.srcContainer==inventory then lighterReturn=queued end
         end
         local binding, targetState = captured.binding, captured.target
         assert(binding.matchesBody(body,targetState))
-        assert(binding.preparation(pickup,targetState)=='gear' and binding.preparation(lighterReturn,targetState)=='native-return')
+        assert(binding.preparation(pickup,targetState)=='gear'
+            and binding.preparation(lighterPickup,targetState)=='native-pickup'
+            and binding.preparation(lighterReturn,targetState)=='native-return',
+            'only the can may acquire a Toolkit return when the starter shares its container')
         pickups()
         if scenario=='already-lit' then camp.isLit=true end
         local snapshot=binding.observeStarted(body,targetState)

@@ -405,9 +405,9 @@ local function petrolPreparation(action, target)
         return "gear"
     end
     if action.item ~= target.lighter.item then return end
-    -- Native merges consecutive pickups from the same container. Observe the
-    -- starter as well so the merge can carry the can's exact loan proof.
-    if action.srcContainer == target.lighter.source and action.destContainer == target.root then return "gear" end
+    -- Observe both pickups so a native merge preserves the can's exact loan.
+    -- Only the stock menu may return the starter, even when it is consumed.
+    if action.srcContainer == target.lighter.source and action.destContainer == target.root then return "native-pickup" end
     if action.srcContainer == target.root and action.destContainer == target.lighter.source and nativeReturn(action) then
         return "native-return"
     end
