@@ -20,7 +20,10 @@ import zombie.vehicles.BaseVehicle;
 public final class Main {
     private static final int CAPACITY = 60000;
     private static final ThreadMXBean CPU = ManagementFactory.getThreadMXBean();
+    // Swap runs on the render thread. Sharing the game-thread monitor here can
+    // manufacture the very stalls the fixture is trying to attribute.
     private static final ArrayList<Row> rows = new ArrayList<>();
+    private static final ArrayList<Row> swaps = new ArrayList<>();
     private static final Vector3f direction = new Vector3f();
     private static BaseVehicle owned;
     private static IsoPlayer actor;
@@ -60,10 +63,14 @@ public final class Main {
         System.out.println("[HOST_DRIVE] CLOCK side="+side()+" event="+event+" before_ns="+before
             +" wall_ms="+wall+" after_ns="+after+" pid="+ProcessHandle.current().pid()+" thread="+Thread.currentThread().threadId());
     }
-    public static synchronized void row(String channel, long start, long end, long c0, long c1) {
-        if (phase <= 0) return;
-        if (rows.size() == CAPACITY) { overflow=true; return; }
-        rows.add(new Row(channel,phase,start,end,c0,c1,System.currentTimeMillis(),x,y,speed));
+    public static void row(String channel, long start, long end, long c0, long c1) {
+        var buffer = "swap".equals(channel) ? swaps : rows;
+        synchronized (buffer) {
+            int current = phase;
+            if (current <= 0) return;
+            if (buffer.size() == CAPACITY) { overflow=true; return; }
+            buffer.add(new Row(channel,current,start,end,c0,c1,System.currentTimeMillis(),x,y,speed));
+        }
     }
     private static void sample() {
         x=owned.getX(); y=owned.getY(); speed=owned.getCurrentSpeedKmHour();
@@ -91,9 +98,16 @@ public final class Main {
         recording.setMaxSize(64L << 20);
         recording.enable("jdk.ExecutionSample").withPeriod(java.time.Duration.ofMillis(10));
         recording.enable("jdk.NativeMethodSample").withPeriod(java.time.Duration.ofMillis(20));
+        recording.enable("jdk.CPULoad").withPeriod(java.time.Duration.ofMillis(250));
+        recording.enable("jdk.ThreadCPULoad").withPeriod(java.time.Duration.ofSeconds(1));
         recording.enable("jdk.GCPhasePause");
         recording.enable("jdk.JavaMonitorEnter").withThreshold(java.time.Duration.ofMillis(5));
         recording.enable("jdk.ThreadPark").withThreshold(java.time.Duration.ofMillis(5));
+        recording.enable("jdk.JavaMonitorWait").withThreshold(java.time.Duration.ofMillis(5));
+        recording.enable("jdk.ThreadSleep").withThreshold(java.time.Duration.ofMillis(5));
+        recording.enable("jdk.SafepointBegin");
+        recording.enable("jdk.SafepointEnd");
+        recording.enable("jdk.ExecuteVMOperation").withThreshold(java.time.Duration.ofMillis(2));
         recording.start();
         HostDriveStages.begin(cache,GameServer.server);
         sample(); phase=1; anchor("begin");
@@ -134,15 +148,21 @@ public final class Main {
     public static void finish() throws Exception {
         gate(); if (owned==null || Thread.currentThread()!=owner) throw new IllegalStateException("Missing capture owner");
         anchor("finish");
-        synchronized(Main.class) {
-            phase=0;
-            Path path=cache.resolve("host-drive-"+side()+".csv");
-            try (BufferedWriter out=Files.newBufferedWriter(path,StandardOpenOption.CREATE_NEW)) {
-                out.write("channel,phase,start_ns,end_ns,cpu_start_ns,cpu_end_ns,wall_ms,x,y,speed_kmh\n");
-                for(Row r:rows) out.write(r.channel+","+r.phase+","+r.start+","+r.end+","+r.cpuStart+","+r.cpuEnd+","+r.wall+","+r.x+","+r.y+","+r.speed+"\n");
+        // Close admission, then drain any in-flight appends before merging.
+        phase=0;
+        synchronized (rows) {
+            synchronized (swaps) {
+                if (rows.size() + swaps.size() > CAPACITY) overflow=true;
+                rows.addAll(swaps);
             }
-            System.out.println("[HOST_DRIVE] CSV side="+side()+" path="+path+" overflow="+overflow);
         }
+        rows.sort(java.util.Comparator.comparingLong(Row::end));
+        Path path=cache.resolve("host-drive-"+side()+".csv");
+        try (BufferedWriter out=Files.newBufferedWriter(path,StandardOpenOption.CREATE_NEW)) {
+            out.write("channel,phase,start_ns,end_ns,cpu_start_ns,cpu_end_ns,wall_ms,x,y,speed_kmh\n");
+            for(Row r:rows) out.write(r.channel+","+r.phase+","+r.start+","+r.end+","+r.cpuStart+","+r.cpuEnd+","+r.wall+","+r.x+","+r.y+","+r.speed+"\n");
+        }
+        System.out.println("[HOST_DRIVE] CSV side="+side()+" path="+path+" overflow="+overflow);
         // An aborted drive can still be inside a measured tick. Keep its JFR
         // for diagnosis even when finish rejects the incomplete stage data.
         try {
