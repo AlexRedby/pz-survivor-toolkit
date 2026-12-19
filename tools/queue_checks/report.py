@@ -560,11 +560,13 @@ def execution_issues(root, selection, execution):
     return issues
 
 
-def _optimizer_viewports(root, role, text, expected, actuals, required, native_benchmark=False):
+def _optimizer_viewports(root, role, text, expected, actuals, required, native_benchmark=False, *, native_display_sha256=None):
     """Admit the exact selected Display contract using fresh owned-window measurements."""
     contract = 'logical' if native_benchmark else 'framebuffer'
-    display_sha256 = ('15a0c0a3646d4340cd96c47d143a5605bfbae7543410ddaa018e83f45ae1a578'
-                      if native_benchmark else 'da78691b554a0341827f841abc73a34b776ecf0fde845b15703cb855a8847d57')
+    if native_benchmark:
+        display_sha256 = native_display_sha256 or '15a0c0a3646d4340cd96c47d143a5605bfbae7543410ddaa018e83f45ae1a578'
+    else:
+        display_sha256 = 'da78691b554a0341827f841abc73a34b776ecf0fde845b15703cb855a8847d57'
     pattern = (r'\[QUEUE_TEST\] WINDOW_VIEWPORT pid=(\d+) glfw=(\d+) contract=(\w+) '
                r'display_sha256=([0-9a-f]{64}) window=(\d+)x(\d+) framebuffer=(\d+)x(\d+) '
                r'display=(\d+)x(\d+) core=(\d+)x(\d+)(?:\s|$)')
@@ -612,6 +614,12 @@ def window_size_evidence(root, selection):
         evidence['startup_observations'] = {}
     if selection.get('suite') == 'optimizer-benchmark' and selection.get('options', {}).get('optimizer_archive'):
         evidence['limits'] = ['Accepted individual viewport contracts do not establish a performance comparison. Native/optimized runs with differing measured logical, framebuffer, Display or Core pixel dimensions cannot be accepted as a performance comparison.']
+    native_benchmark = (selection.get('suite') == 'optimizer-benchmark'
+                        and selection.get('options', {}).get('optimizer_enabled') is False)
+    native_display_sha256 = None
+    if native_benchmark and 'optimizer_archive' not in selection['options']:
+        from .adapters.optimizer_benchmark import NATIVE_4223_DISPLAY_SHA256
+        native_display_sha256 = NATIVE_4223_DISPLAY_SHA256
     for role in roles:
         path = Path(root) / (role + '-launch.log')
         text = path.read_text(errors='replace') if path.is_file() else ''
@@ -625,11 +633,10 @@ def window_size_evidence(root, selection):
             evidence['issues'].append(role + ': window_size requires exactly ' + label)
             continue
         evidence['observed'][role] = actuals[0]
-        if selection.get('options', {}).get('optimizer_archive'):
+        if native_benchmark or selection.get('options', {}).get('optimizer_archive'):
             try:
-                native_benchmark = (selection.get('suite') == 'optimizer-benchmark'
-                                    and selection.get('options', {}).get('optimizer_enabled') is False)
-                observed = _optimizer_viewports(root, role, text, expected, actuals, required, native_benchmark)
+                observed = _optimizer_viewports(root, role, text, expected, actuals, required, native_benchmark,
+                                                native_display_sha256=native_display_sha256)
                 evidence.setdefault('geometry', {})[role] = observed
             except (OSError, ValueError, KeyError, TypeError) as error:
                 evidence['issues'].append(role + ': ' + str(error))

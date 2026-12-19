@@ -60,6 +60,16 @@ public final class StageProfiler {
     private static ChunkProfiler chunks;
     private static LootProfiler loot;
     private static volatile String diagnostic;
+    private static InputProfile inputProfile;
+
+    enum InputProfile {
+        NATIVE_4221("native", "d5c46201d60cff36397ee46c56b53dbaee6e26e8733836f27bf56ad871eedf94"),
+        OFFICIAL_4221("official", "646ef5e25432f02a1d0e00848585fb450985bf89887519a458f0f07271350748"),
+        NATIVE_4223("native", "b119aee7b0850a2d9d711c65e778b64fdf1be036aa4d3d153ebee05de32c2a33");
+
+        final String label, cellDigest;
+        InputProfile(String label,String cellDigest) { this.label=label; this.cellDigest=cellDigest; }
+    }
 
     private StageProfiler() {}
 
@@ -70,9 +80,10 @@ public final class StageProfiler {
         if (expected.isBlank() || ownerThread != Thread.currentThread()
                 || !Path.of(expected).toRealPath().equals(outputCache.toRealPath()))
             throw new IllegalStateException("Stage profile requires the explicit owned benchmark cache/thread");
-        DetailHooks.requireNativeInput();
+        InputProfile profile=DetailHooks.requireInputProfile();
         requireChunkQueueInput();
-        requireLootInputs();
+        requireLootInputs(profile);
+        inputProfile=profile;
         Recording candidate=new Recording(Configuration.getConfiguration("profile"));
         try {
             candidate.setName("PZ driving stages");
@@ -85,8 +96,8 @@ public final class StageProfiler {
             cpuAvailable=cpu.isCurrentThreadCpuTimeSupported() && cpu.isThreadCpuTimeEnabled();
             timer=new Timer(); details=new Timer(DETAILS); rows=new Rows(); frameEvent=new FrameEvent();
             chunks=new ChunkProfiler(); loot=new LootProfiler();
-            DetailHooks.install();
-            TileProfiler.start(ownerThread);
+            DetailHooks.install(profile);
+            TileProfiler.start(ownerThread,profile);
             LuaCallbacks.start(ownerThread);
             candidate.start(); recording=candidate; started=true; enabled=true;
         } catch (Exception | Error failure) {
@@ -105,12 +116,19 @@ public final class StageProfiler {
         }
     }
 
-    private static void requireLootInputs() throws Exception {
+    private static void requireLootInputs(InputProfile profile) throws Exception {
+        boolean current=profile==InputProfile.NATIVE_4223;
         String[][] inputs={
-            {"zombie/inventory/ItemPickerJava.class","5c8cf626e46a52cdbd9d73e9de10766dece3388ee3e4f4d8d071df5e44d68522"},
-            {"zombie/inventory/ItemContainer.class","a2ac7dd6235f91255dc57b91419a2c8609bdb105214cddf7fb445b70507b6f96"},
+            {"zombie/inventory/ItemPickerJava.class",current
+                ? "94567bc99e6359152e77f48b9958cd56ee58b1f311445662a524bc44f147019a"
+                : "5c8cf626e46a52cdbd9d73e9de10766dece3388ee3e4f4d8d071df5e44d68522"},
+            {"zombie/inventory/ItemContainer.class",current
+                ? "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409"
+                : "a2ac7dd6235f91255dc57b91419a2c8609bdb105214cddf7fb445b70507b6f96"},
             {"zombie/inventory/InventoryItemFactory.class","c01e3b21b9c764d426c1522307f3174363195d5a5a2980b349d70e9e080608f4"},
-            {"zombie/core/Translator.class","b3469b950f35a9213cadcaa8b2af4f6e627c570fd4e0afca3419579b74a72e21"}};
+            {"zombie/core/Translator.class",current
+                ? "d0db9f5a998d1c0725d5c3f45baea2a8be5c4d4ec81aba129b415f95b6b19e7c"
+                : "b3469b950f35a9213cadcaa8b2af4f6e627c570fd4e0afca3419579b74a72e21"}};
         for (String[] input:inputs) try (var bytes=StageProfiler.class.getClassLoader().getResourceAsStream(input[0])) {
             if (bytes==null || !DetailHooks.digest(bytes.readAllBytes()).equals(input[1]))
                 throw new IllegalStateException("Unreviewed loot counter input: "+input[0]);
@@ -284,8 +302,12 @@ public final class StageProfiler {
                     +" cpu_supported_and_enabled="+cpuAvailable+" diagnostic="+(diagnostic==null ? "none" : diagnostic)
                     +" phase_contacts_speed=snapshot-at-frame-begin exclusive_plus_other=wall inclusive=category-union-nonadditive"
                     +" detail=independent-nonadditive fog=renderFog-whole translucent_total=whole-method"
-                    +" translucent_merge=after-tempSquares-clear-to-doSort-including-profiler-and-sort-arguments"
-                    +" translucent_sort=TimSort.doSort-call partial-details-on-throwable=included"
+                    + (inputProfile==InputProfile.NATIVE_4223
+                        ? " translucent_merge=after-tempSquares-clear-to-ArrayList.sort-including-profiler-and-sort-arguments"
+                          +" translucent_sort=ArrayList.sort-call"
+                        : " translucent_merge=after-tempSquares-clear-to-doSort-including-profiler-and-sort-arguments"
+                          +" translucent_sort=TimSort.doSort-call")
+                    +" partial-details-on-throwable=included"
                     +" tile_details=method-boundaries-v1 tile_profile="+TileProfiler.profile()
                     +" chunk_details=invocations-v1 loot_details=invocations-v1";
             Files.writeString(cache.resolve("driving-stages-status.txt"), status+"\n");
@@ -372,36 +394,36 @@ public final class StageProfiler {
     static final class DetailHooks {
         static final String TARGET="zombie/iso/fboRenderChunk/FBORenderCell";
         static final String OWNER="net/alexredby/drivingperf/StageProfiler";
-        static final String NATIVE="d5c46201d60cff36397ee46c56b53dbaee6e26e8733836f27bf56ad871eedf94";
-        static final String OFFICIAL="646ef5e25432f02a1d0e00848585fb450985bf89887519a458f0f07271350748";
         static final String FOG_DESC="(I)V", TL_DESC="(ILzombie/iso/IsoChunk;I)V";
         static volatile boolean woven;
         static String digest(byte[] data) throws Exception {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         }
-        static void requireNativeInput() throws Exception {
+        static InputProfile requireInputProfile() throws Exception {
             try (var input=StageProfiler.class.getClassLoader().getResourceAsStream(TARGET+".class")) {
                 if (input==null) throw new IllegalStateException("Stage details missing FBORenderCell input");
                 String actual=digest(input.readAllBytes());
-                if (NATIVE.equals(actual)) return;
+                if (InputProfile.NATIVE_4223.cellDigest.equals(actual)) return InputProfile.NATIVE_4223;
+                if (InputProfile.NATIVE_4221.cellDigest.equals(actual)) return InputProfile.NATIVE_4221;
                 // Reuse the production profile admission. An exact official resource alone
                 // must not turn an unreviewed combination of optimizer switches into a profile.
-                if (OFFICIAL.equals(actual)) {
+                if (InputProfile.OFFICIAL_4221.cellDigest.equals(actual)) {
                     Class<?> compatibility=Class.forName("net.alexredby.pztoolkitjavapatches.OptimizerCompatibility");
                     if (Boolean.TRUE.equals(compatibility.getMethod("supports",String.class,String.class,String.class)
-                            .invoke(null,TARGET+".class",NATIVE,actual))) return;
+                            .invoke(null,TARGET+".class",InputProfile.NATIVE_4221.cellDigest,actual))) return InputProfile.OFFICIAL_4221;
                 }
                 throw new IllegalStateException("Unsupported stage detail FBORenderCell input/profile: "+actual);
             }
         }
-        static void install() throws Exception {
+        static void install(InputProfile profile) throws Exception {
             instrumentation=Accessor.tryGet(Loader.class,"g_instrumentation",null);
             if (instrumentation==null || !instrumentation.isRetransformClassesSupported())
                 throw new IllegalStateException("Stage details require ZombieBuddy retransformation");
+            woven=false;
             detailTransformer=new ClassFileTransformer() {
                 @Override public byte[] transform(ClassLoader loader,String name,Class<?> type,ProtectionDomain domain,byte[] bytes) {
                     if (!TARGET.equals(name)) return null;
-                    byte[] result=weave(bytes); woven=result!=null;
+                    byte[] result=weave(bytes,profile); woven=result!=null;
                     if (result==null && started && !finished) error("Stage detail boundary changed during capture");
                     return result;
                 }
@@ -428,21 +450,33 @@ public final class StageProfiler {
             },ClassReader.SKIP_DEBUG);
             output.visitEnd(); return output.toByteArray();
         }
-        static boolean admitted(byte[] bytes) throws Exception {
+        private static boolean admitted(byte[] bytes,InputProfile profile) throws Exception {
+            if (!new ClassReader(bytes).getClassName().equals(TARGET)) return false;
             String fog=digest(boundary(bytes,"renderFog",FOG_DESC));
             String tl=digest(boundary(bytes,"renderOneLevel_Translucent",TL_DESC));
-            // Native or selected official overlay, each with or without the existing
-            // invocation-local TranslucentSquareUnion splice. No other method change is admitted.
-            return fog.equals("eb1022046b12a9f0255a443034279947c7a73fbd5de2781d87d3c40a91320036")
-                    && (tl.equals("6cb52a56be844854b095bf143939873aca93b7cc8b0a7551001e9e712f77f799")
-                        || tl.equals("fca3e7a2c4d41d05aac2935631ad078e80b3b4a655dc9aee6a16ef36931cca50"))
-                || fog.equals("57aee430d673f43626a7dcb6d32ec3b1b12b0271a513a4b1986feb557e574c62")
-                    && (tl.equals("59c6421e61bacf8655e492abc8c140937d125fb8d909376eec277164b3d6f7d7")
-                        || tl.equals("6e2c0a9b37d604d3df793afac4332dccc9368b8af9cb2c12ef79f676e9600b7e"));
+            // The archival 42.21 profiles also admit their reviewed TranslucentSquareUnion splice.
+            return switch (profile) {
+                case NATIVE_4223 ->
+                    fog.equals("03365b8e2f86a0b926cc13c1bf11b8a44eeffc1ba5643ebb9c49b38030a826ac")
+                        && tl.equals("c7350a4caa111684e9051d09b2e940a76113a956e7b13c6d6fa3966e0e34f76d");
+                case NATIVE_4221 ->
+                    fog.equals("eb1022046b12a9f0255a443034279947c7a73fbd5de2781d87d3c40a91320036")
+                        && (tl.equals("6cb52a56be844854b095bf143939873aca93b7cc8b0a7551001e9e712f77f799")
+                            || tl.equals("fca3e7a2c4d41d05aac2935631ad078e80b3b4a655dc9aee6a16ef36931cca50"));
+                case OFFICIAL_4221 ->
+                    fog.equals("57aee430d673f43626a7dcb6d32ec3b1b12b0271a513a4b1986feb557e574c62")
+                        && (tl.equals("59c6421e61bacf8655e492abc8c140937d125fb8d909376eec277164b3d6f7d7")
+                            || tl.equals("6e2c0a9b37d604d3df793afac4332dccc9368b8af9cb2c12ef79f676e9600b7e"));
+            };
         }
-        static byte[] weave(byte[] bytes) {
+        static byte[] weave(byte[] bytes,InputProfile profile) {
             try {
-                if (bytes==null || !admitted(bytes)) return null;
+                if (bytes==null || !admitted(bytes,profile)) return null;
+                boolean current=profile==InputProfile.NATIVE_4223;
+                String listOwner=current ? "java/util/ArrayList" : "zombie/util/list/PZArrayList";
+                String sortOwner=current ? listOwner : "zombie/entity/util/TimSort";
+                String sortMethod=current ? "sort" : "doSort";
+                String sortDescriptor=current ? "(Ljava/util/Comparator;)V" : "([Ljava/lang/Object;Ljava/util/Comparator;II)V";
                 int[] locals=new int[2], methods=new int[2], clear={0}, sort={0};
                 ClassReader reader=new ClassReader(bytes);
                 reader.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -485,13 +519,13 @@ public final class StageProfiler {
                             }
                             @Override public void visitMethodInsn(int opcode,String owner,String method,String descriptor,boolean itf) {
                                 boolean sorting=target==1 && opcode==Opcodes.INVOKEVIRTUAL
-                                        && owner.equals("zombie/entity/util/TimSort") && method.equals("doSort")
-                                        && descriptor.equals("([Ljava/lang/Object;Ljava/util/Comparator;II)V");
+                                        && owner.equals(sortOwner) && method.equals(sortMethod)
+                                        && descriptor.equals(sortDescriptor);
                                 if (sorting) { sort[0]++; call("detailEnd",MERGE); call("detailBegin",SORT); }
                                 super.visitMethodInsn(opcode,owner,method,descriptor,itf);
                                 if (sorting) call("detailEnd",SORT);
                                 if (target==1 && opcode==Opcodes.INVOKEVIRTUAL
-                                        && owner.equals("zombie/util/list/PZArrayList") && method.equals("clear") && descriptor.equals("()V")) {
+                                        && owner.equals(listOwner) && method.equals("clear") && descriptor.equals("()V")) {
                                     clear[0]++; call("detailBegin",MERGE);
                                 }
                             }
@@ -511,7 +545,7 @@ public final class StageProfiler {
     }
 
     @Name("pz.driving.Frame") @Label("Driving completed frame") @Category({"PZ","Driving"}) @StackTrace(false)
-    @Description("Phase/contacts/speed at begin. Original exclusive buckets plus other equal wall. Details are an independent nonadditive stack; merge includes native profiler/argument preparation, sort is doSort only.")
+    @Description("Phase/contacts/speed at begin. Original exclusive buckets plus other equal wall. Details are an independent nonadditive stack. Merge includes native profiler and argument preparation. Sort is the native sort call.")
     public static final class FrameEvent extends Event {
         public long frameId, nanoStart, nanoEnd;
         public int phase, contacts;

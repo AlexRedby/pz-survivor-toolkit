@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 import optimizer_profile
+from queue_checks.provenance import digest
 
 
 # Reviewed native B42.21 inputs for disposable stage-timing hooks only.
@@ -21,6 +22,44 @@ STAGE_PROFILE_INPUTS = {'zombie/GameWindow.class': 'c3a3583923191b6aea23a74e6b05
  'zombie/iso/fboRenderChunk/FBORenderCell.class': 'd5c46201d60cff36397ee46c56b53dbaee6e26e8733836f27bf56ad871eedf94',
  'zombie/ui/UIManager.class': 'fa9a2ec9388573f74082a22f3f357c08f3b0e662325ba4ea587b03a5de005704',
  'org/lwjglx/opengl/Display.class': '15a0c0a3646d4340cd96c47d143a5605bfbae7543410ddaa018e83f45ae1a578'}
+
+
+# Exact clean B42.23.0 JAR and native inputs for the standalone SP observer.
+NATIVE_4223_JAR_SHA256 = '88987df1947615122ef2e565f16ea61ad8c090e32107efed7511416ca45e436f'
+NATIVE_4223_DISPLAY_SHA256 = '3b49c8639b52dcfe11daa70c3d397ea8b55c22fb09b9ede2f7b523fee3b7b525'
+NATIVE_4223_INPUTS = {
+    'org/lwjglx/opengl/Display.class': NATIVE_4223_DISPLAY_SHA256,
+    'se/krka/kahlua/integration/LuaCaller.class': '0443930027e8f312ae9cb192c628f4b6c10743204597c508f8693cfd7bd79d0b',
+    'se/krka/kahlua/vm/KahluaThread.class': '8586dd96bf2f71d9b28d5dd75e01a21d4616fc8556503d79133289379859821c',
+    'zombie/GameWindow.class': '96b23027e1959d92a71ab8cc6e5510a1746664b9453030c0a8461264ae0bd336',
+    'zombie/core/Core.class': '920a9545a41d1897a4e70d32facdbba8c51c7b9896c96d3531895f934dbcfbb5',
+    'zombie/core/Translator.class': 'd0db9f5a998d1c0725d5c3f45baea2a8be5c4d4ec81aba129b415f95b6b19e7c',
+    'zombie/core/physics/CarController.class': '00eb444ba6937d24a768b8e9a3a4e188991b9b9976bc510a0ce7536d36fb013d',
+    'zombie/inventory/InventoryItemFactory.class': 'c01e3b21b9c764d426c1522307f3174363195d5a5a2980b349d70e9e080608f4',
+    'zombie/inventory/ItemContainer.class': 'b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409',
+    'zombie/inventory/ItemPickerJava.class': '94567bc99e6359152e77f48b9958cd56ee58b1f311445662a524bc44f147019a',
+    'zombie/iso/IsoChunk.class': '257abf277d84885a96ed6afba03788fa4743ff7088a984d996bef2eacac76bad',
+    'zombie/iso/IsoGridSquare.class': '18df2aee0b4ddadc394acd6ff2e6ed036210d1c671531312282c1b0154fa2ad7',
+    'zombie/iso/fboRenderChunk/FBORenderCell.class': 'b119aee7b0850a2d9d711c65e778b64fdf1be036aa4d3d153ebee05de32c2a33',
+    'zombie/iso/fboRenderChunk/FBORenderChunkManager.class': '2da4ff72a539f8d6825de5e29c530c6ae76081d598d8d8f8d0f987f8cb819009',
+    'zombie/ui/UIManager.class': '47fe016c884735dbb87b4b3e398b7d92e02bf5bd4e348a987f2bc5dc42caacab',
+    'zombie/util/CappedConcurrentQueue.class': 'c8a224cd7ee47b4611adbfc9717411951edc4921f9ce8fe3a14bd8277638c2db',
+    'zombie/vehicles/BaseVehicle.class': 'd26e15d4a0be400591b6b3de6b35f91fe10ce68fb48bd2000a73d7cd122fdb6e',
+}
+
+
+def uses_native_4223(selection):
+    return (selection.get('suite') == 'optimizer-benchmark'
+            and 'optimizer_archive' not in selection.get('options', {}))
+
+
+def require_native_4223_jar(game_jar):
+    if digest(game_jar) != NATIVE_4223_JAR_SHA256:
+        raise ValueError('Native stage benchmark requires the exact clean B42.23.0 game JAR')
+    with zipfile.ZipFile(game_jar) as jar:
+        for name, expected in NATIVE_4223_INPUTS.items():
+            if hashlib.sha256(jar.read(name)).hexdigest() != expected:
+                raise ValueError('Unsupported B42.23.0 native stage input: ' + name)
 
 
 def definitions():
@@ -64,24 +103,34 @@ def validate(selection):
         raise ValueError('Unknown population mode')
     if perf.get('scenario') == 'muldraugh-extinction' and perf.get('population_mode') != 'native':
         raise ValueError('Muldraugh scenario requires native population without corridor preloading')
-    archive = Path(options.get('optimizer_archive', ''))
-    if not archive.is_absolute() or not archive.is_file():
-        raise ValueError('Explicit official optimizer_archive required')
+    if 'optimizer_archive' not in options:
+        if (options['optimizer_enabled'] or options.get('optimizer_prewarm', False) is not False
+                or 'PZDrivingOptimizerBridge' in selection['mods']):
+            raise ValueError('Native B42.23.0 stage benchmark requires an unoptimized selection')
+        if selection['cases'] == ['drive'] and not profile:
+            raise ValueError('Native B42.23.0 drive requires stage_profile')
+    else:
+        archive = options['optimizer_archive']
+        if not isinstance(archive, (str, Path)) or not Path(archive).is_absolute() or not Path(archive).is_file():
+            raise ValueError('Explicit official optimizer_archive required')
 
 
 def sources(project, selection):
     root = Path(project)
-    return [*sorted((root / 'tests/native_queue/optimizer-benchmark/java').glob('*')),
+    inputs = [*sorted((root / 'tests/native_queue/optimizer-benchmark/java').glob('*')),
             root / 'tests/native_queue/optimizer-benchmark/CallbackDetails.lua',
             root / 'tests/native_queue/optimizer-benchmark/ApproachLane.lua',
             root / 'tools/queue_checks/callback_chain.py',
             *sorted((root / 'tests/driving_benchmark/mods').rglob('*.lua')),
-            root / 'tests/optimizer_trial/java/Main.java', root / 'tests/optimizer_trial/java/mod.info.template',
-            root / 'tests/optimizer_trial/candidate-manifest.json', root / 'tools/prepare_optimizer_trial.py',
             root / 'tools/optimizer_profile.py', root / 'tools/check_optimizer_compatibility.py',
             root / 'tests/native_queue/support/viewport/Main.java',
-            root / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDashboardTextures.lua',
-            Path(selection['options']['optimizer_archive'])]
+            root / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDashboardTextures.lua']
+    if 'optimizer_archive' in selection['options']:
+        inputs.extend([root / 'tests/optimizer_trial/java/Main.java',
+                       root / 'tests/optimizer_trial/java/mod.info.template',
+                       root / 'tests/optimizer_trial/candidate-manifest.json',
+                       root / 'tools/prepare_optimizer_trial.py', Path(selection['options']['optimizer_archive'])])
+    return inputs
 
 
 def stage_callback_details(project, cache, mod):
@@ -177,27 +226,35 @@ end
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
-    from prepare_optimizer_trial import build_bridge
     project, output, game, jdk = map(Path, (project, output, game, jdk))
     validate(selection)
     cache = output / 'client1'; classes = cache / 'classes'
-    enabled = selection['options']['optimizer_enabled']
-    archive = Path(selection['options']['optimizer_archive'])
-    manifest = json.loads((project / 'tests/optimizer_trial/candidate-manifest.json').read_text())
-    if archive.is_symlink() or hashlib.sha256(archive.read_bytes()).hexdigest() != manifest['release_sha256']:
-        raise ValueError('Official archive differs from pinned input')
-    guards = dict(manifest['native_guards'])
-    if selection['options'].get('stage_profile', False): guards.update(STAGE_PROFILE_INPUTS)
-    if selection['options'].get('callback_profile', False):
-        guards['se/krka/kahlua/integration/LuaCaller.class'] = '0443930027e8f312ae9cb192c628f4b6c10743204597c508f8693cfd7bd79d0b'
-    with zipfile.ZipFile(game / 'projectzomboid.jar') as z:
-        for name, expected in guards.items():
-            if hashlib.sha256(z.read(name)).hexdigest() != expected:
-                raise ValueError('Unsupported native input: ' + name)
-    optimizer_profile.stage_viewport(project, output / 'optimizer-benchmark-inputs', game, jdk, runtime,
-                                     manifest['native_guards'])
-    build_bridge(cache / 'mods', game, jdk, project)
-    runtime['fixture']['mods'].append('PZDrivingOptimizerBridge')
+    options = selection['options']
+    enabled = options['optimizer_enabled']
+    native_4223 = 'optimizer_archive' not in options
+    if native_4223:
+        require_native_4223_jar(game / 'projectzomboid.jar')
+        native_guards = NATIVE_4223_INPUTS
+    else:
+        archive = Path(options['optimizer_archive'])
+        manifest = json.loads((project / 'tests/optimizer_trial/candidate-manifest.json').read_text())
+        if archive.is_symlink() or hashlib.sha256(archive.read_bytes()).hexdigest() != manifest['release_sha256']:
+            raise ValueError('Official archive differs from pinned input')
+        native_guards = manifest['native_guards']
+        guards = dict(native_guards)
+        if options.get('stage_profile', False):
+            guards.update(STAGE_PROFILE_INPUTS)
+        if options.get('callback_profile', False):
+            guards['se/krka/kahlua/integration/LuaCaller.class'] = '0443930027e8f312ae9cb192c628f4b6c10743204597c508f8693cfd7bd79d0b'
+        with zipfile.ZipFile(game / 'projectzomboid.jar') as jar:
+            for name, expected in guards.items():
+                if hashlib.sha256(jar.read(name)).hexdigest() != expected:
+                    raise ValueError('Unsupported native input: ' + name)
+    optimizer_profile.stage_viewport(project, output / 'optimizer-benchmark-inputs', game, jdk, runtime, native_guards)
+    if not native_4223:
+        from prepare_optimizer_trial import build_bridge
+        build_bridge(cache / 'mods', game, jdk, project)
+        runtime['fixture']['mods'].append('PZDrivingOptimizerBridge')
     if enabled:
         with zipfile.ZipFile(archive) as z:
             for name, expected in manifest['selected_files'].items():
@@ -209,7 +266,17 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     source = project / 'tests/native_queue/optimizer-benchmark/java'
     mod = cache / 'mods/PZDrivingPerfProbe/42'
     (mod / 'media/java').mkdir(parents=True)
-    shutil.copy2(source / 'mod.info.template', mod / 'mod.info')
+    metadata = source / 'mod.info.template'
+    if native_4223:
+        contents = metadata.read_text()
+        for key in ('versionMin', 'versionMax'):
+            anchor = key + '=42.21\n'
+            if contents.count(anchor) != 1:
+                raise ValueError('Shared driving probe version metadata changed')
+            contents = contents.replace(anchor, key + '=42.23\n')
+        (mod / 'mod.info').write_text(contents)
+    else:
+        shutil.copy2(metadata, mod / 'mod.info')
     with tempfile.TemporaryDirectory(prefix='pz-driving-probe-build-') as temporary:
         build = Path(temporary)
         subprocess.run([str(jdk / 'bin/javac'), '--release', '25', '-cp',
@@ -259,7 +326,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
              **{'pzopt.' + key: value for key, value in manifest['profile']['properties'].items()}})
     assignments = '\n'.join('System.setProperty(' + json.dumps(k) + ', ' + json.dumps(v) + ');' for k,v in props.items())
     launcher.write_text(text.replace(anchor, anchor + '\n' + assignments))
-    subprocess.run([str(jdk / 'bin/javac'), '--release', '25', '-cp', str(game / 'projectzomboid.jar'),
+    subprocess.run([str(jdk / 'bin/javac'), '--release', '25', '-cp', str(classes) + ':' + str(game / 'projectzomboid.jar'),
                     str(classes / 'ToolkitWindowBootstrap.java'), str(launcher)], check=True, capture_output=True)
     runtime['fixture']['failure_markers'] = ['[DRIVING_PERF] FAIL ', '[PZDrivingBench] FAIL ', '[DRIVING_PERF_WORLD] FAIL ']
     if enabled: runtime['fixture']['failure_markers'] += ['[OptimizerTrial] prewarm disabled:', '[OptimizerTrial] FAIL']
@@ -336,7 +403,7 @@ def _stage_jfr_chunks(path):
     return chunks
 
 
-def stage_metrics(cache):
+def stage_metrics(cache, *, native_4223=None):
     """Validate bounded completed-frame diagnostics; these are wall attribution, not an A/B result."""
     cache = Path(cache)
     paths = {name: cache / ('driving-stages.' + name) for name in ('csv', 'jfr')}
@@ -359,10 +426,13 @@ def stage_metrics(cache):
         'diagnostic': 'none', 'phase_contacts_speed': 'snapshot-at-frame-begin',
         'exclusive_plus_other': 'wall', 'inclusive': 'category-union-nonadditive',
         'detail': 'independent-nonadditive', 'fog': 'renderFog-whole',
-        'translucent_total': 'whole-method',
-        'translucent_merge': 'after-tempSquares-clear-to-doSort-including-profiler-and-sort-arguments',
-        'translucent_sort': 'TimSort.doSort-call', 'partial-details-on-throwable': 'included'}
-    if any(status.get(key) != value for key, value in required_status.items()):
+        'translucent_total': 'whole-method', 'partial-details-on-throwable': 'included'}
+    historical_sort = ('after-tempSquares-clear-to-doSort-including-profiler-and-sort-arguments', 'TimSort.doSort-call')
+    current_sort = ('after-tempSquares-clear-to-ArrayList.sort-including-profiler-and-sort-arguments', 'ArrayList.sort-call')
+    boundaries = (status.get('translucent_merge'), status.get('translucent_sort'))
+    if (any(status.get(key) != value for key, value in required_status.items())
+            or boundaries not in (historical_sort, current_sort)
+            or (native_4223 is not None and (boundaries == current_sort) != native_4223)):
         raise ValueError('Incomplete/invalid stage profile status or detail boundaries')
     chunk_details = status.get('chunk_details')
     if chunk_details is not None and chunk_details != 'invocations-v1':
@@ -384,6 +454,8 @@ def stage_metrics(cache):
     if tile_details is None and any((cache / name).exists() for name in
                                     ('driving-tiles.csv', 'driving-tiles-status.txt')):
         raise ValueError('Undeclared tile detail artifacts')
+    if boundaries == current_sort and (tile_profile != 'native' or chunk_details is None or loot_details is None):
+        raise ValueError('B42.23.0 stage profile requires native tile, chunk and loot details')
     if status.get('cpu_supported_and_enabled') not in ('true', 'false'):
         raise ValueError('Invalid stage CPU availability status')
     completed = _stage_integer(status.get('complete_frames'), 'complete_frames', 1, STAGE_CAPACITY)
@@ -454,7 +526,7 @@ def stage_metrics(cache):
             'attribution': 'Owner-thread elapsed wall time. Detail timers use an independent stack; inclusive totals are nonadditive.',
             'groups': groups,
             'limits': ['Fog is the whole renderFog method, including its early exits; timing does not establish visible fog.',
-                       'Translucent total includes preparation and drawing. Merge includes native profiler and sort argument preparation; sort is the exact doSort call.',
+                       'Translucent total includes preparation and drawing. Merge includes native profiler and sort argument preparation; sort measures ' + boundaries[1] + '.',
                        'Instrumentation/JFR add overhead. These timings do not establish per-stage CPU cost or optimization gain.',
                        'JFR chunk bounds are validated; JFR event payloads/counts are not decoded. CSV counts agree with the completed-frame status.']}
     if tile_details is not None:
@@ -475,7 +547,9 @@ def verify(root, selection, catalog):
     root = Path(root); text = (root / 'client1-launch.log').read_text(errors='replace'); issues=[]; evidence={}
     if not complete(selection, 'client1', text): issues.append('Missing seed or measured-route completion')
     if re.search(r'\[(?:DRIVING_PERF(?:_WORLD)?|PZDrivingBench)\] FAIL ', text): issues.append('Fixture failed')
-    if '[PZToolkitJavaPatches] Experimental B42.21 patch:' not in text: issues.append('Toolkit Java patches did not activate')
+    native_4223 = uses_native_4223(selection)
+    patch_marker = '[PZToolkitJavaPatches] Experimental B42.23.0 patch:' if native_4223 else '[PZToolkitJavaPatches] Experimental B42.21 patch:'
+    if patch_marker not in text: issues.append('Toolkit Java patches did not activate')
     if selection['options'].get('callback_detail_profile') is True:
         functions = 17 if selection['options'].get('callback_chain_profile') is True else 6
         if text.count('[DRIVING_PERF] CALLBACK_DETAILS_INSTALLED functions=' + str(functions)) != 1:
@@ -499,7 +573,7 @@ def verify(root, selection, catalog):
         try: evidence['timings'] = metrics(root / 'client1/driving-perf.csv')
         except (OSError,ValueError,KeyError) as error: issues.append(str(error))
         if selection['options'].get('stage_profile') is True:
-            try: evidence['stage_timings'] = stage_metrics(root / 'client1')
+            try: evidence['stage_timings'] = stage_metrics(root / 'client1', native_4223=native_4223)
             except (OSError, ValueError, KeyError, csv.Error) as error: issues.append('Stage profile: ' + str(error))
         if selection['options'].get('callback_profile') is True:
             from queue_checks.callback_metrics import callback_metrics

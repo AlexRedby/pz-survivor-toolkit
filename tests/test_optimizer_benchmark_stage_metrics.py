@@ -187,6 +187,18 @@ class StageMetricsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Missing stage profile artifact'):
                 benchmark.stage_metrics(self.cache)
 
+    def test_stage_boundaries_must_match_the_selected_native_build(self):
+        self.status = self.status.replace('clear-to-doSort', 'clear-to-ArrayList.sort')
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'detail boundaries'):
+            benchmark.stage_metrics(self.cache, native_4223=True)
+        self.status = self.status.replace('TimSort.doSort-call', 'ArrayList.sort-call')
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'detail boundaries'):
+            benchmark.stage_metrics(self.cache, native_4223=False)
+        with self.assertRaisesRegex(ValueError, 'native tile, chunk and loot details'):
+            benchmark.stage_metrics(self.cache, native_4223=True)
+
     def test_verify_only_requires_stage_artifacts_when_explicitly_enabled(self):
         (self.root / 'client1-launch.log').write_text('\n'.join([
             '[DRIVING_PERF] LUA_COMPLETE', '[PZToolkitJavaPatches] Experimental B42.21 patch:',

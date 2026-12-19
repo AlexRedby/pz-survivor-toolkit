@@ -7,6 +7,7 @@ import java.util.*;
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 import net.bytebuddy.jar.asm.*;
+import net.alexredby.drivingperf.StageProfiler.InputProfile;
 
 /** Real admitted classes are loaded but never invoked; a separate flow fixture exercises the weaver. */
 public final class TileProfilerChecks {
@@ -71,17 +72,23 @@ public final class TileProfilerChecks {
     }
     static void admissionChecks() throws Exception {
         byte[] cell=resource(TileProfiler.CELL), manager=resource(TileProfiler.MANAGER);
-        String flavor=StageProfiler.DetailHooks.digest(cell).equals(StageProfiler.DetailHooks.NATIVE) ? "native" : "official";
+        InputProfile profile=StageProfiler.DetailHooks.requireInputProfile();
         for (byte[] original:new byte[][]{cell,manager}) {
-            byte[] patched=TileProfiler.weave(original,flavor);
+            byte[] patched=TileProfiler.weave(original,profile);
             check(patched!=null,"Exact input admitted");
-            check(TileProfiler.weave(patched,flavor)==null,"Duplicate weaving rejected");
+            check(TileProfiler.weave(patched,profile)==null,"Duplicate weaving rejected");
         }
-        check(TileProfiler.weave(cell,flavor.equals("native") ? "official" : "native")==null,"Mixed profile rejected");
-        for (String method:List.of("renderTilesInternal(I)V","runChecks(I)Z","renderWaterShore(I)V","renderPlayer(ILzombie/characters/IsoPlayer;)V"))
-            check(TileProfiler.weave(mutate(cell,method),flavor)==null,"Changed exact boundary rejected "+method);
-        check(TileProfiler.weave(mutate(manager,"endFrame()V"),flavor)==null,"Changed composite boundary rejected");
-        check(TileProfiler.weave(null)==null,"Missing bytes rejected");
+        for (InputProfile alternate:InputProfile.values())
+            if (alternate!=profile) check(TileProfiler.weave(cell,alternate)==null,"Mixed profile rejected");
+        String renderContext=profile==InputProfile.NATIVE_4223 ? "" : "Lzombie/iso/IsoCell$PerPlayerRender;";
+        String perform="performRenderTiles("+renderContext+"IJ)V";
+        String chunk="renderOneChunk(Lzombie/iso/IsoChunk;"+renderContext
+            +"IJLzombie/core/opengl/Shader;Lzombie/core/opengl/Shader;)V";
+        for (String method:List.of("renderTilesInternal(I)V",perform,chunk,"runChecks(I)Z",
+                "renderWaterShore(I)V","renderPlayer(ILzombie/characters/IsoPlayer;)V"))
+            check(TileProfiler.weave(mutate(cell,method),profile)==null,"Changed exact boundary rejected "+method);
+        check(TileProfiler.weave(mutate(manager,"endFrame()V"),profile)==null,"Changed composite boundary rejected");
+        check(TileProfiler.weave(null,profile)==null,"Missing bytes rejected");
     }
     static String camel(String name) {
         StringBuilder out=new StringBuilder(); boolean upper=false;
@@ -96,7 +103,7 @@ public final class TileProfilerChecks {
             check(Boolean.TRUE.equals(union.getMethod("install").invoke(null)),"Existing union installed");
         }
         byte[] original=resource(FlowFixture.class.getName().replace('.','/'));
-        check(TileProfiler.weave(original)==null,"Synthetic class rejected by production admission");
+        check(TileProfiler.weave(original,StageProfiler.DetailHooks.requireInputProfile())==null,"Synthetic class rejected by production admission");
         byte[] patched=TileProfiler.weaveMethods(original,Map.of("renderTilesInternal(I)V",0,"probe(I)Z",14,"wide(J)J",5));
         check(patched!=null,"Synthetic semantic helper compiled");
         check(TileProfiler.weaveMethods(original,Map.of("absent()V",0))==null,"Missing hook rejected");

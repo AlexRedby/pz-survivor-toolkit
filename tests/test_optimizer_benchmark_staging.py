@@ -121,6 +121,39 @@ class BenchmarkViewportStagingTests(unittest.TestCase):
                     self.stage(args)
                 observer.assert_not_called()
 
+    def test_native_4223_incompatible_or_archive_enabled_inputs_fail_before_staging(self):
+        args = self.fixture('drive')
+        project, output, game, jdk, selection, runtime, manifest = args
+        options = selection['options']
+        options.pop('optimizer_archive')
+        with self.assertRaisesRegex(ValueError, 'requires stage_profile'):
+            benchmark.validate(selection)
+        options['stage_profile'] = True
+        for extra, error in (({'optimizer_enabled': True}, 'unoptimized'),
+                             ({'optimizer_prewarm': True}, 'unoptimized'),
+                             ({'optimizer_archive': None}, 'Explicit official')):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, error):
+                benchmark.validate(dict(selection, options={**options, **extra}))
+        with patch.object(optimizer_profile, 'stage_viewport') as observer:
+            with self.assertRaisesRegex(ValueError, 'exact clean B42.23.0'):
+                self.stage(args)
+            observer.assert_not_called()
+        fixture_digest = hashlib.sha256((game / 'projectzomboid.jar').read_bytes()).hexdigest()
+        metadata = project / 'tests/native_queue/optimizer-benchmark/java/mod.info.template'
+        metadata.write_text(metadata.read_text() + 'versionMin=42.21\nversionMax=42.21\n')
+        with patch.object(benchmark, 'NATIVE_4223_JAR_SHA256', fixture_digest), \
+                patch.object(benchmark, 'NATIVE_4223_INPUTS', manifest['native_guards']), \
+                patch('prepare_optimizer_trial.build_bridge', side_effect=AssertionError('Archive bridge used')), \
+                patch.object(benchmark.subprocess, 'run', side_effect=self.compile_fixture):
+            benchmark.stage(project, output, game, jdk, selection, {}, runtime)
+        self.assertEqual(runtime['fixture']['mods'], ['NativeViewportProbe', 'PZDrivingPerfProbe'])
+        cache = output / 'client1'
+        self.assertIn('versionMin=42.23\nversionMax=42.23\n', (cache / 'mods/PZDrivingPerfProbe/42/mod.info').read_text())
+        launcher = (cache / 'classes/ToolkitSmokeLauncher.java').read_text()
+        self.assertIn('pz.drivingPerf.stageProfile', launcher)
+        self.assertNotIn('pz.optimizerTrial', launcher)
+        self.assertNotIn(project / 'tools/prepare_optimizer_trial.py', benchmark.sources(project, selection))
+
     def test_shared_helper_still_stages_all_roles_from_one_compilation(self):
         project, output, game, jdk, _, runtime, manifest = self.fixture()
         runtime['roles']['server'] = {'cache': str(output / 'server')}

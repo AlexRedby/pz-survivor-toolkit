@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reproduce pinned tile/stage profiling checks without launching or installing the game.
 
-Use explicit game Java-directory, JDK-home, current patch-jar and official archive
-inputs. Generated overlays, classes, recordings and logs stay in a new --output.
+Use explicit game Java-directory, JDK-home and current patch-jar inputs.
+With no archive, run only the exact clean B42.23.0 native checks. Use
+--optimizer-archive to reproduce the pinned historical B42.21 comparisons.
+Generated classes, recordings and logs stay in a new --output.
 These correctness checks do not measure gameplay performance.
 """
 import argparse
@@ -16,6 +18,7 @@ from zipfile import ZipFile
 
 from check_driving_callbacks import BAD_OUTPUT, digest, load_build
 from check_optimizer_compatibility import prepare_overlay
+from queue_checks.adapters.optimizer_benchmark import NATIVE_4223_INPUTS, require_native_4223_jar, stage_metrics
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'net.alexredby.drivingperf.'
@@ -23,11 +26,13 @@ PACKAGE = 'net.alexredby.drivingperf.'
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('game', 'jdk', 'patch-jar', 'optimizer-archive', 'output'):
+    for name in ('game', 'jdk', 'patch-jar', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
+    parser.add_argument('--optimizer-archive', type=Path)
     args = parser.parse_args(argv)
-    game, jdk, patch, archive = (getattr(args, name).expanduser().resolve()
-                                for name in ('game', 'jdk', 'patch_jar', 'optimizer_archive'))
+    game, jdk, patch = (getattr(args, name).expanduser().resolve() for name in ('game', 'jdk', 'patch_jar'))
+    archive = args.optimizer_archive.expanduser() if args.optimizer_archive is not None else None
+    native_4223 = archive is None
     requested_output = args.output.expanduser()
     if os.path.lexists(requested_output):
         parser.error('--output must be a new directory')
@@ -36,11 +41,11 @@ def main(argv=None):
         parser.error('--output cannot be inside the game installation')
     if ',' in str(output):
         parser.error('--output cannot contain a comma (ZombieBuddy agent-option delimiter)')
-    if args.optimizer_archive.expanduser().is_symlink():
+    if archive is not None and (archive.is_symlink() or not archive.is_file()):
         parser.error('--optimizer-archive must be the explicit regular release archive')
     game_jar, buddy = game / 'projectzomboid.jar', game / 'ZombieBuddy.jar'
     java, javac = jdk / 'bin/java', jdk / 'bin/javac'
-    for path in (game_jar, buddy, java, javac, patch, archive):
+    for path in (game_jar, buddy, java, javac, patch):
         if not path.is_file():
             parser.error('Required input missing: ' + str(path))
     output.mkdir(parents=True)
@@ -79,30 +84,36 @@ def main(argv=None):
         load_build().require_current_patch_jar(patch, ROOT / 'JavaPatches')
         source = ROOT / 'tests/native_queue/optimizer-benchmark'
         manifest_path = ROOT / 'tests/optimizer_trial/candidate-manifest.json'
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         runtime_sources = sorted((source / 'java').glob('*.java'))
         check_sources = [source / 'checks' / (name + '.java') for name in ('StageProfilerChecks', 'TileProfilerChecks', 'ChunkProfilerChecks', 'LootProfilerChecks')]
         union_source = ROOT / 'tests/driving_benchmark/legacy_java/src/net/alexredby/pztoolkitjavapatches/TranslucentSquareUnion.java'
-        source_paths = [*runtime_sources, *check_sources, union_source, Path(__file__).resolve(), manifest_path,
+        source_paths = [*runtime_sources, *check_sources, Path(__file__).resolve(),
                         ROOT / 'JavaPatches/build.py', ROOT / 'tools/check_driving_callbacks.py',
                         ROOT / 'tools/check_optimizer_compatibility.py', ROOT / 'tools/queue_checks/tile_metrics.py',
                         ROOT / 'tools/queue_checks/adapters/optimizer_benchmark.py', ROOT / 'tools/queue_checks/chunk_metrics.py', ROOT / 'tools/queue_checks/loot_metrics.py']
+        if not native_4223:
+            source_paths.extend((manifest_path, union_source))
         fingerprints = {path.relative_to(ROOT).as_posix(): digest(path) for path in source_paths}
-        overlay = prepare_overlay(manifest, archive, game, output)
-        resources = ('zombie/inventory/ItemPickerJava.class', 'zombie/inventory/ItemContainer.class',
-                     'zombie/inventory/InventoryItemFactory.class', 'zombie/core/Translator.class',
-                     'zombie/util/CappedConcurrentQueue.class', 'zombie/iso/IsoChunk.class',
-                     'zombie/iso/fboRenderChunk/FBORenderCell.class',
-                     'zombie/iso/fboRenderChunk/FBORenderChunkManager.class')
-        with ZipFile(game_jar) as bundle:
-            native = {name: hashlib.sha256(bundle.read(name)).hexdigest() for name in resources}
-        (output / 'inputs.json').write_text(json.dumps({
-            'format': 1, 'sources': fingerprints, 'native_resources': native,
-            'game_jar_sha256': digest(game_jar), 'buddy_sha256': digest(buddy),
-            'patch_jar_sha256': digest(patch), 'optimizer_archive_sha256': digest(archive),
-            'patch_source_manifest_verified': True, 'optimizer_overlay_verified': True,
-            'profile': manifest['profile']['id'], 'profile_properties': manifest['profile']['properties'],
-            'overlay_resources': manifest['selected_files']}, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        inputs = {'format': 1, 'sources': fingerprints, 'game_jar_sha256': digest(game_jar),
+                  'buddy_sha256': digest(buddy), 'patch_jar_sha256': digest(patch),
+                  'patch_source_manifest_verified': True}
+        if native_4223:
+            require_native_4223_jar(game_jar)
+            inputs.update(profile='native-42.23.0', native_resources=NATIVE_4223_INPUTS, optimizer_overlay_verified=False)
+        else:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            overlay = prepare_overlay(manifest, archive.resolve(), game, output)
+            resources = ('zombie/inventory/ItemPickerJava.class', 'zombie/inventory/ItemContainer.class',
+                         'zombie/inventory/InventoryItemFactory.class', 'zombie/core/Translator.class',
+                         'zombie/util/CappedConcurrentQueue.class', 'zombie/iso/IsoChunk.class',
+                         'zombie/iso/fboRenderChunk/FBORenderCell.class',
+                         'zombie/iso/fboRenderChunk/FBORenderChunkManager.class')
+            with ZipFile(game_jar) as bundle:
+                native = {name: hashlib.sha256(bundle.read(name)).hexdigest() for name in resources}
+            inputs.update(native_resources=native, optimizer_archive_sha256=digest(archive),
+                          optimizer_overlay_verified=True, profile=manifest['profile']['id'],
+                          profile_properties=manifest['profile']['properties'], overlay_resources=manifest['selected_files'])
+        (output / 'inputs.json').write_text(json.dumps(inputs, indent=2, sort_keys=True) + '\n', encoding='utf-8')
         classes, checks = output / 'runtime-classes', output / 'check-classes'
         classes.mkdir()
         checks.mkdir()
@@ -110,13 +121,14 @@ def main(argv=None):
         run('java-version', [java, '-version'])
         run('compile-runtime', [javac, '--release', '25', '-cp', native_cp, '-d', classes, *runtime_sources])
         check_cp = os.pathsep.join(map(str, (classes, patch, game_jar, buddy)))
-        run('compile-checks', [javac, '--release', '25', '-cp', check_cp, '-d', checks,
-                               *check_sources, union_source])
-        properties = {'pz.optimizerTrial.profile': manifest['profile']['id'],
-                      **{'pzopt.' + key: value for key, value in manifest['profile']['properties'].items()}}
-        profile_args = output / 'official-profile.args'
-        profile_args.write_text('\n'.join('"' + ('-D' + key + '=' + value).replace('\\', '\\\\').replace('"', '\\"') + '"'
-                                           for key, value in sorted(properties.items())) + '\n', encoding='utf-8')
+        check_compile_sources = check_sources if native_4223 else [*check_sources, union_source]
+        run('compile-checks', [javac, '--release', '25', '-cp', check_cp, '-d', checks, *check_compile_sources])
+        if not native_4223:
+            properties = {'pz.optimizerTrial.profile': manifest['profile']['id'],
+                          **{'pzopt.' + key: value for key, value in manifest['profile']['properties'].items()}}
+            profile_args = output / 'official-profile.args'
+            profile_args.write_text('\n'.join('"' + ('-D' + key + '=' + value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+                                               for key, value in sorted(properties.items())) + '\n', encoding='utf-8')
 
         def command(label, main_class, arguments=(), official=False):
             temporary = output / ('tmp-' + label)
@@ -135,21 +147,20 @@ def main(argv=None):
         run('loot-ledger', command('loot-ledger', PACKAGE + 'LootProfilerChecks'), ('LootProfilerChecks PASS',))
         # Every case runs in a fresh JVM, with its own classpath, home and agent configuration.
         captures = []
-        for official in (False, True):
-            for union in (False, True):
-                label = ('official' if official else 'native') + ('-union' if union else '')
-                cache = output / (label + '-capture')
-                arguments = [cache] + (['--union'] if union else [])
-                run(label, command(label, PACKAGE + 'TileProfilerChecks', arguments, official),
-                    ('TILE_PROFILER_CHECKS_PASS',))
-                captures.append(cache)
-        sys.path.insert(0, str(ROOT / 'tools'))
-        from queue_checks.adapters.optimizer_benchmark import stage_metrics
+        tile_cases = [('native', False, False)]
+        if not native_4223:
+            tile_cases.extend([('native-union', False, True), ('official', True, False), ('official-union', True, True)])
+        for label, official, union in tile_cases:
+            cache = output / (label + '-capture')
+            arguments = [cache] + (['--union'] if union else [])
+            run(label, command(label, PACKAGE + 'TileProfilerChecks', arguments, official),
+                ('TILE_PROFILER_CHECKS_PASS',))
+            captures.append(cache)
         evidence = {}
         for cache in captures:
             label = cache.name.removesuffix('-capture') + '-join'
             try:
-                evidence[cache.name] = stage_metrics(cache)
+                evidence[cache.name] = stage_metrics(cache, native_4223=native_4223)
             except Exception as failure:
                 state['checks'].append({'label': label, 'passed': False, 'error': str(failure)})
                 save()
@@ -158,7 +169,10 @@ def main(argv=None):
             state['checks'].append({'label': label, 'passed': True})
             save()
             print(label + ': PASS', flush=True)
-        for label, official, union in (('stage-native', False, False), ('stage-official-union', True, True)):
+        stage_cases = [('stage-native', False, False)]
+        if not native_4223:
+            stage_cases.append(('stage-official-union', True, True))
+        for label, official, union in stage_cases:
             run(label, command(label, PACKAGE + 'StageProfilerChecks', ['--weave'] + (['--union'] if union else []), official),
                 ('STAGE_PROFILER_NATIVE_WEAVING_PASS', 'STAGE_PROFILER_CHECKS_PASS'))
         label = 'export-failure'

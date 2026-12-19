@@ -15,6 +15,7 @@ import jdk.jfr.consumer.RecordingFile;
 import me.zed_0xff.zombie_buddy.Loader;
 import me.zed_0xff.zombie_buddy.PatchEngine;
 import net.bytebuddy.jar.asm.*;
+import net.alexredby.drivingperf.StageProfiler.InputProfile;
 
 /** Runs without launching or initializing game classes. */
 public final class StageProfilerChecks {
@@ -60,31 +61,46 @@ public final class StageProfilerChecks {
         check(t.error!=null && !t.active,"detail category overflow fails closed");
     }
     private static void bytecodeChecks() throws Exception {
-        StageProfiler.DetailHooks.requireNativeInput();
+        InputProfile profile=StageProfiler.DetailHooks.requireInputProfile();
         byte[] original;
         try (var input=StageProfilerChecks.class.getClassLoader().getResourceAsStream(StageProfiler.DetailHooks.TARGET+".class")) {
             original=input.readAllBytes();
         }
-        if (StageProfiler.DetailHooks.digest(original).equals(StageProfiler.DetailHooks.OFFICIAL)) {
+        if (profile==InputProfile.OFFICIAL_4221) {
             String key="pzopt.fogPass", previous=System.getProperty(key);
             try {
                 System.setProperty(key,"true");
                 boolean rejected=false;
-                try { StageProfiler.DetailHooks.requireNativeInput(); } catch (IllegalStateException expected) { rejected=true; }
+                try { StageProfiler.DetailHooks.requireInputProfile(); } catch (IllegalStateException expected) { rejected=true; }
                 check(rejected,"official profile mismatch fails admission");
             } finally {
                 if (previous==null) System.clearProperty(key); else System.setProperty(key,previous);
             }
         }
-        byte[] woven=StageProfiler.DetailHooks.weave(original);
+        byte[] woven=StageProfiler.DetailHooks.weave(original,profile);
         check(woven!=null,"reviewed native/official methods admitted");
-        check(StageProfiler.DetailHooks.weave(woven)==null,"duplicate detail weaving rejected");
+        check(StageProfiler.DetailHooks.weave(woven,profile)==null,"duplicate detail weaving rejected");
+        for (InputProfile alternate:InputProfile.values())
+            if (alternate!=profile)
+                check(StageProfiler.DetailHooks.weave(original,alternate)==null,"another detail input profile rejected");
         int[] detailCalls={0,0,0,0};
+        var translucentCalls=new java.util.ArrayList<String>();
+        boolean current=profile==InputProfile.NATIVE_4223;
+        String listOwner=current ? "java/util/ArrayList" : "zombie/util/list/PZArrayList";
+        String sortOwner=current ? listOwner : "zombie/entity/util/TimSort";
+        String sortMethod=current ? "sort" : "doSort";
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override public MethodVisitor visitMethod(int access,String name,String descriptor,String signature,String[] exceptions) {
-                if (!name.equals("renderFog") && !name.equals("renderOneLevel_Translucent")) return null;
+                boolean translucent=name.equals("renderOneLevel_Translucent");
+                if (!name.equals("renderFog") && !translucent) return null;
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override public void visitMethodInsn(int opcode,String owner,String name,String descriptor,boolean itf) {
+                        if (translucent) {
+                            if (owner.equals(listOwner) && name.equals("clear")) translucentCalls.add("clear");
+                            if (owner.equals(sortOwner) && name.equals(sortMethod)) translucentCalls.add("sort");
+                            if (owner.equals(StageProfiler.DetailHooks.OWNER) && (name.equals("detailBegin") || name.equals("detailEnd")))
+                                translucentCalls.add(name);
+                        }
                         if (!owner.equals(StageProfiler.DetailHooks.OWNER)) return;
                         if (name.equals("detailEnter")) detailCalls[0]++;
                         if (name.equals("detailExit")) detailCalls[1]++;
@@ -98,6 +114,8 @@ public final class StageProfilerChecks {
         check(detailCalls[1]>=4,"normal and exceptional method exits close details");
         eq(2,detailCalls[2],"one actual merge and one exact sort entry");
         eq(2,detailCalls[3],"merge and sort normal exits");
+        check(translucentCalls.equals(List.of("clear","detailBegin","detailEnd","detailBegin","sort","detailEnd")),
+            "Merge starts after clear and sort times the actual native call");
         ClassWriter changed=new ClassWriter(0);
         new ClassReader(original).accept(new ClassVisitor(Opcodes.ASM9,changed) {
             @Override public MethodVisitor visitMethod(int access,String name,String descriptor,String signature,String[] exceptions) {
@@ -108,8 +126,8 @@ public final class StageProfilerChecks {
                 };
             }
         },0);
-        check(StageProfiler.DetailHooks.weave(changed.toByteArray())==null,"unreviewed target instruction rejected");
-        check(StageProfiler.DetailHooks.weave(null)==null,"missing bytes rejected");
+        check(StageProfiler.DetailHooks.weave(changed.toByteArray(),profile)==null,"unreviewed target instruction rejected");
+        check(StageProfiler.DetailHooks.weave(null,profile)==null,"missing bytes rejected");
     }
     private static void installUnion() throws Exception {
         Class<?> helper=Class.forName("net.alexredby.pztoolkitjavapatches.TranslucentSquareUnion");
@@ -252,7 +270,13 @@ public final class StageProfilerChecks {
         eq(1,frames.getFirst().getInt("translucentSortCalls"),"JFR actual sort count");
         eq(2,frames.getFirst().getInt("translucentTotalCalls"),"JFR total labeled separately");
         check(swaps.getFirst().getStackTrace()==null && swaps.getFirst().getDuration().isZero(),"instant swap without stack");
-        check(Files.readString(cache.resolve("driving-stages-status.txt")).contains("omitted_incomplete_frames=1"),"incomplete diagnostic retained");
+        String status=Files.readString(cache.resolve("driving-stages-status.txt"));
+        check(status.contains("omitted_incomplete_frames=1"),"incomplete diagnostic retained");
+        boolean current=StageProfiler.DetailHooks.requireInputProfile()==InputProfile.NATIVE_4223;
+        check(status.contains(current
+            ? "translucent_merge=after-tempSquares-clear-to-ArrayList.sort-including-profiler-and-sort-arguments translucent_sort=ArrayList.sort-call"
+            : "translucent_merge=after-tempSquares-clear-to-doSort-including-profiler-and-sort-arguments translucent_sort=TimSort.doSort-call"),
+            "Recording names the actual sort boundary");
     }
     /** Optional actual ZombieBuddy weaving, using native metadata without initializing game classes. */
     private static void weaveChecks() throws Exception {
@@ -260,6 +284,10 @@ public final class StageProfilerChecks {
         Instrumentation instrumentation=(Instrumentation)field.get(null);
         check(instrumentation!=null,"--weave requires the real ZombieBuddy javaagent with a disposable config_dir");
         Map<String,Map<String,String>> targets=Map.of(
+            "zombie/GameWindow",Map.of("logic()V","enter,exit","renderInternal()V","enter,exit","frameStep()V","frameStarting,framed"),
+            "se/krka/kahlua/vm/KahluaThread",Map.of("luaMainloop()V","enter,exit"),
+            "zombie/ui/UIManager",Map.of("render()V","enter,exit","update()V","enter,exit"),
+            "org/lwjglx/opengl/Display",Map.of("swapBuffers()V","swapped"),
             "zombie/inventory/ItemPickerJava",Map.of(
                 "fillContainer(Lzombie/inventory/ItemContainer;Lzombie/characters/IsoPlayer;)V","lootEnter,lootExit",
                 "getActualSpawnChance(Lzombie/inventory/ItemPickerJava$ItemPickerItem;Lzombie/characters/IsoGameCharacter;Lzombie/inventory/ItemContainer;FZ)F","lootCount",
@@ -281,7 +309,8 @@ public final class StageProfilerChecks {
                         var methods=new java.util.HashSet<String>(); observed.put(name+"."+key,methods);
                         return new MethodVisitor(Opcodes.ASM9) {
                             @Override public void visitMethodInsn(int opcode,String owner,String invoked,String desc,boolean itf) {
-                                if (owner.equals("net/alexredby/drivingperf/StageProfiler")) methods.add(invoked);
+                                if (owner.equals("net/alexredby/drivingperf/StageProfiler") || owner.equals("net/alexredby/drivingperf/Main"))
+                                    methods.add(invoked);
                             }
                         };
                     }
@@ -299,7 +328,7 @@ public final class StageProfilerChecks {
                         "Missing diagnostic call "+method+" in "+name+"."+target.getKey());
             }
         } finally { instrumentation.removeTransformer(observer); }
-        System.out.println("STAGE_PROFILER_NATIVE_WEAVING_PASS targets=8 gameMethodsInvoked=0");
+        System.out.println("STAGE_PROFILER_NATIVE_WEAVING_PASS gameMethodsInvoked=0");
     }
     public static void main(String[] args) throws Exception {
         boolean weave=List.of(args).contains("--weave");
