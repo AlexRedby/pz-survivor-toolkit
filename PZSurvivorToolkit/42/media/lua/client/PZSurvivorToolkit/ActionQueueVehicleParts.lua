@@ -15,7 +15,11 @@ local function selected(target)
 end
 local function preparation(action,target)
     local kind=action.Type
-    if kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
+    if kind=='ISPathFindAction' then
+        target.path,target.token=action,action.toolkitQueueOperation
+        return 'ignore'
+    end
+    if kind=='ISQueueActionsAction' then return 'ignore' end
     if kind=='ISOpenVehicleDoor' or kind=='ISCloseVehicleDoor' then
         local cover=target.cover
         if cover and action.vehicle==target.vehicle and action.part==cover then return 'ignore' end
@@ -62,15 +66,26 @@ local function matchesBody(action,target)
     if not target.body then target.body=action end
     return action==target.body
 end
-local function observeStarted(action,target)
-    if not matchesBody(action,target) or not selected(target) then return end
-    local inventory=target.actor:getInventory()
+local function preparedInput(target,inventory)
+    if not selected(target) then return end
     local input=target.object:getInventoryItem()
     if target.installing then
-        if input then return end
-        input=inRoot(inventory,target.input)
-        if not input then return end
-    elseif not same(input,target.input) then return end
+        if not input then return inRoot(inventory,target.input) end
+    elseif same(input,target.input) then return input end
+end
+local function reuses(action,target,path)
+    local goal=path.goal
+    return not target.ground and action.Type==target.binding.body and matchesBody(action,target)
+        and path.Type=='ISPathFindAction' and path.character==target.actor and not path.runActionsAfterFailing
+        and goal and goal[1]=='VehicleArea' and goal[2]==target.vehicle and goal[3]==target.area
+        and Toolkit.ActionQueuePolicy.matchesNative(path)
+        and preparedInput(target,target.actor:getInventory())~=nil
+end
+local function observeStarted(action,target)
+    if not matchesBody(action,target) then return end
+    local inventory=target.actor:getInventory()
+    local input=preparedInput(target,inventory)
+    if not input then return end
     for _,reference in pairs(target.tools) do if not inRoot(inventory,reference) then return end end
     if target.primary and not same(target.actor:getPrimaryHandItem(),target.primary)
         or target.secondary and not same(target.actor:getSecondaryHandItem(),target.secondary) then return end
@@ -120,10 +135,12 @@ local function currentHelpers()
         or not (Proof.closure(getItems,'Vehicles.lua') or Proof.closure(getItems,'VehicleMechanics.lua')) then return end
     return Proof.captureBindings({{owner=vehicleUtils,keys={'getItems'}}})
 end
-local function toolTypes(part,installing)
-    local result={}
+local function tools(part,installing)
+    local result,request={}
     local requirements=part:getTable(installing and 'install' or 'uninstall')
-    for _,entry in ipairs(VehicleUtils.getItemScripts(requirements and requirements.items)) do
+    local entries=VehicleUtils.getItemScripts(requirements and requirements.items)
+    for _,entry in ipairs(entries) do
+        if #entries==1 and (entry.item.equip=='primary' or entry.item.equip=='secondary') then request=entry end
         local item=entry.item
         local tool=item.keep==true or item.keep=='true'
             or item.equip=='primary' or item.equip=='secondary' or item.equip=='both'
@@ -136,7 +153,26 @@ local function toolTypes(part,installing)
             end
         end
     end
-    return result
+    return result,request,request and (requirements.area or part:getArea())
+end
+-- getItems runs once for transfers, then again between the native path
+-- and equip. Keep only the actual first candidate of the latter selection.
+local function selection(target,byType)
+    local request=target.request
+    if not request then target.held=nil;return end
+    target.request=nil
+    local primary=request.item.equip=='primary'
+    for _,candidate in ipairs(request.scripts) do
+        local items=candidate.script and byType[candidate.script:getFullName()]
+        if items then
+            local item=items[1]
+            if item and item==Preparation.hand(target.actor,primary) and item:getContainer()==target.actor:getInventory()
+                and target.toolTypes[item:getFullType()] and not same(item,target.input) then
+                target.held,target.hand=itemReference(item),primary
+            end
+            return
+        end
+    end
 end
 function Parts.install()
     if installed then return true end
@@ -146,7 +182,7 @@ function Parts.install()
     if not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true)
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
         or not Proof.matches('media/lua/server/Vehicles/Vehicles.lua',3801535657,nil,true)
-        or not Proof.matches('media/lua/client/PZSurvivorToolkit/VehicleMechanics.lua',3259656627,'PZSurvivorToolkit',true) then return end
+        or not Proof.matches('media/lua/client/PZSurvivorToolkit/VehicleMechanics.lua',2834476252,'PZSurvivorToolkit',true) then return end
     for _,key in ipairs({'transferRequiredItems','equipRequiredItems','toPlayerInventory'}) do
         if not Proof.closure(menu[key],'ISVehiclePartMenu.lua') then return end
     end
@@ -192,13 +228,14 @@ function Parts.install()
             local binding={callback=callback,class=ground and groundClass or spec.class,
                 body=ground and 'PZSTUninstallToGround' or spec.body,methods=methods,worldSource=worldSource,
                 preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,
-                observeCompleted=observeCompleted}
+                observeCompleted=observeCompleted,selection=selection,reuses=reuses}
             binding.current=function()
                 return spec.watch() and helperWatch() and (not ground or groundWatch())
                     and (spec.class.new==spec.new or ground and groundRequest(actor,part,spec.new))
             end
             local target={actor=actor,object=part,vehicle=part:getVehicle(),partId=part:getId(),
-                input=itemReference(input),installing=spec.installing,ground=ground,tools={},cover=cover,toolTypes=toolTypes(part,spec.installing)}
+                input=itemReference(input),installing=spec.installing,ground=ground,tools={},cover=cover}
+            target.toolTypes,target.request,target.area=tools(part,spec.installing)
             return Toolkit.ActionQueueWorldScrap.vehiclePart(callback,actor,target,binding,actor,part,item,...)
         end
         menu[spec.key]=wrapper

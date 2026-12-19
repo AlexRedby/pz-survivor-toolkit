@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.165
+
+- Consecutive stock vehicle part jobs can keep the same borrowed tool in hand when the next job only queues a walk and the work itself. Removing that job before the walk lets the tool return normally. A full queue reset during the walk leaves it in hand.
+
 ### 0.2.164
 
 - Vehicle Repair Overhaul and Vehicle Salvage Overhaul now use Toolkit’s shared item checks for automatic returns. Each mod still determines which materials and torch charges the job consumes.

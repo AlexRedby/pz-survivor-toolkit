@@ -1,5 +1,6 @@
 -- One paid loan can outlive its first consumer. Only a native menu use of the
 -- exact tool already in hand can delay the pending return; it earns no new loan.
+local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local inRoot = Preparation.inRoot
 local Shared = {}
@@ -101,10 +102,25 @@ function Shared.survivesCancel(queue, body, cleanup, nextUse, index)
         and pendingUse(queue, body, nextUse, index or 3, consumers[nextUse], originalLoan)
 end
 
+-- The player can still remove a use after the return command expands.
+-- Move only the earned cleanup, leaving the native approach and body in order.
+local function afterApproach(queue, current, list, cleanup, path, body)
+    local world = Toolkit.ActionQueueWorldScrap
+    local check = world and world.reusesVehicleTool
+    if not check or not Proof.closure(check, 'ActionQueueWorldScrap.lua') then return end
+    local ok, keep = pcall(check, queue, current, cleanup, path, body)
+    if ok and keep and queue.queue == list and queue.current == current and list[1] == current
+        and list[2] == cleanup and list[3] == path and list[4] == body then
+        list[2], list[3], list[4] = path, body, cleanup
+    end
+end
+
 function Shared.beforeAdvance(queue, current)
     local list = queue.queue
     local cleanup, nextUse = list[2], list[3]
-    if pendingUse(queue, current, nextUse, 3, consumers[nextUse], canAdvance) then
+    if nextUse and nextUse.Type == 'ISPathFindAction' and list[4] then
+        afterApproach(queue, current, list, cleanup, nextUse, list[4])
+    elseif pendingUse(queue, current, nextUse, 3, consumers[nextUse], canAdvance) then
         list[2], list[3] = nextUse, cleanup
     end
 end

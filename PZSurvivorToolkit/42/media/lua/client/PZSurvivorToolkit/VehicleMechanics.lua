@@ -53,7 +53,10 @@ local function install()
     function VehicleUtils.getItems(...)
         local byType, byTag = getItems(...)
         -- Proximity views expose the same physical items as their real containers.
-        return uniqueItems(byType), uniqueItems(byTag)
+        byType, byTag = uniqueItems(byType), uniqueItems(byTag)
+        local scrap = PZSurvivorToolkit.ActionQueueWorldScrap
+        if scrap and scrap.observeVehicleItems then pcall(scrap.observeVehicleItems, byType, ...) end
+        return byType, byTag
     end
     local doPartContextMenu = ISVehicleMechanics.doPartContextMenu
     function ISVehicleMechanics:doPartContextMenu(part, ...)

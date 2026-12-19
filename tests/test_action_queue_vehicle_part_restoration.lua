@@ -46,7 +46,7 @@ local function loadVehicleSources(e, native, nativeFunction)
     end
 end
 
-local function fixture(client, installing, explicitSource, extraMaterial, composedSecondary, editor, shelf)
+local function fixture(client, installing, explicitSource, extraMaterial, composedGrip, editor, shelf)
     local f = create(client, {p4=false, carried=not shelf, anchored=shelf, queue=editor ~= false,
         cleanUISelectorSource=CleanUIInventoryPaneSource, cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=loadVehicleSources})
@@ -79,7 +79,21 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     battery.setItemCapacity = noop
     if not installing then battery.container = nil end
     local requirements = {time=150,items={{type='Base.Screwdriver', keep=true,
-        equip=composedSecondary and 'secondary' or 'primary', count=1}}}
+        equip=composedGrip or 'primary', count=1}}}
+    if composedGrip then
+        -- The stock battery template uses a tag. An unavailable script can
+        -- precede the selected kind in the native candidate list.
+        requirements.items[1].type = nil
+        requirements.items[1].tags = {split=function() return {'base:screwdriver'} end}
+        e.ResourceLocation = {of=function(tag) return tag end}
+        e.ItemTag.get = function(tag) return tag end
+        e.getScriptManager = function()
+            return {getItemsTag=function(_, tag)
+                assert(tag == 'base:screwdriver')
+                return f.list({e.getItem('Base.OtherDriver'), e.getItem('Base.Screwdriver')})
+            end}
+        end
+    end
     if extraMaterial then
         local material = f.tool(2803, 'Base.ScrapMetal', f.source)
         condition(material)
@@ -111,7 +125,7 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     e.ISTransferAction.GetDropItemOffset = function() return 0, 0, 0 end
     e.VehicleUtils.getContainers = function() return {f.source} end
     local scrap = e.PZSurvivorToolkit.ActionQueueWorldScrap
-    if not composedSecondary then
+    if not composedGrip then
         scrap.vehiclePart = function(callback, character, target, binding, ...)
             assert(character == actor)
             f.target, f.binding = target, binding
@@ -124,15 +138,21 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
         actor.primary, actor.secondary = f.initialPrimary, f.initialSecondary
         actor.isEquipped = function(self, item) return self.primary == item or self.secondary == item end
         actor.faceThisObject = noop
+        local worn = actor:getWornItems()
+        worn.contains = function() return false end
+        actor.getWornItems = function() return worn end
         e.getPlayerData = e.getPlayerData or function() end
         actor.getPathFindBehavior2 = function()
             return {pathToVehicleArea=noop, cancel=noop}
         end
     end
+    local previous = #(f.events.OnGameStart or {})
+    e.require('PZSurvivorToolkit/VehicleMechanics')
+    for index = previous+1, #f.events.OnGameStart do f.events.OnGameStart[index]() end
     local integration = e.require('PZSurvivorToolkit/ActionQueueVehicleParts')
     assert(integration.install(), 'stock vehicle part source gates rejected the fixture')
-    local rows = composedSecondary and f.queue.queue or {}
-    if not composedSecondary then e.ISTimedActionQueue.add = function(action) rows[#rows + 1] = action end end
+    local rows = composedGrip and f.queue.queue or {}
+    if not composedGrip then e.ISTimedActionQueue.add = function(action) rows[#rows + 1] = action end end
     local selected = e.ISVehiclePartMenu[installing and 'onInstallPart' or 'onUninstallPart']
     if explicitSource then
         local native = e.ISUninstallVehiclePart.new
@@ -257,36 +277,17 @@ for _, mode in ipairs({'sp', 'host'}) do
     assert(not custom.binding and #custom.rows > 0, 'custom removal constructor must keep its own path')
 end
 
--- A stock secondary-tool operation and a later explicit same-tool selection
--- share the actual Queue/Settlement pipeline. The temporary grip must release
--- before native equip, whose already-satisfied result would clear its tail.
-local function checkSecondary(client, editor, shelf)
-    local f = fixture(client, true, false, false, true, editor, shelf)
-    local e = f.env
-    local body
-    for _, action in ipairs(f.queue.queue) do
-        if action.Type == 'ISInstallVehiclePart' then body = action end
-    end
-    assert(body, 'composed stock install lost its body')
-    local explicit
-    if not shelf then
-        e.ISInventoryPaneContextMenu.OnSecondWeapon({f.screwdriver}, 0)
-        explicit = f.queue.queue[#f.queue.queue]
-        assert(explicit.Type == 'ISEquipWeaponAction' and explicit.item == f.screwdriver and not explicit.primary,
-            'explicit secondary tool intent lost its native action')
-    end
-    e.ISInventoryPaneContextMenu.readItem(f.book(2812, f.inventory), 0)
-    local tail = f.queue.queue[#f.queue.queue]
+local function runQueue(f, client, shelf, started)
     local finished = {}
     for index = 1, 45 do
         local action = f.queue.current
         if not action then break end
-        assert(index < 45, 'composed secondary-tool operation failed to settle')
+        assert(index < 45, 'composed vehicle operation failed to settle')
         if action.Type == 'ISInventoryTransferAction' then f.advance(1000) end
         for attempt = 1, 3 do
             if not action:waitToStart() then break end
             assert(attempt < 3, 'composed native command remained blocked: ' .. action.Type .. ' client=' .. tostring(client)
-                .. ' index=' .. index .. ' native-body-finished=' .. tostring(finished[body])
+                .. ' index=' .. index
                 .. ' primary=' .. tostring(f.player.primary and f.player.primary:getFullType())
                 .. ' secondary=' .. tostring(f.player.secondary and f.player.secondary:getFullType()))
         end
@@ -297,7 +298,7 @@ local function checkSecondary(client, editor, shelf)
         if action.Type == 'ISEquipWeaponAction' then
             assert(not action:isAlreadyEquipped(), 'temporary secondary grip would reject explicit native equip')
         end
-        if action == body then
+        if action.Type == 'ISInstallVehiclePart' then
             f.player.square = f.adjacent
             if shelf == 'removed' then
                 table.remove(f.source:getParent().fixtureObjects)
@@ -305,13 +306,14 @@ local function checkSecondary(client, editor, shelf)
             end
         end
         f.start(action)
+        if started and started(action) == 'stopped' then break end
         if client then
             if action.Type == 'ISInventoryTransferAction' then
                 if action.transactionId ~= 0 then f.deliver(action) end
             elseif action.Type == 'ISEquipWeaponAction' then
                 assert(action:complete())
                 f.acknowledge(action, 'completed')
-            elseif action == body or action.Type == 'ISUnequipAction' then
+            elseif action.Type == 'ISInstallVehiclePart' or action.Type == 'ISUninstallVehiclePart' or action.Type == 'ISUnequipAction' then
                 action.toolkitNativeTransaction, action.toolkitNativeKind = 60 + index, action.Type
                 f.acknowledge(action, 'started')
                 assert(action:complete())
@@ -323,6 +325,25 @@ local function checkSecondary(client, editor, shelf)
     end
     assert(f.part.item == f.battery and f.battery.container ~= f.inventory,
         'secondary-tool restoration replayed or returned the installed part')
+    return finished
+end
+
+-- A stock secondary-tool operation and a later explicit same-tool selection
+-- share the actual Queue/Settlement pipeline. The temporary grip must release
+-- before native equip, whose already-satisfied result would clear its tail.
+local function checkSecondary(client, editor, shelf)
+    local f = fixture(client, true, false, false, 'secondary', editor, shelf)
+    local e = f.env
+    local explicit
+    if not shelf then
+        e.ISInventoryPaneContextMenu.OnSecondWeapon({f.screwdriver}, 0)
+        explicit = f.queue.queue[#f.queue.queue]
+        assert(explicit.Type == 'ISEquipWeaponAction' and explicit.item == f.screwdriver and not explicit.primary,
+            'explicit secondary tool intent lost its native action')
+    end
+    e.ISInventoryPaneContextMenu.readItem(f.book(2812, f.inventory), 0)
+    local tail = f.queue.queue[#f.queue.queue]
+    local finished = runQueue(f, client, shelf)
     if explicit then
         assert(f.player.secondary == f.screwdriver and f.screwdriver.container == f.inventory and #f.effects == 2
             and finished[explicit], 'cleanup displaced explicit secondary tool choice')
@@ -334,7 +355,115 @@ local function checkSecondary(client, editor, shelf)
     assert(f.player.primary == f.initialPrimary and finished[tail], 'unrelated primary hand or independent tail lost')
 end
 
+-- The second menu opens after the first equip. Stock equipRequiredItems
+-- omits the equip row when its chosen screwdriver is already in that hand.
+local function checkReuse(client, editor, grip, variant)
+    local f = fixture(client, true, false, false, grip, editor, 'available')
+    local e, rows = f.env, f.queue.queue
+    local nextPart, output, approach, body, tail, selected
+    local installing = variant == 'install'
+    local reset = variant == 'stopped' or variant == 'unselected' or variant == 'stale'
+    local finished = runQueue(f, client, 'available', function(action)
+        if action.Type == 'ISInstallVehiclePart' and action.part == f.part then
+            assert(f.player[grip] == f.screwdriver and f.screwdriver.container == f.inventory)
+            local vehicle = f.part:getVehicle()
+            output = f.tool(2820, 'Base.CarBattery2')
+            output.getCondition, output.setItemCapacity = f.battery.getCondition, f.battery.setItemCapacity
+            output.container, output.condition = nil, 80
+            nextPart = {item=output, getId=function() return 'Other' end}
+            for key, value in pairs(f.part) do if not nextPart[key] then nextPart[key] = value end end
+            if installing then nextPart.item, output.container = nil, f.inventory end
+            local lookup = vehicle.getPartById
+            vehicle.getPartById = function(self, id)
+                if id == 'Other' then return nextPart end
+                return lookup(self, id)
+            end
+            selected = f.screwdriver
+            if variant == 'other' then
+                selected = f.tool(2821, 'Base.Screwdriver', f.inventory)
+                selected.getCondition, selected.getTags = f.screwdriver.getCondition, f.screwdriver.getTags
+                selected.condition = 80
+            end
+            local candidates = variant == 'other' and {selected, f.screwdriver} or {selected}
+            if variant == 'unselected' then candidates = {} end
+            e.VehicleUtils.getContainers = function()
+                return {{getItems=function() return f.list(candidates) end}}
+            end
+            local first = #rows + 1
+            if installing then e.ISVehiclePartMenu.onInstallPart(f.player, nextPart, output)
+            else e.ISVehiclePartMenu.onUninstallPart(f.player, nextPart) end
+            if variant == 'stale' then vehicle.getPartById = lookup end
+            approach = rows[first]
+            for index = first, #rows do
+                if rows[index].part == nextPart then body = rows[index] end
+            end
+            assert(approach.Type == 'ISPathFindAction' and body.Type == (installing and 'ISInstallVehiclePart' or 'ISUninstallVehiclePart'))
+            if variant == 'other' then
+                assert(rows[first+1].Type == 'ISEquipWeaponAction' and rows[first+1].item == selected)
+            else
+                assert(rows[first+1] == body, 'native equip should have been a no-op')
+            end
+            if variant == 'removed' then table.remove(rows) end
+            e.ISInventoryPaneContextMenu.readItem(f.book(2822, f.inventory), 0)
+            tail = rows[#rows]
+        elseif variant == 'late-removed' and body and action.Type == 'ISQueueActionsAction'
+            and not body.action and f.queue:indexOf(body)>1 then
+            -- A queue edit can arrive after the return command expands but
+            -- before completion admits the next native action.
+            table.remove(rows, f.queue:indexOf(body))
+        elseif action == approach and reset then
+            local expected = variant == 'stopped' and f.inventory or f.source
+            assert(f.screwdriver.container == expected, 'a stale part or unselected tool delayed the return')
+            e.BehaviorResult = {Failed='failed', Succeeded='succeeded'}
+            f.player.pressedCancelAction = function() return false end
+            f.player.getPathFindBehavior2 = function()
+                return {update=function() return e.BehaviorResult.Failed end, cancel=function() end}
+            end
+            action:update()
+            f.stop(action, true)
+            return 'stopped'
+        elseif action == approach and variant and not installing then
+            assert(f.screwdriver.container == f.source, 'an unrelated or removed consumer withheld a return')
+        elseif action == body then
+            assert(selected.container == f.inventory and f.player[grip] == selected,
+                'the first job returned the selected screwdriver before the next vehicle part')
+        end
+    end)
+    if reset then
+        assert(not f.queue.current and #rows == 0 and not finished[body] and not finished[tail])
+        assert(nextPart.item == output, 'full reset changed the second part')
+        if variant == 'stopped' then
+            assert(f.player[grip] == f.screwdriver and f.screwdriver.container == f.inventory,
+                'full reset must leave the borrowed tool in hand')
+        end
+        return
+    end
+    assert(finished[tail] and f.screwdriver.container == f.source, 'lost the final return or independent reading')
+    if installing then
+        assert(finished[body] and nextPart.item == output and not output.container, 'lost the second installed part')
+    elseif variant == 'removed' or variant == 'late-removed' then
+        assert(not finished[body] and nextPart.item == output, 'removed job affected the vehicle')
+    else
+        assert(finished[body] and not nextPart.item and output.container == f.inventory,
+            'lost the uninstalled part or changed its destination')
+    end
+    if not variant or installing then
+        assert(f.player.primary == f.initialPrimary and f.player.secondary == f.initialSecondary,
+            'borrowed tool restoration lost the original grips')
+    end
+end
+
 for _, mode in ipairs({'sp', 'host'}) do
+    checkReuse(mode == 'host', true, 'primary')
+    checkReuse(mode == 'host', false, 'secondary')
+    checkReuse(mode == 'host', true, 'primary', 'removed')
+    checkReuse(mode == 'host', true, 'primary', 'other')
+    checkReuse(mode == 'host', false, 'primary', 'install')
+    checkReuse(mode == 'host', false, 'primary', 'stopped')
+    checkReuse(mode == 'host', true, 'primary', 'stopped')
+    checkReuse(mode == 'host', true, 'primary', 'unselected')
+    checkReuse(mode == 'host', true, 'primary', 'stale')
+    checkReuse(mode == 'host', true, 'primary', 'late-removed')
     checkSecondary(mode == 'host', true)
     checkSecondary(mode == 'host', false)
     checkSecondary(mode == 'host', true, 'available')
