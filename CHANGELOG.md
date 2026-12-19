@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.169
+
+- Finished and cancelled grooming queues no longer leave the character, scissors or razor referenced by the shared-tool tracker.
+
 ### 0.2.168
 
 - Consecutive applications to nearby plants keep the same borrowed fertilizer package in hand while it has enough doses to survive the next use. The return waits for each crop update and the matching dose, including on Host.
