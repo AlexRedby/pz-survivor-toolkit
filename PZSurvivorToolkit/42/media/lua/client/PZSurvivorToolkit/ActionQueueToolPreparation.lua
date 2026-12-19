@@ -104,6 +104,14 @@ function Preparation.root(target)
     return inRoot(target.inventory,target.input)
 end
 
+-- A pending row may reference an old Host replica. At actual tool use,
+-- the primary hand must hold the current member of the original inventory.
+function Preparation.heldPrimary(target)
+    local item=inRoot(target.inventory,target.input)
+    if item and target.actor:getInventory()==target.inventory
+        and target.actor:getPrimaryHandItem()==item then return item end
+end
+
 -- Only the original bag can supply each selected item. The second input
 -- is either held in the secondary hand or worn, never interchangeable.
 function Preparation.classifyPair(action,inventory,primary,other,slot)
@@ -133,10 +141,9 @@ end
 
 -- Some menus only choose an input while queuing the first gear step.
 -- Never let a walk or an unrelated action make that choice.
-function Preparation.classify(action,target,grip,choose)
+local function classifyFixed(action,target,grip,choose)
     local kind=action.Type
-    if kind=='ISWalkToTimedAction' or kind=='ISWalkToTimedActionF'
-        or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
+    if kind=='ISWalkToTimedAction' or kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
     if kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' then return end
     local accept=choose or selected
     if not accept(target,action.item) then return end
@@ -149,6 +156,14 @@ function Preparation.classify(action,target,grip,choose)
         if action.fromHotbar or action.alwaysTurnOn or not validGrip(action,target) then return end
     end
     return 'gear'
+end
+
+Preparation.classifyFixed=classifyFixed
+
+-- Only menus that already support a moving target may follow a function.
+function Preparation.classify(action,target,grip,choose)
+    if action.Type=='ISWalkToTimedActionF' then return 'ignore' end
+    return classifyFixed(action,target,grip,choose)
 end
 
 return Preparation

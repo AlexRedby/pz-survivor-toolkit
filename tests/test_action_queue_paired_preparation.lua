@@ -77,16 +77,17 @@ env.PZSurvivorToolkit.ActionQueuePolicy = {
     isOrdinaryTransfer = function(a) return not a.custom end,
     isCarriedContainer = function(source, actor) return source == actor.bag end,
 }
-local function carried(name, module, kind, twoHands)
+local function carried(name, module, kind, twoHands, effect)
     local classify = classifier(name, module)
     local bag, inventory = {}, {}
     local actor = {bag = bag, getInventory = function() return inventory end}
-    local target = {actor = actor, inventory = inventory, effect = 'destroy', toolType = kind}
+    local target = {actor = actor, inventory = inventory, effect = effect or 'destroy', toolType = kind}
     local function tool(id)
         local value = item(id, kind, bag)
         value.isBroken = function() return false end
         value.getType = value.getFullType
         value.isRequiresEquippedBothHands = function() return true end
+        value.isTwoHandWeapon = function() return true end
         return value
     end
     client = false
@@ -113,7 +114,7 @@ local function carried(name, module, kind, twoHands)
         equip.twoHands = not twoHands
     end
     assert(not classify(equip, target), 'unexpected grip accepted')
-    equip.twoHands = name == 'Ground'
+    equip.twoHands = name == 'Ground' or effect == 'dig'
     assert(classify(equip, target) == 'gear')
     equip.item = tool(2)
     assert(not classify(equip, target), 'SP accepted a replacement between pickup and equip')
@@ -124,4 +125,33 @@ local function carried(name, module, kind, twoHands)
 end
 carried('Construction', 'Construction', 'Sledgehammer', true)
 carried('Ground', 'GroundActions', 'Shovel', true)
+carried('Farming', 'FarmingRestoration', 'Shovel', true, 'dig')
+carried('Farming', 'FarmingRestoration', 'WateringCan', false, 'water')
 carried('Tire', 'TireRestoration', 'Base.TirePump', false)
+
+-- Menus that follow an animal can use a functional walk. It must not
+-- select any tool before the actual gear rows arrive.
+local follow = classifier('Care', 'AnimalCareRestoration')
+local moving = {}
+assert(follow({Type='ISWalkToTimedActionF'}, moving) == 'ignore' and not moving.input)
+
+-- A matching ID alone is insufficient at start. The primary grip has to be
+-- the live root member, even if an old Host replica still exists elsewhere.
+local inventory, actor = {}, {}
+local original = item(42, 'Base.Shovel', inventory)
+local replica = item(42, 'Base.Shovel', inventory)
+local target = {actor=actor, inventory=inventory, input=tools.reference(original)}
+actor.getPrimaryHandItem = function(self) return self.grip end
+actor.getInventory = function(self) return self.inventory end
+inventory.getItemById = function(self) return self.current end
+actor.inventory, actor.grip, inventory.current = inventory, original, original
+client = false
+assert(tools.heldPrimary(target) == original)
+actor.grip, inventory.current = replica, replica
+assert(not tools.heldPrimary(target), 'SP accepted a foreign shovel')
+client = true
+assert(tools.heldPrimary(target) == replica, 'Host lost the current replica')
+actor.grip = original
+assert(not tools.heldPrimary(target), 'a stale hand proxy authorized restoration')
+actor.grip, actor.inventory = replica, {}
+assert(not tools.heldPrimary(target), 'a replaced inventory authorized restoration')

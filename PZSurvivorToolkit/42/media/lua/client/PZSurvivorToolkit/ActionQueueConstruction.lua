@@ -3,7 +3,7 @@
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local selectTool, root, classify = Preparation.choose, Preparation.root, Preparation.classify
+local selectTool, root, classify = Preparation.choose, Preparation.root, Preparation.classifyFixed
 local Construction={}
 Toolkit.ActionQueueConstruction=Construction
 local bindings={}
@@ -29,7 +29,6 @@ local function constructionGrip(action,target)
         or target.effect=='destroy' and action.item:isRequiresEquippedBothHands())
 end
 local function preparation(action,target)
-    if action.Type=='ISWalkToTimedActionF' then return end
     return classify(action,target,constructionGrip,choose)
 end
 local function matchesBody(a,t)
@@ -44,7 +43,7 @@ local function matchesBody(a,t)
 end
 local function observeStarted(a,t)
     local tool=t.actor:getPrimaryHandItem()
-    if not choose(t,tool) or root(t)~=tool or not matchesBody(a,t)
+    if not choose(t,tool) or Preparation.heldPrimary(t)~=tool or not matchesBody(a,t)
         or t.object:getObjectIndex()<0 or t.object:getSquare()~=t.square then return end
     if t.effect=='plumb' then
         if t.object:getModData().canBeWaterPiped~=true then return end

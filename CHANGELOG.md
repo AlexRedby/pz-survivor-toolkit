@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.166
+
+- Automatic tool restoration now checks that the primary hand holds the current item from the original inventory across construction, ground work, crop care, animal work and tire inflation. Fixed targets retain their own approach rules.
+
 ### 0.2.165
 
 - Consecutive stock vehicle part jobs can keep the same borrowed tool in hand when the next job only queues a walk and the work itself. Removing that job before the walk lets the tool return normally. A full queue reset during the walk leaves it in hand.

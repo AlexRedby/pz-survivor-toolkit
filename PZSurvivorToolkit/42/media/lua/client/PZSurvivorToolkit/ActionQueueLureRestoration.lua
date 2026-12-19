@@ -44,8 +44,8 @@ local function debit(target,snapshot)
     return false
 end
 local function observeStarted(action,target)
-    local item=root(target)
-    if not item or target.actor:getPrimaryHandItem()~=item or not matchesBody(action,target) then return end
+    local item=Preparation.heldPrimary(target)
+    if not item or not matchesBody(action,target) then return end
     local snapshot=resource(item)
     if snapshot and not isClient() and not isServer() then
         stops[target.actor]=nil

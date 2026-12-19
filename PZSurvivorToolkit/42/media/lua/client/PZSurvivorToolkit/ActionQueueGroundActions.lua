@@ -3,7 +3,7 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local choose, classify = Preparation.choose, Preparation.classify
+local choose, classify = Preparation.choose, Preparation.classifyFixed
 local Ground = {}
 Toolkit.ActionQueueGroundActions = Ground
 local bindings = {}
@@ -17,7 +17,6 @@ local function groundGrip(action)
     return action.primary and action.twoHands
 end
 local function preparation(action,target)
-    if action.Type=='ISWalkToTimedActionF' then return end
     return classify(action,target,groundGrip,choose)
 end
 local function matchesBody(action,target)
@@ -42,10 +41,8 @@ local function graveHalf(square)
     end
 end
 local function observeStarted(action,target)
-    local saved=target.input
-    local item=saved and target.inventory:getItemById(saved.id)
-    if not choose(target,item) or item:getContainer()~=target.inventory
-        or target.actor:getPrimaryHandItem()~=item or not present(target) then return end
+    local item=Preparation.heldPrimary(target)
+    if not item or not instanceof(item,'InventoryItem') or not present(target) then return end
     if target.effect=='cover' then
         if not action:predicatePickAxe(item) then return end
         return {input=item}

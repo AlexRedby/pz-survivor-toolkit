@@ -3,7 +3,7 @@
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local selectTool, classify, inRoot = Preparation.choose, Preparation.classify, Preparation.inRoot
+local selectTool, classify, inRoot = Preparation.choose, Preparation.classifyFixed, Preparation.inRoot
 local Tire={}
 Toolkit.ActionQueueTireRestoration=Tire
 local installed
@@ -18,7 +18,7 @@ end
 
 local function preparation(action,target)
     -- The stock tire menu approaches the vehicle with ISPathFindAction.
-    if action.Type=='ISWalkToTimedAction' or action.Type=='ISWalkToTimedActionF' then return end
+    if action.Type=='ISWalkToTimedAction' then return end
     return classify(action,target,nil,choose)
 end
 
@@ -44,8 +44,8 @@ local function currentPump(target)
 end
 
 local function observeStarted(action,target)
-    local item=currentPump(target)
-    if item and target.actor:getPrimaryHandItem()==item and mounted(target)
+    local item=Preparation.heldPrimary(target)
+    if item and mounted(target)
         and matchesBody(action,target) then return {item=item} end
 end
 

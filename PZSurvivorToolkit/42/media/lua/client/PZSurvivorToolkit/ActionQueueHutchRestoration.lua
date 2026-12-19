@@ -16,8 +16,8 @@ local function preparation(action,target)
     return classify(action,target)
 end
 local function observeStarted(action,target)
-    local item=root(target)
-    if not item or target.actor:getPrimaryHandItem()~=item or not matchesBody(action,target)
+    local item=Preparation.heldPrimary(target)
+    if not item or not matchesBody(action,target)
         or not action.water then return end
     local fluid=action.water:getFluidContainer()
     local dirt=target.object:getHutchDirt()
@@ -103,7 +103,7 @@ local function boundary(binding)
             and action.hutch:getHutchDirt()==0 and water:getFluidContainer():getAmount()<amount
             and binding.current() and action.action==entry.native
             and ISTimedActionQueue.queues[entry.actor]==entry.queue and entry.queue.current==action
-            and entry.queue.queue[1]==action and root(entry.target)==entry.actor:getPrimaryHandItem()
+            and entry.queue.queue[1]==action and Preparation.heldPrimary(entry.target)~=nil
             and paid(action,entry.target,entry.snapshot) then
             -- Java may reject isValid immediately after the final native debit,
             -- before a later clean() can reach its zero-dirt branch. An explicit
@@ -122,7 +122,7 @@ local function boundary(binding)
             if entry.action==action and binding.current() and action.action==entry.native
                 and ISTimedActionQueue.queues[entry.actor]==entry.queue and entry.queue.current==action
                 and entry.queue.queue[1]==action and action.water==witness.water
-                and root(entry.target)==entry.actor:getPrimaryHandItem()
+                and Preparation.heldPrimary(entry.target)~=nil
                 and paid(action,entry.target,entry.snapshot) then
                 stops[entry.actor]={action=action,queue=entry.queue,native=entry.native,water=witness.water,kind='zero-branch'}
             end

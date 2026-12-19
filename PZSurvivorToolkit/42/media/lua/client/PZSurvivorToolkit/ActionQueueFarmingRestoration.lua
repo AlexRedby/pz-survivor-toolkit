@@ -5,7 +5,7 @@ local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local choose = Preparation.choose
-local root, classify = Preparation.root, Preparation.classify
+local root, classify = Preparation.root, Preparation.classifyFixed
 local Farming = {}
 Toolkit.ActionQueueFarmingRestoration = Farming
 
@@ -52,7 +52,6 @@ local function farmingGrip(action, target)
 end
 
 local function preparation(action, target)
-    if action.Type=='ISWalkToTimedActionF' then return end
     return classify(action,target,farmingGrip,choose)
 end
 
@@ -86,8 +85,8 @@ local function watchFinalUse(actor, snapshot)
 end
 
 local function observeStarted(action, target)
-    local item = root(target)
-    if not item or target.actor:getPrimaryHandItem()~=item then return end
+    local item = Preparation.heldPrimary(target)
+    if not item then return end
     local field = target.effect
     if field=='fill-composter' then
         local composter=target.object

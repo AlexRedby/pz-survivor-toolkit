@@ -4,7 +4,7 @@ local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local reference,root=Preparation.reference,Preparation.root
-local classify,inRoot=Preparation.classify,Preparation.inRoot
+local classify,inRoot=Preparation.classifyFixed,Preparation.inRoot
 local Animal={}
 Toolkit.ActionQueueAnimalRestoration=Animal
 local bindings={}
@@ -22,7 +22,6 @@ local function selectedVessel(target)
 end
 local function preparation(action,target)
     local kind=action.Type
-    if kind=='ISWalkToTimedActionF' then return end
     if target.effect=='gather' and kind=='ISCutAnimalOnHook' and action.character==target.actor
         and action.body==target.object and action.hook==target.hook and action.luaHook==target.ui
         and action.bucket==selectedVessel(target) and action.bucket and getmetatable(action)==ISCutAnimalOnHook
@@ -41,8 +40,8 @@ local function present(target)
         and target.hook:getAnimal()==target.object
 end
 local function observeStarted(action,target)
-    local knife=root(target)
-    if not knife or target.actor:getPrimaryHandItem()~=knife or knife:isBroken()
+    local knife=Preparation.heldPrimary(target)
+    if not knife or knife:isBroken()
         or not knife:hasTag(ItemTag.BUTCHER_ANIMAL) or not present(target) or not matchesBody(action,target) then return end
     local data=target.object:getModData()
     if target.effect=='ground' then

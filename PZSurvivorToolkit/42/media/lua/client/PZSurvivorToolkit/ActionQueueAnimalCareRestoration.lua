@@ -38,8 +38,8 @@ local function stats(animal)
     return values:get(CharacterStat.HUNGER),values:get(CharacterStat.THIRST)
 end
 local function observeStarted(action,target)
-    local item=root(target)
-    if not item or target.actor:getPrimaryHandItem()~=item or not matchesBody(action,target) then return end
+    local item=Preparation.heldPrimary(target)
+    if not item or not matchesBody(action,target) then return end
     if target.effect=='dung' then
         if target.actor:getSecondaryHandItem()~=item then return end
         local squares,dirty={},false
