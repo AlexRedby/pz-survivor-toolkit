@@ -27,17 +27,17 @@ public final class DamnLibraryBatteryRecipes {
     public static final String REMOVE = "damnCraftRemoveBatteryFromPlasticWeldingGun";
     public static final boolean SUPPORTED =
         BytecodeSupport.supports("zombie/scripting/objects/ScriptModule.class", "10606317c7d84eb1b5c0df06a27687803aaefbc13e7d7148e99c6d9074442856")
-        && BytecodeSupport.supports("zombie/scripting/ScriptManager.class", "8aee81a03fb7c09a9e9844ba9388a943aef9b313ea00017b8f2a33f16f4f0f99")
+        && BytecodeSupport.supports("zombie/scripting/ScriptManager.class", "f27be7978b3a6756d7f11ecc2cefc09fbc08641113dfbd241702a3d2b1d0cffc")
         && BytecodeSupport.supports("zombie/scripting/ScriptParser.class", "5f33328e2551fd40797697c15a9381b770fb547ac027f199e7dfc9172ac78f87")
         && BytecodeSupport.supports("zombie/scripting/ScriptBucket.class", "dc7a234f0d1fb162ef6b6ce316f16d13d87a52a93d863016abc7a7b9ba41d4dc")
         && BytecodeSupport.supports("zombie/scripting/ScriptBucket$LoadData.class", "9e84d8049c93c4e5140fe7aaec7ed9873cff513ec92c5f7949de88540facad33")
         && BytecodeSupport.supports("zombie/scripting/ScriptBucketCollection.class", "61ba45ea197992413af259c3736820d1669a5678f577f661956d0c3e8fbf9781")
-        && BytecodeSupport.supports("zombie/scripting/ScriptType.class", "ed05efd72d87dbfa5e8bfc5831121290a0b377acdbb1cb694eb2d8f8e4b2bfdd")
-        && BytecodeSupport.supports("zombie/scripting/objects/BaseScriptObject.class", "65d5f2bae0552d7a4ceaf24fb1124a57b93ae33b98d5afa8e0f5766d9bcbf666")
-        && BytecodeSupport.supports("zombie/scripting/entity/components/crafting/CraftRecipe.class", "a5c076d53e68f5cdfcc5bc17239aee1fb2072766471c29070ca84b30bd63c5de")
-        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "9f902cc912c7802a08f80614f5f8d3b74f249fc5f2c0204eb759f2e74dda175e")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "5b124fe4e6f8525ed431e8c1ef62238597a7981276c13c3ddaa39c1ca1cee4b0")
-        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "9f304e567f306ff43db87e85927b794be2727f5d5cb6bafbe9c6c3802de08224");
+        && BytecodeSupport.supports("zombie/scripting/ScriptType.class", "b378f2939928bb7375c710ed9ba81ba31c81a3d986c7f7fd373cd5625880ef93")
+        && BytecodeSupport.supports("zombie/scripting/objects/BaseScriptObject.class", "442941b9e21a5e099676551247166d1ed6acc08ff67989df54d0c17c1fb7bab7")
+        && BytecodeSupport.supports("zombie/scripting/entity/components/crafting/CraftRecipe.class", "b08342a558670fa4237b16e173159aeb07a7e30f4e728986875faab3335611ba")
+        && BytecodeSupport.supports("zombie/ZomboidFileSystem.class", "d0fd5f975bc3b94d1721bcd7f485c3e0068d1cdb66baf68d6dd2d18af37ee39d")
+        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo.class", "40d7232dd9454865d3b694c3be8233a59ece1cd6e69114f24515fea00322ac17")
+        && BytecodeSupport.supports("zombie/gameStates/ChooseGameInfo$Mod.class", "c56ac72c69811db045ee0b96c849ea477a8339f8dc7b65a96c7dc063359ce797");
 
     private DamnLibraryBatteryRecipes() { }
 
@@ -87,6 +87,7 @@ public final class DamnLibraryBatteryRecipes {
     }
 
     private static final class ReloadFields {
+        static final Field RELOAD = field(ScriptBucket.class, "reload");
         static final Field DATA = field(ScriptBucket.class, "loadData");
         static final Field COLLECTION = field(ScriptManager.class, "craftRecipes");
         static final Field RELOADED;
@@ -107,6 +108,9 @@ public final class DamnLibraryBatteryRecipes {
                 || ReloadFields.RELOADED == null || ReloadFields.SCRIPT == null) return false;
         try {
             var bucket = module.craftRecipes;
+            // The manager reparses every file even on a type-specific reload.
+            // Leave this token to the native loader when crafting is outside it.
+            if (ReloadFields.RELOAD == null || !ReloadFields.RELOAD.getBoolean(bucket)) return false;
             Map<?, ?> data = (Map<?, ?>) ReloadFields.DATA.get(bucket);
             Object record = data.get(name);
             if (record == null || ReloadFields.RELOADED.getBoolean(record)) return true;

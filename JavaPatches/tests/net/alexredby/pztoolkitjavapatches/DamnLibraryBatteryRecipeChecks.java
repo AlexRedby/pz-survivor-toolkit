@@ -58,7 +58,7 @@ public final class DamnLibraryBatteryRecipeChecks {
 
     private static void loadFile(ScriptLoadMode mode, Path path, String mod) throws Exception {
         provenance(path, mod);
-        MANAGER.LoadFile(mode, path.toString(), mode == ScriptLoadMode.Reload);
+        MANAGER.LoadFile(mode, path.toString());
     }
 
     private static void quiet() {
@@ -250,6 +250,13 @@ public final class DamnLibraryBatteryRecipeChecks {
         Files.writeString(target, original + "\n// unknown source version\n");
         require(load(true, "damnlib").equals(baseline), "unknown-source transition control changed");
         Files.write(target, bytes);
+        // Reload still parses every file when only another script type is selected.
+        // The craft bucket is not reloading and must retain its live definitions.
+        var existing = MANAGER.getCraftRecipe(TARGETS.get(0));
+        loadFile(ScriptLoadMode.Reload, target, "damnlib");
+        require(snapshot().equals(baseline) && MANAGER.getCraftRecipe(TARGETS.get(0)) == existing,
+                "a non-craft reload retired live battery recipes");
+        quiet();
         reload(true);
         require(snapshot().equals(expected), "recognized reload left previously registered duplicate recipes");
         absent(); cases++;
