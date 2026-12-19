@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.162
+
+- Consecutive grooming actions now recheck the borrowed tool before delaying its return. Switching hands or moving the scissors during an inventory check no longer lets the next action postpone the return.
+
 ### 0.2.161
 
 - Queued CleanUI repairs recheck the selected item and remaining supplies after looking up the recipe. If the action queue resets during setup, the old repair can no longer add transfers or repair actions to the new queue.

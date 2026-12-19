@@ -4,6 +4,8 @@ local Hand = require 'PZSurvivorToolkit/ActionQueueHandRestoration'
 local Heavy = require 'PZSurvivorToolkit/ActionQueueHeavyPickup'
 local Generator = require 'PZSurvivorToolkit/ActionQueueGeneratorReturn'
 local Belt = require 'PZSurvivorToolkit/ActionQueueBeltTool'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local reference, inRoot = Preparation.reference, Preparation.inRoot
 local Razor = {}
 Toolkit.ActionQueueRazorRestoration = Razor
 local Shared = require 'PZSurvivorToolkit/ActionQueueSharedTool'
@@ -57,10 +59,7 @@ local function isPrimaryEquip(action, actor, item, bothHands, belt)
 end
 
 local function currentTool(episode)
-    local root = episode.actor:getInventory()
-    local item = root:getItemById(episode.itemId)
-    if item and item:getFullType() == episode.itemType and item:getContainer() == root
-        and (item == episode.tool or isClient()) then return item end
+    return inRoot(episode.actor:getInventory(), episode.selection)
 end
 
 local function episodeHands(episode, incoming, bothHands)
@@ -74,17 +73,17 @@ function Razor.observe(episode, action)
     local settlement, policy = Toolkit.ActionQueueSettlement, Toolkit.ActionQueuePolicy
     local actor, tool = episode.actor, episode.tool
     if episode.belt and action == episode.equip then
-        episode.itemId, episode.itemType = tool:getID(), tool:getFullType()
+        episode.selection = reference(tool)
         if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
     end
     if action == episode.pickup then
-        local itemType = tool:getFullType()
-        if (itemType ~= 'Base.Razor' and itemType ~= 'Base.Scissors') or not policy.matchesNative(action)
+        local selected = reference(tool)
+        if (selected.kind ~= 'Base.Razor' and selected.kind ~= 'Base.Scissors') or not policy.matchesNative(action)
             or not policy.isOrdinaryTransfer(action) or not policy.isCarriedContainer(action.srcContainer, actor)
             or actor:isEquipped(tool) then return end
         if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
         local source, root = action.srcContainer, actor:getInventory()
-        episode.itemId, episode.itemType = tool:getID(), itemType
+        episode.selection = selected
         episode.loan = settlement.observePickup(action, source, root, function(value)
             return value.character == actor and episode.source() and policy.matchesNative(value)
         end)

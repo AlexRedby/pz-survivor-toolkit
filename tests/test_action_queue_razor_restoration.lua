@@ -6,7 +6,7 @@ local originalContains=string.contains
 string.contains=originalContains or function(value,part)return value:find(part,1,true)~=nil end
 local function prepared(editorEnabled,kind)
  kind=kind or {tool='Base.Razor',body='ISTrimBeard',style='Moustache'}
- local f=create(false,{p4=false,carried=true,razor=true,queue=editorEnabled})
+ local f=create(kind.client==true,{p4=false,carried=true,razor=true,queue=editorEnabled})
  local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
  local previous,secondary
  if kind.empty then secondary=f.tool(810,'Base.Pen',f.inventory)
@@ -41,8 +41,10 @@ local function prepared(editorEnabled,kind)
  local state=assert(t.ActionQueueSettlement.operationState(pickup))
  assert(#state.borrowings==1 and state.borrowings[1].state=='prepare','menu production earned a physical loan')
  if approach then f.start(approach);f.dispatch(approach,'perform') end
- f.start(pickup);f.dispatch(pickup,'perform')
- f.start(equip);f.dispatch(equip,'perform')
+ f.start(pickup);f.deliver(pickup);f.dispatch(pickup,'perform')
+ f.start(equip)
+ if kind.client then assert(equip:complete());f.acknowledge(equip,'completed') end
+ f.dispatch(equip,'perform')
  assert(f.player.primary==razor and razor.container==f.inventory,'native preparation did not put the exact borrowed tool in the primary hand')
  state=assert(t.ActionQueueSettlement.operationState(body))
  assert(state.borrowings[1].state=='active','only actual native pickup may earn the carried tool loan')
@@ -145,6 +147,48 @@ for _,mode in ipairs({'advance','cancel'}) do
     assert(run.inventory.getItemById==lookup, 'fixture did not reenter during lookup')
     assert(q.queue[1]==first and q.queue[2]==cleanup and q.queue[3]==reader and q.queue[4]==second,
         'stale tool handoff lost or duplicated a pending action')
+end
+-- The inventory lookup can return the requested scissors even though the
+-- primary hand, item location or next action changed during that lookup.
+for _,change in ipairs({'hand','container','callback'}) do
+    local run, previous, scissors, first, cleanup = prepared(true, {tool='Base.Scissors', body='ISTrimBeard', style='Moustache'})
+    local env, q = run.env, run.queue
+    env.ISCharacterScreen.onCutHair(run.player,'Bald',300)
+    local second = q.queue[3]
+    local shared = env.require('PZSurvivorToolkit/ActionQueueSharedTool')
+    assert(shared.survivesCancel(q,first,cleanup,second))
+    local lookup = run.inventory.getItemById
+    run.inventory.getItemById = function(self,id)
+        local found = lookup(self,id)
+        if found == scissors then
+            self.getItemById = lookup
+            if change == 'hand' then run.player.primary = previous
+            elseif change == 'container' then scissors.container = run.source
+            else second.perform = function() error('foreign action executed') end end
+        end
+        return found
+    end
+    shared.beforeAdvance(q,first)
+    assert(run.inventory.getItemById == lookup and q.queue[2] == cleanup and q.queue[3] == second,
+        change..': stale scissors lookup delayed the return')
+    assert(not shared.survivesCancel(q,first,cleanup,second), change..': stale consumer retained a cancelled loan')
+end
+-- Host may replace a borrowed item during replication. The new primary
+-- and the pending action must still both point to the inventory object.
+for _,client in ipairs({false,true}) do
+    local run, _, scissors, first, cleanup = prepared(true, {
+        tool='Base.Scissors', body='ISTrimBeard', style='Moustache', client=client})
+    local env, q = run.env, run.queue
+    env.ISCharacterScreen.onCutHair(run.player,'Bald',300)
+    local second = q.queue[3]
+    local shared = env.require('PZSurvivorToolkit/ActionQueueSharedTool')
+    assert(shared.survivesCancel(q,first,cleanup,second))
+    scissors.container = nil
+    local replica = run.tool(scissors:getID(),'Base.Scissors',run.inventory)
+    run.player.primary = replica
+    assert(not shared.survivesCancel(q,first,cleanup,second), 'stale action kept the tool')
+    second.item = replica
+    assert(shared.survivesCancel(q,first,cleanup,second) == client, 'unexpected replica ownership')
 end
 -- Similar items and lookalike actions cannot claim this private loan. Recheck
 -- a real enrolment if the native action changes before the first one completes.

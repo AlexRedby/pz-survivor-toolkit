@@ -1,5 +1,7 @@
 -- One paid loan can outlive its first consumer. Only a native menu use of the
 -- exact tool already in hand can delay the pending return; it earns no new loan.
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local inRoot = Preparation.inRoot
 local Shared = {}
 local Toolkit = PZSurvivorToolkit
 local owners = setmetatable({}, {__mode='kv'})
@@ -62,13 +64,13 @@ local function pendingUse(queue, current, action, index, use, eligible)
     local owner, list, tool = use.owner, queue.queue, action.item
     local actor, settlement = owner.actor, Toolkit.ActionQueueSettlement
     local token = owner.cleanup.toolkitQueueOperation
-    -- Inventory and source callbacks may change the queue. Never commit an
-    -- earlier decision over a new list, an intervening action or a changed use.
-    return eligible(owner, current, settlement) and settlement.earned(owner.equipHandle)
-        and tool and tool == actor:getPrimaryHandItem() and tool:getID() == owner.itemId
-        and (tool == owner.tool or isClient()) and tool:getFullType() == owner.itemType
-        and tool:getContainer() == actor:getInventory() and actor:getInventory():getItemById(owner.itemId) == tool
-        and use.source() and owner.source() and Toolkit.ActionQueuePolicy.matchesNative(action)
+    if not tool or not eligible(owner, current, settlement) or not settlement.earned(owner.equipHandle)
+        or tool ~= actor:getPrimaryHandItem() or not use.source() or not owner.source() then return false end
+    -- Source checks and inventory lookup can reenter. Only the current
+    -- primary tool and the unchanged queue may postpone the return.
+    local root = actor:getInventory()
+    return inRoot(root, owner.selection) == tool and Toolkit.ActionQueuePolicy.matchesNative(action)
+        and actor:getInventory() == root and actor:getPrimaryHandItem() == tool
         and queue.queue == list and action.item == tool and owner.cleanup.toolkitQueueOperation == token
         and attached(queue, current, action, index, use)
 end
