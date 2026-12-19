@@ -9,18 +9,9 @@ Toolkit.ActionQueueVehicleParts=Parts
 local installed
 local methods={'isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
 
-local function saved(item)
-    if not item then return end
-    local savedItem=itemReference(item)
-    savedItem.condition=item:getCondition()
-    return savedItem
-end
 local function selected(target)
     return target.object:getVehicle()==target.vehicle
         and target.vehicle:getPartById(target.partId)==target.object
-end
-local function rootItem(target,savedItem)
-    return inRoot(target.actor:getInventory(),savedItem)
 end
 local function preparation(action,target)
     local kind=action.Type
@@ -47,16 +38,20 @@ local function preparation(action,target)
         return
     end
     local reference=target.tools[item:getID()]
-    if reference and not same(item,reference) then return end
-    target.tools[item:getID()]=reference or saved(item)
+    if reference then
+        if not same(item,reference) then return end
+    else
+        reference=itemReference(item)
+        target.tools[reference.id]=reference
+    end
     if kind=='ISEquipWeaponAction' then
-        if action.twoHands then target.primary,target.secondary=item,item
+        if action.twoHands then target.primary,target.secondary=reference,reference
         elseif action.primary then
-            target.primary=item
-            if target.secondary==item then target.secondary=false end
+            target.primary=reference
+            if target.secondary==reference then target.secondary=false end
         else
-            target.secondary=item
-            if target.primary==item then target.primary=false end
+            target.secondary=reference
+            if target.primary==reference then target.primary=false end
         end
     end
     return 'gear'
@@ -69,13 +64,16 @@ local function matchesBody(action,target)
 end
 local function observeStarted(action,target)
     if not matchesBody(action,target) or not selected(target) then return end
+    local inventory=target.actor:getInventory()
+    local input=target.object:getInventoryItem()
     if target.installing then
-        if target.object:getInventoryItem() or not rootItem(target,target.input) then return end
-    elseif not same(target.object:getInventoryItem(),target.input) then return end
-    for _,reference in pairs(target.tools) do if not rootItem(target,reference) then return end end
-    if target.primary and not same(target.actor:getPrimaryHandItem(),saved(target.primary))
-        or target.secondary and not same(target.actor:getSecondaryHandItem(),saved(target.secondary)) then return end
-    local input=target.installing and rootItem(target,target.input) or target.object:getInventoryItem()
+        if input then return end
+        input=inRoot(inventory,target.input)
+        if not input then return end
+    elseif not same(input,target.input) then return end
+    for _,reference in pairs(target.tools) do if not inRoot(inventory,reference) then return end end
+    if target.primary and not same(target.actor:getPrimaryHandItem(),target.primary)
+        or target.secondary and not same(target.actor:getSecondaryHandItem(),target.secondary) then return end
     return {condition=input:getCondition(),square=target.actor:getCurrentSquare()}
 end
 -- The stock install completes on either roll. Its tool has the same debt on
@@ -95,7 +93,7 @@ end
 local function paid(action,target,snapshot,serverOutcome)
     if not target.binding.current() or not matchesBody(action,target) or not selected(target) then return false end
     local mounted=target.object:getInventoryItem()
-    local returned=rootItem(target,target.input)
+    local returned=inRoot(target.actor:getInventory(),target.input)
     if target.installing then
         if same(mounted,target.input) and not returned then return true end
         return mounted==nil and returned~=nil
@@ -115,7 +113,7 @@ local function worldSource(source,actor)
     local chain=adapters.worldContainer(source,actor)
     return chain and #chain==1 and source:getParent()
 end
-local function currentHelpers(menu,world)
+local function currentHelpers()
     local vehicleUtils=VehicleUtils
     local getItems=vehicleUtils and vehicleUtils.getItems
     if not vehicleUtils or not Proof.closure(vehicleUtils.getItemScripts,'Vehicles.lua')
@@ -185,7 +183,7 @@ function Parts.install()
                 or not Toolkit.Settings.automaticRestoration(actor) then return callback(actor,part,item,...) end
             local ground=not spec.installing and groundWatch and groundWatch() and groundRequest(actor,part,spec.new)
             if spec.class.new~=spec.new and not ground then return callback(actor,part,item,...) end
-            local helperWatch=currentHelpers(menu,world)
+            local helperWatch=currentHelpers()
             if not helperWatch then return callback(actor,part,item,...) end
             local input=spec.installing and item or part:getInventoryItem()
             if not input then return callback(actor,part,item,...) end
@@ -200,7 +198,7 @@ function Parts.install()
                     and (spec.class.new==spec.new or ground and groundRequest(actor,part,spec.new))
             end
             local target={actor=actor,object=part,vehicle=part:getVehicle(),partId=part:getId(),
-                input=saved(input),installing=spec.installing,ground=ground,tools={},cover=cover,toolTypes=toolTypes(part,spec.installing)}
+                input=itemReference(input),installing=spec.installing,ground=ground,tools={},cover=cover,toolTypes=toolTypes(part,spec.installing)}
             return Toolkit.ActionQueueWorldScrap.vehiclePart(callback,actor,target,binding,actor,part,item,...)
         end
         menu[spec.key]=wrapper

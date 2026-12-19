@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.163
+
+- When installing or removing a vehicle part, Toolkit now checks the tool in each hand against the original selection. A stale Host item reference can no longer make a different tool qualify for automatic restoration.
+
 ### 0.2.162
 
 - Consecutive grooming actions now recheck the borrowed tool before delaying its return. Switching hands or moving the scissors during an inventory check no longer lets the next action postpone the return.

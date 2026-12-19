@@ -222,6 +222,23 @@ for _, mode in ipairs({'sp', 'host'}) do
         f.part.item = returned
         assert(not f.binding.paid(body, f.target, snapshot, 'completed'), 'duplicated location counted as a completed result')
     end
+    -- A Host inventory may receive a new replica while the old hand proxy
+    -- stays visible. Its identity must still be the one selected by the menu.
+    local held, install = prepare(client, true)
+    local old = held.screwdriver
+    old.container = nil
+    local current = held.tool(old:getID(), old:getFullType(), held.inventory)
+    assert((held.binding.observeStarted(install, held.target) ~= nil) == client,
+        'only Host may replace a selected tool with another replica')
+    old.id = old.id + 100
+    assert(not held.binding.observeStarted(install, held.target),
+        'a stale hand proxy changed the ID of the selected tool')
+    held.player.primary = current
+    assert((held.binding.observeStarted(install, held.target) ~= nil) == client,
+        'the original selection must survive a stale proxy change')
+    current.getFullType = function() return 'Base.Pen' end
+    assert(not held.binding.observeStarted(install, held.target),
+        'a different tool type occupied the original slot')
     local ground, removal, atEngine = prepare(client, false)
     ground.inventory.room = false
     finish(ground, removal, atEngine)
