@@ -75,10 +75,17 @@ public final class Main {
     private static void sample() {
         x=owned.getX(); y=owned.getY(); speed=owned.getCurrentSpeedKmHour();
     }
+    @LuaMethod(name="hostDriveAnimalEntry",global=true)
+    public static void animalEntry() throws Exception {
+        HostAnimalTrial.enter(gate());
+    }
+
     @LuaMethod(name="hostDriveBegin",global=true)
     public static void begin(BaseVehicle vehicle, IsoPlayer player) throws Exception {
         if (owned != null) throw new IllegalStateException("One capture per owned JVM");
         cache=gate();
+        if (!GameServer.server && Files.isRegularFile(cache.resolve("host-animal-trial.txt")))
+            HostAnimalTrial.verify(cache);
         if (player==null || vehicle==null || !vehicle.isDriver(player) || !vehicle.isEngineRunning()
                 || !"Base.SportsCar".equals(vehicle.getScriptName())) throw new IllegalStateException("Occupied running sports car required");
         actor=player; owned=vehicle; owner=Thread.currentThread();
@@ -101,6 +108,7 @@ public final class Main {
         recording.enable("jdk.CPULoad").withPeriod(java.time.Duration.ofMillis(250));
         recording.enable("jdk.ThreadCPULoad").withPeriod(java.time.Duration.ofSeconds(1));
         recording.enable("jdk.GCPhasePause");
+        recording.enable("jdk.GCHeapSummary");
         recording.enable("jdk.JavaMonitorEnter").withThreshold(java.time.Duration.ofMillis(5));
         recording.enable("jdk.ThreadPark").withThreshold(java.time.Duration.ofMillis(5));
         recording.enable("jdk.JavaMonitorWait").withThreshold(java.time.Duration.ofMillis(5));

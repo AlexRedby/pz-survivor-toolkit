@@ -7,6 +7,8 @@ local sceneAt,readySince,parked
 local D=require 'PZSurvivorToolkit/VehicleDiagnosticsClient'
 local Window=require 'PZSurvivorToolkit/VehicleDiagnostics'
 local M='HostDrivingPilot'
+-- The controlled cohort ends at 383 tiles. Leave space to brake before the next intersection.
+local distance=Config.encounters and 465 or 500
 local phase,since='joining',getTimestampMs()
 local car,id,window,origin,started,stepAt,slowAt
 local function log(s) print('[HOST_DRIVE] '..s) end
@@ -163,11 +165,11 @@ local function tick()
   if now-since>8000 and speed<15 then slowAt=slowAt or now else slowAt=nil end
   assert(not slowAt or now-slowAt<5000,'Sustained low speed; moving workload invalid')
   assert(now-since<90000,'Moving route timed out')
-  if progress>=500 then
+  if progress>=distance then
    assert(speed>=30,'Insufficient route-end speed');hostDrivePhase(3);send('brake',{id=id});set('braking')
   end
  elseif phase=='braking' and math.abs(car:getCurrentSpeedKmHour())<=.2 then
-  assert(origin.y-car:getY()>=500,'Missing actual northbound displacement')
+  assert(origin.y-car:getY()>=distance,'Missing actual northbound displacement')
   window=Window.show();set('check-traces')
  elseif phase=='check-traces' then
   -- Refresh requests a new asynchronous status when the window was closed for >2s.
@@ -221,3 +223,9 @@ Events.OnServerCommand.Add(function(module,cmd,args) if module==M then guard(rec
 require('QueuePreflight').onTick(Events,function()
  if isIngameState() and getPlayer() and getPlayer():getSquare() then guard(tick) end
 end)
+
+if Config.animalTrial then
+ Events.OnGameStart.Add(function()
+  if isClient() and not isServer() then hostDriveAnimalEntry() end
+ end)
+end

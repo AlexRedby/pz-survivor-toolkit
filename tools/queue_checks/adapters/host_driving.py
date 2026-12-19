@@ -19,6 +19,12 @@ CASE = 'driving-muldraugh'
 def validate(selection):
     fridge_trial.environment(selection, "client1")
     options = selection['options']
+    if 'animal_trial' in options and (options['animal_trial'] not in ('lazy', 'prepare')
+            or not options.get('world_template') or options.get('driving_seed')):
+        raise ValueError('Animal trial requires a sealed driving restore and lazy or prepare')
+    if type(options.get('animal_encounters', False)) is not bool or (
+            options.get('animal_encounters') and not options.get('animal_trial')):
+        raise ValueError('Controlled animal encounters require an explicit animal trial')
     if type(options.get('driving_seed', False)) is not bool:
         raise ValueError('driving_seed must be a boolean')
     if type(options.get('render_probe', False)) is not bool:
@@ -61,6 +67,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     expected = _seed(selection)[1] if selection['options'].get('world_template') else None
     config = dict(mode='restore' if expected else 'seed' if selection['options'].get('driving_seed') else 'fresh',
                   token=expected['token'] if expected else uuid.uuid4().hex, expected=expected or False)
+    trial = selection['options'].get('animal_trial')
+    if trial:
+        config.update(animalTrial=True, encounters=selection['options'].get('animal_encounters', False))
     fixture = project / 'tests/native_queue/vehicle-diagnostics/host-driving'
     approach = project / 'tests/native_queue/optimizer-benchmark'
     classes = output / 'host-drive-classes'; classes.mkdir()
@@ -101,6 +110,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         probe = role == 'client1' and selection['options'].get('lighting_probe', False)
         render_probe = role == 'client1' and selection['options'].get('render_probe', False)
         detail = render_probe and selection['options'].get('render_detail', False)
+        if trial and role == 'client1':
+            (cache / 'host-animal-trial.txt').write_text(trial)
         if detail:
             (cache / 'host-render-detail.txt').write_text(CASE + '\n')
         if render_probe:
@@ -111,8 +122,12 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         jar = mod / 'media/java/HostDrivingFixture.jar'; jar.parent.mkdir(parents=True)
         with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
             for source in sorted(classes.rglob('*.class')):
-                # Keep the no-op outer helper for the stage calls. Do not weave
-                # any per-object advice into a normal capture or the server.
+                # Only package these probes for the opted-in client. The menu
+                # Host child can still load that same JAR, so role and thread
+                # checks in the Java fixture remain necessary.
+                if (not trial or role != 'client1') and source.name.startswith((
+                        'HostDriveActors$', 'HostDriveStages$AnimalTiming', 'HostDriveStages$ZombieTiming')):
+                    continue
                 if not detail and source.name.startswith('HostDriveDetail$'):
                     continue
                 if not render_probe and source.stem in (
@@ -540,11 +555,118 @@ def _lighting(cache, log):
     return stats
 
 
+def _encounter_packets(cache, cohorts):
+    """Match first use by kind and route position. This does not identify a network entity."""
+    # The server creates an animal six tiles ahead of the marker. It can move before
+    # delivery. Require one direct init per kind near that square and a separate
+    # forward travel window well short of the next marker (135+ tiles away).
+    with (cache / 'host-drive-client.csv').open(newline='') as stream:
+        motion = [(int(r['start_ns']), int(r['end_ns']), float(r['y'])) for r in csv.DictReader(stream)
+                  if r['channel'] == 'game' and r['phase'] == '2']
+    kinds = {kind for kind, *_ in cohorts}
+    packets, seen = [], set()
+    packet = None
+    with (cache / 'host-stages-client.csv').open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            if row['stage'] == 'animal_packet':
+                packet = int(row['start_ns']), int(row['end_ns'])
+            if row['stage'] != 'animal_init' or row['container'] not in kinds:
+                continue
+            kind = row['container']
+            direct = int(row['queued']) == 1
+            if kind not in seen and not direct:
+                raise ValueError('Earlier client use of a controlled animal kind')
+            if not direct:
+                continue  # Subsequent init inside IsoAnimal.load.
+            if not packet or not packet[0] <= int(row['start_ns']) <= int(row['end_ns']) <= packet[1]:
+                raise ValueError('Unattributed animal initialization')
+            positions = [y for a, b, y in motion if a <= packet[0] <= packet[1] <= b]
+            if len(positions) != 1:
+                raise ValueError('First animal packet outside motion')
+            seen.add(kind)
+            packets.append((kind, int(row['chunk_x']), int(row['chunk_y']), positions[0]))
+    if [p[0] for p in packets] != [p[0] for p in cohorts]:
+        raise ValueError('Missing or ambiguous first animal packets')
+    for (_, x, y, car), (_, sx, sy, server_car) in zip(packets, cohorts):
+        marker = int(sy) + 6
+        if (abs(x - int(sx)) > 6 or abs(y - int(sy)) > 6 or not marker - 12 <= float(server_car) <= marker
+                or not marker - 60 <= car <= float(server_car)):
+            raise ValueError('First animal packet outside the controlled encounter')
+    return packets
+
+
+def _animal_trial(root, selection, text, server_text):
+    """Match both arms to real, nonempty client probes in a restored world."""
+    options = selection['options']
+    arm = options.get('animal_trial')
+    entry = re.findall(re.escape(MARKER) + r'ANIMAL_ENTRY mode=(\w+) wall=(\d+) cpu=(\d+) bytes=(\d+) keys=([a-z,]+)\s*$', text, re.M)
+    ready = re.findall(re.escape(MARKER) + r'ANIMAL_READY mode=(\w+) keys=([a-z,]+)\s*$', text, re.M)
+    cohorts = re.findall(re.escape(MARKER) + r'COHORT kind=(\w+) x=(\d+) y=(\d+) car=([\d.]+)\s*$', server_text, re.M)
+    actors = re.findall(re.escape(MARKER) + r'ACTORS seenPost=(\d+) seenEvent=(\d+) samples=(\d+)\s*$', text, re.M)
+    path = root / 'client1/actors.csv'
+    if any(MARKER + m in server_text for m in ('ANIMAL_ENTRY ', 'ANIMAL_READY ', 'ACTORS ')) or MARKER + 'COHORT ' in text:
+        raise ValueError('Actor trial ran on the wrong side')
+    if not arm:
+        if path.exists() or MARKER + 'COHORT ' in server_text or any(
+                MARKER + m in text for m in ('ANIMAL_ENTRY ', 'ANIMAL_READY ', 'ACTORS ')):
+            raise ValueError('Unrequested actor experiment')
+        return None
+    if not options.get('world_template') or len(entry) != 1 or len(actors) != 1 or entry[0][0] != arm or ready != [(arm, entry[0][4])]:
+        raise ValueError('Incomplete animal entry or actor evidence')
+    _, wall, cpu, allocated, keys = entry[0]
+    observed = keys.split(',')
+    if observed != sorted(set(observed)) or '' in observed or int(wall) <= 0:
+        raise ValueError('Invalid native animal definitions or timing')
+    begin = text.find(MARKER + 'CLOCK side=client event=begin ')
+    if not (text.index(MARKER + 'ANIMAL_ENTRY ') < text.index(MARKER + 'ANIMAL_READY ') < begin):
+        raise ValueError('Entry preparation must precede capture')
+    expected = [('hen', 10534), ('ewe', 10399), ('cow', 10259)] if options.get('animal_encounters') else []
+    if [(kind, int(y)) for kind, x, y, car in cohorts] != expected:
+        raise ValueError('Controlled animal exposure differs')
+    packets = _encounter_packets(root / 'client1', cohorts) if expected else []
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Missing owned client actor timings')
+    counts = dict(animation=0, event=0)
+    detail = set()
+    with path.open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            flags = int(row['flags'])
+            cost = int(row['wall'])
+            children = [int(row[k]) for k in ('action', 'model', 'bones', 'callback')]
+            if (not 0 <= flags <= 63 or min(children) < 0 or max(children) > cost
+                    or int(row['calls']) < 0 or (flags & 32 and (flags & 30 or any(children[:3])))
+                    or (not flags & 32 and (children[3] or int(row['calls'])))):
+                raise ValueError('Invalid actor span')
+            counts['event' if flags & 32 else 'animation'] += 1
+            if flags & 1:
+                if any(children) or int(row['calls']):
+                    raise ValueError('Reference span contains detailed actor timings')
+            elif flags & 32:
+                if int(row['calls']) > 0 and row['source'] and children[3] > 0:
+                    detail.add('callback')
+            else:
+                detail.update(k for k in ('action', 'model', 'bones') if int(row[k]) > 0)
+    if detail != {'action', 'model', 'bones', 'callback'}:
+        raise ValueError('Missing animation or OnZombieUpdate detail')
+    post, events, samples = map(int, actors[0])
+    if not all(counts.values()) or sum(counts.values()) != samples or counts['animation'] > post or counts['event'] > events:
+        raise ValueError('Incomplete sampled actor workload')
+    return dict(mode=arm, entry_wall_ns=int(wall), entry_cpu_ns=int(cpu), allocated_bytes=int(allocated),
+                animation_keys=observed, controlled_encounters=[c[0] for c in cohorts], samples=counts,
+                first_packets=packets)
+
+
 def verify(root, selection, catalog):
     root = Path(root)
     text = (root / 'client1-launch.log').read_text(errors='replace')
     server_text = (root / 'server-launch.log').read_text(errors='replace')
     issues, evidence = [], {'timing': {}, 'motion': {}, 'trace': {}}
+    try:
+        actor = _animal_trial(root, selection, text, server_text)
+        if actor:
+            evidence['animal_trial'] = actor
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
+        issues.append('Invalid Host actor trial: ' + str(exc))
     try:
         trial = fridge_trial.verify(root, selection, text, server_text)
         if trial:
@@ -689,5 +811,9 @@ def verify(root, selection, catalog):
         'World-update scopes are inclusive; swap intervals are renderer endpoints, not presentation timestamps.',
         'Cross-process timing uses wall-clock brackets; each JVM monotonic clock is retained separately.',
         'Native Extinction population is enabled with respawn off and migration on; no zombies or traffic are spawned or removed for the route.']
+    if selection['options'].get('animal_trial'):
+        evidence['limits'].append('Actor samples measure elapsed time. Model and bone spans can overlap.')
+    if selection['options'].get('animal_encounters'):
+        evidence['limits'].append('Controlled 465-tile drive with server-added animals. First use is matched by kind and position, not entity ID.')
     return dict(issues=issues, evidence=evidence, outcomes=[dict(actor='client1', case=CASE,
         status='failed' if issues else 'captured', reason='; '.join(issues))])

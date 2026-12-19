@@ -398,4 +398,79 @@ class HostDrivingWorldTests(unittest.TestCase):
                 self.lua.execute(change)
                 self.assertFalse(self.lua.eval('function() return pcall(world.find) end')()[0])
 
+
+class ActorEvidence(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.root = Path(cache.name)
+        self.file = self.root / 'client1/actors.csv'
+        self.file.parent.mkdir()
+        self.file.write_text('start,wall,flags,model,bones,action,callback,calls,source\n'
+                             '150,900,2,670,400,12,0,0,\n'
+                             '2050,350,32,0,0,0,290,1,subscriber.lua\n')
+        self.text = ('[HOST_DRIVE] ANIMAL_ENTRY mode=prepare wall=125 cpu=116 bytes=412 keys=cow,hen\n'
+                     '[HOST_DRIVE] ANIMAL_READY mode=prepare keys=cow,hen\n'
+                     '[HOST_DRIVE] CLOCK side=client event=begin before_ns=100\n'
+                     '[HOST_DRIVE] ACTORS seenPost=5 seenEvent=12 samples=2\n')
+        self.options = dict(mp_host=True,world_template='/sealed',animal_trial='prepare')
+    def check(self, client, server=''):
+        return adapter._animal_trial(self.root, dict(options=self.options), client, server)
+
+    def test_controller_cannot_hide_missing_measurements_or_changed_definition_keys(self):
+        self.assertEqual(self.check(self.text)['animation_keys'], ['cow','hen'])
+        for bad in [self.text.replace('cow,hen','cow',1), self.text.replace('prepare','lazy'),
+                    self.text.replace('samples=2','samples=3'), self.text.replace('ANIMAL_ENTRY','OTHER')]:
+            with self.assertRaises(ValueError):
+                self.check(bad)
+        with self.assertRaises(ValueError):
+            self.check(self.text,self.text)
+        self.file.write_text(self.file.read_text().replace('900,2,670','900,2,960'))
+        with self.assertRaises(ValueError):
+            self.check(self.text)
+
+    def test_exposure_requires_explicit_restore_and_expected_server_placement(self):
+        self.options['animal_encounters'] = True
+        with self.assertRaises(ValueError):
+            self.check(self.text)
+        server = ''.join(f'[HOST_DRIVE] COHORT kind={k} x=10580 y={y} car={y+6}\n'
+                         for k,y in [('hen',10534), ('ewe',10399), ('cow',10259)])
+        stages = self.file.with_name('host-stages-client.csv')
+        stages.with_name('host-drive-client.csv').write_text(
+            'channel,phase,start_ns,end_ns,y\ngame,2,100,200,10505\n'
+            'game,2,300,400,10370\ngame,2,500,600,10232\n')
+        rows = ('stage,container,chunk_x,chunk_y,start_ns,end_ns,queued\n'
+                'animal_packet,,0,0,110,180,0\nanimal_init,hen,10582,10536,120,140,1\n'
+                'animal_init,hen,10582,10536,150,155,2\n'
+                'animal_packet,,0,0,315,380,0\nanimal_init,ewe,10580,10399,320,350,1\n'
+                'animal_packet,,0,0,510,580,0\nanimal_init,cow,10580,10259,520,560,1\n')
+        for bad in (rows.replace('ewe', 'rat'), rows.replace('10536', '10432'),
+                    rows.replace('320,350', '392,410'), rows.replace('510,580', '490,580'),
+                    rows.replace('120,140,1', '120,140,2'), rows + rows.split('\n')[-2]):
+            stages.write_text(bad)
+            with self.assertRaises(ValueError):
+                self.check(self.text, server)
+        stages.write_text(rows)
+        self.assertEqual(self.check(self.text,server)['controlled_encounters'], ['hen','ewe','cow'])
+        with self.assertRaises(ValueError):
+            self.check(self.text,server.replace('cow','ewe'))
+        with self.assertRaises(ValueError):
+            self.check(self.text,server + server)
+
+    def test_trial_and_synthetic_population_default_off(self):
+        selection = dict(cases=['driving-muldraugh'],kind='mp',mode='toolkit',clients=1,
+            languages=['EN'],mods=['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit','Navigator'],
+            resources={'exclusive':True},options=self.options)
+        adapter.validate(selection)
+        for change in (dict(world_template=None),dict(driving_seed=True),dict(animal_trial='invalid'),
+                       dict(animal_trial=False),dict(animal_encounters='false')):
+            with self.assertRaises(ValueError):
+                adapter.validate(dict(selection,options={**self.options,**change}))
+        self.options = {'mp_host':True}
+        with self.assertRaises(ValueError):
+            self.check(self.text)
+        self.file.unlink()
+        self.assertIsNone(self.check(''))
+
+
 if __name__ == '__main__':unittest.main()
