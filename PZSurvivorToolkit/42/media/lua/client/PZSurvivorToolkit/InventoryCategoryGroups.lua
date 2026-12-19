@@ -10,7 +10,7 @@ function Groups.split(pane, saved)
     local source = pane.itemslist
     if not source or source == pane.toolkitCategoryGroupRows then return false end
     local result, changed = {}, false
-    local tagContext = Tags.enabled() and Tags.newProjectionContext()
+    local tagContext
     local selectedGroups = saved and saved._cleanUISelectedGroups
     local priorSplit, selectedPrevious = {}, {}
     -- Vanilla saves only a physical header marker. Recover the previous split
@@ -27,14 +27,19 @@ function Groups.split(pane, saved)
         end
     end
     for _, group in ipairs(source) do
-        if group.type == 'separator' or not group.items then result[#result + 1] = group
+        local first = group.type ~= 'separator' and group.items and firstActual(group)
+        -- A single physical item cannot split. Keep the row for selection recovery below.
+        if not first or #group.items <= first then result[#result + 1] = group
         else
-            local first, buckets, order, categories, counts = firstActual(group), {}, {}, {}, {}
+            local buckets, order, categories, counts = {}, {}, {}, {}
             for index = first, #group.items do
                 local item = group.items[index]
                 local category = tostring(item:getDisplayCategory() or item:getCategory() or '')
                 local key = category
-                if Tags.enabled() then key = key..string.char(30)..Tags.signature(Tags.membershipForItem(item, tagContext)) end
+                if Tags.enabled() then
+                    tagContext = tagContext or Tags.newProjectionContext()
+                    key = key..string.char(30)..Tags.signature(Tags.membershipForItem(item, tagContext))
+                end
                 if Retention.isRetained(item) then key = key..string.char(29).."retained" end
                 if not buckets[key] then
                     buckets[key]={};order[#order + 1]=key;categories[key]=category
