@@ -41,9 +41,18 @@ local function totals(root, target)
     return result
 end
 
+-- A later repair may select this material by type at completion.
+local function keepItem(pending, target, saved)
+    local kind = saved.kind
+    if not target.costs[kind] or (pending.Type ~= 'ISFixAction' and pending.Type ~= 'ISFixVehiclePartAction') then return false end
+    if not pending.fixing or not pending.fixer then return true end
+    local global = pending.fixing:getGlobalItem()
+    return pending.fixer:getFixerName() == kind or global and global:getFixerName() == kind
+end
+
 local function bindingFor(callback, current, class, target, fixedStorage)
     local selected = target.selected
-    local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods}
+    local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods,keepItem=keepItem}
     binding.worldSource = function(source, actor)
         if source == selected.source then return fixedStorage(source, actor) end
     end
@@ -96,12 +105,6 @@ local function bindingFor(callback, current, class, target, fixedStorage)
             if amounts[kind] ~= snapshot.amounts[kind] - amount then return false end
         end
         return true
-    end
-    binding.keepItem = function(pending, kind)
-        if not target.costs[kind] or (pending.Type ~= 'ISFixAction' and pending.Type ~= 'ISFixVehiclePartAction') then return false end
-        if not pending.fixing or not pending.fixer then return true end
-        local global = pending.fixing:getGlobalItem()
-        return pending.fixer:getFixerName() == kind or global and global:getFixerName() == kind
     end
     return binding
 end

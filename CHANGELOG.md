@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.173
+
+- CleanUI and Vehicle Repair Overhaul now tell the shared return code which materials or detached parts a later repair still needs. Items borrowed from fixed storage still return only when the original container is accessible and has room.
+
 ### 0.2.172
 
 - CleanUI repairs now use Toolkit’s shared item checks when picking up the damaged item and confirming the repair. Waiting commands still require the original item and material in their selected containers.

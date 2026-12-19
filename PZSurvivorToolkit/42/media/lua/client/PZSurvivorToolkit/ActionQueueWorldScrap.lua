@@ -7,13 +7,15 @@ local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
 local cutBindings={}
+local vroSource='ActionQueueVRORepair.lua'
+local inventoryRepairSource='ActionQueueInventoryRepair.lua'
 local clientTools={
     musicDisassembly={body='NMDisassembleDeviceAction', equip=true},
     engineRebuild={body='ISRebuildEngine', vehicle=true},
     heaterRepair={paid=true,equip=true},
     vehicleSalvage={paid=true,equip=true},
-    vroRepair={paid=true,equip=true},
-    inventoryRepair={paid=true,nativeOutcome=true},
+    vroRepair={paid=true,equip=true,checkStorageRoom=true,keepItemFrom=vroSource},
+    inventoryRepair={paid=true,nativeOutcome=true,checkStorageRoom=true,keepItemFrom=inventoryRepairSource},
     farming={paid=true,nativeOutcome=true},
     animal={paid=true,nativeOutcome=true,workTool=true},
     animalCare={paid=true,nativeOutcome=true,workTool=true},
@@ -368,9 +370,10 @@ local function install()
     return true
 end
 local function prepare(actor,target,callback,mode)
+    local tool=clientTools[mode]
     if not actor or not enabled(actor) or not instanceof(actor,'IsoPlayer') or not actor:isLocalPlayer()
         or actor:isDead() or actor:isAsleep() or getSpecificPlayer(actor:getPlayerNum())~=actor
-        or not target or not target.object or (not target.square and not clientTools[mode]) or ((mode=='scrap' or mode=='repair') and not target.moveProps) then return end
+        or not target or not target.object or (not target.square and not tool) or ((mode=='scrap' or mode=='repair') and not target.moveProps) then return end
     local settings,policy,settlement=Toolkit.Settings,Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement
     local props,world,menu,util=ISMoveableSpriteProps,ISWorldObjectContextMenu,ISInventoryPaneContextMenu,ISInventoryTransferUtil
     if not policy or not settlement or not props or not world or not menu or not util then return end
@@ -398,6 +401,13 @@ local function prepare(actor,target,callback,mode)
         if not matchesWorldMenu() then return end
         qualified=true
     end
+    -- Only a reviewed producer can withhold an input for a later action.
+    -- Use the same checked function when planning and executing the return.
+    local keepItem
+    if tool and tool.keepItemFrom then
+        keepItem=binding.keepItem
+        if not Proof.closure(keepItem,tool.keepItemFrom) then return end
+    end
     if not install() then return end
     local watch=Proof.captureBindings({
         {owner=_G,keys={'PZSurvivorToolkit','getActivatedMods','getSpecificPlayer','ISMoveableSpriteProps',
@@ -419,7 +429,7 @@ local function prepare(actor,target,callback,mode)
     })
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
-        target=target,mode=mode,clientTool=clientTools[mode],loans={},equipment={},handles={},seen={}}
+        target=target,mode=mode,clientTool=tool,keepItem=keepItem,loans={},equipment={},handles={},seen={}}
     if binding then episode.source=function() return binding.current() and watch() end
     else episode.source=watch end
     if live(episode) then return episode end
@@ -1440,10 +1450,7 @@ local function worldInput(episode,pending,saved,worldParent)
     local use=type(pending)=='table' and rawget(pending,bodyMarker)
     if use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
         and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,saved) then return true end
-    if episode.mode=='vroRepair' and worldParent and pending.Type=='VRO_DoFixAction' and not pending.item then
-        return Preparation.referencesItem(pending.brokenItem,saved)
-    end
-    return episode.mode=='inventoryRepair' and episode.target.binding.keepItem(pending,saved.kind)
+    return episode.keepItem and episode.keepItem(pending,episode.target,saved,worldParent)
 end
 
 pendingInput=function(episode,saved,worldParent)
@@ -1478,14 +1485,13 @@ inspectCare=function(action)
     return facts
 end
 
-local function notEquipped(episode,loan)
+local function canReturnLoan(episode,loan)
     -- The stock petrol producer already owns the starter's return.
     if episode.mode=='petrol' and loan.item.id~=episode.target.can.id then return false end
     -- The pump's recorded stock row returns the can as soon as the grip is free.
     if episode.mode=='deviceFuel' and episode.trailingReturn then return false end
     if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
-    local vroTarget=episode.mode=='vroRepair' and loan.worldParent
     if (episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid)
         and pendingInput(episode,loan.item,loan.worldParent) then return false end
     if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
@@ -1494,8 +1500,8 @@ local function notEquipped(episode,loan)
     -- compared against the canonical root member cannot see that grip.
     if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
         and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
-    if item and (episode.deviceFuelBatch or episode.mode=='inventoryRepair' and loan.worldParent or vroTarget)
-        and not loan.source:hasRoomFor(episode.actor,item) then return false end
+    local checkRoom=episode.deviceFuelBatch or loan.worldParent and episode.clientTool and episode.clientTool.checkStorageRoom
+    if item and checkRoom and not loan.source:hasRoomFor(episode.actor,item) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
 local function groundOutputGrips(episode)
@@ -1584,7 +1590,7 @@ local function restore(episode,parent,previous)
         if cursor<1 then
             if live(episode) then
                 local floorLoan=episode.floorLoan
-                if floorLoan and settlement.earned(floorLoan.handle) and notEquipped(episode,floorLoan) then
+                if floorLoan and settlement.earned(floorLoan.handle) and canReturnLoan(episode,floorLoan) then
                     local placement=episode.target.binding.floorReturn(episode.actor,floorLoan.ticket,floorLoan.action)
                     if placement then
                         ops.adopt(placement,owner.toolkitQueueOperation)
@@ -1593,7 +1599,7 @@ local function restore(episode,parent,previous)
                 end
                 local ready={}
                 for _,loan in ipairs(episode.loans) do
-                    if loan.returnReady and notEquipped(episode,loan) then ready[#ready+1]=loan.handle end
+                    if loan.returnReady and canReturnLoan(episode,loan) then ready[#ready+1]=loan.handle end
                 end
                 if #ready>1 then settlement.enqueueEarnedBorrowedReturns(ready)
                 elseif #ready==1 then settlement.enqueueBorrowedReturn(ready[1]) end
@@ -1601,7 +1607,7 @@ local function restore(episode,parent,previous)
                     if episode.mode=='ground' and episode.groundTicket and same(loan.item.item,episode.groundBag)
                         and GroundSacks.output(episode.groundTicket) then
                         settlement.enqueueGroundSackReturn(loan.handle,episode.groundTicket)
-                    elseif not loan.returnPlanned and notEquipped(episode,loan) then settlement.enqueueBorrowedReturn(loan.handle) end
+                    elseif not loan.returnPlanned and canReturnLoan(episode,loan) then settlement.enqueueBorrowedReturn(loan.handle) end
                 end
             end
             return
@@ -1638,7 +1644,7 @@ local function handOff(episode,parent)
             table.insert(use.equipment,1,grip)
             if loan then table.insert(use.loans,1,loan) end
             for _,input in ipairs(episode.loans) do
-                if input~=loan and notEquipped(episode,input) then settlement.enqueueBorrowedReturn(input.handle) end
+                if input~=loan and canReturnLoan(episode,input) then settlement.enqueueBorrowedReturn(input.handle) end
             end
             return true
         end
@@ -1713,7 +1719,7 @@ end
 -- it grants no generic editing or cancellation rights to the custom body.
 function Scrap.vroRepair(callback,actor,target,binding,...)
     if active or not binding or binding.callback~=callback then return callback(...) end
-    local source=Proof.closure(binding.matchesBody,'ActionQueueVRORepair.lua') and 'ActionQueueVRORepair.lua'
+    local source=Proof.closure(binding.matchesBody,vroSource) and vroSource
         or Proof.closure(binding.matchesBody,'ActionQueuePaidVehicleTools.lua') and 'ActionQueuePaidVehicleTools.lua'
     if not source then return callback(...) end
     for _,key in ipairs({'current','preparation','observeStarted','paid'}) do
@@ -1772,8 +1778,8 @@ function Scrap.construction(callback, actor, target, binding, ...)
 end
 
 function Scrap.inventoryRepair(callback,actor,target,binding,...)
-    local source='ActionQueueInventoryRepair.lua'
-    for _, key in ipairs({'keepItem','worldSource','floorTarget','floorPickup','floorReturn'}) do
+    local source=inventoryRepairSource
+    for _, key in ipairs({'worldSource','floorTarget','floorPickup','floorReturn'}) do
         if not Proof.closure(binding[key],source) then return callback(...) end
     end
     return runBoundTool('inventoryRepair',source,callback,actor,target,binding,...)

@@ -111,8 +111,8 @@ end
 
 -- A valid expansion invokes the actual CleanUI producer exactly at the head,
 -- ahead of the independent reader, without performing its native repair.
-for _,client in ipairs({false,true})do
- local f,pending,head,tail,target,glue,fixing=fixture(client)
+local function repairAndReturn(client,nextMaterial)
+ local f,pending,head,tail,target,glue,fixing,recipes=fixture(client)
  local e,t,q,root=f.env,f.env.PZSurvivorToolkit,f.queue,f.inventory
  reachCommand(f,pending,head,tail)
  local targetPickup,donorPickup,body
@@ -181,13 +181,31 @@ for _,client in ipairs({false,true})do
   target.condition,target.repairs=20,1
  end
  assert(not cleanup:waitToStart(),'the exact debit and matching repaired item did not release restoration')
+ -- A later repair selects its material by type, even after an unrelated
+ -- reader. Only the matching material must stay in the main inventory.
+ local later
+ if nextMaterial then
+  local fixer={getFixerName=function()return nextMaterial end,getNumberOfUse=function()return 1 end}
+  recipes[2]={getFixers=function()return f.list({fixer})end,getGlobalItem=function()end,
+   getRequiredItem=fixing.getRequiredItem}
+  later=assert(e.ISFixAction:new(f.player,f.garment(4103,root),1,0))
+  t.ActionQueueOperations.runWith({},e.ISTimedActionQueue.add,later)
+  assert(q.queue[#q.queue]==later)
+ end
  f.start(cleanup)
  cleanup:update()
  f.dispatch(cleanup,'perform')
  transferInputs(f,client,f.source)
  local repaired=client and replica or target
  assert(q.current==tail and f.source:getItemById(target:getID())==repaired
-  and glue:getContainer()==f.source and glue.uses==4,'repair did not return the exact surviving inputs before the reader')
+  and glue:getContainer()==(nextMaterial=='Base.Glue' and root or f.source) and glue.uses==4,
+  'repair returned the wrong inputs before the reader: '..tostring(nextMaterial))
+ assert(not later or q.queue[2]==later,'return removed the following repair')
+end
+for _,client in ipairs({false,true})do
+ repairAndReturn(client)
+ repairAndReturn(client,'Base.Glue')
+ repairAndReturn(client,'Base.DuctTape')
 end
 
 -- The recipe is queried at admission and again by the real CleanUI menu.

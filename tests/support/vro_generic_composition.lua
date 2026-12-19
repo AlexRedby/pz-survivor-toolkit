@@ -6,6 +6,7 @@ local function execute(e,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,e);return chunk()
 end
 local function setup(installed,kind,editor,scenario)
+ local fixed=scenario and scenario:sub(1,6)=='fixed-'
  local external={}
  for _,entry in ipairs({
   {'VRO/Core',VROCoreSource,'shared/VRO/Core.lua'},
@@ -14,7 +15,7 @@ local function setup(installed,kind,editor,scenario)
   {'VRO_VehicleCommands',VROCommandSource,'server/VRO_VehicleCommands.lua'},
   {'zzz_VRO_Fixing',VROFixingSource,'client/zzz_VRO_Fixing.lua'},
  })do external[entry[1]]={source=entry[2],path='media/lua/'..entry[3],mod='VehicleRepairOverhaul'}end
- local f=create(false,{p4=false,carried=true,queue=editor,externalSources=external,
+ local f=create(false,{p4=false,carried=not fixed,anchored=fixed,queue=editor,externalSources=external,
   activeMods={VehicleRepairOverhaul=true},beforeQueueLoad=function(e,native,nativeFunction)
    e.triggerEvent=function()end;e.sendEquip=function()end
    e.ISVehicleMechanics={doPartContextMenu=function()end};e.ISVehiclePartMenu={};e.ISMoveableSpriteProps={}
@@ -32,6 +33,10 @@ local function setup(installed,kind,editor,scenario)
    e.ISVehicleMechanics.doPartContextMenu=function(self,...)return inner(self,...)end
   end})
  local e,p=f.env,f.player
+ if fixed then
+  f.source.kind='crate'
+  p.canAccessContainer=function(_,source)return source==f.source end
+ end
  e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
  local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
  assert(e.require('PZSurvivorToolkit/ActionQueueVRORepair').install(),'actual generic producer failed source qualification')
@@ -73,7 +78,7 @@ local function setup(installed,kind,editor,scenario)
  e.ArrayList.new=function()
   local values={};local out=f.list(values);out.add=function(_,value)values[#values+1]=value end;return out
  end
- local broken=item(510,'Base.Tire',f.inventory)
+ local broken=item(510,'Base.Tire',fixed and f.source or f.inventory)
  local welding=kind=='Base.BlowTorch'
  local foam=kind=='VRO.FixAFlat'
  local tag=kind=='Base.Needle'and 'SewingNeedle'or kind:match('[^.]+$')
@@ -113,9 +118,9 @@ local function setup(installed,kind,editor,scenario)
   mask.isEquipped=function()return p:isEquippedClothing(mask)end
   recipe.equip.wearTag='WeldingMask'
  end
- if scenario=='root'or scenario=='held'then
+ if fixed or scenario=='root'or scenario=='held'then
   gear.container=f.inventory
-  if scenario=='held'then p.primary=gear end
+  if fixed or scenario=='held'then p.primary=gear end
  end
  e.VRO.Recipes={recipe}
  local vehicle={getId=function()return 710 end}
@@ -149,18 +154,26 @@ local function setup(installed,kind,editor,scenario)
  local color={interp=function()end}
  e.getCore=function()return {getBadHighlitedColor=function()return color end,getGoodHighlitedColor=function()return color end}end
  e.ISToolTip={new=function()return {initialise=function()end,setVisible=function()end,setName=function()end}end}
- local context=context()
- if installed then
-  local mechanics=setmetatable({playerNum=0,context=context},{__index=e.ISVehicleMechanics})
-  mechanics:doPartContextMenu(part,0,0)
- else e.VRO.handlers.invMenu(0,context,{broken})end
- local sub=context.options[1]and context:getSubMenu(context.options[1].subOption)
- local option=sub and sub.options[1]
- assert(option and option.onSelect and not option.notAvailable,'actual generic menu produced no selectable repair')
- option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8,option.param9,option.param10)
- local body
- for _,action in ipairs(f.queue.queue)do if action.Type=='VRO_DoFixAction'then body=action end end
- assert(body and body.expectedPrimary==gear,'actual generic producer lost selected gear')
+ local function queueRepair(target)
+  local menu=context()
+  if installed then
+   local mechanics=setmetatable({playerNum=0,context=menu},{__index=e.ISVehicleMechanics})
+   mechanics:doPartContextMenu(part,0,0)
+  else e.VRO.handlers.invMenu(0,menu,{target})end
+  local sub=menu.options[1]and menu:getSubMenu(menu.options[1].subOption)
+  local option=sub and sub.options[1]
+  assert(option and option.onSelect and not option.notAvailable,'actual generic menu produced no selectable repair')
+  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8,option.param9,option.param10)
+  for i=#f.queue.queue,1,-1 do
+   local action=f.queue.queue[i]
+   if action.Type=='VRO_DoFixAction'then
+    assert(action.expectedPrimary==gear,'actual generic producer lost selected gear')
+    return action
+   end
+  end
+  error('actual generic producer queued no repair')
+ end
+ local body=queueRepair(broken)
  if scenario~='root'and scenario~='held'then assert(#f.queue.queue>=3,'generic repair got no borrowed cleanup continuation')end
  local command
  e.sendClientCommand=function(actor,module,name,args)command={actor=actor,module=module,name=name,args=args}end
@@ -182,6 +195,7 @@ local function setup(installed,kind,editor,scenario)
  drain(body)
  assert(gear:getContainer()==f.inventory and p.primary==gear,'generic tool preparation did not earn its exact loan')
  assert(body.action,'generic body never started: '..tostring(scenario))
+ if fixed then assert(broken:getContainer()==f.inventory,'VRO did not take the selected part from the crate')end
  if scenario and scenario:find('proxy-start',1,true)then
   -- Read the already-owned test episode; this does not mint any product loan.
   local episode
@@ -222,6 +236,16 @@ local function setup(installed,kind,editor,scenario)
  assert(command and command.module=='VRO_vehicle'and command.name==(installed and 'doFix'or 'doFixInventory'))
  drain()
  assert(gear:getContainer()==f.inventory and p.primary==gear,'generic gear returned before server payment')
+ local nextRepair
+ if fixed then
+  assert(broken:getContainer()==f.inventory,'VRO returned the part before server payment')
+  if scenario=='fixed-reused'or scenario=='fixed-different'then
+   local target=scenario=='fixed-reused'and broken or item(515,'Base.Tire',f.inventory)
+   nextRepair=queueRepair(target)
+   assert(nextRepair~=body and not nextRepair.item and nextRepair.brokenItem==target,'second VRO repair lost its exact detached target')
+  elseif scenario=='fixed-full'then f.source.room=false
+  elseif scenario=='fixed-removed'then f.world.fixtureObjects[1]=nil end
+ end
  if scenario=='missing-result'then
   if welding then gear.uses=5 end
   f.advance(30001);drain()
@@ -235,12 +259,18 @@ local function setup(installed,kind,editor,scenario)
  assert(broken.condition>25,'actual server did not complete selected generic repair')
  for _=1,5 do
   for _,callback in ipairs(f.events.OnPlayerUpdate)do callback(p)end
-  drain()
+  drain(nextRepair)
  end
- assert(#f.queue.queue==0,'paid generic cleanup did not drain')
+ if nextRepair then assert(f.queue.current==nextRepair,'first repair cleanup did not reach the next VRO repair')
+ else assert(#f.queue.queue==0,'paid generic cleanup did not drain')end
+ if fixed then
+  local shouldReturn=scenario=='fixed-return'or scenario=='fixed-different'
+  local expected=shouldReturn and f.source or f.inventory
+  assert(broken:getContainer()==expected,'paid VRO repair returned the wrong detached part or destination: '..scenario)
+ end
  if scenario=='depleted'then
   assert(gear:getContainer()==nil,'depleted FixAFlat was recreated or returned')
- elseif scenario=='root'or scenario=='held'or scenario=='pending-stop'then
+ elseif fixed or scenario=='root'or scenario=='held'or scenario=='pending-stop'then
   assert(gear:getContainer()==f.inventory and p.primary==gear,'generic cleanup changed retained native gear')
  elseif scenario=='explicit-primary'or scenario=='explicit-secondary'or scenario=='explicit-both'then
   assert(gear:getContainer()==f.inventory,'generic cleanup returned gear retained by explicit intent')
@@ -269,5 +299,8 @@ for _,installed in ipairs({false,true})do
  setup(installed,'Base.Needle',true,'host-kept-proxy-start')
  setup(installed,'VRO.FixAFlat',true,'depleted')
 end
-print('PASS VRO generic repair native menu, delayed paid result and exact gear return')
+for _,scenario in ipairs({'fixed-return','fixed-reused','fixed-different','fixed-full','fixed-removed'})do
+ setup(false,'Base.Hammer',true,scenario)
+end
+print('PASS VRO generic repair native menu, delayed paid result and exact gear and detached part return')
 end

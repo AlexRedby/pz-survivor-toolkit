@@ -61,8 +61,14 @@ local function selected(actor,part,fixing,fixer,index,broken,fx,gl,keep,fixedSto
  end
  return target
 end
+-- A detached part fetched from storage can be the next repair's target.
+-- VRO names that part in brokenItem when the ordinary item field is absent.
+local function keepItem(pending,_,saved,worldParent)
+ return worldParent and pending.Type=='VRO_DoFixAction'and not pending.item
+  and Preparation.referencesItem(pending.brokenItem,saved)
+end
 local function makeBinding(callback,current,class,target,fixedStorage)
- local binding={callback=callback,current=current,class=class,methods=methods,body='VRO_DoFixAction'}
+ local binding={callback=callback,current=current,class=class,methods=methods,body='VRO_DoFixAction',keepItem=keepItem}
  if target.origin then
   binding.worldSource=function(source,actor)
    if source==target.origin then return fixedStorage(source,actor)end
