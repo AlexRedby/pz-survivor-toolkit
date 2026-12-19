@@ -7,6 +7,7 @@ local directories = {
     ['PZSurvivorToolkit/ActionQueueTransferRequests'] = 'client',
     ['PZSurvivorToolkit/ActionQueueTransfers'] = 'client',
     ['PZSurvivorToolkit/ActionQueueToolPreparation'] = 'client',
+    ['PZSurvivorToolkit/ActionQueueRowLink'] = 'client',
     ['PZSurvivorToolkit/ActionQueueSharedTool'] = 'client',
 }
 return function()

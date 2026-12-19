@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.170
+
+- Finished or cancelled repairs, weapon attachment changes and compost collection no longer keep old queue actions and inventory items in memory.
+
 ### 0.2.169
 
 - Finished and cancelled grooming queues no longer leave the character, scissors or razor referenced by the shared-tool tracker.

@@ -26,10 +26,24 @@ env.sendAddItemToContainer=function()end
 env.isServer=function() return server end
 env.isClient=function() return false end
 local proof=assert(loadfile(ProjectRoot..'/tests/support/action_queue_source.lua'))()
+local clientRoot=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'
+env.getFilenameOfClosure=NativeFilenameOfClosure or function(fn)return debug.getinfo(fn,'S').source end
+-- Kahlua keeps entries strongly reachable even with a weak mode on the metatable.
+env.setmetatable=function(value, meta)
+    if meta and meta.__mode then
+        local strong={}
+        for key, entry in pairs(meta) do if key~='__mode' then strong[key]=entry end end
+        meta=strong
+    end
+    return setmetatable(value,meta)
+end
 local collect
 env.require=function(name)
     if name=='PZSurvivorToolkit/SourceProof' then return proof end
     if name=='PZSurvivorToolkit/CompostCollection' then return collect end
+    if name=='PZSurvivorToolkit/ActionQueueRowLink' then
+        return setfenv(assert(loadfile(clientRoot..'ActionQueueRowLink.lua')),env)()
+    end
 end
 setfenv(assert(loadfile(NativeActionRoot..'/shared/TimedActions/ISGetCompost.lua')),env)()
 collect=setfenv(assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/CompostCollection.lua')),env)()
@@ -46,7 +60,10 @@ local actor={isDead=function()return false end,getCurrentSquare=function()return
     setPrimaryHandItem=function(s,i)s.primary=i end,getPrimaryHandItem=function(s)return s.primary end}
 local pile={getSquare=function()return target end,getObjectIndex=function()return 0 end,getCompost=function(s)return s.amount end,setCompost=function(s,n)s.amount=n end,
     sync=function()end,updateSprite=function()end}
-env.instanceof=function(object,kind)return object==pile and kind=='IsoCompost' end
+env.instanceof=function(object,kind)
+    return object==pile and kind=='IsoCompost'
+        or kind=='InventoryItem' and type(object)=='table' and object.id~=nil
+end
 collect.onCollected=function(who,args)assert(not server and who==actor);receipts[#receipts+1]=args end
 env.sendServerCommand=function(who,module,command,args)
     assert(server and who==actor and module=='PZSurvivorToolkitCompost' and command=='Collected' and args.actor==5)
@@ -72,12 +89,8 @@ for _,host in ipairs({false,true}) do
     assert(receipt.input==input.id and receipt.output~=decoy.id and root:getItemById(receipt.output)==actor.primary and actor.primary.used==1)
     assert(not act:complete() and pile.amount==25 and #receipts==before+1)
 end
--- Run the unchanged consumer restore path against the exact result receipt
--- already earned above. Transfer scheduling is the modeled engine boundary.
 do
-    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompost.lua'
-    local file=assert(io.open(path));local source=file:read('*a');file:close()
-    local install
+    local install, observer
     env.Events={OnPressWalkTo={Add=function()end},OnServerCommand={Add=function()end},
         OnGameStart={Add=function(callback)install=callback end}}
     setfenv(assert(loadfile(NativeActionRoot..'/client/ISUI/ISWorldObjectContextMenu.lua')),env)()
@@ -85,34 +98,104 @@ do
     local personal={P4TidyUpMeister={doNotReequip=false}}
     actor.getModData=function()return personal end
     actor.getSecondaryHandItem=function()end
+    actor.isEquipped=function(_,i)return actor.primary==i end
     local q={queue={},toolkitOperationGeneration=1}
-    env.ISTimedActionQueue={queues={[actor]=q},add=function(action)q.queue[#q.queue+1]=action end}
-    local bagSource={isItemAllowed=function()return true end,hasRoomFor=function()return true end}
+    local token
+    env.ISTimedActionQueue={queues={[actor]=q},add=function(action)
+        action.toolkitQueueOperation=token
+        q.queue[#q.queue+1]=action
+    end}
+    local bagSource={getItemById=root.getItemById,AddItem=root.AddItem,Remove=root.Remove,
+        isItemAllowed=function()return true end,hasRoomFor=function()return true end}
     local bag={getInventory=function()return bagSource end}
-    env.PZSurvivorToolkit={Settings={automaticRestoration=function(player)
+    bagSource.getContainingItem=function()return bag end
+    env.luautils={walkAdj=function()return true end,
+        haveToBeTransfered=function(player,i)return i:getContainer()~=player:getInventory() end}
+    env.ISInventoryTransferAction={}
+    env.ISEquipWeaponAction={new=function(self,player,i,_,primary,twoHands)
+        return setmetatable({character=player,item=i,primary=primary,twoHands=twoHands},self)
+    end}
+    local toolkit={Settings={automaticRestoration=function(player)
         return player:getModData().P4TidyUpMeister.doNotReequip~=true
     end},ActionQueueTidyIntent={handRequestRevision=function()return 1 end},
-        ActionQueuePolicy={isCarriedContainer=function(container)return container==bagSource end}}
+        ActionQueuePolicy={isCarriedContainer=function(container)return container==bagSource end,
+            matchesNative=function(action)return getmetatable(action)==env.ISInventoryTransferAction end}}
+    env.PZSurvivorToolkit=toolkit
     env.ISInventoryTransferUtil={newInventoryTransferAction=function(player,item,from,to)
-        return {character=player,item=item,srcContainer=from,destContainer=to,setAllowMissingItems=function()end}
+        return setmetatable({character=player,item=item,srcContainer=from,destContainer=to,
+            queueList={{items={item}}},setAllowMissingItems=function()end},env.ISInventoryTransferAction)
     end}
-    env.PZSurvivorToolkit.ActionQueueLifecycle={registerObserver=function(name)return name=='compost-sack'end}
-    local restore=setfenv(assert(loadstring(source..'\nreturn restore','@'..path)),env)()
+    toolkit.ActionQueueLifecycle={registerObserver=function(name,callbacks)
+        assert(name=='compost-sack')
+        observer=callbacks
+        return true
+    end}
+    toolkit.ActionQueueOperations={
+        runWith=function(operation,fn)token=operation;fn();token=nil end,
+        command=function(player,callback,_,options)return {character=player,run=callback,ready=options.ready} end,
+    }
+    toolkit.ActionQueueSettlement={captureEffect=function(action)return action end,confirmEffect=function(_,ok)return ok end}
+    setfenv(assert(loadfile(clientRoot..'ActionQueueCompost.lua')),env)()
     install()
-    assert(env.ISWorldObjectContextMenu.onGetCompost~=original,'native compost menu did not bind')
-    local receipt=receipts[#receipts]
-    local function ticket()
-        return {actor=actor,root=root,input=receipt.input,output=receipt.output,paid=true,token={},queue=q,
-            generation=1,revision=1,source=bagSource,bag=bag}
+    local onGetCompost=env.ISWorldObjectContextMenu.onGetCompost
+    assert(onGetCompost~=original and observer,'native compost menu did not bind')
+    local function run(retirement, weak)
+        local input,decoy=item(inputType),item(outputType)
+        bagSource:AddItem(input)
+        root:AddItem(decoy)
+        actor.primary=nil
+        pile.amount=35
+        personal.P4TidyUpMeister.doNotReequip=false
+        onGetCompost(pile,input,actor)
+        local pickup,equip,body,command=unpack(q.queue)
+        assert(#q.queue==4 and getmetatable(body)==collect and command.run,'compost operation was not enrolled')
+        weak[1],weak[2],weak[3],weak[4],weak[5]=pickup,equip,body,command,pickup.toolkitQueueOperation
+        if retirement=='reset' then
+            q.toolkitOperationGeneration=q.toolkitOperationGeneration+1
+            bagSource:Remove(input)
+        else
+            q.current=pickup
+            assert(observer.begin(pickup,'perform'),'exact sack pickup did not begin settlement')
+            bagSource:Remove(input)
+            root:AddItem(input)
+            observer.finish(pickup,'perform',true)
+            q.current=equip
+            observer.started(equip)
+            actor.primary=input
+
+            local copy=setmetatable({},getmetatable(body))
+            for key, value in pairs(body) do copy[key]=value end
+            q.current=copy
+            collect.onCollected(actor,{input=input.id,output=decoy.id})
+            q.current=body
+            assert(body:complete())
+            local output=actor.primary
+            assert(output~=decoy and root:contains(output) and not root:contains(input) and pile.amount==25)
+
+            q.queue={command}
+            q.current=command
+            personal.P4TidyUpMeister.doNotReequip=retirement=='opted out'
+            assert(command.ready())
+            command.run()
+            local transfer=q.queue[2]
+            if retirement=='finished' then
+                assert(transfer and transfer.item==output and transfer.destContainer==bagSource,
+                    'paid exact compost output lost its eligible origin return')
+            else
+                assert(not transfer,'late personal opt-out still returned the new compost output')
+            end
+        end
+        q.queue={}
+        q.current=nil
     end
-    restore(ticket())
-    assert(#q.queue==1 and q.queue[1].item==root:getItemById(receipt.output)and q.queue[1].destContainer==bagSource,
-        'paid exact compost output lost its eligible origin return')
-    q.queue={};personal.P4TidyUpMeister.doNotReequip=true
-    local paidCount,paidAmount=#receipts,pile.amount
-    restore(ticket())
-    assert(#q.queue==0 and root:getItemById(receipt.output)==actor.primary and #receipts==paidCount and pile.amount==paidAmount,
-        'late personal opt-out returned the new compost output or repaid its native conversion')
+    server=false
+    for _,retirement in ipairs({'finished','opted out','reset'}) do
+        local weak=setmetatable({},{__mode='v'})
+        run(retirement,weak)
+        collectgarbage('collect')
+        assert(env.ISWorldObjectContextMenu.onGetCompost==onGetCompost)
+        assert(next(weak)==nil,'compost queue retained action rows or their operation after '..retirement)
+    end
 end
 if TestCoverage then TestCoverage('source-contract','passed') end
 print('PASS native compost consumes one sack, identifies its exact filled result and never pays twice')

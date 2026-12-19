@@ -21,6 +21,7 @@ local proof = loadModule('shared', 'SourceProof')
 local preparation = loadModule('client', 'ActionQueueToolPreparation')
 env.require = function(name)
     if name == 'PZSurvivorToolkit/SourceProof' then return proof end
+    if name == 'PZSurvivorToolkit/ActionQueueRowLink' then return loadModule('client', 'ActionQueueRowLink') end
     assert(name == 'PZSurvivorToolkit/ActionQueueToolPreparation')
     return preparation
 end

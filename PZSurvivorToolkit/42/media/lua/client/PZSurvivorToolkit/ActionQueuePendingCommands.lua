@@ -3,7 +3,9 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Pending = {}
-local entries = setmetatable({}, {__mode='k'})
+local RowLink = require 'PZSurvivorToolkit/ActionQueueRowLink'
+local entries = RowLink.new()
+local fromSource = RowLink.fromSource
 local sources = {
     installWeaponUpgrade='ActionQueueWeaponUpgrades.lua',
     removeWeaponUpgrade='ActionQueueWeaponUpgrades.lua',
@@ -36,15 +38,17 @@ local function matches(entry,action)
 end
 
 local function inspect(action)
-    local entry=entries[action]
+    local entry=entries.get(action)
     if entry and not action.action and not action.started and not action._isAddingActions
-        and entry.queue.current~=action and matches(entry,action) and current(entry) then return entry.inspect() end
+        and entry.queue.current~=action and matches(entry,action) and current(entry) and entries.attached(action,entry) then
+        return entry.inspect()
+    end
 end
 
 function Pending.enqueue(queue, fields, eligible, resources, run, ready)
     local source=sources[fields.toolkitWorldOperation]
-    if not source or not Proof.closure(eligible,source) or not Proof.closure(resources,source)
-        or not Proof.closure(run,source) or ready~=nil and not Proof.closure(ready,source) then return false end
+    if not source or not fromSource(eligible,source) or not fromSource(resources,source)
+        or not fromSource(run,source) or ready~=nil and not fromSource(ready,source) then return false end
     local definitions,actor=Toolkit.ActionQueueDefinitions,queue.character
     local operations=Toolkit.ActionQueueOperations
     if not definitions or not actor or not operations.commandConstructionTrusted() then return false end
@@ -56,16 +60,16 @@ function Pending.enqueue(queue, fields, eligible, resources, run, ready)
     if not registered then
         definitions.registerBehavior('toolkit.pending-borrowed-command',{
             types={'ISQueueActionsAction'},
-            matches=function(action) return entries[action]~=nil end,
+            matches=function(action) return entries.get(action)~=nil end,
             inspect=inspect,
         })
         registered=true
     end
     local function start(player)
         local action=queue.current
-        if player~=actor or not action or action~=queue.queue[1] or entries[action]~=entry
+        if player~=actor or not action or action~=queue.queue[1]
             or not action._isAddingActions or action.addActionsFunction~=entry.start then return end
-        entries[action]=nil
+        if not entries.remove(action,entry) then return end
         local token=action.toolkitQueueOperation
         if not action.action or type(token)~='table' or token.toolkitCancelled or not matches(entry,action)
             or operations.performNativeContinuation~=expand or ISTimedActionQueue.queues[actor]~=queue then return end
@@ -83,7 +87,7 @@ function Pending.enqueue(queue, fields, eligible, resources, run, ready)
     entry.start=start
     operations.run(function()
         local action=operations.command(actor,start,{}, {fields=fields})
-        entries[action]=entry
+        entries.bind(action,entry)
         ISTimedActionQueue.add(action)
     end)
     return true

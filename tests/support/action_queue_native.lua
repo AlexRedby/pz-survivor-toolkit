@@ -40,6 +40,7 @@ require = function(module)
     end
     if module == 'PZSurvivorToolkit/InventoryClasses' then return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. module .. '.lua') end
     if module == 'PZSurvivorToolkit/SourceProof' then return assert(loadfile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'))() end
+    if module == 'PZSurvivorToolkit/ActionQueueRowLink' then return project('ActionQueueRowLink') end
     if module == 'PZSurvivorToolkit/ActionQueueToolPreparation' then
         toolPreparation=toolPreparation or project('ActionQueueToolPreparation')
         return toolPreparation

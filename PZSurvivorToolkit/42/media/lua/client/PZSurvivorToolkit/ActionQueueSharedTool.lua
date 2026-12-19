@@ -6,40 +6,9 @@ local inRoot = Preparation.inRoot
 local Shared = {}
 local Toolkit = PZSurvivorToolkit
 
--- Kahlua keeps weak-table keys and values alive. Put each link on its
--- own row so retiring the queue releases the loan and its native objects.
--- A table field also keeps private functions off native action instances.
-local slot, nonce = {}, {}
-local filename, raw, equal, call = getFilenameOfClosure, rawget, rawequal, pcall
-local function bind(row, link)
-    local ticket = {}
-    ticket[slot] = function(key, candidate, proof)
-        if equal(key, nonce) and equal(candidate, row) and equal(proof, ticket) then return link end
-    end
-    link.ticket, link.seal = ticket, ticket[slot]
-    row[slot] = ticket
-end
-
--- Repeat only identity checks after reentrant source/inventory lookups.
-local function attachedLink(row, link)
-    local ticket = link.ticket
-    return equal(raw(row, slot), ticket) and getmetatable(ticket) == nil and equal(raw(ticket, slot), link.seal)
-end
-
-local function linked(row)
-    local ticket = type(row) == 'table' and raw(row, slot)
-    if type(ticket) ~= 'table' or getmetatable(ticket) ~= nil then return end
-    local seal = raw(ticket, slot)
-    -- Proof.closure memoizes its argument. A seal captures a live row, so
-    -- check its source without adding it to that long-lived cache.
-    if type(seal) ~= 'function' or type(filename) ~= 'function' or filename ~= getFilenameOfClosure then return end
-    local ok, path = call(filename, seal)
-    if not ok or type(path) ~= 'string' or path:match('([^/\\]+)$') ~= 'ActionQueueSharedTool.lua'
-        or filename ~= getFilenameOfClosure or not equal(raw(row, slot), ticket)
-        or getmetatable(ticket) ~= nil or not equal(raw(ticket, slot), seal) then return end
-    local valid, link = call(seal, nonce, row, ticket)
-    if valid and type(link) == 'table' then return link end
-end
+local RowLink = require 'PZSurvivorToolkit/ActionQueueRowLink'
+local links = RowLink.new()
+local bind, linked, attachedLink = links.bind, links.get, links.attached
 
 function Shared.trackReturn(episode, cleanup)
     if not Toolkit.ActionQueueRazorProducer.owns(episode) then return end
@@ -58,9 +27,8 @@ function Shared.interrupted(queue, body)
     if not cleanup or queue.current ~= body or queue.queue[1] ~= body
         or cleanup.action or cleanup.started or cleanup.character ~= body.character then return end
     local index = queue:indexOf(cleanup)
-    if index and index > 1 and queue.queue[index] == cleanup and attachedLink(body, link) then
+    if index and index > 1 and queue.queue[index] == cleanup and links.remove(body, link) then
         table.remove(queue.queue, index)
-        body[slot] = nil
     end
 end
 

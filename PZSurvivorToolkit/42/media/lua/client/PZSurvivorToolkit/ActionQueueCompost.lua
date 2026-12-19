@@ -1,7 +1,14 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Collect = require 'PZSurvivorToolkit/CompostCollection'
-local tracked = setmetatable({}, {__mode='kv'})
+local RowLink = require 'PZSurvivorToolkit/ActionQueueRowLink'
+local links = RowLink.new()
+
+local function tracked(row)
+    local link = links.get(row)
+    return link and link.operation
+end
+
 local function byId(container, id)
     return container and container:getItemById(id)
 end
@@ -13,7 +20,7 @@ end
 
 local function collected(actor, args)
     local queue = actor and ISTimedActionQueue.queues[actor]
-    local t = queue and tracked[queue.current]
+    local t = queue and tracked(queue.current)
     if t and t.paid and (queue.current == t.body or queue.current == t.command)
         and t.actor == actor and t.input == args.input and type(args.output) == 'number'
         and args.output ~= t.input and not t.output and (queue.toolkitOperationGeneration or 0) == t.generation then
@@ -71,7 +78,7 @@ local function install()
     if not Proof.closure(original,'ISWorldObjectContextMenu.lua') or not Proof.closure(equip,'ISWorldObjectContextMenu.lua')
         or not Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true) then return end
     local function started(action)
-        local t = tracked[action]
+        local t = tracked(action)
         if t and action == t.equip then
             t.previous, t.secondary = t.actor:getPrimaryHandItem(), t.actor:getSecondaryHandItem()
             t.both = t.previous ~= nil and t.previous == t.secondary
@@ -79,7 +86,7 @@ local function install()
         end
     end
     local function begin(action, phase)
-        local t = tracked[action]
+        local t = tracked(action)
         if not t or action ~= t.pickup or phase ~= 'perform' or not sameQueue(t)
             or action.srcContainer ~= t.source or action.destContainer ~= t.root or not policy.matchesNative(action) then return false end
         local group = action.queueList and #action.queueList == 1 and action.queueList[1]
@@ -93,7 +100,7 @@ local function install()
         return t.payment ~= nil
     end
     local function finish(action, phase, succeeded)
-        local t = tracked[action]
+        local t = tracked(action)
         if not t or action ~= t.pickup or phase ~= 'perform' or not t.payment then return end
         t.paid = succeeded and byId(t.root,t.input) ~= nil and not byId(t.source,t.input)
             and Toolkit.ActionQueueSettlement.confirmEffect(t.payment,true)
@@ -134,7 +141,7 @@ local function install()
                 queue=q, generation=q.toolkitOperationGeneration or 0, pickup=pickup, equip=e, body=body}
             local command = ops.command(actor,function() restore(t) end,{}, {ready=function() return ready(t) end})
             t.command = command
-            tracked[pickup], tracked[e], tracked[body], tracked[command] = t,t,t,t
+            for _, row in ipairs({pickup, e, body, command}) do links.bind(row, {operation=t}) end
             ISTimedActionQueue.add(body)
             ISTimedActionQueue.add(command)
         end)
