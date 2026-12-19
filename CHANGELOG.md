@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.172
+
+- CleanUI repairs now use Toolkit’s shared item checks when picking up the damaged item and confirming the repair. Waiting commands still require the original item and material in their selected containers.
+
 ### 0.2.171
 
 - Reloading and attachment changes now share the same checks for the selected weapon, its parts and their carried containers. Ammo handling and attachment effects remain with the game.

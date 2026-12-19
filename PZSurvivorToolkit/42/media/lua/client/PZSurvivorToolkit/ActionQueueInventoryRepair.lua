@@ -6,7 +6,8 @@ local Pending = require 'PZSurvivorToolkit/ActionQueuePendingCommands'
 local Floor = require 'PZSurvivorToolkit/ActionQueueFloorReturn'
 local Placement = require 'PZSurvivorToolkit/FloorRepairPlacement'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local fromSource, sameSelection = Preparation.fromSource, Preparation.sameSelection
+local fromSource, matches, inRoot = Preparation.fromSource, Preparation.matches, Preparation.inRoot
+local sameSelection = Preparation.sameSelection
 local Repair = {}
 local installed
 local menuFile = 'ISInventoryPaneContextMenu.lua'
@@ -25,14 +26,14 @@ local function costs(fixing, fixer)
 end
 
 local function totals(root, target)
-    local result = {}
+    local result, targetID = {}, target.selected.id
     for kind in pairs(target.costs) do result[kind] = 0 end
     -- FixingManager.useFixer scans direct inventory again at completion.
     local items = root:getItems()
     for i=0,items:size()-1 do
         local item = items:get(i)
         local kind = item:getFullType()
-        if item:getID() ~= target.id and result[kind] ~= nil then
+        if item:getID() ~= targetID and result[kind] ~= nil then
             local amount = instanceof(item,'DrainableComboItem') and item:getCurrentUses() or 1
             result[kind] = result[kind] + amount
         end
@@ -40,19 +41,15 @@ local function totals(root, target)
     return result
 end
 
-local function sameTarget(item, target)
-    return sameSelection(item, target)
-        and (isClient() or item == target.object)
-end
-
 local function bindingFor(callback, current, class, target, fixedStorage)
+    local selected = target.selected
     local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods}
     binding.worldSource = function(source, actor)
-        if source == target.source then return fixedStorage(source, actor) end
+        if source == selected.source then return fixedStorage(source, actor) end
     end
     binding.floorTarget = function(action)
-        local source = target.source
-        return action.Type == 'ISInventoryTransferAction' and action.item == target.object
+        local source = selected.source
+        return action.Type == 'ISInventoryTransferAction' and action.item == selected.item
             and source and action.srcContainer == source and source:getType() == 'floor'
     end
     binding.floorPickup = function(action, handle)
@@ -71,25 +68,25 @@ local function bindingFor(callback, current, class, target, fixedStorage)
         end
         local item = action.item
         if action.Type ~= 'ISInventoryTransferAction' or not item then return false end
-        return target.sources[action.srcContainer] and (sameTarget(item,target) or target.inputs[item])
+        return target.sources[action.srcContainer] and (matches(item,selected) or target.inputs[item])
             and 'gear' or false
     end
     binding.matchesBody = function(action)
-        return sameTarget(action.item,target) and action.fixing == target.fixing and action.fixer == target.fixer
+        return matches(action.item,selected) and action.fixing == target.fixing and action.fixer == target.fixer
             and action.fixingNum == target.fixingNum and action.fixerNum == target.fixerNum
     end
     binding.observeStarted = function(action)
         local root = action.character:getInventory()
-        local item = root:getItemById(target.id)
-        if not sameTarget(item,target) or item:getContainer() ~= root or not binding.matchesBody(action) then return end
+        local item = inRoot(root,selected)
+        if not item or not binding.matchesBody(action) then return end
         local amounts = totals(root,target)
         for kind, amount in pairs(target.costs) do if amounts[kind] < amount then return end end
         return {root=root,condition=item:getCondition(),repairs=item:getHaveBeenRepaired(),amounts=amounts}
     end
     binding.paid = function(action, _, snapshot)
         if not binding.matchesBody(action) or action.character:getInventory() ~= snapshot.root then return false end
-        local item = snapshot.root:getItemById(target.id)
-        if not sameTarget(item,target) or item:getContainer() ~= snapshot.root then return false end
+        local item = inRoot(snapshot.root,selected)
+        if not item then return false end
         local condition, repairs = item:getCondition(), item:getHaveBeenRepaired()
         local succeeded = condition > snapshot.condition and repairs == snapshot.repairs + 1
         local failed = repairs == snapshot.repairs and condition == math.max(0,snapshot.condition - 1)
@@ -109,8 +106,10 @@ local function bindingFor(callback, current, class, target, fixedStorage)
     return binding
 end
 
-local function carried(actor, root, item, saved, policy)
-    local source=saved.source
+-- The pending menu still passes the original objects to CleanUI. Only
+-- the native repair can resolve a replacement from the Host inventory.
+local function carried(actor, root, saved, policy)
+    local item,source=saved.item,saved.source
     return source and sameSelection(item,saved) and item:getContainer()==source and source:getItemById(saved.id)==item
         and not actor:isEquipped(item) and not item:getWorldItem()
         and (source==root or policy.isCarriedContainer(source,actor))
@@ -119,7 +118,8 @@ end
 local function deferRepair(actor, target, binding, scrap, helper, player)
     local queue=Pending.waitingQueue(actor)
     if not queue or target.fixing:getGlobalItem() or target.required:size()~=1 then return false end
-    local item,root=target.object,actor:getInventory()
+    local selected=target.selected
+    local item,root=selected.item,actor:getInventory()
     local donor=target.required:get(0)
     if not donor or donor==item or not instanceof(donor,'DrainableComboItem') then return false end
     local policy=Toolkit.ActionQueuePolicy
@@ -130,14 +130,14 @@ local function deferRepair(actor, target, binding, scrap, helper, player)
     local function eligible()
         return binding.current() and Toolkit.ActionQueuePolicy==policy
             and item:getCondition()<item:getConditionMax() and donor:getCurrentUses()>dose
-            and carried(actor,root,item,target,policy) and carried(actor,root,donor,supply,policy)
+            and carried(actor,root,selected,policy) and carried(actor,root,supply,policy)
     end
     local function resources()
         -- FixingManager chooses the root donor by full type at completion.
-        local contract={knownInputs=true,items={[target.id]=true,[id]=true},itemTypes={[target.kind]=true,[kind]=true},
+        local contract={knownInputs=true,items={[selected.id]=true,[id]=true},itemTypes={[selected.kind]=true,[kind]=true},
             targets={},dynamicInputs=target.costs,deferred=true,cancelWaiting=true,waitingOrder=true}
-        policy.addContainerResources(contract,target.source)
-        if supply.source~=target.source then policy.addContainerResources(contract,supply.source) end
+        policy.addContainerResources(contract,selected.source)
+        if supply.source~=selected.source then policy.addContainerResources(contract,supply.source) end
         return contract
     end
     local function recipeMatches()
@@ -212,9 +212,8 @@ function Repair.install()
             if value and amounts[value:getFullType()] then collect(value) end
         end
         if not hasSource then return end
-        return {object=item,id=item:getID(),kind=item:getFullType(),fixing=fixing,fixer=fixer,
-            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs,
-            source=item:getContainer(),required=required}
+        return {object=item,selected=fromSource(item),fixing=fixing,fixer=fixer,
+            fixingNum=fixingNum,fixerNum=fixerNum,costs=amounts,sources=sources,inputs=inputs,required=required}
     end
     wrapper = function(item, player, fixingNum, fixerNum, vehiclePart, ...)
         local actor = getSpecificPlayer(player)

@@ -25,10 +25,10 @@ local function fixture(client)
   end})
  local e,t=f.env,f.env.PZSurvivorToolkit
  -- Explicit Java object API doubles. The fixing catalog selects ordinary
- -- clothing and glue; the assertions cover queue admission, not recipe data.
+ -- clothing and glue used by the real queue and restoration callbacks.
  local target=f.garment(4101,f.source)
  target.condition=10;target.getCondition=function(self)return self.condition end
- target.getConditionMax=function()return 100 end;target.getHaveBeenRepaired=function()return 0 end
+ target.getConditionMax=function()return 100 end;target.getHaveBeenRepaired=function(self)return self.repairs or 0 end
  local glue=f.tool(4102,'Base.Glue',f.source);glue.class='DrainableComboItem';glue.uses=5
  glue.getCurrentUses=function(self)return self.uses end
  local fixer={getFixerName=function()return 'Base.Glue'end,getNumberOfUse=function()return 1 end}
@@ -86,11 +86,34 @@ local function reachCommand(f,pending,head,tail)
  assert(pending.action.forced and not pending._isAddingActions,'command did not close its real expansion')
 end
 
+-- Target and glue may travel in one merged transfer or separately.
+local function transferInputs(f,client,destination)
+ local q=f.queue
+ local started
+ for _=1,2 do
+  local transfer=assert(q.current,'repair lost its queued transfers')
+  assert(transfer.Type=='ISInventoryTransferAction' and transfer.destContainer==destination,
+   'unexpected transfer during repair or return: '..tostring(transfer.Type))
+  if transfer~=started then
+   f.advance(1000)
+   assert(not transfer:waitToStart())
+   f.start(transfer)
+   started=transfer
+  end
+  if client then f.deliver(transfer)end
+  f.phase(transfer,'perform')
+  if not client then f.phase(transfer,'complete')end
+  -- A merged transfer retains its Java executor for the next transfer.
+  if #transfer.queueList==0 then f.remove(transfer);q:tick()end
+  if not q.current or q.current.Type~='ISInventoryTransferAction' then break end
+ end
+end
+
 -- A valid expansion invokes the actual CleanUI producer exactly at the head,
 -- ahead of the independent reader, without performing its native repair.
 for _,client in ipairs({false,true})do
- local f,pending,head,tail,target,glue=fixture(client)
- local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
+ local f,pending,head,tail,target,glue,fixing=fixture(client)
+ local e,t,q,root=f.env,f.env.PZSurvivorToolkit,f.queue,f.inventory
  reachCommand(f,pending,head,tail)
  local targetPickup,donorPickup,body
  for _,action in ipairs(q.queue)do
@@ -106,6 +129,65 @@ for _,client in ipairs({false,true})do
  local count=#q.queue
  pending.addActionsFunction(f.player)
  assert(#q.queue==count,'used pending producer replayed its native expansion')
+
+ f.dispatch(pending,'perform')
+ transferInputs(f,client,root)
+ assert(q.current==body and target:getContainer()==root and glue:getContainer()==root,
+  'repair body did not follow its actual pickups')
+ local contains=root.contains
+ root.contains=function(self,item)
+  if type(item)=='string'then return item==glue:getFullType() and glue:getContainer()==self end
+  return contains(self,item)
+ end
+ assert(body:isValid())
+ local fixCalled
+ e.FixingManager.fixItem=function(item,actor,recipe,fixer)
+  assert(not fixCalled and item==target and actor==f.player and recipe==fixing and fixer==body.fixer)
+  fixCalled=true
+  item.condition,item.repairs=20,1
+ end
+ f.start(body)
+ if client then
+  body.toolkitNativeTransaction,body.toolkitNativeKind=110,body.Type
+  f.acknowledge(body,'started')
+  assert(body:complete())
+ end
+ f.dispatch(body,'perform')
+ local cleanup=assert(q.current)
+ assert(fixCalled and cleanup.Type=='ISQueueActionsAction' and cleanup~=pending and q.queue[#q.queue]==tail,
+  'native repair did not advance to its restoration before the independent reader')
+ assert(cleanup:waitToStart(),'restoration omitted its initial wait')
+ if client then
+  glue.uses=4
+  assert(cleanup:waitToStart(),'a visible Host repair released restoration before the terminal receipt')
+  glue.uses=5
+  f.acknowledge(body,'completed')
+ end
+ assert(cleanup:waitToStart(),'an improved target without a glue debit released restoration')
+ target.condition,target.repairs,glue.uses=10,0,4
+ assert(cleanup:waitToStart(),'a glue debit without a repair result released restoration')
+
+ root:DoRemoveItem(target)
+ local replica=f.garment(target:getID(),f.source)
+ replica.condition,replica.repairs=20,1
+ replica.getCondition,replica.getHaveBeenRepaired=target.getCondition,target.getHaveBeenRepaired
+ assert(cleanup:waitToStart(),'a repaired item outside the original inventory released restoration')
+ f.source:DoRemoveItem(replica)
+ root:AddItem(replica)
+ if not client then
+  assert(cleanup:waitToStart(),'a different SP object with the same item ID and type released restoration')
+  root:DoRemoveItem(replica)
+  root:AddItem(target)
+  target.condition,target.repairs=20,1
+ end
+ assert(not cleanup:waitToStart(),'the exact debit and matching repaired item did not release restoration')
+ f.start(cleanup)
+ cleanup:update()
+ f.dispatch(cleanup,'perform')
+ transferInputs(f,client,f.source)
+ local repaired=client and replica or target
+ assert(q.current==tail and f.source:getItemById(target:getID())==repaired
+  and glue:getContainer()==f.source and glue.uses==4,'repair did not return the exact surviving inputs before the reader')
 end
 
 -- The recipe is queried at admission and again by the real CleanUI menu.
@@ -134,11 +216,21 @@ end
 -- Both the early eligibility lease and the final native recipe selection are
 -- rechecked at the real start. Empty expansion completes without clearing tail.
 for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','donor-reselected',
- 'donor-id','depleted-during-selection','command-changed'})do
- local f,pending,head,tail,target,glue,fixing,recipes=fixture()
+ 'donor-id','target-replaced','donor-replaced','depleted-during-selection','command-changed'})do
+ local replaced=change=='target-replaced' or change=='donor-replaced'
+ local f,pending,head,tail,target,glue,fixing,recipes=fixture(replaced)
  local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
  assert(t.ActionQueue.move(q,pending,tail))
- if change=='donor-depleted'then glue.uses=1
+ if replaced then
+  -- A stale Host handle can still name the bag, but the menu would pass
+  -- that old handle to CleanUI even after the bag has received a replica.
+  local old=change=='target-replaced' and target or glue
+  f.source:DoRemoveItem(old)
+  old.getContainer=function()return f.source end
+  local replica=f.tool(old:getID(),old:getFullType(),f.source)
+  replica.class=old.class
+  assert(f.source:getItemById(old:getID())==replica)
+ elseif change=='donor-depleted'then glue.uses=1
  elseif change=='target-repaired'then target.condition=100
  elseif change=='donor-id'then
   -- The old inventory index still resolves the same object.
@@ -154,7 +246,7 @@ for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','do
   local replacement=f.tool(4199,'Base.Glue',f.source)
   fixing.getRequiredItems=function()return f.list({replacement})end
  end
- if change=='donor-depleted'or change=='target-repaired'or change=='donor-id'then
+ if replaced or change=='donor-depleted'or change=='target-repaired'or change=='donor-id'then
   assert(t.ActionQueuePolicy.inspect(pending)==nil,'invalid eligibility retained a pending resource contract: '..change)
   assert(not t.ActionQueuePolicy.evaluateMove(q,pending,tail,true).allowed,'invalid pending entry gained a move permission: '..change)
  end
@@ -181,4 +273,4 @@ do
  assert(q.queue[#q.queue]==copied and q.queue[1]==head,'refused edit mutated the real queue')
 end
 if TestCoverage then TestCoverage('source-contract','passed')end
-print('PASS deferred inventory repair: reviewed CleanUI install, actual pending move/cancel/start, invalid-input recheck, independent tail and private-entry authority')
+print('PASS deferred inventory repair: reviewed CleanUI install, actual pending move/cancel/start, paid restoration in SP and Host, invalid-input recheck, independent tail and private-entry authority')
