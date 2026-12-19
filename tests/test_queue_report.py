@@ -50,6 +50,30 @@ class ViewportEvidenceTests(unittest.TestCase):
             (root / 'execution.json').unlink()
             self.assertTrue(report.window_size_evidence(root, selection)['issues'], 'missing process proof accepted')
 
+    def test_archive_free_stage_benchmark_requires_current_display_and_owned_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            current = {'suite': 'optimizer-benchmark', 'kind': 'sp', 'window_size': [1600, 900],
+                       'options': {'optimizer_enabled': False, 'stage_profile': True}}
+            legacy = dict(current, options={**current['options'], 'optimizer_archive': '/explicit/reviewed.zip'})
+            unrelated = dict(current, suite='health')
+            (root / 'execution.json').write_text(json.dumps({'processes': {'client1': {'pid': 123}}}))
+            path = root / 'client1-launch.log'
+            size = '[QUEUE_TEST] WINDOW_SIZE width=1600 height=900\n'
+            routed = '[QUEUE_TEST] WINDOW_ROUTED pid=123 glfw=456 mode=aerospace\n'
+            sha = '3b49c8639b52dcfe11daa70c3d397ea8b55c22fb09b9ede2f7b523fee3b7b525'
+            viewport = ('[QUEUE_TEST] WINDOW_VIEWPORT pid=123 glfw=456 contract=logical '
+                        f'display_sha256={sha} window=1600x900 framebuffer=3200x1800 '
+                        'display=1600x900 core=1600x900\n')
+            path.write_text(size + routed + viewport)
+            self.assertFalse(report.window_size_evidence(root, current)['issues'])
+            self.assertTrue(report.window_size_evidence(root, legacy)['issues'])
+            path.write_text(size + routed + viewport.replace('glfw=456', 'glfw=789'))
+            self.assertTrue(report.window_size_evidence(root, current)['issues'])
+            path.write_text(size)
+            self.assertTrue(report.window_size_evidence(root, current)['issues'])
+            self.assertFalse(report.window_size_evidence(root, unrelated)['issues'])
+
     def test_only_explicit_native_benchmark_accepts_exact_native_logical_contract(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

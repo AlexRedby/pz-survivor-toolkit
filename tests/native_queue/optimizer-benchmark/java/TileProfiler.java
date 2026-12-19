@@ -20,6 +20,7 @@ import jdk.jfr.Name;
 import jdk.jfr.StackTrace;
 import jdk.jfr.Timespan;
 import me.zed_0xff.zombie_buddy.Accessor;
+import net.alexredby.drivingperf.StageProfiler.InputProfile;
 import me.zed_0xff.zombie_buddy.Loader;
 import net.bytebuddy.jar.asm.*;
 
@@ -30,10 +31,11 @@ public final class TileProfiler {
     private static final String OWNER="net/alexredby/drivingperf/TileProfiler";
     private static final int CAPACITY=120000, GROUPS=15;
     static final String[] NAMES={"tiles_internal","perform","schedule","bake","precount","composite","chunk","moving","translucent","terrain","items","characters","lighting","other_world","preparation"};
-    private static final String MANAGER_RESOURCE="f94aa259d6a371f4fd22f3e86e48aac47b4c823b0a13ebcccdbb9fa69671c7aa";
+    private static final String MANAGER_RESOURCE_4221="f94aa259d6a371f4fd22f3e86e48aac47b4c823b0a13ebcccdbb9fa69671c7aa";
+    private static final String MANAGER_RESOURCE_4223="2da4ff72a539f8d6825de5e29c530c6ae76081d598d8d8f8d0f987f8cb819009";
     private static final String MANAGER_BOUNDARY="8cea7e8c0da23347495a2bac404491ca54a386d9897a8f98545302535c512cb9";
-    private static final Map<String,Integer> NATIVE_TARGETS, OFFICIAL_TARGETS;
-    private static final Map<String,String> NATIVE_PINS, OFFICIAL_PINS;
+    private static final Map<String,Integer> NATIVE_TARGETS, OFFICIAL_TARGETS, NATIVE_4223_TARGETS;
+    private static final Map<String,String> NATIVE_PINS, OFFICIAL_PINS, NATIVE_4223_PINS;
     static {
         Map<String,Integer> nt=new LinkedHashMap<>(), ot=new LinkedHashMap<>();
         Map<String,String> np=new LinkedHashMap<>(), op=new LinkedHashMap<>();
@@ -73,6 +75,29 @@ public final class TileProfiler {
         }
         NATIVE_TARGETS=Collections.unmodifiableMap(nt); OFFICIAL_TARGETS=Collections.unmodifiableMap(ot);
         NATIVE_PINS=Collections.unmodifiableMap(np); OFFICIAL_PINS=Collections.unmodifiableMap(op);
+
+        Map<String,Integer> currentTargets=new LinkedHashMap<>(nt);
+        Map<String,String> currentPins=new LinkedHashMap<>(np);
+        // Build 42.23 dropped PerPlayerRender from these render boundaries.
+        for (String legacy:nt.keySet()) {
+            if (legacy.contains("Lzombie/iso/IsoCell$PerPlayerRender;")) {
+                currentTargets.remove(legacy);
+                currentPins.remove(legacy);
+            }
+        }
+        currentTargets.put("performRenderTiles(IJ)V",1);
+        currentTargets.put("renderOneChunk(Lzombie/iso/IsoChunk;IJLzombie/core/opengl/Shader;Lzombie/core/opengl/Shader;)V",6);
+        currentPins.putAll(Map.of(
+            "renderTilesInternal(I)V","f49e2eb84a5fd428aad7cc6c9cd3b1c03e3f19e4f3a73d983e5e2a3e9617e736",
+            "performRenderTiles(IJ)V","e92dea2afa0211c16cb4ed28b7ad859630470e2306ae52606eebfc04b69b6f7c",
+            "renderOneChunk(Lzombie/iso/IsoChunk;IJLzombie/core/opengl/Shader;Lzombie/core/opengl/Shader;)V",
+                "891f76369d33d0b4b4fadbc64c2c04d5604f0cc67e33a3b38adff6e27a3c0f5e",
+            "renderWater(I)V","a650c65f83f610f2a80fedfcbb538b5b23db229e80fbeb9dee6be9737f2f59e5",
+            "renderWaterShore(I)V","244c08cbc5e462a628212453c4f0b5177222358c69a71c94ec4bdb35c3aba303",
+            "renderRainSplashes(II)V","63baa61bd6ac67315a80f39743c40dff6925347a45b933732e65c78ae46abad6",
+            "updateChunkLighting(I)V","28c113607c307c0191441a0f821b1e6db473eaa944e4484a0380d6bab4fc4644"));
+        NATIVE_4223_TARGETS=Collections.unmodifiableMap(currentTargets);
+        NATIVE_4223_PINS=Collections.unmodifiableMap(currentPins);
     }
     private static volatile boolean enabled, cellWoven, managerWoven;
     private static Thread owner;
@@ -81,7 +106,7 @@ public final class TileProfiler {
     private static TileFrameEvent event;
     private static Instrumentation instrumentation;
     private static ClassFileTransformer transformer;
-    private static String selectedProfile;
+    private static InputProfile selectedProfile;
     private static volatile String problem;
     private static boolean frameOpen, finished;
     private static int completed;
@@ -89,16 +114,14 @@ public final class TileProfiler {
     private static boolean owns() { return enabled && Thread.currentThread()==owner; }
     private static void fail(String reason) { if (problem==null) problem=reason; }
 
-    static void start(Thread ownerThread) throws Exception {
+    static void start(Thread ownerThread,InputProfile profile) throws Exception {
         if (ownerThread==null || ownerThread!=Thread.currentThread())
             throw new IllegalStateException("Tile profile requires the stage owner thread");
         if (owner!=null) throw new IllegalStateException("One tile profile per JVM");
-        StageProfiler.DetailHooks.requireNativeInput();
-        String resource=resourceDigest(CELL);
-        selectedProfile=resource.equals(StageProfiler.DetailHooks.NATIVE) ? "native"
-                : resource.equals(StageProfiler.DetailHooks.OFFICIAL) ? "official" : null;
-        if (selectedProfile==null || !MANAGER_RESOURCE.equals(resourceDigest(MANAGER)))
-            throw new IllegalStateException("Unsupported tile profile source resources");
+        String managerDigest=profile==InputProfile.NATIVE_4223 ? MANAGER_RESOURCE_4223 : MANAGER_RESOURCE_4221;
+        if (!managerDigest.equals(resourceDigest(MANAGER)))
+            throw new IllegalStateException("Unsupported tile profile source "+MANAGER);
+        selectedProfile=profile;
         owner=ownerThread; timer=new StageProfiler.Timer(GROUPS); rows=new Rows(); event=new TileFrameEvent();
         try { install(); enabled=true; } catch (Exception | Error failure) { abort(); throw failure; }
     }
@@ -136,7 +159,7 @@ public final class TileProfiler {
         timer.exit(token,System.nanoTime());
     }
     static String diagnostic() { return problem!=null ? problem : timer==null ? null : timer.error; }
-    static String profile() { return selectedProfile==null ? "unknown" : selectedProfile; }
+    static String profile() { return selectedProfile==null ? "unknown" : selectedProfile.label; }
     static void finish(Path cache) throws Exception {
         if (owner==null || finished) return;
         if (Thread.currentThread()!=owner) throw new IllegalStateException("Tile profile finish requires owner thread");
@@ -212,25 +235,27 @@ public final class TileProfiler {
     private static String boundaryDigest(byte[] bytes,String key) throws Exception {
         int split=key.indexOf('('); return digest(boundary(bytes,key.substring(0,split),key.substring(split)));
     }
-    static byte[] weave(byte[] bytes) { return weave(bytes,null); }
-    static byte[] weave(byte[] bytes,String requiredProfile) {
+    static byte[] weave(byte[] bytes,InputProfile profile) {
         try {
-            if (bytes==null) return null;
+            if (bytes==null || profile==null) return null;
             String owner=new ClassReader(bytes).getClassName();
             if (MANAGER.equals(owner)) {
-                if (requiredProfile!=null && !requiredProfile.equals("native") && !requiredProfile.equals("official")) return null;
                 return MANAGER_BOUNDARY.equals(boundaryDigest(bytes,"endFrame()V"))
                         ? weaveMethods(bytes,Map.of("endFrame()V",5)) : null;
             }
             if (!CELL.equals(owner)) return null;
-            String root=boundaryDigest(bytes,"renderTilesInternal(I)V");
-            String flavor=root.equals(NATIVE_PINS.get("renderTilesInternal(I)V")) ? "native"
-                    : root.equals(OFFICIAL_PINS.get("renderTilesInternal(I)V")) ? "official" : null;
-            if (flavor==null || requiredProfile!=null && !flavor.equals(requiredProfile)) return null;
-            Map<String,String> pins=flavor.equals("native") ? NATIVE_PINS : OFFICIAL_PINS;
-            Map<String,Integer> targets=flavor.equals("native") ? NATIVE_TARGETS : OFFICIAL_TARGETS;
+            Map<String,String> pins=switch (profile) {
+                case NATIVE_4221 -> NATIVE_PINS;
+                case OFFICIAL_4221 -> OFFICIAL_PINS;
+                case NATIVE_4223 -> NATIVE_4223_PINS;
+            };
+            Map<String,Integer> targets=switch (profile) {
+                case NATIVE_4221 -> NATIVE_TARGETS;
+                case OFFICIAL_4221 -> OFFICIAL_TARGETS;
+                case NATIVE_4223 -> NATIVE_4223_TARGETS;
+            };
             for (var pin:pins.entrySet()) if (!pin.getValue().equals(boundaryDigest(bytes,pin.getKey()))) return null;
-            if (flavor.equals("native")) {
+            if (profile!=InputProfile.OFFICIAL_4221) {
                 boolean[] extra={false};
                 new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
                     @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions) {
