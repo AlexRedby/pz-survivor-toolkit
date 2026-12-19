@@ -54,6 +54,21 @@ class HostDrivingTests(unittest.TestCase):
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
         self.assertEqual(self.verify()['issues'],[])
+    def test_slow_cycle_retains_speed_dip_and_separates_time_outside_frame(self):
+        rows = [dict(channel='game_interval', phase='2', start_ns='1000000', end_ns='9000000'),
+                dict(channel='game', phase='2', start_ns='3000000', end_ns='9000000',
+                     cpu_start_ns='4000000', cpu_end_ns='5000000', speed_kmh='22.5')]
+        longest = adapter._cycle_costs(rows)['longest'][0]
+        self.assertEqual((longest['speed_kmh'], longest['interval_ms'], longest['before_frame_ms'],
+                          longest['frame_cpu_ms'], longest['frame_wall_minus_cpu_ms']), (22.5, 8, 2, 1, 5))
+        rows[1].update(cpu_start_ns='-1', cpu_end_ns='-1')
+        unknown = adapter._cycle_costs(rows)
+        self.assertEqual(unknown['cpu_cycles'], 0)
+        self.assertIsNone(unknown['longest'][0]['frame_wall_minus_cpu_ms'])
+        rows[0]['end_ns'] = '9000010'
+        with self.assertRaisesRegex(ValueError, 'discontinuous'):
+            adapter._cycle_costs(rows)
+
     def seed_logs(self):
         token='a'*32
         witness='token='+token+' sql=42 x=10589 y=10648 z=0 angle=3.1415927410125732 state='+'b'*64

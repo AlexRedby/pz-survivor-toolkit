@@ -226,6 +226,46 @@ def _seed(selection):
     paths += [template / 'world.json']
     return seed, expected, paths
 
+def _cycle_costs(rows):
+    """Match interval ends to frameStep. Time between calls has no CPU observation."""
+    games = {}
+    intervals = []
+    for row in rows:
+        if row['phase'] != '2':
+            continue
+        if row['channel'] == 'game':
+            end = int(row['end_ns'])
+            if end in games:
+                raise ValueError('duplicate frameStep end')
+            games[end] = row
+        elif row['channel'] == 'game_interval':
+            intervals.append((int(row['start_ns']), int(row['end_ns'])))
+    if not intervals or len(games) != len(intervals):
+        raise ValueError('unpaired driving intervals')
+    previous = None
+    costs = []
+    for start, end in intervals:
+        if end not in games or (previous is not None and previous != start):
+            raise ValueError('discontinuous driving intervals')
+        game = games[end]
+        before = int(game['start_ns'])
+        cpu_start, cpu_end = int(game['cpu_start_ns']), int(game['cpu_end_ns'])
+        speed = float(game['speed_kmh'])
+        if not start <= before < end or not math.isfinite(speed):
+            raise ValueError('invalid driving interval')
+        cpu = None
+        if (cpu_start, cpu_end) != (-1, -1):
+            if cpu_start < 0 or cpu_end < cpu_start:
+                raise ValueError('invalid frameStep CPU time')
+            cpu = (cpu_end - cpu_start) / 1e6
+        costs.append(dict(end_ns=end, speed_kmh=speed, interval_ms=(end - start) / 1e6,
+                          before_frame_ms=(before - start) / 1e6, frame_cpu_ms=cpu,
+                          frame_wall_minus_cpu_ms=None if cpu is None else (end - before) / 1e6 - cpu))
+        previous = end
+    return dict(cycles=len(costs), cpu_cycles=sum(c['frame_cpu_ms'] is not None for c in costs),
+                longest=sorted(costs, key=lambda c: -c['interval_ms'])[:10])
+
+
 def _capture_files(cache, side, log, rows, issues):
     """Check that the stages and flight recording survived the stop on this JVM."""
     path = cache / f'host-drive-{side}.jfr'
@@ -592,6 +632,11 @@ def verify(root, selection, catalog):
                 stats[channel] = dict(p50_ms=ordered[len(ordered)//2], p99_ms=ordered[min(len(ordered)-1,int(len(ordered)*.99))], max_ms=max(ordered))
         evidence['timing'][side] = dict(path=str(path), channels=stats, clock_anchors=anchors)
         evidence['timing'][side].update(_capture_files(path.parent, side, log, rows, issues))
+        if side == 'client':
+            try:
+                evidence['timing'][side]['cycle_costs'] = _cycle_costs(rows)
+            except (KeyError, TypeError, ValueError) as exc:
+                issues.append('Invalid client cycle costs: ' + str(exc))
         stages = evidence['timing'][side]['driving_stages']
         detail = selection['options'].get('render_detail') and side == 'client'
         if not detail and ({'ui_frame', 'ui_require', *TILE_PASSES} & stages.keys()):

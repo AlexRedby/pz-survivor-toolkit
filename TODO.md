@@ -3,15 +3,16 @@
 ## Host driving diagnosis
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
-- [ ] Correlate long client intervals with OS scheduling and wait states on the game thread using the Host clock anchors. Include speed dips and compare against light instrumentation before attributing elapsed gaps to Lua or rendering.
-- [ ] Separate first-time layer rendering from repeated dirty layers and translucent objects on slow cycles. Check whether identical visibility, lighting and cutaway inputs actually cause duplicate work before changing draw decisions.
+- [ ] Before a matched menu Host comparison, measure machine and both JVM loads throughout the same drive on a quiet system. Resolve remaining high-elapsed, low-CPU intervals with switch and wakeup events for the identified game thread if available. State samples alone cannot separate runnable delay from native blocking.
+- [ ] Time new versus reused client zombies under NetworkZombieSimulator.parseZombie separately from vehicle, inventory and other GameClient.update work. First check whether construction accounts for the spike on comparable arrivals with spare CPU. Preserve outfits, animation, object registration, RNG and synchronization before considering any change to the pool.
+- [ ] Before changing layer or translucent draw decisions, verify equivalent lighting, visibility, cutaways and object inputs across adjacent cycles. A recurring chunk coordinate and dirty mask alone cannot prove duplicate work.
 - [ ] Only revisit relative-path capacity with a direct resize witness and comparable memory conditions. Test an initial capacity at creation, not repeated inserts, and measure both loading and motion, including acceleration. Keep rare monitor waits separate from sustained frame pacing.
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
 ## Driving performance on 42.23.0
 
-- [ ] Before enabling the old SP stage profiler on 42.23, verify the new FBORenderCell method boundaries, including performRenderTiles(int, long) and renderOneChunk without PerPlayerRender. Qualify the other stage inputs, the method guards, timings and refusal cases against a matching native profile. The archived 42.21 overlay is not a valid input.
+- [ ] Qualify the native stage_profile in a live SP drive with a sealed current-build optimizer-benchmark seed, optimizer_enabled=false and no optimizer_archive. Require native viewport, joined stage and tile timings, and no diagnostic losses before relying on live results.
 
 - [ ] On an isolated full-pack run, check wall cutaway visibility and frame times through town with the current renderer fix. Use this build as the common baseline for subsequent loot comparisons.
 
