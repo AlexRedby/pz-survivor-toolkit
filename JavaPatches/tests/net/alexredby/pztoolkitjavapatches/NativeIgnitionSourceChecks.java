@@ -1,6 +1,5 @@
 package net.alexredby.pztoolkitjavapatches;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
@@ -17,7 +16,6 @@ import se.krka.kahlua.integration.LuaCaller;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
 import se.krka.kahlua.vm.JavaFunction;
-import se.krka.kahlua.vm.LuaClosure;
 import se.krka.kahlua.vm.KahluaThread;
 import zombie.Lua.LuaManager;
 import zombie.ZomboidFileSystem;
@@ -38,10 +36,6 @@ public final class NativeIgnitionSourceChecks {
         StringBuilder result = new StringBuilder(); char[] buffer = new char[8192];
         for (int count; (count = reader.read(buffer)) >= 0;) result.append(buffer, 0, count);
         return result.toString();
-    }
-    private static byte[] compiled(String source, String name) throws IOException {
-        LuaClosure closure = LuaCompiler.loadis(new StringReader(source), name, LuaManager.env);
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream(); closure.prototype.dump(bytes); return bytes.toByteArray();
     }
     private static Object lua(String source) throws IOException {
         return LuaManager.thread.call(LuaCompiler.loadstring(source, "native-ignition-differential", LuaManager.env), new Object[0]);
@@ -228,12 +222,13 @@ public final class NativeIgnitionSourceChecks {
         lua("require=function() ignitionScopeProbe() end");
         for (String target : NativeIgnitionSource.TARGETS) {
             String original = Files.readString(Path.of(target)), fixed = NativeIgnitionSource.transformSource(target, original), name = basename(target);
-            byte[] expected = compiled(fixed, name), ordinary = compiled(original, name);
+            byte[] expected = LuaCompilerProbe.dump(fixed, name);
+            byte[] ordinary = LuaCompilerProbe.dump(original, name);
             require(!Arrays.equals(expected, ordinary), "transformation did not alter prototype");
             var previous = NativeIgnitionSource.begin(target, true);
-            try { require(Arrays.equals(compiled(original, name), expected), "woven Reader argument not replaced"); }
+            try { require(Arrays.equals(LuaCompilerProbe.dump(original, name), expected), "woven Reader argument not replaced"); }
             finally { NativeIgnitionSource.end(previous); }
-            require(Arrays.equals(compiled(original, name), ordinary), "unscoped input changed");
+            require(Arrays.equals(LuaCompilerProbe.dump(original, name), ordinary), "unscoped input changed");
             int beforeProbes = probes.get();
             LuaManager.loaded.remove(target); LuaManager.RunLua(target, false);
             require(probes.get() == beforeProbes + 1, "native RunLua did not execute scoped require");

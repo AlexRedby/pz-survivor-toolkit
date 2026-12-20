@@ -1,6 +1,5 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.io.ByteArrayOutputStream
 import java.io.Reader
 import java.io.StringReader
 import java.nio.file.Files
@@ -21,10 +20,6 @@ object GroundSackSourceChecks {
     private val bomb = object : Reader() {
         override fun read(buffer: CharArray, offset: Int, length: Int): Int = error("foreign Reader consumed")
         override fun close(): Unit = error("borrowed Reader closed")
-    }
-    private fun compiled(source: String): ByteArray {
-        val closure = LuaCompiler.loadis(StringReader(source), NAME, LuaManager.env)
-        return ByteArrayOutputStream().apply { closure.prototype.dump(this) }.toByteArray()
     }
     private fun lua(source: String): Any? = LuaManager.thread.call(
         LuaCompiler.loadstring(source, "ground-sack-native-differential", LuaManager.env), emptyArray<Any?>(),
@@ -155,12 +150,12 @@ object GroundSackSourceChecks {
             scoped("unrelated.lua") { check(NativeIgnitionSource.compilerInput(bomb,NAME,true)===bomb) }
             check(NativeIgnitionSource.compilerInput(StringReader(original),NAME,true).readText()==fixed)
         }
-        val expected=compiled(fixed)
-        val stock=compiled(original)
+        val expected = LuaCompilerProbe.dump(fixed, NAME)
+        val stock = LuaCompilerProbe.dump(original, NAME)
         check(!expected.contentEquals(stock))
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches",GroundSackSourceChecks::class.java.classLoader)
-        scoped(target) { check(compiled(original).contentEquals(expected)) { "woven compiler Reader not replaced" } }
-        check(compiled(original).contentEquals(stock)) { "unscoped woven compiler changed" }
+        scoped(target) { check(LuaCompilerProbe.dump(original, NAME).contentEquals(expected)) { "woven compiler Reader not replaced" } }
+        check(LuaCompilerProbe.dump(original, NAME).contentEquals(stock)) { "unscoped woven compiler changed" }
         lua("require=function() end; ISBaseTimedAction={derive=function(self,name) local c={Type=name};c.__index=c;return c end}")
         LuaManager.loaded.remove(target);LuaManager.RunLua(target,false)
         check(lua("return ISShovelGround.toolkitGroundResults")==true) { "native RunLua did not mark instrumented class" }

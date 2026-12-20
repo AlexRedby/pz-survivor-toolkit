@@ -64,10 +64,6 @@ public final class CleanUIFoodAgeChecks {
         return result.toString();
     }
 
-    private static byte[] compiled(String source, String name) throws IOException {
-        return dump(LuaCompiler.loadis(new StringReader(source), name, LuaManager.env, ChunkOrigin.NONE));
-    }
-
     private static String basename(String target) { return target.substring(target.lastIndexOf('/') + 1); }
 
     private static List<String> providerPaths(Path path) {
@@ -387,8 +383,8 @@ public final class CleanUIFoodAgeChecks {
                 require(CleanUIFoodAge.transformSource(target, fixed) == fixed, "already-corrected input changed");
                 String modified = original + "\n";
                 require(CleanUIFoodAge.transformSource(target, modified) == modified, "modified source accepted");
-                byte[] originalCode = compiled(original, name);
-                byte[] expectedCode = compiled(fixed, name);
+                byte[] originalCode = LuaCompilerProbe.dump(original, name);
+                byte[] expectedCode = LuaCompilerProbe.dump(fixed, name);
                 require(!Arrays.equals(originalCode, expectedCode), "correction did not alter compiled prototype");
                 Files.writeString(localPane, original);
                 previous = CleanUIFoodAge.begin(target, true);
@@ -403,7 +399,7 @@ public final class CleanUIFoodAgeChecks {
                     require(text(CleanUIFoodAge.compilerInput(new StringReader(original), basename(otherTarget), true)).equals(original),
                         "reviewed source transformed under other target identity");
                 } finally { CleanUIFoodAge.end(previous); }
-                require(Arrays.equals(compiled(original, name), originalCode), "compiler transformed input outside native load scope");
+                require(Arrays.equals(LuaCompilerProbe.dump(original, name), originalCode), "compiler transformed input outside native load scope");
                 require(Files.readString(externalPane).equals(original), "Workshop source changed");
                 String input = "PZ_CLEANUI_SOURCE/" + target + "; sha256="
                     + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(externalPane)));
@@ -430,10 +426,10 @@ public final class CleanUIFoodAgeChecks {
             for (String resolved : providerPaths(pane)) {
                 files.activeFileMap.put(CleanUIFoodAge.TARGET.toLowerCase(Locale.ROOT), resolved);
                 String name = basename(resolved);
-                byte[] expected = compiled(original, name);
+                byte[] expected = LuaCompilerProbe.dump(original, name);
                 previous = CleanUIFoodAge.begin(CleanUIFoodAge.TARGET, true);
                 try {
-                    require(Arrays.equals(compiled(original, name), expected), "unreviewed native-label prototype changed");
+                    require(Arrays.equals(LuaCompilerProbe.dump(original, name), expected), "unreviewed native-label prototype changed");
                     require(scope().claimed, "unreviewed native-label input not claimed");
                 } finally { CleanUIFoodAge.end(previous); }
             }

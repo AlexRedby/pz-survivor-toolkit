@@ -1,6 +1,5 @@
 package net.alexredby.pztoolkitjavapatches;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
@@ -14,7 +13,6 @@ import se.krka.kahlua.converter.KahluaConverterManager;
 import se.krka.kahlua.integration.LuaCaller;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
-import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaThread;
 import zombie.Lua.LuaManager;
@@ -39,12 +37,6 @@ public final class VehicleSalvageSandboxChecks {
     }
     private static Object lua(String source) throws IOException {
         return LuaManager.thread.call(LuaCompiler.loadstring(source, "vehicle-salvage-check", LuaManager.env), new Object[0]);
-    }
-    private static byte[] compiled(String source) throws IOException {
-        ByteArrayOutputStream result = new ByteArrayOutputStream();
-        // Match LuaManager. The three-argument overload bypasses the patched entry on 42.23.
-        LuaCompiler.loadis(new StringReader(source), NAME, LuaManager.env, ChunkOrigin.NONE).prototype.dump(result);
-        return result.toByteArray();
     }
     private static void helpers(String original, String fixed) throws IOException {
         lua("VRO=nil; SandboxVars=nil\n" + fixed + "\n"
@@ -215,12 +207,14 @@ public final class VehicleSalvageSandboxChecks {
             require(VehicleSalvageSandbox.compilerInput(BOMB,NAME,true)==BOMB,"claimed scope reused");
         } finally {VehicleSalvageSandbox.end(previous);}
         readerChecks();
-        byte[] expected=compiled(fixed),ordinary=compiled(original);require(!Arrays.equals(expected,ordinary),"prototype unchanged");
+        byte[] expected = LuaCompilerProbe.dump(fixed, NAME);
+        byte[] ordinary = LuaCompilerProbe.dump(original, NAME);
+        require(!Arrays.equals(expected, ordinary), "prototype unchanged");
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches",VehicleSalvageSandboxChecks.class.getClassLoader());
         previous=VehicleSalvageSandbox.begin(TARGET,true);
-        try {require(Arrays.equals(compiled(original),expected),"woven compiler did not replace Reader");}
+        try {require(Arrays.equals(LuaCompilerProbe.dump(original, NAME),expected),"woven compiler did not replace Reader");}
         finally {VehicleSalvageSandbox.end(previous);}
-        require(Arrays.equals(compiled(original),ordinary),"unscoped prototype changed");
+        require(Arrays.equals(LuaCompilerProbe.dump(original, NAME),ordinary),"unscoped prototype changed");
         LuaManager.loaded.remove(TARGET);lua("VRO=nil;SandboxVars={VSO_EnableFullVehicleSalvaging=false,VSO_SalvageTime_Doors=120}");
         LuaManager.RunLua(TARGET,false);
         require(Boolean.TRUE.equals(lua("return VRO.IsFullVehicleSalvagingEnabled()==false and VRO.GetSalvageTime('VRO_SalvageTime_Doors',600)==120")),"real RunLua did not load corrected helper");
