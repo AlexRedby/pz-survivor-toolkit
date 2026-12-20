@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.177
+
+- Blood and graffiti cleaning now use a separate module to check the selected tool, cleaning fluid and target. Queued cleaning still skips replaced graffiti and checks the fuel left in the selected can even when a full spare is available.
+
 ### 0.2.176
 
 - Vehicle refueling and siphoning now use a separate module to track cans and the hose. The game still selects each next can, and Toolkit keeps the original hose in hand until the last siphon finishes.

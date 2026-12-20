@@ -167,6 +167,15 @@ local function unchanged(f)
     assert(f.fluid.amount==(f.initial or f.cost*2)and not f.payments and f.square.dirty and not f.synced,
         'preparation or cancellation paid a cleaning effect')
 end
+local function sparePetrol(f)
+    local decoy=f.tool(1406,'Base.PetrolCan',f.inventory)
+    local decoyFluid={amount=f.cost*2}
+    decoyFluid.getAmount=function(self)return self.amount end
+    decoyFluid.contains=function(_,value)return value==f.env.Fluid.Petrol end
+    decoy.getFluidContainer=function()return decoyFluid end
+    f.candidates[#f.candidates+1]=decoy
+    return decoy,decoyFluid
+end
 for _,kind in ipairs({'blood','graffiti'})do
 for _,editor in ipairs({true,false})do
 for _,twoHanded in ipairs({false,true})do
@@ -208,11 +217,15 @@ end
 end
 -- A second queued target selects resources after the first cleanup. An
 -- empty or positive underdose skips only that deferred request; a funded
--- second target still executes. Fully preheld items may create no return row.
+-- second target still executes if the clicked object is present. Fully preheld
+-- items may create no return row.
+local deferredCases={{charges=1},{charges=1.5},{charges=2}}
+if kind=='graffiti'then deferredCases[#deferredCases+1]={charges=2,replaceTarget=true}end
 for _,twoHanded in ipairs({false,true})do
 for _,preheld in ipairs({false,true})do
-for _,charges in ipairs({1,1.5,2})do
+for _,case in ipairs(deferredCases)do
     local f=prep(kind,{twoHanded=twoHanded,direct=true,heldTool=preheld,heldCleaner=preheld})
+    local charges=case.charges
     f.fluid.amount=f.cost*charges
     local firstBody=assert(f.enqueue())
     local second={}
@@ -239,12 +252,31 @@ for _,charges in ipairs({1,1.5,2})do
     local bodies=0
     for _,action in ipairs(f.queue.queue)do if action.Type=='ISCleanBlood'or action.Type=='ISCleanGraffiti'then bodies=bodies+1 end end
     assert(bodies==1,'second cleaning selected its native resources before the preceding cleanup')
+    local spare,spareFluid
+    if kind=='graffiti' and charges==1.5 then
+        -- The stock menu still selects the short can ahead of a full spare.
+        drive(f,deferred)
+        spare,spareFluid=sparePetrol(f)
+        assert(f.env.ISWorldObjectContextMenu.canCleanGraffiti(f.player,second))
+    elseif case.replaceTarget then
+        drive(f,deferred)
+        assert(f.queue.current==deferred and f.payments==1 and f.fluid.amount==f.cost,
+            'fixture did not reach a funded deferred graffiti request')
+        local replacement={getSquare=object.getSquare,getObjectIndex=object.getObjectIndex}
+        second.getGraffitiObject=function()return replacement end
+        assert(f.env.ISWorldObjectContextMenu.canCleanGraffiti(f.player,second),
+            'replacement graffiti must still be eligible for native cleaning')
+    end
     drive(f,reader)
-    local paid=charges==2 and 2 or 1
-    assert(f.payments==paid and math.abs(f.fluid.amount-f.cost*(charges-paid))<0.000000001
-        and second.dirty==(charges<2)and (f.secondCleaned==true)==(charges==2),
-        'deferred cleaning skipped a funded target or charged an underfunded target')
-    if kind=='blood'then assert((f.secondGrimeRemoved==true)==(charges==2),'second blood cleaning lost native grime removal')end
+    local cleaned=charges==2 and not case.replaceTarget
+    local paid=cleaned and 2 or 1
+    assert(f.payments==paid and f.synced==paid and math.abs(f.fluid.amount-f.cost*(charges-paid))<0.000000001
+        and second.dirty==(not cleaned) and (f.secondCleaned==true)==cleaned,
+        'deferred cleaning charged an underfunded or replaced target, or skipped an eligible target')
+    if spare then
+        assert(spare.container==f.inventory and spareFluid.amount==f.cost*2,'deferred cleaning used the spare petrol can')
+    end
+    if kind=='blood'then assert((f.secondGrimeRemoved==true)==cleaned,'second blood cleaning lost native grime removal')end
     local location=preheld and f.inventory or f.source
     assert(f.cleanTool.container==location and f.cleaner.container==location
         and f.player.primary==f.originalPrimary and f.player.secondary==f.originalSecondary,
@@ -276,12 +308,7 @@ end
 if kind=='graffiti'then
     local f=prep(kind,{direct=true})
     f.fluid.amount=f.cost/2
-    local decoy=f.tool(1406,'Base.PetrolCan',f.inventory)
-    local decoyFluid={amount=f.cost*2}
-    decoyFluid.getAmount=function(self)return self.amount end
-    decoyFluid.contains=function(_,value)return value==f.env.Fluid.Petrol end
-    decoy.getFluidContainer=function()return decoyFluid end
-    f.candidates[#f.candidates+1]=decoy
+    local decoy,decoyFluid=sparePetrol(f)
     local body=assert(f.enqueue());local reader,book=tail(f)
     assert(body.cleaner==f.cleaner,'native producer replaced the selected short can with the decoy')
     drive(f,body)
