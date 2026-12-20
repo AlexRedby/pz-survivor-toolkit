@@ -5,6 +5,9 @@ local Proof = require 'PZSurvivorToolkit/SourceProof'
 local GroundSacks = require 'PZSurvivorToolkit/GroundSackResults'
 local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
 local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
+local VehicleFuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
+local bindFuelMenu, bindFuelContinuation = VehicleFuel.bindMenu, VehicleFuel.bindContinuation
+local fuelPreparation, matchesFuelBody, fuelReleaseHand = VehicleFuel.preparation, VehicleFuel.matchesBody, VehicleFuel.releaseHand
 local Scrap = {}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
@@ -37,8 +40,6 @@ local clientTools={
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
 local scytheBinding
-local fuelSourcesVerified={}
-local bindFuelContinuation
 local plantOperation, cleaningOperation = {}, {}
 local cleaningBindings = {}
 local ashesBinding
@@ -497,25 +498,7 @@ local function native(action,episode,continuingFuel,replacement)
         return true
     end
     if action.Type=='ISAddGasolineToVehicle' or action.Type=='ISTakeGasolineFromVehicle' then
-        local target=episode.target
-        if episode.mode~='refuel' or action.character~=episode.actor or action.vehicle~=target.object
-            or action.part~=target.part or action.item~=episode.can or not action.item then return false end
-        local fluid=action.item:getFluidContainer()
-        -- Host can replace the paid InventoryItem in queued Lua values, leaving
-        -- the native constructor's FluidContainer on the completed action.
-        local rebound=continuingFuel and isClient() and episode.body==action and fluid
-            and same(action.item,episode.admittedCan) and action.fluidCont==episode.admittedFluid
-        if not fluid or (action.fluidCont~=fluid and not rebound)
-            or (episode.batch and action.otherItems~=episode.batch.list)
-            or (not episode.batch and action.otherItems and #action.otherItems>0)
-            or getmetatable(action)~=target.binding.class or action.Type~=target.binding.class.Type
-            or (target.binding.take and not episode.hose) or not target.binding.current()
-            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
-        for _,key in ipairs(target.binding.methods) do
-            local expected=key=='runAgain' and episode.body==action and episode.continuation or target.binding.class[key]
-            if action[key]~=expected then return false end
-        end
-        return true
+        return matchesFuelBody(action,episode,continuingFuel)
     end
     if action.Type=='ISScything' then
         local target=episode.target
@@ -643,6 +626,13 @@ local function observeWornRemoval(episode, action)
         episode.equipment[#episode.equipment+1] = {action=action, item=saved, kind=action.Type, wornSlot=slot, handle=handle}
         episode.handles[#episode.handles+1] = handle
     end
+end
+
+local runEpisode
+local function observingEpisode() return active~=nil end
+local function currentFuelBody(episode,body)
+    local queue=episode.queue
+    return live(episode) and queue.current==body and queue.queue[1]==body and native(body,episode,true)
 end
 
 local function observe(action)
@@ -794,36 +784,10 @@ local function observe(action)
         or kind=='ISEquipWeaponAction' and (not action.primary or action.fromHotbar or action.alwaysTurnOn)) then
         episode.invalid=true;return
     end
-    if episode.mode=='refuel' and kind=='ISWearClothing' then episode.invalid=true;return end
-    if episode.mode=='refuel' and (kind=='ISInventoryTransferAction' or kind=='ISEquipWeaponAction') then
-        local item=action.item
-        local fullType=item and item:getFullType()
-        local binding=episode.target.binding
-        local hose=binding.take and fullType=='Base.RubberHose' and item:hasTag(ItemTag.SIPHON_GAS)
-        local primary=not binding.take or hose==true
-        if hose then
-            if not episode.can or (episode.hose and episode.hose~=item) then episode.invalid=true;return end
-            episode.hose=item
-        else
-            if (fullType~='Base.PetrolCan' and fullType~='Base.JerryCan') or not item:getFluidContainer()
-                or (episode.can and episode.can~=item) or (episode.target.item and episode.target.item~=item) then
-                episode.invalid=true;return
-            end
-            episode.can=item
-        end
-        if kind=='ISEquipWeaponAction' and (action.primary~=primary or action.twoHands or action.fromHotbar or action.alwaysTurnOn) then
-            episode.invalid=true;return
-        end
-        -- Both stock fuel menus request a pickup, then equipWeapon requests the
-        -- same pickup again. Keep the first native action in its original place.
-        local first=episode.loans[1]
-        if kind=='ISInventoryTransferAction' and first and first.action~=action
-            and first.action.item==item and first.source==action.srcContainer and action.destContainer==episode.root
-            and first.action.toolkitQueueOperation==action.toolkitQueueOperation
-            and episode.queue:indexOf(first.action)>0 and policy.isOrdinaryTransfer(action) then
-            action.ignoreAction=true
-            return
-        end
+    if episode.mode=='refuel' and not worldBody then
+        local disposition=fuelPreparation(action,episode,policy)
+        if disposition=='duplicate' then action.ignoreAction=true;return end
+        if disposition~='gear' then episode.invalid=true;return end
     end
     if worldBody then
         if episode.attachmentRemaining then
@@ -899,8 +863,7 @@ local function observe(action)
         end
         if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
         if episode.batch and #episode.batch.list>0 then
-            episode.admittedCan,episode.admittedFluid=ref(action.item),action.fluidCont
-            bindFuelContinuation(episode,action)
+            bindFuelContinuation(episode,action,observingEpisode,currentFuelBody,runEpisode)
         end
         if not Toolkit.Settings.actionQueue() then
             episode.current=action
@@ -1068,11 +1031,9 @@ local function redundantFuelRelease(action)
     if not episode or episode.body~=body or episode.invalid or episode.stopped
         or action.reason or action.maxTimeInit~=50 then return false end
     local primary=false
-    if episode.mode=='refuel' and episode.target.binding.take then
-        primary=action.item==episode.hose
-        if primary then
-            if not body.unequipPrimary then return false end
-        elseif not body.unequipSecondary or action.item~=body.item then return false end
+    if episode.mode=='refuel' then
+        primary=fuelReleaseHand(episode,body,action.item)
+        if primary==nil then return false end
     elseif episode.mode=='deviceFuel' and body.Type=='ISTakeFuel' then
         if not body.unequip or action.item~=body.petrolCan or not episode.paidSnapshot then return false end
     else return false end
@@ -1699,7 +1660,7 @@ local function finish(episode)
         if episode.mode=='ground' and episode.token then episode.token[groundOperation]=true end
     end
 end
-local function runEpisode(episode,callback,...)
+runEpisode=function(episode,callback,...)
     -- The first queue-off dispatch retires old editor tokens. Do this before a
     -- native approach joins the queue with the new preparation's shared token.
     if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end
@@ -2043,29 +2004,6 @@ function Scrap.installMusicDisassembly()
                 and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
         end)
 end
--- Stock perform selects the next usable can and inserts its children after the
--- current body. Observe only that synchronous producer. Its new cleanup sits
--- after the new body and before the previous cleanup, so grips unwind in order.
-bindFuelContinuation=function(episode,body)
-    local original=episode.target.binding.class.runAgain
-    local function continueFuel(self,item)
-        local batch,queue=episode.batch,episode.queue
-        local saved=item and batch.remaining[item:getID()]
-        if self~=body or active or not saved or not same(item,saved) or (not isClient() and item~=saved.item)
-            or episode.invalid or episode.stopped or not live(episode)
-            or queue.current~=body or queue.queue[1]~=body or not native(body,episode,true) then
-            return original(self,item)
-        end
-        batch.remaining[saved.id]=nil
-        local target={object=body.vehicle,part=body.part,square=episode.target.square,item=item,binding=episode.target.binding}
-        local child={actor=episode.actor,root=episode.root,queue=queue,target=target,source=episode.source,
-            mode='refuel',batch=batch,restorationOwner=episode.restorationOwner or episode,
-            previous=body,can=item,hose=episode.hose,loans={},equipment={},handles={},seen={[body]=true}}
-        return runEpisode(child,original,self,item)
-    end
-    episode.continuation=continueFuel
-    body.runAgain=continueFuel
-end
 -- The approach dispatcher needs only the wrapper's identity. Even if the
 -- equip binding changes, the wrapper still delegates to this native create.
 function Scrap.nativeScytheCreate(callback)
@@ -2392,61 +2330,11 @@ function Scrap.installGround()
     if not binding.current then cursor.create=callback;return end
     groundBinding=binding
 end
--- Called once for each original menu entry before World installs its queue
--- adapter. The stock list and its native continuation own the fuel sequence.
+local function fuelAvailable(actor)
+    return not active and actor and enabled(actor)
+end
 function Scrap.bindRefuel(callback,context,take)
-    local className=take and 'ISTakeGasolineFromVehicle' or 'ISAddGasolineToVehicle'
-    local classFile=className..'.lua'
-    local menu,class=ISVehiclePartMenu,_G[className]
-    local method=context and 'onAddFuelNew' or 'onAddGasoline'
-    if take then method=context and 'onTakeFuelNew' or 'onTakeGasoline' end
-    if not menu or not class or not Proof.closure(callback,'ISVehiclePartMenu.lua')
-        or callback~=menu[method]
-        or not Proof.closure(menu.toPlayerInventory,'ISVehiclePartMenu.lua') then return callback end
-    local methods={'new','isValid','waitToStart','update','animEvent','serverStart','start','stop','perform',
-        'runAgain','nextItem','complete','serverStop','getDuration'}
-    for _,name in ipairs(methods) do
-        if not Proof.closure(class[name],classFile) then return callback end
-    end
-    local menuKeys={'toPlayerInventory',take and 'getGasCanNotFull' or 'getGasCanNotEmpty'}
-    -- The B42.23 context menu delegates to the already installed radial entry.
-    if take and context then menuKeys[3]='onTakeGasoline' end
-    local current=Proof.captureBindings({{owner=_G,keys={'ISVehiclePartMenu',className,'ISInventoryPaneContextMenu'}},
-        {owner=menu,keys=menuKeys},{owner=class,keys=methods},
-        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
-    if not current then return callback end
-    local binding={class=class,methods=methods,callback=callback,current=current,take=take}
-    return function(first,part,list,item,playerNum)
-        local actor=context and getSpecificPlayer(playerNum) or first
-        if active or not actor or not enabled(actor) or not part or actor:getVehicle()
-            or context and not item and (not list or #list<2) then return callback(first,part,list,item,playerNum) end
-        if fuelSourcesVerified[className]==nil then
-            fuelSourcesVerified[className]=Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true)
-                and Proof.matches('media/lua/shared/Vehicles/TimedActions/'..classFile,take and 2857617933 or 1714556416,nil,true)
-        end
-        if not fuelSourcesVerified[className] then return callback(first,part,list,item,playerNum) end
-        local vehicle=part:getVehicle()
-        local selected=item or (context and list and list[1])
-        local target={object=vehicle,part=part,square=vehicle and vehicle:getSquare(),item=selected,binding=binding}
-        local ok,episode=pcall(prepare,actor,target,callback,'refuel')
-        if not ok or not episode then return callback(first,part,list,item,playerNum) end
-        if context and list and #list>0 then
-            local remaining={}
-            for _,can in ipairs(list) do
-                local saved=ref(can)
-                if remaining[saved.id] or (saved.kind~='Base.PetrolCan' and saved.kind~='Base.JerryCan') then
-                    return callback(first,part,list,item,playerNum)
-                end
-                remaining[saved.id]=saved
-            end
-            remaining[selected:getID()]=nil
-            episode.batch={list=list,remaining=remaining}
-        end
-        -- The context menu queues its path before the pickup. Retire the old
-        -- editor generation before that path acquires the new operation token.
-        if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,first,part,list,item,playerNum)
-    end
+    return bindFuelMenu(callback,context,take,fuelAvailable,prepare,runEpisode)
 end
 function Scrap.dispatch(callback,actor,target,...)
     if active then return callback(actor,target,...) end

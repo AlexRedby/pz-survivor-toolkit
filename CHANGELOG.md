@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.176
+
+- Vehicle refueling and siphoning now use a separate module to track cans and the hose. The game still selects each next can, and Toolkit keeps the original hose in hand until the last siphon finishes.
+
 ### 0.2.175
 
 - Pump Fill All and generator Add All now share a separate queue module. Each step still checks the original container and the previous fuel transfer before using the next selected can.

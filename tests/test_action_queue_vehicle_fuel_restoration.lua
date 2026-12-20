@@ -8,7 +8,7 @@ local create,nativeText,drive=assert(loadfile(ProjectRoot..'/tests/support/world
 -- R10 uses the unchanged stock selector, toPlayerInventory, equipWeapon and
 -- fuel body together. equipWeapon's transferIfNeeded runs while the can is
 -- still in the worn bag; the owned preparation must not submit that pickup twice.
--- Only Java movement/path APIs are modeled; this is not a live Host check.
+-- The fixture models Java movement, inventory and Host delivery.
 local canScripts=nativeText(NativeActionRoot..'/../scripts/generated/items/normal.txt')
 local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     local take=siphon~=nil
@@ -222,6 +222,10 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
                 starts[#starts+1]={item=action.item,tankStart=action.tankStart,itemStart=action.itemStart}
                 assert(action.item.container==f.inventory and (take and p.secondary==action.item or not take and p.primary==action.item),
                     'native All body began before its exact pickup and equip')
+                if take then
+                    assert(p.primary==hose and hose.container==f.inventory,
+                        'native Take All body began without the exact hose in primary')
+                end
                 originalStart(action)
                 if batch.hostRebind then
                     action.toolkitNativeTransaction=30+#starts
@@ -268,7 +272,9 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         local expected=third and {can,second,third}or {can,second}
         assert(#starts==#expected,'native All did not skip exactly the unavailable selected can')
         for index,item in ipairs(expected)do
-            assert((starts[index].item==item or batch.hostRebind and starts[index].item:getID()==item:getID()) and starts[index].itemStart==initial
+            -- Only the first body started before the Host item replacement.
+            local exactItem=starts[index].item==item or batch.hostRebind and index==1 and starts[index].item:getID()==item:getID()
+            assert(exactItem and starts[index].itemStart==initial
                 and starts[index].tankStart==start+(take and -capacity or capacity)*(index-1),
                 'native All continuation lost exact IDs or the paid live baseline')
         end
@@ -280,10 +286,11 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
             'native All failed to return a borrowed can or moved an unborrowed can: firstRoot='..tostring(can.container==f.inventory)
                 ..' secondRoot='..tostring(second.container==f.inventory)..' heldSecond='..tostring(p.primary==second or p.secondary==second)
                 ..' tailCurrent='..tostring(q.current==tail))
-        local canMoves,secondMoves=0,0
+        local canMoves,secondMoves,hoseDestinations=0,0,{}
         for _,effect in ipairs(f.effects)do
             if effect.item==can or batch.hostRebind and effect.item:getID()==can:getID()then canMoves=canMoves+1
-            elseif effect.item==second or batch.hostRebind and effect.item:getID()==second:getID()then secondMoves=secondMoves+1 end
+            elseif effect.item==second or batch.hostRebind and effect.item:getID()==second:getID()then secondMoves=secondMoves+1
+            elseif effect.item==hose then hoseDestinations[#hoseDestinations+1]=effect.destination end
         end
         assert(canMoves==2 and secondMoves==(batch.secondHeld and 0 or 2),'native All replayed a pickup or return')
         if third then
@@ -301,7 +308,15 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         end
         assert(vehicle.transmits==((f.client or take)and #expected or #expected*2),'native All repeated its paid body or suppressed native fuel synchronization')
         assert(p.primary==primary and p.secondary==secondary,'native All changed the exact original grips')
-        if take then assert(hose.container==hoseOrigin,'context Take All failed to return the hose')end
+        if take then
+            assert(hose.container==hoseOrigin,'context Take All failed to return the exact hose to its origin')
+            if hoseOrigin==f.source then
+                assert(#hoseDestinations==2 and hoseDestinations[1]==f.inventory and hoseDestinations[2]==hoseOrigin,
+                    'native Take All replayed or misplaced the exact hose pickup or return')
+            else
+                assert(#hoseDestinations==0,'native Take All transferred a hose already in the root inventory')
+            end
+        end
         assert(q.current==tail and p:getWornItems():contains(f.bag),'native All lost the independent reader or worn bag')
         assert((editor and #selected==(third and 4 or 2))or(not editor and #selected==0),'All selector changed its established list ownership')
         drive(f)
@@ -480,6 +495,7 @@ refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
 -- Host packets replace current/selected item values but leave cached fluid
 -- references and userdata map keys intact before the native continuation.
 refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
+refuel(true,true,true,nil,nil,nil,{name='host-all'},{hostRebind=true})
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
 print('PASS vehicle fuel add/take chains, paid outcomes, exact returns and independent grips')
