@@ -18,7 +18,8 @@ public final class HostDriveStages {
         "ui_frame", "grid_stacks", "visibility_checks", "prepare_chunks", "occlusion", "lighting",
         "draw_tiles", "exterior_walls", "cutaways", "ui_require",
         "animal_packet", "animal_init", "animal_load", "state_parse", "node_parse", "find_dirs", "find_files",
-        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states", "chunk_main_load", "zombie_callbacks"};
+        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states", "chunk_main_load", "zombie_callbacks",
+        "zombie_key_attempt", "zombie_key_check", "zombie_nearest_building"};
     private static volatile Thread owner;
     private static boolean renderProbe;
     private static int uiPhase, uiRandom, uiCall;
@@ -642,6 +643,10 @@ public final class HostDriveStages {
     private static final int ZOMBIE_PACKET = 33, FRESH = 34, REUSE = 35;
     private static int zombiePacket, zombieCreation;
     private static HostZombieSlots slotTrial;
+
+    static boolean inZombiePacket() {
+        return zombiePacket != 0 && Thread.currentThread() == owner;
+    }
 
     public static int startZombiePacket() {
         if (Thread.currentThread() != owner || !actorClient) return 0;

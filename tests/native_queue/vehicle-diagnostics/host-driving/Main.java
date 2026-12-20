@@ -116,6 +116,12 @@ public final class Main {
         recording.enable("jdk.SafepointBegin");
         recording.enable("jdk.SafepointEnd");
         recording.enable("jdk.ExecuteVMOperation").withThreshold(java.time.Duration.ofMillis(2));
+        if (!GameServer.server && Files.isRegularFile(cache.resolve("host-costs.txt"))) {
+            recording.enable("jdk.Deoptimization").withStackTrace();
+            recording.enable("jdk.Compilation").withThreshold(java.time.Duration.ofMillis(1));
+            recording.enable("jdk.ClassLoad").withoutStackTrace();
+            recording.enable("jdk.ObjectAllocationInNewTLAB").withoutStackTrace();
+        }
         recording.start();
         HostDriveStages.begin(cache,GameServer.server);
         sample(); phase=1; anchor("begin");

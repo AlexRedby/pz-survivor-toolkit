@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import zipfile
 from .. import preparation_process
-from . import fridge_trial, host_map_items
+from . import fridge_trial, host_costs, host_map_items
 
 MARKER = '[HOST_DRIVE] '
 CASE = 'driving-muldraugh'
@@ -23,6 +23,9 @@ def validate(selection):
     if type(options.get('map_item_probe', False)) is not bool or (
             options.get('map_item_probe') and not options.get('world_template')):
         raise ValueError('Map item diagnostics require a sealed driving restore')
+    if type(options.get('cost_probe', False)) is not bool or (
+            options.get('cost_probe') and not (options.get('grid_probe') and options.get('world_template'))):
+        raise ValueError('Chunk and key costs require restored grid diagnostics')
     if type(options.get('grid_probe', False)) is not bool or (
             options.get('grid_probe') and not options.get('animal_trial')):
         raise ValueError('Grid diagnostics require an explicit actor trial')
@@ -57,7 +60,8 @@ def validate(selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     extra = _seed(selection)[2] if selection['options'].get('world_template') else []
-    return [Path(fridge_trial.__file__), Path(host_map_items.__file__), *extra, *sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
+    return [Path(fridge_trial.__file__), Path(host_costs.__file__), Path(host_map_items.__file__), *extra,
+            *sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
             root / 'vehicle-lights/shared/VehicleLightsFixture.lua',
             root / 'optimizer-benchmark/java/ApproachClearance.java',
             root / 'optimizer-benchmark/ApproachLane.lua',
@@ -122,6 +126,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         detail = render_probe and selection['options'].get('render_detail', False)
         grid = role == 'client1' and selection['options'].get('grid_probe', False)
         slots = selection['options'].get('zombie_slot_trial') if role == 'client1' else None
+        costs = grid and selection['options'].get('cost_probe', False)
+        if costs:
+            (cache / 'host-costs.txt').write_text(CASE)
         map_items = selection['options'].get('map_item_probe', False)
         if map_items:
             (cache / 'host-map-items.txt').write_text(CASE)
@@ -147,9 +154,11 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 if (not trial or role != 'client1') and source.name.startswith((
                         'HostDriveActors$', 'HostDriveStages$AnimalTiming', 'HostDriveStages$ZombieTiming')):
                     continue
-                if not slots and source.stem == 'HostDriveStages$ZombieTimingBindings':
+                if not (slots or costs) and source.stem == 'HostDriveStages$ZombieTimingBindings':
                     continue
                 if not map_items and source.name.startswith('HostMapItems$'):
+                    continue
+                if not costs and source.name.startswith('HostDriveCosts$'):
                     continue
                 if not grid and source.name.startswith('HostDriveGrid$'):
                     continue
@@ -909,6 +918,12 @@ def verify(root, selection, catalog):
     except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
         issues.append('Invalid Host grid probe: ' + str(exc))
     try:
+        costs = host_costs.verify(root / 'client1', selection['options'], text, server_text)
+        if costs:
+            evidence['cost_probe'] = costs
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
+        issues.append('Invalid Host chunk or key costs: ' + str(exc))
+    try:
         items = host_map_items.verify(root / 'client1', selection['options'], text, server_text)
         if items:
             evidence['map_items'] = items
@@ -1079,6 +1094,8 @@ def verify(root, selection, catalog):
         'World-update scopes are inclusive; swap intervals are renderer endpoints, not presentation timestamps.',
         'Cross-process timing uses wall-clock brackets; each JVM monotonic clock is retained separately.',
         'Native Extinction population is enabled with respawn off and migration on; no zombies or traffic are spawned or removed for the route.']
+    if selection['options'].get('cost_probe'):
+        evidence['limits'].append('Rebuild clocks are sampled elapsed time inside native loads. Key CPU is nested in zombie packets.')
     if selection['options'].get('map_item_probe'):
         evidence['limits'].append('Neighbour CPU is inside map parse and placement. Only unique item matches identify a producer.')
     if selection['options'].get('animal_trial'):
