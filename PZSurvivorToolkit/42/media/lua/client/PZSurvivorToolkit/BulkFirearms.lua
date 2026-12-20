@@ -164,6 +164,7 @@ local function safeStart(player, item, ownEquip)
 end
 
 local function guardEquip(action,player,guard)
+    guard.preparation = action
     local start = action.start
     local primary,twoHands = action.primary,action.twoHands
     local function valid(self)

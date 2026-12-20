@@ -115,7 +115,7 @@ local function gunProducer(names,grips)
  for _,name in ipairs(names)do
   local source=name=='gun-repeat-a'and'gun-a'or name=='gun-repeat-b'and'gun-b'or name
   local item=state.items[source];rows[#rows+1]=item;byID[item:getID()]=name
-  assert(item:getCurrentAmmoCount()==1 and not player:isEquipped(item),'gun selection must still be loaded and unheld')
+  assert(item:getCurrentAmmoCount()==ids.firearms[source].loaded and not player:isEquipped(item),'gun selection must still be loaded and unheld')
  end
  ISTimedActionQueue.add=function(action)
   local equip=action.Type=='ISEquipWeaponAction'
@@ -176,7 +176,19 @@ local function gunProducer(names,grips)
   end
  end)
  ISTimedActionQueue.add=add;assert(ok,error);assert(#emitted==#names,'native integral producer shape differs')
- for i,action in ipairs(emitted)do assert(tracks[action].name==names[i],'native integral unload order differs')end
+ for i,action in ipairs(emitted)do
+  assert(tracks[action].name==names[i],'native integral unload order differs')
+  if not native and case()=='bulk'then
+   local q=queue()
+   local policy=PZSurvivorToolkit.ActionQueuePolicy
+   local facts,source=policy.inspect(action)
+   assert(facts and source=='toolkit.bulk'and facts.requiredPreparation==q.queue[q:indexOf(action)-1]
+    and facts.outputTypes and facts.outputTypes['Base.ShotgunShells']and facts.unknownOutputs and not facts.edit,
+    'missing pending bulk firearm dependency '..tostring(source))
+   assert(not policy.evaluateCancel(q,action,false).allowed and not policy.evaluateCancel(q,action,true).allowed,
+    'pending firearm cancellation can strand the equip')
+  end
+ end
 end
 local function observe()
  for action,row in pairs(tracks)do
@@ -186,6 +198,12 @@ local function observe()
    assert(magazine and magazine:getFullType()==(action.gun and'Base.Shotgun'or'Base.9mmClip')and magazine:getContainer()==getPlayer():getInventory(),'active native magazine identity lost')
    local loaded=magazine:getCurrentAmmoCount()
    if loaded>0 and loaded<row.constructorAmmo then
+    if action.gun and not row.progress and not native and case()=='bulk'then
+     local policy=PZSurvivorToolkit.ActionQueuePolicy
+     local facts=assert(policy.inspect(action),'running bulk unload lost its native owner')
+     assert(facts.interrupt=='finish-step'and not facts.edit and not facts.outputTypes
+      and not policy.stoppable(action),'partial firearm unload acquired replay or stop authority')
+    end
     row.progress=true
     if row.partialCounts[#row.partialCounts]~=loaded then row.partialCounts[#row.partialCounts+1]=loaded end
    end

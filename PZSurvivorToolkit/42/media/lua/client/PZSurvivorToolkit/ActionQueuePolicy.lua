@@ -1555,18 +1555,54 @@ end, inspect = function(action)
     if target then result.targets[target] = true end
     return result
 end})
+-- The menu may submit equip and unload under different operation tokens.
+-- Bind the predecessor for cancellation, without granting an edit or a paid round.
+local bulkUnload = {owner = Toolkit.BulkFirearms, output = Firearms and Firearms.looseAmmoOutput}
+bulkUnload.bound = bulkUnload.owner and bulkUnload.owner.firearmUnloadBinding
+function bulkUnload.pending(action)
+    local bulk, guard = bulkUnload.owner, action.toolkitFirearmUnloadGuard
+    if type(editNativeMeta) ~= "function" or type(guard) ~= "table" or not editNativeMeta(guard,nil)
+        or not bulk or Toolkit.BulkFirearms ~= bulk or not editNativeMeta(bulk,nil)
+        or bulk.firearmUnloadBinding ~= bulkUnload.bound or not Proof.closure(bulkUnload.bound,"BulkFirearms.lua")
+        or not Firearms or Toolkit.ActionQueueFirearms ~= Firearms or not editNativeMeta(Firearms,nil)
+        or Firearms.looseAmmoOutput ~= bulkUnload.output or not Proof.closure(bulkUnload.output,"ActionQueueFirearms.lua") then return end
+    local equip = guard.preparation
+    local owned, id = bulkUnload.bound(action,equip)
+    local actor, gun = action.character, action.gun
+    if not owned or not instanceof(actor,"IsoPlayer") or not instanceof(gun,"HandWeapon")
+        or gun:getID() ~= id or gun:getMagazineType() then return end
+    local root = actor:getInventory()
+    if gun:getContainer() ~= root or root:getItemWithID(id) ~= gun then return end
+    return equip, bulkUnload.output(gun)
+end
+
 Definitions.registerBehavior("toolkit.bulk", {types = {"ISUnloadBulletsFromFirearm", "ISUnloadBulletsFromMagazine", "ISRemoveWeaponUpgrade"}, matches = function(action)
     return Toolkit.BulkActions and Toolkit.BulkActions.canFinish and Toolkit.BulkActions.canFinish(action)
 end, inspect = function(action)
-    -- Keep one owner for bulk actions. A qualified exact contract replaces the
-    -- unknown-output barrier; unsupported resources retain the original bulk
-    -- footprint and cancellation behavior without a second eligibility scan.
+    -- Only a qualified magazine replaces the bulk unknown-output barrier.
     if Magazines and Toolkit.ActionQueueMagazine == Magazines and type(magazineResources) == "function"
         and Magazines.inspect == magazineResources then
         local exact = magazineResources(action)
         if exact then return exact end
     end
-    local result = resources(action); result.unknownOutputs, result.bulk = true, true; return result
+    local result = resources(action)
+    result.unknownOutputs, result.bulk = true, true
+    if action.Type == "ISUnloadBulletsFromFirearm" then
+        -- Reload speed reads gear. The native action itself requires no grip.
+        result.equipment, result.carriedOutput = action.character, true
+        -- A running unload may have paid any prefix. Keep native finish-step
+        -- cancellation and never project a remaining count from a Host proxy.
+        if not action.action then
+            local equip, output = bulkUnload.pending(action)
+            if equip and output then
+                result.requiredPreparation = equip
+                result.outputTypes = {[output] = true}
+            else
+                result.knownInputs, result.cancelOperation = false, false
+            end
+        end
+    end
+    return result
 end})
 
 Definitions.registerBehavior("toolkit.approach", {types = {"ISQueueActionsAction"}, matches = function(action)
@@ -2250,6 +2286,15 @@ local function transferCapacityConflict(queue, a, b, last, check, context, compa
     local aTransfer, bTransfer = transfer(a), transfer(b)
     if (aTransfer and not bTransfer) or (bTransfer and not aTransfer) then
         local equipment = inspect(aTransfer and b or a, comparison or context)
+        -- Loose rounds arrive in the root. Unloading a held weapon can change
+        -- its discounted weight. No future load or space can back a transfer.
+        if equipment and equipment.carriedOutput then
+            local transferAction = aTransfer and a or b
+            if carriedContainer(transferAction.destContainer, queue.character)
+                or carriedContainer(transferAction.srcContainer, queue.character) then
+                return queue.character:getInventory()
+            end
+        end
         -- Hand/slot changes can alter carried weight or move heavy items out of external containers.
         if equipment and equipment.hands == queue.character then
             local transferAction = aTransfer and a or b
@@ -2443,6 +2488,11 @@ function Policy.cancelOperationReason(queue, action, context)
         pendingRemovalOnly = pendingRemovalOnly and member.forceCancel == nativeForceCancel
             and not member.onCancelFunc and not auditedCraft
         local contract = inspect(member, context)
+        -- Removing just the body would still fetch and equip its weapon.
+        if contract and contract.requiredPreparation and (i == first
+            or queue.queue[i-1] ~= contract.requiredPreparation) then
+            return "operation_dependent", nil, nil, member
+        end
         if active and i == first and contract and contract.finishRequested then return "stopping" end
         tailCancellation = tailCancellation or contract and contract.cancelTailOnly == true
         if contract and contract.cancelOperation == false then return protectedDenial(context, "operation_dependent", member), nil, nil, member end

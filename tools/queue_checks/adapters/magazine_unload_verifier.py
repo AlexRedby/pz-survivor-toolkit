@@ -71,7 +71,7 @@ def snapshot(value, ids, phase, editing):
         require(all(type(item[key]) is type(expected) and item[key] == expected for key, expected in spec.items() if key != 'loaded')
                 and item['present'] is True and type(item['actorCount']) is int and item['actorCount'] == 1
                 and type(item['rootCount']) is int and item['rootCount'] == 1 and item['favorite'] is False
-                and type(item['loaded']) is int and item['loaded'] == (0 if phase == 'final' else 1)
+                and type(item['loaded']) is int and item['loaded'] == (0 if phase == 'final' else spec['loaded'])
                 and number(item['jobDelta']) and item['jobDelta'] == 0, 'integral identity/chamber/spent/source/jobDelta')
     all_ids = {spec['id'] for group in ('magazines', 'firearms') for spec in ids[group].values()}
     ammo = ammo_rows(value['ammo'], all_ids)
@@ -116,7 +116,7 @@ def check_case(row, selection, prepared, verified):
         require(type(ids['hands']) is dict and ids['hands'] == dict(primary=False, secondary=False)
                 and all(value is False for value in ids['hands'].values()) and set(ids['firearms']) == {'gun-a', 'gun-b'}, 'initial native hand/firearm seed')
         for name, spec in ids['firearms'].items():
-            expected = dict(type='Base.Shotgun', loaded=1, maxAmmo=5, ammoType=OTHER, factoryCount=1, condition=10,
+            expected = dict(type='Base.Shotgun', loaded=2 if name == 'gun-a' else 1, maxAmmo=5, ammoType=OTHER, factoryCount=1, condition=10,
                             magazineType=False, containsClip=False, haveChamber=True, roundChambered=name == 'gun-a',
                             spentRoundChambered=False, spentRoundCount=0, **{'class': 'HandWeapon'})
             require(type(spec) is dict and set(spec) == set(expected) | {'id'} and integer(spec['id'])
@@ -131,13 +131,15 @@ def check_case(row, selection, prepared, verified):
                     and baseline[identifier]['root'] is True and baseline[identifier]['path'] == [], 'seeded round/root identity')
         initial, _ = snapshot(row['input'], ids, 'input', editing)
         require(initial == baseline and row['input']['ammo'] == ids['initialAmmo'], 'client initial baseline differs from authority')
+        # Both tubes must end empty. An unchanged chamber never pays a loose shell.
+        tube_decrement = sum(spec['loaded'] for spec in ids['firearms'].values())
         final_outputs = None
         for role in ('client', 'server'):
             ammo, loads = snapshot(row[role], ids, 'final', editing); outputs = preserved_and_outputs(ammo, baseline)
             decrement = sum(LOADS[name] - loaded for name, loaded in loads.items())
             require(sum(value['uses'] for value in outputs.values() if value['type'] == AMMO) == decrement
-                    and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == 2
-                    and row[role]['units'] == row['input']['units'] and row[role]['totalUnits'] == row['input']['totalUnits'], 'one actionable new round per native magazine decrement')
+                    and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == tube_decrement
+                    and row[role]['units'] == row['input']['units'] and row[role]['totalUnits'] == row['input']['totalUnits'], 'one actionable new round per native magazine or tube decrement')
             if final_outputs is not None: require(outputs == final_outputs, 'client/server output IDs differ')
             final_outputs = outputs
         require(row['client'] == row['server'], 'canonical client/server final state differs')
@@ -160,8 +162,9 @@ def check_case(row, selection, prepared, verified):
             source = target.replace('gun-repeat-', 'gun-') if gun else 'front' if name in ('repeat-first', 'repeat-second') else name
             repeat = not equip and name in ('repeat-first', 'repeat-second', 'gun-repeat-a', 'gun-repeat-b')
             cancelled = editing and name == 'cancelled'
-            constructor_ammo = 1 if gun else row['pendingBefore']['magazines']['front']['loaded'] if repeat else LOADS[source]
             spec = ids['firearms' if gun else 'magazines'][source]
+            constructor_ammo = row['pendingBefore']['magazines']['front']['loaded'] if repeat and not gun else spec['loaded']
+            admitted_ammo = 0 if repeat or equip and target.startswith('gun-repeat-') else constructor_ammo
             require(command['type'] == ('ISEquipWeaponAction' if equip else 'ISUnloadBulletsFromFirearm' if gun else 'ISUnloadBulletsFromMagazine')
                     and integer(command['item']) and command['item'] == spec['id'] and type(command['duration']) is int
                     and command['duration'] == (50 if equip else -1)
@@ -183,6 +186,9 @@ def check_case(row, selection, prepared, verified):
             elif repeat:
                 require(type(command['started']) is bool and command['progress'] is False and not partial
                         and (number(command.get('startedAt')) if command['started'] else 'startedAt' not in command), 'empty repeats cannot claim partial progress')
+            elif name == 'gun-a':
+                require(command['started'] is True and number(command['startedAt']) and command['progress'] is True
+                        and len(partial) == 1 and integer(partial[0]) and partial[0] == 1, 'natural shotgun A partial tube count')
             elif gun:
                 require(command['started'] is True and number(command['startedAt']) and command['progress'] is False and not partial, 'natural integral start polling')
             else:
@@ -197,14 +203,14 @@ def check_case(row, selection, prepared, verified):
             admissions = [event for event in events if event['event'] == 'admission']
             require(len(admissions) == 1 and admissions[0] == events[0] and admissions[0]['phase'] is False
                     and admissions[0]['succeeded'] is False and admissions[0]['nativeEpisode'] is False and admissions[0]['nativeClass'] is False
-                    and admissions[0]['startAmmo'] is False and admissions[0]['loaded'] == (0 if repeat or equip and target.startswith('gun-repeat-') else constructor_ammo), 'actual admission count before native allocation')
+                    and admissions[0]['startAmmo'] is False and admissions[0]['loaded'] == admitted_ammo, 'actual admission count before native allocation')
             boundaries = events[1:]; native_ids = set()
             for event in boundaries:
                 require(event['event'] in ('begin', 'finish') and event['phase'] in ('perform', 'complete')
                         and event['succeeded'] is (event['event'] == 'finish')
                         and integer(event['nativeEpisode'], 1) and event['nativeClass'] == 'LuaTimedActionNew'
                         and (event['startAmmo'] is False if equip else type(event['startAmmo']) is int and event['startAmmo'] == (0 if repeat else constructor_ammo))
-                        and event['loaded'] == ((0 if target.startswith('gun-repeat-') else 1) if equip else 0), 'successful native episode/start/finish boundary')
+                        and event['loaded'] == (admitted_ammo if equip else 0), 'successful native episode/start/finish boundary')
                 native_ids.add(event['nativeEpisode'])
             require(len(native_ids) == 1 and not native_ids & episodes, 'native allocation episode reused or absent')
             episodes.update(native_ids)
@@ -215,7 +221,7 @@ def check_case(row, selection, prepared, verified):
                 if repeat:
                     observed = ammo_rows(event['ammo'], set(magazine_ids)); outputs = preserved_and_outputs(observed, baseline)
                     require(sum(value['uses'] for value in outputs.values() if value['type'] == AMMO) == (LOADS['front'] if not gun else sum(LOADS[name] for name in ('front', 'target', 'tail')) + (0 if editing else LOADS['cancelled']))
-                            and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == (2 if gun else 0)
+                            and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == (tube_decrement if gun else 0)
                             and all(final_outputs.get(identifier) == value for identifier, value in outputs.items()), 'empty-start output receipt differs from completed inputs')
                     if gun in repeat_ammo: require(observed == repeat_ammo[gun], 'repeat native callback changed loose ammo')
                     repeat_ammo[gun] = observed

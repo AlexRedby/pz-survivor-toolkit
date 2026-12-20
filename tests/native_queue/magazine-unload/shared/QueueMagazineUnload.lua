@@ -132,8 +132,8 @@ function F.prepare(player,case,mode,placement,proof,previous)
   assert(getClassSimpleName(item)=='HandWeapon'and item:getMaxAmmo()==5 and item:getAmmoType():getItemKey()==OTHER
    and not item:getMagazineType()and item:haveChamber()and item:isRequiresEquippedBothHands()and not item:isInsertAllBulletsReload()
    and not item:isRoundChambered()and not item:isSpentRoundChambered()and item:getSpentRoundCount()==0 and item:getJobDelta()==0,'native integral factory differs')
-  item:setCurrentAmmoCount(1)
-  -- A has a live chamber plus one tube round; B retains its empty factory chamber. No spent-round fabrication.
+  item:setCurrentAmmoCount(name=='gun-a'and 2 or 1)
+  -- A has a live chamber plus two tube rounds; B retains its empty factory chamber.
   if name=='gun-a'then item:setRoundChambered(true)end
   state.items[name]=item;owned[#owned+1]=item
   local spec=F.gunFacts(player,item);spec.hands=nil;spec.jobDelta=nil;ids.firearms[name]=spec
@@ -200,7 +200,8 @@ function F.verify(s)
  end
  for _ in pairs(initial)do return end
  local decrement=0;for _,name in ipairs(F.names)do decrement=decrement+s.ids.magazines[name].loaded-value.magazines[name].loaded end
- if produced[AMMO]~=decrement or produced[OTHER]~=2 or value.totalUnits~=s.input.totalUnits or not F.equal(value.units,s.input.units)then return end
+ local tubeDecrement=0;for name,spec in pairs(s.ids.firearms)do tubeDecrement=tubeDecrement+spec.loaded-value.firearms[name].loaded end
+ if produced[AMMO]~=decrement or produced[OTHER]~=tubeDecrement or value.totalUnits~=s.input.totalUnits or not F.equal(value.units,s.input.units)then return end
  return value
 end
 function F.dispose(s)

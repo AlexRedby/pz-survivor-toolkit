@@ -503,6 +503,56 @@ do
  assert(bound(unload,equip)and s.counts()==0 and gun.count==2 and gun.chamber and gun.spent==2)
  local contract,source=s.definitions.inspect(unload)
  assert(source=='toolkit.bulk'and contract.unknownOutputs and not contract.edit,'receipt granted edit authority')
+ assert(contract.requiredPreparation==equip and contract.equipment==s.actor and contract.outputTypes['Base.ShotgunShells'])
+ -- Public queueUnload can stamp separate operations. The row and header must
+ -- both preserve the native preparation, even when it is already in progress.
+ local head=s.action(s.magazine(),true);head.action={}
+ local editor=PZSurvivorToolkit.ActionQueue
+ for _,shared in ipairs({false,true})do
+  equip.toolkitQueueOperation={}
+  unload.toolkitQueueOperation=shared and equip.toolkitQueueOperation or {}
+  local q=s.f.queue(head,equip,unload)
+  assert(not editor.cancel(q,unload)and not editor.cancelOperation(q,unload))
+  assert(#q.queue==3 and q.queue[2]==equip and q.queue[3]==unload and not equip.toolkitQueueOperation.toolkitCancelled)
+ end
+ equip.toolkitQueueOperation={}
+ local consumer=ISBaseTimedAction:derive('TestGunDependency')
+ s.definitions.registerBehavior('fixture.gun-dependency',{types={consumer.Type},
+  matches=function(a)return getmetatable(a)==consumer end,
+  inspect=function(a)return {items={},itemTypes=a.ammo and {[a.ammo]=true}or{},targets={},
+   hands=a.writer and s.actor or nil,cancelWaiting=true}end})
+ local function crossing(nextAction,reason)
+  local q=s.f.queue(head,equip,unload,nextAction)
+  local forward=s.policy.evaluateMove(q,unload,nextAction,true)
+  local backward=s.policy.evaluateMove(q,nextAction,unload,false)
+  assert(forward.reason==reason and backward.reason==reason,'unexpected unload dependency '..tostring(reason))
+ end
+ crossing(s.f.action(consumer,{writer=true}),'move_dependent')
+ crossing(s.f.action(consumer,{ammo='Base.ShotgunShells'}),'move_craft_inputs')
+ crossing(s.f.action(consumer,{ammo='Base.Nails'}),nil)
+ local book=s.f.item('Base.Book')
+ local box={class='ItemContainer',getType=function()return 'crate'end,getParent=function()end,getContainingItem=function()end}
+ book.getContainer=function()return box end
+ local pickup=s.f.action(ISInventoryTransferAction,{item=book,srcContainer=box,destContainer=s.root})
+ crossing(pickup,'container_capacity')
+ local independent=s.action(s.magazine(),true)
+ local q=s.f.queue(equip,unload,independent)
+ equip.action={};unload.toolkitFirearmUnloadGuard.equipping=true
+ assert(not editor.cancel(q,unload)and editor.cancel(q,independent))
+ assert(q.current==equip and q.queue[2]==unload and #q.queue==2)
+ equip.action=nil;unload.toolkitFirearmUnloadGuard.equipping=nil
+ local function unsupported(owner,key,value)
+  local previous=owner[key];owner[key]=value
+  local unsafe=assert(s.definitions.inspect(unload))
+  assert(unsafe.knownInputs==false and unsafe.cancelOperation==false and not unsafe.requiredPreparation)
+  owner[key]=previous
+ end
+ unsupported(unload.toolkitFirearmUnloadGuard,'preparation',preparation)
+ unsupported(s.bulk,'firearmUnloadBinding',foreign)
+ unsupported(PZSurvivorToolkit.ActionQueueFirearms,'looseAmmoOutput',foreign)
+ unsupported(s.root,'items',{})
+ unsupported(gun,'container',box)
+ assert(s.counts()==0 and gun.count==2 and gun.chamber and gun.spent==2)
  for key in pairs(unload.toolkitFirearmUnloadGuard)do unload.toolkitFirearmUnloadGuard[key]=foreign end
  assert(not bound(unload,equip))
 end
@@ -529,6 +579,33 @@ local function gunEngine(s,started)
  s.actor.StartAction=function(_,handle)started[#started+1]=handle.body end
  ISLogSystem={logAction=function()end}
 end
+-- A full native reset stops immediately. The queue editor instead waits for
+-- the running unload to finish before discarding the remainder of its group.
+for _,reset in ipairs({true,false})do
+ local s=setup(nil,nil,true);local gun=s.firearm(2)
+ local first=s.action(gun,true);local skipped=s.action(s.magazine(),true);local tail=s.action(s.magazine(),true)
+ skipped.toolkitQueueOperation=first.toolkitQueueOperation
+ local q=s.f.queue(first,skipped,tail)
+ local started={};gunEngine(s,started)
+ first.action=gunHandle(first);first.toolkitQueueOperation.toolkitStarted=true
+ first:start();first:animEvent('playReloadSound')
+ local active=assert(s.policy.inspect(first))
+ assert(active.interrupt=='finish-step'and not active.edit and not active.outputTypes)
+ assert(gun.count==1 and s.counts()==1)
+ if reset then
+  first:stop()
+  assert(#q.queue==0 and not q.current and #started==0 and gun.count==1 and s.counts()==1)
+ else
+  assert(PZSurvivorToolkit.ActionQueue.cancelOperation(q,first))
+  assert(q.toolkitGroupCancel and q.current==first and gun.count==1 and s.counts()==1 and #started==0)
+  first:animEvent('playReloadSound');first:animEvent('unloadFinished');first:update()
+  assert(first:complete());first:perform()
+  assert(not q.toolkitGroupCancel and q.current==tail and #q.queue==1 and #started==1 and started[1]==tail)
+  assert(gun.count==0 and s.counts()==2)
+ end
+ assert(s.weaponSyncs()==s.counts()and gun.chamber and gun.spent==2 and skipped.magazine.count==3 and tail.magazine.count==3)
+end
+
 for _,enabled in ipairs({false,true})do
  local s=setup(nil,nil,true);local gun=s.firearm(2)
  local first=s.action(gun,true);local repeated=s.action(gun,true);local tail=s.action(s.magazine(3),true)

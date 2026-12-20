@@ -27,7 +27,7 @@ def ammo_record(identifier, kind=a.AMMO, uses=1, path=None):
 
 
 def gun_spec(identifier, name):
-    return dict(id=identifier, type='Base.Shotgun', loaded=1, maxAmmo=5, ammoType=a.OTHER, factoryCount=1, condition=10,
+    return dict(id=identifier, type='Base.Shotgun', loaded=2 if name == 'gun-a' else 1, maxAmmo=5, ammoType=a.OTHER, factoryCount=1, condition=10,
                 magazineType=False, containsClip=False, haveChamber=True, roundChambered=name == 'gun-a',
                 spentRoundChambered=False, spentRoundCount=0, **{'class': 'HandWeapon'})
 
@@ -46,6 +46,7 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
                        factoryCount=1, condition=10, **{'class': 'ComboItem'}) for index, name in enumerate(a.NAMES)}
     guns = {name: gun_spec(40 + index, name) for index, name in enumerate(('gun-a', 'gun-b'))}
     initial = [ammo_record(20), ammo_record(21), ammo_record(22, a.OTHER)]
+    shell_outputs = [ammo_record(200 + index, a.OTHER) for index in range(3)]
     hands = dict(primary=False, secondary=False)
     ids = dict(case=case, mode=mode, origin=origin, placementProof=placement_proof(origin, 'replica' if kind == 'mp' else 'local'),
                magazines=specs, firearms=guns, hands=hands, seedAmmo=[20, 21], otherAmmo=22, initialAmmo=initial, ammoUnit='currentUses', noP4=True)
@@ -57,9 +58,9 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
             if phase == 'pending' and name == 'front': loaded = 4
             magazines[name] = dict(spec, present=True, actorCount=1, rootCount=1, equipped=False, favorite=False, loaded=loaded)
         decrement = sum(a.LOADS[name] - item['loaded'] for name, item in magazines.items())
-        firearms = {name: dict(spec, loaded=0 if phase == 'final' else 1, present=True, actorCount=1, rootCount=1, favorite=False, jobDelta=0) for name, spec in guns.items()}
+        firearms = {name: dict(spec, loaded=0 if phase == 'final' else spec['loaded'], present=True, actorCount=1, rootCount=1, favorite=False, jobDelta=0) for name, spec in guns.items()}
         ammo = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range(decrement)]
-        if phase == 'final': ammo += [ammo_record(200 + index, a.OTHER) for index in range(2)]
+        if phase == 'final': ammo += copy.deepcopy(shell_outputs)
         held = guns['gun-b']['id'] if phase == 'final' else False
         value = dict(case=case, magazines=magazines, firearms=firearms, hands=dict(primary=held, secondary=held), ammo=ammo)
         totals(value); return value
@@ -71,11 +72,13 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
         gun = name in gun_names; repeat = name.startswith('repeat-') or name.startswith('gun-repeat-')
         source = name.replace('gun-repeat-', 'gun-') if gun else 'front' if repeat else name
         spec = guns[source] if gun else specs[source]; cancelled = editing and name == 'cancelled'
+        constructor_ammo = 4 if repeat and not gun else spec['loaded']
+        progress = not cancelled and not repeat and name != 'gun-b'
         command = dict(name=name, type='ISUnloadBulletsFromFirearm' if gun else 'ISUnloadBulletsFromMagazine', item=spec['id'],
                        producer='native ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm' if gun and case == 'direct' else a.PRODUCERS[case],
-                       duration=-1, constructorAmmo=1 if gun else 4 if repeat else a.LOADS[source], constructorStartUnset=True,
+                       duration=-1, constructorAmmo=constructor_ammo, constructorStartUnset=True,
                        callbacksUntouched=True, ownedBulkGuard=case == 'bulk', started=not cancelled and (gun or not repeat),
-                       progress=not cancelled and not repeat and not gun, partialCounts=[] if cancelled or repeat or gun else [a.LOADS[source] - 1], lifecycle=[])
+                       progress=progress, partialCounts=[constructor_ammo - 1] if progress else [], lifecycle=[])
         if cancelled: command['cancelled'] = True
         elif command['started']: command['startedAt'] = 100 + order.index(name) * 100
         commands.append(command)
@@ -89,9 +92,10 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
         gun = target in gun_names; repeat = not equip and (target.startswith('repeat-') or target.startswith('gun-repeat-'))
         source = target.replace('gun-repeat-', 'gun-') if gun else 'front' if repeat else target
         observed = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range((10 if editing else 14) if gun else 5)] if repeat else False
-        if gun and repeat: observed += [ammo_record(200 + index, a.OTHER) for index in range(2)]
+        if gun and repeat: observed += shell_outputs
+        admitted_ammo = 0 if target.startswith('gun-repeat-') or repeat else guns[source]['loaded'] if equip else command['constructorAmmo']
         for event, phase in [('admission', False), ('begin', 'perform'), ('finish', 'perform')] + ([('begin', 'complete'), ('finish', 'complete')] if kind == 'sp' else []):
-            serial += 1; loaded = (0 if target.startswith('gun-repeat-') else 1) if equip else 0 if repeat or event != 'admission' else 1 if gun else a.LOADS[source]
+            serial += 1; loaded = admitted_ammo if equip or event == 'admission' else 0
             firearm = False
             if gun:
                 held = previous_gun if equip and event == 'admission' else guns[source]['id']
@@ -100,7 +104,7 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
             command['lifecycle'].append(dict(sequence=serial, event=event, phase=phase, succeeded=event == 'finish',
                 nativeEpisode=False if event == 'admission' else order.index(name) + 1,
                 nativeClass=False if event == 'admission' else 'LuaTimedActionNew', loaded=loaded, firearm=firearm,
-                startAmmo=False if event == 'admission' or equip else 0 if repeat else 1 if gun else a.LOADS[source], ammo=copy.deepcopy(observed)))
+                startAmmo=False if event == 'admission' or equip else admitted_ammo, ammo=copy.deepcopy(observed)))
         if gun: previous_gun = guns[source]['id']
     # Disabled controls nest admission in equip.perform; enabled Lifecycle drains it
     # after complete (SP) or client perform/native removal (Host).
@@ -250,6 +254,27 @@ class MagazineUnloadTests(unittest.TestCase):
             self.assertTrue(a.check_case(*result), field)
         result = evidence(case='bulk'); result[0]['commands'][0]['ownedBulkGuard'] = False
         self.assertTrue(a.check_case(*result))
+
+    def test_shotgun_a_requires_one_natural_partial_and_exact_tube_outputs(self):
+        for kind in ('sp', 'mp'):
+            for field, value in [('started', False), ('progress', False), ('partialCounts', []), ('partialCounts', [True]),
+                                 ('partialCounts', [0]), ('partialCounts', [2]), ('partialCounts', [1, 1])]:
+                result = evidence(kind=kind)
+                gun = next(command for command in result[0]['commands'] if command['name'] == 'gun-a')
+                gun[field] = value
+                self.assertTrue(a.check_case(*result), (kind, field, value))
+        for change in (-1, 1):
+            result = evidence()
+            for value in (result[0]['client'], result[0]['server'], result[3]):
+                if change < 0: value['ammo'].pop()
+                else: value['ammo'].append(ammo_record(203, a.OTHER))
+                totals(value)
+            self.assertTrue(a.check_case(*result), change)
+        result = evidence()
+        repeat = next(command for command in result[0]['commands'] if command['name'] == 'gun-repeat-a')
+        for event in repeat['lifecycle']:
+            event['ammo'].pop()
+        self.assertTrue(a.check_case(*result), 'empty repeats must see all paid tube rounds')
 
     def test_pending_cancel_reorder_and_tail_must_have_real_effects(self):
         for change in ('cancel-started', 'cancel-empty', 'unchanged-order', 'missing-tail', 'fake-edit', 'physical-edit', 'public-bulk-call'):
@@ -497,7 +522,7 @@ for _,mode in ipairs({'native','toolkit'})do
   ids.magazines[name]={id=index,type=value.kind,class='ComboItem',loaded=value.loaded,maxAmmo=15,ammoType='Base.Bullets9mm',factoryCount=1,condition=10}
  end
  for index,name in ipairs({'gun-a','gun-b'})do
-  local value=item(40+index,'Base.Shotgun',1);value.class='HandWeapon';state.items[name]=value
+  local value=item(40+index,'Base.Shotgun',name=='gun-a'and 2 or 1);value.class='HandWeapon';state.items[name]=value
   function value:getMaxAmmo()return 5 end
   function value:getAmmoType()return{getItemKey=function()return 'Base.ShotgunShells'end}end
   function value:getCount()return 1 end
@@ -519,7 +544,10 @@ for _,mode in ipairs({'native','toolkit'})do
    while magazine.loaded>0 do magazine.loaded=magazine.loaded-1;item(nextID,'Base.Bullets9mm');nextID=nextID+1 end
   end
  end
- for _,name in ipairs({'gun-a','gun-b'})do state.items[name].loaded=0;item(nextID,'Base.ShotgunShells');nextID=nextID+1 end
+ for _,name in ipairs({'gun-a','gun-b'})do
+  local gun=state.items[name]
+  while gun.loaded>0 do gun.loaded=gun.loaded-1;item(nextID,'Base.ShotgunShells');nextID=nextID+1 end
+ end
  assert(not F.verify(state),'native final grip accepted empty hands')
  player:setPrimaryHandItem(state.items['gun-b']);player:setSecondaryHandItem(state.items['gun-a'])
  assert(not F.verify(state),'native final grip accepted a split hold')
