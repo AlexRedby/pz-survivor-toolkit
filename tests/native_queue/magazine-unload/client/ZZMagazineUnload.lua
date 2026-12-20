@@ -113,7 +113,7 @@ end
 local function gunProducer(names,grips)
  local player=getPlayer();local add=ISTimedActionQueue.add;local emitted,rows,byID={}, {}, {};local preparation
  for _,name in ipairs(names)do
-  local source=name=='gun-repeat-a'and'gun-a'or name=='gun-repeat-b'and'gun-b'or name
+  local source=(name=='gun-repeat-a'or name=='gun-again-a')and'gun-a'or name=='gun-repeat-b'and'gun-b'or name
   local item=state.items[source];rows[#rows+1]=item;byID[item:getID()]=name
   assert(item:getCurrentAmmoCount()==ids.firearms[source].loaded and not player:isEquipped(item),'gun selection must still be loaded and unheld')
  end
@@ -125,8 +125,10 @@ local function gunProducer(names,grips)
   if equip then
    assert(not preparation,'duplicate equip for integral unload')
    preparation=action
-   local step,probe=checkGrip(player,action)
-   grips[#grips+1]=step;grips[#grips+1]=probe
+   if name~='gun-again-a'then
+    local step,probe=checkGrip(player,action)
+    grips[#grips+1]=step;grips[#grips+1]=probe
+   end
   else
    assert(preparation and preparation.item==item,'missing matching preparation')
    assert(PZSurvivorToolkit.ActionQueueFirearms.looseAmmoOutput(item)=='Base.ShotgunShells','shotgun output differs')
@@ -254,7 +256,12 @@ require('QueuePreflight').onTick(Events,function()
     assert(first and last and first<last,'magazine edit did not commit');edits.reordered=true
    end
    local grips={}
-   gunProducer({'gun-a','gun-b'},grips);gunProducer({'gun-repeat-a','gun-repeat-b'},grips)
+   if case()=='bulk'then
+    -- Two separate menu submissions while both guns are still untouched.
+    gunProducer({'gun-a'},grips)
+    gunProducer({'gun-again-a','gun-b'},grips)
+   else gunProducer({'gun-a','gun-b'},grips)end
+   gunProducer({'gun-repeat-a','gun-repeat-b'},grips)
    assert(PZSurvivorToolkit.ActionQueueEditModel.evaluate(grips).status=='allowed','projected shotgun grip differs')
    producer({'gun-tail'})
    pendingOrder={};for _,action in ipairs(queue().queue)do pendingOrder[#pendingOrder+1]=assert(tracks[action],'untracked pending producer action').name end
@@ -265,6 +272,12 @@ require('QueuePreflight').onTick(Events,function()
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
    local client=assert(F.verify(state))
+   for action,row in pairs(tracks)do
+    if row.name=='equip-gun-again-a'then
+     assert(not action.action and not action.started and #row.lifecycle==0,'redundant equip entered native execution')
+     row.skippedRedundant=true
+    end
+   end
    local automaticRestoration=PZSurvivorToolkit.Settings.automaticRestoration(player)
    assert(automaticRestoration==(case()=='bulk'),'automatic restoration setting changed during magazine unload')
    for _,row in ipairs(commands)do assert(row.cancelled and not row.started and not row.progress and #row.partialCounts==0
@@ -274,7 +287,7 @@ require('QueuePreflight').onTick(Events,function()
      local finished=false
      for _,event in ipairs(row.lifecycle)do
       if event.event=='finish'and event.phase=='perform'and event.succeeded and event.nativeEpisode and event.nativeClass=='LuaTimedActionNew'
-       and(row.name~='repeat-first'and row.name~='repeat-second'and row.name~='gun-repeat-a'and row.name~='gun-repeat-b'or event.startAmmo==0 and event.loaded==0)then finished=true end
+       and(row.name~='repeat-first'and row.name~='repeat-second'and row.name~='gun-again-a'and row.name~='gun-repeat-a'and row.name~='gun-repeat-b'or event.startAmmo==0 and event.loaded==0)then finished=true end
      end
      assert(finished,'native perform/empty-start evidence missing '..row.name)
     end

@@ -320,6 +320,11 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     if equipment then equipment.skipDisplacedWear(queue, action) end
     local restoration = Toolkit.ActionQueueRestoration
     if restoration and restoration.skipMissingNativeReturns then restoration.skipMissingNativeReturns(queue, action) end
+    local firearms = Toolkit.BulkFirearms
+    if firearms and firearms.skipRedundantEquip and action.Type == "ISUnloadBulletsFromFirearm"
+        and action.toolkitFirearmUnloadGuard then
+        firearms.skipRedundantEquip(queue, action)
+    end
     completed(queue, action)
     Toolkit.ActionQueueAcknowledgements.completeEditorNative(queue, action)
     if Execution then Execution.completed(action) end

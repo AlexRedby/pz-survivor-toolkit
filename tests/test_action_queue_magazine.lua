@@ -453,10 +453,8 @@ for _,enabled in ipairs({false,true})do
 end
 
 
--- Drive the installed firearm menu and both native constructors. A second
--- request for the same object must not be able to lend its callbacks.
-do
- local s=setup(nil,nil,true);local gun=s.firearm(2)
+-- Drive the installed firearm menu and both native constructors.
+local function firearmPairs(s,gun)
  gun.isTwoHandWeapon=function()return true end
  gun.isRequiresEquippedBothHands=function()return true end
  gun.getName=function()return 'Shotgun'end
@@ -466,7 +464,7 @@ do
   assert(number==s.actor:getPlayerNum()and primary and not both)
   ISTimedActionQueue.add(ISEquipWeaponAction:new(s.actor,item,50,primary,both))
  end
- local function pair()
+ return function()
   local actions,add={},ISTimedActionQueue.add
   ISTimedActionQueue.add=function(action)actions[#actions+1]=action end
   local entry={item=gun,kind='gun'}
@@ -475,6 +473,12 @@ do
   assert(#actions==2 and actions[1].twoHands and actions[2].gun==gun)
   return actions[2],actions[1],entry
  end
+end
+
+-- A second request for the same object must not be able to lend its callbacks.
+do
+ local s=setup(nil,nil,true);local gun=s.firearm(2)
+ local pair=firearmPairs(s,gun)
  local unload,equip,entry=pair()
  local other,preparation=pair()
  local bound=s.bulk.firearmUnloadBinding
@@ -579,6 +583,65 @@ local function gunEngine(s,started)
  s.actor.StartAction=function(_,handle)started[#started+1]=handle.body end
  ISLogSystem={logAction=function()end}
 end
+-- Native validation rejects an already-held bulk target before begin.
+-- Even if forced through, the redundant equip reports a failed complete.
+for _,enabled in ipairs({true,false})do
+ local s=setup(nil,nil,true);local gun=s.firearm(2)
+ local pair=firearmPairs(s,gun)
+ local first,equip=pair()
+ local again,redundant=pair()
+ local other,foreignEquip=pair()
+ local tail=s.action(s.magazine(),true)
+ local q=s.f.queue(equip,first,redundant,again,tail)
+ local starts,warnings={},0
+ PZSurvivorToolkit.Settings.actionQueue=function()return enabled end
+ DebugType={Action={warn=function()warnings=warnings+1 end}}
+ gunEngine(s,starts)
+ getText=function(key)return key end
+ s.actor.reportEvent=function()end
+ equip.action=gunHandle(equip)
+ equip:start()
+ s.actor.primary,s.actor.secondary=gun,gun
+ q:onCompleted(equip)
+ assert(q.current==first and starts[1]==first)
+ first:start();first:animEvent('playReloadSound');first:animEvent('playReloadSound')
+ first:animEvent('unloadFinished');first:update()
+ assert(gun.count==0 and s.counts()==2 and redundant:isAlreadyEquipped() and redundant:complete()==false)
+ -- A shared item ID alone cannot authorize skipping a queued action.
+ local function unchanged(owner,key,changed)
+  local old=rawget(owner,key)
+  owner[key]=changed
+  s.bulk.skipRedundantEquip(q,first)
+  owner[key]=old
+  assert(q.current==first and #q.queue==4 and q.queue[2]==redundant and q.queue[3]==again
+   and q.queue[4]==tail and not again.toolkitFirearmUnloadGuard.equipping,key)
+ end
+ unchanged(s.actor,'primary',{})
+ unchanged(s.actor,'secondary',false)
+ unchanged(s.root,'items',{})
+ unchanged(gun,'count',1)
+ unchanged(ISTimedActionQueue.queues,s.actor,{})
+ unchanged(first,'action',gunHandle(again))
+ unchanged(first.action,'hasStalled',function()return true end)
+ unchanged(first.toolkitFirearmUnloadGuard,'equipping',false)
+ unchanged(again.toolkitFirearmUnloadGuard,'preparation',equip)
+ unchanged(again,'toolkitFirearmUnloadGuard',other.toolkitFirearmUnloadGuard)
+ unchanged(q.queue,2,foreignEquip)
+ unchanged(q.queue,3,tail)
+ unchanged(redundant,'action',gunHandle(redundant))
+ unchanged(redundant,'fromHotbar',true)
+ unchanged(redundant,'complete',function()error('foreign callback')end)
+ unchanged(again,'onCompleteFunc',function()error('foreign callback')end)
+ assert(first:complete());first:perform()
+ assert(q.current==again and not redundant.action and starts[2]==again and warnings==0,
+  'redundant bulk equip reset the independent tail or began a second equipment transaction')
+ again:start();assert(again.ammoCountStart==0)
+ again:animEvent('playReloadSound');again:animEvent('unloadFinished');again:update()
+ assert(again:complete());again:perform()
+ assert(q.current==tail and starts[3]==tail and #starts==3 and #q.queue==1 and s.counts()==2 and s.weaponSyncs()==2)
+ assert(s.actor.primary==gun and s.actor.secondary==gun and gun.chamber and gun.spent==2)
+end
+
 -- Native perform requests advancement. Host skips local complete, and both
 -- modes must wait until the engine retires the very same native episode.
 local function finishUnload(s,q,first,replace)

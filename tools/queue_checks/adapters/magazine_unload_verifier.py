@@ -4,9 +4,13 @@ import math
 from pathlib import Path
 import re
 
-from .. import report
+from .. import provenance, report
 from ..placement import validate as validate_placement
 from .magazine_unload import AMMO, OTHER, CASES, NAMES, LOADS, PREFIX, PRODUCERS, _raw, complete
+
+
+LEGACY_BULK_FIXTURE = 'afb8e0bee5d18a229a91036412c923b953b06c4289518fd5026a3a8ccce33056'
+CLIENT_FIXTURE_PATH = 'client1/mods/ActionQueueTest/42/media/lua/client/ZZMagazineUnload.lua'
 
 
 def require(value, reason):
@@ -95,7 +99,7 @@ def preserved_and_outputs(current, baseline):
     return outputs
 
 
-def check_case(row, selection, prepared, verified):
+def check_case(row, selection, prepared, verified, *, legacy_bulk=False):
     try:
         ids = row['ids']; case = ids['case']; editing = selection['mode'] == 'toolkit'
         require(ids == prepared and case in CASES and ids['mode'] == selection['mode'] and row['server'] == verified, 'prepared/authority identity receipt')
@@ -151,7 +155,14 @@ def check_case(row, selection, prepared, verified):
                 'native completion/settle')
         require(row['edit'] == dict(cancelled=editing, reordered=editing, untouched=True)
                 and all(type(value) is bool for value in row['edit'].values()), 'real pending edit effects')
-        gun_names = ['gun-a', 'gun-b', 'gun-repeat-a', 'gun-repeat-b']
+        adjacent = case == 'bulk' and not legacy_bulk
+        gun_calls = [['gun-a'], ['gun-again-a', 'gun-b']] if adjacent else [['gun-a', 'gun-b']]
+        gun_calls.append(['gun-repeat-a', 'gun-repeat-b'])
+        gun_names = [name for batch in gun_calls for name in batch]
+        gun_sources = {'gun-a': 'gun-a', 'gun-again-a': 'gun-a', 'gun-b': 'gun-b', 'gun-repeat-a': 'gun-a', 'gun-repeat-b': 'gun-b'}
+        repeat_guns = {'gun-again-a', 'gun-repeat-a', 'gun-repeat-b'}
+        previous_gun = dict(zip(gun_names[1:], gun_names))
+        completed_mag_units = sum(LOADS[name] for name in ('front', 'target', 'tail')) + (0 if editing else LOADS['cancelled'])
         names = ['front', 'repeat-first', 'repeat-second', 'target', 'cancelled', 'tail', *gun_names, 'gun-tail']
         commands = row['commands']; require(type(commands) is list and [command['name'] for command in commands] == names, 'complete native producer sequence')
         executed = []; sequences = []; episodes = set(); repeat_ammo = {}; hand_events = {}; preparations = row['preparations']
@@ -159,17 +170,20 @@ def check_case(row, selection, prepared, verified):
         for command in commands + preparations:
             name = command['name']; equip = command.get('preparation') is True; gun = name in gun_names or equip
             target = command['target'] if equip else name
-            source = target.replace('gun-repeat-', 'gun-') if gun else 'front' if name in ('repeat-first', 'repeat-second') else name
-            repeat = not equip and name in ('repeat-first', 'repeat-second', 'gun-repeat-a', 'gun-repeat-b')
+            source = gun_sources[target] if gun else 'front' if name in ('repeat-first', 'repeat-second') else name
+            repeat = not equip and (name in ('repeat-first', 'repeat-second') or name in repeat_guns)
+            skipped = equip and target == 'gun-again-a'
             cancelled = editing and name == 'cancelled'
             spec = ids['firearms' if gun else 'magazines'][source]
             constructor_ammo = row['pendingBefore']['magazines']['front']['loaded'] if repeat and not gun else spec['loaded']
-            admitted_ammo = 0 if repeat or equip and target.startswith('gun-repeat-') else constructor_ammo
+            admitted_ammo = 0 if repeat or equip and target in repeat_guns else constructor_ammo
             require(command['type'] == ('ISEquipWeaponAction' if equip else 'ISUnloadBulletsFromFirearm' if gun else 'ISUnloadBulletsFromMagazine')
                     and integer(command['item']) and command['item'] == spec['id'] and type(command['duration']) is int
                     and command['duration'] == (50 if equip else -1)
                     and command['callbacksUntouched'] is True and command['ownedBulkGuard'] is (case == 'bulk')
                     and command.get('cancelled', False) is cancelled, 'native duration/callback/guard/input identity')
+            require(command.get('skippedRedundant') is True if skipped else 'skippedRedundant' not in command,
+                    'only adjacent A may skip redundant equip')
             if equip:
                 require(name == 'equip-' + target and command['primary'] is True and command['twoHands'] is True
                         and command['constructorHands'] == ids['hands'], 'native protected equip constructor/hands')
@@ -179,6 +193,11 @@ def check_case(row, selection, prepared, verified):
                         and command['constructorAmmo'] == constructor_ammo and command['constructorStartUnset'] is True, 'native constructor positive pending input')
             partial = [] if equip else command['partialCounts']; events = command['lifecycle']
             require(type(partial) is list and type(events) is list, 'native partial/lifecycle samples')
+            if skipped:
+                require(not events and set(command) == {'name', 'target', 'preparation', 'type', 'item', 'duration',
+                        'primary', 'twoHands', 'constructorHands', 'callbacksUntouched', 'ownedBulkGuard', 'lifecycle',
+                        'skippedRedundant'}, 'skipped equip must have its constructor receipt and no native lifecycle')
+                continue
             if cancelled:
                 require(command['started'] is False and command['progress'] is False and not partial and not events and 'startedAt' not in command, 'cancelled magazine action started')
                 continue
@@ -220,15 +239,15 @@ def check_case(row, selection, prepared, verified):
             for event in events:
                 if repeat:
                     observed = ammo_rows(event['ammo'], set(magazine_ids)); outputs = preserved_and_outputs(observed, baseline)
-                    require(sum(value['uses'] for value in outputs.values() if value['type'] == AMMO) == (LOADS['front'] if not gun else sum(LOADS[name] for name in ('front', 'target', 'tail')) + (0 if editing else LOADS['cancelled']))
-                            and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == (tube_decrement if gun else 0)
+                    paid_shells = spec['loaded'] if name == 'gun-again-a' else tube_decrement if gun else 0
+                    require(sum(value['uses'] for value in outputs.values() if value['type'] == AMMO) == (completed_mag_units if gun else LOADS['front'])
+                            and sum(value['uses'] for value in outputs.values() if value['type'] == OTHER) == paid_shells
                             and all(final_outputs.get(identifier) == value for identifier, value in outputs.items()), 'empty-start output receipt differs from completed inputs')
-                    if gun in repeat_ammo: require(observed == repeat_ammo[gun], 'repeat native callback changed loose ammo')
-                    repeat_ammo[gun] = observed
+                    require(observed == repeat_ammo.setdefault(paid_shells, observed), 'repeat native callback changed loose ammo')
                 else: require(event['ammo'] is False, 'unexpected ordinary callback ammo witness')
             previous_hands = ids['hands']
-            if gun and gun_names.index(target) > 0:
-                previous_id = ids['firearms']['gun-b' if source == 'gun-a' else 'gun-a']['id']
+            if target in previous_gun:
+                previous_id = ids['firearms'][gun_sources[previous_gun[target]]]['id']
                 previous_hands = dict(primary=previous_id, secondary=previous_id)
             target_hands = dict(primary=spec['id'], secondary=spec['id'])
             for event in events:
@@ -238,7 +257,9 @@ def check_case(row, selection, prepared, verified):
                         and all(type(firearm[key]) is type(value) and firearm[key] == value for key, value in spec.items() if key != 'loaded')
                         and type(firearm['loaded']) is int and firearm['loaded'] == event['loaded'], 'native gun boundary identity/chamber/spent')
                 hands = firearm['hands']; require(type(hands) is dict and set(hands) == {'primary', 'secondary'}, 'native gun hands receipt')
-                if equip and event['event'] == 'admission':
+                if name == 'gun-again-a':
+                    require(same_hands(hands, target_hands), 'adjacent empty unload must keep exact shotgun A in both hands')
+                elif equip and event['event'] == 'admission':
                     require(same_hands(hands, previous_hands) and all(value != spec['id'] for value in hands.values()), 'protected equip admission previous hands/target')
                 elif selection['kind'] == 'sp' and (equip or event['event'] == 'admission'):
                     # SP complete changes hands; enabled continuation waits for that native boundary.
@@ -263,6 +284,14 @@ def check_case(row, selection, prepared, verified):
             equip_events = {(event['event'], event['phase']): event for event in equip['lifecycle']}
             unload_events = {(event['event'], event['phase']): event for event in unload['lifecycle']}
             admission = unload_events['admission', False]['sequence']
+            if target == 'gun-again-a':
+                first_unload = next(item for item in commands if item['name'] == 'gun-a')
+                first_events = {(event['event'], event['phase']): event['sequence'] for event in first_unload['lifecycle']}
+                handoff = ('finish', 'complete' if selection['kind'] == 'sp' else 'perform') if editing else ('begin', 'perform')
+                require(first_events[handoff] < admission
+                        and first_events['finish', 'perform'] < unload_events['begin', 'perform']['sequence'],
+                        'adjacent empty unload must follow the first shotgun A unload')
+                continue
             if not editing:
                 require(equip_events['begin', 'perform']['sequence'] < admission < equip_events['finish', 'perform']['sequence'],
                         'disabled native unload admission must be nested inside own equip perform')
@@ -285,9 +314,11 @@ def check_case(row, selection, prepared, verified):
         require(len(set(sequences)) == len(sequences) and sorted(sequences) == list(range(min(sequences), max(sequences) + 1)), 'duplicated/missing observer boundary serial')
         expected_order = ['front', 'repeat-first', 'repeat-second'] + (['tail', 'target'] if editing else ['target', 'cancelled', 'tail']) + [stage for name in gun_names for stage in ('equip-' + name, name)] + ['gun-tail']
         require(row['pendingOrder'] == expected_order, 'literal committed pending queue order')
-        require([name for _, name in sorted(executed)] == expected_order, 'committed native admission execution order')
-        calls = ([dict(names=[name], entries=1, queued=1) for name in names] if case == 'direct' else
-                 [dict(names=[name], entries=1, queued=1) for name in names[:3]] + [dict(names=['target', 'cancelled', 'tail'], entries=3, queued=3), dict(names=gun_names[:2], entries=2, queued=2), dict(names=gun_names[2:], entries=2, queued=2), dict(names=['gun-tail'], entries=1, queued=1)])
+        expected_admissions = [name for name in expected_order if name != 'equip-gun-again-a']
+        require([name for _, name in sorted(executed)] == expected_admissions, 'committed native admission execution order')
+        batches = [[name] for name in names] if case == 'direct' else (
+            [[name] for name in names[:3]] + [['target', 'cancelled', 'tail']] + gun_calls + [['gun-tail']])
+        calls = [dict(names=batch, entries=len(batch), queued=len(batch)) for batch in batches]
         require(type(row['producerCalls']) is list and row['producerCalls'] == calls
                 and all(type(call['entries']) is int and type(call['queued']) is int for call in row['producerCalls']), 'public native/bulk producer call receipts')
         return []
@@ -314,11 +345,16 @@ def verify(root, selection, catalog):
                 and type(end.get('failed')) is int and end['failed'] == 0 and type(end.get('skipped')) is int and end['skipped'] == 0, 'setup or grouped completion')
         order = [(match.group(1), json.loads(match.group(2)).get('case')) for match in re.finditer(re.escape(PREFIX) + r'(PREPARED|VERIFIED) ([^\n]+)', authority)]
         require(order == [(marker, case) for case in cases for marker in ('PREPARED', 'VERIFIED')], 'authority preparation/effect order')
+        # Old sealed captures keep the exact pre-adjacent fixture they ran.
+        frozen_path = root / 'snapshot-hashes.json'
+        frozen = provenance.read_json(frozen_path) if 'bulk' in cases and frozen_path.exists() else {}
+        require(type(frozen) is dict, 'invalid frozen source snapshot')
+        legacy_bulk = frozen.get(CLIENT_FIXTURE_PATH) == LEGACY_BULK_FIXTURE
         for index, case in enumerate(cases):
             row = rows[index]
             require(row.get('actor') == 'client1' and row.get('kind') == selection['kind'] and row.get('mode') == selection['mode']
                     and placements[index] == dict(case=case, proof=row.get('clientPlacement')), 'actor/selection/local placement evidence')
-            errors = check_case(row, selection, prepared[index], verified[index]); issues += errors
+            errors = check_case(row, selection, prepared[index], verified[index], legacy_bulk=legacy_bulk); issues += errors
             outcomes.append(dict(actor='client1', case=case, status='failed' if errors else 'passed', reason='; '.join(errors),
                 outcome=dict(effectsVerified=not errors, serverAuthorityVerified=not errors, tailCompleted=not errors,
                              pendingEditsVerified=not errors and selection['mode'] == 'toolkit')))

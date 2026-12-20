@@ -70,7 +70,7 @@ function F.lifecycleObserver(getTracks,callbacks,bindings)
   end
   if bindings then for key,callback in pairs(bindings[action])do if action[key]~=callback then row.callbacksUntouched=false end end end
   local ammo=false
-  if row.name=='repeat-first'or row.name=='repeat-second'or row.name=='gun-repeat-a'or row.name=='gun-repeat-b'then local found;found,ammo=inventory(action.character)end
+  if row.name=='repeat-first'or row.name=='repeat-second'or row.name=='gun-again-a'or row.name=='gun-repeat-a'or row.name=='gun-repeat-b'then local found;found,ammo=inventory(action.character)end
   local item=action.magazine or action.gun or action.item
   local firearm=(action.gun or row.preparation)and F.gunFacts(action.character,item)or false
   serial=serial+1

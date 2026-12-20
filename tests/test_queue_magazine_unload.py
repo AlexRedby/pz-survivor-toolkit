@@ -40,7 +40,7 @@ def totals(value):
     for item in value['ammo']: value['units'][item['type']] += item['uses']
 
 
-def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
+def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, legacy_bulk=False):
     editing = mode == 'toolkit'; serialized = (mode if lifecycle_mode is None else lifecycle_mode) == 'toolkit'; origin = dict(x=11, y=20, z=0)
     specs = {name: dict(id=10 + index, type='Base.9mmClip', loaded=a.LOADS[name], maxAmmo=15, ammoType=a.AMMO,
                        factoryCount=1, condition=10, **{'class': 'ComboItem'}) for index, name in enumerate(a.NAMES)}
@@ -66,11 +66,15 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
         totals(value); return value
     final = snapshot('final'); pending = snapshot('pending'); commands = []; preparations = []
     gun_names = ['gun-a', 'gun-b', 'gun-repeat-a', 'gun-repeat-b']
+    if case == 'bulk' and not legacy_bulk:
+        gun_names.insert(1, 'gun-again-a')
+    gun_sources = {'gun-a': 'gun-a', 'gun-again-a': 'gun-a', 'gun-b': 'gun-b', 'gun-repeat-a': 'gun-a', 'gun-repeat-b': 'gun-b'}
+    empty_guns = {'gun-again-a', 'gun-repeat-a', 'gun-repeat-b'}
     names = ['front', 'repeat-first', 'repeat-second', 'target', 'cancelled', 'tail', *gun_names, 'gun-tail']
     order = ['front', 'repeat-first', 'repeat-second'] + (['tail', 'target'] if editing else ['target', 'cancelled', 'tail']) + [stage for name in gun_names for stage in ('equip-' + name, name)] + ['gun-tail']
     for name in names:
-        gun = name in gun_names; repeat = name.startswith('repeat-') or name.startswith('gun-repeat-')
-        source = name.replace('gun-repeat-', 'gun-') if gun else 'front' if repeat else name
+        gun = name in gun_names; repeat = name.startswith('repeat-') or name in empty_guns
+        source = gun_sources[name] if gun else 'front' if repeat else name
         spec = guns[source] if gun else specs[source]; cancelled = editing and name == 'cancelled'
         constructor_ammo = 4 if repeat and not gun else spec['loaded']
         progress = not cancelled and not repeat and name != 'gun-b'
@@ -85,15 +89,20 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
         if gun:
             preparations.append(dict(name='equip-' + name, target=name, preparation=True, type='ISEquipWeaponAction', item=spec['id'],
                 duration=50, primary=True, twoHands=True, constructorHands=copy.deepcopy(hands), callbacksUntouched=True, ownedBulkGuard=case == 'bulk', lifecycle=[]))
+            if name == 'gun-again-a':
+                preparations[-1]['skippedRedundant'] = True
     serial = 0; previous_gun = False
     for name in order:
         command = next(item for item in commands + preparations if item['name'] == name)
+        if command.get('skippedRedundant'):
+            continue
         equip = command.get('preparation', False); target = command['target'] if equip else name
-        gun = target in gun_names; repeat = not equip and (target.startswith('repeat-') or target.startswith('gun-repeat-'))
-        source = target.replace('gun-repeat-', 'gun-') if gun else 'front' if repeat else target
+        gun = target in gun_names; repeat = not equip and (target.startswith('repeat-') or target in empty_guns)
+        source = gun_sources[target] if gun else 'front' if repeat else target
         observed = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range((10 if editing else 14) if gun else 5)] if repeat else False
-        if gun and repeat: observed += shell_outputs
-        admitted_ammo = 0 if target.startswith('gun-repeat-') or repeat else guns[source]['loaded'] if equip else command['constructorAmmo']
+        if gun and repeat:
+            observed += shell_outputs[:2] if target == 'gun-again-a' else shell_outputs
+        admitted_ammo = 0 if target in empty_guns or repeat else guns[source]['loaded'] if equip else command['constructorAmmo']
         for event, phase in [('admission', False), ('begin', 'perform'), ('finish', 'perform')] + ([('begin', 'complete'), ('finish', 'complete')] if kind == 'sp' else []):
             serial += 1; loaded = admitted_ammo if equip or event == 'admission' else 0
             firearm = False
@@ -109,13 +118,13 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
     # Disabled controls nest admission in equip.perform; enabled Lifecycle drains it
     # after complete (SP) or client perform/native removal (Host).
     for index, target in enumerate(gun_names):
-        old = False if index == 0 else guns['gun-b' if target.endswith('a') else 'gun-a']['id']
+        old = False if index == 0 else guns[gun_sources[gun_names[index - 1]]]['id']
         equip = next(item for item in preparations if item['target'] == target)
         unload = next(item for item in commands if item['name'] == target)
         for event in equip['lifecycle']:
-            held = guns[target.replace('gun-repeat-', 'gun-')]['id'] if event['event'] == 'finish' and event['phase'] == 'complete' else old
+            held = guns[gun_sources[target]]['id'] if event['event'] == 'finish' and event['phase'] == 'complete' else old
             event['firearm']['hands'] = dict(primary=held, secondary=held)
-        held = guns[target.replace('gun-repeat-', 'gun-')]['id'] if serialized and kind == 'sp' else old
+        held = guns[gun_sources[target]]['id'] if serialized and kind == 'sp' else old
         unload['lifecycle'][0]['firearm']['hands'] = dict(primary=held, secondary=held)
     serial = 0
     for name in order:
@@ -128,12 +137,23 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
                 serial += 1; unload['lifecycle'][0]['sequence'] = serial
         if command.get('preparation'):
             unload = next(item for item in commands if item['name'] == command['target'])
-            if serialized:
+            if serialized or command.get('skippedRedundant'):
                 serial += 1; unload['lifecycle'][0]['sequence'] = serial
             for event in unload['lifecycle'][1:]:
                 serial += 1; event['sequence'] = serial
-    calls = ([dict(names=[name], entries=1, queued=1) for name in names] if case == 'direct' else
-             [dict(names=[name], entries=1, queued=1) for name in names[:3]] + [dict(names=['target', 'cancelled', 'tail'], entries=3, queued=3), dict(names=gun_names[:2], entries=2, queued=2), dict(names=gun_names[2:], entries=2, queued=2), dict(names=['gun-tail'], entries=1, queued=1)])
+    if 'gun-again-a' in gun_names and not serialized:
+        # Vanilla starts the next unload from onCompleted within perform.
+        first = next(item for item in commands if item['name'] == 'gun-a')
+        repeated = next(item for item in commands if item['name'] == 'gun-again-a')
+        repeated['lifecycle'][0]['sequence'] = first['lifecycle'][2]['sequence']
+        for event in first['lifecycle'][2:]:
+            event['sequence'] += 1
+    if case == 'direct':
+        batches = [[name] for name in names]
+    else:
+        gun_batches = [['gun-a', 'gun-b']] if legacy_bulk else [['gun-a'], ['gun-again-a', 'gun-b']]
+        batches = [[name] for name in names[:3]] + [['target', 'cancelled', 'tail']] + gun_batches + [['gun-repeat-a', 'gun-repeat-b'], ['gun-tail']]
+    calls = [dict(names=batch, entries=len(batch), queued=len(batch)) for batch in batches]
     row = dict(ids=copy.deepcopy(ids), input=snapshot('input'), client=copy.deepcopy(final), server=copy.deepcopy(final),
                clientPlacement=placement_proof(origin), commands=commands, preparations=preparations, producerCalls=calls, pendingOrder=order,
                pendingBefore=copy.deepcopy(pending), pendingAfter=copy.deepcopy(pending), status='passed', queueIdle=True, settleMilliseconds=1000,
@@ -335,9 +355,10 @@ class MagazineUnloadTests(unittest.TestCase):
             if change == 'spent-created': event['firearm']['spentRoundCount'] = 1
             if change == 'inserted-magazine': event['firearm']['containsClip'] = True
             if change == 'held-wrong-gun': event['firearm']['hands']['primary'] = row['ids']['firearms']['gun-b']['id']
-            if change == 'held-before-own-equip': row['preparations'][2]['lifecycle'][0]['firearm']['hands'] = dict(primary=40, secondary=40)
-            if change == 'missing-own-equip': row['preparations'].pop(2)
-            if change == 'equip-hands': row['preparations'][2]['twoHands'] = False
+            own_equip = next(item for item in row['preparations'] if item['target'] == 'gun-repeat-a')
+            if change == 'held-before-own-equip': own_equip['lifecycle'][0]['firearm']['hands'] = dict(primary=40, secondary=40)
+            if change == 'missing-own-equip': row['preparations'].remove(own_equip)
+            if change == 'equip-hands': own_equip['twoHands'] = False
             if change == 'final-delta-nan': row['client']['firearms']['gun-a']['jobDelta'] = 'nan'
             if change == 'perform-not-reset': command['lifecycle'][2]['firearm']['jobDelta'] = 'nan'
             if change == 'infinite-delta': event['firearm']['jobDelta'] = 'positive-infinity'
@@ -348,6 +369,35 @@ class MagazineUnloadTests(unittest.TestCase):
             self.assertTrue(a.check_case(*result), change)
         result = evidence()
         self.assertEqual([], a.check_case(*result), 'vanilla temporary NaN must remain observable and reset natively')
+
+    def test_adjacent_bulk_unload_keeps_queued_equip_receipt_but_has_no_equip_lifecycle(self):
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                result = evidence(kind=kind, mode=mode, case='bulk')
+                self.assertEqual([], a.check_case(*result), (kind, mode))
+        for change in ('no-skip-flag', 'skip-another-equip', 'skip-has-lifecycle', 'skip-missing-from-pending',
+                       'skip-extra-start', 'unload-admission-unheld', 'unload-effect-unheld', 'unload-paid-again',
+                       'unload-positive-start', 'unload-missing', 'starts-before-first-unload-finishes'):
+            result = evidence(kind='sp', case='bulk')
+            row = result[0]
+            first = next(item for item in row['commands'] if item['name'] == 'gun-a')
+            repeated = next(item for item in row['commands'] if item['name'] == 'gun-again-a')
+            skipped = next(item for item in row['preparations'] if item['target'] == 'gun-again-a')
+            if change == 'no-skip-flag': del skipped['skippedRedundant']
+            if change == 'skip-another-equip': row['preparations'][0]['skippedRedundant'] = True
+            if change == 'skip-has-lifecycle': skipped['lifecycle'] = copy.deepcopy(row['preparations'][0]['lifecycle'])
+            if change == 'skip-missing-from-pending': row['pendingOrder'].remove('equip-gun-again-a')
+            if change == 'skip-extra-start': skipped['started'] = False
+            if change == 'unload-admission-unheld': repeated['lifecycle'][0]['firearm']['hands']['primary'] = False
+            if change == 'unload-effect-unheld': repeated['lifecycle'][1]['firearm']['hands']['secondary'] = False
+            if change == 'unload-paid-again': repeated['lifecycle'][-1]['ammo'].append(ammo_record(202, a.OTHER))
+            if change == 'unload-positive-start': repeated['lifecycle'][1]['startAmmo'] = 1
+            if change == 'unload-missing': row['commands'].remove(repeated)
+            if change == 'starts-before-first-unload-finishes':
+                first_finish = first['lifecycle'][-1]
+                repeated_admission = repeated['lifecycle'][0]
+                first_finish['sequence'], repeated_admission['sequence'] = repeated_admission['sequence'], first_finish['sequence']
+            self.assertTrue(a.check_case(*result), change)
 
     def test_native_sp_equip_perform_precedes_complete_and_nested_unload_admission(self):
         result = evidence(kind='sp', mode='native'); row = result[0]
@@ -440,6 +490,26 @@ class MagazineUnloadTests(unittest.TestCase):
                 if kind == 'mp':
                     (root / 'client1-launch.log').write_text('\n'.join(client)); (root / 'server-launch.log').write_text('\n'.join(server[:-1]))
                     self.assertTrue(a.verify(root, selection, {})['issues'])
+
+    def test_legacy_bulk_receipts_require_their_frozen_fixture(self):
+        from queue_checks.adapters.magazine_unload_verifier import CLIENT_FIXTURE_PATH, LEGACY_BULK_FIXTURE
+
+        selection = dict(kind='sp', mode='toolkit', cases=['bulk'])
+        row, _, ids, final = evidence(kind='sp', case='bulk', legacy_bulk=True)
+        row.update(event='case', id='bulk', actor='client1', kind='sp', mode='toolkit')
+        client = ['[QUEUE_TEST] ' + marker for marker in ('VOICE_DISABLED', 'DISPLAY_READY', 'PREFLIGHT_COMPLETE', 'TRUE_SP')]
+        client += ['[QUEUE_CHECK] ' + json.dumps(dict(value, suite='magazine-unload')) for value in [
+            dict(event='setup', cases=['bulk'], queueEnabled=True, nativeDurations=True, adapterInstalled=True),
+            row, dict(event='complete', cases=['bulk'], performed=1, failed=0, skipped=0)]]
+        client += [a.PREFIX + marker + ' ' + json.dumps(value) for marker, value in [
+            ('CLIENT_PLACEMENT', dict(case='bulk', proof=row['clientPlacement'])), ('PREPARED', ids),
+            ('VERIFIED', final), ('COMPLETE', dict(cases=['bulk']))]]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'client1-launch.log').write_text('\n'.join(client))
+            self.assertTrue(a.verify(root, selection, {})['issues'])
+            (root / 'snapshot-hashes.json').write_text(json.dumps({CLIENT_FIXTURE_PATH: LEGACY_BULK_FIXTURE}))
+            self.assertEqual([], a.verify(root, selection, {})['issues'])
 
     def test_native_source_audit_refuses_changes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -668,7 +738,7 @@ function actor:getSecondaryHandItem()return gun end
 function getClassSimpleName(value)return value==gun and'HandWeapon'or'LuaTimedActionNew'end
 local completed=0;ISTimedActionQueue={getTimedActionQueue=function()return{onCompleted=function()completed=completed+1 end}end}
 local callbacks={};for _,name in ipairs({'start','update','complete','perform','animEvent','initVars'})do callbacks[name]=ISUnloadBulletsFromFirearm[name]end
-for _,name in ipairs({'gun-repeat-a','gun-repeat-b'})do
+for _,name in ipairs({'gun-again-a','gun-repeat-a','gun-repeat-b'})do
  delta=0
  gun={getID=function()return 99 end,getFullType=function()return 'Base.Shotgun'end,getCurrentAmmoCount=function()return 0 end,
   getMaxAmmo=function()return 5 end,getAmmoType=function()return{getItemKey=function()return 'Base.ShotgunShells'end}end,
@@ -696,7 +766,7 @@ for _,name in ipairs({'gun-repeat-a','gun-repeat-b'})do
   assert(event.firearm.magazineType==false and not event.firearm.containsClip and event.firearm.hands.primary==99 and event.firearm.hands.secondary==99)
  end
 end
-assert(completed==2)
+assert(completed==3)
 """, "fixture-native-integral-empty-regression");
   System.out.println("KAHLUA_NATIVE_OWN_GUARD_OK");
  }
