@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.186
+
+- Restored queue editing for pending equipment actions on Build 42.23.0. Eligible actions that fetch an item from a carried bag can again be moved or cancelled as a group. Started actions and commands already sent to the server remain protected.
+
 ### 0.2.185
 
 - Fixed a queue reset when a reachable shelf moves before a generator fuel pickup. With the queue editor and automatic restoration enabled, a confirmed single-can pickup now leaves the can in inventory and skips the invalid refueling steps. Independent reading queued behind them continues if the books are already in the main inventory.

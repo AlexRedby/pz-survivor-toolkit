@@ -24,7 +24,7 @@ local watch=Proof.captureBindings({{owner=_G,keys={'PZSurvivorToolkit','toolkitL
  {owner=Proof,keys={'nativeActionClassChain','closure','matches','own','captureBindings'}},
  {owner=Toolkit,keys={'ActionQueueHands','ActionQueueHandEffects','ActionQueueEquip'}}})
 local line=getFirstLineOfClosure
-local roles={isValid=6,update=16,start=20,animEvent=49,stop=63,isAlreadyEquipped=102,perform=114,complete=140,new=254}
+local roles={isValid=6,update=16,start=20,animEvent=49,stop=63,isAlreadyEquipped=102,perform=114,complete=140,new=255}
 local methods,baseMethods,inherited={},{},{}
 local directBaseNames={'new','stop','perform'}
 local inheritedNames={'begin','create','adjustMaxTime','isValidStart','isUsingTimeout','waitToStart','interruptWaitToStart',
@@ -80,10 +80,10 @@ local function source(action)
   or kind(action)~='table'or not meta(action,class)or action.Type~='ISEquipWeaponAction'
   or kind(line)~='function'or getFirstLineOfClosure~=line then return false end
  if nativeSources==nil then
-  nativeSources=matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',4004646560,nil,true)
+  nativeSources=matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',2424315264,nil,true)
    and matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
    and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHands.lua',430503623,'PZSurvivorToolkit',true)
-   and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEffects.lua',3395471094,'PZSurvivorToolkit',true)
+   and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEffects.lua',2322122491,'PZSurvivorToolkit',true)
    and closure(handResource,'ActionQueueHands.lua')and closure(certify,'ActionQueueHandEffects.lua')
  end
  if not nativeSources then return false end

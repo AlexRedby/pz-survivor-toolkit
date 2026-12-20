@@ -53,7 +53,7 @@ local function bootstrap()
 end
 local function inspect(actor,items)
  if trusted.helpers==nil then
-  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEventRecipes.lua',3233218525,'PZSurvivorToolkit',true)then return end
+  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEventRecipes.lua',3522166761,'PZSurvivorToolkit',true)then return end
   if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEvents.lua',2531317592,'PZSurvivorToolkit',true)then return end
   trusted.helpers=true
  end

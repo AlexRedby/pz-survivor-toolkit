@@ -246,4 +246,5 @@ do
  s.root.full=false
  assert(fetch:isValid()==true,'native SP fetch rejected unchanged permitted input')
 end
+if TestCoverage then TestCoverage('source-contract','passed','Prepared Equip menu, group edits and native admission with simulated inventory and network state.')end
 print('Prepared native Equip: genuine menu triplets, whole-group move/cancel, no editor effects and native canonical admission passed.')

@@ -80,7 +80,7 @@ object HandEventRecipeSourceChecks {
         val cartsForceDropSource = source("PZ_TEST_CART_FORCE_DROP_SOURCE", "f5debbd982bcbf64aeaad3482be8e20e2d3889cf6fca73688f4bb924f8394cce")
         val neatStateSource = source("PZ_TEST_NEAT_STATE_SOURCE", "e2a7bc2962bebfd7903d18a23800f160f6029190c8779409b78f0d2ad1b08dc3")
         val radioSource = sourcePath(Path.of("media/lua/client/RadioCom/ISRadioWindow.lua"),
-            "704976f04b887feeb22e1c05dfc8a4350f6ed1ad27156a0d905e68978cd7ecfa", "ISRadioWindow.lua")
+            "02853b6b4e2cba6691118efccdbe917815262b7e05f822832f7b67cda1a39fe4", "ISRadioWindow.lua")
         val radioSelectedSource = source("PZ_TEST_RADIO_SELECTED_SOURCE", "e3dd48b56f456542bc8b5b8fc6b91b363f4f03520d5dba676165c79207c6f052")
         val bowPresentationSource = source("PZ_TEST_BOW_PRESENTATION_SOURCE", "f574636154adbbc94126ac79758a8730ed6df1e6c66aa9c3dcf9f0d02e935ede")
         val archeryStateSource = source("PZ_TEST_ARCHERY_STATE_SOURCE", "b6a921504e7e5145f5c04e84ce88d3a8411cc4b23450ca2fbb2b76665c6ad1e1")
@@ -88,7 +88,7 @@ object HandEventRecipeSourceChecks {
         val bowDurabilitySource = source("PZ_TEST_BOW_DURABILITY_SOURCE", "86958969a17e3fb394f3627c03f9223c2c3cacd9693c2dd00acba3164add8e46")
         val archeryContractSource = source("PZ_TEST_ARCHERY_CONTRACT_SOURCE", "83d98910332b6a75f4c6794f4bc641afc241e714a6fa310f89ae9c603c601fce")
         val equipWeaponSource = sourcePath(Path.of("media/lua/shared/TimedActions/ISEquipWeaponAction.lua"),
-            "1317add632ef3d7fddd9b505363c248ae12c1c492509478f0f127df0701b1991", "ISEquipWeaponAction.lua")
+            "3133d5521e66d713fda05b82728116c7ad29050c766a1925b7106b189da676db", "ISEquipWeaponAction.lua")
         check(LuaCaptureFacts.SUPPORTED) { "Native capture facts unsupported" }
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newEnvironment()
