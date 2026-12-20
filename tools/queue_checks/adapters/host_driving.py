@@ -275,6 +275,50 @@ def _seed(selection):
     paths += [template / 'world.json']
     return seed, expected, paths
 
+def _swap_pacing(rows):
+    """Client swapBuffers completion intervals, not monitor presentation times."""
+    threshold_ns = 50_000_000
+    fast_kmh = 60
+    previous = None
+    samples = []
+    for row in rows:
+        if row['channel'] != 'swap' or row['phase'] != '2':
+            continue
+        start, end = int(row['start_ns']), int(row['end_ns'])
+        speed = float(row['speed_kmh'])
+        if end <= start or not math.isfinite(speed):
+            raise ValueError('invalid driving swap')
+        if previous is not None:
+            if previous != start:
+                raise ValueError('discontinuous driving swaps')
+            # Phase and last sampled speed are recorded at completion. The
+            # first phase-2 swap can still include time parked before release.
+            samples.append((end - start, abs(speed)))
+        previous = end
+    if not samples:
+        raise ValueError('missing complete driving swaps')
+
+    def describe(lengths):
+        if not lengths:
+            return None
+        ordered = sorted(lengths)
+        total = sum(ordered)
+        long_intervals = [ns for ns in ordered if ns > threshold_ns]
+        duration = sum(long_intervals)
+        excess = duration - len(long_intervals) * threshold_ns
+        return dict(intervals=len(ordered), seconds=total / 1e9,
+                    # Use nearest ranks on complete intervals only.
+                    p50_ms=ordered[(len(ordered) - 1) // 2] / 1e6,
+                    p99_ms=ordered[(99 * len(ordered) - 1) // 100] / 1e6,
+                    max_ms=ordered[-1] / 1e6, long_count=len(long_intervals),
+                    long_total_ms=duration / 1e6, excess_ms=excess / 1e6,
+                    long_time_fraction=duration / total, excess_ms_per_second=1000 * excess / total)
+
+    return dict(threshold_ms=threshold_ns / 1e6, fast_kmh=fast_kmh,
+                driving=describe([ns for ns, _ in samples]),
+                fast=describe([ns for ns, speed in samples if speed >= fast_kmh]))
+
+
 def _cycle_costs(rows):
     """Match interval ends to frameStep. Time between calls has no CPU observation."""
     games = {}
@@ -1034,6 +1078,10 @@ def verify(root, selection, catalog):
                 evidence['timing'][side]['cycle_costs'] = _cycle_costs(rows)
             except (KeyError, TypeError, ValueError) as exc:
                 issues.append('Invalid client cycle costs: ' + str(exc))
+            try:
+                evidence['timing'][side]['swap_pacing'] = _swap_pacing(rows)
+            except (KeyError, TypeError, ValueError) as exc:
+                issues.append('Invalid client swap pacing: ' + str(exc))
         stages = evidence['timing'][side]['driving_stages']
         if ('chunk_main_load' in stages) != (side == 'client' and bool(selection['options'].get('grid_probe'))):
             issues.append('Missing or unrequested native grid probe on ' + side)
