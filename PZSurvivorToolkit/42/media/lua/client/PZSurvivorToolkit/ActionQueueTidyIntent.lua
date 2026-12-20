@@ -273,15 +273,19 @@ local function capture(action)
     local record={action=action,player=action.character,item=identity(action.item),kind=scope.kind,serial=serial}
     watching[action]=record;scope.records[#scope.records+1]=record
 end
-local function wrap(owner,name,kind,hotbar)
+local function wrap(owner,name,kind,hotbar,deferEquip)
     local callback=owner and owner[name]
     if type(callback)~='function' then return end
     local replacement
     replacement=function(...)
         local args=pack(...)
         if not guard() or owner[name]~=replacement and not (wrappedUI and wrappedUI(owner,name)) or hotbar and not args[6] then return callback(...) end
+        local player=hotbar and args[1].chr or getSpecificPlayer(args[2])
+        if deferEquip and deferEquip(player,args[1],function(gun)
+            if guard() and owner[name]==replacement then replacement({gun},player:getPlayerNum()) end
+        end)then return end
         local previous=scope
-        scope={kind=kind,player=hotbar and args[1].chr or getSpecificPlayer(args[2]),records={}}
+        scope={kind=kind,player=player,records={}}
         local current=scope
         local result=pack(pcall(callback,...));scope=previous
         for i,record in ipairs(current.records) do
@@ -308,7 +312,7 @@ local function wrap(owner,name,kind,hotbar)
     end
     owner[name]=replacement
 end
-function Intent.install(valid,approvedWrapper)
+function Intent.install(valid,approvedWrapper,deferEquip)
     if installed then return end
     if type(valid)~='function'or valid()~=true then return false end
     installed=true
@@ -325,7 +329,7 @@ function Intent.install(valid,approvedWrapper)
         for _,entry in ipairs(helpers) do if entry.owner[entry.name]~=entry.callback then return false,'helper_changed',entry.name end end
         return true
     end
-    for _,name in ipairs({'OnPrimaryWeapon','OnSecondWeapon','OnTwoHandsEquip'}) do wrap(ISInventoryPaneContextMenu,name,'equip') end
+    for _,name in ipairs({'OnPrimaryWeapon','OnSecondWeapon','OnTwoHandsEquip'}) do wrap(ISInventoryPaneContextMenu,name,'equip',false,deferEquip) end
     local function enqueue(action,callback,...)
         capture(action)
         local results=pack(callback(...))

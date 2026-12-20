@@ -27,7 +27,8 @@ CASES += ['archery-nock', 'archery-nock-stop']
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop', 'cut-tree-return']
 CASES += ['compost', 'animal-feed-carried']
-CASES.insert(CASES.index('firearm-reload') + 1, 'firearm-reload-chamber')
+chamber_index = CASES.index('firearm-reload') + 1
+CASES[chamber_index:chamber_index] = ['firearm-reload-chamber', 'firearm-return-equip', 'firearm-return-unload']
 # Carried scenarios leave the animal in hand and run separately.
 SEED = 'animal-feed-carried-seed'
 RELOAD = 'animal-feed-carried-reload'

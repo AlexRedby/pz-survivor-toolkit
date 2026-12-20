@@ -23,11 +23,23 @@ end
 function C.diagnostics(s)
  if F.grouped(s.ids.case)then return Grouped.diagnostics(s)end
  return{body=s.evidence and s.evidence.bodyNative or false,child=s.evidence and s.evidence.childNative or false,eject=s.evidence and s.evidence.ejectNative or false,
-  tail=s.evidence and s.evidence.tailGate or false}
+  reselection=s.evidence and s.evidence.reselection or false,secondEquip=s.evidence and s.evidence.secondEquip or false,
+  secondUnload=s.evidence and s.evidence.secondUnload or false,tail=s.evidence and s.evidence.tailGate or false}
 end
 local function track(action)
  local s=current;if not s or action.character~=s.player then return end
  local evidence,ids=s.evidence,s.ids
+ if evidence.reselection then
+  local equip=action.Type=='ISEquipWeaponAction'
+  local item=equip and action.item or action.gun
+  if (equip or action.Type=='ISUnloadBulletsFromFirearm')and item and item:getID()==ids.gunId then
+   local key=equip and 'secondEquip'or 'secondUnload'
+   assert(not s[key]or s[key]==action,'duplicate second firearm action')
+   s[key]=action
+   evidence[key]=evidence[key]or{type=action.Type,itemId=item:getID(),nativeSource=getFilenameOfClosure(action.complete)}
+   return evidence[key]
+  end
+ end
  local gun=action.gun
  if not gun or gun:getID()~=ids.gunId or gun:getFullType()~=ids.gunType
      or not isClient()and gun~=s.gun then return end
@@ -64,10 +76,16 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-
   local s=current
   if s then Stops.started(s,action)end
   if s and(s.ids.case=='firearm-smart-reload'or F.chamber(s.ids.case))and action.character==s.player then
-   if action.Type=='ISEquipWeaponAction'and not F.chamber(s.ids.case)then
+   if action.Type=='ISEquipWeaponAction'and F.chamber(s.ids.case)and action.item:getID()==s.ids.gunId and not s.evidence.reselection then
+    local before=hands(s.player)
+    assert(before.primary==s.ids.primaryId and before.secondary==s.ids.secondaryId and before.canonicalPrimary,
+     'shotgun seed changed before first native equip')
+   elseif action.Type=='ISEquipWeaponAction'and not F.chamber(s.ids.case)then
     s.evidence.equipStarts[#s.evidence.equipStarts+1]={itemId=action.item and action.item:getID()or false,primary=action.primary==true,twoHands=action.twoHands==true,at=getTimestampMs()}
-   elseif action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==s.ids.gunId and action.srcContainer==s.player:getInventory()then
+   elseif action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==s.ids.gunId and action.srcContainer==s.player:getInventory()
+    and not(s.ids.case=='firearm-return-unload'and s.evidence.reselection)then
     assert(not s.evidence.returnGate,'duplicate firearm return start')
+    s.returnAction=action
     local child=s.evidence.childNative
     s.evidence.returnGate={at=getTimestampMs(),childCompleted=child and child.completed==true,source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
     if F.chamber(s.ids.case)and isClient()then
@@ -100,7 +118,9 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-
 local function find(menu,callback,p,gun,mag)
  local found
  for _,option in ipairs(menu.options)do
-  if option.onSelect==callback and option.target==p and option.param1==gun and(not mag or option.param2==mag)then
+  if option.onSelect==callback and (callback==ISInventoryPaneContextMenu.OnTwoHandsEquip
+   and option.param1==p:getPlayerNum()and ISInventoryPane.getActualItems(option.target)[1]==gun
+   or option.target==p and option.param1==gun and(not mag or option.param2==mag))then
    assert(not found,'duplicate exact native firearm menu option');found=option
   end
   if option.subOption then local nested=find(menu:getSubMenu(option.subOption),callback,p,gun,mag)
@@ -109,11 +129,48 @@ local function find(menu,callback,p,gun,mag)
  end
  return found
 end
+local function selectMenu(p,gun,mag,name)
+ local callback=assert(ISInventoryPaneContextMenu[name])
+ local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{gun},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
+ local option=assert(find(menu,callback,p,gun,mag),'actual exact native firearm option missing: '..name)
+ assert(not option.notAvailable,'native firearm option unavailable')
+ local source=assert(getFilenameOfClosure(callback))
+ if name~='OnTwoHandsEquip'then assert(source:match('ActionQueueFirearmRestoration.lua$'),'own firearm context binding unavailable')end
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
+ menu:hideAndChildren()
+ return source
+end
+local function reselect(s,action)
+ if s.evidence.reselection or action~=s.returnAction or not action or not action.action or not action:isStarted()then return end
+ local delta=action:getJobDelta()
+ if delta<=0 or delta>=1 then return end
+ local p,ids=s.player,s.ids
+ local inv=p:getInventory()
+ local gun=assert(inv:getItemById(ids.gunId),'return already moved the selected gun')
+ assert(action.item==gun and action.destContainer==inv:getItemById(ids.bagId):getItemContainer(),'wrong active shotgun return')
+ local name=ids.case=='firearm-return-equip'and 'OnTwoHandsEquip'or 'onUnloadBulletsFromFirearm'
+ s.evidence.reselection={callback=name,itemId=gun:getID(),at=getTimestampMs(),delta=delta,nativeRef=tostring(action.action),
+  source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
+ selectMenu(p,gun,nil,name)
+ local q=ISTimedActionQueue.getTimedActionQueue(p)
+ local request=q.queue[#q.queue]
+ assert(q.current==action and q.queue[1]==action and request~=action
+  and request.toolkitQueueOperation~=action.toolkitQueueOperation
+  and PZSurvivorToolkit.ActionQueueOperations.isCommand(request),'selection replaced or joined the started transfer')
+ if name=='OnTwoHandsEquip'and s.evidence.editor then
+  assert(not PZSurvivorToolkit.ActionQueuePolicy.cancelReason(q,request),'waiting re-equip is not cancelable at the end of the queue')
+ end
+ p:getStats():set(CharacterStat.THIRST,.8);p:getMoodles():Update()
+ if isClient()then syncPlayerStats(p,SyncPlayerStatsPacket.getBitMaskForStat(CharacterStat.THIRST))end
+ ISInventoryPaneContextMenu.onDrinkFluid(assert(inv:getItemById(ids.tailId)),1,p)
+end
 function C.produce(s,evidence)
  if F.grouped(s.ids.case)then return Grouped.produce(s,evidence)end
  local p,ids=s.player,s.ids;local inv=p:getInventory();local gun=assert(inv:getItemWithIDRecursiv(ids.gunId))
  assert(SandboxVars.FirearmJamMultiplier==0,'test sandbox requires deterministic native rack ammunition outcome')
  local mag=ids.magazineId and assert(inv:getItemWithIDRecursiv(ids.magazineId))or nil
+ s.initialCase=F.chamber(ids.case)and 'firearm-reload-chamber'or ids.case
+ if F.reselect(ids.case)then evidence.tailQueued=true end
  s.gun=gun;s.evidence=evidence;current=s;Stops.prepare(s)
  local source,producer
  if ids.case=='firearm-smart-reload'then
@@ -143,18 +200,15 @@ function C.produce(s,evidence)
   chosen[1](chosen[2],chosen[3],chosen[4],chosen[5],chosen[6],chosen[7]);menu:undisplay()
   producer='ISFirearmRadialMenu.fillMenu/CInsertMagazine'
  else
-  local name=assert(callbacks[ids.case]);local callback=assert(ISInventoryPaneContextMenu[name])
-  local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{gun},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
-  local option=assert(find(menu,callback,p,gun,mag),'actual exact native firearm option missing');assert(not option.notAvailable,'native firearm option unavailable')
-  source=assert(getFilenameOfClosure(callback));assert(source:match('ActionQueueFirearmRestoration.lua$'),'own firearm context binding unavailable')
-  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8);menu:hideAndChildren()
+  local name=assert(callbacks[s.initialCase])
+  source=selectMenu(p,gun,mag,name)
   producer='ISInventoryPaneContextMenu.createMenu/'..name
  end
  for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do
   if ids.case=='firearm-smart-reload'and action.Type=='ISEjectMagazine'then
    assert(not s.eject,'duplicate combined reload eject');s.eject=action
   end
-  if action.Type==bodies[ids.case]then assert(not s.body,'duplicate firearm body');s.body=action end
+  if action.Type==bodies[s.initialCase]then assert(not s.body,'duplicate firearm body');s.body=action end
   assert(not(F.insert(ids.case)and action.Type=='ISRackFirearm'),'insert rack must be created by actual native completion')
   assert(not(F.chamber(ids.case)and(action.Type==chamberChild or action.Type=='ISRackFirearm')),'reload chamber child must be created by actual native completion')
  end
@@ -170,6 +224,7 @@ function C.produce(s,evidence)
 end
 function C.tick(s,evidence,queue)
  if F.grouped(s.ids.case)then return Grouped.tick(s,evidence,queue)end
+ if F.reselect(s.ids.case)then reselect(s,queue.current)end
  for _,action in ipairs(queue.queue)do track(action)end
  local action=queue.current;local row=action and track(action)
  if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
@@ -177,7 +232,7 @@ function C.tick(s,evidence,queue)
   local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
   local childExpected=F.insert(s.ids.case)or F.chamber(s.ids.case)
   evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not childExpected or evidence.childNative and evidence.childNative.completed==true}
-  assert(evidence.tailGate.gunReturned and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
+  assert(evidence.tailGate.gunReturned==(s.ids.case~='firearm-return-equip')and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
  end
  if row and action.action and action:isStarted()then
   row.nativeRef=row.nativeRef or tostring(action.action)
@@ -192,6 +247,10 @@ end
 function C.done(s,evidence)
  if F.grouped(s.ids.case)then return Grouped.done(s,evidence)end
  if F.stopStage(s.ids.case)then Stops.done(s);current=nil;return end
+ if F.reselect(s.ids.case)then
+  assert(evidence.reselection and evidence.secondEquip and evidence.secondEquip.completed,'in-flight selection failed to equip the shotgun')
+  if s.ids.case=='firearm-return-unload'then assert(evidence.secondUnload and evidence.secondUnload.completed,'second unload did not finish')end
+ end
  local body=evidence.bodyNative
  assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')
  if F.insert(s.ids.case)or F.chamber(s.ids.case)then

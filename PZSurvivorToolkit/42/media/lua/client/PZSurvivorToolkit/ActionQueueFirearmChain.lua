@@ -3,6 +3,8 @@
 local Toolkit = PZSurvivorToolkit
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local same, inRoot = Preparation.sameSelection, Preparation.inRoot
+local waitingEquips = require('PZSurvivorToolkit/ActionQueueRowLink').new()
+local equipRegistered
 local Chain = {}
 
 -- Register dependencies before settlement schedules the new cleanup. Moving
@@ -39,6 +41,56 @@ local function stillAdjacent(episode, parent, use)
         if row == use.body then return list[index+1] == use.cleanup end
     end
     return false
+end
+
+-- Only the original waiting command can be cancelled at the end of the
+-- queue. This is an editor observation, not a condition for manual equip.
+local function watchEquip(command, actor, weapon)
+    if not equipRegistered then
+        Toolkit.ActionQueueDefinitions.registerBehavior('toolkit.firearm-equip', {
+            types={'ISQueueActionsAction'},
+            matches=function(action) return waitingEquips.get(action) ~= nil end,
+            inspect=function(action)
+                local saved = waitingEquips.get(action)
+                if not saved or action.action or action.started or action.character ~= saved.actor
+                    or action.item ~= saved.weapon.item or not Toolkit.ActionQueueOperations.isCommand(action)
+                    or not waitingEquips.attached(action, saved) then return end
+                return {knownInputs=false, items={[saved.weapon.id]=true}, targets={},
+                    hands=saved.actor, equipment=saved.actor, deferred=true, cancelWaiting=true, cancelTailOnly=true}
+            end,
+        })
+        equipRegistered = true
+    end
+    waitingEquips.bind(command, {actor=actor, weapon=weapon})
+end
+
+-- The menu decides whether to fetch at selection time. During a return
+-- that decision is stale by the time the new request reaches the head.
+local function defer(actor, weapon, destination, fields, resume)
+    local inventory, slot = actor:getInventory(), actor:getPlayerNum()
+    local ops = Toolkit.ActionQueueOperations
+    local command
+    command = ops.command(actor, function()
+        local token = command.toolkitQueueOperation
+        if not token or token.toolkitCancelled or not ops.isCommand(command)
+            or getSpecificPlayer(slot) ~= actor or actor:isDead() or actor:getInventory() ~= inventory then return end
+        local gun = inventory:getItemWithIDRecursiv(weapon.id)
+        if not Preparation.matches(gun, weapon) or not Preparation.isCarried(actor, gun, inventory) then return end
+        if destination and gun:getContainer() ~= destination and gun:getContainer() ~= inventory then return end
+        resume(gun)
+    end, {}, {fields=fields})
+    if fields.toolkitFirearmBody == 'ISEquipWeaponAction' then watchEquip(command, actor, weapon) end
+    ISTimedActionQueue.add(command)
+end
+
+function Chain.deferEquip(actor, items, resume)
+    local gun, destination = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
+    if not gun or not instanceof(gun, 'HandWeapon') or not gun:getAmmoType() then return end
+    local selected = ISInventoryPane.getActualItems(items)
+    if #selected ~= 1 or selected[1] ~= gun then return end
+    defer(actor, Preparation.reference(gun), destination,
+        {toolkitWorldOperation='firearm', toolkitFirearmBody='ISEquipWeaponAction', item=gun}, resume)
+    return true
 end
 
 function Chain.new(context)
@@ -80,15 +132,14 @@ function Chain.new(context)
 
     function chain.dispatch(callback, actor, target, binding, ...)
         local prior, adjacent = pending(actor, target)
-        if prior and not adjacent then
-            local ops = Toolkit.ActionQueueOperations
+        local returning, destination = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
+        local inFlight = returning == target.object
+        if inFlight or prior and not adjacent then
             local fields = {toolkitWorldOperation='firearm', toolkitFirearmBody=target.body, gun=target.object,
                 magazine=target.magazine and target.magazine.item}
-            ISTimedActionQueue.add(ops.command(actor, function()
-                if getSpecificPlayer(actor:getPlayerNum()) == actor and actor:getInventory() == target.inventory then
-                    binding.resume(target)
-                end
-            end, {}, {fields=fields}))
+            defer(actor, target.weapon, inFlight and destination, fields, function(gun)
+                binding.resume(target, gun)
+            end)
             return
         end
         if target.object == actor:getPrimaryHandItem() and not prior then return callback(...) end

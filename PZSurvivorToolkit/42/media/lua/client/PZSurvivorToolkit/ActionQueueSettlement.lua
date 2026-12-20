@@ -3533,6 +3533,30 @@ local function exactReturnOwner(failure, root)
     end
     return false
 end
+-- A menu may need to resolve its selection again after an active return.
+-- The transfer receipt only starts at perform, so use the queued loan here.
+-- This query neither cancels the transfer nor grants credit for its outcome.
+function Settlement.activeBorrowedReturn(actor)
+    local queue = actor and ISTimedActionQueue.queues[actor]
+    local action = queue and queue.current
+    if not action or action.Type ~= "ISInventoryTransferAction" or action.character ~= actor
+        or action._isAddingActions or queue.queue[1] ~= action or not action.action then return end
+    local planned = plannedReturn(action)
+    local loan = planned and planned.candidate
+    if not loan or loan.plannedReturn ~= action or loan.ambiguous or planned.failure
+        or action.toolkitQueueOperation.toolkitCancelled or not borrowingLive(planned.scope)
+        or not singletonRestoration(action) or not action:isStarted() then return end
+    local root, destination = actor:getInventory(), planned.destination
+    local policy = Toolkit.ActionQueuePolicy
+    if planned.source ~= root or action.srcContainer ~= root or action.destContainer ~= destination
+        or loan.source ~= destination or not policy.isCarriedContainer(destination, actor)
+        or not policy.matchesNative(action) or not policy.isOrdinaryTransfer(action) then return end
+    local item = root:getItemById(planned.item.id)
+    if sameMember(item, planned.item) and item:getContainer() == root
+        and (action.item == item or isClient() and sameMember(action.item, planned.item))
+        and queue.current == action and queue.queue[1] == action then return item, destination end
+end
+
 function Settlement.returnRestorationBlocked(action)
     local character = action and action.character
     local bucket = character and returnFailures[character]
@@ -6021,7 +6045,7 @@ function Settlement.discardUnstartedPickups(queue,token,members)
     return true
 end
 
-local explicitEquipmentRole={adler=2964376103,line=94}
+local explicitEquipmentRole={adler=4008845911,line=94}
 local explicitEquipmentMatches=executionProof and executionProof.matches
 local retainingExplicitEquipment=false
 local function explicitPickupCapture(candidate,capture)

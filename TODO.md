@@ -7,7 +7,7 @@
 
 ## Queue migration
 
-- [ ] Check a second Equip or Unload selection while the same borrowed shotgun is already moving back to its bag. Reproduce in SP and Host and verify the selected item and independent tail survive the in-flight transfer.
+- [ ] On Host, check what happens to later unrelated actions if the server rejects a bag return while another command waits for the same firearm. Keep the dependent command outside `returnFailureIndependent` and avoid replaying an uncertain transfer.
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.
 

@@ -63,9 +63,9 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    statDelay.observed=args;return
   end
   assert(player:getUsername()=='client1'and args.case==config.cases[index]and not pending,'mod tool actor/order/request differs')
-  if command=='ReleaseVegetation'then
-   assert(not state and previous and previous.player==player and previous.ids.case:match('^cut%-')
-    and previous.ids.toolId==args.toolId,'unexpected vegetation cleanup')
+  if command=='ReleaseGear'then
+   local gear=previous and F.releaseGear(previous.ids)
+   assert(not state and gear and previous.player==player and gear[1]==args.itemId,'unexpected previous gear cleanup')
    F.module(previous.ids.case).dispose(previous)
    previous=nil
    return

@@ -236,7 +236,26 @@ local function chamberReload(client, editor, level, scenario)
     end
     local menu=e.ISInventoryPaneContextMenu
     menu.onLoadBulletsIntoFirearm(p,gun)
-    if scenario~='manual-rack' then menu.readItem(tail,0) end
+    local equip=scenario=='return-equip'
+    local unload=scenario=='return-unload'
+    local stale=scenario=='return-stale'
+    local canceled=scenario=='return-cancel'
+    local reselect=equip or unload or stale or canceled
+    local returns,outputs=0,0
+    if not reselect and scenario~='manual-rack' then menu.readItem(tail,0) end
+    if unload then
+        gun.getEjectAmmoStopSound=function()end
+        gun.getEjectAmmoSound=function()end
+        gun.isInsertAllBulletsReload=function()return false end
+        e.instanceItem=function(kind)
+            assert(kind==ammo)
+            outputs=outputs+1
+            local shell=f.tool(3900+outputs,ammo)
+            shell.container=nil
+            return shell
+        end
+        e.sendAddItemToContainer=function(box,shell)assert(box==inventory and shell.container==box)end
+    end
     local body,child,waiting,manual
     for _=1,30 do
         local row=q.current
@@ -262,10 +281,43 @@ local function chamberReload(client, editor, level, scenario)
             end
             assert(not row:waitToStart(),'settled reload blocked the independent reader')
         end
+        if row.Type=='ISEquipWeaponAction' and row.item==gun then
+            assert(gun.container==inventory,'equip lost the selected shotgun during its return')
+        end
         f.start(row)
+        if reselect and row.Type=='ISInventoryTransferAction' and row.item==gun and row.destContainer==f.source then
+            returns=returns+1
+            if returns==1 then
+                assert(gun.container==inventory and row:isStarted() and q.current==row)
+                if unload then menu.onUnloadBulletsFromFirearm(p,gun) else menu.OnTwoHandsEquip({gun},0) end
+                local request=q.queue[#q.queue]
+                if canceled then
+                    assert(request.toolkitQueueOperation~=row.toolkitQueueOperation)
+                    if editor then
+                        local ok,reason=e.PZSurvivorToolkit.ActionQueue.cancelOperation(q,request)
+                        assert(ok,'waiting re-equip could not be canceled: '..tostring(reason))
+                        assert(#q.queue==1,'canceling re-equip left extra work')
+                    else
+                        e.PZSurvivorToolkit.ActionQueueOperations.invalidate(request.toolkitQueueOperation)
+                    end
+                end
+                menu.readItem(tail,0)
+                assert(q.current==row and q.queue[1]==row,'new selection interrupted the active return')
+            end
+        end
         if client and row.Type=='ISInventoryTransferAction' then f.deliver(row) end
         if client and row.Type=='ISEquipWeaponAction' then assert(row:complete());f.acknowledge(row,'completed') end
-        if row.Type=='ISReloadWeaponAction' then
+        if row.Type=='ISUnloadBulletsFromFirearm' then
+            assert(unload and row.gun==gun and p.primary==gun and p.secondary==gun and gun.container==inventory)
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+            if client then
+                row.toolkitNativeTransaction,row.toolkitNativeKind=74,row.Type
+                f.acknowledge(row,'started');gun:setCurrentAmmoCount(0);f.acknowledge(row,'completed')
+            else
+                for i=1,capacity do row:animEvent('playReloadSound',nil) end
+                row:animEvent('unloadFinished',nil)
+            end
+        elseif row.Type=='ISReloadWeaponAction' then
             assert(not body and row.gun==gun and p.primary==gun and (p.secondary==gun)==shotgun)
             body=row
             e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
@@ -318,9 +370,25 @@ local function chamberReload(client, editor, level, scenario)
         elseif row.Type=='ISQueueActionsAction' then row:update() end
         if client and row.Type=='ISReadABook' then assert(row:complete()) end
         f.dispatch(row,'perform')
+        if stale and row.Type=='ISInventoryTransferAction' and row.destContainer==f.source then
+            f.source:DoRemoveItem(gun)
+            local decoy=f.tool(3991,'Base.Shotgun',f.source)
+            assert(decoy~=gun)
+        end
     end
     assert(not manual,'the separate rack command disappeared from the queue')
     assert(body and child and not waiting and not q.current and p.readItem==tail and p.readCount==1)
+    if reselect then
+        assert(returns==(unload and 2 or 1) and gun:isRoundChambered() and debits==1 and not first.container and not spare.container,
+            'second selection lost an exact return or changed the native chamber debit')
+        assert(gun:getCurrentAmmoCount()==(unload and 0 or capacity) and (client or outputs==(unload and capacity or 0)))
+        if equip then
+            assert(gun.container==inventory and p.primary==gun and p.secondary==gun)
+        else
+            assert((stale and not gun.container or not stale and gun.container==f.source) and p.primary==primary and p.secondary==secondary)
+        end
+        return
+    end
     if scenario=='no-debit' then
         assert(gun.container==inventory and p.primary==gun and not gun:isRoundChambered()
             and gun:getCurrentAmmoCount()==capacity and spare.container==inventory and debits==0,
@@ -346,6 +414,12 @@ for _,client in ipairs({false,true})do
     chamberReload(client,true,5)
     chamberReload(client,true,5,'one-hand')
     chamberReload(client,true,5,'manual-rack')
+    for _,editor in ipairs({true,false})do
+        chamberReload(client,editor,5,'return-equip')
+        chamberReload(client,editor,5,'return-unload')
+        chamberReload(client,editor,5,'return-stale')
+        chamberReload(client,editor,5,'return-cancel')
+    end
     chamberReload(client,false,5)
     chamberReload(client,true,5,'stop-before')
     chamberReload(client,false,5,'stop-after')

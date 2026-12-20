@@ -3,7 +3,8 @@ local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
 function F.grouped(case)return case=='firearm-rack-eject-rack'end
-function F.chamber(case)return case=='firearm-reload-chamber'end
+function F.reselect(case)return case=='firearm-return-equip'or case=='firearm-return-unload'end
+function F.chamber(case)return case=='firearm-reload-chamber'or F.reselect(case)end
 function F.stopStage(case)return case:match('^firearm%-insert%-stop%-(%a+)')end
 function F.force(case)return case:match('%-force$')~=nil end
 function F.insert(case)return F.stopStage(case)~=nil or case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
@@ -136,6 +137,9 @@ function F.verify(s)
   row.authority=not isClient();s.verified=true;s.final=row;return row
  end
  local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
+ local equip=ids.case=='firearm-return-equip'
+ local unload=ids.case=='firearm-return-unload'
+ if equip then expected.primary=ids.gunId;expected.secondary=ids.gunId end
  expected.items={};local known={};local consumed={}
  if F.insert(ids.case)then consumed[ids.magazineId]=true end
  if ids.case=='firearm-reload'or F.chamber(ids.case)then for _,id in ipairs(ids.bulletIds)do consumed[id]=true end end
@@ -150,14 +154,16 @@ function F.verify(s)
     if F.insert(ids.case)or ids.case=='firearm-rack'then a.count=2;a.roundChambered=true;a.containsClip=true
     elseif ids.case=='firearm-eject'or F.grouped(ids.case)then a.count=0;a.containsClip=false;a.roundChambered=false
     elseif ids.case=='firearm-reload'then a.count=2
-    elseif F.chamber(ids.case)then a.count=ids.tubeCapacity;a.roundChambered=true
+    elseif F.chamber(ids.case)then
+     if equip then copy.container='root'end
+     a.count=unload and 0 or ids.tubeCapacity;a.roundChambered=true
     elseif ids.case=='firearm-unload'then a.count=0 end
    end
    expected.items[#expected.items+1]=copy
   end
  end
  local outputs={};for _,item in ipairs(row.items)do if not known[item.id]then outputs[#outputs+1]=item end end
- local count=F.grouped(ids.case)and 2 or(ids.case=='firearm-eject'or ids.case=='firearm-smart-reload')and 1 or ids.case=='firearm-unload'and 2 or 0
+ local count=unload and ids.tubeCapacity or F.grouped(ids.case)and 2 or(ids.case=='firearm-eject'or ids.case=='firearm-smart-reload')and 1 or ids.case=='firearm-unload'and 2 or 0
  if #outputs~=count then return end
  local clips,bullets=0,0
  for _,item in ipairs(outputs)do

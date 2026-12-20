@@ -593,10 +593,14 @@ def verify(root, selection, catalog):
             if row.get('case') == 'firearm-rack-eject-rack' and selection['kind'] == 'mp':
                 expected_grouped.extend(native['authorityPaid'] for native in row['groupedNative'])
         if grouped_paid != expected_grouped: errors.append('Grouped independent server snapshots differ from owner evidence or are missing/reordered')
-        from .firearm_restoration_verifier import CHAMBER, chamber_xp_errors
+        from .firearm_restoration_verifier import CHAMBER_CASES, chamber_xp_errors
         chamber_xp = receipts.records(server, PREFIX, 'CHAMBER_XP')
-        if [row.get('case') for row in chamber_xp] != [case for case in selection['cases'] if case == CHAMBER]:
-            errors.append('Missing, duplicate or unexpected authority chamber XP receipt')
+        expected_chamber = [case for case in selection['cases'] if case in CHAMBER_CASES]
+        xp_by_case = {}
+        if [row.get('case') for row in chamber_xp] == expected_chamber:
+            xp_by_case = dict(zip(expected_chamber, chamber_xp))
+        else:
+            errors.append('Missing, duplicate, reordered or unexpected authority chamber XP receipt')
         charges = {}
         for ids, result, row in zip(seeds, results, evidence):
             problems = per_case[ids['case']]
@@ -605,8 +609,8 @@ def verify(root, selection, catalog):
                     if held != [row['inventoryDelay']['held']] or released != [row['inventoryDelay']['released']]: problems.append('Client and authority native stat-delay evidence differ')
                 if ids['case'] in ('worksite-metal', 'worksite-metal-control'):
                     charges[ids['case']] = ids['baseline']['uses'] - result['uses']
-                if ids['case'] == CHAMBER and len(chamber_xp) == 1:
-                    problems.extend(chamber_xp_errors(chamber_xp[0], ids))
+                if ids['case'] in xp_by_case:
+                    problems.extend(chamber_xp_errors(xp_by_case[ids['case']], ids))
                 problems.extend(seed_errors(ids)); problems.extend(result_errors(ids, result, authority=True)); problems.extend(evidence_errors(row,ids,selection))
                 problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False, native_receipt=result))
                 if row['authority'] != result or not same_physical_rows(ids, row['after'], result): problems.append('Owner and authority physical receipts differ')

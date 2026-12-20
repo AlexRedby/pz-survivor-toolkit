@@ -198,8 +198,8 @@ local function installOwnIntent(saved)
         return cleanPane(2870025445,4014,4016,'34e7b696f17417b0e93cbb6b4d31e49b70bf5d2efa9e7975b362dd42df32ca0a',955)
     end
     if not watch or not origin(install,"ActionQueueTidyIntent.lua") or not origin(poll,"ActionQueueTidyIntent.lua")
-        or firstLine(install) ~= 312 or firstLine(poll) ~= 226
-        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",2964376103,"PZSurvivorToolkit",true)
+        or firstLine(install) ~= 316 or firstLine(poll) ~= 226
+        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",4008845911,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
         or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 3617806727 or 2508918337) then return end
     for name, entry in pairs(callbacks) do
@@ -217,7 +217,8 @@ local function installOwnIntent(saved)
         return accepted and selectorBinding()
     end
     if not valid() then return end
-    if install(valid)~=true then return end
+    local firearms = require 'PZSurvivorToolkit/ActionQueueFirearmChain'
+    if install(valid,nil,firearms.deferEquip)~=true then return end
     Events.OnPlayerUpdate.Add(function(player)
         poll(player) -- Captured authenticated callback clears its private state on guard loss.
     end)

@@ -1,7 +1,9 @@
 """Reject early restoration or false physical evidence for an actual combined SRM gesture."""
 import copy
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from queue_checks.adapters import firearm_restoration_verifier as v
@@ -127,6 +129,42 @@ def chamber_sample(*, host=False):
     return ids, result, row
 
 
+def reselection_sample(case, *, host=False):
+    ids, result, row = chamber_sample(host=host)
+    ids['case'] = ids['baseline']['case'] = row['case'] = result['case'] = row['chamberXP']['case'] = case
+    ident = ids['gunId']
+    gun_hands = dict(primary=ident, secondary=ident, canonicalPrimary=True)
+    unload = case == v.RETURN_UNLOAD
+    transfers = row['diagnostics']['transfers']
+    transfers.append(dict(transfers[0]))
+    if unload:
+        transfers.append(dict(transfers[1]))
+    for ordinal, transfer in enumerate(transfers):
+        transfer['nativeRef'] = f'native-transfer-{ordinal}'
+    transfer = transfers[1]
+    row['reselection'] = dict(callback='onUnloadBulletsFromFirearm' if unload else 'OnTwoHandsEquip',
+                              itemId=ident, at=75, delta=.5, source=transfer['source'],
+                              destination=transfer['destination'], nativeRef=transfer['nativeRef'])
+    row['secondEquip'] = dict(row['bodyNative'], type='ISEquipWeaponAction', nativeSource='ISEquipWeaponAction.lua',
+                             nativeRef='equip-again', performRef='equip-again', startedAt=110, finishedAt=120,
+                             handsAtStart=dict(row['tailGate']['hands']),
+                             handsAtFinish=gun_hands if host else dict(row['tailGate']['hands']))
+    row['tailGate']['at'] = 180
+    if unload:
+        row['secondUnload'] = dict(row['bodyNative'], type='ISUnloadBulletsFromFirearm',
+                                  nativeSource='ISUnloadBulletsFromFirearm.lua', nativeRef='unload', performRef='unload',
+                                  startedAt=130, finishedAt=140, handsAtStart=dict(gun_hands), handsAtFinish=dict(gun_hands))
+        result['items'][0]['ammunition']['count'] = 0
+        result['items'].extend(dict(id=ident, type=ids['ammoType'], container='root', favorite=False, condition=10)
+                               for ident in range(8, 8 + ids['tubeCapacity']))
+    else:
+        result.update(primary=ident, secondary=ident)
+        result['items'][0]['container'] = 'root'
+        row['tailGate'].update(gunReturned=False, hands=dict(gun_hands))
+    row['after'] = {key: value for key, value in result.items() if key != 'authority'}
+    return ids, result, row
+
+
 class FirearmRestorationReceipts(unittest.TestCase):
     def test_exact_native_combined_reload(self):
         ids, result, row = sample()
@@ -211,6 +249,72 @@ class FirearmRestorationReceipts(unittest.TestCase):
             mutate(row)
             self.assertTrue(v.evidence_errors(row, ids, {'kind': 'mp'}))
 
+    def test_return_reselection_preserves_exact_native_effects_in_sp_and_host(self):
+        for case in v.RETURN_CASES:
+            for kind in ('sp', 'mp'):
+                with self.subTest(case=case, kind=kind):
+                    ids, result, row = reselection_sample(case, host=kind == 'mp')
+                    self.assertEqual([], v.seed_errors(ids))
+                    self.assertEqual([], v.evidence_errors(row, ids, {'kind': kind}))
+                    self.assertEqual([], v.result_errors(ids, result, authority=True))
+                    gun = result['items'][0]
+                    gun['ammunition']['roundChambered'] = False
+                    self.assertTrue(v.result_errors(ids, result, authority=True))
+                    gun['ammunition']['roundChambered'] = True
+                    if case == v.RETURN_UNLOAD:
+                        result['items'].pop()
+                    else:
+                        result['secondary'] = ids['secondaryId']
+                    self.assertTrue(v.result_errors(ids, result, authority=True))
+
+    def test_return_reselection_requires_live_exact_transfer_and_second_actions(self):
+        mutations = (
+            lambda row: row['reselection'].update(callback='OnTwoHandsEquip'),
+            lambda row: row['reselection'].update(itemId=2),
+            lambda row: row['reselection'].update(delta=1),
+            lambda row: row['reselection'].update(at=row['returnGate']['at']),
+            lambda row: row['reselection'].update(nativeRef=row['diagnostics']['transfers'][0]['nativeRef']),
+            lambda row: row['diagnostics']['transfers'].reverse(),
+            lambda row: row['diagnostics']['transfers'][2].update(itemId=2),
+            lambda row: row['diagnostics']['transfers'][2].update(performed=False),
+            lambda row: row['secondEquip'].update(nativeSource='fixture.lua'),
+            lambda row: row['secondEquip'].pop('handsAtStart'),
+            lambda row: row['secondEquip']['handsAtFinish'].update(secondary=1),
+            lambda row: row['secondUnload'].update(startedAt=110, finishedAt=120),
+            lambda row: row['tailGate'].update(at=row['secondUnload']['startedAt']),
+            lambda row: row['tailGate'].update(gunReturned=False),
+        )
+        for mutate in mutations:
+            ids, _, row = reselection_sample(v.RETURN_UNLOAD)
+            mutate(row)
+            with self.subTest(mutation=mutate):
+                self.assertTrue(v.evidence_errors(row, ids, {'kind': 'sp'}))
+
+    def test_host_chamber_xp_receipts_are_checked_per_case_in_run_order(self):
+        from queue_checks.adapters import mod_tool_restoration as bank
+
+        selection = dict(kind='mp', cases=list(v.CHAMBER_CASES), mode='toolkit', clients=1,
+                         languages=['EN'], mods=bank.MODS, options={'mp_host': True})
+        bank.validate(selection)
+        samples = [chamber_sample(host=True), *(reselection_sample(case, host=True) for case in v.RETURN_CASES)]
+
+        def record(name, value):
+            return bank.PREFIX + name + ' ' + json.dumps(value) + '\n'
+
+        owner = ''.join(record('EVIDENCE', row) for _, _, row in samples)
+        owner += record('COMPLETE', dict(cases=selection['cases']))
+        server = ''.join(record('PREPARED', ids) + record('AUTHORITY', result) for ids, result, _ in samples)
+        witnesses = [dict(row['chamberXP'], after=1002) for _, _, row in samples]
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, 'client1-launch.log').write_text(owner)
+            path = Path(root, 'server-launch.log')
+            path.write_text(server + ''.join(record('CHAMBER_XP', witness) for witness in witnesses))
+            self.assertEqual([], bank.verify(root, selection, {})['issues'])
+            for malformed in (witnesses[:-1], list(reversed(witnesses)), witnesses + witnesses[:1],
+                              [*witnesses[:-1], dict(witnesses[-1], after=1003)]):
+                path.write_text(server + ''.join(record('CHAMBER_XP', witness) for witness in malformed))
+                self.assertTrue(bank.verify(root, selection, {})['issues'])
+
     def test_grouped_exact_native_outputs_and_untouched_inventory(self):
         mutations = (
             lambda r:r['items'][0]['ammunition'].update(roundChambered=True),
@@ -276,8 +380,6 @@ class FirearmRestorationReceipts(unittest.TestCase):
             with self.subTest(mutation=mutate): self.assertTrue(v.evidence_errors(row, ids, {'kind':'mp'}))
 
     def test_grouped_host_verifier_requires_the_independent_server_log(self):
-        import json
-        import tempfile
         from queue_checks.adapters import mod_tool_restoration_verifier as bank
         ids, result, row = grouped_sample(host=True)
         selection = dict(kind='mp', cases=[ids['case']])

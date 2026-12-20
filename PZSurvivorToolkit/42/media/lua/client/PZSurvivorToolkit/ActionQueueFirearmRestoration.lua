@@ -182,20 +182,15 @@ local function bind(menu, profile, role)
             or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(actor,gun,magazine) end
         local target={object=gun,weapon=ref(gun),inventory=inventory,actor=actor,body=body}
         if magazine then target.magazine=ref(magazine) end
-        if body=='ISReloadWeaponAction' then
-            target.looseAmmo=gun:getAmmoType():getItemKey()
-            -- The menu asks for primary only. The native constructor forces
-            -- both hands for integral weapons such as the JS-2000.
-            target.twoHands=gun:isRequiresEquippedBothHands() and not gun:getMagazineType()
-                and gun:haveChamber() and gun:isRackAfterShoot()
-        end
+        -- The constructor forces both hands even when the menu requests
+        -- the primary hand only, including when unloading a shotgun.
+        target.twoHands=gun:isRequiresEquippedBothHands()
+        if body=='ISReloadWeaponAction' then target.looseAmmo=gun:getAmmoType():getItemKey() end
         return scrap.firearm(callback,actor,target,binding,actor,gun,magazine)
     end
-    binding.resume=function(target)
+    binding.resume=function(target,gun)
         if not binding.current() then return end
         local actor,inventory=target.actor,target.inventory
-        local gun=inventory:getItemWithIDRecursiv(target.weapon.id)
-        if not same(gun,target.weapon) or not carried(actor,gun,inventory) then return end
         local magazine
         if target.magazine then
             magazine=inventory:getItemWithIDRecursiv(target.magazine.id)

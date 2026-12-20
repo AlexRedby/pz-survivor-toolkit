@@ -18,7 +18,7 @@ local index,phase,started,ready,done=1,'prepare',false,false,false
 local ids,state,authority,previous,receipt,placing,placement,proof,quiet,evidence,bodyAction,bodyReceipt,delay,compostDelay
 local since=getTimestampMs()
 local transfers,transferRows={},{}
-local releasedVegetation
+local releasedGear
 local function raw(name,row)print('[MOD_TOOL_RESTORATION] '..name..' '..J.encode(row))end
 local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
@@ -173,11 +173,11 @@ require('QueuePreflight').onTick(Events,function()
   editor();assert(getTimestampMs()-since<120000,'mod tool phase timeout '..phase)
   if phase=='prepare'then
    assert(empty())
-   if releasedVegetation then
+   if releasedGear then
     -- Do not let a late clear from the previous case erase the new grips.
     if player:getPrimaryHandItem() or player:getSecondaryHandItem() then return end
-    for _,id in ipairs(releasedVegetation) do if F.find(player,id) then return end end
-    releasedVegetation=nil
+    for _,id in ipairs(releasedGear) do if F.find(player,id) then return end end
+    releasedGear=nil
    end
    if not placement then placement=P.choose(player,F.module(config.cases[index]).hasLane)end
    placing=placing or P.beginCentered(player,placement);proof=P.poll(placing);if not proof then return end
@@ -226,9 +226,11 @@ require('QueuePreflight').onTick(Events,function()
    evidence.after=final;evidence.authority=receipt;raw('EVIDENCE',evidence)
    if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then raw('COMPLETE',{cases=config.cases});done=true;return end
-   if isClient() and ids.case:match('^cut%-') then
-    releasedVegetation={ids.bagId,ids.toolId,ids.tailId,ids.oldPrimaryId,ids.oldSecondaryId}
-    sendClientCommand(player,'ModToolRestorationTest','ReleaseVegetation',{case=config.cases[index],toolId=ids.toolId})
+   if isClient()then
+    releasedGear=F.releaseGear(ids)
+    if releasedGear then
+     sendClientCommand(player,'ModToolRestorationTest','ReleaseGear',{case=config.cases[index],itemId=releasedGear[1]})
+    end
    end
    ids,state,authority,receipt,placing,placement,proof,quiet,evidence,bodyAction,bodyReceipt=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
    transfers,transferRows={},{};phase='prepare';since=getTimestampMs()

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.195
+
+- Fixed inventory commands clearing the queue when a borrowed firearm was already moving back to its bag. Equip now retrieves the selected gun after the transfer. Unloading a two-handed shotgun restores both previous hand items and returns the shotgun to its bag.
+
 ### 0.2.194
 
 - Restored makeup previews and queue controls on Build 42.23.0. Trying a style leaves the character and the kit unchanged until Apply. Host now uses the game's own item and supply synchronization. Update Java Patches to 0.2.47 for the preview.
