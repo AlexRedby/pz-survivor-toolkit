@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import zipfile
 from .. import preparation_process
-from . import fridge_trial, host_costs, host_map_items
+from . import fridge_trial, host_costs, host_map_items, host_motion
 
 MARKER = '[HOST_DRIVE] '
 CASE = 'driving-muldraugh'
@@ -21,6 +21,7 @@ CASE = 'driving-muldraugh'
 def validate(selection):
     fridge_trial.environment(selection, "client1")
     options = selection['options']
+    host_motion.traffic(options)
     if type(options.get('map_item_probe', False)) is not bool or (
             options.get('map_item_probe') and not options.get('world_template')):
         raise ValueError('Map item diagnostics require a sealed driving restore')
@@ -61,7 +62,8 @@ def validate(selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     extra = _seed(selection)[2] if selection['options'].get('world_template') else []
-    return [Path(fridge_trial.__file__), Path(host_costs.__file__), Path(host_map_items.__file__), *extra,
+    return [Path(fridge_trial.__file__), Path(host_costs.__file__), Path(host_map_items.__file__),
+            Path(host_motion.__file__), *extra,
             *sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
             root / 'vehicle-lights/shared/VehicleLightsFixture.lua',
             root / 'optimizer-benchmark/java/ApproachClearance.java',
@@ -81,7 +83,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     from ..native import _lua
     expected = _seed(selection)[1] if selection['options'].get('world_template') else None
     config = dict(mode='restore' if expected else 'seed' if selection['options'].get('driving_seed') else 'fresh',
-                  token=expected['token'] if expected else uuid.uuid4().hex, expected=expected or False)
+                  token=expected['token'] if expected else uuid.uuid4().hex, expected=expected or False,
+                  traffic=host_motion.traffic(selection['options']))
     trial = selection['options'].get('animal_trial')
     if trial:
         config.update(animalTrial=True, encounters=selection['options'].get('animal_encounters', False))
@@ -176,17 +179,22 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             'versionMin=42.23\nrequire=\\ZombieBuddy\njavaPkgName=net.alexredby.hostdrivefixture\n'
             'javaJarFile=media/java/HostDrivingFixture.jar\n')
         settings.setdefault('env', {}).update({k: str(v) for k, v in environment(selection, role, cache).items()})
+    # Suppress random vehicle generation only in an explicitly controlled disposable world.
+    # VehicleLightsFixture still creates the real SportsCar by the native debug API.
+    vehicles = dict(EnableVehicles=True, CarSpawnRate=1) if config['traffic'] == 'controlled' else {}
     runtime.setdefault('fixture', {}).update(mods=['HostDrivingFixture'],
         server_ready='[STARTUP_TEST] SERVER_READY', failure_markers=[MARKER + 'FAIL '],
         sandbox=dict(Zombies=3, ZombieRespawn=4, ZombieMigrate=True, ZombieConfig=dict(
             PopulationMultiplier=1.2, PopulationStartMultiplier=1.5, PopulationPeakMultiplier=2.0,
-            PopulationPeakDay=28, RespawnHours=0, RespawnUnseenHours=0, RespawnMultiplier=0, RedistributeHours=12)))
+            PopulationPeakDay=28, RespawnHours=0, RespawnUnseenHours=0, RespawnMultiplier=0, RedistributeHours=12),
+            **vehicles))
 
 
 def complete(selection, role, text):
-    suffix = ' seed' if selection['options'].get('driving_seed') else ''
-    return role == 'client1' and len(re.findall(re.escape(MARKER + 'COMPLETE ' + CASE + ' client1' + suffix) + r'\s*$', text, re.M)) == 1
-
+    terminals = re.findall(re.escape(MARKER) + r'(COMPLETE|PARTIAL) ' + CASE + r' client1( seed)?[ \t\r]*$', text, re.M)
+    if selection['options'].get('driving_seed'):
+        return role == 'client1' and terminals == [('COMPLETE', ' seed')]
+    return role == 'client1' and len(terminals) == 1 and not terminals[0][1]
 
 
 START = re.compile(re.escape(MARKER) + r'(SEED|RESTORED) token=([0-9a-f]{32}) sql=(\d+) x=(\S+) y=(\S+) z=(\S+) angle=(\S+) state=([0-9a-f]{64})')
@@ -245,6 +253,8 @@ def _seed(selection):
             or world.get('mods') != selection['mods'] or seed.is_symlink()):
         raise ValueError('Driving restore requires its original one-client Host seed')
     initial = report.read_json(seed / 'selection.json')
+    if host_motion.traffic(initial['options']) != host_motion.traffic(selection['options']):
+        raise ValueError('Host driving traffic profile differs from the sealed seed')
     value = report.read_json(seed / 'report.json')
     execution = report.read_json(seed / 'execution.json')
     runtime = report.read_json(seed / 'runtime.json')
@@ -278,8 +288,8 @@ def _seed(selection):
 
 def _swap_pacing(rows):
     """Client swapBuffers completion intervals, not monitor presentation times."""
-    threshold_ns = 50_000_000
-    fast_kmh = 60
+    threshold_ns = host_motion.LONG_NS
+    fast_kmh = host_motion.FAST_KMH
     previous = None
     samples = []
     for row in rows:
@@ -299,22 +309,6 @@ def _swap_pacing(rows):
     if not samples:
         raise ValueError('missing complete driving swaps')
 
-    def describe(lengths):
-        if not lengths:
-            return None
-        ordered = sorted(lengths)
-        total = sum(ordered)
-        long_intervals = [ns for ns in ordered if ns > threshold_ns]
-        duration = sum(long_intervals)
-        excess = duration - len(long_intervals) * threshold_ns
-        return dict(intervals=len(ordered), seconds=total / 1e9,
-                    # Use nearest ranks on complete intervals only.
-                    p50_ms=ordered[(len(ordered) - 1) // 2] / 1e6,
-                    p99_ms=ordered[(99 * len(ordered) - 1) // 100] / 1e6,
-                    max_ms=ordered[-1] / 1e6, long_count=len(long_intervals),
-                    long_total_ms=duration / 1e6, excess_ms=excess / 1e6,
-                    long_time_fraction=duration / total, excess_ms_per_second=1000 * excess / total)
-
     fast = [sample for sample in samples if sample[1] >= fast_kmh]
     slowest = [dict(start_ns=end - ns, end_ns=end, speed_kmh=speed, interval_ms=ns / 1e6,
                     frame_steps=[], inclusive_stages={})
@@ -329,7 +323,8 @@ def _swap_pacing(rows):
             cpu = after - before if 0 <= before <= after else None
             window['frame_steps'].append(dict(start_ns=a, end_ns=b, overlap_ns=overlap, frame_cpu_ns=cpu))
     return dict(threshold_ms=threshold_ns / 1e6, fast_kmh=fast_kmh,
-                driving=describe([s[0] for s in samples]), fast=describe([s[0] for s in fast]),
+                driving=host_motion.describe_swaps([s[0] for s in samples]),
+                fast=host_motion.describe_swaps([s[0] for s in fast]),
                 slowest_fast=slowest)
 
 
@@ -1088,6 +1083,17 @@ def verify(root, selection, catalog):
     text = (root / 'client1-launch.log').read_text(errors='replace')
     server_text = (root / 'server-launch.log').read_text(errors='replace')
     issues, evidence = [], {'timing': {}, 'motion': {}, 'trace': {}}
+    partial = MARKER + 'PARTIAL ' + CASE + ' client1' in text
+    traffic = host_motion.traffic(selection['options'])
+    # Old native snapshots predate route/traffic receipts. They cannot represent a short drive.
+    route_recorded = (partial or 'driving_traffic' in selection['options']
+                      or MARKER + 'TRAFFIC ' in text + server_text or MARKER + 'ROUTE ' in text)
+    if route_recorded:
+        try:
+            host_motion.check_traffic(traffic, text, server_text)
+            evidence['traffic'] = traffic
+        except ValueError as exc:
+            issues.append(str(exc))
     try:
         grid = _grid_probe(root, selection, text, server_text)
         if grid:
@@ -1158,7 +1164,7 @@ def verify(root, selection, catalog):
         max_speed = max(p[2] for p in points)
         evidence['motion'] = dict(northbound_distance=distance, max_speed_kmh=max_speed,
             vehicle_ids=sorted({r[1] for r in samples}), driver_ids=sorted({r[2] for r in samples}))
-        if (distance < 450 or max_speed < 30 or len({r[1:3] for r in samples}) != 1
+        if (distance < (50 if partial else 450) or max_speed < 30 or len({r[1:3] for r in samples}) != 1
                 or any(not math.isfinite(n) for row in points for n in row)):
             issues.append('Missing consistent sports-car moving workload')
     else:
@@ -1250,6 +1256,13 @@ def verify(root, selection, catalog):
         if samples:
             low, high = int(samples[0][0]), int(samples[-1][0])
             vehicle, driver = samples[0][1:3]
+            if side == 'client' and route_recorded:
+                try:
+                    evidence['motion'].update(host_motion.route(
+                        text, rows, content, vehicle, driver, partial=partial,
+                        encounters=selection['options'].get('animal_encounters', False)))
+                except (KeyError, ValueError, TypeError) as exc:
+                    issues.append('Invalid Host route evidence: ' + str(exc))
             for match in TRACE.finditer(content):
                 point = PACKET.search(match[12])
                 if (match[2] == side and match[3] == expected and match[4] == vehicle
@@ -1270,7 +1283,16 @@ def verify(root, selection, catalog):
     evidence['limits'] = ['Single local menu Host; capture is instrumented and is not an FPS comparison.',
         'World-update scopes are inclusive; swap intervals are renderer endpoints, not presentation timestamps.',
         'Cross-process timing uses wall-clock brackets; each JVM monotonic clock is retained separately.',
-        'Native Extinction population is enabled with respawn off and migration on; no zombies or traffic are spawned or removed for the route.']
+        'Native population with respawn off and migration on.']
+    if traffic == 'controlled':
+        evidence['limits'].append('Controlled traffic disables random cars and associated road stories, '
+                                  'including their extra zombies. Compare only with the same traffic profile.')
+    if partial:
+        evidence['limits'].append('Partial workload. Compare only matching distance windows before contact.')
+    if route_recorded:
+        evidence['limits'].append('The primary window requires high entry and mean speed and at least 95% '
+                                  'whole-swap coverage. LocalCollide only detects observed collision authority. '
+                                  'Check both speed profiles and the same saved start before comparing.')
     if selection['options'].get('cost_probe'):
         evidence['limits'].append('Rebuild clocks are sampled elapsed time inside native loads. Key CPU is nested in zombie packets.')
     if selection['options'].get('map_item_probe'):
@@ -1282,4 +1304,5 @@ def verify(root, selection, catalog):
     if selection['options'].get('animal_encounters'):
         evidence['limits'].append('Controlled 465-tile drive with server-added animals. First use is matched by kind and position, not entity ID.')
     return dict(issues=issues, evidence=evidence, outcomes=[dict(actor='client1', case=CASE,
-        status='failed' if issues else 'captured', reason='; '.join(issues))])
+        status='failed' if issues else 'captured', reason='; '.join(issues),
+        outcome=dict(partialCoverage=partial, traffic=traffic))])

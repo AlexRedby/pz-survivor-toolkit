@@ -1,6 +1,26 @@
 -- Persistent ownership only for this disposable fixture. Never repairs or repositions a restored car.
 local W={store='HostDrivingSeedV1'}
 local C=require 'HostDrivingConfig'
+
+function W.checkTraffic()
+ local rate=SandboxVars.CarSpawnRate
+ assert(SandboxVars.EnableVehicles==true and rate==(C.traffic=='controlled' and 1 or 3),
+  'Unexpected Host driving traffic settings')
+ print('[HOST_DRIVE] TRAFFIC mode='..C.traffic..' carSpawnRate='..rate)
+end
+
+function W.stopReason(progress,distance,speed,elapsed,slowAt)
+ if progress>=distance then return 'distance' end
+ if elapsed>8000 and speed<15 then
+  slowAt=slowAt or elapsed
+  if elapsed-slowAt>=5000 then return 'low_speed',slowAt end
+ else
+  slowAt=nil
+ end
+ if elapsed>=90000 then return 'time_limit' end
+ return nil,slowAt
+end
+
 -- Only in the disposable seed/restore fixture. Attacks while stationary
 -- during route sync can kill the driver later, invalidating a timed drive.
 local parked=C.mode=='seed' or C.mode=='restore'
