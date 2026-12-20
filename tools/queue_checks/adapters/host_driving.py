@@ -1194,8 +1194,7 @@ def verify(root, selection, catalog):
             issues.append('Invalid Host lighting probe: ' + str(exc))
     packet_points = {}
     for side, log in [('client', text), ('server', server_text)]:
-        anchors = re.findall(re.escape(MARKER) + r'CLOCK side=' + side
-            + r' event=(\S+) before_ns=(\d+) wall_ms=(\d+) after_ns=(\d+) pid=(\d+) thread=(\d+)', log)
+        anchors = host_motion.clock_anchors(log, side)
         if [a[0] for a in anchors] != ['begin', 'phase-2', 'phase-3', 'phase-4', 'finish']:
             issues.append('Missing ordered ' + side + ' monotonic/wall anchors')
         path = root / 'client1' / ('host-drive-' + side + '.csv')
@@ -1294,7 +1293,8 @@ def verify(root, selection, catalog):
     if route_recorded:
         evidence['limits'].append('The primary window requires high entry and mean speed and at least 95% '
                                   'whole-swap coverage. LocalCollide only detects observed collision authority. '
-                                  'Check both speed profiles and the same saved start before comparing.')
+                                  'Use only matching sustained sectors for a high-speed comparison. '
+                                  'Signal counts describe intervals with observations, not unique hits or applied forces.')
     if selection['options'].get('cost_probe'):
         evidence['limits'].append('Rebuild clocks are sampled elapsed time inside native loads. Key CPU is nested in zombie packets.')
     if selection['options'].get('map_item_probe'):

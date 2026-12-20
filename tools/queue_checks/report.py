@@ -770,11 +770,22 @@ def summary(report):
     if isinstance(motion, dict) and 'primary_available' in motion and report['functional']['status'] == 'captured':
         extent = 'full' if motion['full_route'] else 'partial'
         primary = 'eligible' if motion['primary_available'] else 'unavailable'
+        threshold = f" >= {motion['sustained_kmh']} km/h" if 'sustained_kmh' in motion else ''
+        grid = motion.get('comparison_tiles')
+        area = f' (grid {grid[0]}-{grid[1]} tiles)' if grid else ' (tiles)'
         sections = ', '.join(f"{w['from_tiles']}-{w['through_tiles']}" for w in motion.get('sectors', [])
                              if w['steady'])
         lines.append(f"Host drive {extent}, {evidence['traffic']} traffic, {motion['end_reason']} at "
                      f"{motion['end_progress_tiles']:.1f} tiles and {motion['end_speed_kmh']:.1f} km/h, "
-                     f"primary section {primary}, sustained speed sections (tiles) {sections or 'none'}")
+                     f"primary section {primary}, sustained speed{threshold}{area} {sections or 'none'}")
+        dip = motion.get('slowdown')
+        if dip:
+            lines.append(f"Deepest speed drop after acceleration at {dip['from_tiles']:.1f}-{dip['through_tiles']:.1f} "
+                         f"tiles, {dip['entry_kmh']:.1f} to {dip['min_kmh']:.1f} km/h")
+            flags = dip['signal_ticks']
+            if flags is not None:
+                observed = ', '.join(f'{key}={value}' for key, value in flags.items())
+                lines.append(f"Signals over {dip['intervals']} tick intervals, {observed}")
     for role, counts in report["functional"]["clients"].items():
         lines.append(role + ": " + ", ".join(str(counts.get(status, 0)) + " " + status for status in ("passed", "skipped", "failed", 'captured') if status != 'captured' or counts.get(status)))
     for role, audit in report["runtime"]["roles"].items():
