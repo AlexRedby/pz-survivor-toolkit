@@ -14,7 +14,7 @@ import zombie.network.GameClient;
 public final class Main {
     private static final boolean NATIVE_SUPPORTED =
         supports("zombie/ui/UI3DModel.class", "c71f4d2ce3c7de6c1e36b39810e9314e94284cbc6f675f822230eb2a1297e936")
-        && supports("zombie/core/skinnedmodel/advancedanimation/AnimatedModel.class", "7bf82e3342c8aa7f9df5153646754339c19918f67480122b47f11a639db977d4");
+        && supports("zombie/core/skinnedmodel/advancedanimation/AnimatedModel.class", "0312d61cfbf8d67c5c9b3f9fd9cdce9608410215b3d6662e6a9b40588a1af65e");
     private static final Field MODEL = modelField();
 
     private static boolean supports(String resource, String expected) {

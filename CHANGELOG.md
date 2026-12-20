@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.194
+
+- Restored makeup previews and queue controls on Build 42.23.0. Trying a style leaves the character and the kit unchanged until Apply. Host now uses the game's own item and supply synchronization. Update Java Patches to 0.2.47 for the preview.
+
 ### 0.2.193
 
 - Fixed borrowed firearms staying in hand after reloading from the inventory menu. Toolkit now tracks both hands for shotguns and waits for the native chambering action, the extra round it consumes and its own Host confirmation. A separate rack command queued during the reload keeps the gun in hand.
@@ -2563,6 +2567,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.47
+
+- Restored the separate makeup preview on the character model for Build 42.23.0. Use with Toolkit 0.2.194.
 
 ### 0.2.46
 

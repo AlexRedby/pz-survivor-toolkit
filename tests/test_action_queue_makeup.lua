@@ -52,6 +52,7 @@ local function setup(options)
     ISLogSystem={logAction=function()end}
     f.native('shared/Definitions/MakeUpDefinitions.lua')
     f.native('shared/TimedActions/ISApplyMakeUp.lua')
+    if options.foreignComplete then ISApplyMakeUp.complete=function()error('unexpected foreign commit')end end
     f.native('shared/RadioCom/ISRadioAction.lua')
     f.native('client/Vehicles/TimedActions/ISPathFindAction.lua')
     f.native('shared/TimedActions/ISOpenCloseDoor.lua')
@@ -230,6 +231,10 @@ local function setup(options)
         return c
     end
     function kit:Use()self.uses=self.uses-1 end
+    function kit:UseAndSync()
+        self:Use()
+        self.syncs=(self.syncs or 0)+1
+    end
     function kit:getCurrentUses()return self.uses end
     function kit:getUses()return self.uses end
     function kit:getUseDelta()return self.uses end
@@ -462,11 +467,11 @@ for key,entry in pairs(body)do copied[key]=entry end
 queue.queue[2]=copied
 local copiedContract=policy.inspect(copied)
 assert(not copiedContract or not copiedContract.cancelWaiting,'copied action fields reconstructed a sealed UI receipt')
-queue,body,window=value.waiting();assert(body:complete()==true and value.kit.uses==4 and #value.packets==4,
+queue,body,window=value.waiting();assert(body:complete()==true and value.kit.uses==4 and value.kit.syncs==1 and #value.packets==3,
     'unchanged native complete did not deliver exactly its original cost and outputs')
 assert(value.player.worn[original.slot]:getFullType()=='Base.MakeUp_LipsRed'and not value.inventory:contains(original))
 external=value.worn('Base.MakeUp_LipsBlack');writes=value.player.writes;window:close()
-assert(value.player.worn[original.slot]==external and value.player.writes==writes and #value.packets==4,
+assert(value.player.worn[original.slot]==external and value.player.writes==writes and value.kit.syncs==1 and #value.packets==3,
     'closing an already paid multiplayer window resurrected stale preview-time worn state')
 
 for _,change in ipairs({'native','token','started','cancelled','generation','queue','queue-actor','duplicate','shared-token',
@@ -525,6 +530,9 @@ for _,source in ipairs({'ISMakeUpUI.lua','ISUI3DModel.lua','ISApplyMakeUp.lua','
     assert(ISMakeUpUI.onSelectMakeUp==value.nativeSelect and ISMakeUpUI.onApplyMakeUp==value.nativeApply,
         'unreviewed source received owned UI wrappers: '..source)
 end
+value=setup({foreignComplete=true,rejectInstall=true})
+assert(ISMakeUpUI.onSelectMakeUp==value.nativeSelect and ISMakeUpUI.onApplyMakeUp==value.nativeApply,
+    'foreign makeup completion received preview wrappers')
 value=setup({unsupportedBridge=true,rejectInstall=true})
 assert(ISMakeUpUI.onSelectMakeUp==value.nativeSelect,'unsupported Java preview API installed UI wrappers')
 -- Once native preview state exists, retain its restoration ownership when a

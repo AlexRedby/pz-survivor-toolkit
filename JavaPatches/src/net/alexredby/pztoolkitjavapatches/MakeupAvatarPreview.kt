@@ -24,9 +24,9 @@ object MakeupAvatarPreview {
 
     private val nativeSupported =
         BytecodeSupport.supports("zombie/ui/UI3DModel.class", "c71f4d2ce3c7de6c1e36b39810e9314e94284cbc6f675f822230eb2a1297e936") &&
-            BytecodeSupport.supports("zombie/core/skinnedmodel/advancedanimation/AnimatedModel.class", "dc3f94c826174f8f522b9c900efee75c62fc99519f348f644b185106bb668dd8") &&
+            BytecodeSupport.supports("zombie/core/skinnedmodel/advancedanimation/AnimatedModel.class", "0312d61cfbf8d67c5c9b3f9fd9cdce9608410215b3d6662e6a9b40588a1af65e") &&
             BytecodeSupport.supports("zombie/core/skinnedmodel/visual/ItemVisual.class", "eeea202e9991aa5f67bd8c1ee53115a3ade92631faed7160c1b445ca8cf2dca9") &&
-            BytecodeSupport.supports("zombie/inventory/InventoryItem.class", "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d")
+            BytecodeSupport.supports("zombie/inventory/InventoryItem.class", "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5")
     private val modelField = field(UI3DModel::class.java, "animatedModel", AnimatedModel::class.java)
     private val visualsField = field(AnimatedModel::class.java, "itemVisuals", ItemVisuals::class.java)
     private val visualField = field(InventoryItem::class.java, "visual", ItemVisual::class.java)

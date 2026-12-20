@@ -21,7 +21,7 @@ function Binding.start()
  if started then return Binding.matches(forceDropHeavyItems)end
  started=true;native=forceDropHeavyItems
  if type(native)~='function'or not Proof.closure(native,'ISEquipWeaponAction.lua')
-  or not Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',4117952124,nil,true)then return false end
+  or not Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',2424315264,nil,true)then return false end
  active=getActivatedMods and getActivatedMods():contains('SaucedCarts')or false
  if not active then ready=true;return true end
  if not Proof.matches('media/lua/shared/SaucedCarts/Core.lua',2570266575,'SaucedCarts',true)

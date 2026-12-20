@@ -1,5 +1,6 @@
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'ISUI/ISMakeUpUI'
+require 'TimedActions/ISMakeUpUIAction'
 require 'TimedActions/ISReadABook'
 require 'TimedActions/ISApplyMakeUp'
 require 'TimedActions/ISWearClothing'
@@ -63,7 +64,7 @@ end
 -- Independent fixture seal: Policy's installed snapshots are useful instance
 -- bindings, but do not establish native provenance for a preexisting replacement.
 function M.captureEquip()
- assert(Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',4117952124,nil,true)
+ assert(Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',2424315264,nil,true)
   and Proof.matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
   and Proof.matches('media/lua/shared/ISBaseObject.lua',3350606722,nil,true),'native Hammer writer source changed')
  local saved={owner=ISEquipWeaponAction,base=ISBaseTimedAction,object=ISBaseObject,queue=T.ActionQueue,dispatch={},globals={}}
@@ -197,10 +198,23 @@ local function rendered(label,nextPhase)
  previewShotFrames,previewShotSince=0,nil
  renderLabel,renderNext=label,nextPhase;phase='render'
 end
-local function open()
- assert(not ISMakeUpUI.windows[state.player:getPlayerNum()+1],'previous native makeup window remains')
- ISInventoryPaneContextMenu.onMakeUp(assert(F.kit(state)),state.player)
- ui=assert(ISMakeUpUI.windows[state.player:getPlayerNum()+1],'native inventory producer made no real makeup UI')
+function M.open()
+ assert(empty()and not ISMakeUpUI.windows[state.player:getPlayerNum()+1],'previous native makeup operation remains')
+ local kit=assert(F.kit(state))
+ phase='opening'
+ -- The 42.23 menu fetches a remote kit before opening. Supply cases
+ -- exercise Apply with the exact source intact, so queue the stock UI
+ -- action directly for those cases. Root cases use the full menu.
+ if ids.supply then ISTimedActionQueue.add(ISMakeUpUIAction:new(state.player,kit))
+ else ISInventoryPaneContextMenu.onMakeUp(kit,state.player)end
+end
+function M.opened()
+ if not empty()then return end
+ ui=assert(ISMakeUpUI.windows[state.player:getPlayerNum()+1],'queued makeup action made no real UI')
+ assert(M.opener and Proof.closure(M.opener.perform,'ISMakeUpUIAction.lua')
+  and ui.character==state.player and ui.item==M.opener.makeup and ui.item==F.kit(state),
+  'native makeup window opened for a different actor or kit')
+ M.opener=nil
  assert(ui.avatarPanel and ui.avatarPanel.javaObject and getClassSimpleName(ui.avatarPanel.javaObject)=='UI3DModel','native avatar renderer unavailable')
  submitted=choose(ids.target);rendered('preview','after-preview')
 end
@@ -350,6 +364,13 @@ require('QueuePreflight').onTick(Events,function()
    end
    assert(T.ActionQueueLifecycle.registerObserver('fixture.makeup',{
     started=observe(function(action)
+     if phase=='opening'and action.Type=='ISMakeUpUIAction'then
+      assert(not M.opener and action.character==state.player and action.makeup==F.kit(state)
+       and getmetatable(action)==ISMakeUpUIAction,
+       'unexpected makeup window action')
+      M.opener=action
+      return
+     end
      if moves then
       local name=M.name(action);M.startOrder[#M.startOrder+1]=name
       local walk=M.walkPart(action)
@@ -425,7 +446,8 @@ require('QueuePreflight').onTick(Events,function()
    assert(authority.case==case()and authority.label==pending.label and authority.sequence==pending.sequence,'authority checkpoint identity differs')
    local nextPhase=pending.nextPhase;pending.nextPhase=nil
    checkpoints[#checkpoints+1]={client=pending,authority=authority};pending,authority=nil,nil;phase=nextPhase
-  elseif phase=='open'then open()
+  elseif phase=='open'then M.open()
+  elseif phase=='opening'then M.opened()
   elseif phase=='render'and renderWitness then checkpoint(renderLabel,renderNext)
   elseif phase=='after-preview'then
    if case()=='preview-close'then close();checkpoint('closed','tail')

@@ -84,6 +84,11 @@ local function selection(ui)
   if definition==data then return scriptFor(data.item)end
  end
 end
+local function nativeAction()
+ return ISApplyMakeUp==actionClass and actionClass.new==actionMethods.new and actionClass.complete==actionMethods.complete
+  and Proof.closure(actionClass.new,'ISApplyMakeUp.lua')and Proof.closure(actionClass.complete,'ISApplyMakeUp.lua')
+  and Proof.matches('media/lua/shared/TimedActions/ISApplyMakeUp.lua',2205645957,nil,true)
+end
 local function bodyUnchanged(action)
  if ISApplyMakeUp~=actionClass or ISBaseTimedAction~=base or base.new~=baseNew or base.forceCancel~=forceCancel
   or not Proof.closure(baseNew,'ISBaseTimedAction.lua')or not Proof.closure(forceCancel,'ISBaseTimedAction.lua')
@@ -113,8 +118,7 @@ local function pendingProof(action)
 end
 function Makeup.install(policy,resources)
  if type(policy)~='table'or type(policy.registerNative)~='function'or type(resources)~='function'
-  or not Proof.matches('media/lua/shared/TimedActions/ISApplyMakeUp.lua',3487330035,nil,true)
-  or not Proof.closure(actionClass.new,'ISApplyMakeUp.lua')then return false end
+  or not nativeAction()then return false end
  policy.registerNative('ISApplyMakeUp',function(action,context)
   if not bodyUnchanged(action)then return end
   local c=resources(action)
@@ -209,11 +213,10 @@ function Makeup.installUI()
  local class=ISMakeUpUI
  if type(class)~='table'or type(class.windows)~='table'then return false end
  for _ in pairs(class.windows)do return false end
- if not Proof.matches('media/lua/client/ISUI/ISMakeUpUI.lua',1476281680,nil,true)
+ if not Proof.matches('media/lua/client/ISUI/ISMakeUpUI.lua',1269909232,nil,true)
   or not Proof.matches('media/lua/shared/Definitions/MakeUpDefinitions.lua',2881080941,nil,true)
   or not Proof.matches('media/lua/client/ISUI/ISUI3DModel.lua',916715343,nil,true)
-  or not Proof.matches('media/lua/shared/TimedActions/ISApplyMakeUp.lua',3487330035,nil,true)
-  or ISApplyMakeUp~=actionClass or ISBaseTimedAction~=base or base.new~=baseNew
+  or not nativeAction()or ISBaseTimedAction~=base or base.new~=baseNew
   or not Proof.closure(baseNew,'ISBaseTimedAction.lua')then return false end
  local avatar=ISUI3DModel
  if type(avatar)~='table'or not Proof.closure(avatar.setCharacter,'ISUI3DModel.lua')then return false end
