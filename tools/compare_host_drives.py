@@ -65,7 +65,7 @@ def capture(root):
 def compare(first, second):
     def values(s):
         return dict(mean_kmh=s['mean_kmh'], min_kmh=s['min_kmh'], seconds=s['seconds'],
-                    long_time_fraction=s['long_overlap_fraction'])
+                    long_time_fraction=s['long_overlap_fraction'], signal_ticks=s.get('signal_ticks'))
 
     if first.identity != second.identity:
         raise ValueError('Saved start, traffic, camera, viewport, mod order or animal exposure differ')

@@ -155,6 +155,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 # Only package these probes for the opted-in client. The menu
                 # Host child can still load that same JAR, so role and thread
                 # checks in the Java fixture remain necessary.
+                if role != 'client1' and source.name.startswith('HostDriveMotion$'):
+                    continue
                 if (not trial or role != 'client1') and source.name.startswith((
                         'HostDriveActors$', 'HostDriveStages$AnimalTiming', 'HostDriveStages$ZombieTiming')):
                     continue

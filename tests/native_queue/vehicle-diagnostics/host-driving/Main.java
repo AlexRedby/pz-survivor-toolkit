@@ -45,7 +45,11 @@ public final class Main {
     private static boolean originalAutoZoom;
     private static volatile double x, y, speed;
     private record Row(String channel, int phase, long start, long end, long cpuStart, long cpuEnd,
-                       long wall, double x, double y, double speed) {}
+                       long wall, double x, double y, double speed, int driveFlags) {}
+
+    static boolean observing(BaseVehicle vehicle) {
+        return phase > 0 && !GameServer.server && vehicle == owned && Thread.currentThread() == owner;
+    }
 
     private static Path gate() throws Exception {
         String expected = System.getenv("PZ_HOST_DRIVE_CACHE");
@@ -69,7 +73,8 @@ public final class Main {
             int current = phase;
             if (current <= 0) return;
             if (buffer.size() == CAPACITY) { overflow=true; return; }
-            buffer.add(new Row(channel,current,start,end,c0,c1,System.currentTimeMillis(),x,y,speed));
+            int flags = "tick".equals(channel) && !GameServer.server ? HostDriveMotion.take() : 0;
+            buffer.add(new Row(channel,current,start,end,c0,c1,System.currentTimeMillis(),x,y,speed,flags));
         }
     }
     private static void sample() {
@@ -173,8 +178,8 @@ public final class Main {
         rows.sort(java.util.Comparator.comparingLong(Row::end));
         Path path=cache.resolve("host-drive-"+side()+".csv");
         try (BufferedWriter out=Files.newBufferedWriter(path,StandardOpenOption.CREATE_NEW)) {
-            out.write("channel,phase,start_ns,end_ns,cpu_start_ns,cpu_end_ns,wall_ms,x,y,speed_kmh\n");
-            for(Row r:rows) out.write(r.channel+","+r.phase+","+r.start+","+r.end+","+r.cpuStart+","+r.cpuEnd+","+r.wall+","+r.x+","+r.y+","+r.speed+"\n");
+            out.write("channel,phase,start_ns,end_ns,cpu_start_ns,cpu_end_ns,wall_ms,x,y,speed_kmh,drive_flags\n");
+            for(Row r:rows) out.write(r.channel+","+r.phase+","+r.start+","+r.end+","+r.cpuStart+","+r.cpuEnd+","+r.wall+","+r.x+","+r.y+","+r.speed+","+r.driveFlags+"\n");
         }
         System.out.println("[HOST_DRIVE] CSV side="+side()+" path="+path+" overflow="+overflow);
         // An aborted drive can still be inside a measured tick. Keep its JFR

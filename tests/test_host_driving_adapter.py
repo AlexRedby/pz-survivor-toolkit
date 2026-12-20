@@ -220,6 +220,30 @@ class HostDrivingTests(unittest.TestCase):
                  'owner=-1 auth=Server pos=10,790,0 nextOwner=0 nextAuth=LocalCollide\n')
         self.assertEqual([s['from_tiles'] for s in measure(trace)['sectors'] if s['steady']], [100])
 
+    def test_control_and_contact_flags_belong_to_intervals_ending_at_the_tick(self):
+        from queue_checks.adapters import host_motion
+        rows = [dict(channel=kind, phase='2', y=1000-i*10, wall_ms=1000+i*10,
+                     speed_kmh=70, start_ns=i*10, end_ns=(i+1)*10, drive_flags=0)
+                for i in range(16) for kind in ('tick', 'swap')]
+        rows[10]['drive_flags'] = 1 | 4 | 8
+        rows[20]['drive_flags'] = 1 | 2 | 16 | 64 | 256
+        rows[22]['drive_flags'] = 16 | 32 | 128
+
+        def measure():
+            return host_motion.windows(rows, '', '7', '0', 1000)
+
+        data = measure()
+        first, second = [s['signal_ticks'] for s in data['sectors']]
+        self.assertEqual(data['signal_ticks']['brake'], 1)
+        self.assertEqual({k for k, v in first.items() if v},
+                         {'controller', 'gas', 'ahead_check', 'character_contact', 'wheel_prone'})
+        self.assertEqual({k for k, v in second.items() if v}, {'ahead_check', 'invalid_ahead', 'wheel_corpse'})
+        self.assertTrue(all(s['steady'] for s in data['sectors']))
+        for invalid in (-1, 2, 32, 512):
+            rows[20]['drive_flags'] = invalid
+            with self.assertRaisesRegex(ValueError, 'signals'):
+                measure()
+
     def test_only_match_common_sustained_sectors_of_verified_saved_drives(self):
         import compare_host_drives as matching
         import json

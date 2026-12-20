@@ -12,6 +12,9 @@ START = STEP
 PRIMARY_END = 200
 MIN_COVERAGE = .95
 MARKER = '[HOST_DRIVE] '
+# Per-tick presence, never a count of individual zombies, wheels or applied impulses.
+SIGNALS = ('controller', 'gas', 'brake', 'braking_force', 'ahead_check', 'invalid_ahead',
+           'character_contact', 'wheel_corpse', 'wheel_prone')
 END = re.compile(re.escape(MARKER) + r'ROUTE reason=(distance|low_speed|time_limit) target=(\d+) '
                  r'progress=(\S+) speed=(\S+) elapsed_ms=(\d+) slow_ms=(\d+)')
 
@@ -85,9 +88,15 @@ def _coverage(swaps, lo, hi):
                 coverage_ok=covered and fraction >= MIN_COVERAGE)
 
 
+def _signal_ticks(flags):
+    return {name: sum(bool(value & (1 << bit)) for value in flags)
+            for bit, name in enumerate(SIGNALS)}
+
+
 def windows(rows, trace, vehicle, driver, origin_y):
     """All complete swaps between actual tick crossings, never filtered by FPS or end speed."""
     ticks = []
+    flags = []
     swaps = []
     for row in rows:
         if row['phase'] != '2' or row['channel'] not in ('tick', 'swap'):
@@ -104,8 +113,17 @@ def windows(rows, trace, vehicle, driver, origin_y):
         if not math.isfinite(speed) or not math.isfinite(progress) or (ticks and ticks[-1][0] != a):
             raise ValueError('Invalid Host driving tick')
         ticks.append((b, progress, speed, int(row['wall_ms'])))
+        if 'drive_flags' in row:
+            # Pedals/force require a controller observation, invalidity an actual forward check.
+            value = int(row['drive_flags'])
+            if (not 0 <= value < (1 << len(SIGNALS)) or (value & 14 and not value & 1)
+                    or (value & 32 and not value & 16)):
+                raise ValueError('Invalid Host drive signals')
+            flags.append(value)
     if not ticks or not swaps:
         raise ValueError('Missing Host route ticks or swaps')
+    if flags and len(flags) != len(ticks):
+        raise ValueError('Incomplete Host drive signals')
     contact = _first_contact(trace, vehicle, driver, ticks[0][3], ticks[-1][3])
     # Choose the first crossing of each checkpoint. A later reverse, stop or restart cannot
     # replace a slow section. Report other prefixes for comparing identical shorter/longer routes.
@@ -138,6 +156,9 @@ def windows(rows, trace, vehicle, driver, origin_y):
                 fast_ns += duration
         mean = weighted / (hi - lo)
         touched = contact is not None and contact['wall_ms'] <= wall
+        # Flags describe the interval ending at this tick, unlike the speed sampled at its start.
+        if flags:
+            timing['signal_ticks'] = _signal_ticks(flags[start + 1:last + 1])
         return dict(from_tiles=begin, through_tiles=end, start_ns=lo, end_ns=hi,
                     first_y=origin_y-first_y, last_y=origin_y-last_y, entry_kmh=entry_speed,
                     min_kmh=minimum, mean_kmh=mean, fast_fraction=fast_ns / (hi - lo),
@@ -159,7 +180,8 @@ def windows(rows, trace, vehicle, driver, origin_y):
         sectors.append(sector)
     primary = next((w for w in result if w['through_tiles'] == PRIMARY_END), None)
     return dict(primary_end_tiles=PRIMARY_END, primary_available=bool(primary and primary['eligible_fast']),
-                first_local_collide=contact, missed_checkpoint=missed, windows=result, sectors=sectors)
+                first_local_collide=contact, missed_checkpoint=missed, windows=result, sectors=sectors,
+                signal_ticks=_signal_ticks(flags) if flags else None)
 
 
 def route(text, rows, trace, vehicle, driver, *, partial, encounters):
