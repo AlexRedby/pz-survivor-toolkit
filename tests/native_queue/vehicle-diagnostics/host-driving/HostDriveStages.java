@@ -18,7 +18,7 @@ public final class HostDriveStages {
         "ui_frame", "grid_stacks", "visibility_checks", "prepare_chunks", "occlusion", "lighting",
         "draw_tiles", "exterior_walls", "cutaways", "ui_require",
         "animal_packet", "animal_init", "animal_load", "state_parse", "node_parse", "find_dirs", "find_files",
-        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states", "chunk_main_load"};
+        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states", "chunk_main_load", "zombie_callbacks"};
     private static volatile Thread owner;
     private static boolean renderProbe;
     private static int uiPhase, uiRandom, uiCall;
@@ -152,6 +152,7 @@ public final class HostDriveStages {
         actorClient = !server && Files.isRegularFile(cache.resolve("host-animal-trial.txt"));
         animalDepth = zombiePacket = zombieCreation = 0;
         if (actorClient) HostDriveActors.start(cache);
+        slotTrial = actorClient ? HostZombieSlots.open(cache) : null;
         if (actorClient && Files.isRegularFile(cache.resolve("host-grid-probe.txt")))
             HostDriveGrid.start(cache);
         owner = Thread.currentThread();
@@ -360,6 +361,10 @@ public final class HostDriveStages {
         HostDriveLighting.finish();
         HostDriveActors.finish();
         HostDriveGrid.finish();
+        if (slotTrial != null) {
+            slotTrial.finish();
+            slotTrial = null;
+        }
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
@@ -634,6 +639,7 @@ public final class HostDriveStages {
 
     private static final int ZOMBIE_PACKET = 33, FRESH = 34, REUSE = 35;
     private static int zombiePacket, zombieCreation;
+    private static HostZombieSlots slotTrial;
 
     public static int startZombiePacket() {
         if (Thread.currentThread() != owner || !actorClient) return 0;
@@ -664,9 +670,17 @@ public final class HostDriveStages {
         finishMeasured(token);
         int i = token - 1;
         level[i] = manager.reusableZombiesSize();
-        if (token != zombieCreation || result == null || level[i] != backlog[i] - (stage[i] == REUSE ? 1 : 0))
-            incomplete();
+        boolean valid = token == zombieCreation && result != null
+                && level[i] == backlog[i] - (stage[i] == REUSE ? 1 : 0);
         zombieCreation = 0;
+        // An empty square list can produce a normal null before registration.
+        // Invalidate the capture without masking that return or a constructor failure.
+        if (!valid) {
+            incomplete();
+            slotTrial = null;
+        } else if (stage[i] == FRESH && slotTrial != null) {
+            slotTrial.complete();
+        }
     }
 
     public static int zombieStep(int kind) {
@@ -697,13 +711,43 @@ public final class HostDriveStages {
         }
     }
 
+    public static int startRegistration(zombie.characters.IsoGameCharacter actor, boolean zombie)
+            throws IllegalAccessException {
+        int token = zombieStep(zombie ? 39 : 36);
+        if (token != 0 && slotTrial != null) {
+            if (stage[zombieCreation - 1] != FRESH) throw new IllegalStateException("Registration during reuse");
+            slotTrial.enter(actor, zombie);
+        }
+        return token;
+    }
+
+    public static void endRegistration(int token, zombie.characters.IsoGameCharacter actor, boolean zombie,
+            Throwable failure) throws IllegalAccessException {
+        if (token != 0 && slotTrial != null) slotTrial.exit(actor, zombie, failure);
+        finishMeasured(token);
+    }
+
     @Patch(className="zombie.characters.IsoGameCharacter", methodName="registerVariableCallbacks", strictMatch=true)
     public static class ZombieTimingCallbacks {
-        @Patch.OnEnter public static void before(@Patch.Local("token") int token) {
-            token = HostDriveStages.zombieStep(36);
+        @Patch.OnEnter public static void before(@Patch.This zombie.characters.IsoGameCharacter actor,
+                @Patch.Local("token") int token) throws IllegalAccessException {
+            token = HostDriveStages.startRegistration(actor, false);
         }
-        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
-            HostDriveStages.finishMeasured(token);
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.This zombie.characters.IsoGameCharacter actor,
+                @Patch.Local("token") int token, @Patch.Thrown Throwable failure) throws IllegalAccessException {
+            HostDriveStages.endRegistration(token, actor, false, failure);
+        }
+    }
+
+    @Patch(className="zombie.characters.IsoZombie", methodName="registerVariableCallbacks", strictMatch=true)
+    public static class ZombieTimingBindings {
+        @Patch.OnEnter public static void before(@Patch.This zombie.characters.IsoZombie actor,
+                @Patch.Local("token") int token) throws IllegalAccessException {
+            token = HostDriveStages.startRegistration(actor, true);
+        }
+        @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.This zombie.characters.IsoZombie actor,
+                @Patch.Local("token") int token, @Patch.Thrown Throwable failure) throws IllegalAccessException {
+            HostDriveStages.endRegistration(token, actor, true, failure);
         }
     }
 

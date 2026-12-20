@@ -23,6 +23,9 @@ def validate(selection):
     if type(options.get('grid_probe', False)) is not bool or (
             options.get('grid_probe') and not options.get('animal_trial')):
         raise ValueError('Grid diagnostics require an explicit actor trial')
+    if 'zombie_slot_trial' in options and (
+            options['zombie_slot_trial'] not in ('native', 'reserve') or not options.get('animal_trial')):
+        raise ValueError('Zombie slot comparison requires a restored actor trial and native or reserve')
     if 'animal_trial' in options and (options['animal_trial'] not in ('lazy', 'prepare')
             or not options.get('world_template') or options.get('driving_seed')):
         raise ValueError('Animal trial requires a sealed driving restore and lazy or prepare')
@@ -115,6 +118,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         render_probe = role == 'client1' and selection['options'].get('render_probe', False)
         detail = render_probe and selection['options'].get('render_detail', False)
         grid = role == 'client1' and selection['options'].get('grid_probe', False)
+        slots = selection['options'].get('zombie_slot_trial') if role == 'client1' else None
+        if slots:
+            (cache / 'host-zombie-slots.txt').write_text(slots)
         if grid:
             (cache / 'host-grid-probe.txt').write_text(CASE)
         if trial and role == 'client1':
@@ -134,6 +140,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 # checks in the Java fixture remain necessary.
                 if (not trial or role != 'client1') and source.name.startswith((
                         'HostDriveActors$', 'HostDriveStages$AnimalTiming', 'HostDriveStages$ZombieTiming')):
+                    continue
+                if not slots and source.stem == 'HostDriveStages$ZombieTimingBindings':
                     continue
                 if not grid and source.name.startswith('HostDriveGrid$'):
                     continue
@@ -758,6 +766,50 @@ def _encounter_packets(cache, cohorts):
     return packets
 
 
+def _slot_trial(root, selection, text, server_text):
+    """Match the treatment to fresh arrivals, never to pool reuse or the Host child."""
+    mode = selection['options'].get('zombie_slot_trial')
+    marker = MARKER + 'ZOMBIE_SLOTS '
+    if marker in server_text or (not mode and marker in text):
+        raise ValueError('Unexpected zombie slot trial')
+    if not mode:
+        return None
+    found = re.findall(re.escape(marker) + r'mode=(\w+) created=(\d+) grown=(\d+)\s*$', text, re.M)
+    if text.count(marker) != 1 or len(found) != 1 or found[0][0] != mode:
+        raise ValueError('Missing or mismatched zombie slot trial')
+    created, grown = map(int, found[0][1:])
+    # The first fresh owner supplies both lengths. Do not mix partial
+    # coverage into this comparison of whole groups on the selected pack.
+    expected = 2 * (created - 1) if mode == 'reserve' else 0
+    if created < 2 or grown != expected:
+        raise ValueError('Invalid zombie slot reservation counts')
+    path = root / 'client1/host-stages-client.csv'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Missing owned zombie registration timings')
+    with path.open(newline='') as stream:
+        calls = 0
+        pending = []
+        for row in csv.DictReader(stream):
+            kind = row['stage']
+            if kind not in ('zombie_fresh', 'zombie_reuse', 'character_callbacks', 'zombie_callbacks'):
+                continue
+            a, b = int(row['start_ns']), int(row['end_ns'])
+            if kind in ('zombie_fresh', 'zombie_reuse'):
+                if pending:
+                    raise ValueError('Incomplete zombie slot registration')
+                if kind == 'zombie_fresh':
+                    calls += 1
+                    start, end = a, b
+                    pending = ['zombie_callbacks', 'character_callbacks']
+            else:
+                if not pending or pending.pop() != kind or not start <= a <= b <= end:
+                    raise ValueError('Zombie registration outside fresh creation')
+                start = b
+        if pending or calls != created:
+            raise ValueError('Missing zombie slot registration evidence')
+    return dict(mode=mode, created=created, reservations=grown)
+
+
 def _animal_trial(root, selection, text, server_text):
     """Match both arms to real, nonempty client probes in a restored world."""
     options = selection['options']
@@ -849,6 +901,9 @@ def verify(root, selection, catalog):
     except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
         issues.append('Invalid Host grid probe: ' + str(exc))
     try:
+        slots = _slot_trial(root, selection, text, server_text)
+        if slots:
+            evidence['zombie_slot_trial'] = slots
         actor = _animal_trial(root, selection, text, server_text)
         if actor:
             evidence['animal_trial'] = actor
@@ -953,6 +1008,12 @@ def verify(root, selection, catalog):
         stages = evidence['timing'][side]['driving_stages']
         if ('chunk_main_load' in stages) != (side == 'client' and bool(selection['options'].get('grid_probe'))):
             issues.append('Missing or unrequested native grid probe on ' + side)
+        # Earlier client traces timed the same callbacks without reserving
+        # slots. Only the explicit receipt above identifies a slot trial.
+        if side == 'server' and 'zombie_callbacks' in stages:
+            issues.append('Unexpected server zombie registration probe')
+        if side == 'client' and selection['options'].get('zombie_slot_trial') and 'zombie_callbacks' not in stages:
+            issues.append('Missing client zombie registration probe')
         detail = selection['options'].get('render_detail') and side == 'client'
         if not detail and ({'ui_frame', 'ui_require', *TILE_PASSES} & stages.keys()):
             issues.append('Unrequested render detail on ' + side)

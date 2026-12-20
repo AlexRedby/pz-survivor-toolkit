@@ -126,6 +126,36 @@ class HostDrivingTests(unittest.TestCase):
             with self.subTest(stages=bad), self.assertRaises(ValueError):
                 adapter._driving_bursts([frame], bad)
 
+    def test_slot_trial_needs_both_registration_phases_only_on_fresh_client_objects(self):
+        cache = self.root / 'client1'
+        path = cache / 'host-stages-client.csv'
+        selection = dict(options=dict(zombie_slot_trial='reserve'))
+        receipt = '[HOST_DRIVE] ZOMBIE_SLOTS mode=reserve created=2 grown=2\n'
+        rows = ('stage,start_ns,end_ns\n'
+                'zombie_fresh,100,200\ncharacter_callbacks,101,110\nzombie_callbacks,120,150\n'
+                'zombie_reuse,210,220\n'
+                'zombie_fresh,300,400\ncharacter_callbacks,310,360\nzombie_callbacks,370,380\n')
+        path.write_text(rows)
+        report = adapter._slot_trial(self.root, selection, receipt, '')
+        self.assertEqual(report, dict(mode='reserve', created=2, reservations=2))
+        baseline = receipt.replace('reserve', 'native').replace('grown=2', 'grown=0')
+        self.assertEqual(adapter._slot_trial(self.root, dict(options=dict(zombie_slot_trial='native')),
+                                            baseline, '')['reservations'], 0)
+        for bad in ('', baseline, receipt + receipt, receipt.replace('grown=2', 'grown=0'),
+                    receipt.replace('grown=2', 'grown=1'), receipt.replace('created=2', 'created=3')):
+            with self.assertRaises(ValueError):
+                adapter._slot_trial(self.root, selection, bad, '')
+        with self.assertRaises(ValueError):
+            adapter._slot_trial(self.root, selection, receipt, receipt)
+        with self.assertRaises(ValueError):
+            adapter._slot_trial(self.root, {'options': {}}, receipt, '')
+        for bad in (rows.replace('370,380', '350,380'), rows.replace('370,380', '390,410'),
+                    rows.replace('zombie_reuse,210,220', 'zombie_reuse,210,220\nzombie_callbacks,211,219'),
+                    rows.replace('zombie_callbacks,120,150\n', '')):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                adapter._slot_trial(self.root, selection, receipt, '')
+
     def seed_logs(self):
         token='a'*32
         witness='token='+token+' sql=42 x=10589 y=10648 z=0 angle=3.1415927410125732 state='+'b'*64
@@ -566,10 +596,15 @@ class ActorEvidence(unittest.TestCase):
             resources={'exclusive':True},options=self.options)
         adapter.validate(selection)
         for change in (dict(world_template=None),dict(driving_seed=True),dict(animal_trial='invalid'),
-                       dict(animal_trial=False),dict(animal_encounters='false'),dict(grid_probe='false')):
+                       dict(animal_trial=False), dict(animal_encounters='false'), dict(grid_probe='false'),
+                       dict(zombie_slot_trial=True), dict(zombie_slot_trial='unknown')):
             with self.assertRaises(ValueError):
                 adapter.validate(dict(selection,options={**self.options,**change}))
+        for mode in ('native', 'reserve'):
+            adapter.validate(dict(selection, options={**self.options, 'zombie_slot_trial': mode}))
         self.options = {'mp_host':True}
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(selection, options={**self.options, 'zombie_slot_trial': 'reserve'}))
         with self.assertRaises(ValueError):
             adapter.validate(dict(selection, options={**self.options, 'grid_probe': True}))
         with self.assertRaises(ValueError):
