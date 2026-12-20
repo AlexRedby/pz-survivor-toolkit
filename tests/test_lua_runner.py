@@ -92,12 +92,14 @@ class LuaRunner(unittest.TestCase):
             path.mkdir(parents=True)
             (path / 'mod.info').write_text('id=PZSurvivorToolkit\n')
         write_game_jar(self.root / 'game')
-        self.invoke('--test', name, '--native-action-root', str(native),
-                    '--toolkit-source', str(candidate), '--game', str(self.root / 'game'), '--require-complete')
-        self.assertEqual(1, len(self.executions))
-        values = self.executions[0][1]
-        self.assertEqual([str(candidate.resolve() / layer / 'media/lua') for layer in ('common', '42.20')],
-                         values['ToolkitLuaRoots'])
+        self.invoke('--test', name, '--test', 'test_action_queue_lamp_restoration',
+                    '--native-action-root', str(native), '--toolkit-source', str(candidate),
+                    '--game', str(self.root / 'game'), '--require-complete')
+        self.assertEqual([name + '.lua', 'test_action_queue_lamp_restoration.lua'],
+                         [script for script, _ in self.executions])
+        for _, values in self.executions:
+            self.assertEqual([str(candidate.resolve() / layer / 'media/lua') for layer in ('common', '42.20')],
+                             values['ToolkitLuaRoots'])
 
         # Optional selected UI sources must not become a requirement of the
         # native composition, including --require-complete.

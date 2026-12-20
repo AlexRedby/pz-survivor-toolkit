@@ -111,16 +111,16 @@ class ModIntegrations(unittest.TestCase):
     def test_borrowing_composition_locks_native_and_toolkit_without_external_restoration(self):
         self.select('PZSurvivorToolkit', 'Toolkit/42')
         self.lock_sources()
-        name = 'test_action_queue_borrowing_composition.lua'
-        args, requested = self.configure(requested=[name])
-        self.assertEqual({name}, requested)
-        self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
-        self.assertEqual(self.game / 'media/lua', args.native_action_root)
-        self.assertEqual({}, args.integration_sources)
-        with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
-            self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
-        with self.assertRaisesRegex(ValueError, 'native-action-root differs'):
-            self.configure(requested=[name], native_action_root=self.root / 'other-game')
+        for name in ('test_action_queue_borrowing_composition.lua', 'test_action_queue_lamp_restoration.lua'):
+            args, requested = self.configure(requested=[name])
+            self.assertEqual({name}, requested)
+            self.assertEqual(self.root / 'Toolkit', args.toolkit_source)
+            self.assertEqual(self.game / 'media/lua', args.native_action_root)
+            self.assertEqual({}, args.integration_sources)
+            with self.assertRaisesRegex(ValueError, 'toolkit-source differs'):
+                self.configure(requested=[name], toolkit_source=self.root / 'other-candidate')
+            with self.assertRaisesRegex(ValueError, 'native-action-root differs'):
+                self.configure(requested=[name], native_action_root=self.root / 'other-game')
 
     def test_restoration_composition_keeps_cleanui_optional_and_binds_its_actual_context(self):
         self.select('PZSurvivorToolkit', 'Toolkit/42')

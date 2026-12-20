@@ -311,7 +311,9 @@ def configure_test_sources(lua, name, args):
     """Give every isolated runtime the same paths; read only this test's inputs."""
     inputs = mod_integrations.bind_sources(lua, name, args)
     lua.globals().ProjectRoot = str(ROOT)
-    if name in ('test_action_queue_inventory_repair_pending.lua', 'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
+    if name in (*mod_integrations.NATIVE_COMPOSITION_CHECKS,
+                'test_action_queue_inventory_repair_pending.lua', 'test_action_queue_smart_radial_alarm.lua',
+                'test_action_queue_restoration_composition.lua', 'test_action_queue_cleanup_failure.lua',
                 'test_action_queue_razor_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
                 'test_action_queue_vehicle_fuel_restoration.lua',
                 'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_vro_special.lua',

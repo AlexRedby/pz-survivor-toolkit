@@ -17,6 +17,12 @@ class Source(NamedTuple):
     optional: bool = False
 
 
+# Composition checks that need only the game and Toolkit, even with a pack lock.
+NATIVE_COMPOSITION_CHECKS = (
+    'test_action_queue_borrowing_composition.lua',
+    'test_action_queue_lamp_restoration.lua',
+)
+
 GAME_SOURCES = {
     'native_mod_options': 'media/lua/client/PZAPI/ModOptions.lua',
     'native_inventory_pane': 'media/lua/client/ISUI/ISInventoryPane.lua',
@@ -480,13 +486,14 @@ def configure(args, project, requested):
         selected.update(id for id, spec in INTEGRATIONS.items() if checks.intersection(spec['tests']))
     if not args.pack_lock or not args.game:
         raise ValueError('Integration source checks require --pack-lock and --game')
-    native_composition = 'test_action_queue_borrowing_composition.lua' in checks
+    native_composition = bool(checks.intersection(NATIVE_COMPOSITION_CHECKS))
     if not selected and not native_composition:
         raise ValueError('Select --integration or a mapped --test with --pack-lock; see --list-integrations')
     identifiers = native._metadata(project / 'SurvivorQoL-selected.ini')['Mods'].split(';')
     locations = pack.validate(args.pack_lock.resolve(), project, args.game.resolve(), identifiers)
     version = game_version(args.game)
-    if checks.intersection({'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_borrowing_composition.lua', 'test_action_queue_restoration_composition.lua',
+    if native_composition or checks.intersection({
+                            'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_restoration_composition.lua',
                             'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
                             'test_action_queue_generator_fuel_restoration.lua',
                             'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua',
