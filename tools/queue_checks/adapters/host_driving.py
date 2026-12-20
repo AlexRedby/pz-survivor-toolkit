@@ -1,5 +1,6 @@
 """One owned, populated menu-Host sports-car capture on the Muldraugh route."""
 from bisect import bisect_right
+from collections import Counter
 from pathlib import Path
 import csv
 import math
@@ -289,6 +290,77 @@ def _cycle_costs(rows):
                 longest=sorted(costs, key=lambda c: -c['interval_ms'])[:10])
 
 
+BURST_STAGES = {'chunk', 'zombie_packet', 'zombie_fresh', 'zombie_reuse'}
+
+
+def _driving_bursts(rows, stages):
+    """Split packet CPU at creation boundaries on the same thread as chunk admission."""
+    frames = [r for r in rows if r['channel'] == 'game' and r['phase'] == '2']
+    starts = [int(r['start_ns']) for r in frames]
+    ends = [int(r['end_ns']) for r in frames]
+    if not frames or any(a >= b for a, b in zip(starts, ends)) or any(
+            a < b for a, b in zip(starts[1:], ends)):
+        raise ValueError('Missing or overlapping driving frames')
+    if all(int(s['cpu_ns']) == -1 for s in stages):
+        return None  # Thread CPU timing unavailable on this JVM.
+
+    # The fixture writes stages in entry order. Nested callbacks and state
+    # initialization already belong to fresh/reuse, never add them again.
+    bursts = {}
+    outer_end = None
+    child_end = packet_left = 0
+    packet = None
+    for stage in stages:
+        kind = stage['stage']
+        a, b, cpu = (int(stage[k]) for k in ('start_ns', 'end_ns', 'cpu_ns'))
+        if b <= starts[0] or a >= ends[-1]:
+            continue
+        i = bisect_right(starts, a) - 1
+        if i < 0 or not a <= b <= ends[i] or cpu < 0:
+            raise ValueError('Invalid or unowned burst timing')
+        if kind in ('chunk', 'zombie_packet'):
+            if outer_end is not None and a < outer_end:
+                raise ValueError('Overlapping packet or chunk stages')
+            outer_end, child_end = b, a
+            packet = i if kind == 'zombie_packet' else None
+            packet_left = cpu
+        else:
+            if packet != i or not child_end <= a <= b <= outer_end or cpu > packet_left:
+                raise ValueError('Unpaired or inconsistent zombie creation')
+            child_end = b
+            packet_left -= cpu
+        if i not in bursts:
+            bursts[i] = Counter(), Counter()
+        counts, costs = bursts[i]
+        counts[kind] += 1
+        costs[kind] += cpu
+        if kind == 'zombie_fresh':
+            # This counter measures allocation, not retained heap or GC time.
+            allocated = int(stage.get('allocated_bytes', -1))
+            if allocated >= 0:
+                counts['measured_fresh'] += 1
+                costs['fresh_bytes'] += allocated
+
+    peaks = {}
+    for i, (counts, costs) in bursts.items():
+        before, after = (int(frames[i][k]) for k in ('cpu_start_ns', 'cpu_end_ns'))
+        if before < 0 or costs['chunk'] + costs['zombie_packet'] > after - before:
+            raise ValueError('Packet and chunk CPU exceed driving frame')
+        for kind, field in (('zombie_packet', 'packet_cpu_ns'), ('chunk', 'chunk_cpu_ns')):
+            if not counts[kind] or (kind in peaks and costs[kind] <= peaks[kind][field]):
+                continue
+            peaks[kind] = dict(
+                start_ns=starts[i], end_ns=ends[i], frame_cpu_ns=after - before,
+                packets=counts['zombie_packet'], packet_cpu_ns=costs['zombie_packet'],
+                fresh=counts['zombie_fresh'], fresh_cpu_ns=costs['zombie_fresh'],
+                fresh_allocated_bytes=(costs['fresh_bytes'] if counts['measured_fresh'] == counts['zombie_fresh']
+                                       else None),
+                reuse=counts['zombie_reuse'], reuse_cpu_ns=costs['zombie_reuse'],
+                other_packet_cpu_ns=costs['zombie_packet'] - costs['zombie_fresh'] - costs['zombie_reuse'],
+                chunks=counts['chunk'], chunk_cpu_ns=costs['chunk'])
+    return peaks
+
+
 def _capture_files(cache, side, log, rows, issues):
     """Check that the stages and flight recording survived the stop on this JVM."""
     path = cache / f'host-drive-{side}.jfr'
@@ -315,6 +387,7 @@ def _capture_files(cache, side, log, rows, issues):
     path = cache / f'host-stages-{side}.csv'
     counts = {}
     total = 0
+    burst_stages = []
     ticks = [row for row in rows if row['channel'] == 'tick' and row['phase'] == '2']
     if ticks and path.is_file() and not path.is_symlink():
         start, end = int(ticks[0]['start_ns']), int(ticks[-1]['end_ns'])
@@ -325,6 +398,8 @@ def _capture_files(cache, side, log, rows, issues):
                     if b < a or not row['stage']:
                         raise ValueError('Invalid stage')
                     total += 1
+                    if side == 'client' and row['stage'] in BURST_STAGES:
+                        burst_stages.append(row)
                     if a < end and b > start:
                         key = row['stage']
                         counts[key] = counts.get(key, 0) + 1
@@ -335,7 +410,15 @@ def _capture_files(cache, side, log, rows, issues):
     required = {'logic', 'on_tick', 'render', 'cell', 'chunk'} if side == 'client' else {'chunk'}
     if written != [(str(total), '0')] or not required.issubset(counts):
         issues.append('Missing or incomplete ' + side + ' Host driving stages')
-    return dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+    result = dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+    if any(s['stage'] != 'chunk' for s in burst_stages):
+        try:
+            peaks = _driving_bursts(rows, burst_stages)
+            if peaks:
+                result['peak_frame_cpu'] = peaks
+        except (KeyError, TypeError, ValueError) as exc:
+            issues.append('Invalid client burst attribution: ' + str(exc))
+    return result
 
 
 TILE_PASSES = ('grid_stacks', 'visibility_checks', 'prepare_chunks', 'occlusion', 'lighting',
