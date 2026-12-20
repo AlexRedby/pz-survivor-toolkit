@@ -486,6 +486,62 @@ class HostDrivingWorldTests(unittest.TestCase):
                 self.assertFalse(self.lua.eval('function() return pcall(world.find) end')()[0])
 
 
+class MapItemEvidence(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cache = Path(temporary.name)
+        self.header = 'stage\tparent\tstart_ns\tend_ns\tcpu_ns\tx\ty\tz\tkind\tid\ttype\n'
+        item = '10\t20\t0\tIsoWorldInventoryObject\t42\tBase.Hammer\n'
+        self.server = 'trashed\t0\t1\t2\t1\t' + item
+        self.client = ('parse\t0\t100\t180\t50\t' + item
+                       + 'neighbour\t1\t120\t130\t8\t10\t20\t0\t\t0\t\n'
+                       + 'neighbour\t1\t140\t170\t20\t10\t20\t0\t\t0\t\n'
+                       + 'process\t0\t181\t200\t10\t' + item)
+        (self.cache / 'host-drive-client.csv').write_text('phase,channel,start_ns,end_ns,cpu_start_ns,cpu_end_ns\n2,game,90,220,10,110\n')
+        (self.cache / 'host-stages-client.csv').write_text('stage,start_ns,end_ns,cpu_ns\nnetwork,95,210,65\n')
+
+    def check(self, client, server):
+        def write(side, rows, houses):
+            (self.cache / f'host-map-{side}.tsv').write_text(self.header + rows)
+            return f'[HOST_DRIVE] MAP_ITEMS rows={len(rows.splitlines())} errors=0 houses={houses}\n'
+        return adapter.host_map_items.verify(self.cache, {'map_item_probe': True},
+                                             write('client', client, 0), write('server', server, 1))
+
+    def test_map_items_match_by_identity_and_count_nested_cpu_once(self):
+        peak = self.check(self.client, self.server)['peak']
+        self.assertEqual((peak['matched'], peak['trashed'], peak['roots'], peak['distinct_roots']), (1, 1, 2, 1))
+        self.assertEqual((peak['parse_cpu_ns'], peak['parse_neighbour_ns'], peak['process_cpu_ns']), (50, 28, 10))
+        self.assertEqual(self.check(self.client, self.server.replace('trashed', 'write'))['peak']['trashed'], 0)
+        self.assertIsNone(self.check(self.client, self.server.replace('trashed', 'write'))['trash_peak'])
+        self.assertEqual(self.check(self.client, self.server)['trash_peak']['trashed_neighbour_ns'], 28)
+        self.assertIsNone(adapter.host_map_items.verify(self.cache, {}, '', ''))
+
+    def test_map_items_reject_lost_evidence_and_unmatched_receipts(self):
+        for bad in ('', self.server.replace('42', '43'), self.server.replace('Hammer', 'Book'),
+                    self.server.replace('10\t20', '11\t20'), self.server + self.server.replace('1\t2', '3\t4')):
+            with self.assertRaises(ValueError):
+                self.check(self.client, bad)
+        for bad in ('', self.client.replace('140', '129'), self.client.replace('8\t10', '48\t10'),
+                    self.client.replace('neighbour\t1', 'neighbour\t2'), self.client.replace('181\t200', '181\t211'),
+                    self.client.replace('200\t10', '200\t18'),
+                    self.client.replace('0\t\t0\t\n', '0\t\t0\n'),
+                    self.client.replace('0\t\t0\t\n', '0\t\t0\t\textra\n')):
+            with self.assertRaises(ValueError):
+                self.check(bad, self.server)
+
+    def test_map_items_require_one_update_inside_one_game_frame(self):
+        (self.cache / 'host-drive-client.csv').write_text(
+            'phase,channel,start_ns,end_ns,cpu_start_ns,cpu_end_ns\n'
+            '2,game,90,181,0,80\n2,game,181,220,80,150\n')
+        with self.assertRaisesRegex(ValueError, 'outside driving frame'):
+            self.check(self.client, self.server)
+        (self.cache / 'host-stages-client.csv').write_text(
+            'stage,start_ns,end_ns,cpu_ns\nnetwork,95,181,60\nnetwork,181,210,20\n')
+        with self.assertRaisesRegex(ValueError, 'outside moving network update'):
+            self.check(self.client, self.server)
+
+
 class GridEvidence(unittest.TestCase):
     def setUp(self):
         cache = tempfile.TemporaryDirectory()
@@ -597,11 +653,14 @@ class ActorEvidence(unittest.TestCase):
         adapter.validate(selection)
         for change in (dict(world_template=None),dict(driving_seed=True),dict(animal_trial='invalid'),
                        dict(animal_trial=False), dict(animal_encounters='false'), dict(grid_probe='false'),
-                       dict(zombie_slot_trial=True), dict(zombie_slot_trial='unknown')):
+                       dict(zombie_slot_trial=True), dict(zombie_slot_trial='unknown'), dict(map_item_probe=1)):
             with self.assertRaises(ValueError):
                 adapter.validate(dict(selection,options={**self.options,**change}))
         for mode in ('native', 'reserve'):
             adapter.validate(dict(selection, options={**self.options, 'zombie_slot_trial': mode}))
+        adapter.validate(dict(selection, options={**self.options, 'map_item_probe': True}))
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(selection, options={'mp_host': True, 'map_item_probe': True}))
         self.options = {'mp_host':True}
         with self.assertRaises(ValueError):
             adapter.validate(dict(selection, options={**self.options, 'zombie_slot_trial': 'reserve'}))
