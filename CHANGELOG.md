@@ -55,6 +55,7 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.221
 
+- Skip hidden pause menu updates after loading a game. The existing menu reopens through Escape, a controller or the Toolkit settings shortcut.
 - Keep a ground-highlight scan cursor only for unfinished piles. Empty tiles and fully checked piles no longer allocate a cursor on every visit.
 - Skip tag, category and retention checks when splitting inventory rows that contain only one physical item. Preserve selection when a previously split stack shrinks.
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
