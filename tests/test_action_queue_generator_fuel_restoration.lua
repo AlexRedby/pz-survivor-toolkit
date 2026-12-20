@@ -196,6 +196,65 @@ do
     assert(not f.fuelWrites and #f.effects==0 and f.can.container==f.source and f.otherCan.container==f.source
         and f.player.readItem==book and f.player.readCount==1,'stale fuel producer borrowed a can or lost independent reading')
 end
+local function moveShelf(f)
+    local shelf=f.source:getParent()
+    local original,other=shelf:getSquare(),f.adjacent
+    local current=other
+    shelf.getSquare=function()return current end
+    f.source.getSourceGrid=shelf.getSquare
+    original.getObjects=function()return f.list(current==original and {shelf} or {})end
+    other.getObjects=function()return f.list(current==other and {shelf} or {})end
+    assert(original~=other and f.env.PZSurvivorToolkit.ActionQueueItemEditAdapters.worldContainer(f.source,f.player),
+        'relocated shelf must still be a reachable container')
+    return function()current=original end
+end
+
+local function checkMovedSource(client)
+    -- Move before the queue begins the pickup. At waitToStart the lifecycle
+    -- observer has already checked the shelf against the menu selection.
+    local moved=fixture({client=client,world=true})
+    local pickup
+    for _,action in ipairs(moved.queue.queue)do
+        if action.Type=='ISInventoryTransferAction' and action.item==moved.can
+            and action.srcContainer==moved.source and action.destContainer==moved.inventory then
+            pickup=action
+            break
+        end
+    end
+    assert(pickup and not pickup.action,'stock generator selection lost its queued world-container pickup')
+    local restoreShelf=moveShelf(moved)
+    for _=1,10 do
+        if not moved.queue.current or moved.queue.current==pickup then break end
+        step(moved)
+    end
+    assert(moved.queue.current==pickup and pickup:isValid(),'relocated shelf blocked native pickup')
+    moved.advance(1000)
+    assert(not pickup:waitToStart())
+    moved.start(pickup)
+    restoreShelf()
+    if client then moved.deliver(pickup)end
+    moved.dispatch(pickup,'perform')
+    drive(moved)
+    assert(moved.can.container==moved.inventory and #moved.effects==1,'stale pickup earned a return')
+    assert(moved.object.fuel==20 and not moved.fuelWrites and moved.fluid.amount==10,
+        'stale pickup authorized the dependent fuel action')
+
+    -- An already earned pickup may pay for the fuel. Only its return to the
+    -- moved shelf is withheld, leaving the following reader independent.
+    local late=fixture({client=client,world=true})
+    local book=late.book(2511,late.inventory)
+    late.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(late,true)
+    assert(late.queue.current.Type=='ISAddFuel' and late.player.primary==late.can)
+    moveShelf(late)
+    drive(late)
+    assert(late.object.fuel==30 and late.fuelWrites==1 and late.fluid.amount==0,
+        'moving the shelf after pickup changed the fuel payment')
+    assert(late.can.container==late.inventory and #late.effects==1 and late.player.primary==late.primary,
+        'returned the can to a moved shelf or lost the original grip')
+    assert(late.player.readItem==book and late.player.readCount==1,'shelf movement disrupted independent reading')
+end
+
 local function payPumpDose(f,can)
     local body=assert(f.queue.current)
     assert(body.Type=='ISTakeFuel' and body.petrolCan==can and body.unequip and f.player.secondary==can)
@@ -314,6 +373,9 @@ for _,client in ipairs({false,true})do
     drive(world)
     assert(world.object.fuel==30 and world.can.container==world.source and world.player.primary==world.primary,
         'direct world-container can lost its shared source return')
+
+    checkMovedSource(client)
+
     for _,editor in ipairs({false,true})do
         local multiple=fixture({client=client,editor=editor,multiple=true})
         drive(multiple,true)

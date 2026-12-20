@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.184
+
+- Moved borrowed item pickup tracking out of the world action queue. Pickup and return now share the same check for the original container and its location. New generator tests cover moving a shelf before and after the player picks up a fuel can.
+
 ### 0.2.183
 
 - Separated borrowed item returns from the checks for consecutive jobs using the same tool. A new regression test verifies that a wrench stays in hand while connecting several sinks and goes back into its original bag once.

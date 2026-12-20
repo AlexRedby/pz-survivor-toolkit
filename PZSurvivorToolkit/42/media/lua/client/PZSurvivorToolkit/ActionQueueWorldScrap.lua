@@ -92,7 +92,7 @@ local Wear = require 'PZSurvivorToolkit/ActionQueueToolWear'
 local captureWear, observeWear = Wear.capture, Wear.observed
 local removeTemporary, restoreSlot = Wear.removeTemporary, Wear.restoreSlot
 local Returns = require 'PZSurvivorToolkit/ActionQueueToolReturns'
-local checksPendingInput = Returns.checksPendingInput
+local Pickups = require 'PZSurvivorToolkit/ActionQueueToolPickups'
 local Reuse = require 'PZSurvivorToolkit/ActionQueueToolReuse'
 local function bodyOf(action)
     return rawget(action, bodyMarker)
@@ -569,6 +569,8 @@ local function pendingInput(episode,saved,worldParent)
     return Preparation.pendingInput(episode,worldInput,saved,worldParent)
 end
 
+local observePickup = Pickups.bind({live=live, native=native, pendingInput=pendingInput})
+
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -701,45 +703,9 @@ local function observe(action)
     episode.current=action
     if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode,action) then episode.invalid=true;return end
     if kind=='ISInventoryTransferAction' then
-        local item,source=action.item,action.srcContainer
-        if action.destContainer~=episode.root or source==episode.root or not item or item:getContainer()~=source
-            or actor:isEquipped(item) then return end
-        local binding=episode.target.binding
-        if episode.mode=='inventoryRepair' and binding.floorTarget(action) then
-            if episode.floorLoan then episode.invalid=true;return end
-            local handle=settlement.track(action,'prepare')
-            local ticket=handle and binding.floorPickup(action,handle)
-            if ticket then
-                episode.floorLoan={item=ref(item),action=action,handle=handle,ticket=ticket}
-                episode.handles[#episode.handles+1]=handle
-            end
-            return
-        end
-        if not policy.isOrdinaryTransfer(action) then return end
-        local worldParent,worldSquare
-        if not policy.isCarriedContainer(source,actor) then
-            if not binding or not binding.worldSource then return end
-            worldParent=binding.worldSource(source,actor)
-            if not worldParent then return end
-            worldSquare=worldParent:getSquare()
-        end
-        local function sameSource()
-            if worldParent then return worldParent:getSquare()==worldSquare and episode.target.binding.worldSource(source,actor)==worldParent end
-            return policy.isCarriedContainer(source,actor)
-        end
-        local saved=ref(item)
-        local canReturn
-        if checksPendingInput(episode) then
-            canReturn=function() return not pendingInput(episode,saved,worldParent) end
-        end
-        local handle=settlement.observePickup(action,source,episode.root,function(value)
-            return live(episode) and native(value,episode) and sameSource()
-        end,canReturn)
-        if handle then
-            if episode.mode=='weaponUpgrade' or episode.clientTool and episode.clientTool.workTool then action[memberMarker]=episode end
-            episode.loans[#episode.loans+1]={handle=handle,item=saved,source=source,action=action,
-                worldParent=worldParent,worldSquare=worldSquare,nativeReturn=nativePickup}
-            episode.handles[#episode.handles+1]=handle
+        local handle = observePickup(episode, action, nativePickup, actor, policy, settlement)
+        if handle and (episode.mode == 'weaponUpgrade' or episode.clientTool and episode.clientTool.workTool) then
+            action[memberMarker] = episode
         end
         return
     end

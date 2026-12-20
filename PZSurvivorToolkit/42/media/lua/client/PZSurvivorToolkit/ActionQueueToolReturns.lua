@@ -6,6 +6,8 @@ local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local Grips = require 'PZSurvivorToolkit/ActionQueueToolGrips'
 local hand, same, inRoot = Preparation.hand, Preparation.sameSelection, Preparation.inRoot
 local laterGripChoice = Grips.laterChoice
+local Pickups = require 'PZSurvivorToolkit/ActionQueueToolPickups'
+local sameWorldSource, checksPendingInput = Pickups.sameWorldSource, Pickups.checksPendingInput
 local Returns = {}
 
 local function unplannedLoan(episode, member)
@@ -22,19 +24,13 @@ local function heldProxy(episode, saved)
     return same(hand(episode.actor, true), saved) or same(hand(episode.actor, false), saved)
 end
 
--- Use the same input rule at pickup registration and when cleanup runs.
-local function checksPendingInput(episode)
-    return episode.mode == 'engineRebuild' or episode.clientTool and episode.clientTool.paid
-end
-Returns.checksPendingInput = checksPendingInput
-
 -- Bind once for this queue producer. Keep the observations private to its
 -- callbacks so that pending commands cannot supply their own checks.
 function Returns.new(checks)
     local function canReturn(episode, loan)
         if loan.nativeReturn then return false end
-        if loan.worldParent and (loan.worldParent:getSquare() ~= loan.worldSquare
-            or episode.target.binding.worldSource(loan.source, episode.actor) ~= loan.worldParent) then return false end
+        if loan.worldParent and not sameWorldSource(episode, episode.actor, loan.source,
+            loan.worldParent, loan.worldSquare) then return false end
         if checksPendingInput(episode) and checks.pendingInput(episode, loan.item, loan.worldParent) then return false end
         if loan.keepFor and same(laterGripChoice(episode, loan.keepFor, checks.native), loan.item) then return false end
         local item = inRoot(episode.root, loan.item)
