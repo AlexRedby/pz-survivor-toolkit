@@ -294,7 +294,7 @@ def _swap_pacing(rows):
                 raise ValueError('discontinuous driving swaps')
             # Phase and last sampled speed are recorded at completion. The
             # first phase-2 swap can still include time parked before release.
-            samples.append((end - start, abs(speed)))
+            samples.append((end - start, abs(speed), end))
         previous = end
     if not samples:
         raise ValueError('missing complete driving swaps')
@@ -315,9 +315,54 @@ def _swap_pacing(rows):
                     long_total_ms=duration / 1e6, excess_ms=excess / 1e6,
                     long_time_fraction=duration / total, excess_ms_per_second=1000 * excess / total)
 
+    fast = [sample for sample in samples if sample[1] >= fast_kmh]
+    slowest = [dict(start_ns=end - ns, end_ns=end, speed_kmh=speed, interval_ms=ns / 1e6,
+                    frame_steps=[], inclusive_stages={})
+               for ns, speed, end in sorted(fast, key=lambda sample: -sample[0])[:10]]
+    for row in rows:
+        if row['channel'] != 'game':
+            continue
+        a, b = int(row['start_ns']), int(row['end_ns'])
+        for window, overlap in _overlaps(slowest, a, b):
+            before, after = int(row['cpu_start_ns']), int(row['cpu_end_ns'])
+            # Even a clipped frame has an observed full cost. Never prorate it.
+            cpu = after - before if 0 <= before <= after else None
+            window['frame_steps'].append(dict(start_ns=a, end_ns=b, overlap_ns=overlap, frame_cpu_ns=cpu))
     return dict(threshold_ms=threshold_ns / 1e6, fast_kmh=fast_kmh,
-                driving=describe([ns for ns, _ in samples]),
-                fast=describe([ns for ns, speed in samples if speed >= fast_kmh]))
+                driving=describe([s[0] for s in samples]), fast=describe([s[0] for s in fast]),
+                slowest_fast=slowest)
+
+
+def _overlaps(windows, start, end):
+    """Same-JVM time overlap only. A swap can span several game frames and vice versa."""
+    for window in windows:
+        shared = min(end, window['end_ns']) - max(start, window['start_ns'])
+        if shared > 0:
+            yield window, shared
+
+
+# Children such as bake and zombie_fresh are already inside their parents.
+# These spans provide context, not a breakdown to sum or a frame-to-present mapping.
+SWAP_STAGES = {'cell', 'bake', 'network', 'chunk', 'zombie_packet', 'zombie_fresh',
+               'ui_update', 'ui_render', 'on_tick'}
+
+
+def _stage_at_swaps(windows, row, start, end):
+    for window, overlap in _overlaps(windows, start, end):
+        stats = window['inclusive_stages'].setdefault(
+            row['stage'], dict(overlap_ns=0, clipped_calls=0, full_calls=0, full_cpu_ns=None))
+        stats['overlap_ns'] += overlap
+        if overlap < end - start:
+            stats['clipped_calls'] += 1
+            continue
+        cpu = int(row.get('cpu_ns', -1))
+        if cpu < 0:
+            stats['full_cpu_ns'] = None
+        elif not stats['full_calls']:
+            stats['full_cpu_ns'] = cpu
+        elif stats['full_cpu_ns'] is not None:
+            stats['full_cpu_ns'] += cpu
+        stats['full_calls'] += 1
 
 
 def _cycle_costs(rows):
@@ -454,6 +499,15 @@ def _capture_files(cache, side, log, rows, issues):
     if re.findall(re.escape(MARKER) + rf'CSV side={side} .*? overflow=(\w+)', log) != ['false']:
         issues.append('Missing or overflowed ' + side + ' Host timing buffer')
 
+    result = dict(jfr_bytes=size)
+    windows = []
+    if side == 'client':
+        try:
+            result['swap_pacing'] = _swap_pacing(rows)
+            windows = result['swap_pacing']['slowest_fast']
+        except (KeyError, TypeError, ValueError) as exc:
+            issues.append('Invalid client swap pacing: ' + str(exc))
+
     path = cache / f'host-stages-{side}.csv'
     counts = {}
     total = 0
@@ -468,6 +522,8 @@ def _capture_files(cache, side, log, rows, issues):
                     if b < a or not row['stage']:
                         raise ValueError('Invalid stage')
                     total += 1
+                    if windows and row['stage'] in SWAP_STAGES:
+                        _stage_at_swaps(windows, row, a, b)
                     if side == 'client' and row['stage'] in BURST_STAGES:
                         burst_stages.append(row)
                     if a < end and b > start:
@@ -480,7 +536,7 @@ def _capture_files(cache, side, log, rows, issues):
     required = {'logic', 'on_tick', 'render', 'cell', 'chunk'} if side == 'client' else {'chunk'}
     if written != [(str(total), '0')] or not required.issubset(counts):
         issues.append('Missing or incomplete ' + side + ' Host driving stages')
-    result = dict(jfr_bytes=size, stage_rows=total, driving_stages=counts)
+    result.update(stage_rows=total, driving_stages=counts)
     if any(s['stage'] != 'chunk' for s in burst_stages):
         try:
             peaks = _driving_bursts(rows, burst_stages)
@@ -1155,10 +1211,6 @@ def verify(root, selection, catalog):
                 evidence['timing'][side]['cycle_costs'] = _cycle_costs(rows)
             except (KeyError, TypeError, ValueError) as exc:
                 issues.append('Invalid client cycle costs: ' + str(exc))
-            try:
-                evidence['timing'][side]['swap_pacing'] = _swap_pacing(rows)
-            except (KeyError, TypeError, ValueError) as exc:
-                issues.append('Invalid client swap pacing: ' + str(exc))
         stages = evidence['timing'][side]['driving_stages']
         if ('chunk_main_load' in stages) != (side == 'client' and bool(selection['options'].get('grid_probe'))):
             issues.append('Missing or unrequested native grid probe on ' + side)

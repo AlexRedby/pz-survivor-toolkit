@@ -60,6 +60,13 @@ class HostDrivingTests(unittest.TestCase):
         pacing = result['evidence']['timing']['client']['swap_pacing']
         self.assertEqual(pacing['driving']['intervals'], 14)
         self.assertEqual(pacing['fast']['long_count'], 0)
+        self.assertEqual(len(pacing['slowest_fast']), 10)
+        first = pacing['slowest_fast'][0]
+        self.assertEqual(first['start_ns'], 1000)
+        self.assertEqual(first['frame_steps'][0]['frame_cpu_ns'], 500)
+        self.assertEqual(first['inclusive_stages']['cell'],
+                         dict(overlap_ns=1000, full_calls=1, clipped_calls=0, full_cpu_ns=None))
+        self.assertNotIn('swap_pacing', result['evidence']['timing']['server'])
 
     def test_viewport_must_hold_through_capture_even_if_restored(self):
         path = self.root / 'client1-launch.log'
@@ -102,6 +109,25 @@ class HostDrivingTests(unittest.TestCase):
         result = adapter._swap_pacing(rows)['driving']
         self.assertEqual((result['intervals'], result['p99_ms'], result['max_ms']), (100, 10, 110))
         self.assertAlmostEqual(result['long_time_fraction'], 0.1)
+
+    def test_slow_swaps_share_frames_without_assigning_partial_cpu_or_summing_children(self):
+        rows = [dict(channel='swap', phase='2', start_ns=a, end_ns=b, speed_kmh=v)
+                for a, b, v in [(0, 100, 100), (100, 120, -60), (120, 150, 70), (150, 200, 59)]]
+        rows.extend(dict(channel='game', phase='2', start_ns=a, end_ns=b,
+                         cpu_start_ns=x, cpu_end_ns=y)
+                    for a, b, x, y in [(95, 107, -1, -1), (109, 141, 2, 22), (150, 174, 3, 5)])
+        windows = adapter._swap_pacing(rows)['slowest_fast']
+        self.assertEqual([w['start_ns'] for w in windows], [120, 100])
+        self.assertEqual([[(r['overlap_ns'], r['frame_cpu_ns']) for r in w['frame_steps']] for w in windows],
+                         [[(21, 20)], [(7, None), (11, 20)]])
+        for stage, a, b, cpu in [('cell', 110, 140, 18), ('bake', 115, 120, 2),
+                                  ('bake', 120, 121, 1), ('bake', 123, 130, -1), ('bake', 131, 135, 2)]:
+            adapter._stage_at_swaps(windows, dict(stage=stage, cpu_ns=cpu), a, b)
+        late, early = (w['inclusive_stages'] for w in windows)
+        self.assertEqual(late['cell'], dict(overlap_ns=20, full_calls=0, clipped_calls=1, full_cpu_ns=None))
+        self.assertEqual(early['cell']['overlap_ns'], 10)
+        self.assertEqual(early['bake']['full_cpu_ns'], 2)
+        self.assertEqual(late['bake'], dict(overlap_ns=12, full_calls=3, clipped_calls=0, full_cpu_ns=None))
 
     def test_slow_cycle_retains_speed_dip_and_separates_time_outside_frame(self):
         rows = [dict(channel='game_interval', phase='2', start_ns='1000000', end_ns='9000000'),
