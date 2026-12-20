@@ -55,11 +55,15 @@ local function prep(options)
     local groundType=options.kind or 'dirt'
     local fullTypes={dirt='Base.Dirtbag',sand='Base.Sandbag',gravel='Base.Gravelbag',clay='Base.Claybag'}
     local fullType=fullTypes[groundType]
-    local sack=f.tool(2104,options.partial and fullType or 'Base.EmptySandbag',options.heldSack and f.inventory or f.source)
+    local function fillable(item,used)
+        item.used=used
+        item.getCurrentUsesFloat=function(self)return self.used end;item.getUseDelta=function()return 0.25 end
+        item.setUsedDelta=function(self,value)self.used=value;f.fillPayments=(f.fillPayments or 0)+1 end
+        return item
+    end
+    local sack=fillable(f.tool(2104,options.partial and fullType or 'Base.EmptySandbag',
+        options.heldSack and f.inventory or f.source),options.partial and 0.25 or 0)
     sack.class=options.partial and 'DrainableComboItem'or'InventoryContainer'
-    sack.used=options.partial and 0.25 or 0
-    sack.getCurrentUsesFloat=function(self)return self.used end;sack.getUseDelta=function()return 0.25 end
-    sack.setUsedDelta=function(self,used)self.used=used;f.fillPayments=(f.fillPayments or 0)+1 end
     sack.hasTag=function(_,tag)return not options.partial and tag==e.ItemTag.HOLD_DIRT end
     sack.getInventory=function()return {isEmpty=function()return true end}end
     if options.grip=='primary'then primary=shovel elseif options.grip=='secondary'then secondary=shovel
@@ -98,11 +102,16 @@ local function prep(options)
     end
     f.plot=plot;f.ground=plot(f.origin)
     local candidates={sack,shovel,primary,secondary}
+    local function addMaterialSack(id,used)
+        local item=fillable(f.tool(id,fullType,f.inventory),used)
+        item.class='DrainableComboItem'
+        candidates[#candidates+1]=item
+        return item
+    end
+    f.addMaterialSack=addMaterialSack
     -- A same-type existing item must never be inferred as this conversion's
     -- successor. Keep it full so the native next-click selector ignores it.
-    local decoy=f.tool(2199,fullType,f.inventory)
-    decoy.getCurrentUsesFloat=function()return 1 end;decoy.getUseDelta=function()return 0.25 end
-    candidates[#candidates+1]=decoy;f.decoy=decoy
+    f.decoy=addMaterialSack(2199,1)
     local function available(item)return item and (item.container==f.inventory or item.container==f.source)end
     f.inventory.getFirstEvalRecurse=function(_,predicate)
         for _,item in ipairs(candidates)do if available(item)and predicate(item)then return item end end
@@ -118,12 +127,8 @@ local function prep(options)
     f.inventory.AddItem=function(container,item)
         if type(item)~='string'then return originalAdd(container,item)end
         assert(item==fullType and not f.output,'native ground manufactured an unexpected or duplicate output')
-        local output=f.tool(2200,fullType,f.inventory)
-        output.class='DrainableComboItem';output.used=groundType=='clay'and 1 or 0
-        output.getCurrentUsesFloat=function(self)return self.used end;output.getUseDelta=function()return 0.25 end
-        output.setUsedDelta=function(self,used)self.used=used;f.fillPayments=(f.fillPayments or 0)+1 end
-        f.output=output;candidates[#candidates+1]=output
-        return output
+        f.output=addMaterialSack(2200,groundType=='clay'and 1 or 0)
+        return f.output
     end
     -- The source patch runs after native fill/equipment at this call site.
     -- Exercise both ends of the real receipt protocol, with modeled transport.
@@ -151,6 +156,7 @@ local function prep(options)
     e.sendRemoveItemFromContainer=function(_,item)assert(item==sack)end
     e.sendAddItemToContainer=function(_,item)assert(item==f.output)end;e.sendItemStats=function()end
     e.getPlayerLoot=function()return {refreshBackpacks=function()end,selectButtonForContainer=function()end,setForceSelectedContainer=function()end}end
+    f.nativeCreate=e.ISShovelGroundCursor.create
     scrap.installGround()
     local cursor=e.ISShovelGroundCursor:new('','',p,groundType)
     f.enqueue=function(square)
@@ -207,6 +213,19 @@ local function body(f,gate)
     assert(a and a.Type=='ISShovelGround'and a.sandTile==f.ground and a.emptyBag==f.sack,'native ground gate lost its selected body')
     return a
 end
+-- The approach queue can follow the wrapped cursor only while Toolkit
+-- still owns create. A later wrapper must not inherit the native contract.
+do
+    local f=prep()
+    local cursor=f.env.ISShovelGroundCursor
+    local scrap=f.env.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local wrapper=cursor.create
+    assert(wrapper~=f.nativeCreate and scrap.nativeGroundCreate(wrapper)==f.nativeCreate,
+        'ground approach lost the original native cursor')
+    cursor.create=function()end
+    assert(not scrap.nativeGroundCreate(wrapper) and not scrap.nativeGroundCreate(cursor.create),
+        'ground approach accepted a stale or foreign cursor wrapper')
+end
 for _,editor in ipairs({true,false})do
 for _,partial in ipairs({false,true})do
 for _,kind in ipairs({'dirt','sand','gravel'})do
@@ -254,16 +273,29 @@ end
 -- and keep the originally selected terrain object rather than a replacement.
 for _,editor in ipairs({true,false})do
 for _,client in ipairs({false,true})do
-for _,selection in ipairs({'different','same','replaced','shovelled'})do
+for _,selection in ipairs({'different','same','replaced','shovelled','fuller'})do
     local f=prep({editor=editor,client=client})
+    local fullerSack
+    if selection=='fuller'then
+        f.env.sendItemStats=function(item)
+            -- The fuller sack enters the inventory after the first fill, before the queued click selects.
+            if item==f.output and item.used==0.25 then fullerSack=f.addMaterialSack(2201,0.75) end
+        end
+    end
     f.enqueue();local second=selection=='same'and f.ground or f.plot(f.adjacent)
     f.enqueue(selection=='same'and f.origin or f.adjacent)
     local replacement=selection=='replaced'and f.plot(f.adjacent)or nil
     if selection=='shovelled'then second.data.shovelled=true end
     local tail,book=reader(f)
     drive(f,tail)
-    assert(f.ground.payments==1 and second.payments==(selection=='different'and 1 or selection=='same'and 1 or nil),
+    local secondPayments=(selection=='different'or selection=='same'or selection=='fuller')and 1 or nil
+    assert(f.ground.payments==1 and second.payments==secondPayments,
         'ground series repeated a paid tile or lost a distinct target')
+    if selection=='fuller'then
+        assert(f.output and f.output.container==f.source and not f.sack.container and fullerSack and fullerSack.used==1
+            and fullerSack.container==f.inventory and f.fillPayments==2,
+            'queued ground selection did not fill the newly available fuller sack or misplaced the first filled sack')
+    end
     assert(f.output and f.output.used==(selection=='different'and 0.5 or 0.25)and f.sackRemovals==1,
         'next ground click reused consumed input or duplicated a replacement')
     if replacement then assert(f.adjacent.ground==replacement and not replacement.payments,'ground series paid a replacement target')end

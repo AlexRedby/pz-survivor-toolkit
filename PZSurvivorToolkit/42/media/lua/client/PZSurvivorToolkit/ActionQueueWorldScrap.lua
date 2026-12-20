@@ -2,7 +2,12 @@
 -- materials, fuel, repair rolls and changes to the world object.
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
-local GroundSacks = require 'PZSurvivorToolkit/GroundSackResults'
+local Ground = require 'PZSurvivorToolkit/ActionQueueShovelGround'
+local installGround, groundSelection = Ground.install, Ground.selection
+local groundPreparation, matchesGroundBody = Ground.preparation, Ground.matchesBody
+local selectGroundTool, admitGround = Ground.selectHeldTool, Ground.admit
+local observeGroundInputs, groundEffectVisible = Ground.observeInputs, Ground.effectVisible
+local groundPending, groundOutputGrips, groundReturnTicket = Ground.pending, Ground.outputGrips, Ground.returnTicket
 local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
 local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
 local VehicleFuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
@@ -13,7 +18,7 @@ local cleaning, installCleaning = Cleaning.applies, Cleaning.install
 local selectCleaner, matchesCleaningBody = Cleaning.selectCleaner, Cleaning.matchesBody
 local cleaningPreparation, observeCleaningInputs = Cleaning.preparation, Cleaning.observeInputs
 local lastDoseVisible = Cleaning.lastDoseVisible
-local Scrap = {}
+local Scrap = {nativeGroundCreate=Ground.nativeCreate}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
 local cutBindings={}
@@ -48,9 +53,7 @@ local scytheBinding
 local plantOperation, cleaningOperation = {}, {}
 local ashesBinding
 local ashesOperation = {}
-local groundBinding
 local groundOperation = {}
-local groundBags={dirt='Base.Dirtbag',sand='Base.Sandbag',gravel='Base.Gravelbag'}
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker,wearValidationMarker = {},{}
 local firearmCleanup = {}
@@ -68,23 +71,6 @@ local function selectedAshes(target)
     local square=target.square
     return target.object:getSquare()==square and target.object:getObjectIndex()>=0
         and getCell():getGridSquare(square:getX(),square:getY(),square:getZ())==square
-end
-local function usableGroundTool(item)
-    return item and not item:isBroken() and item:hasTag(ItemTag.TAKE_DIRT)
-end
-local function selectedGround(target)
-    local square=target.square
-    if target.object:getSquare()~=square or target.object:getObjectIndex()<0
-        or getWorld():getCell():getGridSquare(square:getX(),square:getY(),square:getZ())~=square then return false end
-    local kind,object=groundBinding.cursor.GetDirtGravelSand(square)
-    return kind==target.groundType and object==target.object
-end
-local function groundBagReady(item,fullType)
-    if not item then return false end
-    if item:hasTag(ItemTag.HOLD_DIRT) then
-        return instanceof(item,'InventoryContainer') and item:getInventory():isEmpty()
-    end
-    return item:getFullType()==fullType and item:getCurrentUsesFloat()+item:getUseDelta()<=1
 end
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelection, Preparation.inRoot
@@ -146,8 +132,7 @@ local function command(episode,callback)
         local ack=Toolkit.ActionQueueAcknowledgements
         local state=episode.receipt and ack.observe(episode.body,episode.receipt)
         if state and state~='started' then
-            return state~='completed' or episode.mode~='ground' or not episode.groundTicket
-                or not GroundSacks.pending(episode.groundTicket)
+            return state~='completed' or episode.mode~='ground' or not groundPending(episode)
         end
         episode.deadline=episode.deadline or getTimestampMs()+30000
         return getTimestampMs()>=episode.deadline
@@ -248,23 +233,11 @@ local function install()
                 equipment=action.character,deferred=true,cancelWaiting=true}
         end,
     })
-    local function observeCleaner(action)
+    local function observeInputs(action)
         local episode=action[bodyMarker]
-        if episode and cleaning(episode) then observeCleaningInputs(action,episode) end
-    end
-    local function observeGround(action)
-        local episode=action[bodyMarker]
-        if not episode or episode.mode~='ground' then return end
-        local tool,bag=rootItem(episode,episode.groundTool),rootItem(episode,episode.groundBag)
-        episode.groundFunded=episode.source() and action==episode.body
-            and same(action.emptyBag,episode.groundBag) and bag~=nil
-            and groundBagReady(bag,action.newBag) and selectedGround(episode.target)
-            and usableGroundTool(tool) and episode.actor:getPrimaryHandItem()==tool
-            and (not episode.groundTwo or episode.actor:getSecondaryHandItem()==tool)
-        if episode.groundFunded then
-            episode.groundEmpty=bag:hasTag(ItemTag.HOLD_DIRT)
-            if not episode.groundEmpty then episode.groundAmount=bag:getCurrentUsesFloat();episode.groundDose=bag:getUseDelta() end
-        end
+        if not episode then return end
+        if cleaning(episode) then observeCleaningInputs(action,episode)
+        elseif episode.mode=='ground' then observeGroundInputs(action,episode) end
     end
     local function observePaid(action,starting)
         local episode=action[bodyMarker]
@@ -277,7 +250,7 @@ local function install()
         end
     end
     lifecycle.registerObserver('world-scrap-restoration',{
-        started=function(action) observeCleaner(action);observeGround(action);observePaid(action,true) end,
+        started=function(action) observeInputs(action);observePaid(action,true) end,
         begin=function(action,phase)
             if phase=='perform' then
                 local episode=action[bodyMarker]
@@ -288,7 +261,7 @@ local function install()
             -- perform. Its start snapshot plus authenticated terminal owns the
             -- result; SP also checks the dose immediately before native payment.
             if not isClient() and phase=='complete' then
-                observeCleaner(action);observeGround(action)
+                observeInputs(action)
                 local episode=action[bodyMarker]
                 if episode and episode.clientTool and episode.clientTool.completionWitness
                     and episode.paidSnapshot and not episode.stopped then
@@ -443,16 +416,7 @@ local function native(action,episode,continuingFuel,replacement)
         for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
         return true
     end
-    if action.Type=='ISShovelGround' then
-        local target,binding=episode.target,episode.target.binding
-        if episode.mode~='ground' or binding~=groundBinding or not binding.current()
-            or action.character~=episode.actor or action.sandTile~=target.object
-            or action.newBag~=groundBags[target.groundType] or action.newSprite~='blends_natural_01_64'
-            or not same(action.emptyBag,episode.groundBag) or getmetatable(action)~=binding.class
-            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
-        for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
-        return true
-    end
+    if action.Type=='ISShovelGround' then return matchesGroundBody(action,episode) end
     if action.Type=='ISClearAshes' then
         local binding=episode.target.binding
         if episode.mode~='ashes' or binding~=ashesBinding or not binding.current()
@@ -603,6 +567,29 @@ local function currentFuelBody(episode,body)
     return live(episode) and queue.current==body and queue.queue[1]==body and native(body,episode,true)
 end
 
+-- After the native walk and equipment changes, recheck the selected object
+-- at the exact queue slot. A stale target can unwind its preparation only.
+local function gateBody(action,episode,operation,marker,admit)
+    local gate
+    gate=Toolkit.ActionQueueOperations.command(episode.actor,function()
+        if episode.queue.current~=gate or episode.queue.queue[1]~=gate or action.action
+            or action.toolkitQueueOperation~=gate.toolkitQueueOperation then return end
+        if not owned(episode) or not native(action,episode) then return end
+        if not admit(action,episode) then episode.skipped=true;return end
+        action.ignoreAction=false
+        ISTimedActionQueue.add(action)
+    end,{}, {fields={toolkitWorldOperation=operation}})
+    episode.bodyGate=gate
+    Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
+    ISTimedActionQueue.add(gate)
+    if action.toolkitQueueOperation then action.toolkitQueueOperation[marker]=true end
+    action.ignoreAction=true
+end
+local function admitAshes(_,episode)
+    local tool=rootItem(episode,episode.ashTool)
+    return selectedAshes(episode.target) and tool and episode.actor:getPrimaryHandItem()==tool and usableAshTool(tool)
+end
+
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -692,20 +679,12 @@ local function observe(action)
         end
     end
     local classifyGear=not worldBody and (cleaning(episode) and cleaningPreparation
-        or episode.mode=='refuel' and fuelPreparation)
+        or episode.mode=='refuel' and fuelPreparation
+        or episode.mode=='ground' and groundPreparation)
     if classifyGear then
         local disposition=classifyGear(action,episode,policy)
         if disposition=='duplicate' then action.ignoreAction=true;return end
         if disposition~='gear' then episode.invalid=true;return end
-    end
-    if episode.mode=='ground' and not worldBody then
-        local item=action.item
-        local tool=usableGroundTool(item)
-        if not item or kind=='ISWearClothing' or not tool and not same(item,episode.groundBag)
-            or tool and episode.groundTool and not same(item,episode.groundTool)
-            or kind=='ISEquipWeaponAction' and (not tool or not action.primary or not action.twoHands
-                or action.fromHotbar or action.alwaysTurnOn) then episode.invalid=true;return end
-        if tool then episode.groundTool=ref(item) end
     end
     if episode.mode=='ashes' and not worldBody then
         local item=action.item
@@ -748,58 +727,14 @@ local function observe(action)
             episode.careToken=action.toolkitQueueOperation
         end
         if episode.mode=='ground' then
-            if not episode.groundTool then
-                local tool=actor:getPrimaryHandItem()
-                if usableGroundTool(tool) then episode.groundTool=ref(tool) end
-            end
-            -- Stock validity checks the sack but not the selected terrain or
-            -- shovel. Admit the unchanged body only at its actual queue slot.
-            local gate
-            gate=Toolkit.ActionQueueOperations.command(actor,function()
-                if episode.queue.current~=gate or episode.queue.queue[1]~=gate or action.action
-                    or action.toolkitQueueOperation~=gate.toolkitQueueOperation then return end
-                if not owned(episode) or not native(action,episode) then return end
-                local tool,bag=rootItem(episode,episode.groundTool),rootItem(episode,episode.groundBag)
-                if not selectedGround(episode.target) or not usableGroundTool(tool)
-                    or actor:getPrimaryHandItem()~=tool or not groundBagReady(bag,action.newBag)
-                    or episode.groundTwo and actor:getSecondaryHandItem()~=tool then
-                    episode.skipped=true;return
-                end
-                episode.groundTicket=GroundSacks.watch(action)
-                action.ignoreAction=false
-                ISTimedActionQueue.add(action)
-            end,{}, {fields={toolkitWorldOperation='shovelGround'}})
-            episode.bodyGate=gate
-            Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
-            ISTimedActionQueue.add(gate)
-            if action.toolkitQueueOperation then action.toolkitQueueOperation[groundOperation]=true end
-            action.ignoreAction=true
-        end
-        if episode.mode=='ashes' then
+            selectGroundTool(episode)
+            gateBody(action,episode,'shovelGround',groundOperation,admitGround)
+        elseif episode.mode=='ashes' then
             if not episode.ashTool then
                 local item=actor:getPrimaryHandItem()
                 if usableAshTool(item) then episode.ashTool=ref(item) end
             end
-            -- Native validity never checks the ashes. Keep its body untouched
-            -- and decide exact target identity after its native walk/preparation.
-            local gate
-            gate=Toolkit.ActionQueueOperations.command(actor,function()
-                if episode.queue.current~=gate or episode.queue.queue[1]~=gate or action.action
-                    or action.toolkitQueueOperation~=gate.toolkitQueueOperation then return end
-                if not owned(episode) or not native(action,episode) then return end
-                local tool=rootItem(episode,episode.ashTool)
-                if not selectedAshes(episode.target) or not tool or actor:getPrimaryHandItem()~=tool
-                    or not usableAshTool(tool) then
-                    episode.skipped=true;return
-                end
-                action.ignoreAction=false
-                ISTimedActionQueue.add(action)
-            end,{}, {fields={toolkitWorldOperation='clearAshes'}})
-            episode.bodyGate=gate
-            Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
-            ISTimedActionQueue.add(gate)
-            if action.toolkitQueueOperation then action.toolkitQueueOperation[ashesOperation]=true end
-            action.ignoreAction=true
+            gateBody(action,episode,'clearAshes',ashesOperation,admitAshes)
         end
         if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
         if episode.batch and #episode.batch.list>0 then
@@ -861,7 +796,6 @@ local function observe(action)
     local workTool=episode.clientTool and episode.clientTool.workTool
     local member={action=action,item=saved,primary=action.primary==true,kind=kind,
         twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground' or episode.mode=='farming' or episode.mode=='vehiclePart' or workTool==true) and action.twoHands==true}
-    if episode.mode=='ground' and kind=='ISEquipWeaponAction' then episode.groundTwo=member.twoHands end
     action[memberMarker]=episode
     local function guard(value)
         return value==action and live(episode) and native(value,episode) and same(value.item,saved)
@@ -1401,16 +1335,6 @@ local function canReturnLoan(episode,loan)
     if item and checkRoom and not loan.source:hasRoomFor(episode.actor,item) then return false end
     return item==nil or not episode.actor:isEquipped(item)
 end
-local function groundOutputGrips(episode)
-    if episode.mode~='ground' or not episode.groundTicket then return end
-    local output=GroundSacks.output(episode.groundTicket)
-    if not output then return end
-    local original=episode.groundBag
-    for _,member in ipairs(episode.equipment) do
-        if member.before and same(member.before.item,original) then member.before=ref(output) end
-        if member.beforeOther and same(member.beforeOther.item,original) then member.beforeOther=ref(output) end
-    end
-end
 -- The first paid operation still owns the return. A subsequent body with
 -- no pickup or equip can delay it, never earn it. The producer must prove
 -- the specific input and approach again when the queue advances.
@@ -1478,7 +1402,7 @@ end
 local function restore(episode,parent,previous)
     if not live(episode) or not cleanupAllowed(episode) then return end
     if episode.reuses and holdTool(episode,parent,restore,previous) then return end
-    groundOutputGrips(episode)
+    if episode.mode=='ground' then groundOutputGrips(episode) end
     local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
     -- Reverse only equipment effects which were actually observed and earned.
     -- Each expansion runs after the previous native cleanup finished.
@@ -1501,9 +1425,8 @@ local function restore(episode,parent,previous)
                 if #ready>1 then settlement.enqueueEarnedBorrowedReturns(ready)
                 elseif #ready==1 then settlement.enqueueBorrowedReturn(ready[1]) end
                 for _,loan in ipairs(episode.loans) do
-                    if episode.mode=='ground' and episode.groundTicket and same(loan.item.item,episode.groundBag)
-                        and GroundSacks.output(episode.groundTicket) then
-                        settlement.enqueueGroundSackReturn(loan.handle,episode.groundTicket)
+                    local ticket=episode.mode=='ground' and groundReturnTicket(episode,loan)
+                    if ticket then settlement.enqueueGroundSackReturn(loan.handle,ticket)
                     elseif not loan.returnPlanned and canReturnLoan(episode,loan) then settlement.enqueueBorrowedReturn(loan.handle) end
                 end
             end
@@ -2148,73 +2071,21 @@ end
 function Scrap.installCleaning()
     installCleaning(cleaningSources,cleaningAvailable,dispatchCleaning)
 end
--- Keep the selected physical terrain across queued clicks. Native selection
--- chooses the most-filled compatible sack only after earlier loans unwind.
-function Scrap.nativeGroundCreate(callback)
-    if groundBinding and callback==groundBinding.wrapper and ISShovelGroundCursor==groundBinding.cursor
-        and ISShovelGroundCursor.create==callback then return groundBinding.callback end
-end
-function Scrap.installGround()
-    local cursor,class=ISShovelGroundCursor,ISShovelGround
-    if groundBinding or not cursor or not class then return end
-    local callback=cursor.create
-    if not Proof.matches('media/lua/server/BuildingObjects/ISShovelGroundCursor.lua',3688313730,nil,true)
-        or not Proof.matches('media/lua/shared/BuildingObjects/TimedActions/ISShovelGround.lua',3322193552,nil,true)
-        or not matchesWorldMenu()
-        or not Proof.closure(ISWorldObjectContextMenu.equip,'ISWorldObjectContextMenu.lua') then return end
-    local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration','shovelGround'}
-    local cursorMethods={'create','getDirtGravelSand','getEmptyItem','GetDirtGravelSand','GetEmptyItem','GetEmptyItemCounts'}
-    for _,name in ipairs(methods) do if not Proof.closure(class[name],'ISShovelGround.lua') then return end end
-    for _,name in ipairs(cursorMethods) do if not Proof.closure(cursor[name],'ISShovelGroundCursor.lua') then return end end
-    local binding={callback=callback,class=class,cursor=cursor,methods=methods}
-    local function selectGround(self,x,y,z,north,sprite)
-        local actor=self.character
-        if active or getmetatable(self)~=cursor or not actor or not enabled(actor) or not binding.current()
-            or not groundBags[self.groundType] then return callback(self,x,y,z,north,sprite) end
-        local square=getWorld():getCell():getGridSquare(x,y,z)
-        if not square then return end
-        local kind,object=cursor.GetDirtGravelSand(square)
-        if kind~=self.groundType or not object then return end
-        local target={object=object,square=square,groundType=kind,binding=binding}
-        local ok,episode=pcall(prepare,actor,target,callback,'ground')
-        if not ok or not episode then return callback(self,x,y,z,north,sprite) end
-        local function ready()
-            return function()
-                return owned(episode) and binding.current() and selectedGround(target)
-                    and (usableGroundTool(actor:getPrimaryHandItem())
-                        or actor:getInventory():getFirstEvalRecurse(usableGroundTool)~=nil)
-            end
-        end
-        local function produce()
-            if not ready()() then return end
-            local fullType,item=cursor.GetEmptyItem(actor,kind)
-            if fullType~=groundBags[kind] or not groundBagReady(item,fullType) then return end
-            episode.groundBag=ref(item)
-            -- Use an owned snapshot so later cursor movement cannot redirect
-            -- native material or sack selection to another terrain family.
-            local saved={character=actor,groundType=kind,player=actor:getPlayerNum()}
-            setmetatable(saved,cursor)
-            return callback(saved,x,y,z,north,sprite)
-        end
-        if deferSelection(episode,groundOperation,'shovelGround',ready,produce) then return end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,produce)
-    end
-    cursor.create=selectGround
-    binding.wrapper=selectGround
-    binding.current=Proof.captureBindings({{owner=_G,keys={'ISShovelGroundCursor','ISShovelGround','ISWorldObjectContextMenu',
-            'ItemTag','getWorld'}},{owner=cursor,keys=cursorMethods},{owner=class,keys=methods},
-        {owner=Toolkit,keys={'GroundSackResults','ActionQueueSettlement'}},
-        {owner=GroundSacks,keys={'watch','output','pending','inputMatches','claim'}},
-        {owner=Toolkit.ActionQueueSettlement,keys={'enqueueGroundSackReturn'}},
-        {owner=ISWorldObjectContextMenu,keys={'equip','transferIfNeeded'}}})
-    if not binding.current then cursor.create=callback;return end
-    groundBinding=binding
-end
-local function fuelAvailable(actor)
+local function selectionAvailable(actor)
     return not active and actor and enabled(actor)
 end
+local function dispatchGround(actor,target,callback,cursor,...)
+    local ok,episode=pcall(prepare,actor,target,callback,'ground')
+    if not ok or not episode then return callback(cursor,...) end
+    local ready,produce=groundSelection(episode,owned,...)
+    if deferSelection(episode,groundOperation,'shovelGround',function() return ready end,produce) then return end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,produce)
+end
+function Scrap.installGround()
+    installGround(matchesWorldMenu,selectionAvailable,dispatchGround)
+end
 function Scrap.bindRefuel(callback,context,take)
-    return bindFuelMenu(callback,context,take,fuelAvailable,prepare,runEpisode)
+    return bindFuelMenu(callback,context,take,selectionAvailable,prepare,runEpisode)
 end
 function Scrap.dispatch(callback,actor,target,...)
     if active then return callback(actor,target,...) end
@@ -2246,15 +2117,7 @@ end
 -- queue until that terminal; missing objects alone grant no successful effect.
 local function removedTarget(episode,action)
     if episode.mode=='ground' then
-        if action~=episode.body or not native(action,episode) or episode.groundFunded~=true
-            or selectedGround(episode.target) or action:isValid() then return false end
-        local tool=rootItem(episode,episode.groundTool)
-        if not usableGroundTool(tool) or episode.actor:getPrimaryHandItem()~=tool
-            or episode.groundTwo and episode.actor:getSecondaryHandItem()~=tool then return false end
-        local bag=rootItem(episode,episode.groundBag)
-        if episode.groundEmpty then return bag==nil end
-        return bag~=nil and episode.groundAmount~=nil and episode.groundDose~=nil
-            and math.abs(bag:getCurrentUsesFloat()-episode.groundAmount-episode.groundDose)<0.000001
+        return action==episode.body and native(action,episode) and groundEffectVisible(action,episode)
     end
     if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' or episode.mode=='wreck' then
         local binding=episode.target.binding

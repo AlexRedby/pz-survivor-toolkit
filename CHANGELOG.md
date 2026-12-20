@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.178
+
+- Moved dirt, sand and gravel collection into a separate module. Queued clicks keep the selected terrain and still let the game choose the fullest compatible sack with room for another scoop. Shoveling and ash clearing now share the final queue check after the approach.
+
 ### 0.2.177
 
 - Blood and graffiti cleaning now use a separate module to check the selected tool, cleaning fluid and target. Queued cleaning still skips replaced graffiti and checks the fuel left in the selected can even when a full spare is available.
