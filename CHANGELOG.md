@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.180
+
+- Consolidated the checks for actions that borrow tools. Toolkit now verifies the source of the action's validation function before calling it. If another mod replaces that function during a queued pump or generator batch, Toolkit leaves the remaining cans untouched and keeps unrelated actions queued.
+
 ### 0.2.179
 
 - Separated ash clearing and vegetation work from shared tool restoration. Queued tree, bush and vine cuts still check the original target before choosing a cutter. Mowing keeps the selected scythe and area.

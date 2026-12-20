@@ -7,9 +7,10 @@ local reference, matches = Preparation.reference, Preparation.matches
 local Batch = {}
 
 function Batch.capture(source, actor, object, items, binding, player)
-    local eligible = binding.batchEligible
+    local eligible, current = binding.batchEligible, binding.current
     local ops, policy = Toolkit.ActionQueueOperations, Toolkit.ActionQueuePolicy
-    if not Proof.closure(eligible, source) or not binding.current()
+    if not Proof.closure(eligible, source) or not Proof.closure(current, source)
+        or not current() or binding.current ~= current
         or not ops.commandConstructionTrusted() then return end
     local root, square = actor:getInventory(), object:getSquare()
     local selected, ids = {}, {}
@@ -22,7 +23,7 @@ function Batch.capture(source, actor, object, items, binding, player)
         selected[#selected + 1] = saved
     end
     return {actor=actor, player=player, object=object, square=square, root=root, binding=binding,
-        ops=ops, policy=policy, eligible=eligible, selected=selected, index=0}
+        ops=ops, policy=policy, eligible=eligible, current=current, selected=selected, index=0}
 end
 
 local function nextTarget(batch)
@@ -51,7 +52,8 @@ function Batch.run(batch, enabled, runCan, settled)
             if queue.current ~= action or queue.queue[1] ~= action or not ops.isCommand(action)
                 or action.toolkitQueueOperation.toolkitCancelled or actor:isDead() or actor:isAsleep()
                 or getSpecificPlayer(batch.player) ~= actor or actor:getInventory() ~= batch.root or not enabled(actor)
-                or not batch.binding.current() or object:getObjectIndex() < 0 or object:getSquare() ~= batch.square
+                or batch.binding.current ~= batch.current or not batch.current()
+                or object:getObjectIndex() < 0 or object:getSquare() ~= batch.square
                 or previous and not settled(previous) then return end
             local target = nextTarget(batch)
             if not target then return end

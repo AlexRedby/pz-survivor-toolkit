@@ -113,6 +113,14 @@ local function fixture(options)
         other.getFluidContainer=function()return otherFluid end;other.syncItemFields=function()end
         selection[2]=other;f.otherCan=other
     end
+    if options.captureBatch then
+        local scrap=e.PZSurvivorToolkit.ActionQueueWorldScrap
+        local addAll=scrap.deviceFuelBatch
+        scrap.deviceFuelBatch=function(callback,actor,target,binding,...)
+            f.batchBinding=binding
+            return addAll(callback,actor,target,binding,...)
+        end
+    end
     e.ISWorldObjectContextMenu.doAddFuelGenerator(nil,object,selection,nil,0)
     f.bodyType='ISAddFuel'
     return f
@@ -174,6 +182,19 @@ local function drive(f,body)
         step(f)
     end
     error('fuel chain failed to settle: '..tostring(f.options.client)..'/'..tostring(f.options.editor)..'/'..tostring(f.options.empty)..' current='..tostring(f.queue.current and f.queue.current.Type))
+end
+-- The next Add All command must use the same verified producer as the click.
+do
+    local f=fixture({multiple=true,captureBatch=true})
+    local binding=assert(f.batchBinding)
+    local current,called=binding.current,false
+    binding.current=function() called=true;return current() end
+    local book=f.book(2508,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f)
+    assert(not called,'queued Add All invoked a replaced current hook')
+    assert(not f.fuelWrites and #f.effects==0 and f.can.container==f.source and f.otherCan.container==f.source
+        and f.player.readItem==book and f.player.readCount==1,'stale fuel producer borrowed a can or lost independent reading')
 end
 local function payPumpDose(f,can)
     local body=assert(f.queue.current)

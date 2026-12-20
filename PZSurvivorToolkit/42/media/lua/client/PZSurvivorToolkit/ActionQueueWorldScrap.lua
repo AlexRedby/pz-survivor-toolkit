@@ -1486,13 +1486,24 @@ function Scrap.vroRepair(callback,actor,target,binding,...)
     if not ok or not episode then return callback(...) end
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
--- Reviewed native producers share the same equipment/loan pipeline while
--- retaining their own selected-input and paid-result source proofs.
-local function boundToolEpisode(mode, source, callback, actor, target, binding)
-    if active or binding.callback~=callback or not binding.current() then return end
-    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],source) then return end
+-- Ordinary producers, attachment batches and firearm continuations all
+-- provide the same core hooks. Check the source before invoking current.
+local coreHooks={'matchesBody','preparation','observeStarted','paid'}
+local function hooksFrom(binding,source,keys)
+    for _,key in ipairs(keys) do
+        if not Proof.closure(binding[key],source) then return false end
     end
+    return true
+end
+local function matchesProducer(source,callback,binding)
+    if active or not binding or binding.callback~=callback then return false end
+    local current=binding.current
+    return Proof.closure(current,source) and current() and binding.current==current
+        and hooksFrom(binding,source,coreHooks)
+end
+
+local function boundToolEpisode(mode,source,callback,actor,target,binding)
+    if not matchesProducer(source,callback,binding) then return end
     if binding.normalStop and not Proof.closure(binding.normalStop,source) then return end
     if binding.reuses and not Proof.closure(binding.reuses,source) then return end
     target.binding=binding
@@ -1500,113 +1511,12 @@ local function boundToolEpisode(mode, source, callback, actor, target, binding)
     if ok and episode then episode.reuses=binding.reuses;return episode end
 end
 
-local function runBoundTool(mode, source, callback, actor, target, binding, ...)
-    local episode=boundToolEpisode(mode,source,callback,actor,target,binding)
-    if not episode then return callback(...) end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
-end
-
-function Scrap.animal(callback, actor, target, binding, ...)
-    return runBoundTool('animal','ActionQueueAnimalRestoration.lua',callback,actor,target,binding,...)
-end
-
-function Scrap.animalCare(callback, actor, target, binding, ...)
-    local source='ActionQueueAnimalCareRestoration.lua'
-    if binding.body=='ISAddFluidFromItemAction' and binding.effect=='trough' then source='ActionQueueTroughRestoration.lua'
-    elseif binding.body=='ISLureAnimal' and binding.effect=='lure' then source='ActionQueueLureRestoration.lua'
-    elseif binding.body=='ISKillAnimal' and binding.effect=='kill' then source='ActionQueueKillRestoration.lua'
-    elseif binding.body=='ISHutchCleanFloor' and binding.effect=='hutch' then source='ActionQueueHutchRestoration.lua' end
-    return runBoundTool('animalCare',source,callback,actor,target,binding,...)
-end
-
-function Scrap.groundAction(callback, actor, target, binding, ...)
-    return runBoundTool('groundAction','ActionQueueGroundActions.lua',callback,actor,target,binding,...)
-end
-
-function Scrap.construction(callback, actor, target, binding, ...)
-    return runBoundTool('construction','ActionQueueConstruction.lua',callback,actor,target,binding,...)
-end
-
-function Scrap.inventoryRepair(callback,actor,target,binding,...)
-    local source=inventoryRepairSource
-    for _, key in ipairs({'worldSource','floorTarget','floorPickup','floorReturn'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('inventoryRepair',source,callback,actor,target,binding,...)
-end
-
-function Scrap.farming(callback, actor, target, binding, ...)
-    return runBoundTool('farming','ActionQueueFarmingRestoration.lua',callback,actor,target,binding,...)
-end
-
--- Tire pressure remains owned by the stock body; only its observed native
--- result releases the shared equipment/borrowed-item restoration.
-function Scrap.tire(callback, actor, target, binding, ...)
-    return runBoundTool('tire','ActionQueueTireRestoration.lua',callback,actor,target,binding,...)
-end
-
--- The menu selects the first matching item even when native equip emits
--- no row. Only the synchronous, source-checked vehicle callback can see it.
-function Scrap.observeVehicleItems(items,player)
-    local episode=active
-    if not episode or episode.mode~='vehiclePart' or episode.invalid or episode.finalizing
-        or episode.actor:getPlayerNum()~=player then return end
-    local target=episode.target
-    if target.path and not episode.body then target.binding.selection(target,items) end
-end
-function Scrap.vehiclePart(callback,actor,target,binding,...)
-    if not Proof.closure(binding.selection,'ActionQueueVehicleParts.lua')
-        or not Proof.closure(binding.observeCompleted,'ActionQueueVehicleParts.lua')
-        or not Proof.closure(binding.worldSource,'ActionQueueVehicleParts.lua') then return callback(...) end
-    return runBoundTool('vehiclePart','ActionQueueVehicleParts.lua',callback,actor,target,binding,...)
-end
-
-function Scrap.petrol(callback,actor,target,binding,...)
-    local source='ActionQueueFire.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted','worldSource','resultVisible'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('petrol',source,callback,actor,target,binding,...)
-end
-
-function Scrap.lamp(callback,actor,target,binding,...)
-    local source='ActionQueueLampRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('lamp',source,callback,actor,target,binding,...)
-end
-
-function Scrap.corpseBurn(callback,actor,target,binding,...)
-    local source='ActionQueueCorpseRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('corpseBurn',source,callback,actor,target,binding,...)
-end
-
-function Scrap.wreck(callback,actor,target,binding,...)
-    local source='ActionQueueWreckRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('wreck',source,callback,actor,target,binding,...)
-end
-
-function Scrap.grooming(callback,actor,target,binding,...)
-    local source='ActionQueueGroomingRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted','removalSlot'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('grooming',source,callback,actor,target,binding,...)
-end
-
-function Scrap.extinguisher(callback,actor,target,binding,...)
-    local source='ActionQueueExtinguisherRestoration.lua'
-    for _,key in ipairs({'observeCompleting','observeCompleted','resultVisible','captureWorn','mayRestoreWorn'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    return runBoundTool('extinguisher',source,callback,actor,target,binding,...)
+local function animalCareSource(binding)
+    if binding.body=='ISAddFluidFromItemAction' and binding.effect=='trough' then return 'ActionQueueTroughRestoration.lua' end
+    if binding.body=='ISLureAnimal' and binding.effect=='lure' then return 'ActionQueueLureRestoration.lua' end
+    if binding.body=='ISKillAnimal' and binding.effect=='kill' then return 'ActionQueueKillRestoration.lua' end
+    if binding.body=='ISHutchCleanFloor' and binding.effect=='hutch' then return 'ActionQueueHutchRestoration.lua' end
+    return 'ActionQueueAnimalCareRestoration.lua'
 end
 
 local function deviceFuelSource(binding)
@@ -1617,10 +1527,53 @@ local function deviceFuelSource(binding)
     return source
 end
 
-function Scrap.deviceFuel(callback,actor,target,binding,...)
-    local source=deviceFuelSource(binding)
-    if not source then return callback(...) end
-    return runBoundTool('deviceFuel',source,callback,actor,target,binding,...)
+-- Keep these entry points in this file. Repair and wreck producers verify
+-- their source. Only the private declarations below can select a producer.
+local function toolEntry(mode,source,extraHooks)
+    return function(callback,actor,target,binding,...)
+        if not binding then return callback(...) end
+        local file=source
+        if type(source)=='function' then file=source(binding) end
+        if not file or extraHooks and not hooksFrom(binding,file,extraHooks) then return callback(...) end
+        local episode=boundToolEpisode(mode,file,callback,actor,target,binding)
+        if not episode then return callback(...) end
+        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+    end
+end
+
+local upgradeSource='ActionQueueWeaponUpgrades.lua'
+local completionHooks={'observeCompleting','observeCompleted'}
+Scrap.animal=toolEntry('animal','ActionQueueAnimalRestoration.lua')
+Scrap.animalCare=toolEntry('animalCare',animalCareSource)
+Scrap.groundAction=toolEntry('groundAction','ActionQueueGroundActions.lua')
+Scrap.construction=toolEntry('construction','ActionQueueConstruction.lua')
+Scrap.farming=toolEntry('farming','ActionQueueFarmingRestoration.lua')
+Scrap.tire=toolEntry('tire','ActionQueueTireRestoration.lua')
+Scrap.deviceFuel=toolEntry('deviceFuel',deviceFuelSource)
+Scrap.weaponUpgrade=toolEntry('weaponUpgrade',upgradeSource)
+Scrap.inventoryRepair=toolEntry('inventoryRepair',inventoryRepairSource,
+    {'worldSource','floorTarget','floorPickup','floorReturn'})
+Scrap.vehiclePart=toolEntry('vehiclePart','ActionQueueVehicleParts.lua',
+    {'selection','observeCompleted','worldSource'})
+Scrap.lamp=toolEntry('lamp','ActionQueueLampRestoration.lua',completionHooks)
+Scrap.corpseBurn=toolEntry('corpseBurn','ActionQueueCorpseRestoration.lua',completionHooks)
+Scrap.petrol=toolEntry('petrol','ActionQueueFire.lua',
+    {'observeCompleting','observeCompleted','worldSource','resultVisible'})
+Scrap.wreck=toolEntry('wreck','ActionQueueWreckRestoration.lua',
+    {'observeCompleting','observeCompleted','resultVisible'})
+Scrap.grooming=toolEntry('grooming','ActionQueueGroomingRestoration.lua',
+    {'observeCompleting','observeCompleted','removalSlot'})
+Scrap.extinguisher=toolEntry('extinguisher','ActionQueueExtinguisherRestoration.lua',
+    {'observeCompleting','observeCompleted','resultVisible','captureWorn','mayRestoreWorn'})
+
+-- The menu selects the first matching item even when native equip emits
+-- no row. Only the synchronous, source-checked vehicle callback can see it.
+function Scrap.observeVehicleItems(items,player)
+    local episode=active
+    if not episode or episode.mode~='vehiclePart' or episode.invalid or episode.finalizing
+        or episode.actor:getPlayerNum()~=player then return end
+    local target=episode.target
+    if target.path and not episode.body then target.binding.selection(target,items) end
 end
 
 local function fuelSettled(episode)
@@ -1641,16 +1594,9 @@ function Scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,items,
     return runFuelBatch(batch,enabled,runCan,fuelSettled)
 end
 
-function Scrap.weaponUpgrade(callback, actor, target, binding, ...)
-    return runBoundTool('weaponUpgrade','ActionQueueWeaponUpgrades.lua',callback,actor,target,binding,...)
-end
-
 function Scrap.weaponUpgradeBatch(callback,actor,target,binding,producer)
-    if active or binding.callback~=callback or not binding.current()
-        or not Proof.closure(producer,'ActionQueueWeaponUpgrades.lua') then return false end
-    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','admit'}) do
-        if not Proof.closure(binding[key],'ActionQueueWeaponUpgrades.lua') then return false end
-    end
+    if not matchesProducer(upgradeSource,callback,binding) or not Proof.closure(producer,upgradeSource)
+        or not Proof.closure(binding.admit,upgradeSource) then return false end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')
     if not ok or not episode then return false end
@@ -1682,10 +1628,9 @@ local function pendingFirearm(actor,target)
     end
 end
 function Scrap.firearm(callback, actor, target, binding, ...)
-    if active or binding.callback~=callback or not binding.current() then return callback(...) end
-    for _,key in ipairs({'current','matchesBody','preparation','observeStarted','paid','acceptsChild','resume'}) do
-        if not Proof.closure(binding[key],'ActionQueueFirearmRestoration.lua') then return callback(...) end
-    end
+    local source='ActionQueueFirearmRestoration.lua'
+    if not matchesProducer(source,callback,binding) or not Proof.closure(binding.acceptsChild,source)
+        or not Proof.closure(binding.resume,source) then return callback(...) end
     target.binding=binding
     local prior,adjacent=pendingFirearm(actor,target)
     if prior and not adjacent then

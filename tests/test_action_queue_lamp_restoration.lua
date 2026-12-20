@@ -5,7 +5,7 @@ if not NativeActionRoot then
 end
 
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function check(alreadyConverted, withoutEditorAfterGetUp)
+local function check(alreadyConverted, withoutEditorAfterGetUp, foreignHook)
     local f=create(false,{p4=false,carried=true,queue=not withoutEditorAfterGetUp,
         beforeQueueLoad=function(env,native,nativeFunction)
             env.triggerEvent=function()end
@@ -54,8 +54,20 @@ local function check(alreadyConverted, withoutEditorAfterGetUp)
     f.origin.getObjects=function()return f.list({lamp})end
 
     env.require('PZSurvivorToolkit/ActionQueueTidyIntent')
-    env.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local restoration=env.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     assert(env.require('PZSurvivorToolkit/ActionQueueLampRestoration').install(),'native lamp producer did not bind')
+    local replaced,called
+    if foreignHook then
+        -- Swap only the selected hook at the handoff to shared restoration.
+        -- Its return value is unchanged, so only the source check can reject it.
+        local restoreLamp=restoration.lamp
+        restoration.lamp=function(callback,actor,target,binding,...)
+            local original=assert(binding[foreignHook])
+            binding[foreignHook]=function(...) called=true;return original(...) end
+            replaced=true
+            return restoreLamp(callback,actor,target,binding,...)
+        end
+    end
     if withoutEditorAfterGetUp then
         p.isSitting=function()return false end
         p.getTimedActionToRetrigger=function()end
@@ -93,7 +105,13 @@ local function check(alreadyConverted, withoutEditorAfterGetUp)
         f.dispatch(action,'perform')
     end
     assert(not f.queue.current and lamp.battery)
-    if alreadyConverted then
+    if foreignHook then
+        assert(replaced,'native lamp wrapper did not supply its binding')
+        assert(not called,'shared restoration invoked an unverified hook: '..foreignHook)
+        assert(lamp.writes==1 and scrap.container==nil,'foreign hook blocked the stock lamp conversion')
+        assert(driver.container==root and p.primary==driver and p.secondary==nil,
+            'foreign hook earned automatic restoration: '..foreignHook)
+    elseif alreadyConverted then
         assert(lamp.writes==0 and scrap.container==root and driver.container==root
             and p.primary==driver and p.secondary==scrap,'unpaid already-converted lamp earned restoration')
     else
@@ -107,4 +125,6 @@ end
 check(false)
 check(true)
 check(false,true)
-if TestCoverage then TestCoverage('source-contract','passed','Stock lamp producer and conversion, exact scrap debit, and already-converted no-effect guard; Java world state emulated.') end
+check(false,false,'observeCompleted')
+check(false,false,'current')
+if TestCoverage then TestCoverage('source-contract','passed','Stock lamp conversion, exact scrap debit, already-converted guard, and rejection of foreign hooks. Java world state emulated.') end
