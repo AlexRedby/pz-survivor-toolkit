@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.193
+
+- Fixed borrowed firearms staying in hand after reloading from the inventory menu. Toolkit now tracks both hands for shotguns and waits for the native chambering action, the extra round it consumes and its own Host confirmation. A separate rack command queued during the reload keeps the gun in hand.
+
 ### 0.2.192
 
 - Separated firearm handoffs from general tool returns. A regression test checks that inserting an unrelated action between queued magazine changes returns the borrowed firearm and restores both hands before that action starts.

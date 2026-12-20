@@ -127,7 +127,7 @@ function Chain.new(context)
         return true
     end
 
-    -- Native addAfter inserts the rack before cleanup. Only that exact child
+    -- Native addAfter inserts a continuation before cleanup. Only that exact child
     -- can contribute its own completion receipt to the parent's outcome.
     function chain.observeChild(episode, previous, action, queue)
         if not previous.action or queue ~= episode.queue or queue.current ~= previous or queue.queue[1] ~= previous
@@ -138,6 +138,7 @@ function Chain.new(context)
             return
         end
         episode.nativeChild = action
+        episode.target.childType = action.Type
         return true
     end
 

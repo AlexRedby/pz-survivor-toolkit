@@ -3,14 +3,16 @@ local F=require 'QueueFirearmRestoration'
 local C={}
 local Grouped=require 'QueueFirearmGroupedClient'
 local bodies={['firearm-eject']='ISEjectMagazine',['firearm-insert']='ISInsertMagazine',['firearm-rack']='ISRackFirearm',
- ['firearm-reload']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine',['firearm-smart-reload']='ISInsertMagazine'}
+ ['firearm-reload']='ISReloadWeaponAction',['firearm-reload-chamber']='ISReloadWeaponAction',['firearm-unload']='ISUnloadBulletsFromFirearm',['firearm-radial-insert']='ISInsertMagazine',['firearm-smart-reload']='ISInsertMagazine'}
 local callbacks={['firearm-eject']='onEjectMagazine',['firearm-insert']='onInsertMagazine',['firearm-rack']='onRackGun',
- ['firearm-reload']='onLoadBulletsIntoFirearm',['firearm-unload']='onUnloadBulletsFromFirearm'}
+ ['firearm-reload']='onLoadBulletsIntoFirearm',['firearm-reload-chamber']='onLoadBulletsIntoFirearm',['firearm-unload']='onUnloadBulletsFromFirearm'}
 for _,stage in ipairs({'prep','body','rack'})do for _,suffix in ipairs({'','-force'})do
  local case='firearm-insert-stop-'..stage..suffix;bodies[case]='ISInsertMagazine';callbacks[case]='onInsertMagazine'
 end end
 local current
 local Stops=require 'QueueFirearmStopsClient'
+local Ack=PZSurvivorToolkit.ActionQueueAcknowledgements
+local chamberChild='ISChamberRound'
 local function hands(player)
  local primary=player:getPrimaryHandItem()
  local secondary=player:getSecondaryHandItem()
@@ -31,8 +33,9 @@ local function track(action)
      or not isClient()and gun~=s.gun then return end
  if action==s.body then return evidence.bodyNative end
  if action==s.eject then return evidence.ejectNative end
- if F.insert(ids.case)and action.Type=='ISRackFirearm'then
-  assert(not s.child or s.child==action,'duplicate native insert rack child');s.child=action
+ local expected=F.chamber(ids.case)and chamberChild or F.insert(ids.case)and'ISRackFirearm'
+ if expected and action.Type==expected then
+  assert(not s.child or s.child==action,'duplicate native firearm continuation');s.child=action
   if not evidence.childNative then
    evidence.childNative={type=action.Type,itemId=action.gun:getID(),nativeSource=getFilenameOfClosure(action.complete),
     sameOperation=action.toolkitQueueOperation==s.body.toolkitQueueOperation and action.toolkitQueueOperation~=nil,initiallyQueued=false}
@@ -40,20 +43,47 @@ local function track(action)
   return evidence.childNative
  end
 end
+Events.OnServerCommand.Add(function(module,command,args)
+ local s=current;local child=s and s.child
+ if not isClient()or not child or not F.chamber(s.ids.case)or module~='PZSurvivorToolkitActions'or command~='State'or type(args)~='table'
+  or args.protocol~=1 or args.kind~=chamberChild or args.player~=s.player:getOnlineID()
+  or args.transaction~=child.toolkitNativeTransaction then return end
+ local row=s.evidence.childNative
+ local packet={protocol=args.protocol,player=args.player,transaction=args.transaction,kind=args.kind,token=args.token,state=args.state}
+ if args.state=='started'then
+  local record=Ack.capture(child)
+  assert(record and record.token==args.token and Ack.observe(child,record)=='started'and not row.startedReceipt,'native chamber Started was not accepted once for the exact child')
+  s.childReceipt=record;row.startedReceipt=packet
+ elseif s.childReceipt and args.token==s.childReceipt.token then
+  assert(not row.terminalReceipt and Ack.observe(child,s.childReceipt)==args.state,'native chamber terminal did not settle the captured child')
+  row.terminalReceipt=packet
+ end
+end)
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-native',{
  started=function(action)
   local s=current
   if s then Stops.started(s,action)end
-  if s and s.ids.case=='firearm-smart-reload'and action.character==s.player then
-   if action.Type=='ISEquipWeaponAction'then
+  if s and(s.ids.case=='firearm-smart-reload'or F.chamber(s.ids.case))and action.character==s.player then
+   if action.Type=='ISEquipWeaponAction'and not F.chamber(s.ids.case)then
     s.evidence.equipStarts[#s.evidence.equipStarts+1]={itemId=action.item and action.item:getID()or false,primary=action.primary==true,twoHands=action.twoHands==true,at=getTimestampMs()}
    elseif action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==s.ids.gunId and action.srcContainer==s.player:getInventory()then
     assert(not s.evidence.returnGate,'duplicate firearm return start')
-    s.evidence.returnGate={at=getTimestampMs(),childCompleted=s.evidence.childNative and s.evidence.childNative.completed==true,source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
+    local child=s.evidence.childNative
+    s.evidence.returnGate={at=getTimestampMs(),childCompleted=child and child.completed==true,source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
+    if F.chamber(s.ids.case)and isClient()then
+     s.evidence.returnGate.childTerminal=s.childReceipt and Ack.observe(s.child,s.childReceipt)or false
+    end
    end
   end
   local row=track(action);if not row then return end
   row.started=true;row.startedAt=getTimestampMs();row.handsAtStart=hands(action.character);row.nativeRef=action.action and tostring(action.action)or false
+  if s and action==s.child and F.chamber(s.ids.case)then
+   local inv=s.player:getInventory();local gun=assert(inv:getItemById(s.ids.gunId));local spare
+   for _,id in ipairs(s.ids.bulletIds)do if inv:getItemById(id)then assert(not spare,'parent reload did not pay its round');spare=id end end
+   assert(s.player:getPrimaryHandItem()==gun and not gun:isRoundChambered()
+    and gun:getCurrentAmmoCount()==s.ids.tubeCapacity and spare,'chamber child did not follow one exact tube load')
+   row.tubeAtStart=gun:getCurrentAmmoCount();row.chamberedAtStart=gun:isRoundChambered();row.spareAtStart=spare
+  end
  end,
  begin=function(action,boundary)
   if current then Stops.boundary(current,action,boundary,false)end
@@ -126,6 +156,7 @@ function C.produce(s,evidence)
   end
   if action.Type==bodies[ids.case]then assert(not s.body,'duplicate firearm body');s.body=action end
   assert(not(F.insert(ids.case)and action.Type=='ISRackFirearm'),'insert rack must be created by actual native completion')
+  assert(not(F.chamber(ids.case)and(action.Type==chamberChild or action.Type=='ISRackFirearm')),'reload chamber child must be created by actual native completion')
  end
  local body=assert(s.body,'native firearm body missing');assert(body.gun==gun and(not mag or body.magazine==mag),'native firearm exact selection differs')
  local nativeSource=assert(getFilenameOfClosure(body.complete));assert(nativeSource:match(body.Type..'.lua$'),'native firearm complete replaced')
@@ -144,7 +175,8 @@ function C.tick(s,evidence,queue)
  if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
   local gun=assert(s.player:getInventory():getItemWithIDRecursiv(s.ids.gunId))
   local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
-  evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not F.insert(s.ids.case)or evidence.childNative and evidence.childNative.completed==true}
+  local childExpected=F.insert(s.ids.case)or F.chamber(s.ids.case)
+  evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not childExpected or evidence.childNative and evidence.childNative.completed==true}
   assert(evidence.tailGate.gunReturned and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
  end
  if row and action.action and action:isStarted()then
@@ -162,9 +194,17 @@ function C.done(s,evidence)
  if F.stopStage(s.ids.case)then Stops.done(s);current=nil;return end
  local body=evidence.bodyNative
  assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')
- if F.insert(s.ids.case)then
-  local child=assert(evidence.childNative,'actual native insert rack child missing')
-  assert(child.started and child.completed and(child.runningTicks or 0)>0 and child.elapsedMs>0 and child.sameOperation,'native rack child lost operation ancestry or real execution')
+ if F.insert(s.ids.case)or F.chamber(s.ids.case)then
+  local child=assert(evidence.childNative,'actual native firearm continuation missing')
+  assert(child.started and child.completed and(child.runningTicks or 0)>0 and child.elapsedMs>0 and child.sameOperation,'native firearm child lost operation ancestry or real execution')
+  if F.chamber(s.ids.case)then
+   assert(evidence.returnGate and evidence.returnGate.childCompleted,'borrowed shotgun did not return after its native child')
+   if isClient()then
+    assert(child.startedReceipt and child.terminalReceipt and child.terminalReceipt.state=='completed'
+     and evidence.returnGate.childTerminal=='completed','Host return did not await the exact chamber terminal')
+   end
+   evidence.chamberXP=F.chamberReward(s)
+  end
  end
  if s.ids.case=='firearm-smart-reload'then
   local eject=assert(evidence.ejectNative);assert(eject.started and eject.completed and(eject.runningTicks or 0)>0 and eject.sameOperation,'combined eject did not run in shared operation')

@@ -1,12 +1,16 @@
 """Exact firearm ammunition, consumed inputs, native child ancestry and real execution."""
 from copy import deepcopy
 from math import isfinite
+from uuid import UUID
 
+CHAMBER = 'firearm-reload-chamber'
 BODY = {'firearm-eject': 'ISEjectMagazine', 'firearm-insert': 'ISInsertMagazine',
         'firearm-rack': 'ISRackFirearm', 'firearm-rack-eject-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
+        CHAMBER: 'ISReloadWeaponAction',
         'firearm-unload': 'ISUnloadBulletsFromFirearm', 'firearm-radial-insert': 'ISInsertMagazine', 'firearm-smart-reload': 'ISInsertMagazine'}
 CALLBACK = {'firearm-eject': 'onEjectMagazine', 'firearm-insert': 'onInsertMagazine',
             'firearm-rack': 'onRackGun', 'firearm-reload': 'onLoadBulletsIntoFirearm',
+            CHAMBER: 'onLoadBulletsIntoFirearm',
             'firearm-unload': 'onUnloadBulletsFromFirearm'}
 INSERT = {'firearm-insert', 'firearm-radial-insert', 'firearm-smart-reload'}
 from .firearm_stop_verifier import CASES as STOP_CASES
@@ -32,8 +36,8 @@ def seed_errors(ids):
                 or before['worn'] is not True or before['otherWorn'] is not True
                 or before['primary'] != ids['primaryId'] or before['secondary'] != ids['secondaryId']
                 or held and ids['primaryId'] != ids['gunId']
-                or ids['gunType'] != ('Base.Revolver_Short' if revolver else 'Base.Pistol')
-                or ids['ammoType'] != ('Base.Bullets38' if revolver else 'Base.Bullets9mm')
+                or ids['gunType'] != ('Base.Shotgun' if case == CHAMBER else 'Base.Revolver_Short' if revolver else 'Base.Pistol')
+                or ids['ammoType'] != ('Base.ShotgunShells' if case == CHAMBER else 'Base.Bullets38' if revolver else 'Base.Bullets9mm')
                 or ids['magazineType'] != 'Base.9mmClip'):
             return ['Firearm exact seed identities, gun type, ammunition, worn bags or hands differ']
         expected_ids = {ids[key] for key in ('gunId', 'decoyId', 'primaryId', 'secondaryId', 'tailId')}
@@ -46,15 +50,16 @@ def seed_errors(ids):
             expected_ids.add(ids['magazineId'])
             if rows[ids['magazineId']]['count'] != 3:
                 return ['Exact inserted magazine must start with the native rack test rounds']
-        if case == 'firearm-reload':
+        if case in ('firearm-reload', CHAMBER):
             bullets = ids['bulletIds']
             if (type(bullets) is not list or len(bullets) != 2 or len(set(bullets)) != 2
                     or any(type(value) is not int or value <= 0 or value in set(values) for value in bullets)):
-                return ['Reload must consume distinct exact loose rounds from the other bag']
+                return ['Reload requires distinct exact loose rounds']
             expected_ids.update(bullets)
+            source = 'root' if case == CHAMBER else 'other'
             for ident in bullets:
                 item = rows[ident]
-                if item['type'] != ids['ammoType'] or item['container'] != 'other' or item['favorite'] is not True:
+                if item['type'] != ids['ammoType'] or item['container'] != source or item['favorite'] is not True:
                     return ['Exact loose round source differs']
         for name, kind, container in required:
             item = rows[ids[name]]
@@ -67,6 +72,11 @@ def seed_errors(ids):
         if case in ('firearm-eject', 'firearm-rack', 'firearm-rack-eject-rack'): ammunition.update(count=3, containsClip=True)
         if case == 'firearm-smart-reload': ammunition.update(count=1, containsClip=True)
         if case == 'firearm-unload': ammunition['count'] = 2
+        if case == CHAMBER:
+            if (ids['tubeCapacity'] != 5 or ids['reloadLevel'] != 5 or type(ids['reloadXP']) not in (int, float)
+                    or not isfinite(ids['reloadXP']) or ids['reloadXP'] <= 0):
+                return ['Chamber reload requires the native shotgun capacity and Reloading level 5']
+            ammunition['count'] = ids['tubeCapacity'] - 1
         if rows[ids['gunId']]['ammunition'] != ammunition or rows[ids['decoyId']]['ammunition'] != EMPTY:
             return ['Selected firearm native ammunition seed or same-type decoy differs']
         return []
@@ -82,7 +92,7 @@ def result_errors(ids, result, *, authority):
             return check(ids, result, authority=authority)
         case = ids['case']; before = row_map(ids['baseline']); after = row_map(result)
         expected = deepcopy(ids['baseline']); expected['authority'] = authority
-        consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case == 'firearm-reload' else set()
+        consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case in ('firearm-reload', CHAMBER) else set()
         expected['items'] = [item for item in expected['items'] if item['id'] not in consumed]
         for item in expected['items']:
             if item['id'] == ids['tailId']: item['amount'] = 0
@@ -91,6 +101,7 @@ def result_errors(ids, result, *, authority):
                 if case in INSERT or case == 'firearm-rack': ammo.update(count=2, roundChambered=True, containsClip=True)
                 elif case in ('firearm-eject', 'firearm-rack-eject-rack'): ammo.update(count=0, containsClip=False, roundChambered=False)
                 elif case == 'firearm-reload': ammo['count'] = 2
+                elif case == CHAMBER: ammo.update(count=ids['tubeCapacity'], roundChambered=True)
                 elif case == 'firearm-unload': ammo['count'] = 0
                 else: return ['Unknown firearm case']
         outputs = [item for ident, item in after.items() if ident not in before]
@@ -130,6 +141,49 @@ def native_errors(row, kind, ident):
     return []
 
 
+def chamber_xp_errors(witness, ids):
+    # One tube-load roll and one separate chamber roll can each grant at most
+    # one XP with the fixture's unboosted skill. Both native rolls can miss.
+    if (witness['case'] != CHAMBER or witness['level'] != ids['reloadLevel'] or witness['before'] != ids['reloadXP']
+            or type(witness['after']) not in (int, float) or not isfinite(witness['after'])
+            or not 0 <= witness['after'] - witness['before'] <= 2):
+        return ['Unboosted native chamber/reload XP receipt differs']
+    return []
+
+
+def chamber_errors(row, ids, selection):
+    body, child, gate = row['bodyNative'], row['childNative'], row['returnGate']
+    errors = native_errors(child, 'ISChamberRound', ids['gunId'])
+    if (child['sameOperation'] is not True or child['initiallyQueued'] is not False or child['nativeRef'] == body['nativeRef']
+            or not body['startedAt'] < child['startedAt'] < child['finishedAt'] or body['finishedAt'] > child['finishedAt']
+            or child['tubeAtStart'] != ids['tubeCapacity'] or child['chamberedAtStart'] is not False
+            or child['spareAtStart'] not in ids['bulletIds']
+            or any(action['type'] in ('ISChamberRound', 'ISRackFirearm') for action in row['actions'])):
+        errors.append('Native chamber child must follow the exact loaded tube with one seeded spare round')
+    shotgun_hands = dict(primary=ids['gunId'], secondary=ids['gunId'], canonicalPrimary=True)
+    if any(action[boundary] != shotgun_hands for action in (body, child) for boundary in ('handsAtStart', 'handsAtFinish')):
+        errors.append('Exact borrowed shotgun must occupy both hands throughout native reload and chambering')
+    transfers = [item for item in row['diagnostics']['transfers'] if item['itemId'] == ids['gunId']]
+    tail = row['tailGate']
+    if (gate['childCompleted'] is not True or not child['finishedAt'] <= gate['at'] <= tail['at']
+            or len(transfers) != 2 or (gate['source'], gate['destination']) != (transfers[-1]['source'], transfers[-1]['destination'])
+            or tail['hands'] != dict(primary=ids['primaryId'], secondary=ids['secondaryId'], canonicalPrimary=True)):
+        errors.append('Exact shotgun return or original hands overtook native chamber completion or independent tail')
+    if selection['kind'] == 'mp':
+        started = child['startedReceipt']; terminal = child['terminalReceipt']
+        fields = {'protocol', 'player', 'transaction', 'kind', 'token', 'state'}
+        if (set(started) != fields or started['protocol'] != 1 or started['kind'] != 'ISChamberRound'
+                or started['state'] != 'started' or type(started['player']) is not int or started['player'] < 0
+                or type(started['transaction']) is not int or not -128 <= started['transaction'] <= 127 or started['transaction'] == 0
+                or type(started['token']) is not str or str(UUID(started['token'])) != started['token'].lower()
+                or terminal != dict(started, state='completed') or gate['childTerminal'] != 'completed'):
+            errors.append('Host return requires accepted and completed receipts for the same native chamber episode')
+    elif 'startedReceipt' in child or 'terminalReceipt' in child or 'childTerminal' in gate:
+        errors.append('Unexpected Host chamber receipt in single-player')
+    errors.extend(chamber_xp_errors(row['chamberXP'], ids))
+    return errors
+
+
 def evidence_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import loan_transfer_errors, transfer_seen, NATIVE_TRANSFER_FIELDS
     if ids['case'] == 'firearm-rack-eject-rack':
@@ -164,6 +218,8 @@ def evidence_errors(row, ids, selection):
                     or gate['at'] < child['finishedAt']
                     or any(action['type'] == 'ISRackFirearm' for action in row['actions'])):
                 errors.append('Real dynamically inserted native rack child lost operation ancestry or tail order')
+        elif case == CHAMBER:
+            errors.extend(chamber_errors(row, ids, selection))
         elif 'childNative' in row:
             errors.append('Unexpected native firearm child evidence')
         actions = row['actions']

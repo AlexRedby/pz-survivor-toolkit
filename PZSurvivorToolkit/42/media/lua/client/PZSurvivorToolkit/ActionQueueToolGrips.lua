@@ -12,6 +12,12 @@ local Grips = {}
 local function laterChoice(episode, member, native, skip)
     local found, release = false, nil
     for _, action in ipairs(episode.queue.queue) do
+        -- A key press during a reload queues a separate action on the held
+        -- gun without an Equip row. Keep its grip, never adopt its outcome.
+        if episode.mode == 'firearm' and episode.target.body == 'ISReloadWeaponAction'
+            and action ~= skip and action.character == episode.actor and action.toolkitQueueOperation ~= episode.token
+            and (action.Type == 'ISRackFirearm' or action.Type == 'ISChamberRound')
+            and Preparation.referencesExactItem(action.gun, member.item) then return action.gun end
         if action ~= skip and action ~= member.action and action.toolkitQueueOperation ~= episode.token
             and native(action, episode) then
             if action.Type == 'ISEquipWeaponAction' then

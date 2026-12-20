@@ -3,12 +3,24 @@ local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
 function F.grouped(case)return case=='firearm-rack-eject-rack'end
+function F.chamber(case)return case=='firearm-reload-chamber'end
 function F.stopStage(case)return case:match('^firearm%-insert%-stop%-(%a+)')end
 function F.force(case)return case:match('%-force$')~=nil end
 function F.insert(case)return F.stopStage(case)~=nil or case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
 local function ammo(gun)
  return{count=gun:getCurrentAmmoCount(),roundChambered=gun:isRoundChambered(),spentRoundChambered=gun:isSpentRoundChambered(),
   spentRoundCount=gun:getSpentRoundCount(),containsClip=gun:isContainsClip(),jammed=gun:isJammed()}
+end
+local function seedReloading(player,level)
+ local perk=Perks.Reloading;local xp=player:getXp()
+ assert(xp:getPerkBoost(perk)==0 and xp:getMultiplier(perk)<=1,'chamber fixture requires unboosted Reloading XP')
+ xp:setXPToLevel(perk,level);player:setPerkLevelDebug(perk,level)
+ return xp:getXP(perk)
+end
+function F.chamberReward(s)
+ if not F.chamber(s.ids.case)then return end
+ local perk=Perks.Reloading
+ return{case=s.ids.case,level=s.player:getPerkLevel(perk),before=s.ids.reloadXP,after=s.player:getXp():getXP(perk)}
 end
 function F.snapshot(s)
  local p,ids=s.player,s.ids;local inv=p:getInventory()
@@ -49,7 +61,8 @@ function F.prepare(p,case,at,proof)
  end
  local revolver=case=='firearm-reload'or case=='firearm-unload'
  local held=case=='firearm-radial-insert'
- local gun=add('gunId',revolver and'Base.Revolver_Short'or'Base.Pistol',held and inv or bag:getItemContainer())
+ local gunType=F.chamber(case)and'Base.Shotgun'or revolver and'Base.Revolver_Short'or'Base.Pistol'
+ local gun=add('gunId',gunType,held and inv or bag:getItemContainer())
  local decoy=add('decoyId',gun:getFullType(),other:getItemContainer())
  for _,item in ipairs({gun,decoy})do
   item:setCurrentAmmoCount(0);item:setRoundChambered(false);item:setSpentRoundChambered(false);item:setSpentRoundCount(0);item:setContainsClip(false);item:setJammed(false)
@@ -64,6 +77,16 @@ function F.prepare(p,case,at,proof)
  elseif case=='firearm-reload'then
   assert(not gun:getMagazineType()and not gun:haveChamber(),'native reload control must be a non-chamber revolver')
   for i=1,2 do local bullet=add(nil,ids.ammoType,other:getItemContainer());ids.bulletIds[#ids.bulletIds+1]=bullet:getID()end
+ elseif F.chamber(case)then
+  assert(not gun:getMagazineType()and gun:haveChamber()and gun:isRackAfterShoot(),'native chamber reload requires an integral feed and a chamber')
+  ids.reloadLevel=5;ids.reloadXP=seedReloading(p,ids.reloadLevel);ids.tubeCapacity=gun:getMaxAmmo()
+  gun:setCurrentAmmoCount(ids.tubeCapacity-1)
+  -- The menu transfers only enough rounds to fill the tube. Keep the spare
+  -- loose round available in the root for the native chamber continuation.
+  for i=1,2 do
+   local shell=add(nil,ids.ammoType,inv);assert(shell:getCurrentUses()==1,'chamber fixture needs single-use native shells')
+   ids.bulletIds[i]=shell:getID()
+  end
  elseif case=='firearm-unload'then assert(not gun:getMagazineType()and not gun:haveChamber(),'native unload control must be a non-chamber revolver');gun:setCurrentAmmoCount(2)
  else error('unsupported firearm case')end
  if not held then add('primaryId','Base.Book',inv)else ids.primaryId=ids.gunId end
@@ -81,7 +104,12 @@ function F.prepare(p,case,at,proof)
 end
 function F.resolve(p,ids)
  local s={player=p,ids=ids};local row=F.snapshot(s)
- if row and Base.same(row,ids.baseline)then return s end
+ if row and Base.same(row,ids.baseline)then
+  if isClient()and F.chamber(ids.case)then
+   assert(seedReloading(p,ids.reloadLevel)==ids.reloadXP,'client and authority Reloading baseline differ')
+  end
+  return s
+ end
 end
 function F.verify(s)
  local row=F.snapshot(s);if not row then return end
@@ -110,7 +138,7 @@ function F.verify(s)
  local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
  expected.items={};local known={};local consumed={}
  if F.insert(ids.case)then consumed[ids.magazineId]=true end
- if ids.case=='firearm-reload'then for _,id in ipairs(ids.bulletIds)do consumed[id]=true end end
+ if ids.case=='firearm-reload'or F.chamber(ids.case)then for _,id in ipairs(ids.bulletIds)do consumed[id]=true end end
  for _,item in ipairs(ids.baseline.items)do
   known[item.id]=true
   if not consumed[item.id]then
@@ -122,6 +150,7 @@ function F.verify(s)
     if F.insert(ids.case)or ids.case=='firearm-rack'then a.count=2;a.roundChambered=true;a.containsClip=true
     elseif ids.case=='firearm-eject'or F.grouped(ids.case)then a.count=0;a.containsClip=false;a.roundChambered=false
     elseif ids.case=='firearm-reload'then a.count=2
+    elseif F.chamber(ids.case)then a.count=ids.tubeCapacity;a.roundChambered=true
     elseif ids.case=='firearm-unload'then a.count=0 end
    end
    expected.items[#expected.items+1]=copy

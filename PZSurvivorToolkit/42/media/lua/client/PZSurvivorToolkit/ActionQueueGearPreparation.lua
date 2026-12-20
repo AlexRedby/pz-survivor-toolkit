@@ -34,6 +34,7 @@ local function allowsTwoHands(episode, workTool)
     local mode = episode.mode
     return cleaning(episode) or mode == 'scythe' or mode == 'tree' or mode == 'ground'
         or mode == 'farming' or mode == 'vehiclePart' or workTool == true
+        or mode == 'firearm' and episode.target.twoHands == true
 end
 
 -- These producers may displace the opposite hand even on a primary-only equip.

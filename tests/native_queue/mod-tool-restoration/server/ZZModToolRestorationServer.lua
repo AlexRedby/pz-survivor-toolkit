@@ -115,7 +115,10 @@ Events.OnTick.Add(function()
     if not pending.loggedAt or getTimestampMs()-pending.loggedAt>3000 then pending.loggedAt=getTimestampMs();raw('VERIFY_WAIT',{case=state.ids.case,snapshot=F.snapshot(state)})end
     return
    end
-   raw('AUTHORITY',value);sendServerCommand(player,'ModToolRestorationTest','Verified',value);previous=state;state=nil;pending=nil;index=index+1
+   raw('AUTHORITY',value)
+   local firearmXP=require('QueueFirearmRestoration').chamberReward(state)
+   if firearmXP then raw('CHAMBER_XP',firearmXP)end
+   sendServerCommand(player,'ModToolRestorationTest','Verified',value);previous=state;state=nil;pending=nil;index=index+1
   end
  end)
  if not ok then fail(player,reason)end

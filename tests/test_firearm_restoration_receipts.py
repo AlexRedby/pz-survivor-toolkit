@@ -92,6 +92,41 @@ def grouped_sample(*, host=False):
     return ids, result, row
 
 
+def chamber_sample(*, host=False):
+    ids, _, row = sample()
+    ids.update(case=v.CHAMBER, gunType='Base.Shotgun', ammoType='Base.ShotgunShells',
+               reloadLevel=5, reloadXP=1000, tubeCapacity=5, bulletIds=[6, 7])
+    ids.pop('magazineId')
+    before = ids['baseline']; before['case'] = v.CHAMBER
+    before['items'][0].update(type=ids['gunType'], ammunition=dict(v.EMPTY, count=4))
+    before['items'][1]['type'] = ids['gunType']
+    before['items'].pop()
+    before['items'].extend(dict(id=ident, type=ids['ammoType'], container='root', favorite=True, condition=10)
+                           for ident in ids['bulletIds'])
+    after = copy.deepcopy(before); after['items'] = after['items'][:-2]
+    after['items'][0]['ammunition'].update(count=5, roundChambered=True)
+    after['items'][4]['amount'] = 0
+    result = dict(after, authority=True)
+    row.update(case=v.CHAMBER, after=after, authority=result,
+               producer='ISInventoryPaneContextMenu.createMenu/onLoadBulletsIntoFirearm', bodyType='ISReloadWeaponAction',
+               selectedMagazineId=False, menuSource='ActionQueueFirearmRestoration.lua', bodySource='ISReloadWeaponAction.lua',
+               chamberXP=dict(case=v.CHAMBER, level=5, before=1000, after=1001))
+    row['bodyNative'].update(type='ISReloadWeaponAction', nativeSource='ISReloadWeaponAction.lua')
+    row['childNative'].update(type='ISChamberRound', nativeSource='ISChamberRound.lua',
+                              tubeAtStart=5, chamberedAtStart=False, spareAtStart=7)
+    for action in (row['bodyNative'], row['childNative']):
+        for boundary in ('handsAtStart', 'handsAtFinish'):
+            action[boundary] = dict(primary=ids['gunId'], secondary=ids['gunId'], canonicalPrimary=True)
+    row['actions'] = [dict(type='ISReloadWeaponAction', itemId=1)]
+    row['diagnostics']['transfers'].pop(1)
+    if host:
+        started = dict(protocol=1, player=0, transaction=-21, kind='ISChamberRound',
+                       token='00000000-0000-0000-0000-000000000001', state='started')
+        row['childNative'].update(startedReceipt=started, terminalReceipt=dict(started, state='completed'))
+        row['returnGate']['childTerminal'] = 'completed'
+    return ids, result, row
+
+
 class FirearmRestorationReceipts(unittest.TestCase):
     def test_exact_native_combined_reload(self):
         ids, result, row = sample()
@@ -154,6 +189,27 @@ class FirearmRestorationReceipts(unittest.TestCase):
             self.assertEqual([], v.seed_errors(ids))
             self.assertEqual([], v.result_errors(ids, result, authority=True))
             self.assertEqual([], v.evidence_errors(row, ids, {'kind': 'mp' if host else 'sp'}))
+
+    def test_chamber_requires_paid_spare_round_and_exact_host_terminal_before_return(self):
+        for host in (False, True):
+            ids, result, row = chamber_sample(host=host)
+            self.assertEqual([], v.seed_errors(ids))
+            self.assertEqual([], v.result_errors(ids, result, authority=True))
+            self.assertEqual([], v.evidence_errors(row, ids, {'kind': 'mp' if host else 'sp'}))
+        for mutate in (
+                lambda row: row['bodyNative']['handsAtStart'].update(secondary=False),
+                lambda row: row['childNative']['handsAtFinish'].update(secondary=4),
+                lambda row: row['tailGate']['hands'].update(primary=1),
+                lambda row: row['tailGate']['hands'].update(secondary=1),
+                lambda row: row['childNative'].update(tubeAtStart=4),
+                lambda row: row['childNative'].update(spareAtStart=8),
+                lambda row: row['childNative']['terminalReceipt'].update(state='canceled'),
+                lambda row: row['childNative']['terminalReceipt'].update(transaction=22),
+                lambda row: row['returnGate'].update(childTerminal='started'),
+                lambda row: row['chamberXP'].update(after=1004)):
+            ids, _, row = chamber_sample(host=True)
+            mutate(row)
+            self.assertTrue(v.evidence_errors(row, ids, {'kind': 'mp'}))
 
     def test_grouped_exact_native_outputs_and_untouched_inventory(self):
         mutations = (

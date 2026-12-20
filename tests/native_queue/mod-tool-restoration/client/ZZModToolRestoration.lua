@@ -117,6 +117,8 @@ local function request(command)
  else
   if args.towelTerminal then F.module(args.case).acceptTerminal(authority,args.towelTerminal)end
   receipt=assert(F.verify(authority),'SP mod tool effects differ');raw('AUTHORITY',receipt)
+  local firearmXP=require('QueueFirearmRestoration').chamberReward(authority)
+  if firearmXP then raw('CHAMBER_XP',firearmXP)end
  end
 end
 Events.OnServerCommand.Add(function(module,command,args)

@@ -176,6 +176,181 @@ local function check(client,queueEnabled,integral,hostGrip)
         and gun:getCurrentAmmoCount()==(integral and 0 or 3),'ammunition must be paid exactly once')
 end
 
+-- Build 42.23 inserts a separate chambering action for a skilled reload
+-- with one loose round left. Exercise the stock producer and both children.
+local function chamberReload(client, editor, level, scenario)
+    local f,gun,_,primary,secondary,tail=fixture(client,true,editor)
+    local e,p,inventory,q=f.env,f.player,f.inventory,f.queue
+    e.require('TimedActions/ISChamberRound')
+    p.getPerkLevel=function(_,perk) return perk==e.Perks.Reloading and level or 0 end
+    p.GetVariable=function(_,key) assert(key=='ReloadSpeed');return 1 end
+    p.ClearVariable=function()end
+    gun.getMagazineType=function()end
+    local shotgun=scenario~='one-hand'
+    if shotgun then
+        gun.getFullType=function()return 'Base.Shotgun'end
+        gun.getAmmoType=function()return {getItemKey=function()return 'Base.ShotgunShells'end} end
+        gun.isTwoHandWeapon=function()return true end
+        gun.isRequiresEquippedBothHands=gun.isTwoHandWeapon
+        gun.getSwingAnim=function()return 'Rifle'end
+        gun.getWeaponReloadType=function()return 'shotgun'end
+    end
+    local capacity=shotgun and 5 or 1
+    gun.getMaxAmmo=function()return capacity end
+    gun:setCurrentAmmoCount(capacity-1)
+    gun.isRackAfterShoot=function()return true end
+    gun.needToBeClosedOnceReload=function()return false end
+    gun.getChamberRoundType=function()return 'Shotgun'end
+    gun.checkJam=function()end
+
+    local ammo=gun:getAmmoType():getItemKey()
+    local first,spare=f.tool(3871,ammo,inventory),f.tool(3872,ammo,inventory)
+    local debits,delayed=0,false
+    inventory.getItemCountRecurse=function(_,kind)
+        assert(kind==ammo)
+        return (first.container and 1 or 0)+((spare.container or delayed) and 1 or 0)
+    end
+    inventory.getSomeType=function(_,kind,n)
+        assert(kind==ammo and n==1 and first.container==inventory)
+        local items=f.list({first})
+        items.remove=function(self,item) assert(item==first and table.remove(self.values,1)==item) end
+        return items
+    end
+    inventory.getSomeTypeRecurse=inventory.getSomeType
+    inventory.containsWithModule=function(_,kind)return kind==ammo and spare.container==inventory end
+    inventory.RemoveOneOf=function(box,kind,recursive)
+        assert(box:containsWithModule(kind) and recursive and not first.container)
+        if scenario=='no-debit' then return end
+        delayed=scenario=='late-debit'
+        box:Remove(spare)
+        debits=debits+1
+        return spare
+    end
+    e.sendRemoveItemFromContainer=function(box,item)
+        assert(box==inventory and (item==first or item==spare) and not item.container)
+    end
+
+    if scenario=='foreign' then
+        local native=e.ISChamberRound.chamberRound
+        e.ISChamberRound.chamberRound=function(self) return native(self) end
+    end
+    local menu=e.ISInventoryPaneContextMenu
+    menu.onLoadBulletsIntoFirearm(p,gun)
+    if scenario~='manual-rack' then menu.readItem(tail,0) end
+    local body,child,waiting,manual
+    for _=1,30 do
+        local row=q.current
+        if not row then break end
+        if row==manual then
+            assert(child and not waiting and gun:isRoundChambered() and debits==1 and q.queue[2].item==tail)
+            assert(gun.container==inventory and p.primary==gun and p.secondary==gun,
+                'automatic return took the shotgun away before the separate rack key action')
+            return
+        end
+        if row.Type=='ISQueueActionsAction' then
+            row:waitToStart()
+            if waiting then
+                assert(row:waitToStart() and p.primary==gun and gun.container==inventory,
+                    'parent completion released the firearm before its child receipt')
+                f.acknowledge(child,'completed')
+                if delayed then
+                    assert(row:waitToStart() and p.primary==gun and gun:isRoundChambered(),
+                        'the child receipt released the firearm before the loose round debit')
+                    delayed=false
+                end
+                waiting=false
+            end
+            assert(not row:waitToStart(),'settled reload blocked the independent reader')
+        end
+        f.start(row)
+        if client and row.Type=='ISInventoryTransferAction' then f.deliver(row) end
+        if client and row.Type=='ISEquipWeaponAction' then assert(row:complete());f.acknowledge(row,'completed') end
+        if row.Type=='ISReloadWeaponAction' then
+            assert(not body and row.gun==gun and p.primary==gun and (p.secondary==gun)==shotgun)
+            body=row
+            e.PZSurvivorToolkit.ActionQueueLifecycle.started(row)
+            if client then
+                row.toolkitNativeTransaction,row.toolkitNativeKind=71,row.Type
+                f.acknowledge(row,'started')
+                inventory:Remove(first);gun:setCurrentAmmoCount(capacity)
+                f.acknowledge(row,'completed')
+            else
+                row:animEvent('loadFinished',nil)
+            end
+        elseif row.Type=='ISChamberRound' or row.Type=='ISRackFirearm' then
+            assert(body and not child and row.gun==gun and row.toolkitQueueOperation==body.toolkitQueueOperation
+                and row.Type==(level>=5 and 'ISChamberRound' or 'ISRackFirearm')
+                and gun:getCurrentAmmoCount()==capacity and not gun:isRoundChambered() and not first.container)
+            child=row
+            if client then
+                row.toolkitNativeTransaction,row.toolkitNativeKind=72,row.Type
+                f.acknowledge(row,'started')
+            end
+            if scenario=='manual-rack' then
+                e.log=function()end
+                p.getVariableBoolean=function(_,key)assert(key=='isLoading');return false end
+                e.ISReloadWeaponAction.OnPressRackButton(p,gun,false)
+                manual=q.queue[#q.queue]
+                assert(manual.Type=='ISRackFirearm' and manual.gun==gun and manual.toolkitQueueOperation~=body.toolkitQueueOperation)
+                menu.readItem(tail,0)
+            end
+            if level<5 then
+                if client then row:rackBullet()
+                else row:animEvent('rackBullet',nil);row:animEvent('rackingFinished',nil) end
+            elseif scenario~='stop-before' then
+                -- SP can pay during update and reach complete later. Host
+                -- delivers the same effect separately from the terminal.
+                if client then assert(row:complete()) else row:chamberRound() end
+            end
+            if scenario=='stop-before' or scenario=='stop-after' then
+                p.isRunning=function()return true end
+                f.phase(row,'stop');f.remove(row)
+                if client then f.acknowledge(row,'canceled') end
+                q:tick()
+                local paid=scenario=='stop-after'
+                assert(not q.current and #q.queue==0 and not p.readItem and gun.container==inventory and p.primary==gun
+                    and gun:getCurrentAmmoCount()==capacity and gun:isRoundChambered()==paid and not first.container
+                    and (spare.container==nil)==paid and debits==(paid and 1 or 0),
+                    'stopping the chamber child replayed work, changed a debit or restored the firearm')
+                return
+            end
+            waiting=client
+        elseif row.Type=='ISQueueActionsAction' then row:update() end
+        if client and row.Type=='ISReadABook' then assert(row:complete()) end
+        f.dispatch(row,'perform')
+    end
+    assert(not manual,'the separate rack command disappeared from the queue')
+    assert(body and child and not waiting and not q.current and p.readItem==tail and p.readCount==1)
+    if scenario=='no-debit' then
+        assert(gun.container==inventory and p.primary==gun and not gun:isRoundChambered()
+            and gun:getCurrentAmmoCount()==capacity and spare.container==inventory and debits==0,
+            'an ineffective native completion earned a return')
+        return
+    end
+    assert(not first.container and gun:isRoundChambered() and gun:getCurrentAmmoCount()==(level>=5 and capacity or capacity-1)
+        and debits==(level>=5 and 1 or 0) and (spare.container==nil)==(level>=5),
+        'the stock chamber and rack paths must keep their distinct ammo costs')
+    if scenario=='foreign' then
+        assert(gun.container==inventory and p.primary==gun,'foreign chamber helper earned a return')
+        return
+    end
+    assert(gun.container==f.source and p.primary==primary and p.secondary==secondary,
+        'the verified reload child did not return the firearm and restore the original hands')
+end
+
+chamberReload(false,true,5,'foreign')
+chamberReload(false,true,5,'no-debit')
+chamberReload(true,true,5,'late-debit')
+for _,client in ipairs({false,true})do
+    chamberReload(client,true,4)
+    chamberReload(client,true,5)
+    chamberReload(client,true,5,'one-hand')
+    chamberReload(client,true,5,'manual-rack')
+    chamberReload(client,false,5)
+    chamberReload(client,true,5,'stop-before')
+    chamberReload(client,false,5,'stop-after')
+end
+
 local function rackResultIdentity(client)
     local f,gun=fixture(client,true,true)
     local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue

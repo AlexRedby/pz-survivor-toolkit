@@ -4,6 +4,7 @@ require 'TimedActions/ISEjectMagazine'
 require 'TimedActions/ISInsertMagazine'
 require 'TimedActions/ISRackFirearm'
 require 'TimedActions/ISReloadWeaponAction'
+require 'TimedActions/ISChamberRound'
 require 'TimedActions/ISUnloadBulletsFromFirearm'
 
 local Toolkit = PZSurvivorToolkit
@@ -32,8 +33,8 @@ local function preparation(action, target)
     if kind=='ISInventoryTransferAction' then
         if not carriedPickup(action,target) then return end
         if same(item,target.weapon) or same(item,target.magazine) or item:getFullType()==target.looseAmmo then return 'gear' end
-    elseif kind=='ISEquipWeaponAction' and action.primary and not action.twoHands and not action.fromHotbar
-        and not action.alwaysTurnOn and same(item,target.weapon) then return 'gear' end
+    elseif kind=='ISEquipWeaponAction' and action.primary and not action.fromHotbar and not action.alwaysTurnOn
+        and same(item,target.weapon) and (action.twoHands==true)==(target.twoHands==true) then return 'gear' end
 end
 
 local function matchesBody(action, target)
@@ -51,6 +52,8 @@ local function observeStarted(_, target)
         if not magazine or gun:isContainsClip() then return end
         snapshot.magazineRounds=magazine:getCurrentAmmoCount()
         snapshot.chambered=gun:isRoundChambered()
+    elseif target.body=='ISReloadWeaponAction' and not gun:isRoundChambered() then
+        snapshot.loose=target.inventory:getItemCountRecurse(target.looseAmmo)
     end
     return snapshot
 end
@@ -67,16 +70,19 @@ local function paid(_, target, snapshot)
     elseif target.body=='ISUnloadBulletsFromFirearm' then
         return count==0
     elseif target.body=='ISReloadWeaponAction' then
+        if target.childType=='ISChamberRound' then
+            -- The parent fills the gun and the child takes a separate loose
+            -- round. Host can deliver either inventory change after Done.
+            local chambered=gun:isRoundChambered()
+            local paid=chambered and snapshot.loose and snapshot.loose>0
+                and count>=snapshot.rounds and count<=gun:getMaxAmmo()
+                and target.inventory:getItemCountRecurse(target.looseAmmo)+count+1==snapshot.loose+snapshot.rounds
+            return paid,not isClient()
+        end
         return count>=0 and count<=gun:getMaxAmmo() and count+(gun:isRoundChambered() and 1 or 0)>=snapshot.rounds
     end
     -- A rack may simply close the bolt or fail its native unjam roll.
     return target.body=='ISRackFirearm'
-end
-
-local function acceptsChild(target, action)
-    if (target.body~='ISInsertMagazine' and target.body~='ISReloadWeaponAction')
-        or action.Type~='ISRackFirearm' or not same(action.gun,target.weapon) then return false end
-    return Toolkit.ActionQueuePolicy.matchesNative(action)
 end
 
 local function pinnedMod(filename, mod, hash)
@@ -103,6 +109,50 @@ local function reviewedCallback(class, body, key)
         and pinnedMod('ST_Reloading_Override.lua','STEXPERIENCE_B42',2016962915)
 end
 
+-- Only a native reload can insert this child. The keyboard command uses
+-- the same class and is deliberately outside this restoration contract.
+local chamberMethods={'new','isValid','start','update','stop','perform','complete','serverStart','getDuration','chamberRound'}
+local inherited={'isValidStart','waitToStart','begin','serverStop','animEvent','forceComplete','forceStop','forceCancel'}
+local function chamberCheck()
+    local class,reload,base=ISChamberRound,ISReloadWeaponAction,ISBaseTimedAction
+    if not class or class.Type~='ISChamberRound' or not Proof.matches(actionsPath..'ISChamberRound.lua',2924007756,nil,true)
+        or not reviewedCallback(reload,'ISReloadWeaponAction','loadAmmo')
+        or not Proof.closure(reload.setReloadSpeed,'ISReloadWeaponAction.lua') then return end
+    for _,key in ipairs(chamberMethods) do
+        if not Proof.closure(class[key],'ISChamberRound.lua') then return end
+    end
+    local watch=Proof.captureBindings({
+        {owner=_G,keys={'ISChamberRound','ISReloadWeaponAction','ISBaseTimedAction'}},
+        {owner=base,keys=inherited},
+        {owner=class,keys=chamberMethods},
+        {owner=reload,keys={'loadAmmo','setReloadSpeed'}},
+    })
+    if not watch then return end
+    return function(target,action)
+        if not watch() or class.Type~='ISChamberRound' or getmetatable(action)~=class
+            or action.character~=target.actor or not target.looseAmmo or action.ammoKey~=target.looseAmmo
+            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc or action.onFailFunc
+            or action.additionalTest or action.retriggerLastAction then return false end
+        for _,key in ipairs(chamberMethods) do
+            if action[key]~=class[key] then return false end
+        end
+        for _,key in ipairs(inherited) do
+            if action[key]~=base[key] then return false end
+        end
+        return true
+    end
+end
+
+local function childMatcher(body)
+    local chamber=body=='ISReloadWeaponAction' and chamberCheck()
+    return function(target, action)
+        if not same(action.gun,target.weapon) or target.childType and target.childType~=action.Type then return false end
+        if action.Type=='ISChamberRound' then return chamber and chamber(target,action) end
+        return (body=='ISInsertMagazine' or body=='ISReloadWeaponAction') and action.Type=='ISRackFirearm'
+            and Toolkit.ActionQueuePolicy.matchesNative(action)
+    end
+end
+
 local function bind(menu, profile, role)
     local name,body=profile[1],profile[2]
     local class,callback=_G[body],menu[name]
@@ -121,7 +171,7 @@ local function bind(menu, profile, role)
     if not watch then return end
     local binding={class=class,body=body,callback=callback,methods=methods,
         preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,
-        acceptsChild=acceptsChild}
+        acceptsChild=childMatcher(body)}
     local function wrapper(actor, gun, magazine)
         local scrap=Toolkit.ActionQueueWorldScrap
         local inventory=actor and actor:getInventory()
@@ -132,7 +182,13 @@ local function bind(menu, profile, role)
             or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(actor,gun,magazine) end
         local target={object=gun,weapon=ref(gun),inventory=inventory,actor=actor,body=body}
         if magazine then target.magazine=ref(magazine) end
-        if body=='ISReloadWeaponAction' then target.looseAmmo=gun:getAmmoType():getItemKey() end
+        if body=='ISReloadWeaponAction' then
+            target.looseAmmo=gun:getAmmoType():getItemKey()
+            -- The menu asks for primary only. The native constructor forces
+            -- both hands for integral weapons such as the JS-2000.
+            target.twoHands=gun:isRequiresEquippedBothHands() and not gun:getMagazineType()
+                and gun:haveChamber() and gun:isRackAfterShoot()
+        end
         return scrap.firearm(callback,actor,target,binding,actor,gun,magazine)
     end
     binding.resume=function(target)
