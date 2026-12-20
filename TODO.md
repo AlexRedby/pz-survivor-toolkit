@@ -2,7 +2,7 @@
 
 ## Host driving diagnosis
 
-- [ ] Provide a controlled traffic setting in disposable Host worlds if supported. Bind it to the saved start, keep natural zombie loading and verify the SportsCar, traffic setting and reports in an isolated Host before comparing performance.
+- [ ] Verify tick-aligned character and wheel contacts, automatic braking and forward chunk checks for the owned Host SportsCar. Compare the same sustained segments of the controlled world with the first capture. Preserve natural physics and record missing signals without retrying a drive for speed.
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
 - [ ] Before enabling animal animation preparation outside diagnostics, test a real same-JVM Host rejoin, late overrides and Lua reload. Verify startup cost and natural driving benefit without altering action groups or server authority.
 - [ ] Before batching map additions, trace SyncIsoObject and AddItemToMapPacket order, object indices and cell contents for hair dye near the Muldraugh salon. Check whether the missing sync affects state. Only revisit RBTrashed for a matched burst in a slow frame. Preserve intermediate collision, visibility, navigation, lighting, callbacks and loot order.

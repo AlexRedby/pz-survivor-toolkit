@@ -192,6 +192,67 @@ class HostDrivingTests(unittest.TestCase):
         self.assertFalse(result['primary_available'])
         self.assertEqual(result['windows'][-1]['swaps']['intervals'], 70)
 
+    def test_late_acceleration_and_mid_sector_dips_do_not_discard_later_sectors(self):
+        from queue_checks.adapters import host_motion
+        ticks = [dict(channel='tick', phase='2', y=1000-i*10, wall_ms=1000+i*10,
+                      speed_kmh=47 if i <= 5 else 70, start_ns=i*10_000_000, end_ns=(i+1)*10_000_000)
+                 for i in range(31)]
+        # One 140 ms stall runs from before 100 tiles to just before 250 tiles.
+        times = [0, 10, 60, 100, 240, 260, 310]
+        swaps = [dict(channel='swap', phase='2', start_ns=a*1_000_000, end_ns=b*1_000_000)
+                 for a, b in zip(times, times[1:])]
+
+        def measure(trace=''):
+            return host_motion.windows(ticks + swaps, trace, '7', '0', 1000)
+
+        data = measure()
+        self.assertFalse(data['primary_available'])
+        sectors = data['sectors']
+        self.assertEqual([s['from_tiles'] for s in sectors if s['steady']], [100, 150, 200, 250])
+        self.assertEqual([s['long_overlap_ns']//1_000_000 for s in sectors], [10, 50, 50, 30, 0])
+        self.assertIsNone(sectors[1]['swaps'])
+        self.assertEqual(sectors[1]['long_overlap_fraction'], 1)
+        ticks[17]['speed_kmh'] = 59.99
+        self.assertEqual([s['from_tiles'] for s in measure()['sectors'] if s['steady']], [100, 200, 250])
+        ticks[17]['speed_kmh'] = -70
+        self.assertFalse(measure()['sectors'][2]['steady'])
+        trace = ('[VEHICLE_SYNC] t=1210 side=client event=owner vehicle=8 local=0 driver=-1 '
+                 'owner=-1 auth=Server pos=10,790,0 nextOwner=0 nextAuth=LocalCollide\n')
+        self.assertEqual([s['from_tiles'] for s in measure(trace)['sectors'] if s['steady']], [100])
+
+    def test_only_match_common_sustained_sectors_of_verified_saved_drives(self):
+        import compare_host_drives as matching
+        import json
+        self.record_route(partial=True)
+        data = self.verify()
+        self.assertEqual(data['issues'], [])
+        data.update(status='captured')
+        data['evidence']['start'] = dict(token='same-world')
+        self.selection['options']['world_template'] = 'seed'
+        report = dict(selection=self.selection, functional=data, status='needs-review',
+                      execution=dict(status='completed'), runtime=dict(status='clean'),
+                      provenance=dict(verified=True), window_size=dict(observed=dict(client1=[1600, 900])))
+        path = self.root / 'report.json'
+
+        def read():
+            path.write_text(json.dumps(report))
+            return matching.capture(self.root)
+
+        first = read()
+        parts = data['evidence']['motion']['sectors']
+        parts[0]['steady'] = False
+        parts[1]['mean_kmh'] -= 6
+        parts[-1]['long_overlap_fraction'] = 1
+        result = matching.compare(first, read())
+        self.assertEqual(result['skipped_from_tiles'], [50, 100])
+        self.assertEqual(result['matched'][-1]['b']['long_time_fraction'], 1)
+        data['evidence']['start']['token'] = 'other-world'
+        with self.assertRaisesRegex(ValueError, 'Saved start'):
+            matching.compare(first, read())
+        report['provenance']['verified'] = False
+        with self.assertRaisesRegex(ValueError, 'verified'):
+            read()
+
     def test_traffic_profile_is_explicit_and_must_match_seed(self):
         for invalid in (False, None, 'off'):
             with self.assertRaisesRegex(ValueError, 'driving_traffic'):
