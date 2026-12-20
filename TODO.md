@@ -7,9 +7,9 @@
 
 ## Java Patches compatibility on Build 42.23
 
-- [ ] Confirm the disabled item and recipe readers against the installed game. Verify fields, callbacks, no-write behavior and fallback before restoring the reviewed class checks. Test the corresponding tags and highlight decisions.
+- [ ] Confirm the disabled recipe readers against the installed game. Verify callbacks, read-only behavior, fallback and affected recipe tags before restoring the exact class checks.
 - [ ] Review exact ownership of Java-created food, jar lids and drainable replacements before admitting their results again. Check real recipe and replacement callbacks and selected SP and menu Host outcomes without inventing outputs or replaying effects.
-- [ ] Compare the native alarm, cooldown and interrupted pickup paths with their contracts. Keep unrelated updates, cleanup and native rejection rules intact. Confirm stock fallback and matching supported behavior, then recheck versions and changelog for each finished group.
+- [ ] Compare the native alarm and interrupted pickup paths with their contracts. Keep unrelated updates, cleanup and native rejection rules intact. Confirm stock fallback and matching supported behavior, then recheck versions and changelog for each finished group.
 
 ## Build 42.23 compatibility
 

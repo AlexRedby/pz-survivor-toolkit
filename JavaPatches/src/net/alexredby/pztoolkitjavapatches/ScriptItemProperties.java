@@ -7,7 +7,7 @@ import zombie.scripting.objects.Item;
 /** Read native item-script properties without creating an inventory item. */
 public final class ScriptItemProperties {
     static final boolean SUPPORTED = BytecodeSupport.supports("zombie/scripting/objects/Item.class",
-        "92f0b1dc3c96c97e6ce709542edbd9f5969b663934fb0c124014de53c37c3ab5");
+        "f56f498a13621da78e7ab7f0430373acb9520c1d78f3a729b39ed0b72a0a4eb3");
     private static final Field BANDAGE_POWER = floatField("bandagePower");
     private static final Field ALCOHOL_POWER = floatField("alcoholPower");
 

@@ -12,7 +12,7 @@ object MedicineCooldown {
     internal val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/characters/IsoGameCharacter.class",
-            "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
+            "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
         )
 
     private val timerField: Field? =

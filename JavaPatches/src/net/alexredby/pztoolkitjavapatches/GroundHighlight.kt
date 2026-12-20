@@ -10,27 +10,27 @@ object GroundHighlight {
     internal val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/iso/IsoObject.class",
-            "7a99d06875c19ff132940d7192b414496537076e83474db0abc0cb38de6be70a",
+            "1a2092b2290a4ef8b85506a6d56fe80ebb6625b56ce3966274a924b77c18eb26",
         ) &&
             BytecodeSupport.supports(
                 "zombie/iso/objects/IsoWorldInventoryObject.class",
-                "1019fd27cfce76d84a8db499a71568429e87e95de504e041a202e0ba9c01ee0b",
+                "12edc00703293816a009ca8fc049d4ff01f6238da5624274686f5127e884d31c",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoGridSquare.class",
-                "b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5",
+                "18df2aee0b4ddadc394acd6ff2e6ed036210d1c671531312282c1b0154fa2ad7",
             ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoCell.class",
-                "6c261778f1fac0c660ba8b6167b9bf5d318e8bd126378e3c1b3667c9469910ab",
+                "46d715e0ae656a2d5f7f6e36fadf8d3a538a9dc57c2555c534e66b7e17256a0f",
             ) &&
             BytecodeSupport.supports(
                 "zombie/inventory/InventoryItem.class",
-                "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
+                "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
             ) &&
             BytecodeSupport.supports(
                 "zombie/scripting/objects/Item.class",
-                "92f0b1dc3c96c97e6ce709542edbd9f5969b663934fb0c124014de53c37c3ab5",
+                "f56f498a13621da78e7ab7f0430373acb9520c1d78f3a729b39ed0b72a0a4eb3",
             ) &&
             BytecodeSupport.supports(
                 "zombie/core/textures/ColorInfo.class",

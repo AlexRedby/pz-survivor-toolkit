@@ -11,7 +11,7 @@ import zombie.inventory.types.InventoryContainer;
 /** Read native laundry stains without getVisual's lazy allocation and randomization. */
 public final class ItemLaundryProperties {
     static final boolean SUPPORTED = BytecodeSupport.supports("zombie/inventory/InventoryItem.class",
-        "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d")
+        "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5")
         && BytecodeSupport.supports("zombie/core/skinnedmodel/visual/ItemVisual.class",
         "eeea202e9991aa5f67bd8c1ee53115a3ade92631faed7160c1b445ca8cf2dca9")
         && BytecodeSupport.supports("zombie/characterTextures/BloodClothingType.class",

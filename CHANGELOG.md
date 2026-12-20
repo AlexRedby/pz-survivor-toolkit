@@ -2621,6 +2621,11 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.51
+
+- Restored item tags that use script properties, stain detection for clothing and bags, and the lemongrass cooldown indicator on Build 42.23.
+- Restored native visibility and highlight checks for items on the ground, including Survivor Wishlist highlights.
+
 ### 0.2.50
 
 - Fixed tools dropping to floor level on Host when Neat Crafting returns them to their original position on Build 42.23.
