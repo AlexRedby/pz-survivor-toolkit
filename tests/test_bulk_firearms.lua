@@ -1,5 +1,11 @@
 -- Selection, native queues and pre-start safety; actual MP mutations run in the native fixture.
-require = function() end
+local client = false
+isClient = function() return client end
+require = function(name)
+    if name == 'PZSurvivorToolkit/ActionQueueToolPreparation' then
+        return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua')
+    end
+end
 local fill, player, queued = nil, nil, {}
 local nativeCalls = {gun = 0, magazine = 0, part = 0}
 local unloadEnabled, attachmentsEnabled, dead = true, true, false
@@ -31,10 +37,11 @@ player = {getInventory = function() return root end, isDead = function() return 
 local function item(id, kind, container)
     local value = {id = id, kind = kind, container = container or root, ammo = 3, parts = {}}
     function value:getID() return self.id end
+    function value:getFullType() return self.fullType or ('Base.' .. self.kind) end
     function value:getContainer() return self.container end
     function value:isFavorite() return self.favorite == true end
     function value:getCurrentAmmoCount() return self.ammo end
-    function value:getAmmoType() return not self.noAmmoType and 'Base.Bullets9mm' or nil end
+    function value:getAmmoType() return not self.noAmmoType and (self.ammoType or 'Base.Bullets9mm') or nil end
     function value:getMaxAmmo() return self.kind == 'other' and 0 or 10 end
     function value:getMagazineType() return self.magazineType end
     function value:getDisplayName() return self.kind .. self.id end
@@ -71,7 +78,7 @@ end
 ISTimedActionQueue = {add = function(action) queued[#queued + 1] = action end}
 ISEquipWeaponAction = {new = function(_, p, value, time, primary, twoHands)
     assert(p == player and primary and not twoHands)
-    return {Type = 'ISEquipWeaponAction', item = value, maxTime = time,
+    return {Type = 'ISEquipWeaponAction', character = p, item = value, maxTime = time,
         start = function(self) self.nativeStarted = true end, forceStop = function(self) self.stopped = true end,
         isValid = function(self)
             local resolved = root:getItemById(self.item:getID())
@@ -82,11 +89,11 @@ end}
 ISUnequipAction = {new = function(_, _, value) return {Type = 'ISUnequipAction', item = value} end}
 ISUnloadBulletsFromFirearm = {new = function(_, p, value)
     assert(p == player)
-    return {Type = 'ISUnloadBulletsFromFirearm', gun = value, isValid = function() return true end}
+    return {Type = 'ISUnloadBulletsFromFirearm', character = p, gun = value, isValid = function() return true end}
 end}
 ISUnloadBulletsFromMagazine = {new = function(_, p, value)
     assert(p == player)
-    return {Type = 'ISUnloadBulletsFromMagazine', magazine = value, isValid = function() return true end}
+    return {Type = 'ISUnloadBulletsFromMagazine', character = p, magazine = value, isValid = function() return true end}
 end}
 ISRemoveWeaponUpgrade = {new = function(_, p, weapon, kind)
     assert(p == player)
@@ -172,13 +179,45 @@ end
 a.ammo, player.primary = 3, nil
 assert(not equips[2]:isValidStart() and not unloads[2]:isValidStart(), 'missing transferred instance fails closed')
 local bReplacement = item(2, 'gun');root.items[2] = bReplacement
-assert(equips[2]:isValidStart());equips[2]:start();player.primary = bReplacement
+local function rejectedReplacement(reason)
+    assert(not equips[2]:isValidStart() and not unloads[2]:isValidStart(), reason)
+end
+rejectedReplacement('SP must retain the selected object')
+client = true
+bReplacement.fullType = 'Base.OtherGun'
+rejectedReplacement('same ID cannot authorize a different weapon on Host')
+-- The first native equip can start without the normal admission callback.
+equips[2]:start()
+assert(equips[2].stopped and not equips[2].nativeStarted, 'first equip must stop before using the wrong gun')
+equips[2].stopped, bReplacement.fullType, bReplacement.ammoType = nil, nil, 'Base.OtherAmmo'
+rejectedReplacement('the selected ammunition type changed')
+bReplacement.ammoType, bReplacement.container = nil, bag
+rejectedReplacement('a stale root lookup cannot authorize a bag item')
+bReplacement.container = root
+equips[2].character, unloads[2].character = {}, {}
+rejectedReplacement('the actor changed')
+equips[2].character, unloads[2].character = player, player
+local inventory = player.getInventory
+local newRoot = {getItemById = function() return bReplacement end}
+player.getInventory = function() return newRoot end
+bReplacement.container = newRoot
+rejectedReplacement('the inventory changed')
+player.getInventory, bReplacement.container = inventory, root
+assert(equips[2]:isValidStart() and equips[2].item == bReplacement)
+-- Native validation and the first animation callback can see different replicas.
+bReplacement = item(2, 'gun');root.items[2] = bReplacement
+equips[2]:start();player.primary = bReplacement
+assert(equips[2].nativeStarted and equips[2].item == bReplacement, 'Host must equip the live replacement')
 bReplacement.ammo = 0
 assert(unloads[2]:isValidStart() and unloads[2].gun == bReplacement, 'empty MP replacement must still resolve by ID')
 for _, flag in ipairs({'favorite', 'worn'}) do
     bReplacement[flag] = true;assert(not unloads[2]:isValidStart());bReplacement[flag] = nil
 end
 player.primary = nil
+root.items[3] = item(3, 'magazine')
+root.items[3].fullType = 'Base.OtherMagazine'
+assert(not unloads[3]:isValidStart(), 'same ID cannot authorize another magazine')
+client = false
 magazine.container, root.items[3] = root, magazine
 assert(unloads[3]:isValidStart())
 player.secondary = magazine;assert(not unloads[3]:isValidStart());player.secondary = nil

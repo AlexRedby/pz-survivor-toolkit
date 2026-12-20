@@ -8,6 +8,7 @@ require "TimedActions/ISRemoveWeaponUpgrade"
 
 local Toolkit = PZSurvivorToolkit
 local Actions = Toolkit.BulkActions
+local Preparation = require "PZSurvivorToolkit/ActionQueueToolPreparation"
 local Bulk = {}
 Toolkit.BulkFirearms = Bulk
 
@@ -156,23 +157,34 @@ local function nativeQueue(player, moved, decorate, callback, ...)
     if not ok then error(result) end
 end
 
-local function safeStart(player, item, ownEquip)
-    if not item or not item:getContainer() or item:isFavorite() or player:isEquippedClothing(item) then
-        return false
+-- A pickup on Host can replace the selected replica. Native equip resolves
+-- by ID alone, so check both its input and the actual member of this root.
+local function selection(player,item,kind)
+    local inventory,saved,ammo = player:getInventory(),Preparation.reference(item),item:getAmmoType()
+    return function(action,input,ownEquip)
+        if action.character ~= player or player:getInventory() ~= inventory
+            or not Preparation.matches(input,saved) then return end
+        local current = Preparation.inRoot(inventory,saved)
+        if not current or current:getAmmoType() ~= ammo or unloadTargetKind(current) ~= kind
+            or current:isFavorite() or player:isEquippedClothing(current) then return end
+        if not ownEquip and (player:getPrimaryHandItem() == current or player:getSecondaryHandItem() == current) then return end
+        return current
     end
-    return ownEquip or (player:getPrimaryHandItem() ~= item and player:getSecondaryHandItem() ~= item)
 end
 
-local function guardEquip(action,player,guard)
+local function guardEquip(action,resolve,guard)
     guard.preparation = action
     local start = action.start
     local primary,twoHands = action.primary,action.twoHands
     local function valid(self)
-        return self:isValid() and Actions.safeItem(player,self.item)
+        local current = resolve(self,self.item)
+        return current ~= nil and self:isValid() and self.item == current
     end
     local function begin(self)
         -- The first action in a native queue skips isValidStart.
-        if not Actions.safeItem(player,self.item) then self:forceStop(); return end
+        local current = resolve(self,self.item)
+        if not current then self:forceStop(); return end
+        self.item = current
         guard.equipping = true
         return start(self)
     end
@@ -191,21 +203,20 @@ local function guardEquip(action,player,guard)
 end
 
 local function unloadDecorator(player,entry,item)
-    local id,guard = item:getID(),{}
+    local id,guard,kind = item:getID(),{},entry.kind
+    local resolve = selection(player,item,kind)
+    local field = kind == "gun" and "gun" or "magazine"
     local checkEquip
     return function(action)
         if action.Type == "ISEquipWeaponAction" and action.item:getID() == id then
-            checkEquip = guardEquip(action,player,guard)
+            checkEquip = guardEquip(action,resolve,guard)
         elseif action.Type == "ISUnloadBulletsFromFirearm" or action.Type == "ISUnloadBulletsFromMagazine" then
             action.toolkitIndependentBulk = true
             -- Check before starting only: MP sends ammo changes before client completion.
             action.isValidStart = function(self)
-                local current = player:getInventory():getItemById(id)
-                if not safeStart(player,current,guard.equipping) then return false end
-                local kind = unloadTargetKind(current)
-                local count = current:getCurrentAmmoCount()
-                if not kind or kind ~= entry.kind or not (count >= 0) then return false end
-                if kind == "gun" then self.gun = current else self.magazine = current end
+                local current = resolve(self,self[field],guard.equipping)
+                if not current or entry.kind ~= kind or not (current:getCurrentAmmoCount() >= 0) then return false end
+                self[field] = current
                 return self:isValid()
             end
             guard[receiptKey] = receiptFor(action,action.isValidStart,player,item,id,entry,guard,checkEquip)

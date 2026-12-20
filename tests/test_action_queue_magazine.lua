@@ -48,7 +48,7 @@ local function setup(changed,observePlainReads,withFirearm)
    local leaf=name:match('/([^/]+)$')
    if leaf=='SourceProof'or leaf=='ActionQueueEditModel'or leaf=='ActionQueueEditAdapters'
     or leaf=='ActionQueueFirearms'or leaf=='ActionQueueMagazine'or leaf=='ActionQueueWring'
-    or leaf=='BulkActions'or leaf=='BulkFirearms'then
+    or leaf=='ActionQueueToolPreparation'or leaf=='BulkActions'or leaf=='BulkFirearms'then
     if not modules[name]then modules[name]=f.project(leaf)or PZSurvivorToolkit[leaf]or true end
     return modules[name]
    end

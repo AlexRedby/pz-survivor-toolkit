@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.201
+
+- Bulk unloading now checks the selected weapon or magazine and ammunition type before starting. On Host, a pickup can still replace the local copy of the same item.
+
 ### 0.2.200
 
 - Fixed a queue edit that could leave a gun queued for pickup and equip after cancelling only its bulk unload. The queue also protects the order of conflicting hand changes, ammunition use and carried transfers.
