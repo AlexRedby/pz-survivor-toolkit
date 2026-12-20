@@ -25,7 +25,9 @@ public final class HostDriveLighting {
     private static final int CAPACITY = 50_000, EVENTS_PER_ROW = 16_384;
     private static final long EVENTS_PER_RUN = 8_000_000L, OBSERVER_BUDGET_NS = 2_000_000_000L;
     private static final int VISIBLE = 0, CLASS_INPUT = 1, CLASS_RESULT = 2, FLOOR = 3, DRAW = 4;
-    private static final String[] STREAMS = {"visible", "class_objects", "class_result", "floor_call", "floor_tile"};
+    private static final int RGBA = 5, VERTICES = 6, SEAMS = 7;
+    private static final String[] STREAMS = {"visible", "class_objects", "class_result", "floor_call", "floor_tile",
+        "floor_rgba", "floor_vertices", "seam_vertices"};
     private static final long SEED_A = 0xcbf29ce484222325L, SEED_B = 0x9e3779b97f4a7c15L;
     private static Thread owner;
     private static Path file;
@@ -36,7 +38,7 @@ public final class HostDriveLighting {
     private static long[] loadedFrame, observerNs;
     private static int used, active = -1, rowEvents;
     private static long allEvents, observerTotal, limitedRows, errors, eligible, orphaned;
-    private static long visibleHooks, classHooks, floorHooks, drawHooks;
+    private static long visibleHooks, classHooks, floorHooks, drawHooks, vertexHooks, seamHooks;
     private static boolean stopped;
 
     static void begin(Path cache, boolean server) {
@@ -62,7 +64,7 @@ public final class HostDriveLighting {
         bottom = new int[CAPACITY]; top = new int[CAPACITY]; flags = new int[CAPACITY];
         loadedFrame = new long[CAPACITY]; observerNs = new long[CAPACITY];
         used = 0; active = -1; allEvents = observerTotal = limitedRows = errors = eligible = orphaned = 0;
-        visibleHooks = classHooks = floorHooks = drawHooks = 0; stopped = false;
+        visibleHooks = classHooks = floorHooks = drawHooks = vertexHooks = seamHooks = 0; stopped = false;
         owner = Thread.currentThread();
     }
 
@@ -105,6 +107,8 @@ public final class HostDriveLighting {
         else if (kind == CLASS_RESULT) classHooks++;
         else if (kind == FLOOR) floorHooks++;
         else if (kind == DRAW) drawHooks++;
+        else if (kind == VERTICES) vertexHooks++;
+        else if (kind == SEAMS) seamHooks++;
         if ((flags[active] & 8) != 0) return -1;
         if (++rowEvents > EVENTS_PER_ROW || ++allEvents > EVENTS_PER_RUN) {
             flags[active] |= 8;
@@ -185,13 +189,36 @@ public final class HostDriveLighting {
         } catch (Throwable ignored) { failure(i); }
         finally { cost(i, began); }
     }
-    public static void draw(IsoObject object, float x, float y, float z, boolean shade, boolean attached,
+    public static void vertexColors(boolean seam, int a, int b, int c, int d) {
+        if (Thread.currentThread() != owner || active < 0) return;
+        long began = System.nanoTime();
+        int stream = seam ? SEAMS : VERTICES;
+        int i = event(stream);
+        if (i < 0) return;
+        try {
+            // Include the event ordinal to retain ordering relative to floor draws and the other shaper.
+            counts[stream][i]++;
+            word(stream, i, rowEvents);
+            word(stream, i, a); word(stream, i, b); word(stream, i, c); word(stream, i, d);
+        } catch (Throwable ignored) { failure(i); }
+        finally { cost(i, began); }
+    }
+
+    public static void draw(IsoObject object, float x, float y, float z, ColorInfo color, boolean shade, boolean attached,
             Shader shader, Consumer<TextureDraw> shape, Consumer<TextureDraw> attachedShape) {
         if (Thread.currentThread() != owner || active < 0) return;
         long began = System.nanoTime();
         int i = event(DRAW);
         if (i < 0) return;
         try {
+            // The color can be reused or mutated after this call. Snapshot the argument in the same event.
+            counts[RGBA][i]++;
+            word(RGBA, i, rowEvents);
+            word(RGBA, i, color == null ? 0 : 1);
+            if (color != null) {
+                word(RGBA, i, Float.floatToRawIntBits(color.r)); word(RGBA, i, Float.floatToRawIntBits(color.g));
+                word(RGBA, i, Float.floatToRawIntBits(color.b)); word(RGBA, i, Float.floatToRawIntBits(color.a));
+            }
             counts[DRAW][i]++; object(DRAW, i, object);
             word(DRAW, i, Float.floatToRawIntBits(x)); word(DRAW, i, Float.floatToRawIntBits(y));
             word(DRAW, i, Float.floatToRawIntBits(z)); word(DRAW, i, shade ? 1 : 0);
@@ -220,7 +247,8 @@ public final class HostDriveLighting {
         }
         System.out.println("[HOST_DRIVE] LIGHTING rows=" + used + " eligible=" + eligible + " limitedRows=" + limitedRows +
             " events=" + allEvents + " observer_ns=" + observerTotal + " errors=" + errors + " orphaned=" + orphaned +
-            " visibleHooks=" + visibleHooks + " classHooks=" + classHooks + " floorHooks=" + floorHooks + " drawHooks=" + drawHooks);
+            " visibleHooks=" + visibleHooks + " classHooks=" + classHooks + " floorHooks=" + floorHooks + " drawHooks=" + drawHooks +
+            " vertexHooks=" + vertexHooks + " seamHooks=" + seamHooks);
         // All retained data are primitives, and release the fixed buffers too.
         hashes = null; counts = null; token = frame = player = zoom = chunkIdentity = wx = wy = z = bottom = top = flags = null;
         loadedFrame = observerNs = null; renderInfo = null;
@@ -243,6 +271,20 @@ public final class HostDriveLighting {
     public static class FloorCall {
         @Patch.OnEnter public static void before(@Patch.Argument(0) IsoObject object) { floor(object); }
     }
+    @Patch(className="zombie.iso.sprite.shapers.FloorShaper", methodName="setVertColors", strictMatch=true)
+    public static class FloorColors {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int a, @Patch.Argument(1) int b,
+                @Patch.Argument(2) int c, @Patch.Argument(3) int d) {
+            vertexColors(false, a, b, c, d);
+        }
+    }
+    @Patch(className="zombie.tileDepth.TileSeamModifier", methodName="setVertColors", strictMatch=true)
+    public static class SeamColors {
+        @Patch.OnEnter public static void before(@Patch.Argument(0) int a, @Patch.Argument(1) int b,
+                @Patch.Argument(2) int c, @Patch.Argument(3) int d) {
+            vertexColors(true, a, b, c, d);
+        }
+    }
     @Patch(className="zombie.iso.IsoObject", methodName="renderFloorTile", strictMatch=true)
     public static class FloorTile {
         @Patch.OnEnter public static void before(@Patch.This IsoObject object,
@@ -250,7 +292,7 @@ public final class HostDriveLighting {
                 @Patch.Argument(3) ColorInfo color, @Patch.Argument(4) boolean shade, @Patch.Argument(5) boolean attached,
                 @Patch.Argument(6) Shader shader, @Patch.Argument(7) Consumer<TextureDraw> shape,
                 @Patch.Argument(8) Consumer<TextureDraw> attachedShape) {
-            draw(object, x, y, z, shade, attached, shader, shape, attachedShape);
+            draw(object, x, y, z, color, shade, attached, shader, shape, attachedShape);
         }
     }
 }

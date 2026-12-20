@@ -380,8 +380,8 @@ class HostDrivingTests(unittest.TestCase):
         self.assertTrue(any('lighting probe' in i for i in self.verify()['issues']))
 
     def test_lighting_requires_complete_paired_observations(self):
-        log = ('[HOST_DRIVE] LIGHTING rows=2 eligible=2 events=8 observer_ns=14 limitedRows=0 '
-               'errors=0 orphaned=0 visibleHooks=2 classHooks=2 floorHooks=2 drawHooks=2\n')
+        log = ('[HOST_DRIVE] LIGHTING rows=2 eligible=2 events=14 observer_ns=14 limitedRows=0 '
+               'errors=0 orphaned=0 visibleHooks=2 classHooks=2 floorHooks=2 drawHooks=2 vertexHooks=4 seamHooks=2\n')
         cache = self.root / 'client1'
         (cache / 'host-stages-client.csv').write_text(
             'stage,dirty_mask,chunk_x,chunk_y,level,fbo_bottom,fbo_top,start_ns,end_ns,cpu_ns\n'
@@ -390,8 +390,10 @@ class HostDrivingTests(unittest.TestCase):
         row = dict(frame=22, player=0, zoom_bits=1075838976, chunk_identity=45, loaded_frame=0,
                    bake_token=2, flags=1, observer_ns=7, chunk_x=1, chunk_y=2,
                    level=0, fbo_bottom=0, fbo_top=0)
-        for key in ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile'):
+        for key in ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile',
+                    'floor_rgba', 'floor_vertices', 'seam_vertices'):
             row.update({key + suffix: 1 for suffix in ('_count', '_a', '_b')})
+        row['floor_vertices_count'] = 2
 
         def observe(**changes):
             with (cache / 'host-lighting-client.csv').open('w', newline='') as stream:
@@ -403,15 +405,59 @@ class HostDrivingTests(unittest.TestCase):
 
         comparison = observe()['comparison']
         self.assertEqual((comparison['pairs'], comparison['matched'], comparison['matched_bake_cpu_ns']), (1, 1, 42))
+        for stream in ('floor_rgba', 'floor_vertices', 'seam_vertices'):
+            with self.subTest(stream=stream):
+                changed = observe(**{stream + '_b': 2})['comparison']
+                self.assertEqual((changed['structure_matches'], changed['color_event_changes_on_same_structure']), (1, 1))
+                self.assertEqual((changed['matched'], changed['matched_bake_cpu_ns']), (0, 0))
         self.assertEqual(observe(visible_a=2)['comparison']['visibility_changes'], 1)
         self.assertEqual(observe(class_result_b=2)['comparison']['classification_changes_on_same_inputs'], 1)
         for change in (dict(loaded_frame=12), dict(chunk_identity=46), dict(zoom_bits=1)):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'No comparable'):
                 observe(**change)
         for change in (dict(bake_token=1), dict(flags=5), dict(observer_ns=6), dict(chunk_identity=''),
-                       dict(class_objects_count=2), dict(floor_tile_count=0), dict(level=1)):
+                       dict(class_objects_count=2), dict(floor_tile_count=0), dict(level=1),
+                       dict(floor_rgba_count=0), dict(floor_vertices_count=0), dict(seam_vertices_count=0)):
             with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
                 observe(**change)
+
+    def test_lighting_requires_color_coverage_across_shared_levels(self):
+        intervals = [dict(phase='2', speed_kmh=60, start_ns=t, end_ns=t+100) for t in (0, 100)]
+        bakes, probes = {}, {}
+        for token in range(4):
+            frame, z = divmod(token, 2)
+            bakes[token] = dict(start_ns=token*50, end_ns=token*50+20, cpu_ns=10,
+                                chunk_x=1, chunk_y=2, level=z, fbo_bottom=0, fbo_top=1)
+            probes[token] = dict(player=0, zoom_bits=1, chunk_identity=1, loaded_frame=0, frame=frame)
+            for k in adapter.LIGHTING_STRUCTURE + adapter.LIGHTING_COLORS:
+                probes[token].update({k + suffix: 1 for suffix in ('_count', '_a', '_b')})
+            probes[token]['floor_vertices_count'] = 2
+
+        def compare():
+            return adapter._compare_lighting(bakes, probes, intervals)
+
+        self.assertEqual(compare()['matched_bake_cpu_ns'], 20)
+        probes[3]['seam_vertices_a'] = 2
+        self.assertEqual(compare()['color_event_changes_on_same_structure'], 1)
+        probes[3]['seam_vertices_a'] = 1
+        for token, key in ((1, 'seam_vertices_count'), (3, 'floor_vertices_count')):
+            probes[token][key] -= 1
+            partial = compare()
+            self.assertEqual(partial['insufficient_color_events'], 1)
+            self.assertEqual(partial['color_event_changes_on_same_structure'], 0)
+            self.assertEqual(partial['matched'], 0)
+            probes[token][key] += 1
+        for token in (1, 3):
+            probes[token].update(seam_vertices_count=0, floor_vertices_count=0)
+        self.assertEqual(compare()['insufficient_color_events'], 1)
+        self.assertEqual(compare()['matched_bake_cpu_ns'], 0)
+        for probe in probes.values():
+            for k in adapter.LIGHTING_COLORS + ('floor_tile',):
+                probe[k + '_count'] = 0
+        self.assertEqual(compare()['matched'], 0)
+        del probes[2]  # The other level had a different dirty mask.
+        with self.assertRaisesRegex(ValueError, 'No comparable'):
+            compare()
 
     def test_inactive_callback_hook_fails(self):
         path = self.root / 'client1-launch.log'
