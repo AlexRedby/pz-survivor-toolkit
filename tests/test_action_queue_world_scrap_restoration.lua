@@ -762,6 +762,42 @@ for _,choice in ipairs(choices)do
 end
 end
 end
+-- A secondary choice made after primary restoration must win over the
+-- continuation that would otherwise put the old secondary back.
+do
+    local f,primary,_,cutter,cursor,squares=prepScythe(true)
+    cursor:create(0,0,0,false,nil)
+    local body
+    for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
+    assert(body,'scything body missing before split-grip restoration')
+    drive(f,body);f.start(body);f.dispatch(body,'perform')
+    local cleanup=f.queue.current
+    assert(cleanup and cleanup.Type=='ISQueueActionsAction','scything cleanup missing')
+    f.start(cleanup);cleanup:update()
+    assert(cleanup.action.forced,'scything cleanup did not schedule its first grip')
+    f.dispatch(cleanup,'perform')
+    local firstGrip=f.queue.current
+    assert(firstGrip and firstGrip.Type=='ISEquipWeaponAction'and firstGrip.primary and firstGrip.item==primary,
+        'scything cleanup did not restore primary first')
+    f.start(firstGrip);f.dispatch(firstGrip,'perform')
+    assert(not squares['0:0'].grass and f.player.primary==primary and not f.player.secondary
+        and cutter.container==f.inventory,'scything cleanup overtook the secondary choice checkpoint')
+
+    local menu=f.env.ISInventoryPaneContextMenu
+    local selected=f.tool(974,'Base.Screwdriver',f.inventory)
+    menu.OnSecondWeapon({selected},0)
+    local explicit=f.queue.queue[#f.queue.queue]
+    assert(explicit.Type=='ISEquipWeaponAction'and not explicit.primary and explicit.item==selected,
+        'native menu did not queue the new secondary choice')
+    local book=f.book(990,f.inventory)
+    menu.readItem(book,0)
+    drive(f,explicit)
+    assert(f.queue.current==explicit and f.player.primary==primary and not f.player.secondary
+        and cutter.container==f.source,'the older secondary grip ran or the cutter return was lost')
+    drive(f)
+    assert(f.player.primary==primary and f.player.secondary==selected and f.player.readItem==book and f.player.readCount==1,
+        'the new secondary choice disrupted the restored primary or independent reader')
+end
 -- Client native Done can precede the terminal acknowledgement. The unchanged
 -- body pays on the modeled authority, while cleanup waits for exact completion.
 do

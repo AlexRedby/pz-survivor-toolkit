@@ -85,6 +85,8 @@ local function rootItem(episode, saved)
     return inRoot(episode.root, saved)
 end
 local hand, revision = Preparation.hand, Preparation.handRevision
+local Grips = require 'PZSurvivorToolkit/ActionQueueToolGrips'
+local laterGripChoice, restoreGrip = Grips.laterChoice, Grips.restore
 local observeNativeReturn = Preparation.observeNativeReturn
 local function worn(actor)
     local result,list={},actor:getWornItems()
@@ -861,39 +863,19 @@ function Scrap.observeNative(action)
     local ok=pcall(observe,action)
     if not ok and active then active.invalid=true end
 end
-local function laterChoice(episode,member,skip)
-    local found,release=false,nil
-    for _,action in ipairs(episode.queue.queue) do
-        if action~=skip and action~=member.action and action.toolkitQueueOperation~=episode.token and native(action,episode) then
-            if member.kind=='ISEquipWeaponAction' and action.Type=='ISEquipWeaponAction' then
-                -- An explicit grip still needs the borrowed tool at root even
-                -- if a second pending selection will replace it afterwards.
-                if same(action.item,member.item) then return action.item,not found and action or release end
-                if action.twoHands or (action.primary==true)==member.primary or member.shared then found=action.item end
-            end
-            if member.kind=='ISEquipWeaponAction' and action.Type=='ISUnequipAction'
-                and same(action.item,member.item) then
-                found,release=true,release or action
-            end
-            if member.kind=='ISWearClothing' and (action.Type=='ISWearClothing' or action.Type=='ISUnequipAction') then
-                local item=action.item
-                if item and (same(item,member.item) or item:IsClothing()
-                    and (member.before[item:getBodyLocation()] or member.after[item:getBodyLocation()])) then found=true end
+local function laterWearChoice(episode, member)
+    local found = false
+    for _, action in ipairs(episode.queue.queue) do
+        if action ~= member.action and action.toolkitQueueOperation ~= episode.token and native(action, episode)
+            and (action.Type == 'ISWearClothing' or action.Type == 'ISUnequipAction') then
+            local item = action.item
+            if item and (same(item, member.item) or item:IsClothing()
+                and (member.before[item:getBodyLocation()] or member.after[item:getBodyLocation()])) then
+                found = true
             end
         end
     end
-    return found,release
-end
--- A two-hand equip may displace two unrelated items. A single-hand equip
--- can also move its incoming item from the other hand. Restore that grip only
--- after the first cleanup has actually freed it.
-local function previousOtherHand(episode,member)
-    if not member.beforeOther or member.shared or member.otherRevision==nil then return end
-    local primary=not member.primary
-    local choice={kind='ISEquipWeaponAction',primary=primary,item=member.item,action=member.action}
-    if hand(episode.actor,primary) or revision(episode.actor,primary,false)~=member.otherRevision
-        or laterChoice(episode,choice) then return end
-    return rootItem(episode,member.beforeOther)
+    return found
 end
 local function successful(episode)
     if episode.stopped or episode.invalid or cleaning(episode) and episode.cleanerFunded~=true
@@ -944,46 +926,18 @@ local function equipmentReturn(episode,member,parent,action,guard,capture,observ
     ISTimedActionQueue.add(continuation)
     return effect
 end
--- A tool borrowed into both hands can be selected explicitly for just one.
--- Free the temporary grip before that native equip and restore only the slot
--- left available by the player's new choice.
-local function keepWorkTool(episode,member,parent,requested,item)
-    local actor=episode.actor
-    local function pending()
-        local _,nextEquip=laterChoice(episode,member)
-        return nextEquip==requested and rootItem(episode,member.item)==item
-    end
-    local function borrowedGrip()
-        return pending() and same(hand(actor,true),member.item) and same(hand(actor,false),member.item)
-    end
-    if not borrowedGrip() then return end
-    local release=ISUnequipAction:new(actor,item,50)
-    local effect=ownedChild(episode,parent,release,borrowedGrip,function() return {item=item} end,
-        function() return not same(hand(actor,true),member.item) and not same(hand(actor,false),member.item) end)
-    if not effect then return end
-    for _,loan in ipairs(episode.loans) do if same(item,loan.item) then loan.keepFor=member;break end end
-    if requested.twoHands or member.shared then return end
-    local primary=not requested.primary
-    local saved,stamp=member.beforeOther,member.otherRevision
-    if primary==member.primary then saved,stamp=member.before,member.revision end
-    if stamp==nil or not saved or same(item,saved) then return end
-    local other={kind=member.kind,primary=primary,item=saved,action=member.action}
-    local function available()
-        return pending() and Toolkit.ActionQueueSettlement.earned(effect) and not hand(actor,primary)
-            and revision(actor,primary,false)==stamp and not laterChoice(episode,other,requested)
-            and rootItem(episode,saved)
-    end
-    local resume
-    resume=command(episode,function()
-        local prior=available()
-        if not prior then return end
-        local equip=ISEquipWeaponAction:new(actor,prior,50,primary,false)
-        ownedChild(episode,resume,equip,function() return available()==prior end,function() return {item=prior} end,
-            function() return same(hand(actor,primary),saved) end)
-    end)
-    Toolkit.ActionQueueOperations.adopt(resume,parent.toolkitQueueOperation)
-    if Toolkit.ActionQueueSettlement.inheritCleanup(resume,parent) then ISTimedActionQueue.add(resume) end
+-- Keep all follow-up commands under the same cleanup owner. Only the
+-- original episode can authorize a child or pay a borrowed return.
+local function followCleanup(episode, parent, step)
+    local child
+    child = command(episode, function() step(child) end)
+    Toolkit.ActionQueueOperations.adopt(child, parent.toolkitQueueOperation)
+    if Toolkit.ActionQueueSettlement.inheritCleanup(child, parent) then ISTimedActionQueue.add(child) end
 end
+local gripCleanup = {
+    live=live, native=native, follow=followCleanup, ownedChild=ownedChild, equipmentReturn=equipmentReturn,
+}
+
 local wornItemChoices={ISEquipWeaponAction=true,ISUnequipAction=true,ISWearClothing=true,
     ISInventoryTransferAction=true,ISDropWorldItemAction=true,ISAttachItemHotbar=true}
 
@@ -1038,58 +992,34 @@ local function restoreMember(episode,member,parent)
     local actor,settlement=episode.actor,Toolkit.ActionQueueSettlement
     if not live(episode) or not settlement.earned(member.handle) then return end
     local item=rootItem(episode,member.item)
-    if not item then
-        -- A consumed input can clear a temporary grip. Require the proven
-        -- equip and the exact paid native outcome before occupying that slot.
-        if not episode.paid or not member.prepared
-            or member.shared or member.twoHands or not member.before
-            or actor:getInventory():getItemWithIDRecursiv(member.item.id) then return end
-        local spent=episode.paidSnapshot.spent
-        -- Native inventory replacement can rewrite the Lua item references
-        -- inside queued actions, including their restoration metadata.
-        if episode.mode~='farming' and (not spent or member.item.id~=spent.id or member.item.kind~=spent.kind
-            or not isClient() and not same(member.item.item,spent)) then return end
-        local current=hand(actor,member.primary)
-        local replacement=episode.paidSnapshot.replacement
-        if current and (current~=replacement or current:getContainer()~=episode.root
-            or episode.root:getItemById(current:getID())~=current) then return end
-        local previous=rootItem(episode,member.before)
-        if not previous then return end
-        local equip=ISEquipWeaponAction:new(actor,previous,50,member.primary,false)
-        local function guard()
-            return live(episode) and episode.paid and hand(actor,member.primary)==current
-                and (not current or current:getContainer()==episode.root and episode.root:getItemById(current:getID())==current)
-                and rootItem(episode,member.before)==previous and not laterChoice(episode,member)
-                and revision(actor,member.primary,false)==member.revision
-        end
-        if guard() then
-            ownedChild(episode,parent,equip,guard,function() return {} end,
-                function() return hand(actor,member.primary)==previous end)
-        end
-        return
+    if member.kind == 'ISEquipWeaponAction' then
+        local effect = restoreGrip(episode, member, parent, item, gripCleanup)
+        if effect and member.wornSlot then restoreWorn(episode, member, parent, effect) end
+        return effect
     end
+    if not item then return end
     if member.kind=='ISUnequipAction' and episode.clientTool and episode.clientTool.wornRemoval then
         restoreWorn(episode,member,parent,member.handle)
         return
     end
     if member.kind=='ISWearClothing' then
-        if not member.after or laterChoice(episode,member) or not sameWorn(actor,member.after) then return end
+        if not member.after or laterWearChoice(episode,member) or not sameWorn(actor,member.after) then return end
         local action=ISUnequipAction:new(actor,item,50)
         local function guard(value) return value==action and live(episode) and native(value,episode)
-            and value.item==rootItem(episode,member.item) and sameWorn(actor,member.after) and not laterChoice(episode,member) end
+            and value.item==rootItem(episode,member.item) and sameWorn(actor,member.after) and not laterWearChoice(episode,member) end
         local effect=equipmentReturn(episode,member,parent,action,guard,function() return worn(actor) end,
             function() return not actor:getWornItems():contains(item) end)
         if not effect then return end
         local continuation
         continuation=command(episode,function()
-            if not live(episode) or not settlement.earned(effect) or laterChoice(episode,member) then return end
+            if not live(episode) or not settlement.earned(effect) or laterWearChoice(episode,member) then return end
             for slot,saved in pairs(member.before) do
                 if not same(member.after[slot] and member.after[slot].item,saved) then
                     local previous=rootItem(episode,saved)
                     if previous and not actor:getWornItem(slot) then
                         local wear=ISWearClothing:new(actor,previous,50)
                         local function canWear(value) return value==wear and live(episode) and native(value,episode)
-                            and value.item==rootItem(episode,saved) and not actor:getWornItem(slot) and not laterChoice(episode,member) end
+                            and value.item==rootItem(episode,saved) and not actor:getWornItem(slot) and not laterWearChoice(episode,member) end
                         ownedChild(episode,continuation,wear,canWear,function() return worn(actor) end,
                             function() return same(actor:getWornItem(slot),saved) end)
                     end
@@ -1100,102 +1030,6 @@ local function restoreMember(episode,member,parent)
         if settlement.inheritCleanup(continuation,parent) then ISTimedActionQueue.add(continuation) end
         return
     end
-    local workTool=episode.clientTool and episode.clientTool.workTool
-    local paidHostGrip=isClient() and (workTool or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and episode.paid
-    local current=hand(actor,member.primary)
-    -- Native magazine and chamber packets can replace the equipped proxy or
-    -- clear the temporary grip. Only an earned equip and a paid rack allow an
-    -- empty slot to re-enter restoration; explicit later choices still win.
-    local cleared=paidHostGrip and current==nil and episode.nativeChild~=nil and not member.shared
-    local function gripMatches(canonical)
-        local held=hand(actor,member.primary)
-        return canonical and (held==canonical or paidHostGrip and same(held,member.item) or cleared and not held)
-    end
-    if not member.prepared or not gripMatches(item) then return end
-    local releaseOnly=episode.clientTool and episode.clientTool.equip
-    if releaseOnly and episode.clientTool.paid then
-        local borrowed=false
-        for _,loan in ipairs(episode.loans) do if same(item,loan.item) then borrowed=true;break end end
-        if not borrowed then return end
-    end
-    local choice,requested=laterChoice(episode,member)
-    -- Move To queues its own native unequip while the tool is held. An
-    -- earlier automatic release would make that row invalid in SP.
-    if requested and requested.Type=='ISUnequipAction' then return end
-    if same(choice,member.item) then
-        if workTool and member.twoHands and requested then
-            keepWorkTool(episode,member,parent,requested,item)
-            return
-        end
-        -- Keep the item in pockets for the player's next equip. When its
-        -- requested grip is already exactly satisfied, B42 complete returns
-        -- false and the queue drops its tail. Release only our temporary grip
-        -- so that exact pending native equip can complete normally.
-        if (workTool or releaseOnly or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and requested and (requested.primary==true)==member.primary and not requested.twoHands
-            and not same(hand(actor,not member.primary),member.item) then
-            local function requestedGrip()
-                local _,pending=laterChoice(episode,member)
-                return pending==requested and (requested.primary==true)==member.primary and not requested.twoHands
-                    and hand(actor,member.primary)==rootItem(episode,member.item) and not same(hand(actor,not member.primary),member.item)
-            end
-            local release=ISUnequipAction:new(actor,item,50)
-            if ownedChild(episode,parent,release,requestedGrip,function() return {item=item} end,
-                function() return not actor:isEquipped(item) end) then
-                for _,loan in ipairs(episode.loans) do if same(item,loan.item) then loan.keepFor=member;break end end
-            end
-        end
-        return
-    end
-    if releaseOnly and not choice and revision(actor,member.primary,false)~=member.revision then return end
-    local restorePrevious=not releaseOnly and not choice and revision(actor,member.primary,member.shared)==member.revision
-    local previous=restorePrevious and rootItem(episode,member.before)
-    if member.before and restorePrevious and not previous or cleared and not previous then return end
-    local other=hand(actor,not member.primary)
-    if member.shared and (not restorePrevious or not same(other,member.afterOther)) then return end
-    local action=previous and ISEquipWeaponAction:new(actor,previous,50,member.primary,member.shared)
-        or ISUnequipAction:new(actor,item,50)
-    local function guard(value)
-        if value~=action or not live(episode) or not native(value,episode) or not gripMatches(rootItem(episode,member.item)) then return false end
-        if previous then return rootItem(episode,member.before)==previous and value.item==previous
-            and revision(actor,member.primary,member.shared)==member.revision and not laterChoice(episode,member)
-            and (not member.shared or same(hand(actor,not member.primary),member.afterOther)) end
-        if value.item~=rootItem(episode,member.item) or actor:getWornItems():contains(value.item)
-            or not member.twoHands and same(hand(actor,not member.primary),member.item) then return false end
-        local pending,request=laterChoice(episode,member)
-        return not (request and request.Type=='ISUnequipAction')
-            and not same(pending,member.item) and (not releaseOnly or pending~=false
-            or revision(actor,member.primary,false)==member.revision)
-    end
-    local function captureGrip()
-        local before=ref(hand(actor,member.primary))
-        if paidHostGrip then return {previous=before} end
-        return before
-    end
-    local effect=equipmentReturn(episode,member,parent,action,guard,captureGrip,
-        function() return same(hand(actor,member.primary),previous and member.before or false)
-            and (not member.shared or same(hand(actor,not member.primary),member.before)) end)
-    if member.beforeOther and not member.shared and effect and (member.twoHands or restorePrevious) then
-        local otherPrimary=not member.primary
-        local nextGrip
-        nextGrip=command(episode,function()
-            local previousOther=previousOtherHand(episode,member)
-            if not previousOther then return end
-            local function stillAvailable()
-                local canonical=rootItem(episode,member.item)
-                return live(episode) and settlement.earned(effect) and (canonical==item or paidHostGrip and canonical)
-                    and previousOtherHand(episode,member)==previousOther
-                    and (member.twoHands or same(hand(actor,member.primary),member.before))
-            end
-            if not stillAvailable() then return end
-            local equip=ISEquipWeaponAction:new(actor,previousOther,50,otherPrimary,false)
-            ownedChild(episode,nextGrip,equip,stillAvailable,function() return {previous=ref(hand(actor,otherPrimary))} end,
-                function() return hand(actor,otherPrimary)==previousOther end)
-        end)
-        Toolkit.ActionQueueOperations.adopt(nextGrip,parent.toolkitQueueOperation)
-        if settlement.inheritCleanup(nextGrip,parent) then ISTimedActionQueue.add(nextGrip) end
-    end
-    if effect and member.wornSlot then restoreWorn(episode,member,parent,effect) end
-    return effect
 end
 -- A menu can reuse an already held input without another pickup or equip.
 -- Only the original observed body can name an input outside the usual item
@@ -1255,7 +1089,7 @@ local function canReturnLoan(episode,loan)
         or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
     if (episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid)
         and pendingInput(episode,loan.item,loan.worldParent) then return false end
-    if loan.keepFor and same(laterChoice(episode,loan.keepFor),loan.item) then return false end
+    if loan.keepFor and same(laterGripChoice(episode,loan.keepFor,native),loan.item) then return false end
     local item=rootItem(episode,loan.item)
     -- A same-ID Host hand proxy still owns the item even if isEquipped
     -- compared against the canonical root member cannot see that grip.
@@ -1317,7 +1151,7 @@ function Scrap.reusesTool(queue,parent,cleanup,first,second)
     -- A manual choice queued after this use still runs in its original
     -- place. Let restoreMember honor it when the tool is finally released.
     local stamp=revision(episode.actor,grip.primary,grip.shared)
-    if stamp==nil or stamp~=grip.revision and not laterChoice(episode,grip) then return end
+    if stamp==nil or stamp~=grip.revision and not laterGripChoice(episode,grip,native) then return end
     local item=rootItem(episode,grip.item)
     return item and Preparation.matches(item,loan.item) and use.reuses(body,use.target,path,item,grip.primary)
         and hand(episode.actor,grip.primary)==item and item:getContainer()==episode.root

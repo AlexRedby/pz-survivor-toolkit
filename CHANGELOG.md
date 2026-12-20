@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.181
+
+- Separated hand restoration after borrowed tool use from the world action queue. A new regression test covers choosing a different item for the second hand after the first hand has been restored.
+
 ### 0.2.180
 
 - Consolidated the checks for actions that borrow tools. Toolkit now verifies the source of the action's validation function before calling it. If another mod replaces that function during a queued pump or generator batch, Toolkit leaves the remaining cans untouched and keeps unrelated actions queued.
