@@ -71,6 +71,9 @@ def definitions():
 
 
 def validate(selection):
+    rebind = selection.get('options', {}).get('unload_rebind', False)
+    if type(rebind) is not bool or rebind and (selection.get('kind') != 'mp' or 'bulk' not in (selection.get('cases') or [])):
+        raise ValueError('unload_rebind requires a menu Host bulk case')
     prepared = selection.get('options', {}).get('equip_prepared', False)
     if type(prepared) is not bool or prepared and selection.get('cases') != list(EQUIP_CASES):
         raise ValueError('equip_prepared requires boolean true with equip-edit alone')

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.204
+
+- Fixed repeated bulk unloads clearing the remaining queue when the same firearm stays in hand while unloading a magazine or when Host refreshes the selected weapon before the first equip.
+
 ### 0.2.203
 
 - Fixed consecutive bulk unloads of the same firearm clearing later actions. The second request reuses the existing grip when the first leaves the gun empty and held.

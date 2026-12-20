@@ -24,7 +24,7 @@ local previousRestoration
 local tracks,commands,calls,preparations,bindings={}, {}, {}, {}, {}
 local edits={cancelled=false,reordered=false,untouched=true}
 local pendingBefore,pendingAfter,pendingOrder
-local function inputName(name)return(name=='repeat-first'or name=='repeat-second')and'front'or name end
+local function inputName(name)return F.repeatInput[name]or name end
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('magazine-unload-native-boundaries',F.lifecycleObserver(function()return tracks end,callbackClasses,bindings)))
 local function now()return getTimestampMs()end
 local since,waiting=now(),now();local waits={}
@@ -53,49 +53,6 @@ Events.OnServerCommand.Add(function(module,command,args)
  if command=='Failed'then fail(args.error)
  elseif args and args.case==case()then if command=='Prepared'then ids=args elseif command=='Verified'then receipt=args end end
 end)
-local function producer(names)
- local emitted={};local player=getPlayer();local add=ISTimedActionQueue.add
- local byID={};local rows={}
- for _,name in ipairs(names)do local item=state.items[inputName(name)];byID[item:getID()]=name;rows[#rows+1]=item end
- ISTimedActionQueue.add=function(action)
-  assert(action.Type=='ISUnloadBulletsFromMagazine','unexpected root magazine producer action')
-  local item=assert(action.magazine);local name=assert(byID[item:getID()],'producer retargeted magazine')
-  assert(item==state.items[inputName(name)]and item:getContainer()==player:getInventory()and action.maxTime==-1,'native magazine constructor differs')
-  for key,callback in pairs(callbacks)do assert(action[key]==callback and ISUnloadBulletsFromMagazine[key]==callback,'native unload callback changed '..key)end
-  local guard=F.ownStartGuard(action);local owned=false
-  if case()=='bulk'then
-   local bound,id=PZSurvivorToolkit.BulkFirearms.magazineUnloadBinding(action,guard)
-   assert(type(guard)=='function'and bound and id==item:getID(),'owned bulk magazine guard differs');owned=true
-  else assert(guard==nil and not action.toolkitIndependentBulk,'direct native magazine has an extra start guard')end
-  local row={name=name,type=action.Type,item=item:getID(),producer=case()=='bulk'and'BulkFirearms.unloadEntries + queueUnload'or'native ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine',
-   duration=action.maxTime,constructorAmmo=item:getCurrentAmmoCount(),callbacksUntouched=true,ownedBulkGuard=owned,started=false,progress=false,partialCounts={},lifecycle={},constructorStartUnset=action.ammoCountStart==nil}
-  assert(row.constructorStartUnset,'native constructor unexpectedly ran start')
-  local expected=inputName(name)=='front'and name~='front'and pendingBefore.magazines.front.loaded or ids.magazines[name].loaded
-  assert(row.constructorAmmo==expected and row.constructorAmmo>0,'producer changed loaded input')
-  bindings[action]={};for key,callback in pairs(callbacks)do bindings[action][key]=action[key]end
-  if guard then bindings[action].isValidStart=guard end
-  tracks[action]=row;commands[#commands+1]=row;emitted[#emitted+1]=action
-  return add(action)
- end
- local ok,error=pcall(function()
-  if case()=='bulk'then
-   local entries=PZSurvivorToolkit.BulkFirearms.unloadEntries(player,rows)
-   assert(#entries==#names,'public bulk selection changed')
-   for i,entry in ipairs(entries)do assert(entry.item==rows[i]and entry.kind=='magazine','bulk entry identity differs')end
-   assert(PZSurvivorToolkit.BulkFirearms.queueUnload(player,entries)==#names,'public bulk queue count differs')
-   calls[#calls+1]={names=names,entries=#entries,queued=#emitted}
-  else
-   for i,item in ipairs(rows)do
-    local before=#emitted
-    ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine(player,item)
-    calls[#calls+1]={names={names[i]},entries=1,queued=#emitted-before}
-   end
-  end
- end)
- ISTimedActionQueue.add=add;assert(ok,error);assert(#emitted==#names,'native magazine producer shape differs')
- for i,action in ipairs(emitted)do assert(tracks[action].name==names[i],'native producer order differs')end
- return emitted
-end
 -- Compare the pure hand assignment with the same post-equip grip required by
 -- the lifecycle verifier. This is a test probe, not an unload precondition.
 local function checkGrip(player,action)
@@ -110,77 +67,91 @@ local function checkGrip(player,action)
  end
  return step(action,resource),step(probe,probe)
 end
-local function gunProducer(names,grips)
- local player=getPlayer();local add=ISTimedActionQueue.add;local emitted,rows,byID={}, {}, {};local preparation
- for _,name in ipairs(names)do
-  local source=(name=='gun-repeat-a'or name=='gun-again-a')and'gun-a'or name=='gun-repeat-b'and'gun-b'or name
-  local item=state.items[source];rows[#rows+1]=item;byID[item:getID()]=name
-  assert(item:getCurrentAmmoCount()==ids.firearms[source].loaded and not player:isEquipped(item),'gun selection must still be loaded and unheld')
+-- Inspect both native constructors in one pass so mixed selections use the
+-- same public producer call and preserve the original order of the rows.
+local function producer(names,grips)
+ local player=getPlayer();local add=ISTimedActionQueue.add;local emitted,rows={},{};local preparation
+ local owned=case()=='bulk'
+ for i,name in ipairs(names)do
+  local source=inputName(name);local item=assert(state.items[source])
+  local spec=ids.firearms[source]or ids.magazines[source]
+  local expected=source=='front'and name~='front'and pendingBefore.magazines.front.loaded or spec.loaded
+  assert(expected>0 and item:getCurrentAmmoCount()==expected and not player:isEquipped(item),'selection must still be loaded and unheld')
+  rows[i]=item
  end
  ISTimedActionQueue.add=function(action)
   local equip=action.Type=='ISEquipWeaponAction'
-  assert(equip or action.Type=='ISUnloadBulletsFromFirearm','unexpected integral producer preparation')
-  local item=equip and action.item or action.gun;local name=assert(byID[item:getID()],'integral producer retargeted input')
-  assert(item:getContainer()==player:getInventory()and item==rows[#emitted+1],'integral producer input/order differs')
+  local position=#emitted+1
+  local name=assert(names[position],'unexpected extra preparation or unload')
+  local gun=ids.firearms[inputName(name)]~=nil
+  local item=equip and action.item or action.gun or action.magazine
+  assert(item==rows[position]and item:getContainer()==player:getInventory(),'producer retargeted or reordered an input')
+  assert(gun and(equip or action.Type=='ISUnloadBulletsFromFirearm')or not gun and action.Type=='ISUnloadBulletsFromMagazine','unexpected producer action')
+  local guard=F.ownStartGuard(action)
+  if owned then
+   assert(type(guard)=='function'and Proof.closure(guard,'BulkFirearms.lua'),'owned guard source differs')
+   if equip then assert(Proof.closure(action.start,'BulkFirearms.lua'),'owned equip start source differs')
+   else
+    local bound,id
+    if gun then bound,id=PZSurvivorToolkit.BulkFirearms.firearmUnloadBinding(action,preparation)
+    else bound,id=PZSurvivorToolkit.BulkFirearms.magazineUnloadBinding(action,guard)end
+    assert(action.toolkitIndependentBulk and bound and id==item:getID(),'unbound bulk unload')
+   end
+  else assert(not guard and not action.toolkitIndependentBulk,'direct action has owned guard')end
+  bindings[action]={}
+  for key,callback in pairs(callbackClasses[action.Type])do
+   assert(equip and owned and key=='start'or action[key]==callback and _G[action.Type][key]==callback,'native callback changed '..key)
+   bindings[action][key]=action[key]
+  end
+  if guard then bindings[action].isValidStart=guard end
+  local row={name=equip and'equip-'..name or name,type=action.Type,item=item:getID(),duration=action.maxTime,
+   callbacksUntouched=true,ownedBulkGuard=owned,lifecycle={}}
   if equip then
-   assert(not preparation,'duplicate equip for integral unload')
+   assert(not preparation and action.maxTime==50 and action.maxTimeInit==50 and action.primary and action.twoHands,'native equip shape differs')
    preparation=action
-   if name~='gun-again-a'then
+   if not F.redundant[name]then
     local step,probe=checkGrip(player,action)
     grips[#grips+1]=step;grips[#grips+1]=probe
    end
-  else
-   assert(preparation and preparation.item==item,'missing matching preparation')
-   assert(PZSurvivorToolkit.ActionQueueFirearms.looseAmmoOutput(item)=='Base.ShotgunShells','shotgun output differs')
-   if case()=='bulk'then
-    local bound,id=PZSurvivorToolkit.BulkFirearms.firearmUnloadBinding(action,preparation)
-    assert(bound and id==item:getID(),'unbound bulk firearm preparation')
-   end
-   preparation=nil
-  end
-  local guard=F.ownStartGuard(action);local owned=case()=='bulk'
-  if owned then
-   assert(type(guard)=='function'and Proof.closure(guard,'BulkFirearms.lua'),'owned integral guard source differs')
-   if equip then assert(Proof.closure(action.start,'BulkFirearms.lua'),'owned equip start source differs')
-   else assert(action.toolkitIndependentBulk,'owned unload marker missing')end
-  else assert(not guard and not action.toolkitIndependentBulk,'direct integral action has owned guard')end
-  for key,callback in pairs(callbackClasses[action.Type])do
-   assert(equip and owned and key=='start'or action[key]==callback and _G[action.Type][key]==callback,'integral native callback changed '..key)
-  end
-  local row={name=equip and'equip-'..name or name,type=action.Type,item=item:getID(),duration=action.maxTime,
-   callbacksUntouched=true,ownedBulkGuard=owned,lifecycle={}}
-  bindings[action]={};for key in pairs(callbackClasses[action.Type])do bindings[action][key]=action[key]end
-  if guard then bindings[action].isValidStart=guard end
-  if equip then
-   assert(action.maxTime==50 and action.maxTimeInit==50 and action.primary and action.twoHands,'native integral equip duration/hands differ')
    row.preparation=true;row.target=name;row.primary=action.primary;row.twoHands=action.twoHands;row.constructorHands=F.hands(player)
    preparations[#preparations+1]=row
   else
-   assert(action.maxTime==-1 and action.ammoCountStart==nil,'native integral constructor differs')
-   row.producer=case()=='bulk'and'BulkFirearms.unloadEntries + queueUnload'or'native ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm'
+   if gun then
+    assert(preparation and preparation.item==item,'missing matching preparation')
+    assert(PZSurvivorToolkit.ActionQueueFirearms.looseAmmoOutput(item)=='Base.ShotgunShells','shotgun output differs')
+    preparation=nil
+   else assert(not preparation,'magazine interrupted a pending preparation')end
+   assert(action.maxTime==-1 and action.ammoCountStart==nil,'native unload constructor differs')
+   row.producer=owned and'BulkFirearms.unloadEntries + queueUnload'or gun and'native ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm'
+    or'native ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine'
    row.constructorAmmo=item:getCurrentAmmoCount();row.constructorStartUnset=true;row.started=false;row.progress=false;row.partialCounts={}
    commands[#commands+1]=row;emitted[#emitted+1]=action
   end
   tracks[action]=row;return add(action)
  end
  local ok,error=pcall(function()
-  if case()=='bulk'then
+  if owned then
    local entries=PZSurvivorToolkit.BulkFirearms.unloadEntries(player,rows)
-   assert(#entries==#names,'public integral bulk selection changed')
-   for i,entry in ipairs(entries)do assert(entry.item==rows[i]and entry.kind=='gun','public integral entry differs')end
-   assert(PZSurvivorToolkit.BulkFirearms.queueUnload(player,entries)==#names,'public integral bulk queue count differs')
+   assert(#entries==#names,'public bulk selection changed')
+   for i,entry in ipairs(entries)do
+    local kind=ids.firearms[inputName(names[i])]and'gun'or'magazine'
+    assert(entry.item==rows[i]and entry.kind==kind,'public bulk entry differs')
+   end
+   assert(PZSurvivorToolkit.BulkFirearms.queueUnload(player,entries)==#names,'public bulk queue count differs')
    calls[#calls+1]={names=names,entries=#entries,queued=#emitted}
   else
    for i,item in ipairs(rows)do
-    local before=#emitted;ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm(player,item)
+    local before=#emitted
+    if ids.firearms[inputName(names[i])]then ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm(player,item)
+    else ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine(player,item)end
     calls[#calls+1]={names={names[i]},entries=1,queued=#emitted-before}
    end
   end
  end)
- ISTimedActionQueue.add=add;assert(ok,error);assert(#emitted==#names,'native integral producer shape differs')
+ ISTimedActionQueue.add=add;assert(ok,error);assert(#emitted==#names and not preparation,'producer shape differs')
  for i,action in ipairs(emitted)do
-  assert(tracks[action].name==names[i],'native integral unload order differs')
-  if not native and case()=='bulk'then
+  assert(tracks[action].name==names[i],'native unload order differs')
+  if owned and not native and action.gun then
    local q=queue()
    local policy=PZSurvivorToolkit.ActionQueuePolicy
    local facts,source=policy.inspect(action)
@@ -191,6 +162,7 @@ local function gunProducer(names,grips)
     'pending firearm cancellation can strand the equip')
   end
  end
+ return emitted
 end
 local function observe()
  for action,row in pairs(tracks)do
@@ -257,23 +229,49 @@ require('QueuePreflight').onTick(Events,function()
    end
    local grips={}
    if case()=='bulk'then
-    -- Two separate menu submissions while both guns are still untouched.
-    gunProducer({'gun-a'},grips)
-    gunProducer({'gun-again-a','gun-b'},grips)
-   else gunProducer({'gun-a','gun-b'},grips)end
-   gunProducer({'gun-repeat-a','gun-repeat-b'},grips)
+    -- A,A and A,magazine,A while all selected inputs are still loaded.
+    producer({'gun-a'},grips)
+    producer({'gun-again-a','between'},grips)
+    producer({'gun-after-mag-a','gun-b'},grips)
+   else producer({'gun-a','gun-b'},grips)end
+   producer({'gun-repeat-a','gun-repeat-b'},grips)
    assert(PZSurvivorToolkit.ActionQueueEditModel.evaluate(grips).status=='allowed','projected shotgun grip differs')
    producer({'gun-tail'})
    pendingOrder={};for _,action in ipairs(queue().queue)do pendingOrder[#pendingOrder+1]=assert(tracks[action],'untracked pending producer action').name end
    pendingAfter=F.snapshot(state);edits.untouched=F.equal(pendingBefore,pendingAfter)
-   assert(edits.untouched,'pending edits changed physical magazine/ammo state');phase='running'
+   assert(edits.untouched,'pending edits changed physical magazine/ammo state')
+   if case()=='bulk'and config.options and config.options.unload_rebind then
+    state.original=state.items['gun-a'];phase='withdraw';request('Withdraw')
+   else phase='running'end
+  elseif phase=='withdraw'then
+   if not player:getInventory():getItemWithID(ids.firearms['gun-a'].id)then phase='restore';request('Restore')end
+  elseif phase=='restore'then
+   local id=ids.firearms['gun-a'].id
+   local item=player:getInventory():getItemWithID(id)
+   if not item then return end
+   assert(item~=state.original and not player:isEquipped(item)and item:getCurrentAmmoCount()==ids.firearms['gun-a'].loaded,
+    'Host did not replace the queued shotgun')
+   local rebound={}
+   for _,action in ipairs(queue().queue)do
+    local row=tracks[action]
+    if row and row.item==id then
+     assert(not action.action and #row.lifecycle==0 and (action.gun or action.item)==item,'queued shotgun did not rebind before equip')
+     if action.gun then
+      local equip=action.toolkitFirearmUnloadGuard.preparation
+      assert(not PZSurvivorToolkit.BulkFirearms.firearmUnloadBinding(action,equip),'Host refresh granted edit authority')
+     end
+     rebound[#rebound+1]=row.name
+    end
+   end
+   raw('REPLICA',{case=case(),phase='Rebound',item=id,queued=rebound})
+   phase='running'
   elseif phase=='running'and empty()then
    if not F.verify(state)then quiet=nil;diagnostic('native counts/output conservation not settled');return end
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
    local client=assert(F.verify(state))
    for action,row in pairs(tracks)do
-    if row.name=='equip-gun-again-a'then
+    if row.preparation and F.redundant[row.target]then
      assert(not action.action and not action.started and #row.lifecycle==0,'redundant equip entered native execution')
      row.skippedRedundant=true
     end
@@ -287,7 +285,7 @@ require('QueuePreflight').onTick(Events,function()
      local finished=false
      for _,event in ipairs(row.lifecycle)do
       if event.event=='finish'and event.phase=='perform'and event.succeeded and event.nativeEpisode and event.nativeClass=='LuaTimedActionNew'
-       and(row.name~='repeat-first'and row.name~='repeat-second'and row.name~='gun-again-a'and row.name~='gun-repeat-a'and row.name~='gun-repeat-b'or event.startAmmo==0 and event.loaded==0)then finished=true end
+       and(not F.repeatInput[row.name]or event.startAmmo==0 and event.loaded==0)then finished=true end
      end
      assert(finished,'native perform/empty-start evidence missing '..row.name)
     end

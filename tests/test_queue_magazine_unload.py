@@ -40,10 +40,12 @@ def totals(value):
     for item in value['ammo']: value['units'][item['type']] += item['uses']
 
 
-def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, legacy_bulk=False):
+def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, bulk_profile='mixed'):
     editing = mode == 'toolkit'; serialized = (mode if lifecycle_mode is None else lifecycle_mode) == 'toolkit'; origin = dict(x=11, y=20, z=0)
-    specs = {name: dict(id=10 + index, type='Base.9mmClip', loaded=a.LOADS[name], maxAmmo=15, ammoType=a.AMMO,
-                       factoryCount=1, condition=10, **{'class': 'ComboItem'}) for index, name in enumerate(a.NAMES)}
+    mixed = case == 'bulk' and bulk_profile == 'mixed'
+    loads = dict(a.LOADS, between=2) if mixed else a.LOADS
+    specs = {name: dict(id=10 + index, type='Base.9mmClip', loaded=loaded, maxAmmo=15, ammoType=a.AMMO,
+                       factoryCount=1, condition=10, **{'class': 'ComboItem'}) for index, (name, loaded) in enumerate(loads.items())}
     guns = {name: gun_spec(40 + index, name) for index, name in enumerate(('gun-a', 'gun-b'))}
     initial = [ammo_record(20), ammo_record(21), ammo_record(22, a.OTHER)]
     shell_outputs = [ammo_record(200 + index, a.OTHER) for index in range(3)]
@@ -57,7 +59,7 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, l
             if phase == 'final' and name != 'unrelated' and not (editing and name == 'cancelled'): loaded = 0
             if phase == 'pending' and name == 'front': loaded = 4
             magazines[name] = dict(spec, present=True, actorCount=1, rootCount=1, equipped=False, favorite=False, loaded=loaded)
-        decrement = sum(a.LOADS[name] - item['loaded'] for name, item in magazines.items())
+        decrement = sum(loads[name] - item['loaded'] for name, item in magazines.items())
         firearms = {name: dict(spec, loaded=0 if phase == 'final' else spec['loaded'], present=True, actorCount=1, rootCount=1, favorite=False, jobDelta=0) for name, spec in guns.items()}
         ammo = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range(decrement)]
         if phase == 'final': ammo += copy.deepcopy(shell_outputs)
@@ -65,13 +67,24 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, l
         value = dict(case=case, magazines=magazines, firearms=firearms, hands=dict(primary=held, secondary=held), ammo=ammo)
         totals(value); return value
     final = snapshot('final'); pending = snapshot('pending'); commands = []; preparations = []
-    gun_names = ['gun-a', 'gun-b', 'gun-repeat-a', 'gun-repeat-b']
-    if case == 'bulk' and not legacy_bulk:
-        gun_names.insert(1, 'gun-again-a')
-    gun_sources = {'gun-a': 'gun-a', 'gun-again-a': 'gun-a', 'gun-b': 'gun-b', 'gun-repeat-a': 'gun-a', 'gun-repeat-b': 'gun-b'}
-    empty_guns = {'gun-again-a', 'gun-repeat-a', 'gun-repeat-b'}
-    names = ['front', 'repeat-first', 'repeat-second', 'target', 'cancelled', 'tail', *gun_names, 'gun-tail']
-    order = ['front', 'repeat-first', 'repeat-second'] + (['tail', 'target'] if editing else ['target', 'cancelled', 'tail']) + [stage for name in gun_names for stage in ('equip-' + name, name)] + ['gun-tail']
+    if mixed:
+        gun_batches = [['gun-a'], ['gun-again-a', 'between'], ['gun-after-mag-a', 'gun-b']]
+    elif case == 'bulk' and bulk_profile == 'adjacent':
+        gun_batches = [['gun-a'], ['gun-again-a', 'gun-b']]
+    else:
+        gun_batches = [['gun-a', 'gun-b']]
+    gun_batches += [['gun-repeat-a', 'gun-repeat-b'], ['gun-tail']]
+    later_names = [name for batch in gun_batches for name in batch]
+    gun_sources = {'gun-a': 'gun-a', 'gun-again-a': 'gun-a', 'gun-after-mag-a': 'gun-a', 'gun-b': 'gun-b',
+                   'gun-repeat-a': 'gun-a', 'gun-repeat-b': 'gun-b'}
+    gun_names = [name for name in later_names if name in gun_sources]
+    skipped_equip = {'gun-again-a', 'gun-after-mag-a'}
+    empty_guns = skipped_equip | {'gun-repeat-a', 'gun-repeat-b'}
+    names = ['front', 'repeat-first', 'repeat-second', 'target', 'cancelled', 'tail', *later_names]
+    order = ['front', 'repeat-first', 'repeat-second'] + (['tail', 'target'] if editing else ['target', 'cancelled', 'tail'])
+    for name in later_names:
+        if name in gun_sources: order.append('equip-' + name)
+        order.append(name)
     for name in names:
         gun = name in gun_names; repeat = name.startswith('repeat-') or name in empty_guns
         source = gun_sources[name] if gun else 'front' if repeat else name
@@ -89,9 +102,8 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, l
         if gun:
             preparations.append(dict(name='equip-' + name, target=name, preparation=True, type='ISEquipWeaponAction', item=spec['id'],
                 duration=50, primary=True, twoHands=True, constructorHands=copy.deepcopy(hands), callbacksUntouched=True, ownedBulkGuard=case == 'bulk', lifecycle=[]))
-            if name == 'gun-again-a':
+            if name in skipped_equip:
                 preparations[-1]['skippedRedundant'] = True
-    serial = 0; previous_gun = False
     for name in order:
         command = next(item for item in commands + preparations if item['name'] == name)
         if command.get('skippedRedundant'):
@@ -99,22 +111,25 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, l
         equip = command.get('preparation', False); target = command['target'] if equip else name
         gun = target in gun_names; repeat = not equip and (target.startswith('repeat-') or target in empty_guns)
         source = gun_sources[target] if gun else 'front' if repeat else target
-        observed = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range((10 if editing else 14) if gun else 5)] if repeat else False
+        ordinary_units = (10 if editing else 14) + (2 if mixed and target != 'gun-again-a' else 0)
+        observed = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range(ordinary_units if gun else 5)] if repeat else False
         if gun and repeat:
-            observed += shell_outputs[:2] if target == 'gun-again-a' else shell_outputs
+            observed += shell_outputs[:2] if target in skipped_equip else shell_outputs
         admitted_ammo = 0 if target in empty_guns or repeat else guns[source]['loaded'] if equip else command['constructorAmmo']
         for event, phase in [('admission', False), ('begin', 'perform'), ('finish', 'perform')] + ([('begin', 'complete'), ('finish', 'complete')] if kind == 'sp' else []):
-            serial += 1; loaded = admitted_ammo if equip or event == 'admission' else 0
+            loaded = admitted_ammo if equip or event == 'admission' else 0
             firearm = False
             if gun:
-                held = previous_gun if equip and event == 'admission' else guns[source]['id']
+                held = guns[source]['id']
                 firearm = dict(guns[source], loaded=loaded, hands=dict(primary=held, secondary=held),
                     jobDelta='nan' if repeat and event == 'begin' and phase == 'perform' else 0)
-            command['lifecycle'].append(dict(sequence=serial, event=event, phase=phase, succeeded=event == 'finish',
+            elif name == 'between':
+                held = guns['gun-a']['id']
+                firearm = dict(guns['gun-a'], loaded=0, hands=dict(primary=held, secondary=held), jobDelta=0)
+            command['lifecycle'].append(dict(event=event, phase=phase, succeeded=event == 'finish',
                 nativeEpisode=False if event == 'admission' else order.index(name) + 1,
                 nativeClass=False if event == 'admission' else 'LuaTimedActionNew', loaded=loaded, firearm=firearm,
                 startAmmo=False if event == 'admission' or equip else admitted_ammo, ammo=copy.deepcopy(observed)))
-        if gun: previous_gun = guns[source]['id']
     # Disabled controls nest admission in equip.perform; enabled Lifecycle drains it
     # after complete (SP) or client perform/native removal (Host).
     for index, target in enumerate(gun_names):
@@ -126,33 +141,28 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, l
             event['firearm']['hands'] = dict(primary=held, secondary=held)
         held = guns[gun_sources[target]]['id'] if serialized and kind == 'sp' else old
         unload['lifecycle'][0]['firearm']['hands'] = dict(primary=held, secondary=held)
-    serial = 0
+    by_name = {item['name']: item for item in commands + preparations}
+    nested = {}
+    if not serialized:
+        nested = {item['name']: item['target'] for item in preparations if not item.get('skippedRedundant')}
+        if case == 'bulk' and bulk_profile != 'legacy':
+            nested['gun-a'] = 'gun-again-a'
+        if mixed:
+            nested.update({'gun-again-a': 'between', 'between': 'gun-after-mag-a'})
+    admissions = set(nested.values())
+    ordered_events = []
     for name in order:
-        if name in gun_names: continue
-        command = next(item for item in commands + preparations if item['name'] == name)
-        for event in command['lifecycle']:
-            serial += 1; event['sequence'] = serial
-            if command.get('preparation') and event['event'] == 'begin' and event['phase'] == 'perform' and not serialized:
-                unload = next(item for item in commands if item['name'] == command['target'])
-                serial += 1; unload['lifecycle'][0]['sequence'] = serial
-        if command.get('preparation'):
-            unload = next(item for item in commands if item['name'] == command['target'])
-            if serialized or command.get('skippedRedundant'):
-                serial += 1; unload['lifecycle'][0]['sequence'] = serial
-            for event in unload['lifecycle'][1:]:
-                serial += 1; event['sequence'] = serial
-    if 'gun-again-a' in gun_names and not serialized:
-        # Vanilla starts the next unload from onCompleted within perform.
-        first = next(item for item in commands if item['name'] == 'gun-a')
-        repeated = next(item for item in commands if item['name'] == 'gun-again-a')
-        repeated['lifecycle'][0]['sequence'] = first['lifecycle'][2]['sequence']
-        for event in first['lifecycle'][2:]:
-            event['sequence'] += 1
+        for event in by_name[name]['lifecycle']:
+            if not (name in admissions and event['event'] == 'admission'):
+                ordered_events.append(event)
+            if name in nested and event['event'] == 'begin' and event['phase'] == 'perform':
+                ordered_events.append(by_name[nested[name]]['lifecycle'][0])
+    for serial, event in enumerate(ordered_events, start=1):
+        event['sequence'] = serial
     if case == 'direct':
         batches = [[name] for name in names]
     else:
-        gun_batches = [['gun-a', 'gun-b']] if legacy_bulk else [['gun-a'], ['gun-again-a', 'gun-b']]
-        batches = [[name] for name in names[:3]] + [['target', 'cancelled', 'tail']] + gun_batches + [['gun-repeat-a', 'gun-repeat-b'], ['gun-tail']]
+        batches = [[name] for name in names[:3]] + [['target', 'cancelled', 'tail']] + gun_batches
     calls = [dict(names=batch, entries=len(batch), queued=len(batch)) for batch in batches]
     row = dict(ids=copy.deepcopy(ids), input=snapshot('input'), client=copy.deepcopy(final), server=copy.deepcopy(final),
                clientPlacement=placement_proof(origin), commands=commands, preparations=preparations, producerCalls=calls, pendingOrder=order,
@@ -399,6 +409,48 @@ class MagazineUnloadTests(unittest.TestCase):
                 first_finish['sequence'], repeated_admission['sequence'] = repeated_admission['sequence'], first_finish['sequence']
             self.assertTrue(a.check_case(*result), change)
 
+    def test_bulk_unload_reuses_held_shotgun_across_an_independent_magazine(self):
+        failures = {
+            'equip-started': 'skipped equip must have its constructor receipt and no native lifecycle',
+            'mag-no-progress': 'native start/partial loaded-count progress',
+            'mag-hands': 'intervening magazine must preserve the unloaded shotgun A',
+            'mag-chamber': 'native gun boundary identity/chamber/spent',
+            'mag-paid-ammo': 'unexpected ordinary callback ammo witness',
+            'before-mag-complete': 'native admission/effect must follow its preceding unload: gun-after-mag-a',
+            'empty-repeat-unpaid-mag': 'empty-start output receipt differs from completed inputs',
+            'previously-paid-round-lost': 'previously paid outputs must persist',
+        }
+        for change, expected in failures.items():
+            with self.subTest(change=change):
+                result = evidence(kind='sp', case='bulk')
+                row = result[0]
+                commands = {item['name']: item for item in row['commands']}
+                between = commands['between']
+                after = commands['gun-after-mag-a']
+                skipped = next(item for item in row['preparations'] if item['target'] == 'gun-after-mag-a')
+                if change == 'equip-started':
+                    skipped['lifecycle'] = copy.deepcopy(row['preparations'][0]['lifecycle'])
+                if change == 'mag-no-progress':
+                    between['partialCounts'] = []
+                if change == 'mag-hands':
+                    between['lifecycle'][1]['firearm']['hands']['secondary'] = False
+                if change == 'mag-chamber':
+                    between['lifecycle'][1]['firearm']['roundChambered'] = False
+                if change == 'mag-paid-ammo':
+                    between['lifecycle'][1]['ammo'] = []
+                if change == 'before-mag-complete':
+                    finish, admission = between['lifecycle'][-1], after['lifecycle'][0]
+                    finish['sequence'], admission['sequence'] = admission['sequence'], finish['sequence']
+                if change == 'empty-repeat-unpaid-mag':
+                    for event in after['lifecycle']:
+                        event['ammo'] = copy.deepcopy(commands['gun-again-a']['lifecycle'][0]['ammo'])
+                if change == 'previously-paid-round-lost':
+                    for event in after['lifecycle']:
+                        # Keep its totals and use a real final ID, but lose an already paid round.
+                        event['ammo'] = [item for item in event['ammo'] if item['id'] != 108]
+                        event['ammo'].insert(-2, ammo_record(112))
+                self.assertIn(expected, ' '.join(a.check_case(*result)))
+
     def test_native_sp_equip_perform_precedes_complete_and_nested_unload_admission(self):
         result = evidence(kind='sp', mode='native'); row = result[0]
         equip = row['preparations'][0]; unload = next(item for item in row['commands'] if item['name'] == 'gun-a')
@@ -492,24 +544,45 @@ class MagazineUnloadTests(unittest.TestCase):
                     self.assertTrue(a.verify(root, selection, {})['issues'])
 
     def test_legacy_bulk_receipts_require_their_frozen_fixture(self):
-        from queue_checks.adapters.magazine_unload_verifier import CLIENT_FIXTURE_PATH, LEGACY_BULK_FIXTURE
+        from queue_checks.adapters.magazine_unload_verifier import ADJACENT_BULK_FIXTURE, CLIENT_FIXTURE_PATH, LEGACY_BULK_FIXTURE
 
         selection = dict(kind='sp', mode='toolkit', cases=['bulk'])
-        row, _, ids, final = evidence(kind='sp', case='bulk', legacy_bulk=True)
-        row.update(event='case', id='bulk', actor='client1', kind='sp', mode='toolkit')
-        client = ['[QUEUE_TEST] ' + marker for marker in ('VOICE_DISABLED', 'DISPLAY_READY', 'PREFLIGHT_COMPLETE', 'TRUE_SP')]
-        client += ['[QUEUE_CHECK] ' + json.dumps(dict(value, suite='magazine-unload')) for value in [
-            dict(event='setup', cases=['bulk'], queueEnabled=True, nativeDurations=True, adapterInstalled=True),
-            row, dict(event='complete', cases=['bulk'], performed=1, failed=0, skipped=0)]]
-        client += [a.PREFIX + marker + ' ' + json.dumps(value) for marker, value in [
-            ('CLIENT_PLACEMENT', dict(case='bulk', proof=row['clientPlacement'])), ('PREPARED', ids),
-            ('VERIFIED', final), ('COMPLETE', dict(cases=['bulk']))]]
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / 'client1-launch.log').write_text('\n'.join(client))
-            self.assertTrue(a.verify(root, selection, {})['issues'])
-            (root / 'snapshot-hashes.json').write_text(json.dumps({CLIENT_FIXTURE_PATH: LEGACY_BULK_FIXTURE}))
-            self.assertEqual([], a.verify(root, selection, {})['issues'])
+        profiles = {'legacy': LEGACY_BULK_FIXTURE, 'adjacent': ADJACENT_BULK_FIXTURE, 'mixed': '0' * 64}
+        for profile in profiles:
+            row, _, ids, final = evidence(kind='sp', case='bulk', bulk_profile=profile)
+            row.update(event='case', id='bulk', actor='client1', kind='sp', mode='toolkit')
+            client = ['[QUEUE_TEST] ' + marker for marker in ('VOICE_DISABLED', 'DISPLAY_READY', 'PREFLIGHT_COMPLETE', 'TRUE_SP')]
+            client += ['[QUEUE_CHECK] ' + json.dumps(dict(value, suite='magazine-unload')) for value in [
+                dict(event='setup', cases=['bulk'], queueEnabled=True, nativeDurations=True, adapterInstalled=True),
+                row, dict(event='complete', cases=['bulk'], performed=1, failed=0, skipped=0)]]
+            client += [a.PREFIX + marker + ' ' + json.dumps(value) for marker, value in [
+                ('CLIENT_PLACEMENT', dict(case='bulk', proof=row['clientPlacement'])), ('PREPARED', ids),
+                ('VERIFIED', final), ('COMPLETE', dict(cases=['bulk']))]]
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'client1-launch.log').write_text('\n'.join(client))
+                self.assertEqual(profile == 'mixed', not a.verify(root, selection, {})['issues'])
+                for frozen, digest in profiles.items():
+                    with self.subTest(profile=profile, frozen=frozen):
+                        (root / 'snapshot-hashes.json').write_text(json.dumps({CLIENT_FIXTURE_PATH: digest}))
+                        self.assertEqual(profile == frozen, not a.verify(root, selection, {})['issues'])
+
+    def test_host_rebind_requires_the_same_queued_pairs_and_server_item(self):
+        from queue_checks.adapters.magazine_unload_verifier import verify_rebind
+        selection = dict(kind='mp', cases=['bulk'], options={'unload_rebind': True})
+        prepared = {'bulk': {'firearms': {'gun-a': {'id': 42}}}}
+        authority = [dict(case='bulk', phase=phase, item=42) for phase in ('Withdraw', 'Restore')]
+        client = [dict(case='bulk', phase='Rebound', item=42, queued=[
+            'equip-gun-a', 'gun-a', 'equip-gun-again-a', 'gun-again-a', 'equip-gun-after-mag-a',
+            'gun-after-mag-a', 'equip-gun-repeat-a', 'gun-repeat-a'])]
+        verify_rebind(selection, prepared, client, authority)
+        for actual, server in (([], authority), (client, authority[::-1]), (client, []),
+                               ([dict(client[0], item=41)], authority),
+                               ([dict(client[0], queued=client[0]['queued'][2:])], authority)):
+            with self.assertRaises(ValueError):
+                verify_rebind(selection, prepared, actual, server)
+        with self.assertRaises(ValueError):
+            a.validate(dict(selection, kind='sp'))
 
     def test_native_source_audit_refuses_changes(self):
         with tempfile.TemporaryDirectory() as temporary:

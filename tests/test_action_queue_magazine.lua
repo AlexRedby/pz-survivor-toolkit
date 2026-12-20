@@ -642,6 +642,85 @@ for _,enabled in ipairs({true,false})do
  assert(s.actor.primary==gun and s.actor.secondary==gun and gun.chamber and gun.spent==2)
 end
 
+-- Menu selections A + clip, then A + another input. Only an owned
+-- magazine can keep the previous grip until the second request reaches
+-- the front. A Host pickup may have rebound both queued pairs by ID.
+local function repeatThroughMagazine(mode,enabled)
+ local s=setup(nil,nil,true);local gun=s.firearm(2)
+ local pair=firearmPairs(s,gun)
+ local first,equip=pair()
+ local clip=s.action(s.magazine(1),mode~='ordinary')
+ local again,redundant=pair()
+ local tail=s.action(s.magazine(),true)
+ local client=mode=='replica'or mode=='pending-alias'or mode=='mid-refresh'
+ local bridge=mode~='replica'
+ local q=bridge and s.f.queue(equip,first,clip,redundant,again,tail)or s.f.queue(equip,first,redundant,again,tail)
+ local starts,warnings={},0
+ PZSurvivorToolkit.Settings.actionQueue=function()return enabled end
+ DebugType={Action={warn=function()warnings=warnings+1 end}}
+ gunEngine(s,starts);getText=function(key)return key end;s.actor.reportEvent=function()end
+ if client then
+  s.mode(true,false)
+  s.actor.isLocalPlayer=function()return true end;s.actor.getOnlineID=function()return 1 end
+  local original=gun
+  gun=s.firearm(2);gun.id=original.id;gun.getName=original.getName
+  assert(table.remove(s.root.items,1)==original)
+  original.container=nil
+  equip.item,first.gun=gun,gun
+  if mode=='replica'then redundant.item,again.gun=gun,gun end
+  -- An execution-time Host rebind must not expand editor permissions.
+  assert(not s.bulk.firearmUnloadBinding(first,equip))
+ end
+ equip.action=gunHandle(equip)
+ assert(equip:isValidStart());equip:start();s.actor.primary,s.actor.secondary=gun,gun
+ q:onCompleted(equip);assert(q.current==first and first.gun==gun)
+ first:start();first:animEvent('playReloadSound');first:animEvent('playReloadSound')
+ if client then gun.count=0 end
+ first:animEvent('unloadFinished');first:update()
+ if not client then assert(first:complete())end
+ first:perform()
+ if bridge then
+  assert(q.current==clip and q.queue[2]==redundant and not redundant.action and not again.toolkitFirearmUnloadGuard.equipping)
+  clip:start();clip:animEvent('RemoveBullet')
+  if client then clip.magazine.count=0 end
+  clip:animEvent('unloadFinished');clip:update()
+  if not client then assert(clip:complete())end
+  if mode=='reset'then
+   q:resetQueue()
+   assert(#q.queue==0 and not again.toolkitFirearmUnloadGuard.equipping and #starts==2)
+   return
+  end
+  if mode=='mutated'or mode=='switched'or mode=='ordinary'or mode=='generation'or mode=='mid-refresh'then
+   if mode=='mutated'then clip.updateLoadingTime=function()error('foreign callback')end
+   elseif mode=='generation'then q.toolkitOperationGeneration=(q.toolkitOperationGeneration or 0)+1
+   elseif mode=='mid-refresh'then
+    -- A refresh before the equip is allowed. A second refresh during the
+    -- magazine invalidates the earned grip even if both hands look unchanged.
+    assert(table.remove(s.root.items)==gun)
+    local replacement=s.firearm(0);replacement.id=gun.id;gun.container=nil
+    redundant.item,again.gun=replacement,replacement
+   elseif mode=='switched'then s.actor.secondary={}end
+   s.bulk.skipRedundantEquip(q,clip)
+   assert(q.queue[2]==redundant and not again.toolkitFirearmUnloadGuard.equipping)
+   return
+  end
+  clip:perform()
+ end
+ assert(q.current==again and not redundant.action and warnings==0 and starts[#starts]==again,
+  mode..': repeated bulk equip reset the independent tail')
+ again:start();assert(again.gun==gun and again.ammoCountStart==0)
+ again:animEvent('unloadFinished');again:update()
+ if not client then assert(again:complete())end
+ again:perform()
+ assert(q.current==tail and starts[#starts]==tail and #q.queue==1 and s.counts()==(client and 0 or 3))
+ assert(s.actor.primary==gun and s.actor.secondary==gun and gun.chamber and gun.spent==2)
+end
+for _,enabled in ipairs({true,false})do
+ for _,mode in ipairs({'replica','mixed','pending-alias','mid-refresh','mutated','switched','ordinary','generation','reset'})do
+  repeatThroughMagazine(mode,enabled)
+ end
+end
+
 -- Native perform requests advancement. Host skips local complete, and both
 -- modes must wait until the engine retires the very same native episode.
 local function finishUnload(s,q,first,replace)

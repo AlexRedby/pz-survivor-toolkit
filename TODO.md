@@ -1,5 +1,9 @@
 # Toolkit maintenance plan
 
+## Bulk unload callback retention
+
+- [ ] Keep per-action firearm and magazine receipts out of the shared source metadata cache. Both guards currently keep retired Lua action graphs reachable after inspection. Verify collection with the owner loaded and preserve callback origin, line, pairing, mutation and Host identity checks. Recheck the source pin, archive, and mixed SP/menu Host controls.
+
 ## Build 42.23 compatibility
 
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.

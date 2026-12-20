@@ -20,6 +20,22 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    local target=P.target(args.placement)
    assert(args.clientPlacement and args.clientPlacement.mode=='local'and args.clientPlacement.centered==true and args.clientPlacement.centers==1,'local centered placement proof missing')
    pending={command=command,player=player,case=args.case,target=target,arrival=P.observeCentered(player,target),since=getTimestampMs()}
+  elseif command=='Withdraw'or command=='Restore'then
+   -- Republish the same unheld server item through normal inventory packets.
+   -- Wait for the client to observe absence before sending its replacement.
+   assert(config.options.unload_rebind==true and args.case=='bulk'and state and state.player==player and not pending)
+   local gun,root=state.items['gun-a'],player:getInventory()
+   local id=state.ids.firearms['gun-a'].id
+   assert(gun:getID()==id and not player:isEquipped(gun)and gun:getCurrentAmmoCount()==state.ids.firearms['gun-a'].loaded)
+   if command=='Withdraw'then
+    assert(not state.replica and root:getItemWithID(id)==gun)
+    root:Remove(gun);sendRemoveItemFromContainer(root,gun)
+   else
+    assert(state.replica=='Withdraw'and not root:getItemWithID(id))
+    root:AddItem(gun);assert(root:getItemWithID(id)==gun);sendAddItemToContainer(root,gun)
+   end
+   state.replica=command
+   raw('REPLICA',{case=args.case,item=id,phase=command})
   else assert(command=='Verify'and state and state.player==player and not pending,'unexpected magazine authority request')
    pending={command=command,since=getTimestampMs()}end
  end)

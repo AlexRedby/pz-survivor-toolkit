@@ -32,16 +32,22 @@ local function own(owner,key)
 end
 local equipClass,unloadClass = ISEquipWeaponAction,ISUnloadBulletsFromFirearm
 local firearmUnloadBinding
-local function receiptFor(action,callback,player,item,id,entry,guard,checkEquip,grip)
+-- Only a private execution check can supply a live replacement. Public
+-- pending inspections still require the exact constructor input.
+local function selectedInput(value,selected,live)
+    return bindingEqual(value,selected) or live ~= nil and bindingEqual(value,live) and isClient()
+end
+
+local function receiptFor(action,callback,player,item,id,entry,guard,checkEquip,state)
     local kind = entry.kind
-    return function(challenge,equip)
+    return function(challenge,equip,live)
         if not bindingEqual(challenge,receiptChallenge) then return end
-        if kind == "gun" and (not checkEquip or not checkEquip(equip,player,item)) then return end
-        return receiptProof,action,callback,player,item,id,entry,guard,kind,grip
+        if kind == "gun" and (not checkEquip or not checkEquip(equip,player,item,live)) then return end
+        return receiptProof,action,callback,player,item,id,entry,guard,kind,state
     end
 end
 local sampleReceipt = receiptFor(nil,nil,nil,nil,nil,{},nil,nil)
-local function unloadBinding(action,callback,kind,field,guardField,equip,handoff)
+local function unloadBinding(action,callback,kind,field,guardField,equip,live)
     if bindingType(bindingActualMeta) ~= "function" or not bindingActualMeta(bindingGlobals,nil)
         or not bindingEqual(bindingRaw(bindingGlobals,"toolkitLuaMetatableMatches"),bindingActualMeta)
         or not bindingEqual(bindingRaw(bindingGlobals,"PZSurvivorToolkit"),Toolkit)
@@ -67,16 +73,17 @@ local function unloadBinding(action,callback,kind,field,guardField,equip,handoff
     if bindingType(receipt) ~= "function" or not bindingClosure(receipt,"BulkFirearms.lua")
         or bindingFilename(receipt) ~= bindingFilename(sampleReceipt)
         or bindingLine(receipt) ~= bindingLine(sampleReceipt) then return false end
-    local proof,savedAction,savedCallback,player,item,id,entry,guard,savedKind,grip = receipt(receiptChallenge,equip)
+    local proof,savedAction,savedCallback,player,item,id,entry,guard,savedKind,state = receipt(receiptChallenge,equip,live)
     if not bindingEqual(proof,receiptProof) or not bindingEqual(savedAction,action)
         or not bindingEqual(savedCallback,callback) or not bindingEqual(own(action,"character"),player)
-        or not bindingEqual(own(action,field),item) or own(action,"toolkitIndependentBulk") ~= true
+        or not selectedInput(own(action,field),item,live) or own(action,"toolkitIndependentBulk") ~= true
         or not bindingEqual(actionGuard,guard) or savedKind ~= kind
         or not bindingActualMeta(entry,nil) or not bindingEqual(bindingRaw(entry,"item"),item)
         or bindingRaw(entry,"kind") ~= kind then return false end
-    if handoff then
-        if not bindingEqual(bindingRaw(guard,"preparation"),equip) then return false end
-        return true,id,grip
+    if live then
+        if not bindingEqual(bindingRaw(guard,"preparation"),equip)
+            or state.resolve(action,item,kind == "gun") ~= live then return false end
+        return true,id,state
     end
     if bindingRaw(guard,"equipping") ~= nil then return false end
     return true,id
@@ -197,11 +204,11 @@ local function guardEquip(action,resolve,guard,grip)
     action.isValidStart,action.start = valid,begin
     -- Keep this witness private. In particular, never call either start
     -- callback to establish which unload owns the equipment preparation.
-    return function(equip,actor,item)
+    return function(equip,actor,item,live)
         return bindingEqual(equip,action) and bindingActualMeta(equip,equipClass)
             and bindingEqual(bindingRaw(bindingGlobals,"ISEquipWeaponAction"),equipClass)
             and bindingEqual(own(equipClass,"start"),start) and bindingClosure(start,"ISEquipWeaponAction.lua")
-            and bindingEqual(own(equip,"character"),actor) and bindingEqual(own(equip,"item"),item)
+            and bindingEqual(own(equip,"character"),actor) and selectedInput(own(equip,"item"),item,live)
             and own(equip,"toolkitBulkPreparation") == true and primary == true
             and own(equip,"primary") == primary and own(equip,"twoHands") == twoHands
             and bindingEqual(own(equip,"isValidStart"),valid) and bindingEqual(own(equip,"start"),begin)
@@ -212,11 +219,11 @@ local function unloadDecorator(player,entry,item)
     local id,guard,kind = item:getID(),{},entry.kind
     local resolve = selection(player,item,kind)
     local field = kind == "gun" and "gun" or "magazine"
-    local grip = kind == "gun" and {resolve=resolve}
+    local state = {resolve=resolve}
     local checkEquip
     return function(action)
-        if grip and action.Type == "ISEquipWeaponAction" and action.item:getID() == id then
-            checkEquip = guardEquip(action,resolve,guard,grip)
+        if kind == "gun" and action.Type == "ISEquipWeaponAction" and action.item:getID() == id then
+            checkEquip = guardEquip(action,resolve,guard,state)
         elseif action.Type == "ISUnloadBulletsFromFirearm" or action.Type == "ISUnloadBulletsFromMagazine" then
             action.toolkitIndependentBulk = true
             -- Check before starting only: MP sends ammo changes before client completion.
@@ -225,64 +232,102 @@ local function unloadDecorator(player,entry,item)
                 if not current or entry.kind ~= kind or not (current:getCurrentAmmoCount() >= 0) then return false end
                 self[field] = current
                 local accepted = self:isValid()
-                if grip and accepted and self == action and grip.item == current then grip.admitted = true end
+                if accepted and self == action and (state.item == current or state.held) then
+                    state.admitted = current
+                end
                 return accepted
             end
-            guard[receiptKey] = receiptFor(action,action.isValidStart,player,item,id,entry,guard,checkEquip,grip)
+            guard[receiptKey] = receiptFor(action,action.isValidStart,player,item,id,entry,guard,checkEquip,state)
             if entry.kind == "gun" then action.toolkitFirearmUnloadGuard = guard
             else action.toolkitMagazineUnloadGuard = guard end
         end
     end
 end
 
--- Only the completion path may inherit an actual bulk grip. The public
--- pending-pair inspector never exposes this state or grants a handoff.
-local function boundGrip(action,equip)
-    local owned,_,grip = unloadBinding(action,own(action,"isValidStart"),"gun","gun",
-        "toolkitFirearmUnloadGuard",equip,true)
-    if owned and Actions.canFinish(action) then return grip end
+-- Carry evidence from one completed native action to its immediate
+-- successor. Only an owned magazine unload can extend it without an equip.
+local function boundGrip(action,equip,gun)
+    local owned,_,state = unloadBinding(action,own(action,"isValidStart"),"gun","gun",
+        "toolkitFirearmUnloadGuard",equip,gun)
+    if owned and Actions.canFinish(action) then return state end
+end
+
+local function onlyGuardCallbacks(action,allowStart)
+    for key,value in bindingPairs(action) do
+        if bindingType(value) == "function" and key ~= "isValidStart"
+            and not (allowStart and key == "start") then return false end
+    end
+    return true
+end
+
+local function boundMagazine(action)
+    if action.Type ~= "ISUnloadBulletsFromMagazine" or not action.toolkitMagazineUnloadGuard
+        or not action.magazine or not Actions.canFinish(action) or not onlyGuardCallbacks(action,false)
+        or not bindingActualMeta or not bindingActualMeta(action,ISUnloadBulletsFromMagazine) then return end
+    local owned,_,state = unloadBinding(action,own(action,"isValidStart"),"magazine","magazine",
+        "toolkitMagazineUnloadGuard",nil,action.magazine)
+    if owned then return state end
 end
 
 local function pending(action)
-    return not action.action and not action.started and not action._isAddingActions
+    return not action.action and not action.started and not action._isAddingActions and action.ammoCountStart == nil
         and not action.toolkitNativeTransaction and not action.toolkitQueueLinked
         and not action.toolkitQueueReturn and not action.retriggerLastAction
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
         and not action.onFailFunc and not action.additionalTest and not action.additionalContext
 end
 
+local function completedGrip(queue,finished)
+    local guard,gun = finished.toolkitFirearmUnloadGuard,finished.gun
+    if gun and bindingType(guard) == "table" and guard.equipping == true then
+        local previous = guard.preparation
+        local prior = boundGrip(finished,previous,gun)
+        if prior and prior.admitted == gun and prior.item == gun then
+            return {item=gun,twoHands=previous.twoHands,resolve=prior.resolve,
+                queue=queue,list=queue.queue,generation=queue.toolkitOperationGeneration}
+        end
+    else
+        local state = boundMagazine(finished)
+        local held = state and state.held
+        if state then state.held = nil end
+        if held and state.admitted == finished.magazine and finished.magazine:getCurrentAmmoCount() == 0
+            and held.queue == queue and held.list == queue.queue and held.generation == queue.toolkitOperationGeneration
+            and held.resolve(finished,held.item,true) == held.item then return held end
+    end
+end
+
 -- Don't collapse requests on submission: either can still be cancelled.
--- Native equip rejects an already-held weapon, resetting the queue. At the
--- exact A,A boundary consume only the second preparation, then let vanilla
--- validate and run the second (now empty) unload as usual.
+-- Native equip rejects an already-held weapon, resetting the queue. Consume
+-- only a redundant preparation and let vanilla admit the empty unload.
 function Bulk.skipRedundantEquip(queue,finished)
     local list,player = queue.queue,queue.character
-    local equip,again = list[2],list[3]
-    local gun,native = finished.gun,finished.action
-    local guard = finished.toolkitFirearmUnloadGuard
-    if not gun or not equip or not again or equip.item ~= gun or again.gun ~= gun
-        or bindingType(guard) ~= "table" or guard.equipping ~= true
-        or bindingType(again.toolkitFirearmUnloadGuard) ~= "table" or again.toolkitFirearmUnloadGuard.equipping ~= nil
+    local nextAction,again,native = list[2],list[3],finished.action
+    if not nextAction or not again or not player or not pending(nextAction)
+        or not (nextAction.toolkitMagazineUnloadGuard or nextAction.toolkitBulkPreparation)
         or queue.current ~= finished or list[1] ~= finished or ISTimedActionQueue.queues[player] ~= queue
-        or finished.character ~= player or again.character ~= player
+        or finished.character ~= player or nextAction.character ~= player
         or not native or not native.getTable or native:getTable() ~= finished
-        or not native.hasStalled or native:hasStalled() or not finished.ammoCountStart
-        or not pending(equip) or not pending(again) or equip.fromHotbar or equip.alwaysTurnOn then return end
-    local previous = guard.preparation
-    local prior = boundGrip(finished,previous)
-    local nextGrip = boundGrip(again,equip)
-    if not prior or not prior.admitted or prior.item ~= gun or not nextGrip or nextGrip.item
-        or previous.twoHands ~= equip.twoHands or player:getPrimaryHandItem() ~= gun
-        or (player:getSecondaryHandItem() == gun) ~= equip.twoHands
-        or gun:getCurrentAmmoCount() ~= 0 or prior.resolve(finished,gun,true) ~= gun
-        or nextGrip.resolve(again,gun,true) ~= gun or equip.Type ~= "ISEquipWeaponAction"
+        or not native.hasStalled or native:hasStalled() or not finished.ammoCountStart then return end
+    local primary = player:getPrimaryHandItem()
+    if not primary then return end
+    local held = completedGrip(queue,finished)
+    if not held or primary ~= held.item
+        or (player:getSecondaryHandItem() == held.item) ~= held.twoHands
+        or held.item:getCurrentAmmoCount() ~= 0 then return end
+    if nextAction.toolkitMagazineUnloadGuard then
+        local magazine = boundMagazine(nextAction)
+        if magazine and not magazine.admitted then magazine.held = held end
+        return
+    end
+    local equip,guard = nextAction,again.toolkitFirearmUnloadGuard
+    if bindingType(guard) ~= "table" or guard.equipping ~= nil or again.character ~= player or not pending(again)
+        or equip.Type ~= "ISEquipWeaponAction" or equip.twoHands ~= held.twoHands or equip.fromHotbar or equip.alwaysTurnOn
         or not bindingClosure(equip.isValid,"ISEquipWeaponAction.lua")
         or not bindingClosure(equip.complete,"ISEquipWeaponAction.lua") then return end
-    for key,value in bindingPairs(equip) do
-        if bindingType(value) == "function" and key ~= "start" and key ~= "isValidStart" then return end
-    end
-    nextGrip.item = gun
-    again.toolkitFirearmUnloadGuard.equipping = true
+    local nextGrip = boundGrip(again,equip,held.item)
+    if not nextGrip or nextGrip.item or nextGrip.admitted or not onlyGuardCallbacks(equip,true) then return end
+    nextGrip.item = held.item
+    guard.equipping = true
     table.remove(list,2)
 end
 

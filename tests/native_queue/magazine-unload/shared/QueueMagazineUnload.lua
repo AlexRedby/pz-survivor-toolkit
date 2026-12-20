@@ -1,5 +1,12 @@
 local P=require 'QueueEnergyPlacement'
-local F={names={'front','target','cancelled','tail','unrelated','gun-tail'},loads={front=5,target=3,cancelled=4,tail=2,unrelated=6,['gun-tail']=2}}
+local F={names={'front','target','cancelled','tail','unrelated','gun-tail'},loads={front=5,target=3,cancelled=4,tail=2,unrelated=6,['gun-tail']=2,between=2}}
+local mixedNames={}
+for i,name in ipairs(F.names)do mixedNames[i]=name end
+mixedNames[#mixedNames+1]='between'
+local function magazineNames(case)return case=='bulk'and mixedNames or F.names end
+F.repeatInput={['repeat-first']='front',['repeat-second']='front',['gun-again-a']='gun-a',
+ ['gun-after-mag-a']='gun-a',['gun-repeat-a']='gun-a',['gun-repeat-b']='gun-b'}
+F.redundant={['gun-again-a']=true,['gun-after-mag-a']=true}
 local AMMO='Base.Bullets9mm';local OTHER='Base.ShotgunShells'
 function F.noP4()
  return P4TidyUpMeister==nil and type(getActivatedMods)=='function'and getActivatedMods():contains('P4TidyUpMeister')==false
@@ -70,9 +77,13 @@ function F.lifecycleObserver(getTracks,callbacks,bindings)
   end
   if bindings then for key,callback in pairs(bindings[action])do if action[key]~=callback then row.callbacksUntouched=false end end end
   local ammo=false
-  if row.name=='repeat-first'or row.name=='repeat-second'or row.name=='gun-again-a'or row.name=='gun-repeat-a'or row.name=='gun-repeat-b'then local found;found,ammo=inventory(action.character)end
+  if F.repeatInput[row.name]then local found;found,ammo=inventory(action.character)end
   local item=action.magazine or action.gun or action.item
   local firearm=(action.gun or row.preparation)and F.gunFacts(action.character,item)or false
+  if row.name=='between'then
+   local held=action.character:getPrimaryHandItem()
+   firearm=held and F.gunFacts(action.character,held)or false
+  end
   serial=serial+1
   row.lifecycle[#row.lifecycle+1]={sequence=serial,event=event,phase=phase or false,succeeded=succeeded==true,
    nativeEpisode=episode,nativeClass=native and getClassSimpleName(native)or false,
@@ -89,7 +100,7 @@ end
 function F.snapshot(s)
  local found,ammo=inventory(s.player);local value={case=s.ids.case,magazines={},firearms={},hands=F.hands(s.player),ammo=ammo,looseUnits=0,loadedUnits=0,units={[AMMO]=0,[OTHER]=0}}
  for _,entry in ipairs(ammo)do value.looseUnits=value.looseUnits+entry.uses;value.units[entry.type]=value.units[entry.type]+entry.uses end
- for _,name in ipairs(F.names)do
+ for _,name in ipairs(magazineNames(s.ids.case))do
   local spec=s.ids.magazines[name];local entry=found[spec.id];local item=entry and entry.item
   if item then s.items[name]=item end
   local ammoType=item and item:getAmmoType()
@@ -119,7 +130,7 @@ function F.prepare(player,case,mode,placement,proof,previous)
  assert(not player:getPrimaryHandItem()and not player:getSecondaryHandItem(),'fixture requires native empty-hand baseline')
  ids.hands=F.hands(player);ids.firearms={}
  local owned={}
- for _,name in ipairs(F.names)do
+ for _,name in ipairs(magazineNames(case))do
   local item=assert(root:AddItem('Base.9mmClip'));local ammo=assert(item:getAmmoType())
   assert(getClassSimpleName(item)=='ComboItem'and item:getMaxAmmo()==15 and ammo:getItemKey()==AMMO
    and item:getCount()==1 and not player:isEquipped(item)and not item:isFavorite(),'plain root magazine factory differs')
@@ -148,7 +159,7 @@ function F.prepare(player,case,mode,placement,proof,previous)
 end
 function F.baseline(s)
  local value=F.snapshot(s)
- for _,name in ipairs(F.names)do
+ for _,name in ipairs(magazineNames(s.ids.case))do
   local record=value.magazines[name];local spec=s.ids.magazines[name]
   if not record.present or record.rootCount~=1 or record.actorCount~=1 or record.loaded~=spec.loaded
    or record.class~=spec.class or record.type~=spec.type or record.ammoType~=spec.ammoType
@@ -172,7 +183,7 @@ end
 function F.verify(s)
  assert(F.noP4(),'P4 is loaded or selected during magazine unload')
  local value=F.snapshot(s);local editing=s.ids.mode=='toolkit'
- for _,name in ipairs(F.names)do
+ for _,name in ipairs(magazineNames(s.ids.case))do
   local record=value.magazines[name];local spec=s.ids.magazines[name]
   local wanted=(name=='unrelated'or editing and name=='cancelled')and spec.loaded or 0
   if not record.present or record.loaded~=wanted or record.actorCount~=1 or record.rootCount~=1
@@ -199,7 +210,7 @@ function F.verify(s)
   end
  end
  for _ in pairs(initial)do return end
- local decrement=0;for _,name in ipairs(F.names)do decrement=decrement+s.ids.magazines[name].loaded-value.magazines[name].loaded end
+ local decrement=0;for _,name in ipairs(magazineNames(s.ids.case))do decrement=decrement+s.ids.magazines[name].loaded-value.magazines[name].loaded end
  local tubeDecrement=0;for name,spec in pairs(s.ids.firearms)do tubeDecrement=tubeDecrement+spec.loaded-value.firearms[name].loaded end
  if produced[AMMO]~=decrement or produced[OTHER]~=tubeDecrement or value.totalUnits~=s.input.totalUnits or not F.equal(value.units,s.input.units)then return end
  return value
@@ -209,7 +220,7 @@ function F.dispose(s)
  local player=s.player;local root=player:getInventory();local remove={}
  player:setPrimaryHandItem(nil);player:setSecondaryHandItem(nil)
  if isServer()then sendEquip(player)end
- for _,name in ipairs(F.names)do remove[s.ids.magazines[name].id]=true end
+ for _,name in ipairs(magazineNames(s.ids.case))do remove[s.ids.magazines[name].id]=true end
  for _,spec in pairs(s.ids.firearms)do remove[spec.id]=true end
  for _,id in ipairs(s.ids.seedAmmo)do remove[id]=true end;remove[s.ids.otherAmmo]=true
  local initial={};for _,entry in ipairs(s.ids.initialAmmo)do initial[entry.id]=true end
