@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.198
+
+- Unified how the action queue checks one-handed and two-handed equipment in single-player and Host. Temporary tool actions now share the checks for restoring previously held items.
+
 ### 0.2.197
 
 - Fixed the Toolkit sidebar shortcut opening an invisible Mods tab after closing the Esc menu.

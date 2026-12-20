@@ -45,17 +45,17 @@ end
 local function previousHands(episode, actor, item, twoHands, workTool)
     local mode = episode.mode
     if tracksBothGrips(mode, workTool) or mode == 'farming' then
-        return Toolkit.ActionQueueEquip.restorationHands(actor)
-            or Toolkit.ActionQueueRestoration.passiveHands(actor, episode.root)
+        return Toolkit.ActionQueueEquip.previousHands(actor, episode.root)
     end
     if ordinaryTorch(episode, item) then return Toolkit.ActionQueueEquip.restorationHands(actor) end
     if cleaning(episode) then
-        return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands, nil, nil, inRoot(episode.root, episode.cleanTool))
+        return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands,
+            {cleaningTool=inRoot(episode.root, episode.cleanTool)})
     end
     if mode == 'ground' then
-        return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands, nil, nil, nil, episode.groundBag.item)
+        return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands, {groundBag=episode.groundBag.item})
     end
-    if mode == 'scythe' then return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands, nil, true) end
+    if mode == 'scythe' then return Toolkit.ActionQueueEquip.restorationHands(actor, item, twoHands, {scything=true}) end
     return Toolkit.ActionQueueEquip.restorationHands(actor, item, false)
 end
 
@@ -89,7 +89,7 @@ local function captureGrip(episode, member, actor, item, workTool)
         if not member.wornSlot then return end
     end
     member.before = ref(previous and previous.item)
-    member.shared = before.primary and before.secondary and before.primary.item == before.secondary.item or false
+    member.shared = Preparation.sharedGrip(before)
     member.revision = revision(actor, member.primary, member.shared)
     if member.revision == nil then return end
     return {hands=before}

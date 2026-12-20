@@ -126,23 +126,24 @@ local function pending(action)
   and finite(action.maxTimeInit)and action.maxTimeInit>=1 and finite(action.maxTime)and action.maxTime>=1
   and(action.maxTime==1 or action.maxTime==action.maxTimeInit)
 end
-local function itemFacts(actor,root,item,attachedTool,cleaningTool,groundBag)
+local function itemFacts(actor,root,item,exceptions)
  if item==nil then return false end
  if not instanceof(item,'InventoryItem')then return end
  local javaClass=getClassSimpleName(item)
  -- Stock cleaning holds these cloths without using/depleting their uses.
  -- The named observation exception never participates in pending edit facts.
- local cleaningCloth=item==cleaningTool and javaClass=='DrainableComboItem'
+ local cleaningCloth=exceptions and item==exceptions.cleaningTool and javaClass=='DrainableComboItem'
   and(item:getFullType()=='Base.DishCloth'or item:getFullType()=='Base.BathTowel')
   and item:hasTag(ItemTag.CLEAN_STAINS)==true and item:isBroken()==false
- local groundSack=item==groundBag and (javaClass=='InventoryContainer' and item:hasTag(ItemTag.HOLD_DIRT)
+ local groundSack=exceptions and item==exceptions.groundBag and (javaClass=='InventoryContainer' and item:hasTag(ItemTag.HOLD_DIRT)
   or javaClass=='DrainableComboItem' and (item:getFullType()=='Base.Dirtbag'
    or item:getFullType()=='Base.Sandbag' or item:getFullType()=='Base.Gravelbag'))
  if javaClass~='ComboItem'and javaClass~='HandWeapon'and not cleaningCloth and not groundSack then return end
  local id,fullType=item:getID(),item:getFullType()
  if not finite(id)or id%1~=0 or id==-1 or kind(fullType)~='string'or fullType==''
   or item:getContainer()~=root or root:getItemWithID(id)~=item
-  or item:getAttachedSlot()~=-1 and item~=attachedTool or item:isForceDropHeavyItem()~=false or item:canBeActivated()~=false
+  or item:getAttachedSlot()~=-1 and not (exceptions and item==exceptions.attachedTool)
+  or item:isForceDropHeavyItem()~=false or item:canBeActivated()~=false
   or item:getWorldItem()or item:getIsCraftingConsumed()~=false or item:hasTag(ItemTag.REPLACE_PRIMARY)~=false
   or item:hasTag(ItemTag.WEARABLE)~=false or actor:isEquippedClothing(item)~=false then return end
  local both=item:isRequiresEquippedBothHands()
@@ -153,7 +154,7 @@ local function itemFacts(actor,root,item,attachedTool,cleaningTool,groundBag)
  return true,both,weapon,weapon and swing=='Handgun',id,fullType
 end
 local function itemRow(actor,root,item,items,types,resources,seen)
- local valid,both,weapon,handgun,id,fullType=itemFacts(actor,root,item)
+ local valid,both,weapon,handgun,id,fullType=itemFacts(actor,root,item,nil)
  if not valid then return valid end
  local row={item=item,requiresBoth=both,handWeapon=weapon,handgun=handgun}
  if seen[id]then if not equal(seen[id],item)then return end
@@ -165,31 +166,49 @@ local function itemRow(actor,root,item,items,types,resources,seen)
 end
 local function sameItem(actor,root,row)
  if row==false then return true end
- local valid,both,weapon,handgun=itemFacts(actor,root,row.item)
+ local valid,both,weapon,handgun=itemFacts(actor,root,row.item,nil)
  return valid and both==row.requiresBoth and weapon==row.handWeapon and handgun==row.handgun
 end
+local function pendingInventory(actor)
+ if not instanceof(actor,'IsoPlayer')or getClassSimpleName(actor)~='IsoPlayer'
+  or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead()or actor:isAsleep()then return end
+ local root=actor:getInventory()
+ if not instanceof(root,'ItemContainer')or root:getParent()~=actor or root:getContainingItem()~=nil then return end
+ return root
+end
+
+-- Validate the flags left by ISEquipWeaponAction:new. Mandatory grips win
+-- over optional weapon support. Keep the observed capability for revalidation
+-- after native callbacks, even when this particular action uses one hand.
+local function pendingGrip(item,requiresBoth,weapon,two)
+ local supportsTwo=false
+ if weapon then
+  supportsTwo=item:isTwoHandWeapon()
+  if kind(supportsTwo)~='boolean'then return end
+ end
+ if requiresBoth then
+  if not two then return end
+ elseif two and weapon and not supportsTwo then return end
+ return true,supportsTwo
+end
+
 -- Host permission is only for editing an unsubmitted native command. The
 -- server and selected callbacks keep their normal effects/validity checks;
 -- unlike the SP certificate this makes no hand, inventory or output forecast.
 local function inspectNativeSchedule(action,container,allowSP)
  if isServer()or not isClient()and(not allowSP or isMultiplayer())then return end
  local actor=action.character
- if not instanceof(actor,'IsoPlayer')or getClassSimpleName(actor)~='IsoPlayer'
-  or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead()or actor:isAsleep()then return end
- local root=actor:getInventory()
- if not instanceof(root,'ItemContainer')or root:getParent()~=actor or root:getContainingItem()~=nil then return end
+ local root=pendingInventory(actor)
+ if not root then return end
  local location=container or root
  if location~=root and(not instanceof(location,'ItemContainer')or location:getParent()~=nil
   or location:isInCharacterInventory(actor)~=true or not instanceof(location:getContainingItem(),'InventoryContainer')
   or location:getContainingItem():getInventory()~=location)then return end
  local item,savedPrimary,savedTwo=action.item,action.primary,action.twoHands
- local valid,both,weapon,handgun,id,fullType=itemFacts(actor,location,item)
+ local valid,both,weapon,handgun,id,fullType=itemFacts(actor,location,item,nil)
  if not valid then return end
- local two=savedTwo==true
- local supportsTwo=false
- if weapon then supportsTwo=item:isTwoHandWeapon()end
- if weapon and kind(supportsTwo)~='boolean'or both and not two
-  or weapon and not supportsTwo and two and not both then return end
+ local allowed,supportsTwo=pendingGrip(item,both,weapon,savedTwo==true)
+ if not allowed then return end
  local quiet=location==root and nativeQuiet or preparedQuiet
  if toolkitEquipNativeQuiet~=nativeQuiet or toolkitEquipNativePreparedQuiet~=preparedQuiet
   or toolkitEquipEventDispatchApiMatches~=nativeAPI or kind(quiet)~='function'
@@ -198,7 +217,7 @@ local function inspectNativeSchedule(action,container,allowSP)
  elseif quiet(actor,{item},location)~=true then return end
  -- Native metadata calls may reenter. The outer Policy additionally rechecks
  -- the live operation ledger and queue before any actual schedule mutation.
- local again,aBoth,aWeapon,aHandgun,aId,aType=itemFacts(actor,location,item)
+ local again,aBoth,aWeapon,aHandgun,aId,aType=itemFacts(actor,location,item,nil)
  if not again or aBoth~=both or aWeapon~=weapon or aHandgun~=handgun or aId~=id or aType~=fullType
   or action.item~=item or action.primary~=savedPrimary or action.twoHands~=savedTwo
   or weapon and item:isTwoHandWeapon()~=supportsTwo
@@ -215,10 +234,8 @@ local function inspectPending(action)
  if isClient()then return inspectNativeSchedule(action)end
  if isServer()or isMultiplayer()then return end
  local actor=action.character
- if not instanceof(actor,'IsoPlayer')or getClassSimpleName(actor)~='IsoPlayer'
-  or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead()or actor:isAsleep()then return end
- local root=actor:getInventory()
- if not instanceof(root,'ItemContainer')or root:getParent()~=actor or root:getContainingItem()~=nil then return end
+ local root=pendingInventory(actor)
+ if not root then return end
  local items,types,resources,seen,locationReads={},{},{},{},{}
  -- The native replacement branch short-circuits on this exact false tag.
  -- Retain the canonical back item as an equipment/location dependency; do
@@ -240,10 +257,8 @@ local function inspectPending(action)
  local secondary=itemRow(actor,root,secondaryItem,items,types,resources,seen)
  if primary==nil or secondary==nil then return end
  local two=action.twoHands==true
- local supportsTwo=false
- if incoming.handWeapon then supportsTwo=action.item:isTwoHandWeapon()end
- if incoming.handWeapon and kind(supportsTwo)~='boolean'or incoming.requiresBoth and not two
-  or incoming.handWeapon and not supportsTwo and two and not incoming.requiresBoth then return end
+ local allowed,supportsTwo=pendingGrip(action.item,incoming.requiresBoth,incoming.handWeapon,two)
+ if not allowed then return end
  local savedPrimary,savedTwo,savedItem=action.primary,action.twoHands,action.item
  local mode=two and'both'or action.primary==true and'primary'or'secondary'
  local identityTypes={}
@@ -292,36 +307,67 @@ inspectSchedule=function(...)
  end)
  if ok then return value end
 end
+-- Read both slots as one observation. false denotes an empty slot, nil an
+-- unsupported item. Never pair an earlier grip with a later hand selection.
+local function observeHands(actor,read,verify)
+ local primary,secondary=actor:getPrimaryHandItem(),actor:getSecondaryHandItem()
+ local shared=primary~=nil and primary==secondary
+ local left=read(primary,shared)
+ local right
+ if shared then right=left else right=read(secondary,false) end
+ if verify and not verify() or left==nil or right==nil
+  or actor:getPrimaryHandItem()~=primary or actor:getSecondaryHandItem()~=secondary then return end
+ return {primary=left,secondary=right}
+end
+
 -- Exact current ordinary hand state at a native tool boundary. A held item
 -- must still be the same root inventory object; equipment with extra native
 -- side effects is outside the automatic primary-hand restoration contract.
-function Equip.restorationHands(actor, incoming, incomingBoth, attachedTool, scything, cleaningTool, groundBag)
+function Equip.restorationHands(actor, incoming, incomingBoth, exceptions)
  local function read()
   if not actor or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead() or actor:isAsleep() then return end
   local root,back=actor:getInventory(),actor:getClothingItem_Back()
   if back and back:hasTag(ItemTag.REPLACE_PRIMARY) then return end
   local function ordinary(item, sharedGrip)
    if not item then return false end
-   local valid,both,weapon,handgun=itemFacts(actor,root,item,attachedTool,cleaningTool,groundBag)
+   local valid,both,weapon,handgun=itemFacts(actor,root,item,exceptions)
    if not valid or handgun or both and not sharedGrip then return end
    -- The scything cursor explicitly equips ordinary full-size scythes in
    -- both hands. Stock equip honors that flag for a non-weapon ComboItem.
    if sharedGrip and not (both or weapon and item:isTwoHandWeapon()==true
-    or scything and not weapon and item:hasTag(ItemTag.SCYTHE)==true) then return end
+    or exceptions and exceptions.scything and not weapon and item:hasTag(ItemTag.SCYTHE)==true) then return end
    return {item=item,requiresBoth=both,handWeapon=weapon,handgun=handgun}
   end
-  local primary,secondary=actor:getPrimaryHandItem(),actor:getSecondaryHandItem()
-  local shared=primary~=nil and primary==secondary
-  local left=ordinary(primary,shared)
-  local right
-  if shared then right=left else right=ordinary(secondary,false) end
-  if incoming and not ordinary(incoming,incomingBoth==true) or left==nil or right==nil
-   or actor:getInventory()~=root or actor:getClothingItem_Back()~=back
-   or actor:getPrimaryHandItem()~=primary or actor:getSecondaryHandItem()~=secondary then return end
-  return {primary=left,secondary=right}
+  return observeHands(actor,ordinary,function()
+   if incoming and not ordinary(incoming,incomingBoth==true) then return false end
+   return actor:getInventory()==root and actor:getClothingItem_Back()==back
+  end)
  end
  local ok,value=call(read)
  if ok then return value end
 end
+
+-- Only producers which can restore independent passive items (books, maps,
+-- food) may use this fallback. Never mix the two policies across slots or
+-- use passive items for a pending Equip projection.
+function Equip.previousHands(actor,inventory)
+ local hands=Equip.restorationHands(actor)
+ if hands then return hands end
+ local function passive(item,shared)
+  if shared then return end
+  if not item then return false end
+  if not instanceof(item,'InventoryItem')or item:getContainer()~=inventory
+      or inventory:getItemById(item:getID())~=item or item:getAttachedSlot()~=-1
+      or item:isForceDropHeavyItem()or item:canBeActivated()or item:getWorldItem()
+      or item:getIsCraftingConsumed()or item:hasTag(ItemTag.REPLACE_PRIMARY)
+      or item:hasTag(ItemTag.WEARABLE)or actor:isEquippedClothing(item)
+      or item:isRequiresEquippedBothHands()then return end
+  local weapon=instanceof(item,'HandWeapon')
+  if weapon and item:getSwingAnim()=='Handgun'then return end
+  return {item=item,requiresBoth=false,handWeapon=weapon,handgun=false}
+ end
+ return observeHands(actor,passive,nil)
+end
+
 Equip.inspect,Equip.inspectSchedule,Equip.bindingsTrusted,Equip.adoptBase=inspect,inspectSchedule,bindingsTrusted,adoptBase
 return Equip

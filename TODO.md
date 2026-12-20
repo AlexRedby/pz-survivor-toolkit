@@ -3,6 +3,7 @@
 ## Build 42.23 compatibility
 
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
+- [ ] If `razor-restoration` on Host times out at `running` in `empty-primary` after `restore-success`, compare `FAILED.actual` with `expected` and `RESTORE_BOUNDARY`. Trace the secondary hammer on both peers from `PREPARED` through the razor pickup and unequip before changing restoration or fixture setup.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.
 
 ## Queue migration

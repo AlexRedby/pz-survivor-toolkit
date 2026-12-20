@@ -65,7 +65,7 @@ end
 local function episodeHands(episode, incoming, bothHands)
     local tool = episode.belt and currentTool(episode)
     if episode.belt and (not tool or not Belt.current(episode.actor, tool)) then return end
-    return Toolkit.ActionQueueEquip.restorationHands(episode.actor, incoming, bothHands, tool)
+    return Toolkit.ActionQueueEquip.restorationHands(episode.actor, incoming, bothHands, tool and {attachedTool=tool})
 end
 
 function Razor.observe(episode, action)
@@ -120,7 +120,7 @@ function Razor.observe(episode, action)
                     before = {primary=grip, secondary=grip}
                 end
                 if not before then return end
-                episode.bothHands = before.primary and before.secondary and before.primary.item == before.secondary.item
+                episode.bothHands = Preparation.sharedGrip(before)
                 episode.revision = episode.bothHands and bothRevision or primaryRevision
                 if episode.revision ~= nil then return {hands=before, drop=drop} end
             end,

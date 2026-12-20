@@ -42,7 +42,7 @@ end
 local hand, revision = Preparation.hand, Preparation.handRevision
 local function checkpoint(e)
     if e.before then return e.before end
-    local hands=Toolkit.ActionQueueEquip.restorationHands(e.actor)or Toolkit.ActionQueueRestoration.passiveHands(e.actor,e.inventory)
+    local hands=Toolkit.ActionQueueEquip.previousHands(e.actor,e.inventory)
     if not hands then
         -- The preceding proven fishing body can hold a normal rod in both
         -- slots. This native outcome is not a generic two-hand item trait.
@@ -56,7 +56,7 @@ local function checkpoint(e)
         return e.before
     end
     e.before={primary=ref(hands.primary and hands.primary.item),secondary=ref(hands.secondary and hands.secondary.item)}
-    e.shared=hands.primary and hands.secondary and hands.primary.item==hands.secondary.item or false
+    e.shared=Preparation.sharedGrip(hands)
     return e.before
 end
 local function consumed(e)

@@ -8,6 +8,11 @@ function Preparation.hand(actor,primary)
     return actor:getSecondaryHandItem()
 end
 
+-- Use the observed slots, never an item's ability to use two hands.
+function Preparation.sharedGrip(hands)
+    return hands.primary and hands.secondary and hands.primary.item == hands.secondary.item or false
+end
+
 -- A shared grip is superseded by either hand. Zero means no requests yet,
 -- while nil means the menu observer cannot prove the player's intent.
 function Preparation.handRevision(actor,primary,both)

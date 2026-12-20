@@ -40,7 +40,21 @@ local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.enco
 local function emit(row)row.suite='razor-restoration';row.actor='client1';row.kind=config.kind;row.mode=config.mode;JSON.emit(row)end
 local waitingFor,observedBaseline
 local function fail(reason)
- if done then return end;done=true;raw('FAILED',{case=config.cases[index],phase=phase,error=tostring(reason),waitingFor=waitingFor,actual=observedBaseline})
+ if done then return end
+ done=true
+ local failure={case=config.cases[index],phase=phase,error=tostring(reason),waitingFor=waitingFor,actual=observedBaseline}
+ if phase=='running' and state then
+  -- Inspect only on failure, after recording the original error. A native
+  -- action can be done while its inventory or hand replica is still different.
+  local ok,detail=pcall(function()
+   failure.waitingFor=empty() and 'final-state' or 'queue'
+   failure.current=q().current and q().current.Type or false
+   failure.expected=F.expected(state.ids,false)
+   failure.actual=F.snapshot(state)
+  end)
+  if not ok then failure.snapshotError=tostring(detail) end
+ end
+ raw('FAILED',failure)
  print('[QUEUE_TEST] FAIL razor-restoration '..tostring(reason));emit({event='failure',id=config.cases[index],error=tostring(reason)})
 end
 local function checkEditor()

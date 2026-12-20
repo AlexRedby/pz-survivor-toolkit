@@ -34,6 +34,61 @@ for _,change in ipairs({
  assert(not s.owner.inspect(action),'unsupported Host native-schedule source admitted')
  assert(s.certificate.requests==0 and s.effects()==0)
 end
+-- Use the game's constructor. It can override a requested grip in either
+-- direction. Both inspection paths must agree on the resulting native flags.
+for _, client in ipairs({false,true}) do
+ local s=setup(nil,client)
+ s.mode(client,false)
+ local function inspect(item,requested,expected)
+  local action=s.action(item,true,requested)
+  assert(action.twoHands==expected and s.owner.inspect(action),'native grip rejected')
+  if requested~=expected then
+   action.twoHands=requested
+   assert(not s.owner.inspect(action),'impossible native grip gained permission')
+  end
+ end
+ local weapon=s.item('HandWeapon')
+ inspect(weapon,true,false)
+ weapon.twoHand=true
+ inspect(weapon,false,false)
+ inspect(weapon,true,true)
+ local required=s.item('HandWeapon',true)
+ required.twoHand=false
+ inspect(required,false,true)
+ inspect(s.item(),true,true)
+ -- Observing a held axe does not grant permission to occupy its other
+ -- slot. Optional support matters only when that slot is actually shared.
+ local pen=s.item()
+ s.actor.primary,s.actor.secondary=weapon,pen
+ weapon.isTwoHandWeapon=function()error('optional trait read for independent hands')end
+ local prior=assert(s.owner.restorationHands(s.actor))
+ assert(prior.primary.item==weapon and prior.secondary.item==pen)
+ s.actor.secondary=weapon
+ weapon.isTwoHandWeapon=function()return false end
+ assert(not s.owner.restorationHands(s.actor),'unavailable shared grip restored')
+ s.actor.primary,s.actor.secondary=required,required
+ assert(s.owner.restorationHands(s.actor),'mandatory grip lost to optional flag')
+end
+-- A passive held container may be remembered for a borrowed tool. This
+-- observation must not authorize projected Equip edits or join stale slots.
+do
+ local s=setup()
+ s.root.getItemById=s.root.getItemWithID
+ local bag,pen=s.item('InventoryContainer'),s.item()
+ s.actor.primary,s.actor.secondary=bag,pen
+ local prior=assert(s.owner.previousHands(s.actor,s.root))
+ assert(prior.primary.item==bag and prior.secondary.item==pen)
+ assert(not s.owner.restorationHands(s.actor) and not s.owner.inspect(s.action(pen,true,false)))
+ s.actor.secondary=bag
+ assert(not s.owner.previousHands(s.actor,s.root),'passive item claimed a shared grip')
+ s.actor.secondary=pen
+ local lookup=s.root.getItemById
+ s.root.getItemById=function(self,id)
+  if id==pen:getID() then s.actor.primary=nil end
+  return lookup(self,id)
+ end
+ assert(not s.owner.previousHands(s.actor,s.root),'accepted hands from different observations')
+end
 local function handResource(contract)
  for _,resource in ipairs(contract.edit.resources)do if resource.domain=='hands'then return resource end end
  error('missing hand resource')
