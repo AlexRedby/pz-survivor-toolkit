@@ -59,6 +59,8 @@ Read `functional.evidence.motion` in the report. An obstruction, time limit or s
 
 The independent 50-tile sectors keep later measurements usable after a slow start. A sustained sector requires every tick at or above 60 km/h, coverage of both edges and no observed earlier vehicle contact. Compare two completed captures with `uv run --locked python tools/compare_host_drives.py RUN_A RUN_B`. It matches the same sectors within 5 km/h mean speed and reports the time fraction in swaps longer than 50 ms, including edge overlaps. Check scene and probe differences separately. Older captures with their original CSV and logs can produce exploratory matches. Failed captures stay excluded.
 
+`signal_ticks` counts the client ticks with each observed controller decision, invalid chunk check, registered character contact or positive wheel test in the owned car. Check the original `drive_flags` on the tick ending each interval. Repeated contacts need not be distinct and a wheel test does not measure a force applied by the physics engine. Natural contacts remain in the data.
+
 ## Startup and font loading
 
 For startup diagnostics, use `--suite startup --cases loaded --kind sp|mp`. This one-client smoke stops after native game start and a living player on a loaded square, without gameplay fixtures or animal/trailer actions. It retains the shared microphone/display preflight, source/snapshot checks, full log audit and owned-process cleanup. A functional load pass does not accept engine errors. MP supports compatible `--world-template` copies; SP currently requires a fresh world and rejects templates explicitly.
