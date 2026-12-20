@@ -228,6 +228,15 @@ local function finishGroup(queue, request)
     end)
 end
 
+-- Walking does not stop a native bulk unload. Its ordinary completion
+-- still owes the cancellation accepted for this exact native action.
+-- A real stop or queue reset revokes that ownership before advancement.
+local function completedWalkingUnload(action)
+    return (action.Type == "ISUnloadBulletsFromFirearm" or action.Type == "ISUnloadBulletsFromMagazine")
+        and action.stopOnWalk == false and action.stopOnRun == true
+        and Toolkit.BulkActions.canFinish(action) and Settlement.drainingAction(action)
+end
+
 ISTimedActionQueue.onCompleted = function(queue, action)
     if Settlement.deferCleanupCompletion and Settlement.deferCleanupCompletion(queue, action) then return end
     -- Editor callbacks and enrolled restoration belong to their exact episode.
@@ -256,7 +265,8 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     local request = queue.toolkitGroupCancel
     if request and request.action == action then
         if live(queue) and queue.current == action and queue.queue[1] == action
-            and not queue.character:isPlayerMoving() and not queue.character:pressedMovement(false) then
+            and (not queue.character:isPlayerMoving() and not queue.character:pressedMovement(false)
+                or completedWalkingUnload(action)) then
             if not finishGroup(queue, request) then queue:resetQueue(); return end
         end
         queue.toolkitGroupCancel = nil

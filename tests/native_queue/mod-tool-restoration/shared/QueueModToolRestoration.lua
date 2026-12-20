@@ -24,7 +24,7 @@ function F.module(case)
 -- next grip after the client has already seen the correct baseline.
 function F.releaseGear(ids)
  if ids.case:match('^cut%-') then return {ids.toolId,ids.bagId,ids.tailId,ids.oldPrimaryId,ids.oldSecondaryId} end
- if Firearms.chamber(ids.case) then return {ids.gunId,ids.bagId,ids.otherBagId,ids.tailId,ids.primaryId,ids.secondaryId} end
+ if ids.case:match('^firearm%-') then return {ids.gunId,ids.bagId,ids.otherBagId,ids.tailId,ids.primaryId,ids.secondaryId} end
 end
 function F.prepare(player,case,target,proof,previous)
  if previous then F.module(previous.ids.case).dispose(previous)end

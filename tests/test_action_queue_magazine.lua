@@ -579,31 +579,111 @@ local function gunEngine(s,started)
  s.actor.StartAction=function(_,handle)started[#started+1]=handle.body end
  ISLogSystem={logAction=function()end}
 end
+-- Native perform requests advancement. Host skips local complete, and both
+-- modes must wait until the engine retires the very same native episode.
+local function finishUnload(s,q,first,replace)
+ local lifecycle=PZSurvivorToolkit.ActionQueueLifecycle
+ local native=first.action
+ local present=native
+ s.actor.getCharacterActions=function()return {contains=function(_,handle)return handle==present end}end
+ assert(lifecycle.begin(first,'perform'))
+ first:perform()
+ lifecycle.finish(first,'perform',true)
+ if not isClient()then
+  assert(lifecycle.begin(first,'complete'))
+  assert(first:complete())
+  lifecycle.finish(first,'complete',true)
+ end
+ assert(lifecycle.flush(q)=='waiting'and q.current==first and q.toolkitGroupCancel)
+ present=nil
+ if replace then
+  first.action=gunHandle(first)
+  assert(lifecycle.flush(q)=='failed'and q.current==first and #q.queue==3,'stale completion advanced a replacement')
+  q:resetQueue()
+  return
+ end
+ assert(lifecycle.flush(q)=='completed'and not lifecycle.flush(q))
+end
+
 -- A full native reset stops immediately. The queue editor instead waits for
 -- the running unload to finish before discarding the remainder of its group.
-for _,reset in ipairs({true,false})do
+for _,scenario in ipairs({'reset','complete','walk','pressed','unowned','run-stop','all-at-once','host-walk','host-replaced'})do
  local s=setup(nil,nil,true);local gun=s.firearm(2)
+ local client=scenario=='host-walk'or scenario=='host-replaced'
+ s.mode(client,false)
+ local all=scenario=='all-at-once'
+ gun.isInsertAllBulletsReload=function()return all end
  local first=s.action(gun,true);local skipped=s.action(s.magazine(),true);local tail=s.action(s.magazine(),true)
  skipped.toolkitQueueOperation=first.toolkitQueueOperation
  local q=s.f.queue(first,skipped,tail)
  local started={};gunEngine(s,started)
  first.action=gunHandle(first);first.toolkitQueueOperation.toolkitStarted=true
  first:start();first:animEvent('playReloadSound')
+ if client then gun.count=1 end -- replicated payment, no client item creation
  local active=assert(s.policy.inspect(first))
  assert(active.interrupt=='finish-step'and not active.edit and not active.outputTypes)
- assert(gun.count==1 and s.counts()==1)
- if reset then
-  first:stop()
-  assert(#q.queue==0 and not q.current and #started==0 and gun.count==1 and s.counts()==1)
- else
+ local paid=all and 2 or 1;local created=client and 0 or paid
+ assert(gun.count==2-paid and s.counts()==created)
+ if scenario=='unowned'then
+  -- A public request with no accepted cancellation cannot remove any work.
+  q.toolkitGroupCancel={action=first,token=first.toolkitQueueOperation}
+ elseif scenario~='reset'then
   assert(PZSurvivorToolkit.ActionQueue.cancelOperation(q,first))
-  assert(q.toolkitGroupCancel and q.current==first and gun.count==1 and s.counts()==1 and #started==0)
-  first:animEvent('playReloadSound');first:animEvent('unloadFinished');first:update()
-  assert(first:complete());first:perform()
-  assert(not q.toolkitGroupCancel and q.current==tail and #q.queue==1 and #started==1 and started[1]==tail)
-  assert(gun.count==0 and s.counts()==2)
+  assert(q.toolkitGroupCancel and q.current==first and gun.count==2-paid and s.counts()==created and #started==0)
+ end
+ -- Movement begins after the editor has accepted the cancellation.
+ assert(first.stopOnWalk==false and first.stopOnRun==true)
+ s.actor.isPlayerMoving=function()return client or scenario=='walk'or scenario=='unowned'or scenario=='run-stop'end
+ s.actor.pressedMovement=function()return scenario=='pressed'end
+ s.actor.isRunning=function()return scenario=='run-stop'end
+ s.actor.isSprinting=function()return false end
+ s.actor.pressedCancelAction=function()return false end
+ if scenario=='reset'or scenario=='run-stop'then
+  first:stop()
+  assert(not q.toolkitGroupCancel and #q.queue==0 and not q.current and #started==0 and gun.count==1 and s.counts()==1)
+ else
+  first:animEvent('playReloadSound')
+  if client then gun.count=0 end
+  first:animEvent('unloadFinished');first:update()
+  finishUnload(s,q,first,scenario=='host-replaced')
+  assert(not q.toolkitGroupCancel)
+  if scenario=='host-replaced'then assert(not q.current and #started==0)
+  elseif scenario=='unowned'then
+   assert(q.current==skipped and q.queue[2]==tail and #started==1 and started[1]==skipped)
+  else
+   assert(q.current==tail and #q.queue==1 and #started==1 and started[1]==tail,
+    scenario..': completed unload started a cancelled sibling or lost the independent tail')
+  end
+  assert(gun.count==0 and s.counts()==(client and 0 or 2))
  end
  assert(s.weaponSyncs()==s.counts()and gun.chamber and gun.spent==2 and skipped.magazine.count==3 and tail.magazine.count==3)
+end
+
+-- The native magazine has the same walk/run policy but pays on RemoveBullet.
+do
+ local s=setup()
+ local first=s.action(s.magazine(2),true)
+ local skipped,tail=s.action(s.magazine(),true),s.action(s.magazine(),true)
+ skipped.toolkitQueueOperation=first.toolkitQueueOperation
+ local q=s.f.queue(first,skipped,tail)
+ local started={};gunEngine(s,started)
+ first.action=gunHandle(first);first.toolkitQueueOperation.toolkitStarted=true
+ first:animEvent('RemoveBullet')
+ local editor=PZSurvivorToolkit.ActionQueue
+ assert(first.magazine.count==1 and not editor.cancelOperation(q,first),
+  'the exact active magazine contract does not allow cancellation')
+ -- A configured input stays on the independent bulk fallback, which
+ -- already permits a finish-step request for the same native class.
+ s.scripts['Base.9mmClip'].getItemConfigValue='Modded'
+ assert(not s.adapter.inspect(first))
+ local accepted,reason=editor.cancelOperation(q,first)
+ assert(accepted,'active bulk fallback refused: '..tostring(reason))
+ s.actor.isPlayerMoving=function()return true end
+ first.updateLoadBulletsTime=.95;first:updateLoadingTime()
+ first:animEvent('RemoveBullet');first:animEvent('unloadFinished')
+ finishUnload(s,q,first)
+ assert(not q.toolkitGroupCancel and q.current==tail and #q.queue==1 and #started==1 and started[1]==tail)
+ assert(first.magazine.count==0 and skipped.magazine.count==3 and tail.magazine.count==3 and s.counts()==2)
 end
 
 for _,enabled in ipairs({false,true})do

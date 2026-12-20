@@ -84,7 +84,8 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-
    if action.Type=='ISEquipWeaponAction'and F.chamber(s.ids.case)and action.item:getID()==s.ids.gunId and not s.evidence.reselection then
     local before=hands(s.player)
     assert(before.primary==s.ids.primaryId and before.secondary==s.ids.secondaryId and before.canonicalPrimary,
-     'shotgun seed changed before first native equip')
+     'shotgun seed changed before first native equip: expected '..s.ids.primaryId..'/'..s.ids.secondaryId
+      ..' got '..tostring(before.primary)..'/'..tostring(before.secondary)..' canonical='..tostring(before.canonicalPrimary))
    elseif action.Type=='ISEquipWeaponAction'and not F.chamber(s.ids.case)then
     s.evidence.equipStarts[#s.evidence.equipStarts+1]={itemId=action.item and action.item:getID()or false,primary=action.primary==true,twoHands=action.twoHands==true,at=getTimestampMs()}
    elseif action.Type=='ISInventoryTransferAction'and action.item and action.item:getID()==s.ids.gunId and action.srcContainer==s.player:getInventory()
@@ -274,64 +275,14 @@ function C.produce(s,evidence)
  return{producer=producer,jamMultiplier=SandboxVars.FirearmJamMultiplier,bodyType=body.Type,expectedBodyItemId=ids.gunId,selectedGunId=ids.gunId,selectedMagazineId=ids.magazineId or false,
   menuExact=true,menuSource=source,bodySource=nativeSource,noP4=not P4TidyUpMeister and not getActivatedMods():contains('P4TidyUpMeister')}
 end
--- Measure once with the gun held and once after restoration, before the
--- independent drink changes the bottle. Only use the actual loose outputs.
-local function unloadWeight(s,gun)
- local p,ids=s.player,s.ids
- local inv=p:getInventory()
- local weights=PZSurvivorToolkit.ActionQueueWeights
- assert(weights.factoryFree(inv),'unsafe inventory weight probe')
- local capacity,lower=weights.capacity(inv,p)
- assert(capacity==lower and capacity==inv:getCapacityWeight(),'native root capacity differs')
- local bag=assert(inv:getItemById(ids.bagId))
- local function carried(id)
-  local item=assert(inv:getItemById(id))
-  return p:isEquipped(item)and item:getEquippedWeight()or item:getUnequippedWeight()
- end
- local raw,minimum=weights.unequipped(gun)
- assert(raw==minimum and raw==gun:getUnequippedWeight(),'inexact firearm weight')
- return {total=p:getInventoryWeight(),gun=raw,held=gun:getEquippedWeight(),body=gun:getActualWeight(),
-  hands=carried(ids.primaryId)+carried(ids.secondaryId),bag=bag:getEquippedWeight(),
-  contents=bag:getItemContainer():getCapacityWeight(),retained=1-bag:getWeightReduction()/100,
-  count=gun:getCurrentAmmoCount(),chamber=gun:isRoundChambered()}
-end
-
-local function verifyUnloadWeight(s,gun,returned)
- local before=assert(s.unloadWeight,'missing held firearm weight')
- local after=unloadWeight(s,gun)
- local ids=s.ids
- local count,loose,unit=0,0,nil
- local items=s.player:getInventory():getItems()
- for i=0,items:size()-1 do
-  local item=items:get(i)
-  if item:getFullType()==ids.ammoType then
-   assert(not ids.owned[tostring(item:getID())]and item:getCurrentUses()==1,'unexpected loose ammunition')
-   unit=unit or item:getUnequippedWeight()
-   assert(unit>0 and unit==item:getUnequippedWeight(),'loose ammunition weight differs')
-   count=count+1;loose=loose+unit
-  end
- end
- assert(count==before.count and count>0 and after.count==0 and before.chamber==after.chamber,'unload payment differs')
- local function close(label,actual,expected)
-  -- Native inventory totals accumulate in binary32.
-  assert(math.abs(actual-expected)<0.0001,label..' weight '..tostring(actual)..' expected '..tostring(expected))
- end
- close('released rounds',before.gun-after.gun,loose)
- close('retained chamber',after.gun-after.body,after.chamber and unit or 0)
- local stowed=returned and after.gun or 0
- close('bag contents',after.contents-before.contents,stowed)
- close('worn bag',after.bag-before.bag,stowed*before.retained)
- local placed=returned and stowed*before.retained or after.gun
- close('carried',after.total-before.total,loose+placed-before.held+after.hands-before.hands)
- print('[FIREARM_WEIGHT] '..ids.case..' held='..before.held..' loose='..loose..' placed='..placed..' delta='..(after.total-before.total))
- s.weightVerified=true
-end
+local UnloadWeight=require 'QueueFirearmUnloadWeight'
 
 function C.tick(s,evidence,queue)
  if F.grouped(s.ids.case)then return Grouped.tick(s,evidence,queue)end
  if F.reselect(s.ids.case)then reselect(s,queue.current)end
  for _,action in ipairs(queue.queue)do track(action)end
  local action=queue.current;local row=action and track(action)
+ UnloadWeight.tick(s,action)
  if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
   local gun=assert(s.player:getInventory():getItemWithIDRecursiv(s.ids.gunId))
   local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
@@ -339,14 +290,9 @@ function C.tick(s,evidence,queue)
   evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not childExpected or evidence.childNative and evidence.childNative.completed==true}
   local returned=not F.equip(s.ids.case)and not F.refused(s.ids.case)
   assert(evidence.tailGate.gunReturned==returned and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
-  if F.unload(s.ids.case)or s.ids.case=='firearm-unload'then verifyUnloadWeight(s,gun,returned)end
+  if F.unload(s.ids.case)or s.ids.case=='firearm-unload'then UnloadWeight.finish(s,gun,returned)end
  end
  if row and action.action and action:isStarted()then
-  if action.Type=='ISUnloadBulletsFromFirearm'and not s.unloadWeight then
-   local gun=assert(s.player:getInventory():getItemById(s.ids.gunId))
-   assert(s.player:getPrimaryHandItem()==gun,'unload started without the live firearm in hand')
-   s.unloadWeight=unloadWeight(s,gun)
-  end
   row.nativeRef=row.nativeRef or tostring(action.action)
   row.runningTicks=(row.runningTicks or 0)+1
   row.lastStartedAt=getTimestampMs()

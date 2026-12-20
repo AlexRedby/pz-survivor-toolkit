@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.202
+
+- Fixed cancelled bulk unloads starting the next item when you began walking during the current unload. The current unload finishes and separately queued actions keep their order.
+
 ### 0.2.201
 
 - Bulk unloading now checks the selected weapon or magazine and ammunition type before starting. On Host, a pickup can still replace the local copy of the same item.
