@@ -21,6 +21,7 @@ class Source(NamedTuple):
 NATIVE_COMPOSITION_CHECKS = (
     'test_action_queue_borrowing_composition.lua',
     'test_action_queue_lamp_restoration.lua',
+    'test_action_queue_tool_wear.lua',
 )
 
 GAME_SOURCES = {

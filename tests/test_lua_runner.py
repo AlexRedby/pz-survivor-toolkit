@@ -93,9 +93,10 @@ class LuaRunner(unittest.TestCase):
             (path / 'mod.info').write_text('id=PZSurvivorToolkit\n')
         write_game_jar(self.root / 'game')
         self.invoke('--test', name, '--test', 'test_action_queue_lamp_restoration',
+                    '--test', 'test_action_queue_tool_wear',
                     '--native-action-root', str(native), '--toolkit-source', str(candidate),
                     '--game', str(self.root / 'game'), '--require-complete')
-        self.assertEqual([name + '.lua', 'test_action_queue_lamp_restoration.lua'],
+        self.assertEqual([name + '.lua', 'test_action_queue_lamp_restoration.lua', 'test_action_queue_tool_wear.lua'],
                          [script for script, _ in self.executions])
         for _, values in self.executions:
             self.assertEqual([str(candidate.resolve() / layer / 'media/lua') for layer in ('common', '42.20')],

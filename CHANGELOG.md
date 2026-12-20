@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.182
+
+- Separated clothing restoration from the world action queue. New tests cover choosing a different helmet after welding, choosing a cap during a haircut and returning a canteen to its original slot after firefighting.
+
 ### 0.2.181
 
 - Separated hand restoration after borrowed tool use from the world action queue. A new regression test covers choosing a different item for the second hand after the first hand has been restored.

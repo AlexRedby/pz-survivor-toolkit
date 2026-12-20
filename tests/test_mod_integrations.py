@@ -111,7 +111,8 @@ class ModIntegrations(unittest.TestCase):
     def test_borrowing_composition_locks_native_and_toolkit_without_external_restoration(self):
         self.select('PZSurvivorToolkit', 'Toolkit/42')
         self.lock_sources()
-        for name in ('test_action_queue_borrowing_composition.lua', 'test_action_queue_lamp_restoration.lua'):
+        for name in ('test_action_queue_borrowing_composition.lua', 'test_action_queue_lamp_restoration.lua',
+                     'test_action_queue_tool_wear.lua'):
             args, requested = self.configure(requested=[name])
             self.assertEqual({name}, requested)
             self.assertEqual(self.root / 'Toolkit', args.toolkit_source)

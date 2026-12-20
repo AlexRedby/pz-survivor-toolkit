@@ -6,7 +6,7 @@ if not NativeActionRoot then
 end
 local originalContains=string.contains
 string.contains=originalContains or function(value,part)return value:find(part,1,true)~=nil end
-local create,nativeText,drive=assert(loadfile(ProjectRoot..'/tests/support/world_restoration.lua'))()
+local create,nativeText,drive,modelClothing=assert(loadfile(ProjectRoot..'/tests/support/world_restoration.lua'))()
 local torchBlock=assert(nativeText(NativeActionRoot..'/../scripts/generated/items/drainable.txt'):match('item BlowTorch%s*(%b{})'))
 local torchWeight=assert(tonumber(torchBlock:match('Weight%s*=%s*([%d%.]+)')))
 local torchEmptyWeight=assert(tonumber(torchBlock:match('WeightEmpty%s*=%s*([%d%.]+)')))
@@ -84,36 +84,13 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
     f.world.setHighlightColor=function()end;f.world.setHighlighted=function()end;f.world.isFloor=function()return false end
     p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
     local hammer=f.tool(993,metal and 'Base.BlowTorch'or'Base.Hammer')
-    local saw=metal and f.garment(994)or f.tool(994,'Base.Saw')
-    local wornSlots={}
-    local function clothing(item,kind)
-        item.getFullType=function()return kind end
-        item.getType=function()return kind:match('[^.]+$')end
-        item.getBodyLocation=function()return e.ItemBodyLocation.FULL_HAT end
-        item.isBroken=function()return false end
-        item.getUnequipSound=function()end
-        item.getClothingItem=function()return {}end
-        item.getCategory=function()return 'Clothing'end
-        item.IsClothing=function()return true end
-        return item
-    end
+    local saw,wornSlots
     if metal then
-        clothing(saw,'Base.WeldingMask')
-        local helmet=clothing(f.garment(997,f.inventory),'Base.Hat_CrashHelmetFULL')
-        wornSlots[e.ItemBodyLocation.FULL_HAT]=helmet;f.helmet=helmet
-        p.getWornItem=function(_,slot)return wornSlots[slot]end
-        p.getWornItems=function()
-            local entries={}
-            for slot,item in pairs(wornSlots)do entries[#entries+1]={getLocation=function()return slot end,getItem=function()return item end}end
-            local list=f.list(entries)
-            list.contains=function(_,item)for _,worn in pairs(wornSlots)do if item==worn then return true end end return false end
-            list.getItem=function(_,slot)return wornSlots[slot]end
-            return list
-        end
-        p.setWornItem=function(_,slot,item)wornSlots[slot]=item end
-        p.removeWornItem=function(_,item)for slot,worn in pairs(wornSlots)do if worn==item then wornSlots[slot]=nil end end end
-        p.isEquipped=function(self,item)return item==self.primary or item==self.secondary or self:getWornItems():contains(item)end
-        p.isEquippedClothing=function(self,item)return self:getWornItems():contains(item)end
+        local slot=e.ItemBodyLocation.FULL_HAT
+        wornSlots=modelClothing(f)
+        saw=f.clothing(994,'Base.WeldingMask',slot,f.source)
+        f.helmet=f.clothing(997,'Base.Hat_CrashHelmetFULL',slot)
+        wornSlots[slot]=f.helmet
         p.getHumanVisual=function()return {getHairModel=function()return 'Short'end}end
         hammer.class='DrainableComboItem';hammer.usesFloat=1
         hammer.getCategory=function()return 'Drainable'end
@@ -123,6 +100,8 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         hammer.getActualWeight=hammer.getWeight;hammer.getUnequippedWeight=hammer.getWeight
         local originalTag=hammer.hasTag
         hammer.hasTag=function(self,tag)return tag==e.ItemTag.BLOW_TORCH or originalTag(self,tag)end
+    else
+        saw=f.tool(994,'Base.Saw')
     end
     local props={type='Object',material='Wood',name='Table',spriteName='fixture',sprite={getName=function()return 'fixture'end}}
     props.spriteProps={has=function()return false end}
@@ -273,7 +252,7 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         assert(validation(observedWear)==false,'CleanUI Wear suppressed native broken-item rejection');saw.isBroken=broken
         saw.container=nil
         assert(validation(observedWear)==false,'missing root CleanUI Wear item accepted')
-        local replica=clothing(f.garment(saw:getID(),f.inventory),saw:getFullType())
+        local replica=f.clothing(saw:getID(),saw:getFullType(),e.ItemBodyLocation.FULL_HAT)
         assert(validation(observedWear)==(client==true),'CleanUI stale-item branch changed its native mode semantics')
         local scoped=t.ActionQueuePolicy.inspect(observedWear)
         assert(not t.ActionQueueClothing.ordinaryClothing(observedWear,true)
@@ -1012,6 +991,36 @@ for _,editor in ipairs({true,false})do
     assert(math.abs(torch:getCurrentUsesFloat()-(1-torchUseDelta))<0.00001
         and math.abs(torch:getActualWeight()-(torchWeight-(torchWeight-torchEmptyWeight)*torchUseDelta))<0.00001,'native torch fuel or weight changed')
     assert(f.player:getWornItems():contains(f.helmet) and not f.player:getWornItems():contains(mask),'original displaced headwear was not restored')
+end
+-- A manual same-slot Wear queued after mask removal must suppress the older
+-- helmet restore before the selected Wear can hide it by replacing the helmet.
+for _,editor in ipairs({true,false})do
+    local f,primary,secondary,torch,mask,body,cleanup=prep(editor,false,false,true)
+    local p,q=f.player,f.queue
+    local slot=f.env.ItemBodyLocation.FULL_HAT
+    drive(f,body)
+    assert(p:getWornItem(slot)==mask,'mask was not worn for the scrap action')
+    f.start(body);f.dispatch(body,'perform')
+    drive(f,cleanup)
+    assert(q.current==cleanup,'welding cleanup was lost after scrap')
+    f.start(cleanup);cleanup:update()
+    assert(cleanup.action.forced,'welding cleanup did not schedule mask removal')
+    f.dispatch(cleanup,'perform')
+    local release=q.current
+    assert(release and release.Type=='ISUnequipAction' and release.item==mask,'native mask removal was not next')
+    f.start(release);f.dispatch(release,'perform')
+    assert(p:getWornItem(slot)==nil and mask.container==f.inventory,'mask removal did not leave the head slot empty before its return')
+
+    local selected=f.clothing(999,'Base.Hat_CrashHelmetFULL_Black',slot)
+    f.env.ISInventoryPaneContextMenu.wearItem(selected,0)
+    local explicit=q.queue[#q.queue]
+    assert(explicit.Type=='ISWearClothing' and explicit.item==selected,'native menu did not queue the selected helmet')
+    drive(f,explicit)
+    assert(q.current==explicit and p:getWornItem(slot)==nil,'automatic cleanup re-wore the displaced helmet before the manual choice')
+    assert(p.primary==primary and p.secondary==secondary and torch.container==f.source and mask.container==f.source,
+        'the manual helmet choice blocked independent equipment restoration or borrowed returns')
+    drive(f)
+    assert(p:getWornItem(slot)==selected,'the selected helmet was not worn by the native action')
 end
 -- Host's exact Started receipt is captured while current. Its terminal may
 -- follow native Done; complete is not dispatched on the client in this model.

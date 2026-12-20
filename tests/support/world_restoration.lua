@@ -42,4 +42,42 @@ local function drive(f,untilAction,allowRefused)
     end
     error('world restore did not settle')
 end
-return create,nativeText,drive
+-- Model Java's worn items and root inventory identity. Native Lua actions
+-- still decide what to put on, what to remove and when to do it.
+local function modelClothing(f)
+    local p, slots = f.player, {}
+    f.clothing = function(id, kind, slot, container)
+        local item = f.garment(id, container or f.inventory)
+        item.getFullType = function() return kind end
+        item.getType = function() return kind:match('[^.]+$') end
+        item.getBodyLocation = function() return slot end
+        item.isBroken = function() return false end
+        item.getUnequipSound = function() end
+        return item
+    end
+    p.getWornItem = function(_, slot) return slots[slot] end
+    p.getWornItems = function()
+        local entries = {}
+        for slot, item in pairs(slots) do
+            entries[#entries+1] = {getLocation=function() return slot end, getItem=function() return item end}
+        end
+        local list = f.list(entries)
+        list.contains = function(_, item)
+            for _, worn in pairs(slots) do if item == worn then return true end end
+            return false
+        end
+        list.getItem = p.getWornItem
+        return list
+    end
+    p.setWornItem = function(_, slot, item) slots[slot] = item end
+    p.removeWornItem = function(_, item)
+        for slot, worn in pairs(slots) do if worn == item then slots[slot] = nil end end
+    end
+    p.isEquippedClothing = function(self, item) return self:getWornItems():contains(item) end
+    p.isEquipped = function(self, item)
+        return self.primary == item or self.secondary == item or self:isEquippedClothing(item)
+    end
+    return slots
+end
+
+return create,nativeText,drive,modelClothing
