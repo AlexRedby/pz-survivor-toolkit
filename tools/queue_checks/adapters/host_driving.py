@@ -654,8 +654,22 @@ def _render_passes(stages, start, end):
     return passes
 
 
+LIGHTING_STRUCTURE = ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile')
+LIGHTING_COLORS = ('floor_rgba', 'floor_vertices', 'seam_vertices')
+
+
+def _enough_color_events(signatures):
+    # Build 42.23 renderFloor calls two floor setters and one seam setter
+    # before each tile draw. Other draws can use the same setters, so these
+    # per-level minima only reject insufficient data, never prove coverage.
+    tiles = [int(row[0]) for row in signatures['floor_tile']]
+    return any(tiles) and all(int(signatures['floor_vertices'][i][0]) >= 2 * draws and
+                              int(signatures['seam_vertices'][i][0]) >= draws
+                              for i, draws in enumerate(tiles))
+
+
 def _compare_lighting(bakes, probes, intervals):
-    """Compare successive complete groups. Never bridge other causes or a reload."""
+    """Compare complete redraws. Even a match covers only the observed inputs, not the output."""
     ends = [int(r['end_ns']) for r in intervals]
     if ends != sorted(ends) or any(int(r['start_ns']) >= int(r['end_ns']) for r in intervals):
         raise ValueError('Invalid game intervals')
@@ -674,9 +688,10 @@ def _compare_lighting(bakes, probes, intervals):
             group[z] = (probes[token], int(stage['cpu_ns']))
 
     history = {}
-    result = dict(fast_intervals=len(fast), pairs=0, matched=0, visibility_changes=0,
+    result = dict(fast_intervals=len(fast), pairs=0, visibility_changes=0, structure_matches=0,
+                  color_event_changes_on_same_structure=0, insufficient_color_events=0, matched=0,
                   classification_changes_on_same_inputs=0, matched_bake_cpu_ns=0)
-    streams = ('visible', 'class_objects', 'class_result', 'floor_call', 'floor_tile')
+    streams = LIGHTING_STRUCTURE + LIGHTING_COLORS
     for (_, key), group in groups.items():
         previous = history.pop(key, None)
         lo, hi = key[-2:]
@@ -696,11 +711,23 @@ def _compare_lighting(bakes, probes, intervals):
             result['visibility_changes'] += 1
         elif before['class_objects'] == signatures['class_objects'] and before['class_result'] != signatures['class_result']:
             result['classification_changes_on_same_inputs'] += 1
-        if before == signatures:
-            result['matched'] += 1
-            if any(cpu < 0 for _, cpu in group.values()):
-                raise ValueError('Missing matched bake CPU time')
-            result['matched_bake_cpu_ns'] += sum(cpu for _, cpu in group.values())
+        if any(before[k] != signatures[k] for k in LIGHTING_STRUCTURE):
+            continue
+        result['structure_matches'] += 1
+        # Require both setters on drawn levels of both observations. Missing
+        # events can themselves change the digest, so check coverage first.
+        if not all(_enough_color_events(s) for s in (before, signatures)):
+            result['insufficient_color_events'] += 1
+            continue
+        # Digests include event order relative to other observed calls.
+        # A change does not necessarily mean a different final pixel.
+        if any(before[k] != signatures[k] for k in LIGHTING_COLORS):
+            result['color_event_changes_on_same_structure'] += 1
+            continue
+        result['matched'] += 1
+        if any(cpu < 0 for _, cpu in group.values()):
+            raise ValueError('Missing matched bake CPU time')
+        result['matched_bake_cpu_ns'] += sum(cpu for _, cpu in group.values())
     if not result['pairs']:
         raise ValueError('No comparable high-speed lighting groups')
     return result
@@ -721,7 +748,8 @@ def _lighting(cache, log):
         bakes = {i: row for i, row in enumerate(csv.DictReader(stream), 1) if row['stage'] == 'bake'}
     targets = {i: row for i, row in bakes.items() if int(row['dirty_mask']) == 32}
     probes = {}
-    counters = {'visible': 'visibleHooks', 'class_result': 'classHooks', 'floor_call': 'floorHooks', 'floor_tile': 'drawHooks'}
+    counters = {'visible': 'visibleHooks', 'class_result': 'classHooks', 'floor_call': 'floorHooks',
+                'floor_tile': 'drawHooks', 'floor_vertices': 'vertexHooks', 'seam_vertices': 'seamHooks'}
     totals = dict.fromkeys(counters, 0)
     elapsed = rows = 0
     with path.open(newline='') as stream:
@@ -736,7 +764,8 @@ def _lighting(cache, log):
                     or any(row[k] != stage[k] for k in ('chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'))):
                 raise ValueError('Invalid lighting observation')
             elapsed += int(row['observer_ns'])
-            for name in (*counters, 'class_objects'):
+            # Class inputs and RGBA are logged by the result and draw hooks respectively.
+            for name in LIGHTING_STRUCTURE + LIGHTING_COLORS:
                 for suffix in ('_a', '_b'):
                     int(row[name + suffix])
                 count = int(row[name + '_count'])
@@ -748,6 +777,8 @@ def _lighting(cache, log):
                 raise ValueError('Lighting event limit exceeded')
             if row['class_objects_count'] != row['class_result_count']:
                 raise ValueError('Unpaired classification results')
+            if row['floor_rgba_count'] != row['floor_tile_count']:
+                raise ValueError('Unpaired floor color inputs')
     if (targets or rows != stats['rows'] or not 0 < elapsed == stats['observer_ns'] <= 2_000_000_000
             or not sum(totals.values()) == stats['events'] <= 8_000_000
             or any(totals[k] != stats[v] or totals[k] <= 0 for k, v in counters.items())):
