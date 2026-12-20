@@ -47,18 +47,21 @@ class BorrowedEffectsTests(unittest.TestCase):
         from tools.queue_checks.adapters.magazine_unload import _source_adler
         root = Path(__file__).resolve().parents[1]
         code = root / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit'
-        for target, owners in {
-            'ActionQueue.lua': ['ActionQueueEquip.lua', 'ActionQueueClothing.lua'],
-            'ActionQueueLifecycle.lua': ['ActionQueueClothing.lua'],
-            'ActionQueueLifecycle.lua': ['ActionQueueClothing.lua'],
-            'ActionQueueEquip.lua': ['ActionQueuePolicy.lua'],
-            'ActionQueueClothing.lua': ['ActionQueuePolicy.lua'],
+        # Both consumers delegate the controller byte and hook checks to Lifecycle.
+        for consumer in ('ActionQueueEquip.lua', 'ActionQueueClothing.lua'):
+            source = (code / consumer).read_text()
+            self.assertIn('lifecycle.isReviewedControllerHook', source, consumer)
+            self.assertRegex(source, r'not\s+reviewed\(name,\s*replacement\)', consumer)
+        for target, owner in {
+            'ActionQueue.lua': 'ActionQueueLifecycle.lua',
+            'ActionQueueLifecycle.lua': 'ActionQueueClothing.lua',
+            'ActionQueueEquip.lua': 'ActionQueuePolicy.lua',
+            'ActionQueueClothing.lua': 'ActionQueuePolicy.lua',
         }.items():
             actual = _source_adler((code / target).read_bytes())
-            for owner in owners:
-                pins = re.findall(re.escape(target) + r"['\"],\s*(\d+),", (code / owner).read_text())
-                self.assertTrue(pins, (owner, target))
-                self.assertEqual({actual}, set(map(int, pins)), (owner, target))
+            pins = re.findall(re.escape(target) + r"['\"],\s*(\d+),", (code / owner).read_text())
+            self.assertTrue(pins, (owner, target))
+            self.assertEqual({actual}, set(map(int, pins)), (owner, target))
 
     def test_registered_result_contract_and_exact_loan_endpoints(self):
         for base in A.EXTENDED:
