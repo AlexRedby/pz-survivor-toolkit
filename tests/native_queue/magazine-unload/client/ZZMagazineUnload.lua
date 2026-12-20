@@ -20,6 +20,7 @@ end
 local phase,index='prepare',1
 local state,authority,previous,ids,receipt,placement,arrival,proof,quiet
 local started,ready,done=false,false,false
+local previousRestoration
 local tracks,commands,calls,preparations,bindings={}, {}, {}, {}, {}
 local edits={cancelled=false,reordered=false,untouched=true}
 local pendingBefore,pendingAfter,pendingOrder
@@ -95,8 +96,22 @@ local function producer(names)
  for i,action in ipairs(emitted)do assert(tracks[action].name==names[i],'native producer order differs')end
  return emitted
 end
-local function gunProducer(names)
- local player=getPlayer();local add=ISTimedActionQueue.add;local emitted,rows,byID={}, {}, {}
+-- Compare the pure hand assignment with the same post-equip grip required by
+-- the lifecycle verifier. This is a test probe, not an unload precondition.
+local function checkGrip(player,action)
+ local item=action.item
+ local row={item=item,handWeapon=instanceof(item,'HandWeapon'),requiresBoth=item:isRequiresEquippedBothHands(),
+  handgun=item:getSwingAnim()=='Handgun'}
+ local resource=assert(PZSurvivorToolkit.ActionQueueHands.equipResource(player,{primary=false,secondary=false},
+  row,action.twoHands and 'both'or 'primary'),'unsupported native shotgun assignment')
+ local probe={domain='hands',key=player,facts={},requires={{field='primary',equal=item},{field='secondary',equal=item}},effects={}}
+ local function step(key,data)
+  return{action=key,edit={version=1,complete=true,capacity='unchanged',resources={data}}}
+ end
+ return step(action,resource),step(probe,probe)
+end
+local function gunProducer(names,grips)
+ local player=getPlayer();local add=ISTimedActionQueue.add;local emitted,rows,byID={}, {}, {};local preparation
  for _,name in ipairs(names)do
   local source=name=='gun-repeat-a'and'gun-a'or name=='gun-repeat-b'and'gun-b'or name
   local item=state.items[source];rows[#rows+1]=item;byID[item:getID()]=name
@@ -107,6 +122,20 @@ local function gunProducer(names)
   assert(equip or action.Type=='ISUnloadBulletsFromFirearm','unexpected integral producer preparation')
   local item=equip and action.item or action.gun;local name=assert(byID[item:getID()],'integral producer retargeted input')
   assert(item:getContainer()==player:getInventory()and item==rows[#emitted+1],'integral producer input/order differs')
+  if equip then
+   assert(not preparation,'duplicate equip for integral unload')
+   preparation=action
+   local step,probe=checkGrip(player,action)
+   grips[#grips+1]=step;grips[#grips+1]=probe
+  else
+   assert(preparation and preparation.item==item,'missing matching preparation')
+   assert(PZSurvivorToolkit.ActionQueueFirearms.looseAmmoOutput(item)=='Base.ShotgunShells','shotgun output differs')
+   if case()=='bulk'then
+    local bound,id=PZSurvivorToolkit.BulkFirearms.firearmUnloadBinding(action,preparation)
+    assert(bound and id==item:getID(),'unbound bulk firearm preparation')
+   end
+   preparation=nil
+  end
   local guard=F.ownStartGuard(action);local owned=case()=='bulk'
   if owned then
    assert(type(guard)=='function'and Proof.closure(guard,'BulkFirearms.lua'),'owned integral guard source differs')
@@ -170,6 +199,7 @@ require('QueuePreflight').onTick(Events,function()
   local player=getPlayer();if not isIngameState()or not player or not player:getSquare()then return end
   if not ready then
    if isClient()~=(config.kind=='mp')or isClient()and(player:getOnlineID()<0 or player:getUsername()~='client1')then return end
+   assert(F.noP4(),'P4 is loaded or selected during magazine unload')
    local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(not native);options:getOption('BulkUnload'):setValue(true)
    assert(PZSurvivorToolkit.Settings.actionQueue()==not native and PZSurvivorToolkit.Settings.bulkUnload()and not player:isTimedActionInstant())
    local installed=assert(PZSurvivorToolkit.ActionQueueMagazine,'magazine adapter missing').install()
@@ -185,6 +215,12 @@ require('QueuePreflight').onTick(Events,function()
    raw('CLIENT_PLACEMENT',{case=case(),proof=proof});phase='prepared';waiting=now();request('Prepare')
   elseif phase=='prepared'and ids then
    state=F.resolve(player,ids);if not state then diagnostic('exact root inputs/baseline not ready');return end
+   -- Exercise the direct native callback without Toolkit's separate automatic
+   -- firearm return. Bulk runs with the original character preference.
+   if case()=='direct'then
+    local data=player:getModData();previousRestoration=data.P4TidyUpMeister;data.P4TidyUpMeister={doNotReequip=true}
+   end
+   assert(PZSurvivorToolkit.Settings.automaticRestoration(player)==(case()=='bulk'),'unexpected automatic restoration setting')
    state.input=assert(F.baseline(state));state.front=producer({'front'})[1];phase='front'
   elseif phase=='front'and tracks[state.front].progress then
    assert(queue().current==state.front and player:getInventory():getItemById(ids.magazines.front.id):getCurrentAmmoCount()>0,'front unload must still be active')
@@ -199,7 +235,10 @@ require('QueuePreflight').onTick(Events,function()
     for i,action in ipairs(queue().queue)do if action==actions[3]then first=i elseif action==actions[1]then last=i end end
     assert(first and last and first<last,'magazine edit did not commit');edits.reordered=true
    end
-   gunProducer({'gun-a','gun-b'});gunProducer({'gun-repeat-a','gun-repeat-b'});producer({'gun-tail'})
+   local grips={}
+   gunProducer({'gun-a','gun-b'},grips);gunProducer({'gun-repeat-a','gun-repeat-b'},grips)
+   assert(PZSurvivorToolkit.ActionQueueEditModel.evaluate(grips).status=='allowed','projected shotgun grip differs')
+   producer({'gun-tail'})
    pendingOrder={};for _,action in ipairs(queue().queue)do pendingOrder[#pendingOrder+1]=assert(tracks[action],'untracked pending producer action').name end
    pendingAfter=F.snapshot(state);edits.untouched=F.equal(pendingBefore,pendingAfter)
    assert(edits.untouched,'pending edits changed physical magazine/ammo state');phase='running'
@@ -208,6 +247,8 @@ require('QueuePreflight').onTick(Events,function()
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
    local client=assert(F.verify(state))
+   local automaticRestoration=PZSurvivorToolkit.Settings.automaticRestoration(player)
+   assert(automaticRestoration==(case()=='bulk'),'automatic restoration setting changed during magazine unload')
    for _,row in ipairs(commands)do assert(row.cancelled and not row.started and not row.progress and #row.partialCounts==0
     or not row.cancelled and(row.type=='ISUnloadBulletsFromFirearm'and row.started or inputName(row.name)=='front'and row.name~='front'or row.started and row.progress and #row.partialCounts>0),'native start/partial/cancellation evidence missing')end
    for _,row in ipairs(commands)do
@@ -221,7 +262,9 @@ require('QueuePreflight').onTick(Events,function()
     end
    end
    emit({event='case',id=case(),status='passed',ids=ids,clientPlacement=proof,input=state.input,client=client,server=receipt,
+    noP4=true,automaticRestoration=automaticRestoration,
     commands=commands,preparations=preparations,producerCalls=calls,pendingBefore=pendingBefore,pendingAfter=pendingAfter,pendingOrder=pendingOrder,edit=edits,queueIdle=true,settleMilliseconds=now()-quiet})
+   if case()=='direct'then player:getModData().P4TidyUpMeister=previousRestoration;previousRestoration=nil end
    if not isClient()then previous=authority end
    index=index+1
    if not case()then emit({event='complete',cases=config.cases,performed=index-1,failed=0,skipped=0});raw('COMPLETE',{cases=config.cases});done=true;return end

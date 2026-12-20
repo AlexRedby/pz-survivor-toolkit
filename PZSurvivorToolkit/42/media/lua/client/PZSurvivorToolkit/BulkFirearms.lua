@@ -11,11 +11,11 @@ local Actions = Toolkit.BulkActions
 local Bulk = {}
 Toolkit.BulkFirearms = Bulk
 
--- Each owned magazine guard carries its own immutable identity receipt. No
+-- Each bulk unload guard carries its own immutable identity receipt. No
 -- registry retains actions, and inspection never calls the isValidStart guard.
 local Proof = require "PZSurvivorToolkit/SourceProof"
 local bindingType,bindingPairs,bindingEqual = type,pairs,rawequal
-local bindingMeta,bindingRaw,bindingActualMeta = getmetatable,rawget,toolkitLuaMetatableMatches
+local bindingRaw,bindingActualMeta = rawget,toolkitLuaMetatableMatches
 local bindingGlobals,bindingFilename,bindingLine = _G,getFilenameOfClosure,getFirstLineOfClosure
 local bindingInstanceof,bindingClosure = instanceof,Proof and Proof.closure
 local receiptKey,receiptChallenge,receiptProof = {},{},{}
@@ -29,22 +29,29 @@ local function own(owner,key)
         if bindingEqual(name,key) then return value end
     end
 end
-local function receiptFor(action,callback,player,item,id,entry,guard)
-    return function(challenge)
-        if bindingEqual(challenge,receiptChallenge) then
-            return receiptProof,action,callback,player,item,id,entry,guard
-        end
+local equipClass,unloadClass = ISEquipWeaponAction,ISUnloadBulletsFromFirearm
+local firearmUnloadBinding
+local function receiptFor(action,callback,player,item,id,entry,guard,checkEquip)
+    local kind = entry.kind
+    return function(challenge,equip)
+        if not bindingEqual(challenge,receiptChallenge) then return end
+        if kind == "gun" and (not checkEquip or not checkEquip(equip,player,item)) then return end
+        return receiptProof,action,callback,player,item,id,entry,guard,kind
     end
 end
-local sampleReceipt = receiptFor()
-magazineUnloadBinding = function(action,callback)
+local sampleReceipt = receiptFor(nil,nil,nil,nil,nil,{},nil,nil)
+local function unloadBinding(action,callback,kind,field,guardField,equip)
     if bindingType(bindingActualMeta) ~= "function" or not bindingActualMeta(bindingGlobals,nil)
         or not bindingEqual(bindingRaw(bindingGlobals,"toolkitLuaMetatableMatches"),bindingActualMeta)
         or not bindingEqual(bindingRaw(bindingGlobals,"PZSurvivorToolkit"),Toolkit)
         or not bindingActualMeta(Toolkit,nil) or not bindingActualMeta(Bulk,nil)
         or not bindingEqual(bindingRaw(Toolkit,"BulkFirearms"),Bulk)
-        or not bindingEqual(bindingRaw(Bulk,"magazineUnloadBinding"),magazineUnloadBinding)
         or not bindingEqual(bindingRaw(Bulk,"queueUnload"),queueUnloadBinding)
+        or kind == "magazine" and not bindingEqual(bindingRaw(Bulk,"magazineUnloadBinding"),magazineUnloadBinding)
+        or kind == "gun" and (not bindingEqual(bindingRaw(Bulk,"firearmUnloadBinding"),firearmUnloadBinding)
+            or bindingType(unloadClass) ~= "table" or bindingType(equipClass) ~= "table"
+            or not bindingEqual(bindingRaw(bindingGlobals,"ISUnloadBulletsFromFirearm"),unloadClass)
+            or not bindingActualMeta(action,unloadClass))
         or not bindingEqual(bindingRaw(bindingGlobals,"instanceof"),bindingInstanceof)
         or not bindingEqual(bindingRaw(bindingGlobals,"getFilenameOfClosure"),bindingFilename)
         or not bindingEqual(bindingRaw(bindingGlobals,"getFirstLineOfClosure"),bindingLine)
@@ -53,23 +60,32 @@ magazineUnloadBinding = function(action,callback)
         or bindingType(bindingFilename) ~= "function" or bindingType(bindingLine) ~= "function"
         or bindingType(bindingClosure) ~= "function" or bindingType(callback) ~= "function"
         or not bindingEqual(own(action,"isValidStart"),callback) then return false end
-    local actionGuard = own(action,"toolkitMagazineUnloadGuard")
+    local actionGuard = own(action,guardField)
     if bindingType(actionGuard) ~= "table" or not bindingActualMeta(actionGuard,nil) then return false end
     local receipt = bindingRaw(actionGuard,receiptKey)
     if bindingType(receipt) ~= "function" or not bindingClosure(receipt,"BulkFirearms.lua")
         or bindingFilename(receipt) ~= bindingFilename(sampleReceipt)
         or bindingLine(receipt) ~= bindingLine(sampleReceipt) then return false end
-    local proof,savedAction,savedCallback,player,item,id,entry,guard = receipt(receiptChallenge)
+    local proof,savedAction,savedCallback,player,item,id,entry,guard,savedKind = receipt(receiptChallenge,equip)
     if not bindingEqual(proof,receiptProof) or not bindingEqual(savedAction,action)
         or not bindingEqual(savedCallback,callback) or not bindingEqual(own(action,"character"),player)
-        or not bindingEqual(own(action,"magazine"),item) or own(action,"toolkitIndependentBulk") ~= true
-        or not bindingEqual(actionGuard,guard)
+        or not bindingEqual(own(action,field),item) or own(action,"toolkitIndependentBulk") ~= true
+        or not bindingEqual(actionGuard,guard) or savedKind ~= kind
         or not bindingActualMeta(entry,nil) or not bindingEqual(bindingRaw(entry,"item"),item)
-        or bindingRaw(entry,"kind") ~= "magazine" or not bindingActualMeta(guard,nil)
-        or bindingRaw(guard,"equipping") ~= nil then return false end
+        or bindingRaw(entry,"kind") ~= kind or bindingRaw(guard,"equipping") ~= nil then return false end
     return true,id
 end
+magazineUnloadBinding = function(action,callback)
+    return unloadBinding(action,callback,"magazine","magazine","toolkitMagazineUnloadGuard",nil)
+end
 Bulk.magazineUnloadBinding = magazineUnloadBinding
+
+-- Only a pending pair emitted together is eligible for inspection. This says
+-- nothing about native hand validity, side effects or permission to edit.
+firearmUnloadBinding = function(action,equip)
+    return unloadBinding(action,own(action,"isValidStart"),"gun","gun","toolkitFirearmUnloadGuard",equip)
+end
+Bulk.firearmUnloadBinding = firearmUnloadBinding
 
 local function unloadTargetKind(item)
     if not item:getAmmoType() then return end
@@ -147,46 +163,66 @@ local function safeStart(player, item, ownEquip)
     return ownEquip or (player:getPrimaryHandItem() ~= item and player:getSecondaryHandItem() ~= item)
 end
 
+local function guardEquip(action,player,guard)
+    local start = action.start
+    local primary,twoHands = action.primary,action.twoHands
+    local function valid(self)
+        return self:isValid() and Actions.safeItem(player,self.item)
+    end
+    local function begin(self)
+        -- The first action in a native queue skips isValidStart.
+        if not Actions.safeItem(player,self.item) then self:forceStop(); return end
+        guard.equipping = true
+        return start(self)
+    end
+    action.isValidStart,action.start = valid,begin
+    -- Keep this witness private. In particular, never call either start
+    -- callback to establish which unload owns the equipment preparation.
+    return function(equip,actor,item)
+        return bindingEqual(equip,action) and bindingActualMeta(equip,equipClass)
+            and bindingEqual(bindingRaw(bindingGlobals,"ISEquipWeaponAction"),equipClass)
+            and bindingEqual(own(equipClass,"start"),start) and bindingClosure(start,"ISEquipWeaponAction.lua")
+            and bindingEqual(own(equip,"character"),actor) and bindingEqual(own(equip,"item"),item)
+            and own(equip,"toolkitBulkPreparation") == true and primary == true
+            and own(equip,"primary") == primary and own(equip,"twoHands") == twoHands
+            and bindingEqual(own(equip,"isValidStart"),valid) and bindingEqual(own(equip,"start"),begin)
+    end
+end
+
+local function unloadDecorator(player,entry,item)
+    local id,guard = item:getID(),{}
+    local checkEquip
+    return function(action)
+        if action.Type == "ISEquipWeaponAction" and action.item:getID() == id then
+            checkEquip = guardEquip(action,player,guard)
+        elseif action.Type == "ISUnloadBulletsFromFirearm" or action.Type == "ISUnloadBulletsFromMagazine" then
+            action.toolkitIndependentBulk = true
+            -- Check before starting only: MP sends ammo changes before client completion.
+            action.isValidStart = function(self)
+                local current = player:getInventory():getItemById(id)
+                if not safeStart(player,current,guard.equipping) then return false end
+                local kind = unloadTargetKind(current)
+                local count = current:getCurrentAmmoCount()
+                if not kind or kind ~= entry.kind or not (count >= 0) then return false end
+                if kind == "gun" then self.gun = current else self.magazine = current end
+                return self:isValid()
+            end
+            guard[receiptKey] = receiptFor(action,action.isValidStart,player,item,id,entry,guard,checkEquip)
+            if entry.kind == "gun" then action.toolkitFirearmUnloadGuard = guard
+            else action.toolkitMagazineUnloadGuard = guard end
+        end
+    end
+end
+
 function Bulk.queueUnload(player, entries)
     if not Toolkit.Settings.bulkUnload() or not player or player:isDead() then return end
     local count, moved = 0, {}
     for _, entry in ipairs(entries) do
-        local item, guard = entry.item, {}
-        if Actions.safeItem(player, item) and unloadKind(item) == entry.kind then
-            local id = item:getID()
-            nativeQueue(player, moved, function(action)
-                if action.Type == "ISEquipWeaponAction" and action.item:getID() == id then
-                    action.isValidStart = function(self)
-                        return self:isValid() and Actions.safeItem(player, self.item)
-                    end
-                    local start = action.start
-                    action.start = function(self)
-                        -- The first action in a native queue skips isValidStart.
-                        if not Actions.safeItem(player, self.item) then self:forceStop(); return end
-                        guard.equipping = true
-                        return start(self)
-                    end
-                elseif action.Type == "ISUnloadBulletsFromFirearm" or action.Type == "ISUnloadBulletsFromMagazine" then
-                    action.toolkitIndependentBulk = true
-                    -- Check before starting only: MP sends ammo changes before client completion.
-                    action.isValidStart = function(self)
-                        local current = player:getInventory():getItemById(id)
-                        if not safeStart(player, current, guard.equipping) then return false end
-                        local kind = unloadTargetKind(current)
-                        local count = current:getCurrentAmmoCount()
-                        if not kind or kind ~= entry.kind or not (count >= 0) then
-                            return false
-                        end
-                        if entry.kind == "gun" then self.gun = current else self.magazine = current end
-                        return self:isValid()
-                    end
-                    if entry.kind == "magazine" then
-                        guard[receiptKey] = receiptFor(action,action.isValidStart,player,item,id,entry,guard)
-                        action.toolkitMagazineUnloadGuard = guard
-                    end
-                end
-            end, entry.kind == "gun" and ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm
-                or ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine, player, item)
+        local item = entry.item
+        if Actions.safeItem(player,item) and unloadKind(item) == entry.kind then
+            local callback = entry.kind == "gun" and ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm
+                or ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine
+            nativeQueue(player,moved,unloadDecorator(player,entry,item),callback,player,item)
             count = count + 1
         end
     end

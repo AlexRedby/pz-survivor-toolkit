@@ -11,6 +11,7 @@ import zlib
 from ..mod_selection import lua_sources, game_version
 from .tv_controls import MODS
 
+LEGACY_PROVIDER = 'P4TidyUpMeister'
 CASES = ('direct', 'bulk')
 EQUIP_CASES = ('equip-edit',)
 # 42.23 still queues a transfer only for non-root items and preserves the
@@ -48,7 +49,6 @@ NATIVE_CRC = {
 # transfer and magazine unload helpers keep their 42.22 bodies.
 SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1623304680),
                 'WildernessProgressionArcheryNexusCompanion': ('WPANC_BowReload.lua', 1505744173)}
-LEGACY_UNLOAD_CRC = {'P4TidyUpMeister': ('P4TidyUpMeister.lua', 945150908)}
 
 
 def definitions():
@@ -58,7 +58,7 @@ def definitions():
         scenario_actions={'native-magazine-unload': dict(mods=list(MODS),
             checks={'success-queued': effects, 'server-authority': effects, 'cancel-waiting': edits, 'move-independent': edits},
             toolkit_only=['cancel-waiting', 'move-independent'],
-            scope='Grouped full selected pack fresh SP/menu Host direct native inventory callback and public BulkFirearms unloadEntries/queueUnload controls. Plain exact root magazines and alternating Base.Shotgun A,B,A,B unloads submitted loaded/unheld behind the real front, native own-equip hand protection and final P4 hand restoration, exact unchanged live chamber/spent/magazine fields, classified vanilla empty-start jobDelta NaN with final native finite0 reset. ShotgunShells and Bullets9mm each have exact currentUses output accounting. Pack-captured callbacks including pinned non-bow WPANC delegations are preserved. Natural -1-duration native animation/server loops, untouched native callbacks and only the exact owned bulk start guard. Queue-on cancels a waiting loaded magazine and moves independent tail before target while front is active. Separately requested same-front repeats constructed while loaded must enter native start at zero, finish native perform without extra debit/output, and preserve the independent tail; read-only Lifecycle receipts identify actual native episodes (SP complete, Host perform plus server authority). Native starts and partial loaded-count progress for nonempty commands, final canonical magazine identities, authoritative new ammo IDs and per-output uses1, exact loose-plus-loaded round conservation, unchanged baseline/unrelated inputs and independent tail. Loose round units use getCurrentUses; getCount is factory metadata and is never multiplied into output credit. No active edits, recovery, group fetch, future output capacity authority or physical-input coverage.'),
+            scope='Grouped fresh SP/menu Host without P4, with direct native inventory callbacks (character restoration opted out) and public BulkFirearms unloadEntries/queueUnload controls (character restoration enabled). Plain exact root magazines and alternating Base.Shotgun A,B,A,B unloads submitted loaded/unheld behind the real front, native own-equip hand protection and the last exact shotgun B retained in both hands through the independent tail, exact unchanged live chamber/spent/magazine fields, classified vanilla empty-start jobDelta NaN with final native finite0 reset. ShotgunShells and Bullets9mm each have exact currentUses output accounting. Pack-captured callbacks including pinned non-bow WPANC delegations are preserved. Natural -1-duration native animation/server loops, untouched native callbacks and only the exact owned bulk start guard. Queue-on cancels a waiting loaded magazine and moves independent tail before target while front is active. Separately requested same-front repeats constructed while loaded must enter native start at zero, finish native perform without extra debit/output, and preserve the independent tail; read-only Lifecycle receipts identify actual native episodes (SP complete, Host perform plus server authority). Native starts and partial loaded-count progress for nonempty commands, final canonical magazine identities, authoritative new ammo IDs and per-output uses1, exact loose-plus-loaded round conservation, unchanged baseline/unrelated inputs and independent tail. Loose round units use getCurrentUses; getCount is factory metadata and is never multiplied into output credit. No active edits, recovery, group fetch, future output capacity authority or physical-input coverage.'),
             'native-equip-edit': dict(mods=list(MODS),
                 checks={'success-queued': {'equip-edit': dict(effectsVerified=True, tailCompleted=True)},
                         'server-authority': {'equip-edit': dict(serverAuthorityVerified=True)},
@@ -92,9 +92,10 @@ def validate(selection):
     if (not ordered or selection.get('kind') not in ('sp', 'mp')
         or selection.get('mode') not in ('native', 'toolkit') or selection.get('languages') != ['EN']
         or type(selection.get('clients')) is not int or selection['clients'] != 1 or selection.get('mods') != MODS
+        or LEGACY_PROVIDER in MODS
         or selection.get('options', {}).get('world_template')
         or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
-        raise ValueError('Magazine unload requires an ordered unload subset or equip-edit alone, fresh full-selected-pack SP/menu Host and one EN client')
+        raise ValueError('Magazine unload requires an ordered unload subset or equip-edit alone, fresh selected-pack SP/menu Host without P4 and one EN client')
 
 
 def sources(project, selection):
@@ -117,11 +118,10 @@ def audit_native(game, selection=None):
 
 
 def audit_selected(locations, version, selection=None):
-    expected_sources = SELECTED_CRC
-    if selection and selection['cases'] != list(EQUIP_CASES):
-        expected_sources = {**expected_sources, **LEGACY_UNLOAD_CRC}
+    if LEGACY_PROVIDER in locations or selection and LEGACY_PROVIDER in selection.get('mods', []):
+        raise ValueError('Magazine unload requires P4 absent')
     result = {}
-    for identifier, (name, expected) in expected_sources.items():
+    for identifier, (name, expected) in SELECTED_CRC.items():
         if identifier not in locations:
             raise ValueError('Magazine selected producer unavailable: ' + identifier)
         files = [path for path in lua_sources(Path(locations[identifier]), version) if path.name == name]

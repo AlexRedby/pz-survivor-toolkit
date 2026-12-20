@@ -1,6 +1,9 @@
 local P=require 'QueueEnergyPlacement'
 local F={names={'front','target','cancelled','tail','unrelated','gun-tail'},loads={front=5,target=3,cancelled=4,tail=2,unrelated=6,['gun-tail']=2}}
 local AMMO='Base.Bullets9mm';local OTHER='Base.ShotgunShells'
+function F.noP4()
+ return P4TidyUpMeister==nil and type(getActivatedMods)=='function'and getActivatedMods():contains('P4TidyUpMeister')==false
+end
 function F.ownStartGuard(action)
  -- Installed Kahlua rawget follows __index; pairs enumerates only owned slots.
  for key,value in pairs(action)do if key=='isValidStart'then return value end end
@@ -112,6 +115,7 @@ function F.prepare(player,case,mode,placement,proof,previous)
  if previous then F.dispose(previous)end
  local root=player:getInventory();local ids={case=case,mode=mode,origin=placement,placementProof=proof,magazines={},seedAmmo={},ammoUnit='currentUses'}
  local state={player=player,ids=ids,items={}}
+ assert(F.noP4(),'P4 is loaded or selected during magazine unload');ids.noP4=true
  assert(not player:getPrimaryHandItem()and not player:getSecondaryHandItem(),'fixture requires native empty-hand baseline')
  ids.hands=F.hands(player);ids.firearms={}
  local owned={}
@@ -166,6 +170,7 @@ function F.resolve(player,ids)
  if F.baseline(state)then return state end
 end
 function F.verify(s)
+ assert(F.noP4(),'P4 is loaded or selected during magazine unload')
  local value=F.snapshot(s);local editing=s.ids.mode=='toolkit'
  for _,name in ipairs(F.names)do
   local record=value.magazines[name];local spec=s.ids.magazines[name]
@@ -175,7 +180,9 @@ function F.verify(s)
    or record.ammoType~=spec.ammoType or record.factoryCount~=spec.factoryCount or record.condition~=spec.condition
    or record.equipped or record.favorite then return end
  end
- if not F.equal(value.hands,s.ids.hands)then return end
+ -- Native complete equips A,B,A,B in both hands; unloading and the magazine tail do not change the final grip.
+ local last=s.ids.firearms['gun-b'].id
+ if value.hands.primary~=last or value.hands.secondary~=last then return end
  for name,spec in pairs(s.ids.firearms)do
   local record=value.firearms[name]
   for key,expected in pairs(spec)do if key~='loaded'and record[key]~=expected then return end end
@@ -197,7 +204,10 @@ function F.verify(s)
  return value
 end
 function F.dispose(s)
- local final=assert(F.verify(s),'unverified magazine fixture cleanup');local root=s.player:getInventory();local remove={}
+ local final=assert(F.verify(s),'unverified magazine fixture cleanup')
+ local player=s.player;local root=player:getInventory();local remove={}
+ player:setPrimaryHandItem(nil);player:setSecondaryHandItem(nil)
+ if isServer()then sendEquip(player)end
  for _,name in ipairs(F.names)do remove[s.ids.magazines[name].id]=true end
  for _,spec in pairs(s.ids.firearms)do remove[spec.id]=true end
  for _,id in ipairs(s.ids.seedAmmo)do remove[id]=true end;remove[s.ids.otherAmmo]=true

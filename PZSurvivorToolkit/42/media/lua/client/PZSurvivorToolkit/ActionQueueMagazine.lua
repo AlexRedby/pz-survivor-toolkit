@@ -142,7 +142,7 @@ install=function()
   and Proof.matches('media/lua/shared/TimedActions/ISReloadWeaponAction.lua',1423851546,nil,true)
   and Proof.matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
   and from(ammoOutput,'ActionQueueFirearms.lua')
-  and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueFirearms.lua',3445584822,'PZSurvivorToolkit',true)
+  and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueFirearms.lua',3335701731,'PZSurvivorToolkit',true)
  for _,name in ipairs({'getClassSimpleName','instanceItem','sendAddItemToContainer','syncItemFields','emulateAnimEvent'})do
   if not invoker(globals[name])then trusted=false end
  end
@@ -179,7 +179,7 @@ install=function()
   else enumSlots[#enumSlots+1]={owner=owner,name=spec[2],value=owner[spec[2]]}end
  end
  local bulkTrusted=bulk and type(bulkBinding)=='function'and from(bulkBinding,'BulkFirearms.lua')
-  and Proof.matches('media/lua/client/PZSurvivorToolkit/BulkFirearms.lua',1226396141,'PZSurvivorToolkit',true)
+  and Proof.matches('media/lua/client/PZSurvivorToolkit/BulkFirearms.lua',3666106129,'PZSurvivorToolkit',true)
  snapshot={trusted=trusted,classMethods=classMethods,baseMethods=baseMethods,inherited=inherited,
   reload=helpers,validStart=validStart,enumSlots=enumSlots,bulkTrusted=bulkTrusted}
  if not registered then

@@ -48,7 +48,7 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
     initial = [ammo_record(20), ammo_record(21), ammo_record(22, a.OTHER)]
     hands = dict(primary=False, secondary=False)
     ids = dict(case=case, mode=mode, origin=origin, placementProof=placement_proof(origin, 'replica' if kind == 'mp' else 'local'),
-               magazines=specs, firearms=guns, hands=hands, seedAmmo=[20, 21], otherAmmo=22, initialAmmo=initial, ammoUnit='currentUses')
+               magazines=specs, firearms=guns, hands=hands, seedAmmo=[20, 21], otherAmmo=22, initialAmmo=initial, ammoUnit='currentUses', noP4=True)
     def snapshot(phase):
         magazines = {}
         for name, spec in specs.items():
@@ -60,7 +60,8 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
         firearms = {name: dict(spec, loaded=0 if phase == 'final' else 1, present=True, actorCount=1, rootCount=1, favorite=False, jobDelta=0) for name, spec in guns.items()}
         ammo = copy.deepcopy(initial) + [ammo_record(100 + index) for index in range(decrement)]
         if phase == 'final': ammo += [ammo_record(200 + index, a.OTHER) for index in range(2)]
-        value = dict(case=case, magazines=magazines, firearms=firearms, hands=copy.deepcopy(hands), ammo=ammo)
+        held = guns['gun-b']['id'] if phase == 'final' else False
+        value = dict(case=case, magazines=magazines, firearms=firearms, hands=dict(primary=held, secondary=held), ammo=ammo)
         totals(value); return value
     final = snapshot('final'); pending = snapshot('pending'); commands = []; preparations = []
     gun_names = ['gun-a', 'gun-b', 'gun-repeat-a', 'gun-repeat-b']
@@ -132,6 +133,7 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None):
     row = dict(ids=copy.deepcopy(ids), input=snapshot('input'), client=copy.deepcopy(final), server=copy.deepcopy(final),
                clientPlacement=placement_proof(origin), commands=commands, preparations=preparations, producerCalls=calls, pendingOrder=order,
                pendingBefore=copy.deepcopy(pending), pendingAfter=copy.deepcopy(pending), status='passed', queueIdle=True, settleMilliseconds=1000,
+               noP4=True, automaticRestoration=case == 'bulk',
                edit=dict(cancelled=editing, reordered=editing, untouched=True))
     return row, dict(kind=kind, mode=mode), ids, final
 
@@ -147,9 +149,10 @@ class MagazineUnloadTests(unittest.TestCase):
                 source.write_bytes(content)
             expected = zlib.crc32(b'current producer')
             with patch.object(a, 'SELECTED_CRC', {'Selected': ('Producer.lua', expected)}):
-                self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22), {'cases': ['equip-edit']}))
-                with self.assertRaisesRegex(ValueError, 'producer unavailable: P4TidyUpMeister'):
-                    a.audit_selected({'Selected': root}, (42, 22), {'cases': ['direct']})
+                for case in (*a.CASES, 'equip-edit'):
+                    self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22), {'cases': [case]}))
+                with self.assertRaisesRegex(ValueError, 'requires P4 absent'):
+                    a.audit_selected({'Selected': root, a.LEGACY_PROVIDER: root}, (42, 22), {'cases': ['direct']})
                 with self.assertRaisesRegex(ValueError, 'producer audit requires review'):
                     a.audit_selected({'Selected': root}, (42, 21))
 
@@ -160,10 +163,39 @@ class MagazineUnloadTests(unittest.TestCase):
                                  languages=['EN'], mods=a.MODS, options={'mp_host': True} if kind == 'mp' else {})
                 a.validate(selection)
                 for case in a.CASES: self.assertEqual([], a.check_case(*evidence(kind, mode, case)))
+        with self.assertRaisesRegex(ValueError, 'without P4'):
+            a.validate(dict(selection, mods=[*a.MODS, a.LEGACY_PROVIDER]))
         selection['options'] = {}
         with self.assertRaises(ValueError): a.validate(selection)
         selection['options'] = {'mp_host': True, 'world_template': 'old-world'}
         with self.assertRaises(ValueError): a.validate(selection)
+
+    def test_final_hands_require_exact_last_shotgun_on_both_peers_with_queue_off_and_on(self):
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                for case in a.CASES:
+                    for primary, secondary in ((False, False), (41, False), (40, 40), (41, 40), (41.0, 41)):
+                        with self.subTest(kind=kind, mode=mode, case=case, hands=(primary, secondary)):
+                            row, selection, ids, verified = evidence(kind, mode, case)
+                            # Even mutually consistent client and authority receipts must prove the native final grip.
+                            for value in (row['client'], row['server'], verified):
+                                value['hands'] = dict(primary=primary, secondary=secondary)
+                            errors = a.check_case(row, selection, ids, verified)
+                            self.assertIn('final two-handed shotgun B', errors[0])
+
+    def test_provider_and_character_restoration_are_proven_in_each_mode(self):
+        for mode in ('native', 'toolkit'):
+            for case in a.CASES:
+                row, selection, ids, verified = evidence(mode=mode, case=case)
+                row['automaticRestoration'] = not row['automaticRestoration']
+                self.assertIn('P4 absence and character restoration setting', a.check_case(row, selection, ids, verified)[0])
+                for role in ('client', 'authority'):
+                    row, selection, ids, verified = evidence(mode=mode, case=case)
+                    if role == 'client':
+                        row['noP4'] = False
+                    else:
+                        ids['noP4'] = row['ids']['noP4'] = False
+                    self.assertIn('P4 absence and character restoration setting', a.check_case(row, selection, ids, verified)[0])
 
     def test_missing_or_forged_magazine_consumption_is_rejected(self):
         for name in a.NAMES:
@@ -430,7 +462,12 @@ package.loaded.QueueEnergyPlacement={}
 function instanceof(value,kind)return value.class==kind end
 function getClassSimpleName(value)return value.class end
 function isServer()return false end
+local selected=false
+function getActivatedMods()return{contains=function(_,id)assert(id=='P4TidyUpMeister');return selected end}end
 local F=dofile(fixture)
+assert(F.noP4())
+selected=true;assert(not F.noP4());selected=false
+P4TidyUpMeister={};assert(not F.noP4());P4TidyUpMeister=nil
 for _,mode in ipairs({'native','toolkit'})do
  local values={};local root={}
  local function item(id,kind,loaded,uses)
@@ -450,7 +487,9 @@ for _,mode in ipairs({'native','toolkit'})do
  function root:getItems()return{size=function()return #values end,get=function(_,i)return values[i+1]end}end
  function root:getItemById(id)for _,value in ipairs(values)do if value.id==id then return value end end end
  function root:Remove(item)for i,value in ipairs(values)do if value==item then table.remove(values,i);return end end end
- local player={getInventory=function()return root end,isEquipped=function()return false end,getPrimaryHandItem=function()end,getSecondaryHandItem=function()end}
+ local player={getInventory=function()return root end,isEquipped=function()return false end,
+  getPrimaryHandItem=function(self)return self.primary end,getSecondaryHandItem=function(self)return self.secondary end,
+  setPrimaryHandItem=function(self,value)self.primary=value end,setSecondaryHandItem=function(self,value)self.secondary=value end}
  local ids={case='direct',mode=mode,magazines={},seedAmmo={20,21},otherAmmo=22,hands={primary=false,secondary=false},firearms={}}
  local state={player=player,ids=ids,items={}}
  for index,name in ipairs(F.names)do
@@ -481,11 +520,16 @@ for _,mode in ipairs({'native','toolkit'})do
   end
  end
  for _,name in ipairs({'gun-a','gun-b'})do state.items[name].loaded=0;item(nextID,'Base.ShotgunShells');nextID=nextID+1 end
+ assert(not F.verify(state),'native final grip accepted empty hands')
+ player:setPrimaryHandItem(state.items['gun-b']);player:setSecondaryHandItem(state.items['gun-a'])
+ assert(not F.verify(state),'native final grip accepted a split hold')
+ player:setSecondaryHandItem(state.items['gun-b'])
  assert(F.verify(state),'native-shaped output conservation failed')
  local output=values[#values];output.uses=5;assert(not F.verify(state),'factoryCount confused with actionable round uses');output.uses=1
  local missing=table.remove(values);assert(not F.verify(state),'missing round accepted');values[#values+1]=missing
  state.items.unrelated.loaded=0;assert(not F.verify(state),'unrelated magazine was allowed to unload');state.items.unrelated.loaded=6
  assert(F.verify(state));F.dispose(state)
+ assert(not player:getPrimaryHandItem()and not player:getSecondaryHandItem(),'cleanup must release both verified held refs')
  assert(#values==1 and values[1]==untouched and untouched.uses==3,'cleanup touched preexisting ammo')
 end
 ''')

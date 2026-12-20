@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.199
+
+- Separated loose ammunition checks from magazine validation. Bulk unloading now records which equip action belongs to each firearm, including repeated requests for the same weapon.
+
 ### 0.2.198
 
 - Unified how the action queue checks one-handed and two-handed equipment in single-player and Host. Temporary tool actions now share the checks for restoring previously held items.

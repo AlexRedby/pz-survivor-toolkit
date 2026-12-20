@@ -19,7 +19,10 @@ local function setup(changed,observePlainReads,withFirearm)
  Events.OnFillInventoryObjectContextMenu={Add=function()end};Hook={Attack={Add=function()end}}
  f.native('shared/TimedActions/ISReloadWeaponAction.lua');f.native('shared/TimedActions/ISRackFirearm.lua')
  f.native('shared/TimedActions/ISUnloadBulletsFromMagazine.lua')
- if withFirearm then f.native('shared/TimedActions/ISUnloadBulletsFromFirearm.lua')end
+ if withFirearm then
+  f.native('shared/TimedActions/ISUnloadBulletsFromFirearm.lua')
+  f.native('shared/TimedActions/ISEquipWeaponAction.lua')
+ end
  f.native('shared/RadioCom/ISRadioAction.lua');f.native('shared/TimedActions/ISWringClothing.lua')
  for _,path in ipairs({'Fluids/ISFluidUtil.lua','Fluids/ISFluidContainer.lua','Fluids/ISFluidTransferAction.lua',
   'Fluids/ISFluidEmptyAction.lua','TimedActions/ISTransferAction.lua','TimedActions/ISDrinkFluidAction.lua'})do f.native('shared/'..path)end
@@ -449,6 +452,60 @@ for _,enabled in ipairs({false,true})do
   'empty completion replayed paid effects or fabricated outputs')
 end
 
+
+-- Drive the installed firearm menu and both native constructors. A second
+-- request for the same object must not be able to lend its callbacks.
+do
+ local s=setup(nil,nil,true);local gun=s.firearm(2)
+ gun.isTwoHandWeapon=function()return true end
+ gun.isRequiresEquippedBothHands=function()return true end
+ gun.getName=function()return 'Shotgun'end
+ getPlayerHotbar=function()end
+ s.actor.isTimedActionInstant=function()return false end
+ ISInventoryPaneContextMenu.equipWeapon=function(item,primary,both,number)
+  assert(number==s.actor:getPlayerNum()and primary and not both)
+  ISTimedActionQueue.add(ISEquipWeaponAction:new(s.actor,item,50,primary,both))
+ end
+ local function pair()
+  local actions,add={},ISTimedActionQueue.add
+  ISTimedActionQueue.add=function(action)actions[#actions+1]=action end
+  local entry={item=gun,kind='gun'}
+  assert(s.bulk.queueUnload(s.actor,{entry})==1)
+  ISTimedActionQueue.add=add
+  assert(#actions==2 and actions[1].twoHands and actions[2].gun==gun)
+  return actions[2],actions[1],entry
+ end
+ local unload,equip,entry=pair()
+ local other,preparation=pair()
+ local bound=s.bulk.firearmUnloadBinding
+ local ok,id=bound(unload,equip)
+ assert(ok and id==gun:getID()and bound(other,preparation),'owned firearm/equip pair rejected')
+ assert(not bound(unload,preparation)and not bound(other,equip)and not bound(unload,nil))
+ local function reject(owner,field,replacement)
+  local saved=owner[field];owner[field]=replacement
+  assert(not bound(unload,equip),'untrusted pair accepted '..field)
+  owner[field]=saved
+ end
+ local function foreign()error('guard inspection executed a callback')end
+ reject(equip,'start',preparation.start)
+ reject(equip,'isValidStart',preparation.isValidStart)
+ reject(equip,'character',{})
+ reject(equip,'twoHands',false)
+ reject(equip,'primary',false)
+ reject(equip,'item',s.firearm(2))
+ reject(unload,'isValidStart',other.isValidStart)
+ reject(unload,'toolkitFirearmUnloadGuard',other.toolkitFirearmUnloadGuard)
+ reject(unload,'gun',s.firearm(2))
+ reject(unload,'character',{})
+ reject(entry,'kind','magazine')
+ reject(entry,'item',s.firearm(2))
+ reject(ISEquipWeaponAction,'start',foreign)
+ assert(bound(unload,equip)and s.counts()==0 and gun.count==2 and gun.chamber and gun.spent==2)
+ local contract,source=s.definitions.inspect(unload)
+ assert(source=='toolkit.bulk'and contract.unknownOutputs and not contract.edit,'receipt granted edit authority')
+ for key in pairs(unload.toolkitFirearmUnloadGuard)do unload.toolkitFirearmUnloadGuard[key]=foreign end
+ assert(not bound(unload,equip))
+end
 
 -- Native-only firearm callbacks: selected companion wrapper delegation is a
 -- separate native-bank proof. Reuse the item/actor/queue doubles above; the UI

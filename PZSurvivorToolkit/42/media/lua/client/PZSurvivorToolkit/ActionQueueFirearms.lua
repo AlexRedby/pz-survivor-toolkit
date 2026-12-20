@@ -141,14 +141,22 @@ local function outputType(gun)
     -- Native instanceItem creates one physical item; distribution Count is unrelated.
     return key
 end
--- Shared plain ammunition validation; this grants no action/lifecycle authority.
--- Rack retains its existing private call and full native binding proof.
-local ammoOutput
-ammoOutput = function(item)
-    if Toolkit.ActionQueueFirearms ~= Firearms or Firearms.ammoOutput ~= ammoOutput
-        or AmmoType ~= ammoClass or ScriptManager ~= scriptClass or not scripts or scriptClass.instance ~= scripts
-        or getClassSimpleName ~= globals.getClassSimpleName or not nativeGlobal(globals.getClassSimpleName)
-        or not instanceof(item,"InventoryItem") then return end
+-- Only the output is a plain loose item. A weapon's own script need not
+-- satisfy the input restrictions for a detachable magazine.
+local function ammoSource(item)
+    return Toolkit.ActionQueueFirearms == Firearms
+        and AmmoType == ammoClass and ScriptManager == scriptClass and scripts and scriptClass.instance == scripts
+        and getClassSimpleName == globals.getClassSimpleName and nativeGlobal(globals.getClassSimpleName)
+        and instanceof(item,"InventoryItem")
+end
+local function looseAmmoOutput(item)
+    if Firearms.looseAmmoOutput ~= looseAmmoOutput or not ammoSource(item) then return end
+    return outputType(item)
+end
+Firearms.looseAmmoOutput = looseAmmoOutput
+
+local function ammoOutput(item)
+    if Firearms.ammoOutput ~= ammoOutput or not ammoSource(item) then return end
     local key = item:getFullType()
     if type(key) ~= "string" or not key:match("^Base%.[%w_]+$") then return end
     local input = plainScript(key)

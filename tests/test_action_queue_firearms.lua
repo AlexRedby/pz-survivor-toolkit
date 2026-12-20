@@ -327,9 +327,11 @@ for _,field in ipairs({'onStartFunc','onCompleteFunc','onCancelFunc','onFailFunc
     local s=setup();local action=s.action(s.gun());action[field]=function()error('must not execute action callback')end
     assert(not s.firearms.rack(action),'action callback '..field..' is unsupported')
 end
-for _,change in ipairs({'unknown-ammo','missing-script','lua-create','config','config-key','components','replacement','obsolete','wrong-type'})do
+for _,change in ipairs({'unknown-ammo','rebound-enum','redirected-output','missing-script','lua-create','config','config-key','components','replacement','obsolete','wrong-type'})do
     local s=setup();local gun=s.gun();local action=s.action(gun);local script=s.scripts['Base.Bullets9mm']
     if change=='unknown-ammo'then gun.ammoType={class='AmmoType',getItemKey=function()return 'Base.Bullets9mm'end}
+    elseif change=='rebound-enum'then AmmoType.BULLETS_9MM=AmmoType.SHOTGUN_SHELLS
+    elseif change=='redirected-output'then gun.ammoType.key='Base.ShotgunShells'
     elseif change=='missing-script'then s.scripts['Base.Bullets9mm']=nil
     elseif change=='lua-create'then script.luaCreate='Unreviewed.Callback'
     elseif change=='config'then script.config={}
@@ -338,7 +340,9 @@ for _,change in ipairs({'unknown-ammo','missing-script','lua-create','config','c
     elseif change=='replacement'then script.getReplaceOnUseValue='OtherAmmo'
     elseif change=='obsolete'then script.obsolete=true
     elseif change=='wrong-type'then script.getItemType=function()return 'base:food'end end
-    assert(not s.firearms.rack(action),'unsupported output '..change..' retains fallback')
+    gun:getScriptItem()
+    assert(not s.firearms.rack(action)and not s.firearms.looseAmmoOutput(gun)and not s.firearms.ammoOutput(gun),
+        'unsupported output '..change..' retains fallback')
     assert(s.counts()==0)
 end
 do
@@ -437,6 +441,7 @@ do
     assert(s.firearms.ammoOutput(gun)=='Base.Bullets9mm'and s.firearms.rack(action))
     s.scripts['Base.Pistol'].config='Foreign.Configuration'
     assert(not s.firearms.ammoOutput(gun),'shared plain-input proof accepted configuration')
-    assert(s.firearms.rack(action),'sharing output validation changed existing rack behavior')
+    assert(s.firearms.looseAmmoOutput(gun)=='Base.Bullets9mm'and s.firearms.rack(action),
+        'weapon output depends on a plain input script')
     assert(s.counts()==0,'shared validation executed rack/output effects')
 end

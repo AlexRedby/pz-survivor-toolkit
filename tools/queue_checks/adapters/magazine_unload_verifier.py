@@ -61,7 +61,9 @@ def snapshot(value, ids, phase, editing):
         else: wanted = LOADS[name] if name == 'unrelated' or editing and name == 'cancelled' else 0
         require(0 < loaded < LOADS['front'] if wanted is None else loaded == wanted, 'native magazine count effect ' + name)
         loads[name] = loaded
-    require(value['hands'] == ids['hands'] and all(item is False for item in value['hands'].values()), 'native empty hand baseline/restoration')
+    last_gun = ids['firearms']['gun-b']['id']
+    expected_hands = dict(primary=last_gun, secondary=last_gun) if phase == 'final' else ids['hands']
+    require(same_hands(value['hands'], expected_hands), 'native hand baseline or final two-handed shotgun B')
     require(type(value['firearms']) is dict and set(value['firearms']) == {'gun-a', 'gun-b'}, 'integral snapshot identities')
     for name, spec in ids['firearms'].items():
         item = value['firearms'][name]
@@ -97,7 +99,9 @@ def check_case(row, selection, prepared, verified):
     try:
         ids = row['ids']; case = ids['case']; editing = selection['mode'] == 'toolkit'
         require(ids == prepared and case in CASES and ids['mode'] == selection['mode'] and row['server'] == verified, 'prepared/authority identity receipt')
-        require(set(ids) == {'case', 'mode', 'origin', 'placementProof', 'magazines', 'seedAmmo', 'otherAmmo', 'initialAmmo', 'ammoUnit', 'firearms', 'hands'}
+        require(row['noP4'] is True and ids['noP4'] is True
+                and row['automaticRestoration'] is (case == 'bulk'), 'P4 absence and character restoration setting')
+        require(set(ids) == {'case', 'mode', 'origin', 'placementProof', 'magazines', 'seedAmmo', 'otherAmmo', 'initialAmmo', 'ammoUnit', 'firearms', 'hands', 'noP4'}
                 and ids['ammoUnit'] == 'currentUses' and set(ids['magazines']) == set(NAMES), 'seed contract')
         validate_placement(row['clientPlacement'], ids['origin'], 'local', centered=True)
         validate_placement(ids['placementProof'], ids['origin'], 'replica' if selection['kind'] == 'mp' else 'local', centered=True)
