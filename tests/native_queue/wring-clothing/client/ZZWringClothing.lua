@@ -22,9 +22,27 @@ local state,authority,previous,ids,receipt,placement,placementState,proof,quiet
 local wearSetup,wearReceipt,wearIndex
 local unequipCallbacks={}
 local wearCallbacks={}
-local wornEvidence,swapEvidence,swapAction,swapTail
+local wornEvidence,swapEvidence,swapAction
+-- CleanUI installs an instance validator only for the item selected in its
+-- menu. Direct setup Wear actions must still use the native class method.
 local function nativeWear(action)
- for _,key in ipairs({'new','isValid','start','update','perform','complete','getDuration'})do assert(action[key]==wearCallbacks[key]and ISWearClothing[key]==wearCallbacks[key]and Proof.closure(action[key],'ISWearClothing.lua'),'native wear callback source changed '..key)end
+ for _,key in ipairs({'new','isValid','start','update','perform','complete','getDuration'})do
+  local classMethod=wearCallbacks[key]
+  assert(ISWearClothing[key]==classMethod and Proof.closure(classMethod,'ISWearClothing.lua'),'native wear class source changed '..key)
+  local expected=action==swapAction and key=='isValid' and profile.swapValidator or classMethod
+  assert(action[key]==expected,'native wear callback source changed '..key)
+ end
+end
+local function observeSwap(action)
+ assert(action.character==getPlayer() and action.item==state.items.incoming,'foreign menu Wear')
+ local validator=action.isValid
+ assert(Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
+  and Proof.closure(ISInventoryPaneContextMenu.onWearItems,'ISInventoryPaneContextMenu.lua')
+  and getFirstLineOfClosure(ISInventoryPaneContextMenu.onWearItems)==3277
+  and Proof.closure(validator,'ISInventoryPaneContextMenu.lua','transient')
+  and getFirstLineOfClosure(validator)==3338,'unexpected CleanUI menu Wear validator')
+ swapAction,profile.swapValidator=action,validator
+ nativeWear(action)
 end
 local tracks,commands,groups,tokens,returns,returnTracks={}, {}, {}, {}, {}, {}
 local preparedEvidence
@@ -304,8 +322,8 @@ local function swapWear()
  local add=ISTimedActionQueue.add;local action
  ISTimedActionQueue.add=function(value)
   assert(not action and value.Type=='ISWearClothing'and value.item==state.items.incoming and value.maxTime==50,'native swap producer topology differs')
-  nativeWear(value);action=value
-  local row={name='incoming',type=value.Type,producer='native ISInventoryPaneContextMenu.onWearItems',item=value.item:getID(),duration=value.maxTime,
+  observeSwap(value);action=value
+  local row={name='incoming',type=value.Type,producer='native ISInventoryPaneContextMenu.onWearItems',validator='CleanUI.wearItem',item=value.item:getID(),duration=value.maxTime,
    callbacksUntouched=true,started=false,progress=false,actionRef=tostring(value)}
   tracks[value]=row;swapEvidence.wear=row
   return add(value)
@@ -324,7 +342,7 @@ local function swapPermission()
  if not fresh then
   if swapEvidence.lastRefusal~=signature then
    local accepted=false
-   if not native then accepted=PZSurvivorToolkit.ActionQueue.move(queue(),groups.target[1],swapTail,true);assert(not accepted,'unfresh Wear allowed retained Unequip capacity edit')end
+   if not native then accepted=PZSurvivorToolkit.ActionQueue.move(queue(),groups.target[1],state.tailAction,true);assert(not accepted,'unfresh Wear allowed retained Unequip capacity edit')end
    assert(JSON.encode(current)==JSON.encode(order())and JSON.encode(before)==JSON.encode(F.snapshot(state)),'unfresh Wear refusal mutated native queue/clothing')
    swapEvidence.attempts[#swapEvidence.attempts+1]={fresh=false,reason=type(reason)=='string'and reason or false,physical=physical,accepted=accepted,attempted=not native,beforeOrder=current,afterOrder=order(),before=before,after=F.snapshot(state)}
    swapEvidence.lastRefusal=signature
@@ -337,7 +355,7 @@ local function swapPermission()
  swapEvidence.initialOrder=current;swapEvidence.target=describeWorn('target');swapEvidence.front=tracks[state.frontAction].actionRef;swapEvidence.frontNative=tostring(state.frontAction.action)
  if not native then
   for _,move in ipairs({{selected=groups.target[1],after=true},{selected=groups.target[2],after=false}})do
-   assert(PZSurvivorToolkit.ActionQueue.move(queue(),move.selected,swapTail,move.after),'fresh Wear retained whole-group move denied')
+   assert(PZSurvivorToolkit.ActionQueue.move(queue(),move.selected,state.tailAction,move.after),'fresh Wear retained whole-group move denied')
    local described=describeWorn('target');assert(described.token==swapEvidence.target.token,'Wear retained move changed group token')
    swapEvidence.moves[#swapEvidence.moves+1]={selected=tracks[move.selected].actionRef,after=move.after,accepted=true,order=order(),bounds=described.bounds}
   end
@@ -453,7 +471,7 @@ require('QueuePreflight').onTick(Events,function()
    else profile.run();state.frontAction=produce('front',state.items.front);phase='front'end
   elseif phase=='swap-active'and tracks[swapAction].progress then
    assert(queue().current==swapAction,'native Wear ended before genuine pending producer capture')
-   state.frontAction=produce('front',state.items.front);produce('target',state.items.target);swapTail=produce('tail',state.items.tail)
+   state.frontAction=produce('front',state.items.front);produce('target',state.items.target);state.tailAction=produce('tail',state.items.tail)
    swapEvidence.queuedOrder=order();phase='swap-front';waitingSince=now()
   elseif phase=='swap-front'and queue().current==state.frontAction then
    if not tracks[state.frontAction].progress then return end
@@ -586,7 +604,7 @@ require('QueuePreflight').onTick(Events,function()
    profile.controlBody,profile.intentAction,profile.intentCallbacks=nil,nil,nil
    profile.activeControl,profile.activeRequired,profile.controlTailRef,profile.activeBodyRow,profile.activeTailRow=nil,nil,nil,nil,nil
    if profile.restoration then profile.restorationEvidence={provider='native-returns',samples={}}end
-   profile.evidence,profile.final,profile.cleanupReceipt,profile.cleanupRequested=nil,nil,nil,nil;wearSetup,wearReceipt,wearIndex,profile.setupActions=nil,nil,nil,nil;wornEvidence,swapEvidence,swapAction,swapTail=nil,nil,nil,nil;waits={};waitingSince=now()
+   profile.evidence,profile.final,profile.cleanupReceipt,profile.cleanupRequested=nil,nil,nil,nil;wearSetup,wearReceipt,wearIndex,profile.setupActions=nil,nil,nil,nil;wornEvidence,swapEvidence,swapAction,profile.swapValidator=nil,nil,nil,nil;waits={};waitingSince=now()
    tracks,commands,groups,tokens,returns,returnTracks={}, {}, {}, {}, {}, {};preparedEvidence=nil;prepCallbacks={};edits={cancelled=false,reordered=false,repeatDenied=false,untouched=true};phase='prepare';since=now()
   end
  end)

@@ -189,7 +189,7 @@ INTEGRATIONS = {
         # Native action-family contracts bind the selected CleanUI provider when
         # requested, without pulling their unrelated Workshop families into the inventory profile.
         'explicit_tests': ('test_action_queue_fire.lua', 'test_action_queue_generators.lua', 'test_action_queue_health.lua',
-                           'test_action_queue_vehicle_fuel_restoration.lua',
+                           'test_action_queue_vehicle_fuel_restoration.lua', 'test_action_queue_wring.lua',
                            'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua',
                            'test_action_queue_inventory_repair_pending.lua'),
         'tests': {
@@ -200,6 +200,7 @@ INTEGRATIONS = {
             'test_action_queue_fire.lua': (CLEAN_CONTEXT,),
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
             'test_action_queue_health.lua': (CLEAN_CONTEXT,),
+            'test_action_queue_wring.lua': (CLEAN_CONTEXT,),
             'test_action_queue_world_scrap_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_vehicle_fuel_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_newmusic_restoration.lua': CLEAN_RESTORATION_SOURCES,

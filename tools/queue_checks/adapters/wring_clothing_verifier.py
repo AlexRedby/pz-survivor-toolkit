@@ -861,7 +861,7 @@ def _wear_swap(row, selection, prepared, verified, wear_baseline):
         terminal_ack(receipt['ack'],name)
     swap=value['wear']
     if (swap['name']!='incoming'or swap['type']!='ISWearClothing'or swap['producer']!='native ISInventoryPaneContextMenu.onWearItems'
-        or swap['duration']!=50 or swap['item']!=specs['incoming']['id']):raise ValueError('Wear swap genuine UI producer')
+        or swap.get('validator')!='CleanUI.wearItem' or swap['duration']!=50 or swap['item']!=specs['incoming']['id']):raise ValueError('Wear swap genuine UI producer')
     lifecycle(swap,'incoming',[loaded,swapped],initial['inventoryWeight'],(loaded,swapped))
     if swap['startedAt']<=wear[-1]['startedAt']:raise ValueError('Wear swap preceded authority setup')
     commands=row['commands'];expected=[('front','ISWringClothing'),('target','ISUnequipAction'),('target','ISWringClothing'),('tail','ISWringClothing')]

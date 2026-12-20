@@ -465,6 +465,11 @@ function Operations.invalidateTitle(action)
     if definitions and definitions.invalidateTaskTitle then definitions.invalidateTaskTitle(action) end
 end
 
+-- Only this native add path sees the producer's private observer. Adopting
+-- an existing action or notifying restoration cannot issue a menu receipt.
+local WearMenu = require "PZSurvivorToolkit/ActionQueueWearMenu"
+local observeWear
+if WearMenu and WearMenu.new then Operations.wearMenu, observeWear = WearMenu.new() end
 local add = ISTimedActionQueue.add
 ISTimedActionQueue.add = function(action)
     if not nativeAdditionAllowed(action) then return end
@@ -474,6 +479,7 @@ ISTimedActionQueue.add = function(action)
         local floor = PZSurvivorToolkit.ActionQueueFloorReturn
         if floor then action = floor.menuAction(action, scope, producerScope.callback) or action end
     end
+    if observeWear and action.Type == "ISWearClothing" then pcall(observeWear, action) end
     stamp(action)
     if scope and action.Type == "ISInventoryTransferAction" then
         local outputs = PZSurvivorToolkit.ActionQueueRecipeOutputs
@@ -796,6 +802,8 @@ local function installTransferPanes()
     InventoryClasses.panes(installTransferPane)
 end
 Events.OnGameStart.Add(function()
+    -- A manual swap can precede the first work-gear request on Host.
+    if Operations.wearMenu and isClient() then Operations.wearMenu.install(true) end
     Operations.installVolumeProducer()
     installTransferPanes()
     InventoryClasses.onToggle(installTransferPanes)

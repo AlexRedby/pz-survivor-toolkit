@@ -205,7 +205,7 @@ SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-cont
  'test_action_queue_preparation_cancel.lua': ('source-contract',),
  'test_action_queue_lookup.lua': ('source-contract',),
  'test_action_queue_output_dependencies.lua': ('source-contract',),
- 'test_action_queue_wring.lua': ('source-contract',),
+ 'test_action_queue_wring.lua': ('source-contract', 'cleanui-wear'),
  'test_action_queue_native_continuations.lua': ('source-contract',),
  'test_action_queue_operations.lua': ('source-contract',),
  'test_action_queue_pickup_merge.lua': ('source-contract',),

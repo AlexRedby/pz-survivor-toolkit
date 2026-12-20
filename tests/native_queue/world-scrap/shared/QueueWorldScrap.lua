@@ -41,7 +41,12 @@ function F.dispose(s)
  local bag=assert(F.find(p,s.ids.bagId));p:removeWornItem(bag,false)
  for _,id in ipairs(s.ids.itemIds)do local item=F.find(p,id);if item then if p:getWornItems():contains(item)then p:removeWornItem(item,false);if isServer()then sendClothing(p,item:IsClothing()and item:getBodyLocation()or item:canBeEquipped(),nil)end end;local c=item:getContainer();c:Remove(item);if isServer()then sendRemoveItemFromContainer(c,item)end end end
  if s.ids.repair then for _,part in ipairs(s.ids.repairParts)do for _,id in ipairs(part.ids)do local item=F.find(p,id);if item then local c=item:getContainer();c:Remove(item);if isServer()then sendRemoveItemFromContainer(c,item)end end end end end
- p:getInventory():Remove(bag);if isServer()then sendRemoveItemFromContainer(p:getInventory(),bag);sendClothing(p,bag:canBeEquipped(),nil);sendEquip(p)end
+ -- F.prepare replaces both hands in this tick. The owner can echo an empty Equip after the new seed.
+ p:getInventory():Remove(bag)
+ if isServer()then
+  sendRemoveItemFromContainer(p:getInventory(),bag)
+  sendClothing(p,bag:canBeEquipped(),nil)
+ end
 end
 local function repairObject(sq,sprite)
  local props=ISMoveableSpriteProps.new(sprite);local o=IsoThumpable.new(getCell(),sq,sprite,false,{})

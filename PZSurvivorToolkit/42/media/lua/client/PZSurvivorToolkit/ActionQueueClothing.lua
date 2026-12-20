@@ -279,8 +279,10 @@ local function wearLookup(action)
   and kind(chain)=='function'and ISWearClothing==wear and ISBaseTimedAction==base
   and chain(object,base,wear,false)and kind(action)=='table'and actualMeta(action,wear)
 end
+local wearMenu=Toolkit.ActionQueueOperations and Toolkit.ActionQueueOperations.wearMenu
+local wearValidation=wearMenu and wearMenu.validation
 local function wearSource(action,validation)
- if not bindingsTrusted()or not wearInitial or not wearLookup(action)or not baseCallbacks(action,wearMethods)
+ if validation==false or not bindingsTrusted()or not wearInitial or not wearLookup(action)or not baseCallbacks(action,wearMethods)
   or not pendingBindings or not pendingBindings()or kind(wearLine)~='function'or getFirstLineOfClosure~=wearLine then return false end
  for name,value in pairs(globals)do if _G[name]~=value then return false end end
  for _,slot in ipairs(enumSlots)do if slot.owner[slot.name]~=slot.value then return false end end
@@ -409,8 +411,13 @@ handReserve=function(queue)
  if not add(primary)or not equal(primary,secondary)and not add(secondary)then return end
  return reserve
 end
+-- Only the Host capacity witness accepts the menu's private validation.
+-- The generic Wear binding and pending edit registry stay unchanged.
+local function observedWearSource(action)
+ return wearSource(action,wearValidation and wearValidation(action))
+end
 local function recordSource(record)
- if record.wear then return wearSource(record.action)end
+ if record.wear then return observedWearSource(record.action)and equal(record.validator,record.action.isValid)end
  return lookupSafe(record.action)and nativeBinding(record.action)and sourceShape(record.action)
 end
 local function settled(record)
@@ -490,7 +497,7 @@ local function observedKind(action)
  if kind(wear)=='table'and actualMeta(action,wear)then return 'wear'end
 end
 local function wearAdmission(action,actor,root,history)
- if not wearSource(action)or action.fromHotbar~=true or action.clothingAction~=true
+ if not observedWearSource(action)or action.fromHotbar~=true or action.clothingAction~=true
   or action.stopOnAim~=true or action.stopOnRun~=true or not nonnegativeFinite(action.maxTime)
   or action.maxTime<1 or action.maxTime~=1 and action.maxTime~=50 then
   history.protected=true;history.protectedReason='protected:admission-source';return
@@ -524,7 +531,7 @@ local function wearAdmission(action,actor,root,history)
  end
  history.records[#history.records+1]={action=action,actor=actor,queue=history.queue,root=root,item=item,
   id=item:getID(),fullType=item:getFullType(),primary=false,secondary=false,worn=worn==item,
-  token=action.toolkitQueueOperation,wear=true,location=location,displaced=displaced,nonIncreasing=#displaced==0}
+  token=action.toolkitQueueOperation,wear=true,validator=action.isValid,location=location,displaced=displaced,nonIncreasing=#displaced==0}
 end
 local function admission(action)
  if not client()then return end

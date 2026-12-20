@@ -1,13 +1,27 @@
 -- Execute installed native Lua and registered Policy contracts. Clothing/actor
 -- getters and sync transport are explicit models; this does not run a game.
 if not NativeActionRoot then
- if TestCoverage then TestCoverage('source-contract','skipped','Wring contracts require --game or --native-action-root.')end
+ if TestCoverage then
+  TestCoverage('source-contract','skipped','Wring contracts require --game or --native-action-root.')
+  TestCoverage('cleanui-wear','skipped','CleanUI Wear also requires native timed actions.')
+ end
  return
 end
 -- Use the actual native derive hierarchy, including first-constructor __index.
 NativeKahluaTableLookup=true
-local function setup(changedSource,unusedBase,policyFirst)
+local inventoryContextPath='media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
+local function setup(changedSource,unusedBase,policyFirst,cleanUIWear)
  local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
+ local gameStart={}
+ if cleanUIWear then
+  Events.OnGameStart.Add=function(callback)gameStart[#gameStart+1]=callback end
+  -- Execute the entire selected chunk with UI doubles, including its private
+  -- item guards, menu-to-Wear path and original source locations.
+  getTextManager=function()return {getFontHeight=function()return 14 end}end
+  UIFont={Small=1};ISToolTip=ISBaseObject
+  assert(loadstring(NativeCleanUIInventoryContextSource,'@'..NativeCleanUIInventoryContextSourcePath))()
+  f.player.getTimedActionToRetrigger=function()end
+ end
  for _,path in ipairs({'shared/ISBaseObject.lua','shared/TimedActions/ISBaseTimedAction.lua',
   'client/TimedActions/ISTimedActionQueue.lua','client/TimedActions/ISQueueActionsAction.lua',
   'shared/TimedActions/ISReadABook.lua','client/TimedActions/ISInventoryTransferAction.lua'})do f.native(path)end
@@ -38,11 +52,19 @@ local function setup(changedSource,unusedBase,policyFirst)
   return type(value)=='table'and value.class or 'Foreign'
  end
  getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
- getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)return debug.getinfo(callback,'S').linedefined+1 end
+ getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)
+  -- A comment can separate the first instruction from the function declaration.
+  local first
+  for line in pairs(debug.getinfo(callback,'L').activelines or {})do
+   if not first or line<first then first=line end
+  end
+  return first or debug.getinfo(callback,'S').linedefined
+ end
  getGameFilesInput=function(path)
   local filename=NativeActionRoot..'/'..path:gsub('^media/lua/','')
   local text
-  if NativeReadText then text=NativeReadText(filename)
+  if cleanUIWear and path==inventoryContextPath then text=NativeCleanUIInventoryContextSource
+  elseif NativeReadText then text=NativeReadText(filename)
   else local input=assert(io.open(filename));text=input:read('*a');input:close()end
   text=text:gsub('\r','')
   if changedSource==true and path:find('ISWringClothing',1,true)then text=text..'-- changed native source\n'end
@@ -72,7 +94,7 @@ local function setup(changedSource,unusedBase,policyFirst)
  Events.OnServerCommand.Add=function(callback)receiveAck=callback end
  local syncs=0
  syncItemFields=function(actor,item)assert(actor==f.player and item.class=='Clothing');syncs=syncs+1 end
- local client,server=policyFirst==true,false
+ local client,server=policyFirst==true or cleanUIWear==true,false
  isClient,isServer=function()return client end,function()return server end
  f.player.class='IsoPlayer';f.player.getVehicle=function()end
  f.player.getOnlineID=function()return 7 end
@@ -133,7 +155,8 @@ local function setup(changedSource,unusedBase,policyFirst)
  local inheritedRequire=require;local modules={}
  require=function(name)
   if name=='PZSurvivorToolkit/ActionQueueEditModel'or name=='PZSurvivorToolkit/ActionQueueEditAdapters'
-   or name=='PZSurvivorToolkit/ActionQueueWring'or name=='PZSurvivorToolkit/ActionQueueItemEditAdapters'then
+   or name=='PZSurvivorToolkit/ActionQueueWring'or name=='PZSurvivorToolkit/ActionQueueItemEditAdapters'
+   or name=='PZSurvivorToolkit/ActionQueueWearMenu'then
    if not modules[name]then
     modules[name]=f.project(name:match('/([^/]+)$'))
    end
@@ -155,10 +178,12 @@ local function setup(changedSource,unusedBase,policyFirst)
   assert(utilities:match('(function luautils.haveToBeTransfered%(.-\nend)'))..'\n'..
   assert(utilities:match('(luautils.getCorrectSquareForWall = function.-\nend)')),
   '@'..NativeActionRoot..'/shared/luautils.lua'))()
- local contextSource=nativeSource('client/ISUI/ISInventoryPaneContextMenu.lua')
- assert(loadstring(assert(contextSource:match('(function ISInventoryPaneContextMenu.transferIfNeeded%(.-\nend)'))..'\n'..
-  assert(contextSource:match('(ISInventoryPaneContextMenu.onWringClothing = function.-\nend)')),
-  '@'..NativeActionRoot..'/client/ISUI/ISInventoryPaneContextMenu.lua'))()
+ if not cleanUIWear then
+  local contextSource=nativeSource('client/ISUI/ISInventoryPaneContextMenu.lua')
+  assert(loadstring(assert(contextSource:match('(function ISInventoryPaneContextMenu.transferIfNeeded%(.-\nend)'))..'\n'..
+   assert(contextSource:match('(ISInventoryPaneContextMenu.onWringClothing = function.-\nend)')),
+   '@'..NativeActionRoot..'/client/ISUI/ISInventoryPaneContextMenu.lua'))()
+ end
  ISInventoryPane.getActualItems=function(items)return items end
  local approach=f.project('ActionQueueApproach');assert(approach.install())
  local policy=f.project('ActionQueuePolicy')
@@ -175,6 +200,9 @@ local function setup(changedSource,unusedBase,policyFirst)
  local installedObserver=PZSurvivorToolkit.ActionQueueClothing.installObserver()
  assert(installedObserver==(changedSource~='ActionQueueLifecycle.lua'),'fixture observer bootstrap differs from its declared source proof')
  local adapter=assert(modules['PZSurvivorToolkit/ActionQueueWring']);local installed=adapter.install()
+ if cleanUIWear then
+  for _,callback in ipairs(gameStart)do callback()end
+ end
  local origin=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
  assert(origin(ISBaseTimedAction.begin):match('ActionQueue.lua$')and origin(ISBaseTimedAction.stop):match('ActionQueue.lua$'),
   'fixture must install the actual owned native begin/stop boundaries')
@@ -630,8 +658,8 @@ end
 
 -- Native worn preparation uses its genuine Unequip member, not a special Wring
 -- rule. The same item/slot effect is available to any complete common producer.
-local function wornPrepared()
- local s=setup();local head=s.action(s.clothing('Shirt'));head.action={}
+local function wornPrepared(cleanUIWear)
+ local s=setup(nil,nil,nil,cleanUIWear);local head=s.action(s.clothing('Shirt'));head.action={}
  local q=s.f.queue(head)
  local function append(location,weight)
   local item=s.clothing(location,90);item.weight=weight or 1
@@ -885,16 +913,25 @@ end
 -- Native Wear is an observation-only source: it has no common edit registry
 -- entry. A displaced garment can increase authoritative load before worn sync;
 -- the other-slot pending Unequip must retain its capacity barrier in both modes.
-local function hostWear(displaced,mode,beforeAdmission)
- local s,q,head,append=wornPrepared();s.setClient(true);modeledNativeBoundary(s)
+local function hostWear(displaced,mode,beforeAdmission,menu)
+ local s,q,head,append=wornPrepared(menu);s.setClient(true);modeledNativeBoundary(s)
  local incoming=s.clothing(ItemBodyLocation.SHIRT)
  incoming.IsClothing=function()return true end
  local old
  if displaced then old=s.clothing(incoming.body);s.worn[old.body]=old end
- local other,remove,body=append(ItemBodyLocation.SOCKS,1)
+ local wear
+ if menu then
+  ISInventoryPaneContextMenu.onWearItems({incoming},s.f.player:getPlayerNum())
+  wear=q.queue[2]
+  assert(#q.queue==2 and getmetatable(wear)==ISWearClothing and wear.item==incoming)
+  assert(getFirstLineOfClosure(wear.isValid)==3338 and wear.isValid~=ISWearClothing.isValid)
+  ISTimedActionQueue.add(s.action(s.clothing('Shirt')))
+ else
+  wear=ISWearClothing:new(s.f.player,incoming);wear.toolkitQueueOperation={}
+  head.action=nil;head.maxTime=1;table.insert(q.queue,1,wear);q.current=wear
+ end
+ local _,remove,body=append(ItemBodyLocation.SOCKS,1)
  local tail=s.action(s.clothing('Pants'));q.queue[#q.queue+1]=tail
- local wear=ISWearClothing:new(s.f.player,incoming);wear.toolkitQueueOperation={}
- head.action=nil;head.maxTime=1;table.insert(q.queue,1,wear);q.current=wear
  if mode==false then PZSurvivorToolkit.Settings.actionQueue=function()return false end end
  s.f.player.getHumanVisual=function()return{getHairModel=function()return{contains=function()return false end}end}end
  s.f.player.setWornItem=function(_,location,item)s.worn[location]=item end
@@ -902,7 +939,13 @@ local function hostWear(displaced,mode,beforeAdmission)
  assert(freshness.capacityFresh(q),'new fixture has unexplained pre-admission debt')
  assert(not s.policy.matchesNative(wear),'Wear fixture gained a registry/edit authority for its witness')
  local observerOnly=beforeAdmission and beforeAdmission(s,q,incoming,old,wear)
- if observerOnly then PZSurvivorToolkit.ActionQueueLifecycle.started(wear)
+ if menu then
+  assert(not s.policy.evaluateCancel(q,wear,true).allowed and not s.policy.evaluateMove(q,wear,tail,true).allowed,
+   'observed menu Wear gained pending edit authority')
+  q:onCompleted(head)
+  wear=q.current
+  assert(getmetatable(wear)==ISWearClothing and wear.action,'selected Wear failed native admission')
+ elseif observerOnly then PZSurvivorToolkit.ActionQueueLifecycle.started(wear)
  else wear:begin()end -- actual early observer, before fake Java allocation
  local function receipt(status)
   wear.toolkitNativeTransaction,wear.toolkitNativeKind=1,'ISWearClothing'
@@ -911,27 +954,78 @@ local function hostWear(displaced,mode,beforeAdmission)
  end
  return s,q,incoming,old,wear,remove,body,tail,receipt,PZSurvivorToolkit.ActionQueueLifecycle,freshness
 end
-for _,mode in ipairs({false,true})do
+local function settledWear(mode,menu)
  for _,order in ipairs({'done-first','sync-first'})do
-  local s,q,item,old,wear,remove,body,tail,receipt,lifecycle,freshness=hostWear(true,mode)
+  local s,q,item,old,wear,remove,body,tail,receipt,lifecycle,freshness=hostWear(true,mode,nil,menu)
+  local validator=wear.isValid
   receipt('started')
   for _=1,2 do assert(not freshness.capacityFresh(q),'positive Wear has no admission debt')end
   local observed=lifecycle.begin(wear,'perform');if mode then assert(observed)end;wear:perform();lifecycle.finish(wear,'perform',true)
   if mode then assert(lifecycle.flush(q)=='completed')end
-  assert(getmetatable(q.current)==ISWringClothing and s.worn[item.body]==old,'client perform changed worn state or failed normal handoff')
+  local current=q.current
+  assert(getmetatable(current)==ISWringClothing and s.worn[item.body]==old,'client perform changed worn state or failed normal handoff')
   local function physical()assert(wear:complete());s.root.load=5 end -- actual native server effect, transport modeled
   if order=='done-first'then receipt('completed')else physical()end
   for _=1,2 do assert(not freshness.capacityFresh(q),'Wear settled from one channel only: '..order)end
   assert(not s.policy.evaluateMove(q,body,tail,true).allowed,'pending other-slot removal spent stale pre-Wear load')
   if order=='done-first'then physical()else receipt('completed')end
   local fresh,reason=freshness.capacityFresh(q)
-  assert(fresh,'native Wear completion did not retire its exact displacement: '..order..'/'..tostring(reason))
+  assert(fresh,'Wear did not retire its exact displacement: '..order..'/'..tostring(reason))
   assert(freshness.capacityFresh(q),'fresh query consumed the successful Wear proof')
-  if mode then assert(s.policy.evaluateMove(q,body,tail,true).allowed,'known settled Wear left unrelated pending rights poisoned')end
+  assert(wear.isValid==validator,'Wear validation changed while observing')
+  if mode then
+   assert(s.policy.evaluateMove(q,body,tail,true).allowed,'known settled Wear left unrelated pending rights poisoned')
+   assert(PZSurvivorToolkit.ActionQueue.move(q,body,tail,true),'settled Wear left independent work locked: '..order)
+   assert(q.current==current and q.queue[2]==tail and q.queue[3]==remove and q.queue[4]==body,
+    'moving the other garment did not preserve the pending removal/Wring pair')
+  end
  end
 end
--- An empty single slot has no increasing effect. Repeated fresh queries must
--- keep callback ownership without turning its active record into blocking debt.
+for _,mode in ipairs({false,true})do settledWear(mode,false)end
+if NativeCleanUIInventoryContextSource then
+ -- A menu option retains onWearItems, but resolves transferIfNeeded when clicked.
+ -- A replaced helper must not be able to issue the previous selection's validator.
+ do
+  local s,q=wornPrepared(true)
+  local menu=ISInventoryPaneContextMenu
+  local click,transfer=menu.onWearItems,menu.transferIfNeeded
+  local actor,item=s.f.player,s.clothing(ItemBodyLocation.SHIRT)
+  item.IsClothing=function()return true end
+  click({item},actor:getPlayerNum())
+  local first=assert(q.queue[2])
+  local validate=s.operations.wearMenu.validation
+  assert(validate(first)==first.isValid,'original menu action lacked validation')
+  local injected=ISWearClothing:new(actor,item,50)
+  injected.isValid=first.isValid
+  menu.transferIfNeeded=function()ISTimedActionQueue.add(injected);return false end
+  click({item},actor:getPlayerNum())
+  menu.transferIfNeeded=transfer
+  assert(#q.queue==3 and q.queue[3]==injected and not validate(injected),'foreign transfer helper issued a Wear receipt')
+ end
+ for _,change in ipairs({'copied','foreign','stripped','changed-after-begin','helper-replaced'})do
+  local calls=0
+  local s,q,item,old,wear,remove,body,tail,receipt,lifecycle,freshness=hostWear(true,true,function(s,q,incoming,old,action)
+   if change=='copied'then
+    local copy=ISWearClothing:new(s.f.player,incoming,50)
+    for key,value in pairs(action)do copy[key]=value end
+    assert(q.queue[2]==action);q.queue[2]=copy
+   elseif change=='foreign'then action.isValid=function()calls=calls+1;return true end
+   elseif change=='stripped'then action.isValid=nil
+   elseif change=='helper-replaced'then ISInventoryPaneContextMenu.transferIfNeeded=function()calls=calls+1 end end
+  end,true)
+  if change=='changed-after-begin'then wear.isValid=ISWearClothing.isValid end
+  receipt('started')
+  assert(lifecycle.begin(wear,'perform'));wear:perform();lifecycle.finish(wear,'perform',true)
+  assert(lifecycle.flush(q)=='completed');assert(wear:complete());s.root.load=5;receipt('completed')
+  assert(not freshness.capacityFresh(q) and not s.policy.evaluateMove(q,body,tail,true).allowed,
+   'changed menu Wear acquired observation: '..change)
+  assert(calls==0,'capacity observation invoked a foreign validator')
+ end
+ for _,mode in ipairs({false,true})do settledWear(mode,true)end
+ if TestCoverage then TestCoverage('cleanui-wear','passed')end
+elseif TestCoverage then
+ TestCoverage('cleanui-wear','skipped','CleanUI Wear requires --cleanui-inventory-pane or a complete --pack-lock.')
+end
 for _,mode in ipairs({false,true})do
  local s,q,item,old,wear,remove,body,tail,receipt,lifecycle,freshness=hostWear(false,mode)
  receipt('started')

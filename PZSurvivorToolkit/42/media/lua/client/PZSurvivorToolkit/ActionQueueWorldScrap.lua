@@ -66,8 +66,9 @@ local clientTools={
 }
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker = {}
-local WearMenu = require 'PZSurvivorToolkit/ActionQueueWearMenu'
-local wearMenu, matchesInventoryMenu = WearMenu.new(), WearMenu.matchesSource
+local matchesInventoryMenu = require('PZSurvivorToolkit/ActionQueueWearMenu').matchesSource
+local wearMenu = Toolkit.ActionQueueOperations and Toolkit.ActionQueueOperations.wearMenu
+local wearValidation = wearMenu and wearMenu.validation
 local function pack(...) return {n=select('#',...),...} end
 local function enabled(actor)
     local settings = Toolkit.Settings
@@ -111,6 +112,7 @@ local function matchesWorldMenu()
 end
 local inspectCare
 local function install()
+    if not wearMenu then return false end
     if installed then return wearMenu.current() end
     local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
     local restoration=Toolkit.ActionQueueRestoration
@@ -131,7 +133,7 @@ local function install()
         types={'ISWearClothing'},
         matches=function(action)
             local episode=action[memberMarker]
-            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,wearMenu.validation(action))
+            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,wearValidation(action))
         end,
         inspect=function(action)
             return {knownInputs=false,items={[action.item:getID()]=true},targets={[action.character]=true},
@@ -252,8 +254,11 @@ local function native(action,episode,continuingFuel,replacement)
     if episode.mode=='inventoryRepair' and episode.target.binding.floorTarget(action) then
         return action.character==episode.actor and Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding(action)
     end
-    local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
-    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearMenu.validation(action) or nil)
+    if action.character~=episode.actor then return false end
+    if action.Type=='ISWearClothing' then
+        return Toolkit.ActionQueueClothing.matchesWearBinding(action,wearValidation(action))
+    end
+    return Toolkit.ActionQueuePolicy.matchesNative(action)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
 end
 -- Each selected slot has its own native action and (on Host) terminal receipt.
@@ -496,7 +501,6 @@ function Scrap.observeNative(action)
         local ok,redundant=pcall(redundantFuelRelease,action)
         if ok and redundant then action.ignoreAction=true;return end
     end
-    if wearMenu.scope then pcall(wearMenu.qualify,action) end
     if not active then return end
     local ok=pcall(observe,action)
     if not ok and active then active.invalid=true end

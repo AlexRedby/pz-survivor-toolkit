@@ -24,7 +24,10 @@ Events.OnTick.Add(function()
     if not pending.diagnostic or getTimestampMs()-pending.diagnostic>5000 then raw('BASELINE_WAIT',F.diagnose(p,state.ids));pending.diagnostic=getTimestampMs()end;return
    end
    local baseline=state.ids.baseline;for _,row in ipairs(baseline.items)do if row.id==state.ids.oldHatId then row.worn=true end end
-   assert(F.same(current,baseline),'owner native wear changed unrelated seed state')
+   if not F.same(current,baseline)then
+    raw('BASELINE_MISMATCH',{case=state.ids.case,expected=baseline,current=current})
+    error('owner native wear changed unrelated seed state')
+   end
    raw('PREPARED',state.ids);raw('BASELINE_CONFIRMED',{case=state.ids.case,snapshot=current})
    sendServerCommand(p,'WorldScrapTest','Prepared',state.ids);sendServerCommand(p,'WorldScrapTest','BaselineConfirmed',{case=state.ids.case});pending=nil
   else local final=F.verify(state);if not final then return end

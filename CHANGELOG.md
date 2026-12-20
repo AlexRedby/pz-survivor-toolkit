@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.206
+
+- Fixed Host keeping unrelated clothing actions locked after swapping clothes through CleanUI. Toolkit waits for both server confirmation and the matching change in worn items before allowing those queue edits.
+
 ### 0.2.205
 
 - Fixed queue checks keeping completed actions and their items in memory after bulk unloads, attachment changes, repairs and automatic returns.
@@ -2612,6 +2616,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.49
+
+- Updated native queue source checks for the clothing changes in Toolkit 0.2.206.
 
 ### 0.2.48
 

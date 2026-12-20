@@ -1,10 +1,15 @@
 # Toolkit maintenance plan
 
-## CleanUI clothing swaps
+## Queue source checks
 
-- [ ] Reproduce the selected CleanUI wear validator in the `wear-swap` fixture. Verify the exact menu, class callbacks and per-action identity from selection through completion in SP and menu Host.
-- [ ] Check whether a confirmed swap blocks later edits to independent wringing groups on Host. If it does, share the validated producer with clothing observation, keep unconfirmed or foreign actions protected, and verify both ACK orders and welding-mask returns. Keep Wear itself protected.
-- [ ] Recheck the affected source pins, packages and selected-mod cases before delivery.
+- [ ] Extend the existing source checker to the remaining Toolkit Lua dependencies used by queue actions. Reuse approval values from production, include indirect constants and follow all consumers when a shared input changes.
+- [ ] Verify the current sources and changed-input fixtures, including shared item adapters, duplicated consumers and named approvals. Keep the checks read-only and report focused tests without requiring installed game files for local Toolkit checks.
+
+## Neat Crafting placement on Build 42.23
+
+- [ ] Verify the game drop source, first placement packet and selected Neat Crafting return. Requalify only the exact supported compiler input and output and test the new missing-item refusal alongside ordinary drops.
+- [ ] Recheck the Toolkit binding for active placed returns and the current Workshop checks against the physical sources. Exercise the active action in SP and menu Host and fail on unrelated drop providers.
+- [ ] Verify a placed return with the selected pack on menu Host, including the first broadcast, identity and placement after return. Compare both versions and changelog with current main.
 
 ## Build 42.23 compatibility
 

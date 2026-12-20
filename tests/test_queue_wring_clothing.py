@@ -279,7 +279,7 @@ def wear_swap_evidence(kind,mode):
     for index,name in enumerate(('target','displaced')):
         before=()if index==0 else('target',);after=('target',)if index==0 else('target','displaced')
         setup.append(dict(name=name,type='ISWearClothing',producer='native ISWearClothing constructor',item=specs[name]['id'],duration=50,started=True,progress=True,callbacksUntouched=True,startedAt=10+index,events=events(name,'setup-'+name,before,after),settled=observed(snapshot(after),name),fresh=True,ack=ack(index)))
-    swap=dict(name='incoming',type='ISWearClothing',producer='native ISInventoryPaneContextMenu.onWearItems',item=specs['incoming']['id'],duration=50,started=True,progress=True,callbacksUntouched=True,startedAt=20,actionRef='swap-action',events=events('incoming','swap-episode',('target','displaced'),('target','incoming')))
+    swap=dict(name='incoming',type='ISWearClothing',producer='native ISInventoryPaneContextMenu.onWearItems',validator='CleanUI.wearItem',item=specs['incoming']['id'],duration=50,started=True,progress=True,callbacksUntouched=True,startedAt=20,actionRef='swap-action',events=events('incoming','swap-episode',('target','displaced'),('target','incoming')))
     commands=[]
     for index,(name,type_)in enumerate((('front','ISWringClothing'),('target','ISUnequipAction'),('target','ISWringClothing'),('tail','ISWringClothing'))):
         before=('target','incoming')if index<2 else('incoming',);after=('incoming',)if index==1 else before
@@ -408,6 +408,7 @@ class WringClothingEvidenceTests(unittest.TestCase):
             for mode in ('native','toolkit'):
                 with self.subTest(kind=kind,mode=mode):self.assertEqual([],a.check_case(*evidence(kind,mode,'wear-swap')))
         changes=[
+            lambda r:r['wearSwap']['wear'].update(validator='ISWearClothing.isValid'),
             lambda r:r['wearSwap']['permission'].update(fresh=False),
             lambda r:r['wearSwap']['permission'].update(physical=False),
             lambda r:r['wearSwap'].update(capacityFresh=1),

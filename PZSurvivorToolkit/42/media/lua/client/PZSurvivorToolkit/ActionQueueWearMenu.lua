@@ -13,61 +13,95 @@ end
 
 local function pack(...) return {n=select('#',...),...} end
 
--- Keep the scope and receipt marker private to the queue that installed the
--- wrapper. Other consumers of this module cannot issue receipts for it.
+-- The queue and work-gear restoration share one producer. Only a native
+-- enqueue inside the exact menu call may claim its single Wear action.
 function WearMenu.new()
     local Toolkit = PZSurvivorToolkit
-    local firstLine = getFirstLineOfClosure
-    local marker, wear = {}, {}
-    local owner, wrapper, clean, watch
+    local firstLine, filename = getFirstLineOfClosure, getFilenameOfClosure
+    local equal = rawequal
+    local own, origin, assign = Proof.own, Proof.closure, rawset
+    local marker, challenge = {}, {}
+    local owner, wrapper, clean, watch, scope
 
-    function wear.current()
+    local function current()
         return watch~=nil and watch() and owner.wearItem==wrapper
     end
 
-    function wear.qualify(action)
-        local scope=wear.scope
-        if action.Type~='ISWearClothing' or not scope or not clean or not wear.current()
-            or action.character~=scope.actor or action.item~=scope.item
-            or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua','transient') or firstLine(action.isValid)~=3338
-            or not Toolkit.ActionQueueClothing.matchesWearBinding(action,action.isValid) or not watch() then return end
-        -- This receipt grants only observation, never generic Wear editing.
-        action[marker]={action=action,actor=action.character,validator=action.isValid,
-            itemId=action.item:getID(),fullType=action.item:getFullType()}
+    -- The receipt stays on the action. Copying a field cannot retarget it and
+    -- reading it never runs the menu's isValid or keeps an old queue alive.
+    local function receiptFor(action,actor,validator,id,fullType)
+        return function(key)
+            if equal(key,challenge) then return action,actor,validator,id,fullType end
+        end
     end
-
-    function wear.validation(action)
-        local receipt=action[marker]
+    local sample=receiptFor()
+    local function validation(action)
+        local receipt=own(action,marker)
+        if receipt==nil then return end
+        if not current() or getFilenameOfClosure~=filename
+            or not origin(receipt,'ActionQueueWearMenu.lua','transient')
+            or firstLine(receipt)~=firstLine(sample) then return false end
+        local source,actor,validator,id,fullType=receipt(challenge)
         local item=action.item
-        if type(receipt)~='table' or receipt.action~=action or receipt.actor~=action.character or receipt.validator~=action.isValid
-            or not instanceof(item,'InventoryItem') or item:getID()~=receipt.itemId or item:getFullType()~=receipt.fullType then return end
-        return receipt.validator
+        if not equal(source,action) or not equal(actor,action.character) or not equal(validator,action.isValid)
+            or not instanceof(item,'InventoryItem') or item:getID()~=id or item:getFullType()~=fullType then return false end
+        return validator
     end
 
-    function wear.install()
+    local function observe(action)
+        local selection=scope
+        if not selection or selection.claimed or not clean or not current() or action.Type~='ISWearClothing'
+            or not equal(action.character,selection.actor) or not equal(action.item,selection.item) then return end
+        selection.claimed=true
+        local validator=own(action,'isValid')
+        if not origin(validator,'ISInventoryPaneContextMenu.lua','transient') or firstLine(validator)~=3338
+            or not Toolkit.ActionQueueClothing.matchesWearBinding(action,validator) or not current() then return end
+        assign(action,marker,receiptFor(action,selection.actor,validator,selection.item:getID(),selection.item:getFullType()))
+    end
+
+    local function cleanHelpers(menu)
+        for name,line in pairs({transferIfNeeded=2268,cleanUIResetStaleTimedActionRetrigger=4059,cleanUILogTimedActionFix=4053}) do
+            local callback=own(menu,name)
+            if not origin(callback,'ISInventoryPaneContextMenu.lua') or firstLine(callback)~=line then return false end
+        end
+        return true
+    end
+
+    local function install(cleanOnly)
+        if wrapper then return current() end
         local menu=ISInventoryPaneContextMenu
-        local callback=menu and menu.wearItem
-        if not Proof.closure(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
+        local callback=own(menu,'wearItem')
+        local clothing=Toolkit.ActionQueueClothing
+        if not clothing or not origin(clothing.matchesWearBinding,'ActionQueueClothing.lua')
+            or not origin(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
         local line=firstLine(callback)
         local cleanUI=line==3316 and matches(checksums.cleanUI)
-        local vanilla=line==2882 and matches(checksums.vanilla)
-        if not cleanUI and not vanilla then return false end
+        local vanilla=not cleanOnly and line==2882 and matches(checksums.vanilla)
+        if not (cleanUI or vanilla) or cleanUI and not cleanHelpers(menu) then return false end
         owner,clean=menu,cleanUI
         wrapper=function(item,player,...)
-            local previous=wear.scope
-            wear.scope={actor=getSpecificPlayer(player),item=item}
+            if not clean or not current() then return callback(item,player,...) end
+            local previous=scope
+            scope={actor=getSpecificPlayer(player),item=item}
             local results=pack(pcall(callback,item,player,...))
-            wear.scope=previous
+            scope=previous
             if not results[1] then error(results[2],0) end
             return unpack(results,2,results.n)
         end
         menu.wearItem=wrapper
-        watch=Proof.captureBindings({{owner=menu,keys={'wearItem'}},{owner=Toolkit,keys={'ActionQueueClothing'}},
-            {owner=Toolkit.ActionQueueClothing,keys={'matchesWearBinding'}},
-            {owner=_G,keys={'ISInventoryPaneContextMenu','getFirstLineOfClosure'}}})
-        return watch~=nil and watch()
+        watch=Proof.captureBindings({
+            {owner=menu,keys={'wearItem','transferIfNeeded','cleanUIResetStaleTimedActionRetrigger','cleanUILogTimedActionFix'}},
+            {owner=Toolkit,keys={'ActionQueueClothing'}},
+            {owner=clothing,keys={'matchesWearBinding'}},
+            {owner=Proof,keys={'own','closure'}},
+            {owner=_G,keys={'ISInventoryPaneContextMenu','getSpecificPlayer','getFilenameOfClosure','getFirstLineOfClosure'}}})
+        if current() then return true end
+        if own(menu,'wearItem')==wrapper then menu.wearItem=callback end
+        owner,wrapper,watch=nil,nil,nil
+        return false
     end
-    return wear
+
+    return {install=install,current=current,validation=validation},observe
 end
 
 return WearMenu
