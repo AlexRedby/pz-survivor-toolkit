@@ -152,6 +152,7 @@ public final class HostDriveStages {
         actorClient = !server && Files.isRegularFile(cache.resolve("host-animal-trial.txt"));
         animalDepth = zombiePacket = zombieCreation = 0;
         if (actorClient) HostDriveActors.start(cache);
+        HostMapItems.begin(cache, server);
         slotTrial = actorClient ? HostZombieSlots.open(cache) : null;
         if (actorClient && Files.isRegularFile(cache.resolve("host-grid-probe.txt")))
             HostDriveGrid.start(cache);
@@ -361,6 +362,7 @@ public final class HostDriveStages {
         HostDriveLighting.finish();
         HostDriveActors.finish();
         HostDriveGrid.finish();
+        HostMapItems.finish();
         if (slotTrial != null) {
             slotTrial.finish();
             slotTrial = null;
