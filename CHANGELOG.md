@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.183
+
+- Separated borrowed item returns from the checks for consecutive jobs using the same tool. A new regression test verifies that a wrench stays in hand while connecting several sinks and goes back into its original bag once.
+
 ### 0.2.182
 
 - Separated clothing restoration from the world action queue. New tests cover choosing a different helmet after welding, choosing a cap during a haircut and returning a canteen to its original slot after firefighting.

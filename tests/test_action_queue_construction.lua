@@ -214,11 +214,8 @@ for _,client in ipairs({false,true})do
         'disabled personal restoration changed native plumbing or acquired tool cleanup')
 end
 -- With the editor enabled walkAdj is captured by the real approach
--- dispatcher. The second adjacent sink gets no extra equip for a held wrench.
-local function nextSink(client, variant)
-    local f=fixture('plumb',client,{approach=true})
-    for _=1,20 do if f.queue.current==f.body then break end;step(f) end
-    assert(f.queue.current==f.body and f.player.primary==f.tool, 'first sink lost its wrench')
+-- dispatcher. Follow-up sinks get no extra equip for a held wrench.
+local function queueSink(f)
     local sink={}
     for key,value in pairs(f.object)do sink[key]=value end
     sink.data={canBeWaterPiped=true}
@@ -228,8 +225,19 @@ local function nextSink(client, variant)
     local approach,body=rows[before+1],rows[before+2]
     assert(#rows==before+2 and f.env.PZSurvivorToolkit.ActionQueueApproach.isAction(approach)
         and body.Type=='ISPlumbItem' and body.wrench==f.tool, 'stock follow-up did not use the held wrench')
+    return sink,body
+end
+local function nextSink(client, variant)
+    local f=fixture('plumb',client,{approach=true})
+    for _=1,20 do if f.queue.current==f.body then break end;step(f) end
+    assert(f.queue.current==f.body and f.player.primary==f.tool, 'first sink lost its wrench')
+    local sink,body=queueSink(f)
+    local lastSink,lastBody
     local manual
-    if variant=='removed' then
+    if variant=='chain' then
+        lastSink,lastBody=queueSink(f)
+    elseif variant=='removed' then
+        local rows=f.queue.queue
         table.remove(rows);table.remove(rows)
     elseif variant=='blocked' then
         sink:getSquare().canReachTo=function()return false end
@@ -242,20 +250,31 @@ local function nextSink(client, variant)
     f.env.ISInventoryPaneContextMenu.readItem(book,0)
     for _=1,32 do
         if not f.queue.current then break end
-        if f.queue.current==body then
-            assert(body:isValid() and f.player.primary==f.tool, 'earlier cleanup released the next sink wrench')
+        if lastSink and not lastSink.external then
+            assert(f.player.primary==f.tool and f.tool.container==f.inventory and #f.effects==1,
+                'released the borrowed wrench before the final connection')
+        end
+        local current=f.queue.current
+        if current==body or current==lastBody then
+            assert(current:isValid() and f.player.primary==f.tool, 'earlier cleanup released the next sink wrench')
         end
         step(f)
     end
     local expected=variant~='removed' and variant~='blocked'
     assert(f.player.readItem==book and f.player.readCount==1 and not f.queue.current
         and f.object.external and sink.external==expected
-        and f.plumbWrites==(expected and 2 or 1), 'lost or repeated a connection or unrelated action')
+        and (not lastSink or lastSink.external)
+        and f.plumbWrites==(lastSink and 3 or expected and 2 or 1), 'lost or repeated a connection or unrelated action')
     assert(f.tool.container==f.source and f.player.primary==(manual or f.primary) and f.player.secondary==f.secondary,
         'lost the final wrench return or chosen hands')
+    if lastSink then
+        assert(#f.effects==2 and f.effects[1].item==f.tool and f.effects[1].destination==f.inventory
+            and f.effects[2].item==f.tool and f.effects[2].destination==f.source,
+            'the three connections did not share one pickup and one return')
+    end
 end
 for _,client in ipairs({false,true})do
-    for _,variant in ipairs({'ordinary','removed','blocked','manual'})do nextSink(client,variant)end
+    for _,variant in ipairs({'ordinary','chain','removed','blocked','manual'})do nextSink(client,variant)end
 end
 
 local foreign=fixture('plumb',false,{foreign=true});drive(foreign)

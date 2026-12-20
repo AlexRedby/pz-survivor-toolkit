@@ -86,11 +86,17 @@ local function rootItem(episode, saved)
 end
 local hand, revision = Preparation.hand, Preparation.handRevision
 local Grips = require 'PZSurvivorToolkit/ActionQueueToolGrips'
-local laterGripChoice, restoreGrip = Grips.laterChoice, Grips.restore
+local restoreGrip = Grips.restore
 local observeNativeReturn = Preparation.observeNativeReturn
 local Wear = require 'PZSurvivorToolkit/ActionQueueToolWear'
 local captureWear, observeWear = Wear.capture, Wear.observed
 local removeTemporary, restoreSlot = Wear.removeTemporary, Wear.restoreSlot
+local Returns = require 'PZSurvivorToolkit/ActionQueueToolReturns'
+local checksPendingInput = Returns.checksPendingInput
+local Reuse = require 'PZSurvivorToolkit/ActionQueueToolReuse'
+local function bodyOf(action)
+    return rawget(action, bodyMarker)
+end
 local function owned(episode)
     local actor=episode.actor
     return episode.source() and getSpecificPlayer(actor:getPlayerNum())==actor
@@ -187,7 +193,7 @@ local function installWear()
         {owner=_G,keys={'ISInventoryPaneContextMenu','getFirstLineOfClosure'}}})
     return wearWatch~=nil and wearWatch()
 end
-local inspectCare, pendingInput
+local inspectCare
 local function install()
     if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
     local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
@@ -539,6 +545,30 @@ local function gateBody(action,episode,operation,marker,admit)
     action.ignoreAction=true
 end
 
+-- A menu can reuse an already held input without another pickup or equip.
+-- Only the original observed body can name an input outside the usual item
+-- field. This dependency can withhold a return, never authorize an edit.
+local function selectedInput(use,pending,loan)
+    local binding,selected=use.target.binding,use.target.input
+    if not binding or not binding.inputField or pending.Type~=binding.body or not selected
+        or loan and (selected.id~=loan.id or selected.kind~=loan.kind) then return end
+    local item=rawget(pending,binding.inputField)
+    if item and (item==selected.item or isClient()) and instanceof(item,'InventoryItem') and same(item,selected) then
+        return selected
+    end
+end
+local function worldInput(episode,pending,saved,worldParent)
+    if Preparation.referencesItem(pending.item,saved) then return true end
+    local use=type(pending)=='table' and bodyOf(pending)
+    if use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
+        and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,saved) then return true end
+    return episode.keepItem and episode.keepItem(pending,episode.target,saved,worldParent)
+end
+
+local function pendingInput(episode,saved,worldParent)
+    return Preparation.pendingInput(episode,worldInput,saved,worldParent)
+end
+
 local function observe(action)
     local episode=active
     if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
@@ -699,7 +729,7 @@ local function observe(action)
         end
         local saved=ref(item)
         local canReturn
-        if episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid then
+        if checksPendingInput(episode) then
             canReturn=function() return not pendingInput(episode,saved,worldParent) end
         end
         local handle=settlement.observePickup(action,source,episode.root,function(value)
@@ -873,27 +903,10 @@ local function ownedChild(episode,parent,action,guard,capture,observed,delay)
     if effect and not delay then ISTimedActionQueue.add(action) end
     return effect
 end
-local function equipmentReturn(episode,member,parent,action,guard,capture,observed)
-    local settlement,ops=Toolkit.ActionQueueSettlement,Toolkit.ActionQueueOperations
-    local effect=ownedChild(episode,parent,action,guard,capture,observed,true)
-    if not effect then return end
-    local loan
-    for _,candidate in ipairs(episode.loans) do
-        if candidate.item.id==member.item.id and not candidate.returnPlanned then loan=candidate;break end
-    end
-    if not loan then ISTimedActionQueue.add(action);return effect end
-    local continuation
-    continuation=command(episode,function()
-        if live(episode) and cleanupAllowed(episode) and settlement.earned(effect) then loan.returnReady=true end
-    end)
-    ops.adopt(continuation,parent.toolkitQueueOperation)
-    if not settlement.inheritCleanup(continuation,parent)
-        or not settlement.requireBorrowedReturnSuccess(loan.handle,{effect},continuation) then return end
-    loan.returnPlanned=true
-    ISTimedActionQueue.add(action)
-    ISTimedActionQueue.add(continuation)
-    return effect
-end
+local returns = Returns.new({
+    live=live, native=native, command=command, cleanupAllowed=cleanupAllowed,
+    ownedChild=ownedChild, pendingInput=pendingInput, groundReturnTicket=groundReturnTicket,
+})
 -- Keep all follow-up commands under the same cleanup owner. Only the
 -- original episode can authorize a child or pay a borrowed return.
 local function followCleanup(episode, parent, step)
@@ -903,7 +916,7 @@ local function followCleanup(episode, parent, step)
     if Toolkit.ActionQueueSettlement.inheritCleanup(child, parent) then ISTimedActionQueue.add(child) end
 end
 local equipmentCleanup = {
-    live=live, native=native, follow=followCleanup, ownedChild=ownedChild, equipmentReturn=equipmentReturn,
+    live=live, native=native, follow=followCleanup, ownedChild=ownedChild, equipmentReturn=returns.equipment,
 }
 
 local function restoreMember(episode, member, parent)
@@ -921,30 +934,6 @@ local function restoreMember(episode, member, parent)
         removeTemporary(episode, member, parent, item, equipmentCleanup)
     end
 end
--- A menu can reuse an already held input without another pickup or equip.
--- Only the original observed body can name an input outside the usual item
--- field. This dependency can withhold a return, never authorize an edit.
-local function selectedInput(use,pending,loan)
-    local binding,selected=use.target.binding,use.target.input
-    if not binding or not binding.inputField or pending.Type~=binding.body or not selected
-        or loan and (selected.id~=loan.id or selected.kind~=loan.kind) then return end
-    local item=rawget(pending,binding.inputField)
-    if item and (item==selected.item or isClient()) and instanceof(item,'InventoryItem') and same(item,selected) then
-        return selected
-    end
-end
-local function worldInput(episode,pending,saved,worldParent)
-    if Preparation.referencesItem(pending.item,saved) then return true end
-    local use=type(pending)=='table' and rawget(pending,bodyMarker)
-    if use and use.body==pending and use.queue==episode.queue and use.actor==episode.actor
-        and pending.character==episode.actor and not use.invalid and not use.stopped and selectedInput(use,pending,saved) then return true end
-    return episode.keepItem and episode.keepItem(pending,episode.target,saved,worldParent)
-end
-
-pendingInput=function(episode,saved,worldParent)
-    return Preparation.pendingInput(episode,worldInput,saved,worldParent)
-end
-
 -- The stock world menus block animal movement before queuing the approach.
 -- Empty native forceCancel cannot release that effect. Neither the approach
 -- nor the body proves exclusive ownership of the animal's movement flag.
@@ -973,86 +962,15 @@ inspectCare=function(action)
     return facts
 end
 
-local function canReturnLoan(episode,loan)
-    if loan.nativeReturn then return false end
-    if loan.worldParent and (loan.worldParent:getSquare()~=loan.worldSquare
-        or episode.target.binding.worldSource(loan.source,episode.actor)~=loan.worldParent) then return false end
-    if (episode.mode=='engineRebuild' or episode.clientTool and episode.clientTool.paid)
-        and pendingInput(episode,loan.item,loan.worldParent) then return false end
-    if loan.keepFor and same(laterGripChoice(episode,loan.keepFor,native),loan.item) then return false end
-    local item=rootItem(episode,loan.item)
-    -- A same-ID Host hand proxy still owns the item even if isEquipped
-    -- compared against the canonical root member cannot see that grip.
-    if (episode.clientTool and episode.clientTool.workTool or episode.mode=='firearm' or episode.mode=='vehiclePart') and isClient()
-        and (same(hand(episode.actor,true),loan.item) or same(hand(episode.actor,false),loan.item)) then return false end
-    local checkRoom=episode.deviceFuelBatch or loan.worldParent and episode.clientTool and episode.clientTool.checkStorageRoom
-    if item and checkRoom and not loan.source:hasRoomFor(episode.actor,item) then return false end
-    return item==nil or not episode.actor:isEquipped(item)
-end
--- The first paid operation still owns the return. A subsequent body with
--- no pickup or equip can delay it, never earn it. The producer must prove
--- the specific input and approach again when the queue advances.
-local sharedReturn={}
-local function holdTool(episode,parent,resume,previous)
-    local queue=episode.queue
-    local path,body=queue.queue[2],queue.queue[3]
-    if not path or not parent._isAddingActions or parent._numAddedActions~=0
-        or #episode.equipment~=1 or #episode.loans~=1 then return end
-    if rawget(path,bodyMarker) then body,path=path,nil end
-    local use=body and rawget(body,bodyMarker)
-    if not use or use==previous or use.reuses~=episode.reuses or use.mode~=episode.mode
-        or use.body~=body or use.queue~=queue or use.actor~=episode.actor or use.target.path~=path
-        or #use.handles~=0 or use.trailingClose then return end
-    -- A second dose has its own debit and Host receipt. If the waiting
-    -- use disappeared before it ran, the original loan is still due.
-    local payment=episode
-    if use.target.binding.consumable then
-        local prior=previous and successful(previous) and previous or episode
-        use.target.previousPayment=prior.paidSnapshot
-        payment=use
-    end
-    local cleanup
-    cleanup=command(payment,function()
-        -- A stalled allocated row can advance without entering perform.
-        if payment==use and (use.body.action or use.paidSnapshot or use.receipt or use.performEntered)
-            and not successful(use) then return end
-        resume(episode,cleanup,use)
-    end)
-    Toolkit.ActionQueueOperations.adopt(cleanup,parent.toolkitQueueOperation)
-    if not Toolkit.ActionQueueSettlement.inheritCleanup(cleanup,parent) then return end
-    cleanup[sharedReturn]={parent=parent,cleanup=cleanup,episode=episode,use=use,generation=queue.toolkitOperationGeneration}
-    ISTimedActionQueue.add(cleanup)
-    return queue.queue[2]==cleanup
+local holdTool, reusesTool = Reuse.new({
+    bodyOf=bodyOf, successful=successful, live=live, native=native, command=command,
+})
+
+-- SharedTool authenticates this entry point before moving a queued return.
+function Scrap.reusesTool(queue, parent, cleanup, first, second)
+    return reusesTool(queue, parent, cleanup, first, second)
 end
 
-function Scrap.reusesTool(queue,parent,cleanup,first,second)
-    local link=rawget(cleanup,sharedReturn)
-    if not link or link.parent~=parent or link.cleanup~=cleanup then return end
-    local episode,use=link.episode,link.use
-    local path,body=use.target.path,use.body
-    if path and (path~=first or body~=second) or not path and body~=first then return end
-    local owner,token=episode.token,use.token
-    if not owner or not token or token==owner or queue~=episode.queue
-        or use.invalid or use.stopped or not successful(episode) or not live(episode) or not live(use) then return end
-    local grip,loan=episode.equipment[1],episode.loans[1]
-    local settlement=Toolkit.ActionQueueSettlement
-    if grip.kind~='ISEquipWeaponAction' or grip.twoHands or not settlement.earned(grip.handle)
-        or not settlement.earned(loan.handle) or body.Type~=use.target.binding.body or not native(body,use) then return end
-    -- A manual choice queued after this use still runs in its original
-    -- place. Let restoreMember honor it when the tool is finally released.
-    local stamp=revision(episode.actor,grip.primary,grip.shared)
-    if stamp==nil or stamp~=grip.revision and not laterGripChoice(episode,grip,native) then return end
-    local item=rootItem(episode,grip.item)
-    return item and Preparation.matches(item,loan.item) and use.reuses(body,use.target,path,item,grip.primary)
-        and hand(episode.actor,grip.primary)==item and item:getContainer()==episode.root
-        and ISTimedActionQueue.queues[episode.actor]==queue and episode.actor:getInventory()==episode.root
-        and queue.toolkitOperationGeneration==link.generation and not token.toolkitCancelled and not owner.toolkitCancelled
-        and parent.toolkitQueueOperation==owner and cleanup.toolkitQueueOperation==owner
-        and (not path or path.toolkitQueueOperation==token and not path.action and not path.started)
-        and body.toolkitQueueOperation==token and not body.action and not body.started
-        and not cleanup.action and not cleanup.started and Toolkit.ActionQueueOperations.isCommand(cleanup)
-        and body
-end
 local function restore(episode,parent,previous)
     if not live(episode) or not cleanupAllowed(episode) then return end
     if episode.reuses and holdTool(episode,parent,restore,previous) then return end
@@ -1062,28 +980,8 @@ local function restore(episode,parent,previous)
     -- Each expansion runs after the previous native cleanup finished.
     local cursor=#episode.equipment
     local function step(owner)
-        if cursor<1 then
-            if live(episode) then
-                local floorLoan=episode.floorLoan
-                if floorLoan and settlement.earned(floorLoan.handle) and canReturnLoan(episode,floorLoan) then
-                    local placement=episode.target.binding.floorReturn(episode.actor,floorLoan.ticket,floorLoan.action)
-                    if placement then
-                        ops.adopt(placement,owner.toolkitQueueOperation)
-                        ISTimedActionQueue.add(placement)
-                    end
-                end
-                local ready={}
-                for _,loan in ipairs(episode.loans) do
-                    if loan.returnReady and canReturnLoan(episode,loan) then ready[#ready+1]=loan.handle end
-                end
-                if #ready>1 then settlement.enqueueEarnedBorrowedReturns(ready)
-                elseif #ready==1 then settlement.enqueueBorrowedReturn(ready[1]) end
-                for _,loan in ipairs(episode.loans) do
-                    local ticket=episode.mode=='ground' and groundReturnTicket(episode,loan)
-                    if ticket then settlement.enqueueGroundSackReturn(loan.handle,ticket)
-                    elseif not loan.returnPlanned and canReturnLoan(episode,loan) then settlement.enqueueBorrowedReturn(loan.handle) end
-                end
-            end
+        if cursor < 1 then
+            if live(episode) then returns.enqueue(episode, owner, settlement, ops) end
             return
         end
         local member=episode.equipment[cursor];cursor=cursor-1
@@ -1113,13 +1011,9 @@ local function handOff(episode,parent)
         if row.toolkitQueueOperation~=episode.token or not use.seen[row] then return false end
         if row==use.body then
             if list[index+1]~=use.cleanup then return false end
-            -- Pass the actual gun and grip. Extra inputs still settle at
-            -- the operation that took them, with the native amounts left.
             table.insert(use.equipment,1,grip)
             if loan then table.insert(use.loans,1,loan) end
-            for _,input in ipairs(episode.loans) do
-                if input~=loan and canReturnLoan(episode,input) then settlement.enqueueBorrowedReturn(input.handle) end
-            end
+            returns.enqueueExcept(episode, loan, settlement)
             return true
         end
     end
