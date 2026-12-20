@@ -44,9 +44,9 @@ NATIVE_CRC = {
     'media/lua/shared/TimedActions/ISReloadWeaponAction.lua': 3133778432,
     'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua': INVENTORY_MENU_CRC,
 }
-# Current CleanUI keeps equip/unload/transfer helpers unchanged. Its new
-# per-action wear guard is outside this direct-constructor equipment bank.
-SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 263037846),
+# CleanUI 42.23 adds a separate chamber-round action. The reviewed equip,
+# transfer and magazine unload helpers keep their 42.22 bodies.
+SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1623304680),
                 'WildernessProgressionArcheryNexusCompanion': ('WPANC_BowReload.lua', 1505744173)}
 LEGACY_UNLOAD_CRC = {'P4TidyUpMeister': ('P4TidyUpMeister.lua', 945150908)}
 
