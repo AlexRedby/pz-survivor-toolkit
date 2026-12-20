@@ -23,6 +23,7 @@ public final class HostDriveGrid {
 
     static void start(Path cache) {
         file = cache.resolve("grid.csv");
+        HostDriveCosts.begin(cache);
         start = new long[CAP];
         wall = new long[CAP];
         callbackTime = new long[CAP * WIDTH];
@@ -90,7 +91,10 @@ public final class HostDriveGrid {
     }
 
     public static int mainLoad() {
-        return admission && Thread.currentThread() == owner ? HostDriveStages.enter(38, null, 0) : 0;
+        if (!admission || Thread.currentThread() != owner) return 0;
+        int token = HostDriveStages.enter(38, null, 0);
+        HostDriveCosts.openLoad(token);
+        return token;
     }
 
     @Patch(className="zombie.iso.IsoChunk", methodName="loadInMainThread", strictMatch=true)
@@ -100,6 +104,7 @@ public final class HostDriveGrid {
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("gridLoad") int token) {
             HostDriveStages.finishMeasured(token);
+            HostDriveCosts.closeLoad(token);
         }
     }
 
@@ -107,6 +112,7 @@ public final class HostDriveGrid {
         if (owner == null) return;
         if (Thread.currentThread() != owner || errors != 0 || current != 0 || running != 0 || admission
                 || next == 0 || count == 0) throw new IllegalStateException("Incomplete Host grid probe " + errors);
+        HostDriveCosts.finish();
         owner = null;
         try (var out = Files.newBufferedWriter(file)) {
             out.write("start_ns,wall_ns,x,y,z,objects,mask");

@@ -542,6 +542,69 @@ class MapItemEvidence(unittest.TestCase):
             self.check(self.client, self.server)
 
 
+class HostCostEvidence(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.root = Path(cache.name)
+        self.stages = self.root / 'host-stages-client.csv'
+        self.rebuilds = self.root / 'host-rebuilds.csv'
+        self.timings = ('stage,start_ns,end_ns,cpu_ns\n'
+                        'chunk_main_load,10,110,90\nchunk_main_load,120,220,90\nchunk_main_load,230,330,90\n'
+                        'zombie_packet,350,490,120\nzombie_fresh,355,385,30\n'
+                        'zombie_key_attempt,390,480,80\nzombie_key_check,400,470,60\n'
+                        'zombie_nearest_building,405,455,40\n')
+        self.stages.write_text(self.timings)
+        self.rows = 'load,mode,scope,edges,calls,repeats,dirty_repeats,changed,dirty_after,first_ns,repeat_ns,clock_ns\n'
+        for i in range(3):
+            for scope in ('other', 'collision', 'path', 'vision'):
+                stats = '0,0,0,0,0,0,0,0,0'
+                if i and scope != 'other':
+                    stats = '4,2,1,1,0,2,' + ('6,8,2' if i == 2 else '0,0,0')
+                self.rows += f'{i},{i},{scope},{stats}\n'
+        self.rebuilds.write_text(self.rows)
+
+    def verify(self, receipt='[HOST_DRIVE] COSTS loads=3\n', server=''):
+        return adapter.host_costs.verify(self.root, {'cost_probe': True}, receipt, server)
+
+    def test_scopes_and_nested_key_cpu(self):
+        result = self.verify()
+        self.assertEqual((result['timed'], result['reference'], result['counted']), (1, 1, 1))
+        self.assertEqual(result['timed_scopes']['path']['repeat_ns'], 8)
+        self.assertEqual(result['counted_scopes']['path']['repeats'], 1)
+        self.assertEqual(result['key_cpu_ns']['zombie_key_attempt'], 80)
+        self.assertEqual(result['key_cpu_ns']['zombie_nearest_building'], 40)
+        with self.assertRaises(ValueError):
+            self.verify(server='[HOST_DRIVE] COSTS loads=3\n')
+        with self.assertRaises(ValueError):
+            adapter.host_costs.verify(self.root, {}, '', '')
+
+    def test_reject_ambiguous_scopes_and_corrupt_controls(self):
+        for rows in (self.rows.replace(',path,', ',vision,'), self.rows.replace('4,2,1', '4,1,2'),
+                     self.rows.replace('6,8,2', '6,85,2'), self.rows.replace('1,1,path', '1,2,path'),
+                     self.rows.replace('0,0,0,0,0,0,0,0,0', '1,0,0,0,0,0,0,0,0', 1),
+                     self.rows.replace('1,1,path,4,2,1,1,0,2', '1,1,path,0,0,0,0,0,0'),
+                     self.rows.rsplit(',', 1)[0]):
+            self.rebuilds.write_text(rows)
+            with self.assertRaises(ValueError):
+                self.verify()
+
+    def test_reject_key_search_from_closed_parent(self):
+        # The timestamps fit the old check, but a new packet has begun.
+        before, search = self.timings.split('zombie_nearest_building')
+        self.stages.write_text(before + 'zombie_packet,500,600,80\n' + 'zombie_nearest_building' + search)
+        with self.assertRaisesRegex(ValueError, 'outside zombie_key_check'):
+            self.verify()
+
+    def test_reject_overlapping_zombie_factory_and_key_costs(self):
+        for text in (self.timings.replace('390,480', '380,480'), self.timings.replace('405,455', '405,475'),
+                     self.timings.replace('405,455,40', '405,455,61'),
+                     self.timings.replace('zombie_key_attempt', 'unrelated')):
+            self.stages.write_text(text)
+            with self.assertRaises(ValueError):
+                self.verify()
+
+
 class GridEvidence(unittest.TestCase):
     def setUp(self):
         cache = tempfile.TemporaryDirectory()
@@ -659,6 +722,11 @@ class ActorEvidence(unittest.TestCase):
         for mode in ('native', 'reserve'):
             adapter.validate(dict(selection, options={**self.options, 'zombie_slot_trial': mode}))
         adapter.validate(dict(selection, options={**self.options, 'map_item_probe': True}))
+        adapter.validate(dict(selection, options={**self.options, 'cost_probe': True, 'grid_probe': True}))
+        for opts in ({'cost_probe': True}, {'cost_probe': 1, 'grid_probe': True},
+                     {'cost_probe': True, 'grid_probe': True, 'world_template': None}):
+            with self.assertRaises(ValueError):
+                adapter.validate(dict(selection, options={**self.options, **opts}))
         with self.assertRaises(ValueError):
             adapter.validate(dict(selection, options={'mp_host': True, 'map_item_probe': True}))
         self.options = {'mp_host':True}
