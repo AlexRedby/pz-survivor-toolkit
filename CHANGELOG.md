@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.185
+
+- Fixed a queue reset when a reachable shelf moves before a generator fuel pickup. With the queue editor and automatic restoration enabled, a confirmed single-can pickup now leaves the can in inventory and skips the invalid refueling steps. Independent reading queued behind them continues if the books are already in the main inventory.
+
 ### 0.2.184
 
 - Moved borrowed item pickup tracking out of the world action queue. Pickup and return now share the same check for the original container and its location. New generator tests cover moving a shelf before and after the player picks up a fuel can.

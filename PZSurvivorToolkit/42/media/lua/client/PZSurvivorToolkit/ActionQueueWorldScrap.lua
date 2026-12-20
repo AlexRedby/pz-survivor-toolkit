@@ -569,7 +569,14 @@ local function pendingInput(episode,saved,worldParent)
     return Preparation.pendingInput(episode,worldInput,saved,worldParent)
 end
 
-local observePickup = Pickups.bind({live=live, native=native, pendingInput=pendingInput})
+local function ownsFuelCleanup(episode, equip, body, cleanup)
+    local seal = rawget(cleanup, commandMarker)
+    return rawget(equip, memberMarker) == episode and bodyOf(body) == episode
+        and type(seal) == 'function' and seal(cleanup) and Toolkit.ActionQueueOperations.isCommand(cleanup)
+end
+local observePickup = Pickups.bind({
+    live=live, native=native, pendingInput=pendingInput, ownsCleanup=ownsFuelCleanup,
+})
 
 local function observe(action)
     local episode=active

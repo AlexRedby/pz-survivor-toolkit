@@ -3330,6 +3330,41 @@ function Policy.editUnchanged(queue, snapshot)
     return nativePlan.check(snapshot)
 end
 
+-- The pickup and its still-waiting equip, fuel and cleanup rows are
+-- authenticated by the producer and Settlement. Only preserve independent
+-- native reading already in the root. Never infer safety from a new token.
+function Policy.displacedFuelCancel(queue, pickup)
+    if not queue or #queue.queue < 5 or #queue.queue > MAX_RETURN_EXECUTION_MEMBERS
+        or not spatialEdits.lookup(queue, pickup) or not nativePendingCancelHasNoEffects()
+        or not targetCheckersUnchanged() then return false end
+    local snapshot = editSnapshot(queue)
+    local actor, token = queue.character, pickup.toolkitQueueOperation
+    if not snapshot or not token or token.toolkitCancelled or Operations.isContinuationPending(token)
+        or queue.toolkitCancel or queue.toolkitGroupCancel or queue.toolkitResume or queue.toolkitOutcomeWait
+        or queue.toolkitStopIntent or actor:isPlayerMoving() or actor:pressedMovement(false) then return false end
+    local root = actor:getInventory()
+    for i = 2, #queue.queue do
+        local row = queue.queue[i]
+        local owner = row.toolkitQueueOperation
+        if row.character ~= actor or row.action or row.started or row._isAddingActions
+            or row.forceCancel ~= nativeForceCancel or not callbacksSafe(row)
+            or type(owner) ~= "table" or owner.toolkitCancelled then return false end
+        if i <= 4 then
+            if owner ~= token or i < 4 and not Policy.matchesNative(row) then return false end
+        else
+            if owner == token or owner.toolkitStarted or Operations.isContinuationPending(owner)
+                or row.Type ~= "ISReadABook" or not Policy.matchesNative(row) then return false end
+            local facts, source = inspect(row)
+            local book = row.item
+            if source ~= "native.ISReadABook" or not facts or facts.knownInputs == false or facts.unknownOutputs
+                or not book or book:getContainer() ~= root
+                or book:getID() == pickup.item:getID() or root:getItemById(book:getID()) ~= book then return false end
+        end
+    end
+    -- The caller checks this snapshot after the producer revalidates its own rows.
+    return nativeForceCancel, snapshot
+end
+
 -- A structural plan only: the caller must prove an exact rejected native
 -- singleton pickup and that its private owner has no earlier effects/cleanup.
 -- A token groups a producer; it is never evidence that every child depends on

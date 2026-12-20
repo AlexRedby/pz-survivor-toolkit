@@ -1480,7 +1480,7 @@ pollPickups = function(scope)
         if proof and not proof.invalid then
             for _, member in ipairs(proof.members) do
                 local candidate = member.borrowed
-                if candidate and candidate.phase == "prepare" and not candidate.ambiguous and member.completed then
+                if candidate and candidate.phase == "prepare" and not candidate.ambiguous and not candidate.withdrawn and member.completed then
                     local attempt = proof.attempts[member.attempt]
                     candidate.phase, candidate.attempt = "active", attempt.ordinal
                     if candidate.step then candidate.step.state = "earned" end
@@ -2134,8 +2134,26 @@ function Settlement.observePickup(action, source, destination, guard, canReturn,
         guard = function(row)
             -- Container checks can reenter and change a producer binding
             -- even when both endpoints still point at the same containers.
-            return bound(row) and guard(row) == true
-                and Toolkit.ActionQueuePolicy == policy and policy.isOrdinaryTransfer == ordinary
+            if not bound(row) then return false end
+            -- A failed guard normally rejects observation. Its optional
+            -- second result seals a group to withdraw after physical success.
+            local valid, withdraw = guard(row)
+            if valid ~= true then
+                -- Only this producer can request physical observation without
+                -- a loan. Do not retain per-action closures in SourceProof.
+                if type(withdraw) ~= "function" or type(getFilenameOfClosure) ~= "function" then return false end
+                local step = preparationStep(row)
+                local watch = step and step.preparation
+                if not watch or not watch.started or not step.borrowing then return false end
+                if not watch.withdraw then
+                    local path = getFilenameOfClosure(guard)
+                    if row.action or type(path) ~= "string" or path:match("([^/\\]+)$") ~= "ActionQueueToolPickups.lua"
+                        or getFilenameOfClosure(withdraw) ~= path then return false end
+                    watch.withdraw = withdraw
+                    step.borrowing.candidate.withdrawn = true
+                elseif watch.withdraw ~= withdraw then return false end
+            end
+            return Toolkit.ActionQueuePolicy == policy and policy.isOrdinaryTransfer == ordinary
                 and ordinary(row) and (not bindingsLive or bindingsLive() == true) and bound(row)
         end,
         capture = function() return {source=source} end,
@@ -2231,12 +2249,61 @@ local function plannedReturn(action)
     return step and step.returning
 end
 
+-- A shelf that moved before pickup invalidates the generator operation.
+-- Wait for the same native transfer to finish. A physical acquisition alone
+-- never establishes an attempt, a borrowing or permission to replay work.
+function Cleanup.withdrawFuel(queue, step)
+    local record, watch, binding = step.operation, step.preparation, step.borrowing
+    local action, token = step.action, record.token
+    local candidate = binding and binding.candidate
+    local proof = candidate and candidate.proof
+    if watch.failed or not watch.finished or not proof or proof.action ~= action or proof.stopped
+        or proof.direction ~= "pickup" or proof.token ~= token or proof.scope ~= binding.scope
+        or not candidate.withdrawn or candidate.ambiguous or candidate.phase ~= "prepare"
+        or #proof.members ~= 1 or proof.members[1] ~= candidate.member or #proof.attempts ~= 1
+        or #record.borrowings ~= 1 or record.settlement or record.queue ~= queue or cancellations[queue]
+        or not operationLive(record) or not Toolkit.Settings.actionQueue() then return "failed" end
+    local state = Settlement.returnState(proof.obligation)
+    if state == "waiting" then return state end
+    if state ~= "completed" or not candidate.member.completed
+        or action.character:getCharacterActions():contains(proof.native) then return "failed" end
+    local policy = Toolkit.ActionQueuePolicy
+    local check = policy.displacedFuelCancel
+    if not executionProof.closure(check, "ActionQueuePolicy.lua") or watch.withdraw() ~= true then return "failed" end
+    local cancel, snapshot = check(queue, action)
+    if not cancel or not operationLive(record) or watch.withdraw() ~= true or not policy.editUnchanged(queue, snapshot)
+        or policy ~= Toolkit.ActionQueuePolicy or policy.displacedFuelCancel ~= check or cancel ~= ISBaseTimedAction.forceCancel then
+        return "failed"
+    end
+    local list = queue.queue
+    if record.settlement or queue.current ~= action or list[1] ~= action or action.action ~= proof.native
+        or action.toolkitQueueOperation ~= token or token.toolkitCancelled then return "failed" end
+    for i = 2, 4 do
+        local row = list[i]
+        local pending = record.actions[row]
+        if not pending or pending.started or pending.state ~= "pending" or pending.receipt
+            or row.action or row.started or row.toolkitQueueOperation ~= token or row.forceCancel ~= cancel then return "failed" end
+    end
+    -- Drop the verified unstarted group before the normal native advance.
+    -- No queue reset, new pickup, or substitute tail actions.
+    candidate.phase, record.settlement = "waived", true
+    for i = 4, 2, -1 do cancel(table.remove(list, i)) end
+    return "ready"
+end
+
 function Settlement.completionState(queue, action)
     if optionalCompletionState then
         local state=optionalCompletionState(queue,action)
         if state~="ready" then return state end
     end
     local step = preparationStep(action)
+    if step and step.preparation.withdraw then
+        if step.preparation.resolving then return "waiting" end
+        step.preparation.resolving = true
+        local ok, state = pcall(Cleanup.withdrawFuel, queue, step)
+        step.preparation.resolving = nil
+        return ok and state or "failed"
+    end
     if step then
         local state = preparationState(step)
         if state == "failed" then

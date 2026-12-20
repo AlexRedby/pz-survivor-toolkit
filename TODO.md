@@ -13,7 +13,6 @@ Keep one owner for shared queue code and automatic restoration. Use the [existin
 
 # Next queue deliveries
 
-- [ ] Trace the lost independent reader when the generator fuel shelf moves before pickup begins in `test_action_queue_generator_fuel_restoration.lua`. With the queue editor on, compare automatic restoration on/off in SP and Host. Identify which step clears the queue and distinguish a failed preparation from a full native reset before changing cancellation behavior. Keep the stale source ineligible for return and never replay cleared work.
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one non-depleting donor. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.
 

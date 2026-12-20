@@ -209,10 +209,14 @@ local function moveShelf(f)
     return function()current=original end
 end
 
-local function checkMovedSource(client)
+local function beginMovedSource(client)
     -- Move before the queue begins the pickup. At waitToStart the lifecycle
     -- observer has already checked the shelf against the menu selection.
     local moved=fixture({client=client,world=true})
+    local book=moved.book(2511,moved.inventory)
+    moved.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local reader=moved.queue.queue[#moved.queue.queue]
+    assert(reader.Type=='ISReadABook' and reader.item==book)
     local pickup
     for _,action in ipairs(moved.queue.queue)do
         if action.Type=='ISInventoryTransferAction' and action.item==moved.can
@@ -232,9 +236,48 @@ local function checkMovedSource(client)
     assert(not pickup:waitToStart())
     moved.start(pickup)
     restoreShelf()
+    return moved,pickup,reader,book
+end
+
+local function checkPickupReset(client)
+    local f,pickup,reader=beginMovedSource(client)
+    local q=f.queue
+    q:resetQueue()
+    local book=f.book(2512,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local current=q.current
+    assert(current and current.item==book and current~=reader)
+    -- The in-flight Host transfer can still arrive. The old completion
+    -- must not restart its reader or advance the replacement queue.
+    if client then f.deliver(pickup)end
+    f.remove(pickup)
+    q:onCompleted(pickup)
+    q:tick()
+    assert(q.current==current and #q.queue==1 and not reader.action and not f.player.readItem)
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1 and not f.fuelWrites
+        and #f.effects==(client and 1 or 0),'late pickup completion disturbed the replacement queue')
+end
+
+local function checkChangedFuelGroup(client)
+    local f,pickup,reader=beginMovedSource(client)
+    local body=f.queue.queue[3]
+    assert(body.Type=='ISAddFuel')
+    body.onCompleteFunc=function()error('unexpected fuel callback')end
+    if client then f.deliver(pickup)end
+    f.dispatch(pickup,'perform')
+    assert(not reader.action and not f.queue.current and not body.action and not f.fuelWrites,
+        'changed fuel group was treated as safe to discard')
+end
+
+local function checkMovedSource(client)
+    local moved,pickup,reader,book=beginMovedSource(client)
     if client then moved.deliver(pickup)end
     moved.dispatch(pickup,'perform')
+    assert(moved.queue.current==reader and reader.action and moved.player.primary==moved.primary,
+        'moved source discarded the original reader or equipped the can')
     drive(moved)
+    assert(moved.player.readItem==book and moved.player.readCount==1,'lost or replayed independent reading')
     assert(moved.can.container==moved.inventory and #moved.effects==1,'stale pickup earned a return')
     assert(moved.object.fuel==20 and not moved.fuelWrites and moved.fluid.amount==10,
         'stale pickup authorized the dependent fuel action')
@@ -242,8 +285,8 @@ local function checkMovedSource(client)
     -- An already earned pickup may pay for the fuel. Only its return to the
     -- moved shelf is withheld, leaving the following reader independent.
     local late=fixture({client=client,world=true})
-    local book=late.book(2511,late.inventory)
-    late.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local nextBook=late.book(2511,late.inventory)
+    late.env.ISInventoryPaneContextMenu.readItem(nextBook,0)
     drive(late,true)
     assert(late.queue.current.Type=='ISAddFuel' and late.player.primary==late.can)
     moveShelf(late)
@@ -252,7 +295,7 @@ local function checkMovedSource(client)
         'moving the shelf after pickup changed the fuel payment')
     assert(late.can.container==late.inventory and #late.effects==1 and late.player.primary==late.primary,
         'returned the can to a moved shelf or lost the original grip')
-    assert(late.player.readItem==book and late.player.readCount==1,'shelf movement disrupted independent reading')
+    assert(late.player.readItem==nextBook and late.player.readCount==1,'shelf movement disrupted independent reading')
 end
 
 local function payPumpDose(f,can)
@@ -375,6 +418,8 @@ for _,client in ipairs({false,true})do
         'direct world-container can lost its shared source return')
 
     checkMovedSource(client)
+    checkPickupReset(client)
+    checkChangedFuelGroup(client)
 
     for _,editor in ipairs({false,true})do
         local multiple=fixture({client=client,editor=editor,multiple=true})
