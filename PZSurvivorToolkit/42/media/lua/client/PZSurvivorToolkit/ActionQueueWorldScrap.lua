@@ -4,7 +4,6 @@ local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Ground = require 'PZSurvivorToolkit/ActionQueueShovelGround'
 local installGround, groundSelection = Ground.install, Ground.selection
-local groundPreparation, matchesGroundBody = Ground.preparation, Ground.matchesBody
 local selectGroundTool, admitGround = Ground.selectHeldTool, Ground.admit
 local observeGroundInputs, groundEffectVisible = Ground.observeInputs, Ground.effectVisible
 local groundPending, groundOutputGrips, groundReturnTicket = Ground.pending, Ground.outputGrips, Ground.returnTicket
@@ -12,16 +11,34 @@ local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
 local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
 local VehicleFuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
 local bindFuelMenu, bindFuelContinuation = VehicleFuel.bindMenu, VehicleFuel.bindContinuation
-local fuelPreparation, matchesFuelBody, fuelReleaseHand = VehicleFuel.preparation, VehicleFuel.matchesBody, VehicleFuel.releaseHand
+local fuelReleaseHand = VehicleFuel.releaseHand
 local Cleaning = require 'PZSurvivorToolkit/ActionQueueCleaning'
 local cleaning, installCleaning = Cleaning.applies, Cleaning.install
-local selectCleaner, matchesCleaningBody = Cleaning.selectCleaner, Cleaning.matchesBody
-local cleaningPreparation, observeCleaningInputs = Cleaning.preparation, Cleaning.observeInputs
+local selectCleaner, observeCleaningInputs = Cleaning.selectCleaner, Cleaning.observeInputs
 local lastDoseVisible = Cleaning.lastDoseVisible
-local Scrap = {nativeGroundCreate=Ground.nativeCreate}
+local Ashes = require 'PZSurvivorToolkit/ActionQueueAshes'
+local installAshes, ashApproachObject, deferredAshCheck = Ashes.install, Ashes.approachObject, Ashes.deferredCheck
+local selectAshTool, admitAshes, ashesRemoved = Ashes.selectHeldTool, Ashes.admit, Ashes.completed
+local Plants = require 'PZSurvivorToolkit/ActionQueueVegetation'
+local installPlants, selectHeldAxe, usedSelectedAxe = Plants.install, Plants.selectHeldAxe, Plants.usedSelectedAxe
+local treeFelled, bushRemoved = Plants.treeFelled, Plants.bushRemoved
+
+-- Classify and validate each native body from the same list. The menu mode
+-- determines which preparation rows may precede it.
+local bodyChecks = {
+    ISShovelGround=Ground.matchesBody, ISClearAshes=Ashes.matchesBody,
+    ISCleanBlood=Cleaning.matchesBody, ISCleanGraffiti=Cleaning.matchesBody,
+    ISAddGasolineToVehicle=VehicleFuel.matchesBody, ISTakeGasolineFromVehicle=VehicleFuel.matchesBody,
+    ISScything=Plants.matchesScythe, ISChopTreeAction=Plants.matchesCut, ISRemoveBush=Plants.matchesCut,
+}
+local gearChecks = {
+    ground=Ground.preparation, ashes=Ashes.preparation, refuel=VehicleFuel.preparation,
+    cleanBlood=Cleaning.preparation, cleanGraffiti=Cleaning.preparation,
+    tree=Plants.treePreparation, scythe=Plants.scythePreparation,
+}
+local Scrap = {nativeGroundCreate=Ground.nativeCreate, nativeScytheCreate=Plants.nativeScytheCreate}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
-local cutBindings={}
 local vroSource='ActionQueueVRORepair.lua'
 local inventoryRepairSource='ActionQueueInventoryRepair.lua'
 local clientTools={
@@ -49,9 +66,7 @@ local clientTools={
     firearm={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
-local scytheBinding
 local plantOperation, cleaningOperation = {}, {}
-local ashesBinding
 local ashesOperation = {}
 local groundOperation = {}
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
@@ -63,14 +78,6 @@ local function pack(...) return {n=select('#',...),...} end
 local function enabled(actor)
     local settings = Toolkit.Settings
     return settings and type(settings.automaticRestoration)=='function' and settings.automaticRestoration(actor)==true
-end
-local function usableAshTool(item)
-    return item and not item:isBroken() and item:hasTag(ItemTag.CLEAR_ASHES)
-end
-local function selectedAshes(target)
-    local square=target.square
-    return target.object:getSquare()==square and target.object:getObjectIndex()>=0
-        and getCell():getGridSquare(square:getX(),square:getY(),square:getZ())==square
 end
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelection, Preparation.inRoot
@@ -189,9 +196,6 @@ local function installWear()
         {owner=_G,keys={'ISInventoryPaneContextMenu','getFirstLineOfClosure'}}})
     return wearWatch~=nil and wearWatch()
 end
-local function usedSelectedAxe(episode,body)
-    return episode.axe and body.tree==episode.target.object and same(body.axe,episode.axe)
-end
 local inspectCare, pendingInput
 local function install()
     if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
@@ -287,13 +291,9 @@ local function install()
                         and action.vehicle==action.part:getVehicle() and same(action.item,episode.loans[1].item)))
                 end
             elseif episode and phase=='complete' and succeeded==true and not isClient() then
-                -- SP complete() returns true even for a standing tree. Record
-                -- the native result now, before the next queued cut can start.
-                episode.completed=episode.mode~='tree' or (usedSelectedAxe(episode,action) and action.tree:getObjectIndex()==-1)
-                if episode.mode=='ashes' then
-                    episode.completed=action==episode.body and action.ashes==episode.target.object
-                        and not episode.target.square:getObjects():contains(episode.target.object)
-                end
+                if episode.mode=='tree' then episode.completed=treeFelled(action,episode)
+                elseif episode.mode=='ashes' then episode.completed=ashesRemoved(action,episode)
+                else episode.completed=true end
             end
         end,
     })
@@ -416,46 +416,8 @@ local function native(action,episode,continuingFuel,replacement)
         for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
         return true
     end
-    if action.Type=='ISShovelGround' then return matchesGroundBody(action,episode) end
-    if action.Type=='ISClearAshes' then
-        local binding=episode.target.binding
-        if episode.mode~='ashes' or binding~=ashesBinding or not binding.current()
-            or action.character~=episode.actor or action.ashes~=episode.target.object or action.weapon~=nil
-            or getmetatable(action)~=binding.class
-            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
-        for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
-        return true
-    end
-    if action.Type=='ISCleanBlood' or action.Type=='ISCleanGraffiti' then
-        return matchesCleaningBody(action,episode)
-    end
-    if action.Type=='ISAddGasolineToVehicle' or action.Type=='ISTakeGasolineFromVehicle' then
-        return matchesFuelBody(action,episode,continuingFuel)
-    end
-    if action.Type=='ISScything' then
-        local target=episode.target
-        if episode.mode~='scythe' or action.character~=episode.actor or action.sq~=target.square
-            or action.radius~=target.radius or not same(action.item,target.tool)
-            or not isClient() and action.item~=target.tool.item or getmetatable(action)~=ISScything
-            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
-        for _,key in ipairs(target.binding.methods) do
-            if action[key]~=ISScything[key] then return false end
-        end
-        return target.binding.current()
-    end
-    if action.Type=='ISRemoveBush' or action.Type=='ISChopTreeAction' then
-        local target,binding=episode.target,episode.target.binding
-        if not binding or cutBindings[action.Type]~=binding or action.character~=episode.actor
-            or getmetatable(action)~=binding.class or not binding.current()
-            or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
-        if action.Type=='ISChopTreeAction' then
-            if action.tree~=target.object then return false end
-        elseif action.square~=target.square or action.wallVine~=target.wallVine then return false end
-        for _,key in ipairs(binding.methods) do
-            if action[key]~=binding.class[key] then return false end
-        end
-        return true
-    end
+    local check=bodyChecks[action.Type]
+    if check then return check(action,episode,continuingFuel) end
     if episode.mode=='inventoryRepair' and episode.target.binding.floorTarget(action) then
         return action.character==episode.actor and Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding(action)
     end
@@ -585,10 +547,6 @@ local function gateBody(action,episode,operation,marker,admit)
     if action.toolkitQueueOperation then action.toolkitQueueOperation[marker]=true end
     action.ignoreAction=true
 end
-local function admitAshes(_,episode)
-    local tool=rootItem(episode,episode.ashTool)
-    return selectedAshes(episode.target) and tool and episode.actor:getPrimaryHandItem()==tool and usableAshTool(tool)
-end
 
 local function observe(action)
     local episode=active
@@ -597,9 +555,7 @@ local function observe(action)
     if not live(episode) or action.character~=episode.actor then episode.invalid=true;return end
     local actor,settlement,policy=episode.actor,Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
     local kind=action.Type
-    local fuelBody=kind=='ISAddGasolineToVehicle' or kind=='ISTakeGasolineFromVehicle'
     local cleanBody=kind=='ISCleanBlood' or kind=='ISCleanGraffiti'
-    local groundBody=kind=='ISShovelGround'
     local tool=episode.clientTool
     local toolBody=tool and kind==(tool.body or episode.target.binding.body)
     local nativePickup
@@ -645,7 +601,7 @@ local function observe(action)
     -- The VRO producer may enqueue its hood close immediately after the body.
     if episode.mode=='engineRebuild' and episode.body and kind=='ISCloseVehicleDoor'
         and action.vehicle==episode.body.vehicle then episode.trailingClose=action;return end
-    local worldBody=toolBody or groundBody or kind=='ISClearAshes' or cleanBody or fuelBody or kind=='ISMoveablesAction' or kind=='ISRemoveBush' or kind=='ISChopTreeAction' or kind=='ISScything'
+    local worldBody=toolBody or kind=='ISMoveablesAction' or bodyChecks[kind]~=nil
     if not worldBody and kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction' and kind~='ISWearClothing' then return end
     if episode.mode=='engineRebuild' and not toolBody then
         local item=action.item
@@ -678,37 +634,14 @@ local function observe(action)
             action.toolkitQueueOperation = episode.restorationToken
         end
     end
-    local classifyGear=not worldBody and (cleaning(episode) and cleaningPreparation
-        or episode.mode=='refuel' and fuelPreparation
-        or episode.mode=='ground' and groundPreparation)
+    local classifyGear=not worldBody and gearChecks[episode.mode]
     if classifyGear then
         local disposition=classifyGear(action,episode,policy)
         if disposition=='duplicate' then action.ignoreAction=true;return end
         if disposition~='gear' then episode.invalid=true;return end
     end
-    if episode.mode=='ashes' and not worldBody then
-        local item=action.item
-        if not item or not item:hasTag(ItemTag.CLEAR_ASHES) or item:isBroken() or kind=='ISWearClothing'
-            or episode.ashTool and not same(item,episode.ashTool)
-            or kind=='ISEquipWeaponAction' and (not action.primary or action.twoHands or action.fromHotbar or action.alwaysTurnOn) then
-            episode.invalid=true;return
-        end
-        episode.ashTool=ref(item)
-    end
-    if episode.mode=='tree' and not worldBody then
-        local item=action.item
-        if not item or not item:hasTag(ItemTag.CHOP_TREE) or (episode.axe and episode.axe.item~=item)
-            or kind=='ISWearClothing' or kind=='ISEquipWeaponAction' and (not action.primary or action.fromHotbar or action.alwaysTurnOn) then
-            episode.invalid=true;return
-        end
-        episode.axe=ref(item)
-    end
-    if episode.mode=='scythe' and kind~='ISScything' and (action.item~=episode.target.tool.item
-        or (kind~='ISInventoryTransferAction' and kind~='ISEquipWeaponAction')
-        or kind=='ISEquipWeaponAction' and (not action.primary or action.fromHotbar or action.alwaysTurnOn)) then
-        episode.invalid=true;return
-    end
     if worldBody then
+        if episode.mode=='scythe' and kind~='ISScything' then episode.invalid=true;return end
         if episode.attachmentRemaining then
             if not Toolkit.Settings.actionQueue() then
                 episode.current=action
@@ -720,7 +653,7 @@ local function observe(action)
         end
         if episode.body or (kind=='ISMoveablesAction' and (action.mode~=episode.mode or action.object~=episode.target.object
             or action.square~=episode.target.square)) then episode.invalid=true;return end
-        if kind=='ISChopTreeAction' and not episode.axe then episode.axe=ref(actor:getPrimaryHandItem()) end
+        if kind=='ISChopTreeAction' then selectHeldAxe(episode) end
         episode.body=action;episode.bodyProps=action.moveProps;action[bodyMarker]=episode
         if episode.reuses then episode.token=action.toolkitQueueOperation end
         if episode.mode=='animalCare' and episode.target.carrier and not episode.careWalk then
@@ -730,10 +663,7 @@ local function observe(action)
             selectGroundTool(episode)
             gateBody(action,episode,'shovelGround',groundOperation,admitGround)
         elseif episode.mode=='ashes' then
-            if not episode.ashTool then
-                local item=actor:getPrimaryHandItem()
-                if usableAshTool(item) then episode.ashTool=ref(item) end
-            end
+            selectAshTool(episode)
             gateBody(action,episode,'clearAshes',ashesOperation,admitAshes)
         end
         if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
@@ -1867,45 +1797,6 @@ function Scrap.installMusicDisassembly()
                 and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
         end)
 end
--- The approach dispatcher needs only the wrapper's identity. Even if the
--- equip binding changes, the wrapper still delegates to this native create.
-function Scrap.nativeScytheCreate(callback)
-    if scytheBinding and callback==scytheBinding.wrapper and ISScytheGrassCursor==scytheBinding.cursor
-        and ISScytheGrassCursor.create==callback then
-        return scytheBinding.callback
-    end
-end
-local function installScythe()
-    local cursor,body=ISScytheGrassCursor,ISScything
-    if scytheBinding or not cursor or not body then return end
-    local callback=cursor.create
-    if not Proof.closure(callback,'ISScytheGrassCursor.lua')
-        or not Proof.matches('media/lua/server/Animal/ISScytheGrassCursor.lua',317150730,nil,true)
-        or not Proof.matches('media/lua/shared/TimedActions/ISScything.lua',3610638422,nil,true) then return end
-    local methods={'new','isValid','update','start','stop','stopSound','perform','complete','getDuration','getGrass'}
-    for _,key in ipairs(methods) do
-        if not Proof.closure(body[key],'ISScything.lua') then return end
-    end
-    local function create(self,x,y,z,...)
-        local actor,item=self.character,self.scythe
-        if active or getmetatable(self)~=cursor or not actor or not enabled(actor) or not item
-            or not item:hasTag(ItemTag.SCYTHE) or not scytheBinding.current()
-            or type(self.radius)~='number' or self.radius%1~=0 or self.radius<1 or self.radius>3 then
-            return callback(self,x,y,z,...)
-        end
-        local square=getSquare(x,y,z)
-        local target={object=square,square=square,radius=self.radius,tool=ref(item),binding=scytheBinding}
-        local ok,episode=pcall(prepare,actor,target,callback,'scythe')
-        if not ok or not episode then return callback(self,x,y,z,...) end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,self,x,y,z,...)
-    end
-    cursor.create=create
-    local current=Proof.captureBindings({{owner=_G,keys={'ISScytheGrassCursor','ISScything','getSquare'}},
-        {owner=cursor,keys={'create'}},{owner=body,keys=methods},
-        {owner=ISInventoryPaneContextMenu,keys={'equipWeapon','transferIfNeeded'}}})
-    if not current then cursor.create=callback;return end
-    scytheBinding={cursor=cursor,wrapper=create,callback=callback,current=current,methods=methods}
-end
 -- Take inventory and target decisions at the queued position when a preceding
 -- operation in this family may still change them.
 local function deferSelection(episode,marker,operation,makeCheck,callback,object,variant)
@@ -1925,133 +1816,38 @@ local function deferSelection(episode,marker,operation,makeCheck,callback,object
         end
     end
 end
--- Bushes and trees choose an axe from the live inventory. Schedule that
--- selection after a preceding cut's tool return and retain the clicked target.
-local function installCut(mode,operation,menuKey,className,checksum,methods,targetFor,deferredSelection)
-    local menu,class=ISWorldObjectContextMenu,_G[className]
-    if cutBindings[className] or not menu or not class then return end
-    local callback,file=menu[menuKey],className..'.lua'
-    if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
-        or not matchesWorldMenu()
-        or not Proof.matches('media/lua/shared/TimedActions/'..file,checksum,nil,true)
-        or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua') then return end
-    for _,key in ipairs(methods) do if not Proof.closure(class[key],file) then return end end
-    local binding={callback=callback,class=class,methods=methods}
-    local function selectCut(actor,object,variant,...)
-        if active or not actor or not object or not enabled(actor) or not binding.current() then
-            return callback(actor,object,variant,...)
-        end
-        local target=targetFor(object,variant)
-        if not target then return callback(actor,object,variant,...) end
-        target.binding=binding
-        local ok,episode=pcall(prepare,actor,target,callback,mode)
-        if not ok or not episode then return callback(actor,object,variant,...) end
-        if deferSelection(episode,plantOperation,operation,deferredSelection,callback,object,variant) then return end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,object,variant)
-    end
-    menu[menuKey]=selectCut
-    binding.current=Proof.captureBindings({{owner=_G,keys={className,'ISWorldObjectContextMenu'}},
-        {owner=menu,keys={menuKey,'equip','transferIfNeeded'}},{owner=class,keys=methods}})
-    if not binding.current then menu[menuKey]=callback;return end
-    cutBindings[className]=binding
+local function selectionAvailable(actor)
+    return not active and actor and enabled(actor)
 end
-local function installBush()
-    if not ISRemoveBush or cutBindings.ISRemoveBush then return end
-    -- Stock removes one attachment here and one directly above. A wall stays
-    -- in place after cutting, and the engine can reuse the sprite instance.
-    local class=ISRemoveBush
-    local getVine,getBush=class.getWallVineObject,class.getBushObject
-    local function vineAt(square)
-        local wall,index=getVine(class,square)
-        if wall then
-            local sprite=wall:getAttachedAnimSprite():get(index)
-            return wall,sprite,sprite:getParentSprite()
-        end
-    end
-    local function sameVine(square,wall,sprite,parent)
-        local current,attachment,graphic=vineAt(square)
-        return current==wall and attachment==sprite and graphic==parent
-    end
-    local function deferredSelection(target)
-        local square=target.square
-        if not target.wallVine then return function() return getBush(class,square)==target.object end end
-        local function above() return getCell():getGridSquare(square:getX(),square:getY(),square:getZ()+1) end
-        local wall,sprite,parent=vineAt(square)
-        local upper,upperSprite,upperParent=vineAt(above())
-        return function()
-            return sameVine(square,wall,sprite,parent) and sameVine(above(),upper,upperSprite,upperParent)
-        end
-    end
-    local function targetFor(square,vine)
-        if vine~=nil and type(vine)~='boolean' then return end
-        local selector=vine and getVine or getBush
-        return {object=selector(class,square),square=square,wallVine=vine}
-    end
-    installCut('bush','cutBush','doRemovePlant','ISRemoveBush',1290504849,
-        {'new','isValid','waitToStart','update','start','stop','serverStart','animEvent','getBushObject',
-            'getWallVineObject','perform','complete','useEndurance','getDuration'},targetFor,deferredSelection)
+-- Bushes and trees share a queue marker. Re-select the cutter only after
+-- the preceding cut has had a chance to return it.
+local function dispatchCut(actor,target,callback,spec,object,variant,...)
+    local ok,episode=pcall(prepare,actor,target,callback,spec.mode)
+    if not ok or not episode then return callback(actor,object,variant,...) end
+    if deferSelection(episode,plantOperation,spec.operation,spec.deferredCheck,callback,object,variant) then return end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,object,variant)
 end
-local function treeTarget(tree)
-    return {object=tree,square=tree:getSquare()}
-end
-local function selectedTree(target)
-    return function()
-        return target.object:getObjectIndex()>=0 and target.object:getSquare()==target.square
-            and target.square:getTree()==target.object
-    end
+local function dispatchScythe(actor,target,callback,...)
+    local ok,episode=pcall(prepare,actor,target,callback,'scythe')
+    if not ok or not episode then return callback(...) end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 function Scrap.installPlants()
-    installScythe()
-    installBush()
-    installCut('tree','chopTree','doChopTree','ISChopTreeAction',861735673,
-        {'new','isValid','waitToStart','update','start','stop','serverStart','animEvent','perform',
-            'complete','useEndurance','getDuration'},treeTarget,selectedTree)
+    installPlants(matchesWorldMenu,selectionAvailable,dispatchCut,dispatchScythe)
 end
--- The native Java context menu binds onClearAshes. This scope exposes only
--- its selected physical object to the common native walk dispatcher.
 function Scrap.selectedApproachObject(actor,square)
-    local episode=active
-    if episode and episode.mode=='ashes' and episode.actor==actor and episode.target.square==square
-        and episode.target.binding==ashesBinding and live(episode) then return episode.target.object end
+    return ashApproachObject(active,actor,square,live)
+end
+local function dispatchAshes(actor,target,callback,worldobjects,player,ashes,...)
+    local ok,episode=pcall(prepare,actor,target,callback,'ashes')
+    if not ok or not episode then return callback(worldobjects,player,ashes,...) end
+    local function nativeSelection() return callback(worldobjects,player,ashes) end
+    local function check() return deferredAshCheck(episode,owned,enabled) end
+    if deferSelection(episode,ashesOperation,'clearAshes',check,nativeSelection) then return end
+    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,worldobjects,player,ashes,...)
 end
 function Scrap.installAshes()
-    local menu,class=ISWorldObjectContextMenu,ISClearAshes
-    if ashesBinding or not menu or not class then return end
-    local callback=menu.onClearAshes
-    if not Proof.closure(callback,'ISWorldObjectContextMenu.lua')
-        or not Proof.closure(menu.equip,'ISWorldObjectContextMenu.lua')
-        or not matchesWorldMenu()
-        or not Proof.matches('media/lua/shared/TimedActions/ISClearAshes.lua',2904558265,nil,true) then return end
-    local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
-    for _,name in ipairs(methods) do if not Proof.closure(class[name],'ISClearAshes.lua') then return end end
-    local binding={callback=callback,class=class,methods=methods}
-    local function selectAshes(worldobjects,player,ashes,...)
-        local actor=getSpecificPlayer(player)
-        if active or not actor or not ashes or not enabled(actor) or not binding.current() then
-            return callback(worldobjects,player,ashes,...)
-        end
-        local target={object=ashes,square=ashes:getSquare(),binding=binding}
-        if not target.square or not selectedAshes(target) then return end
-        local ok,episode=pcall(prepare,actor,target,callback,'ashes')
-        if not ok or not episode then return callback(worldobjects,player,ashes,...) end
-        local function nativeSelection() return callback(worldobjects,player,ashes) end
-        local function selected()
-            return function()
-                if not owned(episode) or not selectedAshes(target) then return false end
-                -- Opt-out retains the accepted click's stock producer, without
-                -- optional returns. Its UI tool check must still hold now.
-                return enabled(actor) or usableAshTool(actor:getPrimaryHandItem())
-                    or actor:getInventory():getFirstEvalRecurse(usableAshTool)~=nil
-            end
-        end
-        if deferSelection(episode,ashesOperation,'clearAshes',selected,nativeSelection) then return end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,worldobjects,player,ashes,...)
-    end
-    menu.onClearAshes=selectAshes
-    binding.current=Proof.captureBindings({{owner=_G,keys={'ISClearAshes','ISWorldObjectContextMenu','ItemTag','getCell'}},
-        {owner=menu,keys={'onClearAshes','equip','transferIfNeeded'}},{owner=class,keys=methods}})
-    if not binding.current then menu.onClearAshes=callback;return end
-    ashesBinding=binding
+    installAshes(matchesWorldMenu,selectionAvailable,dispatchAshes)
 end
 local function cleaningSources()
     return {world=matchesWorldMenu(),
@@ -2070,9 +1866,6 @@ local function dispatchCleaning(actor,target,callback,mode,check,...)
 end
 function Scrap.installCleaning()
     installCleaning(cleaningSources,cleaningAvailable,dispatchCleaning)
-end
-local function selectionAvailable(actor)
-    return not active and actor and enabled(actor)
 end
 local function dispatchGround(actor,target,callback,cursor,...)
     local ok,episode=pcall(prepare,actor,target,callback,'ground')
@@ -2129,16 +1922,10 @@ local function removedTarget(episode,action)
         return action==episode.body and native(action,episode) and lastDoseVisible(action,episode)
     end
     if episode.mode=='tree' then
-        -- The last hit may also exhaust the actor or break the axe. Only the
-        -- server terminal tells whether this chop completed or was cancelled.
-        return action==episode.body and native(action,episode) and action.tree:getObjectIndex()==-1
-            and episode.axe and same(action.axe,episode.axe)
+        return action==episode.body and native(action,episode) and treeFelled(action,episode)
     end
     if episode.mode=='bush' then
-        if action~=episode.body or not native(action,episode)
-            or (action.weapon and action.weapon:getCondition()<=0) then return false end
-        if episode.target.wallVine then return not action:getWallVineObject(action.square) end
-        return not action:getBushObject(action.square)
+        return action==episode.body and native(action,episode) and bushRemoved(action,episode)
     end
     return action==episode.body and action.Type=='ISMoveablesAction' and action.mode=='scrap'
         and action.object==episode.target.object and action.square==episode.target.square

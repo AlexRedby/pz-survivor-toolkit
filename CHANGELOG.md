@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.179
+
+- Separated ash clearing and vegetation work from shared tool restoration. Queued tree, bush and vine cuts still check the original target before choosing a cutter. Mowing keeps the selected scythe and area.
+
 ### 0.2.178
 
 - Moved dirt, sand and gravel collection into a separate module. Queued clicks keep the selected terrain and still let the game choose the fullest compatible sack with room for another scoop. Shoveling and ash clearing now share the final queue check after the approach.

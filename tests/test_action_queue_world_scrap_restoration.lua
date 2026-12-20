@@ -435,6 +435,21 @@ for _,emptySecondary in ipairs({false,true})do
     assert(f.player.readItem==book and f.player.readCount==1,'native chopping skipped or replayed its independent reader')
 end
 end
+-- Stock complete() returns true regardless of the animation's result.
+-- Deliver a premature SP finish to check that the standing tree earns no return.
+do
+    local f,_,secondary,axe,body=prepChop(true,false)
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    local tail=f.queue.queue[#f.queue.queue]
+    drive(f,body);f.start(body);body:animEvent('ChopTree',nil)
+    f.dispatch(body,'perform');drive(f,tail)
+    assert(f.tree.hits==1 and f.tree.index==0 and not body.action.forced
+        and axe.container==f.inventory and f.player.primary==axe and f.player.secondary==secondary,
+        'early native completion on a standing tree earned an axe return')
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==1,'early chop completion lost the independent reader')
+end
 -- Native stop cancels the whole queue. Neither a surviving swing nor another
 -- actor removing the target earns any automatic bag or grip restoration.
 for _,editor in ipairs({true,false})do
@@ -622,8 +637,36 @@ local function prepScythe(editor,hand,client)
     end
     local cursor=e.ISScytheGrassCursor:new(p,cutter)
     cursor.radius=hand and 1 or 2
+    f.nativeScytheCreate=cursor.create
     scrap.installPlants()
     return f,primary,secondary,cutter,cursor,squares,ripe,immature
+end
+-- The approach keeps the native cursor identity after an equip override.
+-- Mowing then uses stock equip and leaves the borrowed cutter in hand.
+do
+    local f,_,_,cutter,cursor,squares=prepScythe(true)
+    local e=f.env
+    local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
+    local wrapper,native=e.ISScytheGrassCursor.create,f.nativeScytheCreate
+    assert(wrapper~=native and scrap.nativeScytheCreate(wrapper)==native and not scrap.nativeScytheCreate(native),
+        'scythe approach did not recognize exactly the installed cursor wrapper')
+
+    local menu=e.ISInventoryPaneContextMenu
+    local equip,calls=menu.equipWeapon,0
+    menu.equipWeapon=function(...)
+        calls=calls+1
+        return equip(...)
+    end
+    assert(scrap.nativeScytheCreate(wrapper)==native,'scythe approach lost its cursor after equip override')
+    cursor:create(0,0,0,false,nil)
+    drive(f)
+    assert(calls==1 and not squares['0:0'].grass and cutter.container==f.inventory
+        and f.player.primary==cutter and f.player.secondary==cutter,
+        'scythe equip override did not complete native mowing with the tool still equipped')
+
+    e.ISScytheGrassCursor.create=function(...)return wrapper(...)end
+    assert(not scrap.nativeScytheCreate(wrapper) and not scrap.nativeScytheCreate(cursor.create),
+        'scythe approach accepted a stale or foreign cursor wrapper')
 end
 for _,editor in ipairs({true,false})do
 for _,hand in ipairs({false,true})do
