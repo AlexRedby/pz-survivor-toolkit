@@ -91,7 +91,8 @@ INTEGRATIONS = {
         'game_inputs': {'test_action_queue_minihealth_restoration.lua': ('native_action_root',)},
     },
     'NewMusic': {
-        'owners': ['client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
+        'owners': ['client/PZSurvivorToolkit/ActionQueueToolIntegrations.lua',
+                   'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
         'option': 'newmusic_source', 'root': '.',
         'path_inputs': ('NewMusicBootstrapSource', 'NewMusicContextHelpersSource',
                         'NewMusicDisassemblySource', 'NewMusicDisassemblyActionSource'),
@@ -123,6 +124,7 @@ INTEGRATIONS = {
                    'shared/000ToolkitVROGlassCompatibility.lua', 'client/000ToolkitVROGlassRecipes.lua',
                    'client/PZSurvivorToolkit/ActionQueueVRORepair.lua',
                    'client/PZSurvivorToolkit/ActionQueuePaidVehicleTools.lua',
+                   'client/PZSurvivorToolkit/ActionQueueToolIntegrations.lua',
                    'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
         'option': 'vro_source', 'root': '.',
         'tests': {'test_vro_tool_catalog.lua': (
@@ -156,6 +158,7 @@ INTEGRATIONS = {
     },
     'VehicleSalvageOverhaulB42': {
         'owners': ['client/PZSurvivorToolkit/ActionQueuePaidVehicleTools.lua',
+                   'client/PZSurvivorToolkit/ActionQueueToolIntegrations.lua',
                    'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
         'option': 'vso_source', 'root': '.',
         'tests': {'test_vro_tool_catalog.lua': (
@@ -177,6 +180,7 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/InventoryLayout.lua', 'client/PZSurvivorToolkit/InventoryInteraction.lua',
                    'client/PZSurvivorToolkit/InventoryTags.lua',
                    'client/PZSurvivorToolkit/ActionQueueOperations.lua',
+                   'client/PZSurvivorToolkit/ActionQueueWearMenu.lua',
                    'client/PZSurvivorToolkit/ActionQueueRestoration.lua',
                    'client/PZSurvivorToolkit/ContainerConfigurationMenus.lua',
                    'client/PZSurvivorToolkit/SmartDeposit.lua'],

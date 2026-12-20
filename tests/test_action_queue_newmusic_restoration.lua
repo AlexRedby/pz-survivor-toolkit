@@ -18,7 +18,7 @@ local sources={
         path='media/lua/client/timedactions/NMDisassembleDeviceAction.lua',mod='NewMusic'},
 }
 local available=NewMusicBootstrapSource and NewMusicContextHelpersSource and NewMusicDisassemblySource and NewMusicDisassemblyActionSource
-local function fixture(editor,upstream,client,pocket)
+local function fixture(editor,upstream,client,pocket,beforeInstall)
     local f=create(client,{p4=false,carried=true,queue=editor,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,externalSources=upstream and sources or {},
         activeMods=upstream and {NewMusic=true}or {},beforeQueueLoad=function(e,native,nativeFunction)
@@ -38,6 +38,7 @@ local function fixture(editor,upstream,client,pocket)
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     local before=e.NMContextMenusEnv and e.NMContextMenusEnv.queueDeviceDisassembleAction
+    if beforeInstall then beforeInstall(e.NMContextMenusEnv,scrap.installMusicDisassembly) end
     scrap.installMusicDisassembly()
     if not upstream then
         assert(not e.NMContextMenusEnv and not e.NMDisassembleDeviceAction,
@@ -129,6 +130,31 @@ local function drive(f,untilAction)
         f.dispatch(action,'perform')
     end
     error('New Music restoration did not settle')
+end
+-- A rejected install must be retryable. Even after installation a replacement
+-- selector owns its own tools, including when it forwards to the original.
+do
+    local f=fixture(true,true,false,false,function(env,install)
+        local original=env.queueDeviceDisassembleAction
+        local function foreign(...) return original(...) end
+        env.queueDeviceDisassembleAction=foreign
+        install()
+        assert(env.queueDeviceDisassembleAction==foreign,'wrapped a foreign menu callback')
+        env.queueDeviceDisassembleAction=original
+        local file=sources['slot/NMDeviceDisassembly']
+        file.source=NewMusicDisassemblySource..'\n-- unreviewed selector revision'
+        install()
+        file.source=NewMusicDisassemblySource
+        assert(env.queueDeviceDisassembleAction==original,'accepted modified Workshop selector source')
+    end)
+    local selector=f.env.NMDeviceDisassembly
+    local resolve=selector.resolveScrewdriver
+    selector.resolveScrewdriver=function(...) return resolve(...) end
+    f.env.NMContextMenusEnv.queueDeviceDisassembleAction(f.player,f.device)
+    drive(f)
+    assert(f.device.container==nil and #f.outputs>0 and f.player.primary==f.selected
+        and f.selected.container==f.inventory and f.decoy.container==f.inventory,
+        'a replacement selector must keep native disassembly without Toolkit returning its tool')
 end
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{}, {later='replacement'}, {later='selected'}, {later='selected-early'}, {later='selected-primary-early'}, {pocket=true},

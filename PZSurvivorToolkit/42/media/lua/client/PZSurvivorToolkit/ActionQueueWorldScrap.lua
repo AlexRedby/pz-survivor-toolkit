@@ -39,14 +39,15 @@ local gearChecks = {
 local Scrap = {nativeGroundCreate=Ground.nativeCreate, nativeScytheCreate=Plants.nativeScytheCreate}
 Toolkit.ActionQueueWorldScrap = Scrap
 local active, installed, qualified
-local vroSource='ActionQueueVRORepair.lua'
+local Integrations = require 'PZSurvivorToolkit/ActionQueueToolIntegrations'
+local matchesPaidVehicle = Integrations.matchesPaidVehicle
 local inventoryRepairSource='ActionQueueInventoryRepair.lua'
 local clientTools={
     musicDisassembly={body='NMDisassembleDeviceAction', equip=true},
     engineRebuild={body='ISRebuildEngine', vehicle=true},
     heaterRepair={paid=true,equip=true},
     vehicleSalvage={paid=true,equip=true},
-    vroRepair={paid=true,equip=true,checkStorageRoom=true,keepItemFrom=vroSource},
+    vroRepair={paid=true,equip=true,checkStorageRoom=true,keepItemFrom=Integrations.vroSource},
     inventoryRepair={paid=true,nativeOutcome=true,checkStorageRoom=true,keepItemFrom=inventoryRepairSource},
     farming={paid=true,nativeOutcome=true},
     animal={paid=true,nativeOutcome=true,workTool=true},
@@ -70,10 +71,10 @@ local plantOperation, cleaningOperation = {}, {}
 local ashesOperation = {}
 local groundOperation = {}
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
-local commandMarker,wearValidationMarker = {},{}
+local commandMarker = {}
 local firearmCleanup = {}
-local wearScope,wearCallback,wearWrapper,wearOwner,wearClean,wearWatch
-local firstLine=getFirstLineOfClosure
+local WearMenu = require 'PZSurvivorToolkit/ActionQueueWearMenu'
+local wearMenu, matchesInventoryMenu = WearMenu.new(), WearMenu.matchesSource
 local function pack(...) return {n=select('#',...),...} end
 local function enabled(actor)
     local settings = Toolkit.Settings
@@ -145,63 +146,18 @@ local function command(episode,callback)
     action[commandMarker]=function(candidate) return candidate==action and action.addActionsFunction==callback end
     return action
 end
-local function qualifyWear(action)
-    if action.Type~='ISWearClothing' or not wearScope or not wearClean or not wearWatch or not wearWatch()
-        or wearOwner.wearItem~=wearWrapper or action.character~=wearScope.actor or action.item~=wearScope.item
-        or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua') or firstLine(action.isValid)~=3338
-        or not Toolkit.ActionQueueClothing.matchesWearBinding(action,action.isValid) or not wearWatch() then return end
-    -- The exact selected wearItem synchronously read the verified native
-    -- constructor's prototype validator, then created this sole delegate.
-    -- This receipt grants only observation, never generic Wear editing.
-    action[wearValidationMarker]={action=action,actor=action.character,validator=action.isValid,
-        itemId=action.item:getID(),fullType=action.item:getFullType()}
-end
-local function wearValidation(action)
-    local receipt=action[wearValidationMarker]
-    local item=action.item
-    if type(receipt)~='table' or receipt.action~=action or receipt.actor~=action.character or receipt.validator~=action.isValid
-        or not instanceof(item,'InventoryItem') or item:getID()~=receipt.itemId or item:getFullType()~=receipt.fullType then return end
-    return receipt.validator
-end
 local function matchesWorldMenu()
     return Proof.matches('media/lua/client/ISUI/ISWorldObjectContextMenu.lua',249023046,nil,true)
 end
-local inventoryMenuChecksums={vanilla=2508918337,cleanUI=3617806727}
-local function matchesInventoryMenu(checksum)
-    return Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',checksum)
-end
-local function installWear()
-    local menu=ISInventoryPaneContextMenu
-    local callback=menu and menu.wearItem
-    if not Proof.closure(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
-    local line=firstLine(callback)
-    local clean=line==3316 and matchesInventoryMenu(inventoryMenuChecksums.cleanUI)
-    local vanilla=line==2882 and matchesInventoryMenu(inventoryMenuChecksums.vanilla)
-    if not clean and not vanilla then return false end
-    wearOwner,wearCallback,wearClean=menu,callback,clean
-    wearWrapper=function(item,player,...)
-        local previous=wearScope
-        wearScope={actor=getSpecificPlayer(player),item=item}
-        local results=pack(pcall(callback,item,player,...))
-        wearScope=previous
-        if not results[1] then error(results[2],0) end
-        return unpack(results,2,results.n)
-    end
-    menu.wearItem=wearWrapper
-    wearWatch=Proof.captureBindings({{owner=menu,keys={'wearItem'}},{owner=Toolkit,keys={'ActionQueueClothing'}},
-        {owner=Toolkit.ActionQueueClothing,keys={'matchesWearBinding'}},
-        {owner=_G,keys={'ISInventoryPaneContextMenu','getFirstLineOfClosure'}}})
-    return wearWatch~=nil and wearWatch()
-end
 local inspectCare
 local function install()
-    if installed then return wearWatch~=nil and wearWatch() and wearOwner.wearItem==wearWrapper end
+    if installed then return wearMenu.current() end
     local definitions, lifecycle=Toolkit.ActionQueueDefinitions,Toolkit.ActionQueueLifecycle
     local restoration=Toolkit.ActionQueueRestoration
     if not definitions or not lifecycle or not restoration or not restoration.prepareOwnHandIntent()
         or not Toolkit.ActionQueueTidyIntent.secondaryRequestRevision then return false end
     local clothing=Toolkit.ActionQueueClothing
-    if not clothing or not Proof.closure(clothing.matchesWearBinding,'ActionQueueClothing.lua') or not installWear() then return false end
+    if not clothing or not Proof.closure(clothing.matchesWearBinding,'ActionQueueClothing.lua') or not wearMenu.install() then return false end
     definitions.registerBehavior('toolkit.animal-care',{
         types={'ISFeedAnimalFromHand','ISShearAnimal'},
         matches=function(action)
@@ -215,7 +171,7 @@ local function install()
         types={'ISWearClothing'},
         matches=function(action)
             local episode=action[memberMarker]
-            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,wearValidation(action))
+            return episode~=nil and action.character==episode.actor and live(episode) and clothing.matchesWearBinding(action,wearMenu.validation(action))
         end,
         inspect=function(action)
             return {knownInputs=false,items={[action.item:getID()]=true},targets={[action.character]=true},
@@ -419,7 +375,7 @@ local function native(action,episode,continuingFuel,replacement)
         return action.character==episode.actor and Toolkit.ActionQueuePolicy.matchesCleanupPickupBinding(action)
     end
     local binding=action.Type=='ISWearClothing' and Toolkit.ActionQueueClothing.matchesWearBinding or Toolkit.ActionQueuePolicy.matchesNative
-    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearValidation(action) or nil)
+    return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearMenu.validation(action) or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
 end
 -- The second menu callback also requests a pickup and grip. Check those
@@ -712,7 +668,7 @@ function Scrap.observeNative(action)
         local ok,redundant=pcall(redundantFuelRelease,action)
         if ok and redundant then action.ignoreAction=true;return end
     end
-    if wearScope then pcall(qualifyWear,action) end
+    if wearMenu.scope then pcall(wearMenu.qualify,action) end
     if not active then return end
     local ok=pcall(observe,action)
     if not ok and active then active.invalid=true end
@@ -928,17 +884,7 @@ end
 -- predicate. This only borrows preparation already queued by that producer;
 -- it grants no generic editing or cancellation rights to the custom body.
 function Scrap.vroRepair(callback,actor,target,binding,...)
-    if active or not binding or binding.callback~=callback then return callback(...) end
-    local source=Proof.closure(binding.matchesBody,vroSource) and vroSource
-        or Proof.closure(binding.matchesBody,'ActionQueuePaidVehicleTools.lua') and 'ActionQueuePaidVehicleTools.lua'
-    if not source then return callback(...) end
-    for _,key in ipairs({'current','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],source) then return callback(...) end
-    end
-    if binding.worldSource and not Proof.closure(binding.worldSource,source) then return callback(...) end
-    local nativeFile=binding.mode=='heaterRepair' and 'EHR_ISVehicleMechanics_AddContextMenu.lua'
-        or binding.mode=='vehicleSalvage' and 'VRO Vehicle Salvage.lua' or 'zzz_VRO_Fixing.lua'
-    if not Proof.closure(callback,nativeFile) or not binding.current() then return callback(...) end
+    if active or not matchesPaidVehicle(binding,callback) then return callback(...) end
     target.binding=binding
     local mode=binding.mode or 'vroRepair'
     if not clientTools[mode] or not clientTools[mode].paid then return callback(...) end
@@ -1131,77 +1077,29 @@ function Scrap.observeNativeChild(previous, action, queue)
     action[childMarker]=episode
 end
 
-function Scrap.installVROHeaterRepair()
-    return require('PZSurvivorToolkit/ActionQueuePaidVehicleTools').installHeater()
-end
-function Scrap.installVROVehicleSalvage()
-    return require('PZSurvivorToolkit/ActionQueuePaidVehicleTools').installSalvage()
-end
-local function installClientToolMenu(owner, key, mode, binding, current)
-    local callback=binding.callback
-    local function selectTool(actor,target,...)
-        if active or not binding.current() then return callback(actor,target,...) end
-        local ok,episode=pcall(prepare,actor,{object=target,binding=binding},callback,mode)
-        if not ok or not episode then return callback(actor,target,...) end
-        return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,target,...)
+-- Keep each binding private to this queue owner. A rejected installation
+-- leaves the slot empty so a later menu load can retry it.
+local function toolInstaller(mode, bind)
+    local tool=clientTools[mode]
+    local function wrap(binding)
+        local callback=binding.callback
+        return function(actor,target,...)
+            if active or not binding.current() then return callback(actor,target,...) end
+            local ok,episode=pcall(prepare,actor,{object=target,binding=binding},callback,mode)
+            if not ok or not episode then return callback(actor,target,...) end
+            return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,target,...)
+        end
     end
-    binding.current=function() return owner[key]==selectTool and current() end
-    owner[key]=selectTool
-    return binding
+    return function()
+        if not tool.binding then tool.binding=bind(tool.body,wrap) end
+    end
 end
--- Both VRO menus pass the selected tool to the native transfer and the body.
--- Their server handlers debit separate parts, so cleanup can follow perform.
-local function installVehicleTool(mode,method,file,line,menuHash,actionHash,serverFile,serverHash)
-    local spec=clientTools[mode]
-    local menu,class,parts=ISVehicleMechanics,_G[spec.body],ISVehiclePartMenu
-    if spec.binding or not menu or not class or not parts then return end
-    local mods=getActivatedMods()
-    if not mods or not mods:contains('VehicleRepairOverhaul') then return end
-    local callback=Proof.own(menu,method)
-    local bodyFile=spec.body..'.lua'
-    if not Proof.closure(callback,file) or type(firstLine)~='function' or firstLine(callback)~=line
-        or not Proof.closure(parts.toPlayerInventory,'ISVehiclePartMenu.lua') or firstLine(parts.toPlayerInventory)~=106
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/'..file,menuHash,'VehicleRepairOverhaul',true)
-        or not Proof.matches('media/lua/shared/TimedActions/'..bodyFile,actionHash,'VehicleRepairOverhaul',true)
-        or not Proof.matches('media/lua/server/'..serverFile,serverHash,'VehicleRepairOverhaul',true)
-        or not Proof.matches('media/lua/client/Vehicles/ISUI/ISVehiclePartMenu.lua',2036010437,nil,true) then return end
-    local methods={'new','isValid','waitToStart','start','update','stop','perform'}
-    for _,key in ipairs(methods) do if not Proof.closure(class[key],bodyFile) then return end end
-    local watch=Proof.captureBindings({{owner=_G,keys={'ISVehicleMechanics',spec.body,'ISVehiclePartMenu'}},
-        {owner=class,keys=methods},{owner=parts,keys={'toPlayerInventory'}}})
-    if watch then spec.binding=installClientToolMenu(menu,method,mode,{callback=callback,class=class,methods=methods},watch) end
-end
-function Scrap.installVROEngineRebuild()
-    installVehicleTool('engineRebuild','EER_onRebuildEngine','EER_ISVehicleMechanics_AddContextMenu.lua',150,
-        2292290525,631547034,'EER_VehicleCommands.lua',485784527)
-end
-function Scrap.installVROLightbarRepair()
-    installVehicleTool('lightbarRepair','ELR_onRepairLightbar','ELR_ISVehicleMechanics_AddContextMenu.lua',233,
-        77207576,1377435348,'ELR_VehicleCommands.lua',45601078)
-end
--- Both the inventory and world device menus call this shared producer.
-function Scrap.installMusicDisassembly()
-    local env,class,selector=NMContextMenusEnv,NMDisassembleDeviceAction,NMDeviceDisassembly
-    if clientTools.musicDisassembly.binding or not env or not class or not selector then return end
-    local mods=getActivatedMods()
-    if not mods or not mods:contains('NewMusic') then return end
-    local callback=Proof.own(env,'queueDeviceDisassembleAction')
-    local methods={'new','isValid','start','update','stop','perform'}
-    if not Proof.closure(callback,'NMContextMenusHelpers.lua') or firstLine(callback)~=279
-        or not Proof.closure(selector.resolveScrewdriver,'NMDeviceDisassembly.lua')
-        or not Proof.matches('media/lua/client/ui/shared/NMContextMenusHelpers.lua',881722739,'NewMusic',true)
-        or not Proof.matches('media/lua/shared/slot/NMDeviceDisassembly.lua',2866481540,'NewMusic',true)
-        or not Proof.matches('media/lua/client/timedactions/NMDisassembleDeviceAction.lua',2029698374,'NewMusic',true) then return end
-    for _,key in ipairs(methods) do if not Proof.closure(class[key],'NMDisassembleDeviceAction.lua') then return end end
-    local watch=Proof.captureBindings({{owner=_G,keys={'NMContextMenusEnv','NMDisassembleDeviceAction','NMDeviceDisassembly'}},
-        {owner=class,keys=methods},{owner=selector,keys={'resolveScrewdriver','findScrewdriverInInventory','findNearbyWorldScrewdriver'}}})
-    if not watch then return end
-    clientTools.musicDisassembly.binding=installClientToolMenu(env,'queueDeviceDisassembleAction','musicDisassembly',
-        {callback=callback,class=class,methods=methods},function()
-            return watch() and env.NMDisassembleDeviceAction==class and env.NMDeviceDisassembly==selector
-                and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
-        end)
-end
+Scrap.installMusicDisassembly=toolInstaller('musicDisassembly',Integrations.bindMusicDisassembly)
+Scrap.installVROEngineRebuild=toolInstaller('engineRebuild',Integrations.bindEngineRebuild)
+Scrap.installVROLightbarRepair=toolInstaller('lightbarRepair',Integrations.bindLightbarRepair)
+Scrap.installVROHeaterRepair=Integrations.installHeater
+Scrap.installVROVehicleSalvage=Integrations.installSalvage
+
 -- Take inventory and target decisions at the queued position when a preceding
 -- operation in this family may still change them.
 local function deferSelection(episode,marker,operation,makeCheck,callback,object,variant)
@@ -1255,9 +1153,7 @@ function Scrap.installAshes()
     installAshes(matchesWorldMenu,selectionAvailable,dispatchAshes)
 end
 local function cleaningSources()
-    return {world=matchesWorldMenu(),
-        inventory=matchesInventoryMenu(inventoryMenuChecksums.cleanUI)
-            or matchesInventoryMenu(inventoryMenuChecksums.vanilla)}
+    return {world=matchesWorldMenu(),inventory=matchesInventoryMenu()}
 end
 local function cleaningAvailable(actor,square)
     return not active and actor and square and enabled(actor)

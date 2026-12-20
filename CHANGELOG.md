@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.189
+
+- Separated menu compatibility checks for New Music, Vehicle Repair Overhaul, Vehicle Salvage Overhaul and CleanUI from the queue that returns borrowed gear. If another mod takes over screwdriver selection, New Music still handles disassembly without Toolkit moving the tool afterward.
+
 ### 0.2.188
 
 - Moved hand and clothing preparation for borrowed tools into a separate module. The queue still checks whether the tool or clothing is equipped when its turn arrives, so earlier actions can change what the character needs to put on.
