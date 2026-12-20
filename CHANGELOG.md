@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.190
+
+- Moved tool selection for queued cutting, cleaning and shoveling into a shared module. A new regression test checks that repeated clicks on a cleared ash pile leave the next sweep waiting for its turn and the broom returns to its original container.
+
 ### 0.2.189
 
 - Separated menu compatibility checks for New Music, Vehicle Repair Overhaul, Vehicle Salvage Overhaul and CleanUI from the queue that returns borrowed gear. If another mod takes over screwdriver selection, New Music still handles disassembly without Toolkit moving the tool afterward.

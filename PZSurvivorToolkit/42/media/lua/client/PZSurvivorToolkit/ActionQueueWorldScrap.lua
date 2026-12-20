@@ -3,8 +3,7 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Ground = require 'PZSurvivorToolkit/ActionQueueShovelGround'
-local installGround, groundSelection = Ground.install, Ground.selection
-local selectGroundTool, admitGround = Ground.selectHeldTool, Ground.admit
+local installGround = Ground.install
 local observeGroundInputs, groundEffectVisible = Ground.observeInputs, Ground.effectVisible
 local groundPending, groundOutputGrips, groundReturnTicket = Ground.pending, Ground.outputGrips, Ground.returnTicket
 local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
@@ -17,8 +16,7 @@ local cleaning, installCleaning = Cleaning.applies, Cleaning.install
 local selectCleaner, observeCleaningInputs = Cleaning.selectCleaner, Cleaning.observeInputs
 local lastDoseVisible = Cleaning.lastDoseVisible
 local Ashes = require 'PZSurvivorToolkit/ActionQueueAshes'
-local installAshes, ashApproachObject, deferredAshCheck = Ashes.install, Ashes.approachObject, Ashes.deferredCheck
-local selectAshTool, admitAshes, ashesRemoved = Ashes.selectHeldTool, Ashes.admit, Ashes.completed
+local installAshes, ashApproachObject, ashesRemoved = Ashes.install, Ashes.approachObject, Ashes.completed
 local Plants = require 'PZSurvivorToolkit/ActionQueueVegetation'
 local installPlants, selectHeldAxe, usedSelectedAxe = Plants.install, Plants.selectHeldAxe, Plants.usedSelectedAxe
 local treeFelled, bushRemoved = Plants.treeFelled, Plants.bushRemoved
@@ -67,9 +65,6 @@ local clientTools={
     firearm={paid=true,nativeOutcome=true},
     lightbarRepair={body='ELRRepairLightbar', vehicle=true, equip=true},
 }
-local plantOperation, cleaningOperation = {}, {}
-local ashesOperation = {}
-local groundOperation = {}
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker = {}
 local firearmCleanup = {}
@@ -439,30 +434,11 @@ local gear = Gear.new({
     mark=function(action, episode) action[memberMarker] = episode end,
 })
 
-local runEpisode
+local runEpisode, selection
 local function observingEpisode() return active~=nil end
 local function currentFuelBody(episode,body)
     local queue=episode.queue
     return live(episode) and queue.current==body and queue.queue[1]==body and native(body,episode,true)
-end
-
--- After the native walk and equipment changes, recheck the selected object
--- at the exact queue slot. A stale target can unwind its preparation only.
-local function gateBody(action,episode,operation,marker,admit)
-    local gate
-    gate=Toolkit.ActionQueueOperations.command(episode.actor,function()
-        if episode.queue.current~=gate or episode.queue.queue[1]~=gate or action.action
-            or action.toolkitQueueOperation~=gate.toolkitQueueOperation then return end
-        if not owned(episode) or not native(action,episode) then return end
-        if not admit(action,episode) then episode.skipped=true;return end
-        action.ignoreAction=false
-        ISTimedActionQueue.add(action)
-    end,{}, {fields={toolkitWorldOperation=operation}})
-    episode.bodyGate=gate
-    Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
-    ISTimedActionQueue.add(gate)
-    if action.toolkitQueueOperation then action.toolkitQueueOperation[marker]=true end
-    action.ignoreAction=true
 end
 
 -- A menu can reuse an already held input without another pickup or equip.
@@ -609,14 +585,7 @@ local function observe(action)
         if episode.mode=='animalCare' and episode.target.carrier and not episode.careWalk then
             episode.careToken=action.toolkitQueueOperation
         end
-        if episode.mode=='ground' then
-            selectGroundTool(episode)
-            gateBody(action,episode,'shovelGround',groundOperation,admitGround)
-        elseif episode.mode=='ashes' then
-            selectAshTool(episode)
-            gateBody(action,episode,'clearAshes',ashesOperation,admitAshes)
-        end
-        if cleaning(episode) and action.toolkitQueueOperation then action.toolkitQueueOperation[cleaningOperation]=true end
+        selection.observeBody(action,episode)
         if episode.batch and #episode.batch.list>0 then
             bindFuelContinuation(episode,action,observingEpisode,currentFuelBody,runEpisode)
         end
@@ -864,9 +833,7 @@ local function finish(episode)
             if episode.firearmGrip then parent[firearmCleanup]=episode end
             if prior then prior.successor=episode end
         end
-        if (episode.mode=='tree' or episode.mode=='bush') and episode.token then episode.token[plantOperation]=true end
-        if cleaning(episode) and episode.token then episode.token[cleaningOperation]=true end
-        if episode.mode=='ground' and episode.token then episode.token[groundOperation]=true end
+        selection.cleanupQueued(episode)
     end
 end
 runEpisode=function(episode,callback,...)
@@ -1100,35 +1067,12 @@ Scrap.installVROLightbarRepair=toolInstaller('lightbarRepair',Integrations.bindL
 Scrap.installVROHeaterRepair=Integrations.installHeater
 Scrap.installVROVehicleSalvage=Integrations.installSalvage
 
--- Take inventory and target decisions at the queued position when a preceding
--- operation in this family may still change them.
-local function deferSelection(episode,marker,operation,makeCheck,callback,object,variant)
-    local actor=episode.actor
-    for _,action in ipairs(episode.queue.queue) do
-        local token=action.toolkitQueueOperation
-        if token and token[marker] then
-            local ready=makeCheck(episode.target)
-            local deferred=Toolkit.ActionQueueOperations.command(actor,function()
-                if not ready(actor) then return end
-                if live(episode) then runEpisode(episode,callback,actor,object,variant)
-                else callback(actor,object,variant) end
-            end,{}, {fields={toolkitWorldOperation=operation}})
-            ISTimedActionQueue.add(deferred)
-            if deferred.toolkitQueueOperation then deferred.toolkitQueueOperation[marker]=true end
-            return true
-        end
-    end
-end
+local WorldSelection = require 'PZSurvivorToolkit/ActionQueueWorldSelection'
+selection = WorldSelection.new({
+    prepare=prepare, runEpisode=runEpisode, owned=owned, live=live, enabled=enabled, native=native,
+})
 local function selectionAvailable(actor)
     return not active and actor and enabled(actor)
-end
--- Bushes and trees share a queue marker. Re-select the cutter only after
--- the preceding cut has had a chance to return it.
-local function dispatchCut(actor,target,callback,spec,object,variant,...)
-    local ok,episode=pcall(prepare,actor,target,callback,spec.mode)
-    if not ok or not episode then return callback(actor,object,variant,...) end
-    if deferSelection(episode,plantOperation,spec.operation,spec.deferredCheck,callback,object,variant) then return end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,object,variant)
 end
 local function dispatchScythe(actor,target,callback,...)
     local ok,episode=pcall(prepare,actor,target,callback,'scythe')
@@ -1136,21 +1080,13 @@ local function dispatchScythe(actor,target,callback,...)
     return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
 end
 function Scrap.installPlants()
-    installPlants(matchesWorldMenu,selectionAvailable,dispatchCut,dispatchScythe)
+    installPlants(matchesWorldMenu,selectionAvailable,selection.cut,dispatchScythe)
 end
 function Scrap.selectedApproachObject(actor,square)
     return ashApproachObject(active,actor,square,live)
 end
-local function dispatchAshes(actor,target,callback,worldobjects,player,ashes,...)
-    local ok,episode=pcall(prepare,actor,target,callback,'ashes')
-    if not ok or not episode then return callback(worldobjects,player,ashes,...) end
-    local function nativeSelection() return callback(worldobjects,player,ashes) end
-    local function check() return deferredAshCheck(episode,owned,enabled) end
-    if deferSelection(episode,ashesOperation,'clearAshes',check,nativeSelection) then return end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,worldobjects,player,ashes,...)
-end
 function Scrap.installAshes()
-    installAshes(matchesWorldMenu,selectionAvailable,dispatchAshes)
+    installAshes(matchesWorldMenu,selectionAvailable,selection.clearAshes)
 end
 local function cleaningSources()
     return {world=matchesWorldMenu(),inventory=matchesInventoryMenu()}
@@ -1158,25 +1094,11 @@ end
 local function cleaningAvailable(actor,square)
     return not active and actor and square and enabled(actor)
 end
-local function dispatchCleaning(actor,target,callback,mode,check,...)
-    local square=target.square
-    local ok,episode=pcall(prepare,actor,target,callback,mode)
-    if not ok or not episode then return callback(actor,square,...) end
-    if deferSelection(episode,cleaningOperation,mode,check,callback,square) then return end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,actor,square,...)
-end
 function Scrap.installCleaning()
-    installCleaning(cleaningSources,cleaningAvailable,dispatchCleaning)
-end
-local function dispatchGround(actor,target,callback,cursor,...)
-    local ok,episode=pcall(prepare,actor,target,callback,'ground')
-    if not ok or not episode then return callback(cursor,...) end
-    local ready,produce=groundSelection(episode,owned,...)
-    if deferSelection(episode,groundOperation,'shovelGround',function() return ready end,produce) then return end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,produce)
+    installCleaning(cleaningSources,cleaningAvailable,selection.clean)
 end
 function Scrap.installGround()
-    installGround(matchesWorldMenu,selectionAvailable,dispatchGround)
+    installGround(matchesWorldMenu,selectionAvailable,selection.shovelGround)
 end
 function Scrap.bindRefuel(callback,context,take)
     return bindFuelMenu(callback,context,take,selectionAvailable,prepare,runEpisode)

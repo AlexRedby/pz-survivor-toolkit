@@ -1363,6 +1363,28 @@ for _,selection in ipairs({'different','same','replaced'})do
 end
 end
 end
+-- Once the first cleanup leaves the queue, the pending click alone must
+-- keep subsequent tool selection deferred, even when its own pile is gone.
+do
+    local f,primary,secondary,tool=prepAshes(true,false)
+    local clear=f.env.ISWorldObjectContextMenu.onClearAshes
+    clear({},0,f.ashes)
+    local pending=f.queue.queue[#f.queue.queue]
+    drive(f,pending)
+    assert(#f.queue.queue==1 and f.queue.current==pending and f.ashes.removals==1 and tool.container==f.source,
+        'expected only the repeated click to remain after returning the broom')
+    local nextPile=f.newAshes(f.adjacent)
+    clear({},0,nextPile)
+    local queued=f.queue.queue[2]
+    assert(#f.queue.queue==2 and f.queue.current==pending and queued.Type=='ISQueueActionsAction'
+        and queued.toolkitWorldOperation=='clearAshes','selected the next broom before the pending click ran')
+    local book,tail=ashReader(f)
+    drive(f,tail)
+    assert(f.ashes.removals==1 and nextPile.removals==1 and tool.container==f.source and ashMoves(f,tool)==4
+        and f.player.primary==primary and f.player.secondary==secondary,
+        'chained selection replayed the cleared pile or lost the next sweep and tool return')
+    checkAshReader(f,book,tail)
+end
 -- A pile may be replaced while native pickup/equip is already paid. The
 -- target gate unwinds those preparations without running the stale body.
 for _,editor in ipairs({true,false})do
