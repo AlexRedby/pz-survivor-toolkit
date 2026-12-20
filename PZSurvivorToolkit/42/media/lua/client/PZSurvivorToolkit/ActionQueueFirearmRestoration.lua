@@ -179,7 +179,7 @@ local function bind(menu, profile, role)
             or not instanceof(gun,'HandWeapon') or gun:getFullType()=='Base.Primitive_Bow' or not gun:getAmmoType()
             or not carried(actor,gun,inventory)
             or (body=='ISInsertMagazine' and (not magazine or not carried(actor,magazine,inventory)))
-            or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(actor,gun,magazine) end
+            or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua','transient') then return callback(actor,gun,magazine) end
         local target={object=gun,weapon=ref(gun),inventory=inventory,actor=actor,body=body}
         if magazine then target.magazine=ref(magazine) end
         -- The constructor forces both hands even when the menu requests

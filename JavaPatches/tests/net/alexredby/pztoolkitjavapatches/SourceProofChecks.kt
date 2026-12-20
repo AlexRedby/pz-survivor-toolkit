@@ -3,6 +3,7 @@ package net.alexredby.pztoolkitjavapatches
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
@@ -78,6 +79,7 @@ object SourceProofChecks {
         environment.rawset("TestVisibleParent", null)
         var nativeLines = 0
         var buffered = 0
+        var interleaveOpen: (() -> Unit)? = null
         Files.newBufferedReader(
                 root.resolve(
                     "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua",
@@ -96,6 +98,7 @@ object SourceProofChecks {
                         val wrap = frame.get(frame.top - 1) as? JavaFunction
                         if (wrap != null) frame.set(frame.top - 1, JavaFunction { result, size ->
                             val input = result.get(0)
+                            interleaveOpen?.invoke()
                             wrap.call(result, size).also {
                                 val output = result.get(result.top - 1)
                                 if (output is DataInputStream && output !== input) buffered++
@@ -184,17 +187,30 @@ object SourceProofChecks {
             Files.writeString(overlay, contents)
             val units = normalized(contents, 2)
             val digest = expected(units, true, Double.POSITIVE_INFINITY)!!
+            val input = method.declaringClass.getDeclaredField("inStream").apply { isAccessible = true }
+            fun checkClosed(stream: DataInputStream) {
+                // An open stream at EOF still answers available() with zero.
+                check(runCatching { stream.available() }.exceptionOrNull() is IOException) { "Native reader escaped close" }
+            }
             fun verifyFile(hit: Boolean, success: Boolean = true, limit: Int = units.length) {
                 val before = buffered
                 val result = thread.call(matchesFile, arrayOf<Any?>(path, digest, null, true, limit.toDouble()))
                 check(result == success) { "Overlay match=$result, expected $success" }
                 check(buffered == before + if (hit) 1 else 0) { "Unexpected native buffering count $buffered, before $before, hit=$hit" }
-                val input = method.declaringClass.getDeclaredField("inStream").apply { isAccessible = true }
-                check(!(input.get(null) as java.io.FileInputStream).fd.valid()) { "Native reader escaped close" }
+                checkClosed(input.get(null) as DataInputStream)
             }
             try {
                 verifyFile(true)
                 verifyFile(true, false, units.length - 1)
+                // A second real open can replace the global field before the
+                // first reader reaches the wrapper. Neither stream is ours to buffer.
+                var outer: DataInputStream? = null
+                interleaveOpen = {
+                    outer = input.get(null) as DataInputStream
+                    zombie.Lua.LuaManager.GlobalObject.getGameFilesInput(path).use { check(it !== outer) }
+                }
+                try { verifyFile(false) } finally { interleaveOpen = null }
+                checkClosed(checkNotNull(outer))
                 val opener = environment.rawget("getGameFilesInput")
                 environment.rawset("getGameFilesInput", JavaFunction { frame, _ ->
                     frame.push(zombie.Lua.LuaManager.GlobalObject.getGameFilesInput(frame.get(0) as String))

@@ -10,16 +10,18 @@ local Integrations = {vroSource=vroSource}
 -- hooks against the same producer before calling any of them.
 function Integrations.matchesPaidVehicle(binding, callback)
     if not binding or binding.callback~=callback then return false end
-    local source=Proof.closure(binding.matchesBody,vroSource) and vroSource
+    -- VRO builds a new binding for each selected repair target.
+    local source=Proof.closure(binding.matchesBody,vroSource,'transient') and vroSource
         or Proof.closure(binding.matchesBody,paidSource) and paidSource
     if not source then return false end
+    local lifetime=source==vroSource and 'transient' or nil
     for _,key in ipairs({'current','preparation','observeStarted','paid'}) do
-        if not Proof.closure(binding[key],source) then return false end
+        if not Proof.closure(binding[key],source,lifetime) then return false end
     end
-    if binding.worldSource and not Proof.closure(binding.worldSource,source) then return false end
+    if binding.worldSource and not Proof.closure(binding.worldSource,source,lifetime) then return false end
     local nativeFile=binding.mode=='heaterRepair' and 'EHR_ISVehicleMechanics_AddContextMenu.lua'
         or binding.mode=='vehicleSalvage' and 'VRO Vehicle Salvage.lua' or 'zzz_VRO_Fixing.lua'
-    return Proof.closure(callback,nativeFile) and binding.current()
+    return Proof.closure(callback,nativeFile,lifetime) and binding.current()
 end
 
 function Integrations.installHeater()

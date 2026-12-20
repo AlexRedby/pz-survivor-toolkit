@@ -84,12 +84,14 @@ end
 
 local filenameAccessor = getFilenameOfClosure
 local closureSources, closureCount = {}, 0
-function Proof.closure(callback, filename)
+-- Use "transient" for callbacks owned by an action or a batch. Kahlua
+-- ignores weak keys, so even a bounded cache can keep a retired queue alive.
+function Proof.closure(callback, filename, lifetime)
     local accessor = getFilenameOfClosure
-    local memoize = accessor == filenameAccessor
-    -- A replacement accessor may compute changing results. Keep it live rather
-    -- than assuming it has the native binding's compile-time metadata semantics.
-    if not memoize then closureSources, closureCount = {}, 0 end
+    -- A replacement accessor may compute changing results. Invalidate old
+    -- entries even when the first caller after a replacement is transient.
+    if accessor ~= filenameAccessor then closureSources, closureCount = {}, 0 end
+    local memoize = accessor == filenameAccessor and lifetime ~= "transient"
     if type(callback) ~= "function" or type(accessor) ~= "function" or type(filename) ~= "string" then return false end
     local source = memoize and closureSources[callback]
     if not source then
@@ -97,10 +99,8 @@ function Proof.closure(callback, filename)
         if not ok or type(path) ~= "string" then return false end
         source = path:gsub("\\", "/"):match("([^/]+)$")
         if not source then return false end
-        -- Native getFilenameOfClosure reads the loaded prototype's compile-time
-        -- filename. Retain only that metadata; callback identities, file contents
-        -- and the live facts used by callers are still checked independently.
-        -- Kahlua ignores weak-table modes, so bound retained callback identities.
+        -- Cache only the basename of a loaded prototype. Callers still check
+        -- identity, contents and live facts. Bound the number of strong keys.
         if memoize then
             if closureCount >= 1024 then closureSources, closureCount = {}, 0 end
             closureSources[callback] = source

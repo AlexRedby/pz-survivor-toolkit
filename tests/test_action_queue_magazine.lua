@@ -561,6 +561,25 @@ do
  assert(not bound(unload,equip))
 end
 
+-- Kahlua ignores weak modes. In Lua 5.1 use a weak observer while the
+-- actual queue modules stay loaded. Neither receipt should own a retired row.
+if type(collectgarbage)=='function'and not NativeFilenameOfClosure then
+ local s=setup(nil,nil,true)
+ local pair=firearmPairs(s,s.firearm(2))
+ local retired=setmetatable({},{__mode='v'})
+ local function inspect()
+  local unload,equip=pair()
+  local magazine=s.action(s.magazine(),true)
+  assert(s.bulk.firearmUnloadBinding(unload,equip))
+  assert(s.bulk.magazineUnloadBinding(magazine,magazine.isValidStart))
+  retired.unload,retired.equip,retired.magazine=unload,equip,magazine
+ end
+ inspect()
+ collectgarbage('collect')
+ assert(PZSurvivorToolkit.BulkFirearms==s.bulk and not next(retired),
+  'origin checks retained retired bulk unload actions')
+end
+
 -- Native-only firearm callbacks: selected companion wrapper delegation is a
 -- separate native-bank proof. Reuse the item/actor/queue doubles above; the UI
 -- producer's equip request is not executed in this admission-only source slice.

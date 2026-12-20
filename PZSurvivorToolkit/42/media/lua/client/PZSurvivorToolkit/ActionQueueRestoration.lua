@@ -364,7 +364,7 @@ local function observeFluid(action, callback)
     if type(token) ~= "table" or getmetatable(token) ~= nil then return false end
     if action.Type == "ISFluidEmptyAction" then
         local seal = rawget(token,fluidEpisodeMarker)
-        local episode = type(seal) == "function" and origin(seal,"ActionQueueRestoration.lua") and seal(token)
+        local episode = type(seal) == "function" and origin(seal,"ActionQueueRestoration.lua","transient") and seal(token)
         token[fluidEpisodeMarker] = nil
         if not episode or episode.actor ~= actor or not live() then return false end
         local item, pickup = resolve(action), episode.pickup
@@ -417,7 +417,7 @@ local function observeDry(action,callback)
     if type(token)~="table" or getmetatable(token)~=nil or not live() then return false end
     if action.Type=="ISDryMyself" then
         local seal=rawget(token,dryEpisodeMarker)
-        local episode=type(seal)=="function" and origin(seal,"ActionQueueRestoration.lua") and seal(token)
+        local episode=type(seal)=="function" and origin(seal,"ActionQueueRestoration.lua","transient") and seal(token)
         token[dryEpisodeMarker]=nil
         if not episode or episode.actor~=actor or not saved.matches(action) or not dryItem(action.item)
             or action.item~=episode.pickup.item or not live() then return false end
@@ -527,7 +527,7 @@ observeNative = function(action)
     if method == "onWringClothing" and action.Type == "ISWringClothing" then
         local token = action.toolkitQueueOperation
         local seal = type(token) == "table" and getmetatable(token) == nil and rawget(token, wringEpisodeMarker)
-        local independent = type(seal) == "function" and origin(seal, "ActionQueueRestoration.lua") and seal(token) or nil
+        local independent = type(seal) == "function" and origin(seal, "ActionQueueRestoration.lua", "transient") and seal(token) or nil
         if independent then
             token[wringEpisodeMarker] = nil
             if independent.actor ~= action.character or independent.pickup.item ~= action.item then return false end
@@ -670,7 +670,7 @@ end
 skipMissingNativeReturns = function(queue,current)
     if not current or current.Type ~= "ISEatFoodAction" or isClient() or Toolkit.Settings.actionQueue() then return end
     local seal = fluidOwn(current,nativeFoodReturnMarker)
-    if type(seal) ~= "function" or not origin(seal,"ActionQueueRestoration.lua") then return end
+    if type(seal) ~= "function" or not origin(seal,"ActionQueueRestoration.lua","transient") then return end
     local receipt = seal(current,nativeFoodReturnMarker)
     current[nativeFoodReturnMarker] = nil -- One completed body consumes only its own captured return.
     local watch = returnSources()

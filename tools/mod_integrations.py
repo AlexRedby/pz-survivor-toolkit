@@ -355,6 +355,7 @@ class ReviewedInput(NamedTuple):
 _TOOLKIT_LUA = 'PZSurvivorToolkit/42/media/lua/'
 _RAZOR = _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueRazorProducer.lua'
 _GROOMING_TESTS = ('test_action_queue_razor_producer.lua', 'test_action_queue_razor_restoration.lua')
+_CLOTHING_TESTS = ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')
 REVIEWED_INPUTS = (
     ReviewedInput('grooming', 'PZSurvivorToolkit',
                   'media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua', _RAZOR,
@@ -374,15 +375,27 @@ REVIEWED_INPUTS = (
         'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua',
     )),
     ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
+                  'media/lua/client/PZSurvivorToolkit/ActionQueue.lua',
+                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueLifecycle.lua',
+                  r"proof\.matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueue\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
+                  _CLOTHING_TESTS, (
+                      CallbackLine('begin', r'local controllerHookLines\s*=\s*\{\s*begin\s*=\s*(\d+)\s*,',
+                                   r'(?m)^[ \t]*ISBaseTimedAction\.begin\s*=\s*function\(action\)[ \t]*\n\s*'
+                                   r'(if Toolkit\.ActionQueueRecovery then Toolkit\.ActionQueueRecovery\.started\(action\) end)[ \t]*$'),
+                      CallbackLine('stop', r'local controllerHookLines\s*=\s*\{\s*begin\s*=\s*\d+\s*,\s*stop\s*=\s*(\d+)\s*\}',
+                                   r'(?m)^[ \t]*ISBaseTimedAction\.stop\s*=\s*function\(action\)[ \t]*\n\s*'
+                                   r'(local approach = Toolkit\.ActionQueueApproach)[ \t]*$'),
+                  )),
+    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
                   'media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',
                   _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueClothing.lua',
                   r"Proof\.matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')),
+                  _CLOTHING_TESTS),
     ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
                   'media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua',
                   _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueuePolicy.lua',
                   r"clothingMatches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueClothing\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')),
+                  _CLOTHING_TESTS),
     ReviewedInput('cart-repair', 'SaucedCarts',
                   'media/lua/shared/SaucedCarts/TimedActions/ISCartRepairAction.lua',
                   _TOOLKIT_LUA + 'shared/000ToolkitCartRepairCompatibility.lua',

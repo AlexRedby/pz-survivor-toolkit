@@ -283,6 +283,24 @@ local before = filenameCalls
 assert(Proof.closure(callback, 'bounded.lua') and filenameCalls == before + 1,
     'transient callbacks cannot leave an unbounded retained origin table in Kahlua')
 assert(Proof.closure(callback, 'bounded.lua') and filenameCalls == before + 1)
+-- Per-action closures can keep an entire queue reachable. Re-read their
+-- origins without displacing the regular callback, even across a full batch.
+for i = 1, #transient do
+    local receipt = function() return i end
+    local reads = filenameCalls
+    assert(Proof.closure(receipt, 'bounded.lua', 'transient'))
+    assert(not Proof.closure(receipt, 'other.lua', 'transient'))
+    assert(filenameCalls == reads + 2, 'a transient callback reused a cached origin')
+end
+local stableReads = filenameCalls
+assert(Proof.closure(callback, 'bounded.lua') and filenameCalls == stableReads,
+    'receipts displaced the stable origin')
+local originalAccessor = getFilenameOfClosure
+getFilenameOfClosure = function() error('unavailable') end
+assert(not Proof.closure(callback, 'bounded.lua', 'transient'))
+getFilenameOfClosure = originalAccessor
+assert(Proof.closure(callback, 'bounded.lua') and filenameCalls == stableReads + 1,
+    'accessor change during a transient lookup left stale metadata')
 assert(opened == closed)
 print('Source proof checks passed: Unicode pins, fresh reads, bounded closure origins, replacement and retry.')
 

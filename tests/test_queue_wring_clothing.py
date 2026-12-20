@@ -335,6 +335,13 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
                 self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22), 'native-returns'))
                 with self.assertRaisesRegex(ValueError, 'producer/restore audit requires review'):
                     a.audit_selected({'Selected': root}, (42, 21), 'native-returns')
+                with patch.object(a, 'MODS', ['Selected']):
+                    self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22)))
+                    with self.assertRaisesRegex(ValueError, 'missing: Selected'):
+                        a.audit_selected({}, (42, 22))
+                with patch.object(a, 'MODS', ['Selected', 'P4TidyUpMeister']):
+                    with self.assertRaisesRegex(ValueError, 'missing: P4TidyUpMeister'):
+                        a.audit_selected({'Selected': root}, (42, 22))
 
     def selection(self, mode='toolkit'):
         return dict(kind='sp', mode=mode, mods=[mod for mod in a.MODS if mod != 'P4TidyUpMeister'],

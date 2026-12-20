@@ -2465,7 +2465,7 @@ local function optionalPlan(action)
     if not optionalIssued or type(action) ~= "table" then return end
     local seal = executionProof.own(action, optionalMarker)
     if seal == nil then return end
-    if not executionProof.closure(seal, "ActionQueueSettlement.lua") then return false end
+    if not executionProof.closure(seal, "ActionQueueSettlement.lua", "transient") then return false end
     local ok, value = pcall(seal, optionalMarker)
     if not ok or type(value) ~= "table" or value.action ~= action then return false end
     return value
@@ -2673,7 +2673,7 @@ end
 local optionalRegistrationBusy
 local function planOptionalReturn(body, guard, contract, itemResolver)
     if type(body) ~= "table" or type(guard) ~= "function"
-        or not executionProof.closure(guard, "ActionQueueRestoration.lua") then return false end
+        or not executionProof.closure(guard, "ActionQueueRestoration.lua", "transient") then return false end
     local item = body.item
     if itemResolver ~= nil then
         local restoration = Toolkit.ActionQueueRestoration
@@ -2706,7 +2706,7 @@ local function planOptionalReturn(body, guard, contract, itemResolver)
     if body.Type=="ISDryMyself" and getmetatable(body)==ISDryMyself and restoration
         and executionProof.closure(restoration.dryProof,"ActionQueueRestoration.lua") then
         local seal=restoration.dryProof(body)
-        if executionProof.closure(seal,"ActionQueueRestoration.lua") then
+        if executionProof.closure(seal,"ActionQueueRestoration.lua","transient") then
             plan.dryProof={watch=function(value)return seal("watch",value)end,
                 output=function(ticket)return seal("output",ticket)end}
         end

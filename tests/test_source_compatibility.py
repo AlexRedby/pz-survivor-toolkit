@@ -1,5 +1,6 @@
 """Read-only production source-proof checks and external cart-repair behavior."""
 from contextlib import redirect_stdout
+from hashlib import sha256
 import io
 import json
 import re
@@ -18,6 +19,39 @@ PROJECT = Path(__file__).resolve().parents[1]
 OPERATIONS = REVIEWED_INPUTS[0]
 CART_REPAIR = next(spec for spec in REVIEWED_INPUTS if spec.feature == 'cart-repair')
 PROOF = PROJECT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'
+
+
+class ProductionQueueApprovals(unittest.TestCase):
+    def test_controller_change_selects_current_lifecycle_clothing_and_policy_approvals(self):
+        chain = [f'media/lua/client/PZSurvivorToolkit/ActionQueue{part}.lua'
+                 for part in ('', 'Lifecycle', 'Clothing', 'Policy')]
+        prefix = 'PZSurvivorToolkit/42/'
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = compatibility.main(['--changed', prefix + chain[0], '--json'])
+        rows = json.loads(output.getvalue())['inputs']
+        self.assertEqual(0, code, rows)
+        self.assertEqual(chain[:-1], [row['input'] for row in rows])
+        self.assertEqual([[prefix + path] for path in chain[1:]],
+                         [row['consumers'] for row in rows])
+        self.assertEqual([('begin', 'matched'), ('stop', 'matched')],
+                         [(callback['name'], callback['status']) for callback in rows[0]['callbacks']])
+
+    def test_compiler_approvals_match_exact_current_lua_sources(self):
+        compiler_source = PROJECT / 'JavaPatches/src/net/alexredby/pztoolkitjavapatches/QueueBindingCompiler.kt'
+        compiler = compiler_source.read_text(encoding='utf-8')
+        lua = PROJECT / 'PZSurvivorToolkit/42/media/lua'
+        for pin, relative in (
+            ('POLICY_SHA', 'client/PZSurvivorToolkit/ActionQueuePolicy.lua'),
+            ('PROOF_SHA', 'shared/PZSurvivorToolkit/SourceProof.lua'),
+            ('COMPAT_SHA', 'client/PZSurvivorToolkit/ActionQueueCompat.lua'),
+            ('CARTS_SHA', 'client/PZSurvivorToolkit/ActionQueueCarts.lua'),
+        ):
+            with self.subTest(source=relative):
+                # The runtime hashes the UTF-8 input as read, including line endings.
+                actual = sha256((lua / relative).read_bytes()).hexdigest()
+                approved = re.findall(rf'(?m)^[ \t]*private const val {pin}\s*=\s*"([0-9a-f]{{64}})"', compiler)
+                self.assertEqual([actual], approved, f'Review {pin} in QueueBindingCompiler.kt')
 
 
 def lua_checksum(lines, adler, limit=2000000):
@@ -199,12 +233,13 @@ class SourceCompatibility(unittest.TestCase):
                 self.write(relative, (PROJECT / relative).read_text())
         for spec in chain:
             self.approve(spec, (self.root / 'PZSurvivorToolkit/42' / spec.path).read_text())
-        lifecycle = self.root / 'PZSurvivorToolkit/42' / chain[0].path
+        lifecycle_path = next(spec.consumer for spec in chain if spec.path.endswith('/ActionQueue.lua'))
+        lifecycle = self.root / lifecycle_path
         lifecycle.write_text(lifecycle.read_text() + '-- changed observer\n')
-        code, report = self.cli('--changed', 'PZSurvivorToolkit/42/' + chain[0].path)
+        code, report = self.cli('--changed', lifecycle_path)
         self.assertEqual(1, code)
         self.assertEqual([spec.path for spec in chain], [row['input'] for row in report['inputs']])
-        self.assertEqual(['changed', 'matched'], [row['status'] for row in report['inputs']])
+        self.assertEqual(['matched', 'changed', 'matched'], [row['status'] for row in report['inputs']])
         self.assertEqual([spec.consumer for spec in chain], [row['consumers'][0] for row in report['inputs']])
         self.assertIn('--test test_action_queue_lifecycle', report['commands'][0])
         self.assertIn('--test test_action_queue_wring', report['commands'][0])

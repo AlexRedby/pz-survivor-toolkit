@@ -673,8 +673,10 @@ end
 -- provide the same core hooks. Check the source before invoking current.
 local coreHooks={'matchesBody','preparation','observeStarted','paid'}
 local function hooksFrom(binding,source,keys)
+    -- Inventory repair builds its hooks around the selected item and sources.
+    local lifetime=source==inventoryRepairSource and 'transient' or nil
     for _,key in ipairs(keys) do
-        if not Proof.closure(binding[key],source) then return false end
+        if not Proof.closure(binding[key],source,lifetime) then return false end
     end
     return true
 end
@@ -778,7 +780,7 @@ function Scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,items,
 end
 
 function Scrap.weaponUpgradeBatch(callback,actor,target,binding,producer)
-    if not matchesProducer(upgradeSource,callback,binding) or not Proof.closure(producer,upgradeSource)
+    if not matchesProducer(upgradeSource,callback,binding) or not Proof.closure(producer,upgradeSource,'transient')
         or not Proof.closure(binding.admit,upgradeSource) then return false end
     target.binding=binding
     local ok,episode=pcall(prepare,actor,target,callback,'weaponUpgrade')

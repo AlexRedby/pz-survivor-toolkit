@@ -11,7 +11,7 @@ local closure,own=Proof.closure,Proof.own
 local done,rejected=isItemTransactionDone,isItemTransactionRejected
 local bindings
 local cancel=ISBaseTimedAction.forceCancel
-local function owned(fn,file)return type(fn)=='function'and Proof.closure==closure and closure(fn,file)end
+local function owned(fn,file,lifetime)return type(fn)=='function'and Proof.closure==closure and closure(fn,file,lifetime)end
 local function ready()
  local policy,settlement,bulk,lifecycle=Toolkit.ActionQueuePolicy,Toolkit.ActionQueueSettlement,Toolkit.BulkActions,Toolkit.ActionQueueLifecycle
  if Toolkit~=PZSurvivorToolkit or Toolkit.ActionQueuePickupFailure~=Failure or Toolkit.ActionQueueTransferRequests~=Requests or Proof.own~=own
@@ -56,7 +56,7 @@ local function shape(action)
   and not action.onStartFunc and not action.onCancelFunc and not action.onFailFunc and not action.additionalTest
   and not action.retriggerLastAction and not action._isAddingActions
   and(not action.onCompleteFunc or action.onCompleteFunc==action.toolkitQueueSafeOnComplete
-   and owned(action.onCompleteFunc,'BulkActions.lua'))
+   and owned(action.onCompleteFunc,'BulkActions.lua','transient'))
   and bindings.policy.matchesNative(action)==true and bindings.policy.isOrdinaryTransfer(action)==true
 end
 local function single(values)

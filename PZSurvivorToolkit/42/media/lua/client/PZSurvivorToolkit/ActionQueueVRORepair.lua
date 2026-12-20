@@ -230,7 +230,7 @@ function Repair.install()
    if type(option)=='table'and (not changed or changed[option])then
    visit(submenu(context,option),seen)
    local callback=option.onSelect
-   if Proof.closure(callback,file)then
+   if Proof.closure(callback,file,'transient')then
     local line=getFirstLineOfClosure(callback)
     if line==2157 or line==2500 then
      local wrapped

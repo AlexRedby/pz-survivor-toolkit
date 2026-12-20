@@ -572,7 +572,7 @@ function Operations.insertOptionalReturn(body, action, lease)
         or body.toolkitQueueLinked or action.toolkitQueueLinked then return end
     optionalInsertionProof = optionalInsertionProof or require "PZSurvivorToolkit/SourceProof"
     local proof = optionalInsertionProof
-    if not proof.closure(lease, "ActionQueueSettlement.lua") then return end
+    if not proof.closure(lease, "ActionQueueSettlement.lua", "transient") then return end
     if optionalInsertionTrusted == nil then
         local ok, line = pcall(getFirstLineOfClosure, addAfter)
         optionalInsertionTrusted = proof.closure(addAfter, "ISTimedActionQueue.lua")

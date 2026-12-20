@@ -1,11 +1,14 @@
 # Toolkit maintenance plan
 
-## Bulk unload callback retention
+## CleanUI clothing swaps
 
-- [ ] Keep per-action firearm and magazine receipts out of the shared source metadata cache. Both guards currently keep retired Lua action graphs reachable after inspection. Verify collection with the owner loaded and preserve callback origin, line, pairing, mutation and Host identity checks. Recheck the source pin, archive, and mixed SP/menu Host controls.
+- [ ] Reproduce the selected CleanUI wear validator in the `wear-swap` fixture. Verify the exact menu, class callbacks and per-action identity from selection through completion in SP and menu Host.
+- [ ] Check whether a confirmed swap blocks later edits to independent wringing groups on Host. If it does, share the validated producer with clothing observation, keep unconfirmed or foreign actions protected, and verify both ACK orders and welding-mask returns. Keep Wear itself protected.
+- [ ] Recheck the affected source pins, packages and selected-mod cases before delivery.
 
 ## Build 42.23 compatibility
 
+- [ ] Check the Vehicle Salvage sandbox compiler test against Build 42.23 and the selected Workshop source. Compare the compiler entry with LuaManager and confirm real RunLua coverage without changing runtime behavior.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] If `razor-restoration` on Host times out at `running` in `empty-primary` after `restore-success`, compare `FAILED.actual` with `expected` and `RESTORE_BOUNDARY`. Trace the secondary hammer on both peers from `PREPARED` through the razor pickup and unequip before changing restoration or fixture setup.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.

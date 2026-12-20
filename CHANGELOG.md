@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.205
+
+- Fixed queue checks keeping completed actions and their items in memory after bulk unloads, attachment changes, repairs and automatic returns.
+- Restored queue controls for removing worn clothes before wringing and automatic clothing restoration after work that requires a welding mask.
+
 ### 0.2.204
 
 - Fixed repeated bulk unloads clearing the remaining queue when the same firearm stays in hand while unloading a magazine or when Host refreshes the selected weapon before the first equip.
@@ -2607,6 +2612,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.48
+
+- Restored buffered reading of verified game files on Build 42.23 and updated native queue checks for Toolkit 0.2.205.
 
 ### 0.2.47
 

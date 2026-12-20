@@ -357,11 +357,11 @@ local function ownedBulkStop(action, original)
     return bulk==saved.bulk and policy==saved.policy and bulk.guardTransfer==saved.guard
         and bulk.isGuardedTransfer==saved.guarded and policy.matchesNative==saved.native
         and policy.isOrdinaryTransfer==saved.ordinary and saved.guarded(action,original)==true
-        and Proof.closure(action.stop,'BulkActions.lua')and saved.ordinary(action)==true
+        and Proof.closure(action.stop,'BulkActions.lua','transient')and saved.ordinary(action)==true
 end
 local function ownedBulkCompletion(action)
     if not action.onCompleteFunc or action.onCompleteFunc~=action.toolkitQueueSafeOnComplete
-        or not Proof.closure(action.onCompleteFunc,'BulkActions.lua')
+        or not Proof.closure(action.onCompleteFunc,'BulkActions.lua','transient')
         or type(action.onCompleteArgs)~='table'or getmetatable(action.onCompleteArgs)then return false end
     for _ in pairs(action.onCompleteArgs)do return false end
     return true

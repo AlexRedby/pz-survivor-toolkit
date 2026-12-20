@@ -70,7 +70,7 @@ local function unloadBinding(action,callback,kind,field,guardField,equip,live)
     local actionGuard = own(action,guardField)
     if bindingType(actionGuard) ~= "table" or not bindingActualMeta(actionGuard,nil) then return false end
     local receipt = bindingRaw(actionGuard,receiptKey)
-    if bindingType(receipt) ~= "function" or not bindingClosure(receipt,"BulkFirearms.lua")
+    if bindingType(receipt) ~= "function" or not bindingClosure(receipt,"BulkFirearms.lua","transient")
         or bindingFilename(receipt) ~= bindingFilename(sampleReceipt)
         or bindingLine(receipt) ~= bindingLine(sampleReceipt) then return false end
     local proof,savedAction,savedCallback,player,item,id,entry,guard,savedKind,state = receipt(receiptChallenge,equip,live)

@@ -183,7 +183,7 @@ local function bind(menu, profile, role)
         if not scrap or not inventory or not Toolkit.Settings.automaticRestoration(actor) or not binding.current()
             or not instanceof(weapon,'HandWeapon') or not instanceof(part,'WeaponPart')
             or not carried(actor,weapon,inventory) or (install and not carried(actor,part,inventory))
-            or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua') then return callback(weapon,part,actor) end
+            or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua','transient') then return callback(weapon,part,actor) end
         local target={object=weapon,weapon=ref(weapon),part=ref(part),partType=part:getPartType(),
             install=install,inventory=inventory,actor=actor}
         if deferUpgrade(target,binding,scrap) then return end

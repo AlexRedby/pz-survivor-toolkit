@@ -35,12 +35,12 @@ internal object QueueBindingCompiler {
     }
 
     private const val COMPAT_SHA =
-        "64617a3db09bc44fa3be87b7283d10076117cce7343db2c296f614b12c82b990"
+        "42b741f65bf9778f40bb9cddd5b8529ba46fb8487d152dd3189faded4c291651"
     private const val POLICY_SHA =
-        "739a958fdbf379f0abacdb72149317fce2e323c790a66af515ce0cb73ef23ec6"
+        "eff54a753af3642c39b3e12788e1a27d5a212bef684b5e768a2507557114ac6d"
     private const val CARTS_SHA = "9d913340f5906372f610f10ce73c3bfb24fee1aa999fcf5392c559da5dc4f3ff"
     private const val PROOF_SHA =
-        "6916c9fef2fe6399fd23f88878a626f371d346a31fc3ce047e1207a0b7819eaf"
+        "43e65ba2cd8e55802e2f83c30fa0cd9acaf4cd428a03dc949bd82d835ccbe5f0"
     private const val PREFIX = "__PZ_PRIVATE_OWN_REFS_54d62c15_"
     private val platform = J2SEPlatform()
     private val canonicalTable =
@@ -656,8 +656,10 @@ internal object QueueBindingCompiler {
             val wrap = JavaFunction { result, n ->
                 val reader = result.get(0)
                 val current = stream.get(null)
+                // B42.23 stores the returned DataInputStream itself in inStream.
+                // Never read ahead on a reused stream or another open's result.
                 if (n == 1 && result.coroutine.getParentNoAssert(1)?.closure === caller &&
-                    current !== previous && current?.javaClass == java.io.FileInputStream::class.java &&
+                    current !== previous && current === reader &&
                     reader?.javaClass == DataInputStream::class.java && standard(env, input) &&
                     readerMethods(env)
                 ) {

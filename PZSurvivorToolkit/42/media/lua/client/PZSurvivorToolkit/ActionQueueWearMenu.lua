@@ -29,7 +29,7 @@ function WearMenu.new()
         local scope=wear.scope
         if action.Type~='ISWearClothing' or not scope or not clean or not wear.current()
             or action.character~=scope.actor or action.item~=scope.item
-            or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua') or firstLine(action.isValid)~=3338
+            or not Proof.closure(action.isValid,'ISInventoryPaneContextMenu.lua','transient') or firstLine(action.isValid)~=3338
             or not Toolkit.ActionQueueClothing.matchesWearBinding(action,action.isValid) or not watch() then return end
         -- This receipt grants only observation, never generic Wear editing.
         action[marker]={action=action,actor=action.character,validator=action.isValid,

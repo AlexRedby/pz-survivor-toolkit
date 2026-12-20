@@ -21,7 +21,7 @@ local function returnShape(action)
     return type(action)=='table'and getmetatable(action)==transfer and action.Type=='ISInventoryTransferAction'
         and action.allowMissingItems==true
 end
-local function owned(callback,file)return type(callback)=='function'and type(closure)=='function'and closure(callback,file)end
+local function owned(callback,file,lifetime)return type(callback)=='function'and type(closure)=='function'and closure(callback,file,lifetime)end
 local function accepted(callback,...)
     local ok,result=pcall(callback,...)
     return ok and result==true
@@ -120,7 +120,7 @@ local function guarded(action)
     local guard=action.toolkitTransferGuard
     return type(guard)=='table'and dependencies.guarded(action,guard.original)==true
         and action.onCompleteFunc~=nil and action.onCompleteFunc==action.toolkitQueueSafeOnComplete
-        and owned(action.onCompleteFunc,'BulkActions.lua')
+        and owned(action.onCompleteFunc,'BulkActions.lua','transient')
 end
 local function retire(action)
     local episode=episodes[action]
@@ -180,7 +180,7 @@ function Execution.capacityDeferred(action,descriptor)
         or descriptor.version~=1 or descriptor.admission~='native-live'or descriptor.outcome~='exact-item'
         or descriptor.failure~='retain-return'or descriptor.atomic~='single'then return false end
     local seal=descriptor[descriptorMarker]
-    return owned(seal,'ActionQueueExecution.lua')and accepted(seal,descriptor,action)
+    return owned(seal,'ActionQueueExecution.lua','transient')and accepted(seal,descriptor,action)
         and Execution.matches(action)and guarded(action)
         and accepted(dependencies.methods.returnExecutionSupported,action,Execution.matches)or false
 end
@@ -231,7 +231,7 @@ function Execution.returnDestinationUnavailable(action)
     local ok,missing=pcall(action.destContainer.isExistYet,action.destContainer)
     if ok and missing==false then return true end
     local seal=action[destinationMarker]
-    return owned(seal,'ActionQueueExecution.lua') and accepted(seal,action) or false
+    return owned(seal,'ActionQueueExecution.lua','transient') and accepted(seal,action) or false
 end
 destinationUnavailable=Execution.returnDestinationUnavailable
 function Execution.enqueued(action)

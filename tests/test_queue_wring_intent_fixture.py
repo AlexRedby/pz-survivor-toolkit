@@ -72,7 +72,9 @@ player.getPrimaryHandItem=function()return nil end
 profile={intentAction={character=player,action={}},controlEvidence={intent={events={}}},controls=C}
 tracks={};returnTracks={};ids=state.ids
 """)
-        lifecycle=lua.execute((root/'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
+        modules = root / 'PZSurvivorToolkit/42/media/lua'
+        lua.execute('package.path = ... .. ";" .. package.path', str(modules / 'shared/?.lua'))
+        lifecycle=lua.execute((modules/'client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
         begin_callback=lua.execute('return function(action,phase)\n'+begin+'\nend')
         finish_callback=lua.execute('return function(action,phase,succeeded)\n'+finish+'\nend')
         callbacks=lua.table_from({'begin':begin_callback,'finish':finish_callback})

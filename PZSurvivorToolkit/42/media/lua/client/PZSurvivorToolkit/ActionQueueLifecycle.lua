@@ -579,7 +579,7 @@ if Events and Events.OnMainMenuEnter then
     end)
 end
 local controllerSourceReviewed
-local controllerHookLines = {begin = 70, stop = 403}
+local controllerHookLines = {begin = 70, stop = 418}
 
 -- Authenticate both inherited hooks once against the same reviewed controller.
 -- Consumers still retain the exact approved callback and native predecessor.
@@ -591,7 +591,7 @@ function Lifecycle.isReviewedControllerHook(name, callback)
         or getFirstLineOfClosure(callback) ~= line then return false end
     if controllerSourceReviewed == nil then
         controllerSourceReviewed = proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueue.lua",
-            62195162, "PZSurvivorToolkit", true)
+            333914059, "PZSurvivorToolkit", true)
     end
     return controllerSourceReviewed
 end

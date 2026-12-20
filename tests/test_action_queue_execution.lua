@@ -358,6 +358,56 @@ do
     s.execution.completionState(s.queue,s.action);assert(count(s.debts)==0,'a completed native move cannot become a failed return')
     assert(s.execution.completed(s.action));assert(not s.execution.matches(s.action),'consumed singleton needs its still-admitted episode')
 end
+
+-- Observe collection only on the Lua runner. Kahlua ignores weak values.
+if type(collectgarbage)=='function' and not NativeFilenameOfClosure then
+    local function retiredReturn(check)
+        local s=setup();s.prepare()
+        check(s)
+        local action=s.action
+        s.moved=true;action.item.container=action.destContainer;action.queueList={}
+        s.execution.completionState(s.queue,action)
+        assert(s.execution.completed(action))
+        s.prepared[action]=nil -- The Settlement fixture does not handle successful completion.
+        s.queue.queue[1],s.queue.current,s.action=nil,nil,nil
+        return setmetatable({action=action},{__mode='v'}),s
+    end
+
+    local returnChecks={
+        {'capacity descriptor',function(s)
+            local descriptor=assert(s.execution.inspect(s.action))
+            assert(s.execution.capacityDeferred(s.action,descriptor))
+        end},
+        {'world destination',function(s)
+            local destination=s.action.destContainer
+            local parent=destination:getParent()
+            local observed=false
+            local objects={contains=function(_,object)
+                observed=object==parent
+                return observed
+            end}
+            local square={getObjects=function()return objects end}
+            parent.getSquare=function()return square end
+            parent.getContainerCount=function()return 1 end
+            parent.getContainerByIndex=function()return destination end
+            destination.getSourceGrid=function()return square end
+            destination.isExistYet=function()return true end
+            PZSurvivorToolkit.ActionQueueItemEditAdapters=module([[return {
+                worldContainer=function(endpoint)return {endpoint}end,
+            }]],'ActionQueueItemEditAdapters.lua',s)
+            assert(s.execution.captureReturnOrigin(s.action))
+            assert(not s.execution.returnDestinationUnavailable(s.action) and observed,
+                'world membership must be checked through the captured destination')
+        end},
+    }
+    for _,check in ipairs(returnChecks)do
+        local retired,s=retiredReturn(check[2])
+        collectgarbage('collect')
+        assert(s.proof and s.execution==PZSurvivorToolkit.ActionQueueExecution and retired.action==nil,
+            'completed return retained after checking its '..check[1])
+    end
+end
+
 do
     local s=setup();s.prepare();s.client=true
     local calls=#s.calls;s.execution.completionState(s.queue,s.action)
